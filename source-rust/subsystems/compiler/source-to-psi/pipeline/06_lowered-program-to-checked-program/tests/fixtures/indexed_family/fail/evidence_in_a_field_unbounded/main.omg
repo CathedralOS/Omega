@@ -39,5 +39,5 @@ machine main() crashes? Trap {
     let left: u64 = remaining::<0, 0>(measured);
     transition left == 80 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

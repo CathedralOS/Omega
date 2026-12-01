@@ -522,8 +522,9 @@ public machine all_pair(items: @[u32; 2]) -> bool reaches none {
     holds(items[0u64]) && holds(items[1u64])
 }
 
-public machine for_each_pair<machine Visit>(items: @mutable [u32; 2])
-requires machine Visit(slot: @mutable u32) reaches none ensures holds($slot);
+public data VisitSlot = machine(slot: @mutable u32) reaches none ensures holds($slot);
+
+public machine for_each_pair<const Visit: VisitSlot>(items: @mutable [u32; 2])
 ensures all_pair(@items)
 {
     Visit(@mutable items[0u64]);

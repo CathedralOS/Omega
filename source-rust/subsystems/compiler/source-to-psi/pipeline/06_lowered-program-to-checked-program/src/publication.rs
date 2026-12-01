@@ -574,15 +574,15 @@ mod tests {
     #[test]
     fn a_field_borrow_used_after_suspension_excludes_conflicting_reads() {
         let source = r"
-machine entry() suspends {
+machine entry() suspends? {
     let mutable gauge: Gauge = Gauge { amount: 3, neighbor: 19 };
     let held: @mutable i32 = @mutable gauge.amount;
     OBSERVE
-    suspend pause();
+    suspends? pause();
     $held = 7;
 }
 data Gauge { amount: i32; neighbor: i32; }
-machine pause() suspends {}
+machine pause() suspends? {}
 ";
         for (observe, legal) in [("", true), ("let conflict: i32 = gauge.amount;", false)] {
             let stated = elaboration_with(

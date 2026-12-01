@@ -621,7 +621,7 @@ machine build_entry(value: u32) -> u32 {{
 "#
         )
     };
-    let positive = source("other", "transition { _ -> block root(value) }");
+    let positive = source("other", "transition { _ -> blocks? root(value) }");
     let verdict = crate::tests::build_purpose::judge_build(&positive).unwrap();
     let RouteVerdict::Accepted(accepted) = verdict else {
         panic!("acknowledged nested transfer must be judged: {verdict:?}");
@@ -629,8 +629,8 @@ machine build_entry(value: u32) -> u32 {{
     accepted.publish_invocation().unwrap();
 
     for body in [
-        "transition { _ -> block root(value) }",
-        "let result: u32 = block root(value); result",
+        "transition { _ -> blocks? root(value) }",
+        "let result: u32 = blocks? root(value); result",
     ] {
         let negative = source("root", body);
         assert_typing_refuses(
@@ -673,15 +673,15 @@ fn acknowledgements_use_completed_named_selected_and_boundary_envelopes() {
             "inferred named",
             r#"
 machine wait(value: u32) -> u32 blocks? { value }
-machine relay(value: u32) -> u32 { blocks? wait(value) }
-machine build_entry(value: u32) -> u32 { ACK relay(value) }
+machine relay(value: u32) -> u32 blocks? { blocks? wait(value) }
+machine build_entry(value: u32) -> u32 blocks? { ACK relay(value) }
 "#,
         ),
         (
             "opaque callable",
             r#"
 data BlockingOperation = machine(value: u32) -> u32 reaches none blocks?;
-machine build_entry(operation: BlockingOperation, value: u32) -> u32 {
+machine build_entry(operation: BlockingOperation, value: u32) -> u32 blocks? {
     ACK operation(value)
 }
 "#,
@@ -692,11 +692,11 @@ machine build_entry(operation: BlockingOperation, value: u32) -> u32 {
 boundary trait Probe {
     machine read(value: u32) -> u32 reaches none blocks?;
 }
-machine build_entry(value: u32) -> u32 { ACK Probe::read(value) }
+machine build_entry(value: u32) -> u32 blocks? { ACK Probe::read(value) }
 "#,
         ),
     ] {
-        let valid = source.replace("ACK", "block");
+        let valid = source.replace("ACK", "blocks?");
         let verdict = crate::tests::build_purpose::judge_build(&valid).unwrap();
         let RouteVerdict::Accepted(accepted) = verdict else {
             panic!("{label} with its actual acknowledgement must be judged: {verdict:?}");
@@ -722,6 +722,8 @@ machine build_entry(value: u32) -> u32 { ACK Probe::read(value) }
                 if formation.acknowledgement.acknowledges_block {
                     changed += 1;
                     formation.acknowledgement.acknowledges_block = false;
+                    formation.acknowledgement.block_modality =
+                        language_core::OperationalModality::Never;
                 }
             }
         }
@@ -735,7 +737,7 @@ machine build_entry(value: u32) -> u32 { ACK Probe::read(value) }
             "{refusal:?}"
         );
         assert_eq!(
-            refusal.detail, "call may block and requires a block acknowledgement",
+            refusal.detail, "call may block and requires a `blocks?` or `blocks` acknowledgement",
             "{label}"
         );
         let missing = source.replace("ACK", "");
@@ -761,7 +763,7 @@ machine build_entry(value: u32) -> u32 { ACK Probe::read(value) }
         assert_eq!(violations.len(), 1, "{label}: {violations:?}");
         assert_eq!(
             violations[0].message(),
-            "call may block and requires a block acknowledgement in machine `build_entry`"
+            "call may block and requires a `blocks?` or `blocks` acknowledgement in machine `build_entry`"
         );
     }
 }

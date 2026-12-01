@@ -62,7 +62,8 @@ fn try_typed_in_package(
         .unwrap();
     crate::frontend_fixture::parse(&mut syntax, indexing_source, &indexing_tokens).unwrap();
     let core_root = std::path::PathBuf::from("core");
-    let has_numeric_policy = text.contains("numeric_policy");
+    let has_numeric_policy =
+        text.contains("numeric_policy") || text.contains("use {omega}/language/core/layout.omg");
     if has_numeric_policy {
         for (rel, core_text) in [
             (
@@ -156,7 +157,7 @@ fn try_typed_in_package(
         })
         .unwrap();
     let mut typed = crate::typing::lower_symbol_resolved_trees(&resolved)?;
-    populate_issued_by_plans(&mut typed);
+    populate_issued_by_plans(&mut typed)?;
     Ok(typed)
 }
 
@@ -166,7 +167,9 @@ fn try_typed_in_package(
 /// resulting `CheckedDomainAccessPlan` directly from the typed callable
 /// reflection operands so they exercise the same `DomainIssuance::Only` paths
 /// without introducing a cyclic dependency on `source-compiler`.
-fn populate_issued_by_plans(typed: &mut crate::source_state::TypedTrees) {
+fn populate_issued_by_plans(
+    typed: &mut crate::source_state::TypedTrees,
+) -> Result<(), diagnostics::Diagnostic> {
     use crate::source_state::domain::{
         AccessPlanJudgment, CheckedDomainAccessPlan, CheckedIssuance,
     };
@@ -239,6 +242,15 @@ fn populate_issued_by_plans(typed: &mut crate::source_state::TypedTrees) {
                 .machine_by_symbol(selected.symbol)
                 .or_else(|| typed.machine_holding_state(selected.symbol))
             {
+                if !machine.satisfies.is_empty()
+                    || typed
+                        .owned_conformance_realization(machine.symbol)
+                        .is_some()
+                {
+                    return Err(diagnostics::Diagnostic::error(
+                        "a callable description cannot select a declared conformer; name its requirement instead",
+                    ));
+                }
                 routes.push(DomainEstablishmentRoute::ExactMachine {
                     machine: machine.symbol,
                 });
@@ -277,6 +289,7 @@ fn populate_issued_by_plans(typed: &mut crate::source_state::TypedTrees) {
             });
         }
     }
+    Ok(())
 }
 
 pub(in crate::tests) fn entry(typed: &crate::source_state::TypedTrees) -> symbols::SymbolHandle {
@@ -487,8 +500,8 @@ fn a_boundary_call_selects_its_structural_const_by_value() {
     let source = r#"
         data Storage [copy] { case Fixed; case Split; }
         const fixed_plan: Storage = Storage::Fixed;
+        data WorkerFn<T> = machine(value: T) -> T reaches none;
         boundary trait Runtime {
-            data WorkerFn<T> = machine(value: T) -> T reaches none;
             machine register<T, const Worker: WorkerFn<T>, const Plan: Storage>(value: T) -> T
             ensures true reaches none;
         }
@@ -576,10 +589,9 @@ fn a_record_index_retains_a_closed_enum_case_across_a_call() {
     );
     let negative = judge_boundary_package(&wrong);
     assert!(
-        negative
-            .iter()
-            .any(|v| matches!(v, Ok(RouteVerdict::FallBack(refusal))
-        if refusal.reason == RefusalReason::Violation)),
+        negative.iter().any(
+            |v| matches!(v, Ok(RouteVerdict::Rejected { violations, .. }) if !violations.is_empty())
+        ),
         "{negative:?}"
     );
 }
@@ -588,8 +600,8 @@ fn a_record_index_retains_a_closed_enum_case_across_a_call() {
 fn a_generic_boundary_caller_forwards_its_plan_and_checks_the_worker() {
     let source = r#"
         data Storage [copy] { case Fixed; case Split; }
+        data WorkerFn<T> = machine(value: T) -> T reaches none;
         boundary trait Runtime {
-            data WorkerFn<T> = machine(value: T) -> T reaches none;
             machine register<T, const Worker: WorkerFn<T>, const Plan: Storage>(value: T) -> T
             ensures true reaches none;
         }
@@ -643,8 +655,8 @@ fn a_generic_boundary_caller_forwards_its_plan_and_checks_the_worker() {
 #[test]
 fn a_boundary_call_checks_the_requested_machine_at_its_closed_contract() {
     let source = r#"
+        data WorkerFn<T> = machine(value: T) -> T reaches none;
         boundary trait Runtime {
-            data WorkerFn<T> = machine(value: T) -> T reaches none;
             machine register<T, const Worker: WorkerFn<T>>(value: T) -> T
             ensures true reaches none;
         }
@@ -1142,31 +1154,14 @@ machine entry() reaches Child {}
         "boundary trait Other: Parent<bool> {}
 boundary trait Child: Parent<i32> + Other {}",
     );
-    let conflicting = typed(&conflicting);
-    let child = conflicting
-        .traits()
-        .iter()
-        .find(|owner| owner.name.as_str() == "Child")
-        .unwrap();
-    let refused = match crate::source_state::service_declarations::projection::from_typed(
-        crate::source_state::provider_declarations::ProviderPlanningContext::new(
-            &conflicting,
-            source_provenance::DependencyScope::Product,
-        ),
-        child,
-    ) {
-        Err(refused) => refused,
-        Ok(_) => panic!("two different parent applications cannot become one schema"),
-    };
+    let refused = try_typed(&conflicting)
+        .expect_err("two different parent applications cannot become one schema");
     assert!(
         refused
             .message
             .contains("inherited with different applications"),
         "{refused:?}"
     );
-    // Lowering also refuses this child when its substituted parent contract
-    // lacks a prepared header. The projection above identifies the conflict.
-    assert!(form(conflicting).is_err());
 }
 
 #[test]
@@ -2496,6 +2491,7 @@ machine entry() -> u32 {
 fn changed_boundary_effects_must_match_the_published_call_envelope() {
     for blocks in [false, true] {
         let mut elaboration = boundary("reaches none", 7).unwrap();
+        elaboration.module.machines[0].contract.published_writes = None;
         let declaration = &mut elaboration.module.interfaces.boundary_machines[0]
             .declaration
             .as_mut()
@@ -3017,58 +3013,76 @@ fn a_boundary_conformer_is_not_a_named_direct_entry() {
 
 #[test]
 fn a_declared_conformers_call_keeps_the_requirement_reach_ceiling() {
-    let typed = crate::prepare_fixture(typed(
-        r#"
-boundary trait Service {}
-trait Read {
+    // conformances.md: a written requirement reach is a ceiling, so an ordinary
+    // implementation may publish a narrower inferred reach while a written
+    // ceiling on the implementation is still enforced at its call site.
+    for (impl_reach, rejects_caller) in [("", false), (" reaches Service", true)] {
+        let typed = crate::prepare_fixture(typed(&format!(
+            r#"
+boundary trait Service {{}}
+trait Read {{
     machine value() -> u32 reaches Service;
-}
-machine chosen() -> u32 satisfies Read::value { 7 }
-machine entry() -> u32 reaches none { chosen() }
-"#,
-    ));
-    let entry = entry(typed.trees());
-    let verdicts = crate::judge_compilation(
-        crate::lowering::prepare_compilation(
-            &typed,
-            crate::lowering::Compilation {
-                calling: None,
-                providers: None,
+}}
+machine chosen() -> u32 satisfies Read::value{impl_reach} {{ 7 }}
+machine entry() -> u32 reaches none {{ chosen() }}
+"#
+        )));
+        let entry = entry(typed.trees());
+        let verdicts = crate::judge_compilation(
+            crate::lowering::prepare_compilation(
+                &typed,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
 
-                declaration_metadata: &[],
-                entries: &[entry],
-                subjects: &[],
-                purpose: source_provenance::DependencyScope::Product,
-                selected: &[],
-                bindings: &[],
-                supplies: &[],
-            },
-            terminal_codec::TerminalPublication::Invocation,
-        )
-        .expect("fixture must lower to checker input")
-        .program,
-    );
-    assert!(
-        matches!(&verdicts[0], Ok(RouteVerdict::Rejected { exceeded, .. })
-        if !exceeded.is_empty()),
-        "{verdicts:?}"
-    );
-    assert!(
-        matches!(&verdicts[1], Ok(RouteVerdict::Accepted(_))),
-        "{verdicts:?}"
-    );
+                    declaration_metadata: &[],
+                    entries: &[entry],
+                    subjects: &[],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &[],
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("fixture must lower to checker input")
+            .program,
+        );
+        if rejects_caller {
+            assert!(
+                matches!(&verdicts[0], Ok(RouteVerdict::Rejected { exceeded, .. })
+                if !exceeded.is_empty()),
+                "{verdicts:?}"
+            );
+        } else {
+            assert!(
+                matches!(&verdicts[0], Ok(RouteVerdict::Accepted(_))),
+                "{verdicts:?}"
+            );
+        }
+        assert!(
+            matches!(&verdicts[1], Ok(RouteVerdict::Accepted(_))),
+            "{verdicts:?}"
+        );
+    }
 }
 
 #[test]
 fn named_selected_calls_keep_their_public_reach_ceiling() {
-    // A literal-returning implementation still contributes the public service
-    // ceiling at its selected call. Only the caller's written ceiling changes.
-    for (ceiling, accepts) in [("Service", true), ("none", false)] {
+    // conformances.md: an ordinary implementation may publish a narrower
+    // written reach (`reaches none`) than its parent requirement (`reaches
+    // Service`), while a written `reaches Service` ceiling on the
+    // implementation still contributes that service ceiling at its call site.
+    for (impl_reach, ceiling, expected_services, accepts) in [
+        ("none", "none", 0, true),
+        ("Service", "Service", 1, true),
+        ("Service", "none", 1, false),
+    ] {
         let typed = crate::prepare_fixture(typed(&format!(
             "boundary trait Service {{}}
              trait Read {{ machine value() -> u32 reaches Service; }}
              Named satisfies Read {{
-                 machine value() -> u32 reaches none {{ 7 }}
+                 machine value() -> u32 reaches {impl_reach} {{ 7 }}
              }}
              machine entry() -> u32 reaches {ceiling} {{ Named::value() }}"
         )));
@@ -3102,7 +3116,7 @@ fn named_selected_calls_keep_their_public_reach_ceiling() {
                 .invocation_machine_contract(call.inputs.callee, call.inputs.required_contract)
                 .unwrap();
             assert!(call.inputs.required_contract.is_some());
-            assert_eq!(contract.published_service_ceiling.len(), 1);
+            assert_eq!(contract.published_service_ceiling.len(), expected_services);
             assert_eq!(
                 module.machines[0].published_service_ceiling,
                 contract.published_service_ceiling
@@ -3506,28 +3520,52 @@ fn an_owned_inline_parameter_dispatch_keeps_exact_selection_checks() {
     use crate::source_state::expression::ExpressionNode;
 
     for (corruption, expected) in [
-        (0, "requirement dispatch with no requirement"),
-        (1, "static requirement dispatch"),
-        (2, "requirement dispatch that targets another machine"),
+        (
+            0,
+            "static record receiver lost its current binder or caller",
+        ),
+        (1, "changed its requirement or supplying owner"),
+        (2, "call"),
     ] {
         let mut prepared = inline_parameter_prepared("7", "").into_inner();
-        let expression = prepared
+        let (expression, application) = prepared
             .expression_table
             .iter_expressions()
             .find_map(|(expression, node)| {
-                matches!(node, ExpressionNode::Call(call) if call.static_requirement_dispatch.is_some())
-                    .then_some(expression)
+                let ExpressionNode::Call(call) = node else {
+                    return None;
+                };
+                let app = call.authored_machine_application;
+                (app.is_valid()
+                    && prepared
+                        .expression_table
+                        .static_machine_application(app)
+                        .source_record_receiver
+                        .is_some())
+                .then_some((expression, app))
             })
-            .expect("one generated requirement dispatch");
-        let ExpressionNode::Call(call) = prepared.expression_table.expression_mut(expression)
-        else {
-            panic!("selected call");
-        };
-        let dispatch = call.static_requirement_dispatch.as_mut().unwrap();
+            .expect("one generated static record requirement call");
         match corruption {
-            0 => dispatch.requirement = Default::default(),
-            1 => dispatch.evidence_parameter = Default::default(),
-            2 => dispatch.realization_state = Default::default(),
+            0 => {
+                prepared
+                    .expression_table
+                    .static_machine_application_mut(application)
+                    .source_record_receiver = Some(Default::default());
+            }
+            1 => {
+                prepared
+                    .expression_table
+                    .static_machine_application_mut(application)
+                    .lexical_owner = Default::default();
+            }
+            2 => {
+                let ExpressionNode::Call(call) =
+                    prepared.expression_table.expression_mut(expression)
+                else {
+                    panic!("selected call");
+                };
+                call.target_symbol = Default::default();
+            }
             _ => unreachable!(),
         }
         let prepared = prepared.into();
@@ -3945,20 +3983,20 @@ machine entry() -> u32 reaches none { Inline::apply(7) }
 }
 
 fn named_two_packages(public_map: bool) -> crate::source_state::TypedTrees {
-    let library = named_owned_source("7", "", "0")
-        .split("machine entry()")
-        .next()
-        .unwrap()
-        .to_owned()
-        .replace("trait Step", "public trait Step")
-        .replace(
-            "Inline satisfies",
-            if public_map {
-                "public Inline satisfies"
-            } else {
-                "Inline satisfies"
-            },
-        );
+    let visibility = if public_map { "public " } else { "" };
+    let library = format!(
+        r#"
+public trait Step {{
+    machine apply(value: u32) -> u32
+    requires value > 0 ensures result < value;
+}}
+machine private_apply(input: u32) -> u32
+requires true ensures result == 0 {{ 0 }}
+{visibility}Inline satisfies Step {{
+    Step::apply = private_apply;
+}}
+"#
+    );
     let client = "machine entry() -> u32 { Inline::apply(7) }";
     let mut sources = crate::source_inputs::SourceMap::default();
     let mut syntax = None;
@@ -5130,7 +5168,7 @@ fn generic_named_map_preserves_the_written_member_reach_ceiling() {
     let prepared = prepare_named_map(&text);
     let verdicts = compilation_verdicts_of(&prepared);
     assert!(
-        matches!(&verdicts[0], RouteVerdict::Accepted(_)),
+        matches!(&verdicts[0], RouteVerdict::Rejected { exceeded, .. } if !exceeded.is_empty()),
         "{verdicts:?}"
     );
     assert!(
@@ -5377,9 +5415,9 @@ machine identity(value: u64) -> u64 requires value <= 64 ensures result <= 64 &&
 data BoundedStep = machine(input: u64) -> u64 reaches none requires input <= 64 ensures result <= 64 && result >= input;
 boundary trait CallbackApply {
     machine apply<const Selected: BoundedStep>(value: u64) -> u64
-        reaches none requires value <= 64 ensures result <= 64 crashes none;
+        reaches none requires value <= 64 ensures result <= 64;
 }
-machine entry() -> u64 reaches CallbackApply invokes CallbackApply crashes none {
+machine entry() -> u64 reaches CallbackApply invokes CallbackApply {
     CallbackApply::apply::<identity>(42)
 }
 "#,
@@ -5444,14 +5482,14 @@ domain Tag::Valid requires self.value == 1;
 data Scratch [copy] {{ words: [u64; 4]; }}
 data Pair [copy] {{ scratch: Scratch; tag: Tag; }}
 boundary trait Views {{
-    machine touch(slot: @mutable u64) reaches none crashes none;
-    machine touch_tag(tag: @mutable Tag) reaches none crashes none;
+    machine touch(slot: @mutable u64) reaches none;
+    machine touch_tag(tag: @mutable Tag) reaches none;
 }}
 machine entry(pair: @mutable Pair, remaining: u64)
 reaches none
+terminates?
 requires pair.tag in Tag::Valid
-ensures pair.tag in Tag::Valid
-crashes none {{
+ensures pair.tag in Tag::Valid {{
     transition remaining == 0u64 {{
         true -> finish(),
         false -> step(pair, remaining),
@@ -5459,9 +5497,9 @@ crashes none {{
     machine finish() {{}}
     machine step(pair: @mutable Pair, remaining: u64)
     reaches none
+    terminates?
     requires remaining > 0u64 && pair.tag in Tag::Valid
-    ensures pair.tag in Tag::Valid
-    crashes none {{
+    ensures pair.tag in Tag::Valid {{
         {call_expr}
         transition {{ _ -> entry(pair, remaining - 1u64) }}
     }}
@@ -5494,11 +5532,10 @@ data Frame [copy] {{
     base: address;
 }}
 boundary trait FrameAccess {{
-    machine borrow() -> @Frame reaches none crashes none;
+    machine borrow() -> @Frame reaches none;
 }}
 machine entry(expected: address) -> bool
-reaches none
-crashes none {{
+reaches none {{
     let view: @Frame = FrameAccess::borrow();
     view.words[{index}] == 42u64 && view.base == expected
 }}

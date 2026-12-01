@@ -332,6 +332,17 @@ fn specialize_application_with_mode(
         }
         operands.push(operand);
     }
+    if operands.iter().any(|operand| {
+        matches!(
+            operand.value,
+            StaticMachineBindingValue::RuntimeValue { .. }
+        )
+    }) && program
+        .machine_by_symbol(callee)
+        .is_some_and(|machine| is_erased_proof_machine(program, machine))
+    {
+        return Ok(None);
+    }
     Operand::require_nominal_callbacks(program, parameters, &operands, supplying_owner)?;
     // Explicit groups keep the original callable's formals and the caller's
     // supplying scope. Authenticate that relation before copying; absent groups
@@ -863,4 +874,29 @@ pub(super) fn bound_arguments(
     }
     Operand::require_nominal_callbacks(program, parameters, &operands, supplying_owner)?;
     Ok(operands)
+}
+
+/// An erased proof/theorem machine has no return value, at least one entry
+/// parameter, and every entry parameter marked `[erased]`. Its value binders
+/// are logical quantifiers read directly by Stage 05's theorem reader, never
+/// runtime parameters promoted into a shared executable body.
+fn is_erased_proof_machine(
+    program: &TypedTrees,
+    machine: &crate::source_state::machine::Machine,
+) -> bool {
+    program
+        .machine_states(machine)
+        .first()
+        .is_some_and(|entry| {
+            !entry.return_type.is_valid()
+                && program
+                    .state_parameters
+                    .span(entry.parameters)
+                    .is_some_and(|formals| {
+                        !formals.is_empty()
+                            && formals.iter().all(|formal| {
+                                formal.relevance == language_core::BindingRelevance::Erased
+                            })
+                    })
+        })
 }

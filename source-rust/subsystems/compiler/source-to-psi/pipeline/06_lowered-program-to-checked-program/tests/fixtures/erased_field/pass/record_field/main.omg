@@ -8,5 +8,5 @@ machine main() crashes? Trap {
     let picked: u64 = pick(tagged);
     transition picked == 5 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

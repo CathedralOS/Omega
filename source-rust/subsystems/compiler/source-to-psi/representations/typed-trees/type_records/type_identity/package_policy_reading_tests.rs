@@ -1119,7 +1119,11 @@ pub(crate) mod witnesses {
             &b"bytes"[..],
         )));
         add(fixture, "string", string, &[]);
-        for operator in [UnaryOperator::BitwiseNot, UnaryOperator::LogicalNot] {
+        for operator in [
+            UnaryOperator::BitwiseNot,
+            UnaryOperator::LogicalNot,
+            UnaryOperator::Dereference,
+        ] {
             let operand = fixture.name("WIDTH");
             let unary = fixture.expression(ExpressionNode::Unary(TableUnaryExpression {
                 operator,

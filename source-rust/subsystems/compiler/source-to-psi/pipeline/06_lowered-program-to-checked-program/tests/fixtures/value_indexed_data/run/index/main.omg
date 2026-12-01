@@ -14,5 +14,5 @@ machine main() crashes? Trap {
     let index: Index<5> = Index { value: 4u32 };
     transition index.value == 4 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

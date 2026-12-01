@@ -35,6 +35,7 @@ pub(super) fn expression(
         IndexForm::String => reader.leaf_byte_atom(visitor).map(|_| ()),
         IndexForm::BitwiseNot
         | IndexForm::LogicalNot
+        | IndexForm::Dereference
         | IndexForm::Borrow
         | IndexForm::CaseComponent
         | IndexForm::MutableBorrow

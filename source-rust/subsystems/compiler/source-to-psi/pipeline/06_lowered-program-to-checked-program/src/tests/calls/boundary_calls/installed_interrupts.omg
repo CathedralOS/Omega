@@ -1,6 +1,7 @@
 use {omega}/language/core/static_interrupt.omg;
 use {omega}/language/core/interrupt.omg;
 use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 data First { lock: AtomicU32; }
 data Second { lock: AtomicU32; }
@@ -24,7 +25,7 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
         |layout|::layout_plan_place_private::<TimerSlot>(base, 8)
     }
 }
-TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, Timer::tick> {}
+TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, |reflect|::callable(Timer::tick)> {}
 
 machine install_first<
     const Valid: |static_interrupt|::StaticInterruptTablePredicate<InterruptTable>,

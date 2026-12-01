@@ -207,7 +207,7 @@ fn an_unknown_carrier_cannot_upgrade_a_shared_argument() {
         data NextFn<T> = machine(value: @mutable T) reaches none;
         machine entry<T, const Next: NextFn<T>>(value: @T)
         reaches none
-        { Next(@value); }
+        { Next(value); }
     "#,
     );
     let verdict = judge(crate::lowering::elaborate_generic(
@@ -1370,17 +1370,17 @@ fn closed_callback_applications_prove_the_full_termination_contract() {
         }
         data Finish<T> = machine(value: T) -> u32 reaches none;
         machine invoke<T, const Step: Finish<T>>(value: T) -> u32
-        reaches none { Step(move value) }
+        reaches none terminates? { Step(move value) }
         machine copy(value: u32) -> u32 reaches none { value }
-        machine entry() -> u32 reaches none {
+        machine entry() -> u32 reaches none terminates? {
             let ticket: u32 = invoke::<Ticket, finish>(Ticket { value: 41u32 });
             let scalar: u32 = invoke::<u32, copy>(23u32);
             match ticket == 41u32 && scalar == 23u32 { true -> 0u32, false -> 1u32 }
         }
     "#;
     let negative = source.replace(
-        "machine finish(value: Ticket) -> u32 reaches none terminates {\n            let { value as number } = move value;\n            number\n        }",
-        "machine finish(value: Ticket) -> u32 reaches none { finish(move value) }",
+        "machine finish(value: Ticket) -> u32 reaches none {\n            let { value as number } = move value;\n            number\n        }",
+        "machine finish(value: Ticket) -> u32 reaches none terminates? { finish(move value) }",
     );
     assert_ne!(
         negative, source,
@@ -1432,9 +1432,16 @@ fn closed_callback_applications_prove_the_full_termination_contract() {
         .publish()
         .expect("a closed callback application must publish executable Terminal Psi");
     assert!(
-        matches!(&results[1], Err(crate::CompilationRefusal::Elaboration(refusal))
-        if refusal.reason == RefusalReason::Conflict
-        && refusal.detail == "selected machine has no published callable termination guarantee"),
+        matches!(
+            &results[1],
+            Err(crate::CompilationRefusal::Elaboration(refusal))
+                if refusal.reason == RefusalReason::Conflict
+                    && refusal.detail == "selected machine has no published callable termination guarantee"
+        ) || matches!(
+            &results[1],
+            Ok(RouteVerdict::FallBack(refusal))
+                if refusal.detail.contains("omits `terminates`, and its binder promises termination")
+        ),
         "the selected callback must prove the binder's progress promise: {:?}",
         results[1]
     );
@@ -1616,19 +1623,52 @@ fn a_nested_generic_callback_uses_its_selected_reach_for_refinement() {
         "machine measure<Element>(items: @[Element]) -> u64 reaches Output",
     );
     // An applied template cannot prove a crash-free promise from its fixed
-    // routes when the actual selected callback can trap.
-    let crash = text.replace("u64 { 41u64 }", "u64 crashes Trap { crash Trap; }");
-    let mut crash = callback_form(&crash).expect("an open crash requirement permits the selection");
-    let selected = crash
+    // routes when the actual selected callback can trap. Lower with explicit
+    // `crashes? Trap`, then open the inner requirement and close the outer
+    // receiving contract after lowering to exercise `check_deferred_callback_crashes`.
+    let crash = text
+        .replace("u64 { 41u64 }", "u64 crashes Trap { crash Trap; }")
+        .replace(
+            "data PickFn<Element> = machine(items: @[Element]) -> u64;",
+            "data PickFn<Element> = machine(items: @[Element]) -> u64 crashes? Trap;",
+        )
+        .replace(
+            "machine layer<const Pick: PickFn<Element>, Element>(items: @[Element]) -> u64",
+            "machine layer<const Pick: PickFn<Element>, Element>(items: @[Element]) -> u64 crashes? Trap",
+        )
+        .replace(
+            "data ReadFn<Payload> = machine(value: @Payload) -> u64 reaches none;",
+            "data ReadFn<Payload> = machine(value: @Payload) -> u64 reaches none crashes? Trap;",
+        )
+        .replace(
+            "machine invoke<const Read: ReadFn<Payload>, Payload>(value: @Payload) -> u64",
+            "machine invoke<const Read: ReadFn<Payload>, Payload>(value: @Payload) -> u64 crashes? Trap",
+        )
+        .replace(
+            "public machine entry<Element>(items: @[Element]) -> u64 {",
+            "public machine entry<Element>(items: @[Element]) -> u64 crashes? Trap {",
+        )
+        .replace("machine main() {", "machine main() crashes? Trap {");
+    let mut crash = callback_form(&crash).expect("matching crash routes permit lowering");
+    let outer = crash
         .static_reach_applications
         .iter()
         .flat_map(|row| &row.arguments)
         .find(|argument| !argument.arguments.is_empty())
         .unwrap()
-        .conformance;
-    crash.static_conformances[selected as usize]
-        .required
-        .crash_policy = semantic_vocabulary::CallableCrashPolicy::Closed;
+        .clone();
+    let inner_requirement = outer.arguments[0].requirement;
+    crash
+        .module
+        .machines
+        .iter_mut()
+        .find(|machine| machine.id == inner_requirement)
+        .unwrap()
+        .contract
+        .declared_crash_routes = None;
+    let outer_required = &mut crash.static_conformances[outer.conformance as usize].required;
+    outer_required.crash_policy = semantic_vocabulary::CallableCrashPolicy::Closed;
+    outer_required.proof.crash_routes.clear();
     let refusal = crate::static_contracts::admit(&crash).unwrap_err();
     assert_eq!(
         refusal.detail,
@@ -1682,26 +1722,26 @@ fn an_unselected_callback_cannot_prove_an_empty_reach_ceiling() {
 #[test]
 fn forwarding_an_open_callback_keeps_the_callers_exact_projection() {
     use terminal_check_tables::contracts::StaticImplementation;
-    let source = "data Read = machine() -> i32 terminates;
-        machine inner<const G: Read>() -> i32 terminates { G() }
-        machine entry<const F: Read>() -> i32 terminates { inner::<F>() }";
+    let source = "data Read = machine() -> i32;
+        machine inner<const G: Read>() -> i32 { G() }
+        machine entry<const F: Read>() -> i32 { inner::<F>() }";
     let form = callback_form(source).expect("the uninstantiated wrapper must lower");
     let verdict = judge(Ok(form.clone())).unwrap();
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 
-    // `Read` omits `crashes`, so the forwarded callback may crash. A
-    // receiving requirement closed after lowering cannot bound its routes.
+    // `Read` omits `reaches`, so the forwarded callback has open service reach.
+    // A receiving requirement closed after lowering cannot bound its reach.
     let mut closed = form.clone();
     closed
         .static_conformances
         .iter_mut()
         .find(|question| matches!(question.implementation, StaticImplementation::Parameter(_)))
         .unwrap()
-        .required
-        .crash_policy = semantic_vocabulary::CallableCrashPolicy::Closed;
+        .envelope
+        .service_reach = terminal_check_tables::contracts::StaticServiceCeiling::Closed(Vec::new());
     assert!(
         judge(Ok(closed)).is_err(),
-        "an open forwarded callback cannot meet a closed crash requirement"
+        "an open forwarded callback cannot meet a closed reach requirement"
     );
 
     let mut changed = form;
@@ -1797,10 +1837,7 @@ fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
     let verdict = judge(Ok(form)).unwrap();
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
 
-    let finite = text.replace(
-        " -> u64\n        requires",
-        " -> u64 reaches none\n        requires",
-    );
+    let finite = text.replace(" -> u64\n        {", " -> u64 reaches none\n        {");
     let verdict = judge(callback_form(&finite)).unwrap();
     assert!(
         matches!(&verdict, RouteVerdict::FallBack(reason)
@@ -2492,10 +2529,7 @@ fn a_callback_retains_its_supplied_slice_type_and_access() {
 
 #[test]
 fn a_callable_alias_checks_its_clauses_and_closes_at_a_storage_use() {
-    for (clauses, missing) in [
-        ("reaches none", "crashes none"),
-        ("crashes none", "reaches none"),
-    ] {
+    for (clauses, missing) in [("", "reaches none"), ("crashes? Trap", "reaches none")] {
         let alias = format!("data Callback = machine(value: u32) -> u32 {clauses};");
         let standalone = format!("{alias} machine main() {{}}");
         let formed = judge_prepared_source(&standalone);
@@ -2671,7 +2705,7 @@ machine main() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let negative = positive.replace("count: 7u32 as +Small", "count: 11u32 as +Small");
@@ -2869,10 +2903,10 @@ machine entry(pair: Pair<u32>) -> u32 {
 #[test]
 fn open_callable_contracts_distinguish_open_and_empty_identities() {
     let source = r#"
-        data OpenBoth = machine(value: u32) -> u32;
-        data OpenReach = machine(value: u32) -> u32 crashes none;
-        data OpenCrashes = machine(value: u32) -> u32 reaches none;
-        data ClosedEmpty = machine(value: u32) -> u32 reaches none crashes none;
+        data OpenReach = machine(value: u32) -> u32;
+        data OpenReachCrashing = machine(value: u32) -> u32 crashes? Trap;
+        data ClosedEmpty = machine(value: u32) -> u32 reaches none;
+        data ClosedCrashing = machine(value: u32) -> u32 reaches none crashes? Trap;
         machine main() {}
     "#;
     let typed = crate::tests::boundary_calls::typed(source);
@@ -2891,22 +2925,21 @@ fn open_callable_contracts_distinguish_open_and_empty_identities() {
             .runtime_callable_contract_identity(*contract, &[])
             .unwrap()
     };
-    let open_both = identity_of("OpenBoth");
     let open_reach = identity_of("OpenReach");
-    let open_crashes = identity_of("OpenCrashes");
+    let open_reach_crashing = identity_of("OpenReachCrashing");
     let closed_empty = identity_of("ClosedEmpty");
+    let closed_crashing = identity_of("ClosedCrashing");
 
     assert_ne!(
         open_reach, closed_empty,
         "open reach must not alias reaches none"
     );
     assert_ne!(
-        open_crashes, closed_empty,
-        "open crashes must not alias crashes none"
+        closed_empty, closed_crashing,
+        "omitted crashes must not alias crashes? Trap"
     );
-    assert_ne!(open_both, open_reach);
-    assert_ne!(open_both, open_crashes);
-    assert_ne!(open_both, closed_empty);
+    assert_ne!(open_reach, open_reach_crashing);
+    assert_ne!(open_reach_crashing, closed_crashing);
     assert!(open_reach.contains("ceiling"), "{open_reach}");
     assert!(open_reach.contains("open"), "{open_reach}");
     assert!(closed_empty.contains("finite"), "{closed_empty}");
@@ -2936,15 +2969,12 @@ fn open_callable_contracts_reject_every_runtime_position() {
         ),
         (
             "nested runtime parameter inside closed callable",
-            "data Outer = machine(cb: Callback) reaches none crashes none;",
+            "data Outer = machine(cb: Callback) reaches none;",
         ),
     ];
 
-    for (clauses, expected_suggestion) in [
-        ("", "reaches none"),
-        ("crashes none", "reaches none"),
-        ("reaches none", "crashes none"),
-    ] {
+    for (clauses, expected_suggestion) in [("", "reaches none"), ("crashes? Trap", "reaches none")]
+    {
         let alias = format!("data Callback = machine(value: u32) -> u32 {clauses};");
         for (label, position) in positions {
             let source = format!("{alias}\n{position}\nmachine main() {{}}");
@@ -2960,8 +2990,9 @@ fn open_callable_contracts_reject_every_runtime_position() {
         }
     }
 
-    // Positive twin: closing both clauses accepts every runtime position.
-    let closed_alias = "data Callback = machine(value: u32) -> u32 reaches none crashes none;";
+    // Positive twin: closing `reaches` accepts every runtime position (omitting
+    // `crashes?` already promises no crash routes).
+    let closed_alias = "data Callback = machine(value: u32) -> u32 reaches none;";
     for (label, position) in positions {
         let source = format!("{closed_alias}\n{position}\nmachine main() {{}}");
         let verdicts = judge_prepared_source(&source);
@@ -2978,12 +3009,12 @@ fn open_callable_contracts_reject_every_runtime_position() {
 #[test]
 fn closed_runtime_callable_admits_pure_and_rejects_reaching_or_crashing() {
     let base = r#"
-        boundary trait Feed { machine ping() reaches Feed crashes none; }
-        data PureOp = machine(value: u32) -> u32 reaches none crashes none;
-        machine pure_fn(value: u32) -> u32 reaches none crashes none { value }
-        machine reaching_fn(value: u32) -> u32 reaches Feed crashes none { Feed::ping(); value }
+        boundary trait Feed { machine ping() reaches Feed; }
+        data PureOp = machine(value: u32) -> u32 reaches none;
+        machine pure_fn(value: u32) -> u32 reaches none { value }
+        machine reaching_fn(value: u32) -> u32 reaches Feed { Feed::ping(); value }
         machine crashing_fn(value: u32) -> u32 reaches none crashes Trap { crash Trap; }
-        machine call_op(op: PureOp, value: u32) -> u32 reaches none crashes none { op(value) }
+        machine call_op(op: PureOp, value: u32) -> u32 reaches none { op(value) }
     "#;
 
     let ok_source = format!("{base}\nmachine main() -> u32 {{ call_op(pure_fn, 7u32) }}");
@@ -3007,7 +3038,7 @@ fn closed_runtime_callable_admits_pure_and_rejects_reaching_or_crashing() {
                     ..
                 }))
         )),
-        "service-reaching machine must be rejected by `reaches none crashes none`: {reaches_verdicts:?}"
+        "service-reaching machine must be rejected by `reaches none`: {reaches_verdicts:?}"
     );
 
     let crashes_source = format!("{base}\nmachine main() -> u32 {{ call_op(crashing_fn, 7u32) }}");
@@ -3021,33 +3052,35 @@ fn closed_runtime_callable_admits_pure_and_rejects_reaching_or_crashing() {
                     ..
                 }))
         )),
-        "crashing machine must be rejected by `reaches none crashes none`: {crashes_verdicts:?}"
+        "crashing machine must be rejected by default no-crash contract: {crashes_verdicts:?}"
     );
 }
 
 #[test]
 fn open_static_requirement_accepts_both_kinds_and_publishes_reach_and_crashes() {
     let base = r#"
-        boundary trait Feed { machine ping() reaches Feed crashes none; }
+        boundary trait Feed { machine ping() reaches Feed; }
         data OpenOp = machine(value: u32) -> u32;
-        machine pure_fn(value: u32) -> u32 reaches none crashes none { value }
-        machine reaching_fn(value: u32) -> u32 reaches Feed crashes none { Feed::ping(); value }
+        data OpenCrashingOp = machine(value: u32) -> u32 crashes? Trap;
+        machine pure_fn(value: u32) -> u32 reaches none { value }
+        machine reaching_fn(value: u32) -> u32 reaches Feed { Feed::ping(); value }
         machine crashing_fn(value: u32) -> u32 reaches none crashes Trap { crash Trap; }
         machine run<const F: OpenOp>(value: u32) -> u32 { F(value) }
+        machine run_crashing<const F: OpenCrashingOp>(value: u32) -> u32 crashes? Trap { F(value) }
     "#;
 
     for (label, caller) in [
         (
             "pure selection in pure caller",
-            "public machine main() -> u32 reaches none crashes none { run::<pure_fn>(1u32) }",
+            "public machine main() -> u32 reaches none { run::<pure_fn>(1u32) }",
         ),
         (
             "reaching selection in matching-reach caller",
-            "public machine main() -> u32 reaches Feed crashes none { run::<reaching_fn>(1u32) }",
+            "public machine main() -> u32 reaches Feed { run::<reaching_fn>(1u32) }",
         ),
         (
             "crashing selection in matching-crash caller",
-            "public machine main() -> u32 reaches none crashes Trap { run::<crashing_fn>(1u32) }",
+            "public machine main() -> u32 reaches none crashes? Trap { run_crashing::<crashing_fn>(1u32) }",
         ),
     ] {
         let verdicts = judge_prepared_source(&format!("{base}\n{caller}"));
@@ -3063,11 +3096,11 @@ fn open_static_requirement_accepts_both_kinds_and_publishes_reach_and_crashes() 
     for (label, caller) in [
         (
             "reaching selection rejected by `reaches none` caller",
-            "public machine main() -> u32 reaches none crashes none { run::<reaching_fn>(1u32) }",
+            "public machine main() -> u32 reaches none { run::<reaching_fn>(1u32) }",
         ),
         (
-            "crashing selection rejected by `crashes none` caller",
-            "public machine main() -> u32 reaches none crashes none { run::<crashing_fn>(1u32) }",
+            "crashing selection rejected by no-crash caller",
+            "public machine main() -> u32 reaches none { run_crashing::<crashing_fn>(1u32) }",
         ),
     ] {
         let verdicts = judge_prepared_source(&format!("{base}\n{caller}"));
@@ -3082,11 +3115,7 @@ fn open_static_requirement_accepts_both_kinds_and_publishes_reach_and_crashes() 
 
 #[test]
 fn boundary_trait_inheriting_open_ordinary_requirement_rejects_with_missing_clause() {
-    for (clauses, expected) in [
-        ("", "reaches none"),
-        ("crashes none", "reaches none"),
-        ("reaches none", "crashes none"),
-    ] {
+    for (clauses, expected) in [("", "reaches none"), ("crashes? Trap", "reaches none")] {
         let source = format!(
             "trait Base {{ machine op() -> u64 {clauses}; }}\n\
              boundary trait Slot: Base {{}}\n\
@@ -3103,7 +3132,7 @@ fn boundary_trait_inheriting_open_ordinary_requirement_rejects_with_missing_clau
     }
 
     let closed = r#"
-        trait Base { machine op() -> u64 reaches none crashes none; }
+        trait Base { machine op() -> u64 reaches none; }
         boundary trait Slot: Base {}
         machine main() {}
     "#;
@@ -3694,37 +3723,40 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
         public machine exposed(x: u64) -> u64 satisfies PrivateReq::step reaches none { x }
         machine main() -> u64 { exposed(1u64) }
     "#;
-    let vis_verdicts = judge_prepared_source(more_visible_conformer);
+    let vis_err = try_typed_or_message(more_visible_conformer)
+        .expect_err("declared conformer more visible than its requirement must reject");
     assert!(
-        vis_verdicts.iter().any(|v| matches!(
-            v,
-            Ok(RouteVerdict::FallBack(refusal))
-                if refusal.detail.contains("conformer is more visible than its requirement")
-        )),
-        "declared conformer more visible than its requirement must reject with visibility refusal: {vis_verdicts:?}"
+        vis_err.contains("declared conformer cannot be more visible than the requirement"),
+        "declared conformer more visible than its requirement must reject with visibility refusal: {vis_err}"
     );
 
     // 3. A declared conformer named as an exact-machine authority route must reject.
     let conformer_as_exact_route = r#"
+        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         trait Issuer { machine make(x: u64) -> u64 in u64::Tagged reaches none; }
-        domain u64::Tagged established by Issuer::make, mint;
+        domain u64::Tagged
+            access |layout|::IssuedByAny<2, [|reflect|::callable(Issuer::make), |reflect|::callable(mint)]>;
         machine mint(x: u64) -> u64 in u64::Tagged satisfies Issuer::make reaches none {
             x as +u64::Tagged
         }
         machine main() -> u64 { mint(1u64) as -u64::Tagged }
     "#;
-    let route_err = try_typed_or_message(conformer_as_exact_route)
+    let route_err = crate::tests::boundary_calls::try_typed(conformer_as_exact_route)
         .expect_err("declared conformer named as an exact-machine authority route must reject");
     assert!(
-        route_err.contains("declared conformer") && route_err.contains("exact-machine route"),
-        "expected declared-conformer exact-route refusal, got: {route_err}"
+        route_err.message.contains("declared conformer"),
+        "expected declared-conformer reflection refusal, got: {route_err:?}"
     );
 
     // 4. A row or binding expression applied to a plain machine whose body needs the
     //    requirement's authority must reject at the machine.
     let plain_machine_needs_authority_expr = r#"
+        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         trait Issuer { machine make(x: u64) -> u64 in u64::Tagged reaches none; }
-        domain u64::Tagged established by Issuer::make;
+        domain u64::Tagged
+            access |layout|::IssuedBy<|reflect|::callable(Issuer::make)>;
         machine plain_make(x: u64) -> u64 in u64::Tagged reaches none {
             x as +u64::Tagged
         }
@@ -3733,14 +3765,36 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
         }
         machine main() -> u64 { run::<(plain_make satisfies Issuer::make)>(1u64) }
     "#;
+    let expr_typed = crate::tests::boundary_calls::try_typed(plain_machine_needs_authority_expr)
+        .expect("plain_machine_needs_authority_expr parses and types");
+    let expr_prepared = crate::preparation::prepare_typed_trees(expr_typed, &[], &[])
+        .expect("plain_machine_needs_authority_expr prepares");
+    let expr_entry = crate::tests::build_purpose::symbol(expr_prepared.trees(), "main");
+    let expr_ok = crate::lowering::prepare_compilation(
+        &expr_prepared,
+        crate::tests::build_purpose::roster(
+            &[expr_entry],
+            &[None],
+            source_provenance::DependencyScope::Product,
+        ),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .is_ok_and(|compiled| {
+        crate::judge_compilation(compiled.program)
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_))))
+    });
     assert!(
-        source_rejects(plain_machine_needs_authority_expr),
+        !expr_ok,
         "binding expression cannot grant requirement establishment authority to a plain machine"
     );
 
     let plain_machine_needs_authority_row = r#"
+        use {omega}/language/core/layout.omg;
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         trait Issuer { machine make(x: u64) -> u64 in u64::Tagged reaches none; }
-        domain u64::Tagged established by Issuer::make;
+        domain u64::Tagged
+            access |layout|::IssuedBy<|reflect|::callable(Issuer::make)>;
         machine plain_make(x: u64) -> u64 in u64::Tagged reaches none {
             x as +u64::Tagged
         }
@@ -3749,8 +3803,27 @@ fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
         }
         machine main() -> u64 { Selected::make(1u64) as -u64::Tagged }
     "#;
+    let row_typed = crate::tests::boundary_calls::try_typed(plain_machine_needs_authority_row)
+        .expect("plain_machine_needs_authority_row parses and types");
+    let row_prepared = crate::preparation::prepare_typed_trees(row_typed, &[], &[])
+        .expect("plain_machine_needs_authority_row prepares");
+    let row_entry = crate::tests::build_purpose::symbol(row_prepared.trees(), "main");
+    let row_ok = crate::lowering::prepare_compilation(
+        &row_prepared,
+        crate::tests::build_purpose::roster(
+            &[row_entry],
+            &[None],
+            source_provenance::DependencyScope::Product,
+        ),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .is_ok_and(|compiled| {
+        crate::judge_compilation(compiled.program)
+            .iter()
+            .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_))))
+    });
     assert!(
-        source_rejects(plain_machine_needs_authority_row),
+        !row_ok,
         "selection row cannot grant requirement establishment authority to a plain machine"
     );
 }

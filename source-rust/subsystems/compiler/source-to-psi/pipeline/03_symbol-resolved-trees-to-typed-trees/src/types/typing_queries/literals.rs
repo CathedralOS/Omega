@@ -164,6 +164,11 @@ pub(crate) fn scoped_expression_type_reference(
                             }
                             _ => None,
                         }
+                    } else if let Ok(Some(bound)) =
+                        program.named_bound_callable_selection(constant.symbol)
+                        && bound.type_reference.is_valid()
+                    {
+                        Some(bound.type_reference)
                     } else {
                         None
                     }
