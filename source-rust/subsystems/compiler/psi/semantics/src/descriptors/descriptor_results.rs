@@ -82,7 +82,7 @@ pub(crate) mod invocation;
 mod private_parameters;
 pub use private_parameters::PrivateStorage;
 pub(crate) mod provider_invocation;
-pub use provider_invocation::provider_invocation;
+pub use provider_invocation::{owned_activation_prepare_invocation, provider_invocation};
 pub(crate) use provider_invocation::{
     provider_invocation_with_write_effect, provider_outputs_cover_writable_slots,
 };

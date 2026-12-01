@@ -176,6 +176,10 @@ pub fn caller_demand(
     let root_frame = frame_id(module, root)?;
     let mut report = Fnv1a::new();
     report.byte(0x59);
+    report.byte(match entry.storage {
+        TerminalActivationStorage::Fixed => 1,
+        TerminalActivationStorage::Split => 2,
+    });
     report.bytes(&prepare.commitment);
     report.bytes(&declaration.contract);
     let mut queue = vec![root.id];
@@ -196,6 +200,7 @@ pub fn caller_demand(
             .ok_or("prepared frame has no checked declaration")?;
         let identity = frame_id(module, body)?;
         report.u64(identity);
+        report.byte(u8::from(header.published_may_suspend));
         report.bytes(&header.contract);
         let mut children = Vec::new();
         let mut frontiers = Vec::new();
@@ -301,6 +306,7 @@ pub fn caller_demand(
             identity,
             machine_callable_identity: header.callable,
             entry: state,
+            may_suspend: header.published_may_suspend,
             states: vec![TerminalTaskFrameState {
                 state,
                 resident: Vec::new(),

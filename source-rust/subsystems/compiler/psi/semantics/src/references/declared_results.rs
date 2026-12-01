@@ -139,18 +139,6 @@ pub(crate) fn requirement_reference_result(
         }));
     }
     let declared = declared_reference_result(&module.types.structural_types, &machine.contract)?;
-    if let Some(result) = machine.contract.result.structural()
-        && crate::borrowed_result_leaves(
-            module.types.structural_types.iter(),
-            result.structural_type,
-            result.multiplicity,
-            declared.leaves,
-        )?
-        .iter()
-        .any(|leaf| !matches!(leaf.kind, crate::BorrowedResultLeafKind::Reference(_)))
-    {
-        return Err("requirement view result needs its admitted completion resource");
-    }
     Ok(Some(declared))
 }
 

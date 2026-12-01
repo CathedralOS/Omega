@@ -215,6 +215,11 @@ fn action(
     Ok(match operation {
         ActivationOperation::Prepare => {
             let s = owned_activation::prepare_shape(module, boundary)?;
+            if s.selected.storage == terminal_psi::TerminalActivationStorage::Split {
+                return Err(
+                    "activation storage plan Split has no native realization; Fixed is never substituted",
+                );
+            }
             A::Prepare {
                 storage: s.selected.storage,
                 worker: s.selected.entry_machine,

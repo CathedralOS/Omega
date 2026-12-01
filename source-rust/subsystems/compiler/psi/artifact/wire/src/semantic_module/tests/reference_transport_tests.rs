@@ -72,6 +72,7 @@ fn task_values_use_the_modules_storage_declaration() {
                     requirement_owner_package: None,
                     requirement_in_scope: true,
                     authored_requirement_identity: callable,
+                    storage: terminal_psi::TerminalActivationStorage::Fixed,
                 },
             ),
             report_fingerprint: 1,
@@ -95,6 +96,7 @@ fn task_values_use_the_modules_storage_declaration() {
                 identity: frame,
                 machine_callable_identity: callable,
                 entry,
+                may_suspend: false,
                 states: vec![TerminalTaskFrameState {
                     state: entry,
                     resident: Vec::new(),
@@ -107,6 +109,53 @@ fn task_values_use_the_modules_storage_declaration() {
         });
     let bytes = encode_module(&module).unwrap();
     assert_eq!(decode_module(&bytes).unwrap(), module);
+
+    // Scheduled task demands also preserve Split storage selections and enforce
+    // that non-suspending frames never call suspending frames.
+    let mut split_module = module.clone();
+    if let terminal_psi::TerminalActivationOrigin::TaskRuntime(selection) =
+        &mut split_module.execution.task_activation_demands[0].origin
+    {
+        selection.storage = terminal_psi::TerminalActivationStorage::Split;
+    }
+    let split_bytes = encode_module(&split_module).unwrap();
+    assert_eq!(decode_module(&split_bytes).unwrap(), split_module);
+
+    let mut invalid_callee = split_module;
+    let mut callee_hash = wire::fnv1a::Fnv1a::new();
+    callee_hash.byte(0x57);
+    callee_hash.string_terminated(invalid_callee.identities.text(entry).unwrap());
+    callee_hash.string_terminated(invalid_callee.identities.text(entry).unwrap());
+    let callee_frame = callee_hash.finish_or(1);
+    invalid_callee.execution.task_activation_demands[0].frames[0]
+        .calls
+        .push(terminal_psi::TerminalTaskFrameCall {
+            callee: callee_frame,
+        });
+    invalid_callee.execution.task_activation_demands[0]
+        .frames
+        .push(TerminalTaskFrame {
+            identity: callee_frame,
+            machine_callable_identity: entry,
+            entry,
+            may_suspend: true,
+            states: vec![TerminalTaskFrameState {
+                state: entry,
+                resident: Vec::new(),
+                crossing_arguments: Vec::new(),
+            }],
+            calls: Vec::new(),
+            unresolved_calls: Vec::new(),
+        });
+    invalid_callee.execution.task_activation_demands[0]
+        .frames
+        .sort_unstable_by_key(|frame| frame.identity);
+    assert!(matches!(
+        decode_module(&encode_raw(&invalid_callee).unwrap()),
+        Err(CodecError::MalformedStructuralFoundation(
+            "non-suspending task activation frame cannot call a suspending frame"
+        ))
+    ));
 
     // A different owner tag cannot turn a scheduled task into a
     // caller-controlled invocation of a body chosen by its local ID.

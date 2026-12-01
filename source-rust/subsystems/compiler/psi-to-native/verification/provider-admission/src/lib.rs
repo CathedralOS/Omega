@@ -73,7 +73,10 @@ pub use source_evaluated_bindings::{
     PreparedSourceEvaluatedBindings, SourceEvaluatedImportSettlement,
     prepare_source_evaluated_bindings,
 };
-pub use task_activations::validate_task_activations;
+pub use task_activations::{
+    ActivationDemandReport, ResidentExecutionChain, validate_shared_execution_capacity,
+    validate_task_activations,
+};
 pub use terminal_authority_permission_policy::{
     TerminalAuthorityPermissionPolicy, TerminalAuthorityPermissionPolicyRow,
     terminal_authority_permission_policy_with_rows,

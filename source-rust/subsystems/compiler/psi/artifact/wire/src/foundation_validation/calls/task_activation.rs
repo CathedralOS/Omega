@@ -73,9 +73,9 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
         let frames = demand
             .frames
             .iter()
-            .map(|frame| frame.identity)
-            .collect::<BTreeSet<_>>();
-        if frames.len() != demand.frames.len() || frames.contains(&0) {
+            .map(|frame| (frame.identity, frame.may_suspend))
+            .collect::<std::collections::BTreeMap<_, _>>();
+        if frames.len() != demand.frames.len() || frames.contains_key(&0) {
             return malformed("task activation frame roster repeats an identity");
         }
         let root = demand
@@ -87,6 +87,7 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             ))?;
         if root.machine_callable_identity != demand.machine_callable_identity
             || root.entry != demand.entry
+            || root.may_suspend != demand.may_suspend
         {
             return malformed("task activation root frame differs from its selected entry");
         }
@@ -128,8 +129,13 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
                 return malformed("task activation frame omits its entry state");
             }
             for call in &frame.calls {
-                if !frames.contains(&call.callee) {
+                let Some(&callee_may_suspend) = frames.get(&call.callee) else {
                     return malformed("task activation call has no callee frame");
+                };
+                if !frame.may_suspend && callee_may_suspend {
+                    return malformed(
+                        "non-suspending task activation frame cannot call a suspending frame",
+                    );
                 }
             }
             let mut coordinates = BTreeSet::new();

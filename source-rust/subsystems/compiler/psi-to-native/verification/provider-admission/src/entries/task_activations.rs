@@ -12,6 +12,9 @@ use terminal_psi::{TerminalIdentityIndex, TerminalIdentityTable, TerminalTaskAct
 use wire::fnv1a::Fnv1a;
 
 use arguments::TaskArgumentLayout;
+pub use stack::{
+    ActivationDemandReport, ResidentExecutionChain, validate_shared_execution_capacity,
+};
 use stack::{compose_task_stack_demand, project_wcsu_stack_plan};
 use storage::TaskStorage;
 
@@ -61,7 +64,7 @@ pub fn validate_task_activations(
             }
             terminal_psi::TerminalActivationOrigin::TaskRuntime(_) => None,
         };
-        check_plan(
+        let report = check_plan(
             demand,
             &module.identities,
             providers,
@@ -69,6 +72,15 @@ pub fn validate_task_activations(
             &storage,
             prepared,
         )?;
+        if report.storage == terminal_psi::TerminalActivationStorage::Split {
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "activation storage plan Split has no native realization on target `{}`; Fixed is never substituted",
+                    profile.target_name()
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]);
+        }
     }
     Ok(())
 }
@@ -80,8 +92,9 @@ fn check_plan(
     profile: target::TargetProfile,
     storage: &TaskStorage<'_>,
     prepared: Option<terminal_psi::TerminalPreparedActivationEntry>,
-) -> Result<(), Vec<Diagnostic>> {
+) -> Result<ActivationDemandReport, Vec<Diagnostic>> {
     let target = profile.native_target();
+    let selected_storage = demand.storage();
     match &demand.origin {
         terminal_psi::TerminalActivationOrigin::TaskRuntime(runtime) => {
             identity_text(identities, runtime.requirement_callable_identity)?;
@@ -114,12 +127,19 @@ fn check_plan(
         .iter()
         .map(|frame| storage.frame(frame, identities))
         .collect::<Result<Vec<_>, _>>()?;
-    let stack_demand =
-        compose_task_stack_demand(nonzero(demand.root_frame, "task-stack-frame")?, frames)
-            .map_err(plan_diagnostic)?;
+    let stack_demand = compose_task_stack_demand(
+        nonzero(demand.root_frame, "task-stack-frame")?,
+        selected_storage,
+        storage.control_header(),
+        frames,
+    )
+    .map_err(plan_diagnostic)?;
     let mut representation = Fnv1a::new();
     representation.byte(0x53);
-    representation.string_terminated("fixed-nonmoving-stack-v1");
+    representation.string_terminated(match selected_storage {
+        terminal_psi::TerminalActivationStorage::Fixed => "fixed-nonmoving-stack-v1",
+        terminal_psi::TerminalActivationStorage::Split => "split-conservative-frame-v1",
+    });
     representation.bytes(&target.wire_identity_bytes());
     let projection = project_wcsu_stack_plan(&stack_demand, representation.finish_or(1));
     carry::validate_crossing_identities(&demand.crossings).map_err(plan_diagnostic)?;
@@ -137,7 +157,7 @@ fn check_plan(
     for identity in [demand.machine_callable_identity, demand.entry] {
         identity_text(identities, identity)?;
     }
-    Ok(())
+    Ok(stack_demand.report)
 }
 
 fn identity_text(

@@ -65,6 +65,10 @@ impl<'a> TaskStorage<'a> {
         Ok((u64::from(shape.byte_size), u64::from(shape.alignment)))
     }
 
+    pub(super) const fn control_header(&self) -> (u64, u64) {
+        self.pointer
+    }
+
     pub(super) fn frame(
         &self,
         frame: &TerminalTaskFrame,
@@ -117,6 +121,7 @@ impl<'a> TaskStorage<'a> {
             .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
         let validation = task_stack_frame_validation_identity(
             identity,
+            frame.may_suspend,
             local_bytes,
             local_alignment,
             &calls,
@@ -124,6 +129,7 @@ impl<'a> TaskStorage<'a> {
         );
         validate_task_stack_frame_summary(TaskStackFrameSummary {
             frame: identity,
+            may_suspend: frame.may_suspend,
             local_bytes,
             alignment: local_alignment,
             validation,

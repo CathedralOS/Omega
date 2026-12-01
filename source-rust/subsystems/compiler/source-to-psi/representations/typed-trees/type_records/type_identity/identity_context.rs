@@ -1378,21 +1378,33 @@ fn normalize_type_identity_other(
             )
             .intern(program)
         }
-        TypeReferenceNode::Named { symbol, name } => Composite::new(
-            TypeForm::Named,
-            [IdentityPart::Text(normalize_const_or_nominal_name(
-                program,
-                if context.identifies_constructed_values() {
-                    program.implementation_value_head(*symbol)
-                } else {
-                    *symbol
-                },
-                name.as_str(),
-                Label::Name,
-                context,
-            ))],
-        )
-        .intern(program),
+        TypeReferenceNode::Named { symbol, name } => {
+            // A static machine argument in a call resolves to the machine's
+            // entry state, while a type application names the machine itself;
+            // both denote the same machine for type identity.
+            let mut symbol = if context.identifies_constructed_values() {
+                program.implementation_value_head(*symbol)
+            } else {
+                *symbol
+            };
+            if program.symbols.symbols().nodes().is_valid(symbol)
+                && program.symbols.get(symbol).kind == symbols::SymbolKind::State
+                && let Some((machine, _)) = program.unique_machine_by_entry_state_symbol(symbol)
+            {
+                symbol = machine.symbol;
+            }
+            Composite::new(
+                TypeForm::Named,
+                [IdentityPart::Text(normalize_const_or_nominal_name(
+                    program,
+                    symbol,
+                    name.as_str(),
+                    Label::Name,
+                    context,
+                ))],
+            )
+            .intern(program)
+        }
         TypeReferenceNode::Unit => text_identity(program, bare(TypeForm::Unit)),
     }
 }

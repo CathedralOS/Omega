@@ -24,7 +24,9 @@ pub(super) fn supports(
     backing: &RetainedBacking,
 ) -> Result<bool, TerminalInterpretError> {
     if selected.storage != TerminalActivationStorage::Fixed {
-        return Ok(false);
+        return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+            "activation storage plan Split has no realization in this executor; Fixed is never substituted",
+        ));
     }
     let demand = execution
         .program
@@ -241,6 +243,7 @@ mod tests {
             identity,
             machine_callable_identity: TerminalIdentityIndex(0),
             entry: TerminalIdentityIndex(1),
+            may_suspend: false,
             states: Vec::new(),
             calls: calls
                 .iter()

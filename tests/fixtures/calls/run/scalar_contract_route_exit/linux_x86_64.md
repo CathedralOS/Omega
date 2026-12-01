@@ -8,17 +8,17 @@ From this directory, publish the selected Build with the bundled library.
 omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
 ```
 
-The compiler built from `3745cbd04eede` (with format 319 changes) read 49 source files and published this fixture under semantic format marker 319 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `b18ef15379d12f4cd6a3b1d0843261c5a492d61b5e6e48fe2f215e0397fa0082`. `OMEGA_LIBRARY_ROOT` selected `source/library` from `3745cbd04eede`.
+The compiler built from `work/psi-activation-storage-plans-1` (parent `929b79dcd`) read 49 source files and published this fixture under semantic format marker 320 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `bcb3554ec635981df8a6840e0ddaa724b3de2a265b7af99b68eee496ab97cea7`. `OMEGA_LIBRARY_ROOT` selected `source/library`, tree `4fc4a9865f3071c6a429dabcf485a964fdd70f65`.
 
-Format 319 removes retired whole-trait dynamic dispatch section 25 (`dynamic_dispatch`) and operation tags `109` (`SelectImplementation`) and `110` (`CallDynamic`), leaving machine values and `some` packages as the sole dynamic dispatch representation.
+Format 320 adds `storage` (`Fixed` / `Split`) to `TaskRuntime` activation origins and `may_suspend` to `TerminalTaskFrame` rows in task-activation demand records.
 
 | Input or receipt | Digest |
 | --- | --- |
-| Canonical artifact manifest | `2bb270c7faf18f60aa86563ab317b354f16051b04968de86560591eb444a9f79` |
-| Saved file SHA-256, 226571 bytes | `c792a115959173213762d0b8bfa1c216906f4b6b51be2290466058e0e823a075` |
+| Canonical artifact manifest | `760b92d741e58fcc110b088f278908d4fc8489aea59d9fa02d74135fdfccc0bc` |
+| Saved file SHA-256, 226617 bytes | `ad9ded79b12d0f3f805821794586227b754263e049cffcdb388e3c4cfbc3e2ac` |
 | main.omg SHA-256 | `073768333496caabb3c28a753482d2888a9a527b0765f7f12941332eba6c8e58` |
 | build.omg SHA-256 | `95e9fe2fa4d640385511dfecef410202674234e1fd9181a02caaea77cc862e54` |
-| `source/library/system/targets/linux_x86_64/entry.omg` SHA-256 | `6cb0c25835eaa2cbebd60015e10f7c8c2b9e87b95ca691186ffefdc3b90e8993` |
+| `source/library/system/targets/linux_x86_64/entry.omg` SHA-256 | `06a1323c0e9b52df06c2b9aceda1820575984d31dae07d73ec0ea48450072e79` |
 
 ## Historical wire specimen
 

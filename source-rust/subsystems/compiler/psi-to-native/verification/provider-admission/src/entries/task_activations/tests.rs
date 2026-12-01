@@ -1,4 +1,7 @@
-use super::{TaskStorage, check_plan};
+use super::{
+    ActivationDemandReport, ResidentExecutionChain, TaskStorage, check_plan,
+    validate_shared_execution_capacity,
+};
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow, ServiceMethod};
 use build_providers::selections::SelectedProviderPlanFacts;
 use target::TargetProfile;
@@ -47,6 +50,7 @@ fn demands() -> (Vec<TerminalTaskActivationDemand>, TerminalIdentityTable) {
         identity: 7,
         machine_callable_identity: job,
         entry: job,
+        may_suspend: true,
         states: vec![],
         calls: vec![],
         unresolved_calls: vec![],
@@ -60,6 +64,7 @@ fn demands() -> (Vec<TerminalTaskActivationDemand>, TerminalIdentityTable) {
                 requirement_owner_package: None,
                 requirement_in_scope: true,
                 authored_requirement_identity: start,
+                storage: TerminalActivationStorage::Fixed,
             },
         ),
         report_fingerprint: 1,
@@ -201,5 +206,144 @@ fn a_caller_demand_uses_its_reached_worker_and_storage_on_each_target() {
         check(&input[0], Some(other_storage), TargetProfile::LinuxX64).unwrap_err()[0]
             .message
             .contains("differs from its reached preparation")
+    );
+}
+
+#[test]
+fn fixed_and_split_plans_report_retained_and_execution_demand_separately() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+    let (mut input, identities) = demands();
+    let u64_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+    let u64_resident = TerminalTaskResidentValue {
+        value_type: TerminalTaskValueType::Scalar(u64_ty),
+        normalized_identity: input[0].entry,
+    };
+    // Root frame can suspend (small local frame); non-suspending leaf chain holds 16 u64 values.
+    let callable = input[0].machine_callable_identity;
+    let entry = input[0].entry;
+    let helper_id = 19u64;
+    let leaf_id = 23u64;
+    let deep_residents = vec![u64_resident.clone(); 8];
+    input[0].frames[0].calls = vec![TerminalTaskFrameCall { callee: helper_id }];
+    input[0].frames.push(TerminalTaskFrame {
+        identity: helper_id,
+        machine_callable_identity: callable,
+        entry,
+        may_suspend: false,
+        states: vec![TerminalTaskFrameState {
+            state: entry,
+            resident: deep_residents.clone(),
+            crossing_arguments: vec![],
+        }],
+        calls: vec![TerminalTaskFrameCall { callee: leaf_id }],
+        unresolved_calls: vec![],
+    });
+    input[0].frames.push(TerminalTaskFrame {
+        identity: leaf_id,
+        machine_callable_identity: callable,
+        entry,
+        may_suspend: false,
+        states: vec![TerminalTaskFrameState {
+            state: entry,
+            resident: deep_residents,
+            crossing_arguments: vec![],
+        }],
+        calls: vec![],
+        unresolved_calls: vec![],
+    });
+
+    let storage = TaskStorage::new(
+        std::iter::empty(),
+        Default::default(),
+        TargetProfile::LinuxX64,
+    )
+    .unwrap();
+    let fixed_report = check_plan(
+        &input[0],
+        &identities,
+        &provider(),
+        TargetProfile::LinuxX64,
+        &storage,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        fixed_report,
+        ActivationDemandReport {
+            storage: TerminalActivationStorage::Fixed,
+            retained_bytes: 152,
+            retained_alignment: 8,
+            execution_bytes: 0,
+            execution_alignment: 1,
+            conservative_whole_frame_retained: false,
+        }
+    );
+
+    let mut split_demand = input[0].clone();
+    let TerminalActivationOrigin::TaskRuntime(runtime) = &mut split_demand.origin else {
+        panic!("expected TaskRuntime origin");
+    };
+    runtime.storage = TerminalActivationStorage::Split;
+    let split_report = check_plan(
+        &split_demand,
+        &identities,
+        &provider(),
+        TargetProfile::LinuxX64,
+        &storage,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        split_report,
+        ActivationDemandReport {
+            storage: TerminalActivationStorage::Split,
+            retained_bytes: 8,
+            retained_alignment: 8,
+            execution_bytes: 144,
+            execution_alignment: 8,
+            conservative_whole_frame_retained: true,
+        }
+    );
+    assert!(split_report.retained_bytes < fixed_report.retained_bytes);
+    assert_eq!(
+        split_report.retained_bytes + split_report.execution_bytes,
+        fixed_report.retained_bytes
+    );
+
+    // A non-suspending frame calling a suspending frame must reject.
+    let mut bad = split_demand;
+    bad.frames[2].may_suspend = true;
+    let err = check_plan(
+        &bad,
+        &identities,
+        &provider(),
+        TargetProfile::LinuxX64,
+        &storage,
+        None,
+    )
+    .unwrap_err();
+    assert!(err[0].message.contains("non-suspending task stack frame"));
+}
+
+#[test]
+fn shared_execution_backing_rejects_worker_count_sizing_when_nested_resident_segments_exist() {
+    let workers = 2;
+    let chains = [
+        ResidentExecutionChain {
+            resident_segments: vec![4096],
+        },
+        // Child stepping or blocking native call keeps a nested resident segment live.
+        ResidentExecutionChain {
+            resident_segments: vec![4096, 2048],
+        },
+    ];
+    let worker_count_only = workers * 4096;
+    let err = validate_shared_execution_capacity(worker_count_only, workers, &chains).unwrap_err();
+    assert!(err.contains("nested resident segments"), "{err}");
+
+    let resident_sized = workers * (4096 + 2048);
+    assert_eq!(
+        validate_shared_execution_capacity(resident_sized, workers, &chains).unwrap(),
+        resident_sized
     );
 }

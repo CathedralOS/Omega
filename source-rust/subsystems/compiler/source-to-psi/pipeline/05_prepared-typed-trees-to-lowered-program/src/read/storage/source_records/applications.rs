@@ -407,13 +407,6 @@ pub(super) fn checked_source_application(
                         let supplied = scope
                             .supplied_type_reference(typed, *argument)
                             .map_err(|reason| malformed(machine, reason))?;
-                        let value = crate::source_state::canonical_const_argument_value(
-                            typed,
-                            supplied.reference,
-                        )
-                        .ok_or_else(|| {
-                            unavailable("record const argument has no canonical value")
-                        })?;
                         let bindings = parameters
                             .iter()
                             .zip(arguments)
@@ -427,17 +420,43 @@ pub(super) fn checked_source_application(
                                 )
                             },
                         );
-                        let boolean = matches!(typed.type_reference_table.type_reference(resolved_base),
-                            TypeReferenceNode::Named { symbol, .. } if typed.symbols.builtin_type_atom(*symbol) == Some(symbols::BuiltinTypeAtom::Bool));
-                        let matches_carrier = if boolean {
-                            value.type_name == "bool" && matches!(value.decode_encoding(), Some(application_identity::const_value::DecodedCanonicalConstValue::Boolean(_)))
+                        if let Some(value) = crate::source_state::canonical_const_argument_value(
+                            typed,
+                            supplied.reference,
+                        ) {
+                            let boolean = matches!(typed.type_reference_table.type_reference(resolved_base),
+                                TypeReferenceNode::Named { symbol, .. } if typed.symbols.builtin_type_atom(*symbol) == Some(symbols::BuiltinTypeAtom::Bool));
+                            let matches_carrier = if boolean {
+                                value.type_name == "bool" && matches!(value.decode_encoding(), Some(application_identity::const_value::DecodedCanonicalConstValue::Boolean(_)))
+                            } else {
+                                typed.type_identity_text(expected).as_deref()
+                                    == Some(value.type_name.as_str())
+                            };
+                            if !matches_carrier {
+                                return Err(unavailable(
+                                    "record const argument has another declared carrier",
+                                ));
+                            }
+                        } else if scope.admits_argument(typed, *argument)
+                            && let TypeReferenceNode::Named { symbol, .. } = typed
+                                .type_reference_table
+                                .type_reference(supplied.reference)
+                            && let Some(declared) = typed.data_type_parameter_by_symbol(*symbol)
+                            && let crate::source_state::data::TypeParameterKind::Const {
+                                type_reference: actual_carrier,
+                            } = declared.kind
+                        {
+                            let actual = supplied.scope.type_identity(typed, actual_carrier);
+                            if typed.type_identity_text(expected)
+                                != typed.type_identity_text(actual)
+                            {
+                                return Err(unavailable(
+                                    "record const argument has another declared carrier",
+                                ));
+                            }
                         } else {
-                            typed.type_identity_text(expected).as_deref()
-                                == Some(value.type_name.as_str())
-                        };
-                        if !matches_carrier {
                             return Err(unavailable(
-                                "record const argument has another declared carrier",
+                                "record const argument has no canonical value",
                             ));
                         }
                     }
