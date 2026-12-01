@@ -42,10 +42,11 @@ OtherLayout satisfies Layout<Other> { machine measure(value: Other) -> u64 { 0u6
             "{source}\ndata Holder {{ storage: Storage<Word, OtherLayout>; }}"
         ));
         let error = crate::lower_symbol_resolved_trees(&resolved).expect_err("wrong layout");
-        assert!(
-            error.message.contains("OtherLayout")
-                && error.message.contains("Layout")
-                && error.message.contains("Storage"),
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::DataApplicationInvalid,
+            )),
             "{}",
             error.message
         );
@@ -69,8 +70,11 @@ machine position<'input>(found: Maybe<Found<'input>>) -> u64 {
     let unbound = text.replace("Maybe<Found<'input>>", "Maybe<Found<'missing>>");
     let diagnostic = crate::lower_symbol_resolved_trees(&crate::resolve_fixture(&unbound))
         .expect_err("the payload's lifetime must belong to a declaration");
-    assert!(
-        diagnostic.message.contains("lifetime argument `'missing`"),
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::DataApplicationInvalid,
+        )),
         "{diagnostic:?}"
     );
 }

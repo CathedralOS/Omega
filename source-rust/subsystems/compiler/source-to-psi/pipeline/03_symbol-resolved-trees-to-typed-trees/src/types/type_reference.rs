@@ -24,7 +24,7 @@ use crate::lowerer::Lowerer;
 use crate::source_resolved as resolved;
 use crate::source_selections::AuthoredDeclarationSelectionOccurrenceId;
 use crate::source_state as typed;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolHandle;
 use symbols::SymbolKind;
 
@@ -39,7 +39,9 @@ pub(crate) fn retain_supplied_operand_owner(
         typed_trees
             .type_reference_table
             .retain_operand_lifetime_owner(reference, lexical_owner)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+            })?;
     }
     if !owner.is_valid() {
         return Ok(());
@@ -51,14 +53,17 @@ pub(crate) fn retain_supplied_operand_owner(
         .get(owner)
         .declaration;
     if !declaration.is_valid() {
-        return Err(Diagnostic::error(
-            "supplied operand has no resolved lifetime owner",
-        ));
+        return Err(
+            Diagnostic::error("supplied operand has no resolved lifetime owner")
+                .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument),
+        );
     }
     typed_trees
         .type_reference_table
         .retain_operand_lifetime_owner(reference, declaration)
-        .map_err(Diagnostic::error)
+        .map_err(|reason| {
+            Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+        })
 }
 
 pub(crate) use arithmetic_results::retain_arithmetic_result_type;
@@ -152,7 +157,9 @@ pub(crate) fn retain_new_type_owners(
         target
             .type_reference_table
             .retain_operand_lifetime_owner(reference, owner)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+            })?;
     }
     Ok(())
 }
@@ -250,11 +257,13 @@ pub(crate) fn retain_type_reference_recipe_selection(
                 Diagnostic::error(format!(
                     "failed to retain original static type recipe selection: {reason:?}"
                 ))
+                .with_refusal_kind(TypingRefusalKind::AuthoredSelectionCustodyInvalid)
                 .with_source_span(name.source_span())
             }),
         Err(reason) => Err(Diagnostic::error(format!(
             "original static type recipe selection has no unique source custody: {reason}"
         ))
+        .with_refusal_kind(TypingRefusalKind::AuthoredSelectionCustodyInvalid)
         .with_source_span(name.source_span())),
     }
 }
@@ -309,6 +318,7 @@ pub(crate) fn retain_type_reference_selection(
             Diagnostic::error(format!(
                 "failed to retain authored type-reference selection: {error:?}"
             ))
+            .with_refusal_kind(TypingRefusalKind::AuthoredSelectionCustodyInvalid)
             .with_source_span(name.source_span())
         })
 }
@@ -495,6 +505,7 @@ pub(crate) fn lower_named_type_reference(
         return Err(Diagnostic::error(format!(
             "`{name}` is spelled like a builtin type but is not one: an integer width is a positive `u64`, and a value named `{name}` is never read as a type"
         ))
+        .with_refusal_kind(TypingRefusalKind::InvalidBuiltinTypeSpelling)
         .with_source_span(name.source_span()));
     }
     retain_type_reference_selection(
@@ -548,7 +559,9 @@ pub(crate) fn lower_named_type_reference(
                     reference: name.source_span(),
                 }],
             )
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+            })?;
     }
     Ok(reference)
 }
@@ -606,6 +619,7 @@ pub(crate) fn retain_path_selection_occurrence(
         return Err(Diagnostic::error(format!(
             "authored {context} path spans more than one source file"
         ))
+        .with_refusal_kind(TypingRefusalKind::AuthoredSelectionCustodyInvalid)
         .with_source_span(first.source_span()));
     }
     let source_span = source_text::SourceSpan::new(
@@ -619,6 +633,7 @@ pub(crate) fn retain_path_selection_occurrence(
             Diagnostic::error(format!(
                 "failed to retain authored {context} selection: {error:?}"
             ))
+            .with_refusal_kind(TypingRefusalKind::AuthoredSelectionCustodyInvalid)
             .with_source_span(source_span)
         })
 }

@@ -313,7 +313,10 @@ pub(crate) fn defer_unbound_calls_in_cohort(
             if call.runtime_call.is_some() {
                 program
                     .declared_callable_expression_type_reference(handle)
-                    .map_err(Diagnostic::error)?;
+                    .map_err(|reason| {
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                    })?;
                 continue;
             }
             // `size_of::<T>()` and `align_of::<T>()` name no declaration by
@@ -331,7 +334,8 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                 {
                     return Err(Diagnostic::error(
                         "callback result relation `F::ensures(...)` requires a static callback binder with a complete signature",
-                    ));
+                    )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::ProofOnlyInRuntimePosition));
                 }
                 continue;
             }
@@ -393,7 +397,11 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                         if let Some(binding) = call.runtime_call {
                             program
                                 .declared_callable_contract(binding.contract)
-                                .map_err(Diagnostic::error)?;
+                                .map_err(|reason| {
+                                    Diagnostic::error(reason).with_refusal_kind(
+                                        diagnostics::TypingRefusalKind::TypingStateDefect,
+                                    )
+                                })?;
                             if !program.expression_table.expression_is_valid(binding.callee)
                                 || call.target_symbol.is_valid()
                                 || call.receiver_symbol.is_valid()
@@ -529,6 +537,7 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                         "no product route yet: an expression outside every declaration is one {}",
                         request.construct()
                     ))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::NoProductRoute)
                     .with_source_span(source_span));
                 }
             }
@@ -565,6 +574,9 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                 .get(occurrence)
                 .ok_or_else(|| {
                     Diagnostic::error("named operation call lost its authored selection")
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
+                        )
                 })?;
             let span = selection.source_span();
             // An infix call retains its operator occurrence. Operator formation
@@ -580,6 +592,9 @@ pub(crate) fn defer_unbound_calls_in_cohort(
             if selection.kind() != Kind::Call {
                 return Err(
                     Diagnostic::error("named operation call has a non-call selection")
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
+                        )
                         .with_source_span(span),
                 );
             }
@@ -589,6 +604,9 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                 _ => {
                     return Err(Diagnostic::error(
                         "named operation call has contradictory selection custody",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
                     )
                     .with_source_span(span));
                 }
@@ -603,6 +621,9 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                     Diagnostic::error(format!(
                         "named operation call lost its closed choice: {error:?}"
                     ))
+                    .with_refusal_kind(
+                        diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
+                    )
                     .with_source_span(span)
                 })?;
         }
@@ -631,6 +652,7 @@ pub(super) fn complete_byte_domain_selection(
         Diagnostic::error(format!(
             "primitive byte-domain call {expression:?}: {reason}"
         ))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
         .with_source_span(span)
     };
     let call = program

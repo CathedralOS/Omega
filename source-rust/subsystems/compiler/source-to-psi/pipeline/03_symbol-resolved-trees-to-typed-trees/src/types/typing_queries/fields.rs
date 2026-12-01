@@ -60,7 +60,10 @@ pub(crate) fn call_target_parameters(
     }
     if let Some(signature) = program
         .evidence_requirement_declaration(target)
-        .map_err(Diagnostic::error)?
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+        })?
     {
         return Ok(Some(program.state_signature_parameters(signature)));
     }

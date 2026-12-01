@@ -4,7 +4,7 @@ use crate::signatures::type_parameters::lower_type_parameters;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::types::type_reference::lower_type_reference_into_table;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 pub(crate) fn lower_type_alias_definition(
     lowerer: &mut Lowerer,
@@ -61,5 +61,6 @@ fn check_asserted_multiplicity(
         spelling(asserted),
         spelling(actual),
     ))
+    .with_refusal_kind(TypingRefusalKind::TypeAliasExpansionMismatch)
     .with_source_span(alias.name.source_span()))
 }

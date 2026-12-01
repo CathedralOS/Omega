@@ -53,7 +53,8 @@ impl LocalTypes {
         {
             return Err(diagnostics::Diagnostic::error(
                 "local type information names an unavailable binder",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::LocalTypeBindingInvalid));
         }
         rows.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
         rows.dedup_by_key(|(symbol, _)| *symbol);
@@ -77,11 +78,13 @@ impl LocalTypes {
         }
         let position = self.position(symbol).ok_or_else(|| {
             diagnostics::Diagnostic::error("local type information has no declared binder")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::LocalTypeBindingInvalid)
         })?;
         if self.rows[position].1.replace(reference).is_some() {
-            return Err(diagnostics::Diagnostic::error(
-                "local type information repeats a binder",
-            ));
+            return Err(
+                diagnostics::Diagnostic::error("local type information repeats a binder")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::LocalTypeBindingInvalid),
+            );
         }
         Ok(())
     }
@@ -106,7 +109,8 @@ impl LocalTypes {
                 Ok(_) => {
                     return Err(diagnostics::Diagnostic::error(
                         "local type information repeats a block binder",
-                    ));
+                    )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::LocalTypeBindingInvalid));
                 }
                 Err(position) => self.rows.insert(position, (local.symbol, None)),
             }
@@ -159,7 +163,7 @@ use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::tables::{expression_table_mut, type_references};
 use crate::types::type_reference::lower_type_reference_handle_from_table;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use typed::statement::TableLocalData;
 
 use self::arguments::lower_statement_expression;
@@ -225,7 +229,8 @@ fn complete_blocks(lowerer: &mut Lowerer, first: usize) -> Result<(), Diagnostic
             .expression_table
             .expression_mut(block.block)
         else {
-            return Err(Diagnostic::error("a typed block value lost its node"));
+            return Err(Diagnostic::error("a typed block value lost its node")
+                .with_refusal_kind(TypingRefusalKind::BlockValuePositionInvalid));
         };
         node.statements = span;
     }
@@ -352,7 +357,8 @@ fn lower_statement_node(
     match statement {
         resolved::statement::StatementNode::Assembly(_) => Err(Diagnostic::error(
             "assembly typing requires its complete enclosing statement window",
-        )),
+        )
+        .with_refusal_kind(TypingRefusalKind::AssemblyLoweringInvalid)),
         resolved::statement::StatementNode::RootBinding(binding) => {
             root_bindings::lower(lowerer, binding)
         }

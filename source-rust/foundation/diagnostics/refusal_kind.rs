@@ -323,6 +323,72 @@ pub enum TypingRefusalKind {
     AtomicOrderingInvalid,
     /// An atomic cell operation had invalid operands, arity, result usage, or conflicting selection.
     AtomicOperationInvalid,
+    /// Typing could not establish a required declaration, type, or occurrence to complete a check.
+    UnavailableJudgment,
+    /// An unannotated constant had no determined initializer type or had a cyclic initializer dependency.
+    ConstantTypeUndetermined,
+    /// A constant initializer failed evaluation, lost its retained or materialized initializer, or failed type application.
+    ConstantInitializerInvalid,
+    /// A domain name matched more than one visible domain declaration.
+    DomainAmbiguous,
+    /// A domain family or alias received the wrong number of index arguments.
+    DomainIndexArityMismatch,
+    /// No visible domain accepted the carrier's qualifications, or the selected domain did not qualify the carrier.
+    DomainCarrierIncompatible,
+    /// A domain alias expanded cyclically.
+    DomainAliasCycle,
+    /// A domain alias had no constituents or lost a member's carrier, application, or declaration.
+    DomainAliasInvalid,
+    /// A domain membership contract or expression had conflicting carrier contexts, no carrier owner, or lost its declaration or fact custody.
+    DomainMembershipInvalid,
+    /// A conformance targeted a transparent trait refinement instead of a base trait.
+    RefinementCannotBeImplemented,
+    /// A conformance, machine `satisfies`, cleanup application, or supplied operand had an invalid, missing, or out-of-range lifetime.
+    InvalidLifetimeArgument,
+    /// A type alias's actual expansion disagreed with its asserted classification.
+    TypeAliasExpansionMismatch,
+    /// A type alias use had a stale or lost declaration head, wrong argument count or kind, or failed its parameter bounds.
+    TypeAliasApplicationInvalid,
+    /// A generic data application failed its type, lifetime, or conformance argument requirements.
+    DataApplicationInvalid,
+    /// A machine declaration lost its entry state, generic derivation, inherited parameter, `satisfies` custody, or invocation parameter limit.
+    MachineDeclarationInvalid,
+    /// A progress premise did not name an identity-preserving parameter or field path, or lost its matching parameter position.
+    ProgressPremiseInvalid,
+    /// A binding conflicted with an existing visible static value parameter.
+    StaticValueNameConflict,
+    /// An applied boundary service or refined service ceiling failed scope, lineage, or inherited-contract validation.
+    BoundaryServiceInvalid,
+    /// A fixed-array extent was non-constant, non-integer, negative or out of range, or lacked a resolved evaluated constant.
+    InvalidFixedArrayExtent,
+    /// A quoted byte literal could not initialize a fixed array because of element type, non-constant width, or length mismatch.
+    InvalidByteArrayLiteral,
+    /// A sort application (`Type`, `Prop`) received the wrong number of universe level arguments.
+    InvalidSortUniverseArity,
+    /// A value name spelled like a builtin width-indexed integer was used as a type.
+    InvalidBuiltinTypeSpelling,
+    /// A proof-output binding was not a direct call, lacked a name-path receiver, or lost its single call selection.
+    ProofOutputBindingInvalid,
+    /// A block value appeared outside a dispatch arm of an executable body or lost its lowered statements.
+    BlockValuePositionInvalid,
+    /// An assembly block exceeded u32 statement limits, jumped outside its graph, or lacked its enclosing statement window.
+    AssemblyLoweringInvalid,
+    /// Local type tracking referenced an unavailable, undeclared, or duplicate binder.
+    LocalTypeBindingInvalid,
+    /// A proof-only proposition or `F::ensures(...)` relation appeared in an executable position or lacked a valid callback binder.
+    ProofOnlyInRuntimePosition,
+    /// A Build selection, Product query, or test-group application had invalid operands, boundary requirement, unsafe atom, or protocol custody.
+    BuildSelectionInvalid,
+    /// Typing could not retain, verify, or finalize an authored declaration, call, member, type-reference, or static-argument selection.
+    AuthoredSelectionCustodyInvalid,
+    /// A source activation or authored-body completion diverged from its retained resolved or typed predecessor.
+    SeededContinuationMismatch,
+    /// A sealed borrowed `View` prototype or target lacked its unique live declaration or required shape.
+    SealedViewPrototypeInvalid,
+    /// A value, expression, or const argument fell outside supported product typing routes.
+    NoProductRoute,
+    /// An internal typing table, inventory, type-reference origin, or lowering invariant failed.
+    TypingStateDefect,
 }
 
 impl TypingRefusalKind {
@@ -371,6 +437,39 @@ impl TypingRefusalKind {
             Self::PropositionApplicationInvalid => "typing:proposition_application_invalid",
             Self::AtomicOrderingInvalid => "typing:atomic_ordering_invalid",
             Self::AtomicOperationInvalid => "typing:atomic_operation_invalid",
+            Self::UnavailableJudgment => "typing:unavailable_judgment",
+            Self::ConstantTypeUndetermined => "typing:constant_type_undetermined",
+            Self::ConstantInitializerInvalid => "typing:constant_initializer_invalid",
+            Self::DomainAmbiguous => "typing:domain_ambiguous",
+            Self::DomainIndexArityMismatch => "typing:domain_index_arity_mismatch",
+            Self::DomainCarrierIncompatible => "typing:domain_carrier_incompatible",
+            Self::DomainAliasCycle => "typing:domain_alias_cycle",
+            Self::DomainAliasInvalid => "typing:domain_alias_invalid",
+            Self::DomainMembershipInvalid => "typing:domain_membership_invalid",
+            Self::RefinementCannotBeImplemented => "typing:refinement_cannot_be_implemented",
+            Self::InvalidLifetimeArgument => "typing:invalid_lifetime_argument",
+            Self::TypeAliasExpansionMismatch => "typing:type_alias_expansion_mismatch",
+            Self::TypeAliasApplicationInvalid => "typing:type_alias_application_invalid",
+            Self::DataApplicationInvalid => "typing:data_application_invalid",
+            Self::MachineDeclarationInvalid => "typing:machine_declaration_invalid",
+            Self::ProgressPremiseInvalid => "typing:progress_premise_invalid",
+            Self::StaticValueNameConflict => "typing:static_value_name_conflict",
+            Self::BoundaryServiceInvalid => "typing:boundary_service_invalid",
+            Self::InvalidFixedArrayExtent => "typing:invalid_fixed_array_extent",
+            Self::InvalidByteArrayLiteral => "typing:invalid_byte_array_literal",
+            Self::InvalidSortUniverseArity => "typing:invalid_sort_universe_arity",
+            Self::InvalidBuiltinTypeSpelling => "typing:invalid_builtin_type_spelling",
+            Self::ProofOutputBindingInvalid => "typing:proof_output_binding_invalid",
+            Self::BlockValuePositionInvalid => "typing:block_value_position_invalid",
+            Self::AssemblyLoweringInvalid => "typing:assembly_lowering_invalid",
+            Self::LocalTypeBindingInvalid => "typing:local_type_binding_invalid",
+            Self::ProofOnlyInRuntimePosition => "typing:proof_only_in_runtime_position",
+            Self::BuildSelectionInvalid => "typing:build_selection_invalid",
+            Self::AuthoredSelectionCustodyInvalid => "typing:authored_selection_custody_invalid",
+            Self::SeededContinuationMismatch => "typing:seeded_continuation_mismatch",
+            Self::SealedViewPrototypeInvalid => "typing:sealed_view_prototype_invalid",
+            Self::NoProductRoute => "typing:no_product_route",
+            Self::TypingStateDefect => "typing:typing_state_defect",
         }
     }
 }

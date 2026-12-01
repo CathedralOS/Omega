@@ -79,10 +79,14 @@ fn applied_reference(
 ) -> Result<ExpandedDomainReference, Diagnostic> {
     let arguments = typed
         .domain_arguments_for_instance(member.symbol, identity)
-        .ok_or_else(|| Diagnostic::error("domain alias member lacks its complete application"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("domain alias member lacks its complete application")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainAliasInvalid)
+        })?;
     let (carrier, indices) = if crate::source_state::domain::has_generic_carrier(typed, member) {
         let (carrier, indices) = arguments.split_first().ok_or_else(|| {
             Diagnostic::error("domain alias member is missing its carrier argument")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainAliasInvalid)
         })?;
         (*carrier, indices)
     } else {
@@ -90,7 +94,10 @@ fn applied_reference(
     };
     let declaration = source
         .domain_definition_by_symbol(member.symbol)
-        .ok_or_else(|| Diagnostic::error("domain alias member lacks its resolved declaration"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("domain alias member lacks its resolved declaration")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainAliasInvalid)
+        })?;
     Ok(ExpandedDomainReference {
         symbol: member.symbol,
         path: vec![declaration.name.clone()],
@@ -124,7 +131,8 @@ pub(crate) fn expand_domain_reference(
                 .map(|domain| domain.name.to_string())
                 .collect::<Vec<_>>()
                 .join(" -> ");
-            return Err(Diagnostic::error(format!("domain alias cycle: {cycle}")));
+            return Err(Diagnostic::error(format!("domain alias cycle: {cycle}"))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainAliasCycle));
         }
         let declaration = program.domain_definition_by_symbol(symbol);
         let Some((domain, alias)) =
@@ -148,7 +156,8 @@ pub(crate) fn expand_domain_reference(
             return Err(Diagnostic::error(format!(
                 "domain alias `{}` must name at least one constituent",
                 domain.name
-            )));
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainAliasInvalid));
         }
 
         stack.push(symbol);
@@ -169,9 +178,10 @@ pub(crate) fn expand_domain_reference(
                 crate::source_state::domain::inherited_domain_applications(typed, declaration)
             {
                 let Some(member) = typed.domain_definition(required) else {
-                    return Err(Diagnostic::error(
-                        "inherited domain lacks a typed declaration",
-                    ));
+                    return Err(
+                        Diagnostic::error("inherited domain lacks a typed declaration")
+                            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainAliasInvalid),
+                    );
                 };
                 if member.alias.is_some() {
                     let written =
@@ -179,6 +189,9 @@ pub(crate) fn expand_domain_reference(
                             .domain_definition_by_symbol(required)
                             .ok_or_else(|| {
                                 Diagnostic::error("inherited alias lacks a resolved declaration")
+                                    .with_refusal_kind(
+                                        diagnostics::TypingRefusalKind::DomainAliasInvalid,
+                                    )
                             })?;
                     expanded.extend(expand(
                         program,

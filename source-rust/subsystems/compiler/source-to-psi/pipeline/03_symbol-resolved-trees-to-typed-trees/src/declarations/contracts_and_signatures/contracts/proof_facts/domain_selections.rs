@@ -1,6 +1,6 @@
 use crate::source_state::deferred_refusals::DeferredRequest;
 use crate::source_state::{TypedTrees, domain::ProofFact};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 /// Select a pending membership's exact declared carrier family.
 /// Missing types and ambiguous families stay deferred on their
@@ -76,6 +76,7 @@ pub(crate) fn normalize(
                 return Err(Diagnostic::error(
                     "domain membership has conflicting declared carrier contexts",
                 )
+                .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid)
                 .with_source_span(source_span));
             }
             if !carriers.contains(&found) {
@@ -125,7 +126,9 @@ pub(crate) fn normalize(
                 let [domain] = matches.as_slice() else {
                     if let [first, second, ..] = matches.as_slice() {
                         return Err(Diagnostic::error(format!("ambiguous domain `{name}`: competing visible declarations `{}` and `{}`",
-                            source.symbols.display_path(first.symbol, "::"), source.symbols.display_path(second.symbol, "::"))).with_source_span(authored_span));
+                            source.symbols.display_path(first.symbol, "::"), source.symbols.display_path(second.symbol, "::")))
+                            .with_refusal_kind(TypingRefusalKind::DomainAmbiguous)
+                            .with_source_span(authored_span));
                     }
                     selected = None;
                     break;
@@ -136,6 +139,7 @@ pub(crate) fn normalize(
                     return Err(Diagnostic::error(
                         "domain membership selects different declarations in its carrier contexts",
                     )
+                    .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid)
                     .with_source_span(source_span));
                 }
                 selected = Some(domain.symbol);
@@ -156,7 +160,8 @@ pub(crate) fn normalize(
             if resolved.selected_symbol() != *domain {
                 return Err(Diagnostic::error(
                     "copied contract membership changes its authored domain declaration",
-                ));
+                )
+                .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid));
             }
         } else {
             selections
@@ -165,13 +170,15 @@ pub(crate) fn normalize(
                     Diagnostic::error(format!(
                         "failed to finalize contract membership domain custody: {error:?}",
                     ))
+                    .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid)
                 })?;
         }
     }
     program.retain_authored_declaration_selections(selections);
     for (handle, _, domain) in updates {
         let ProofFact::Membership(membership) = program.proof_facts.get_mut(handle) else {
-            return Err(Diagnostic::error("domain membership changed its fact kind"));
+            return Err(Diagnostic::error("domain membership changed its fact kind")
+                .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid));
         };
         membership.domain_symbol = domain;
     }
@@ -423,10 +430,11 @@ mod tests {
         membership.semantic_domain = semantic_vocabulary::SemanticDomainId::NULL;
         let owners = crate::expressions::operand_owners::CohortOperandOwners::full(&program);
         let error = normalize(&resolved, &mut program, &owners, 0, |_| true).unwrap_err();
-        assert!(
-            error
-                .message
-                .contains("changes its authored domain declaration"),
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                TypingRefusalKind::DomainMembershipInvalid,
+            )),
             "{}",
             error.message
         );
@@ -467,10 +475,11 @@ mod tests {
             |_| true,
         )
         .unwrap_err();
-        assert!(
-            error
-                .message
-                .contains("contract membership carrier selection"),
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                TypingRefusalKind::UnavailableJudgment,
+            )),
             "{}",
             error.message
         );

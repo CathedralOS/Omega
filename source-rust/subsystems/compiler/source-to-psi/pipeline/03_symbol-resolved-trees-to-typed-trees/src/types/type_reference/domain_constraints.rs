@@ -145,6 +145,7 @@ fn normalize_constraint_span(
                     imports.join(", ")
                 },
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainAmbiguous)
             .with_source_span(reference));
         }
         let [domain] = matches.as_slice() else {
@@ -175,6 +176,7 @@ fn normalize_constraint_span(
                 Diagnostic::error(format!(
                     "failed to retain authored domain-constraint selection: {error:?}"
                 ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
                 .with_source_span(authored.source_span)
             })?;
         }
@@ -390,6 +392,7 @@ fn written_domain_candidates(
                 "no visible domain `{name}` accepts the qualifications of carrier `{}`",
                 program.display_type_reference_with_constraints(carrier),
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
             .with_source_span(at));
         }
     }
@@ -415,6 +418,7 @@ fn written_domain_candidates(
                 "domain `{application}` does not qualify carrier `{}`",
                 program.display_type_reference_with_constraints(carrier),
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
             .with_source_span(at))
         }
         _ => Ok((compatible, false)),
@@ -437,6 +441,7 @@ fn check_domain_arity(
             "wrong number of indices for domain family `{}` (expected {expected}, received {actual})",
             domain.name,
         ))
+        .with_refusal_kind(diagnostics::TypingRefusalKind::DomainIndexArityMismatch)
     })
 }
 

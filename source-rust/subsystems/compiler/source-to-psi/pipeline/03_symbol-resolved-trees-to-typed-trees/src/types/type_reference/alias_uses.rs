@@ -1,6 +1,6 @@
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use source_text::SourceSpan;
 
 pub(crate) fn check_declaration(
@@ -12,6 +12,7 @@ pub(crate) fn check_declaration(
     if !source.symbols.symbols().nodes().is_valid(declaration) {
         return Err(
             Diagnostic::error("type alias application has a stale declaration")
+                .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid)
                 .with_source_span(reference),
         );
     }
@@ -31,6 +32,7 @@ pub(crate) fn check_declaration(
         return Err(Diagnostic::error(
             "type alias application does not rejoin its selected source declaration",
         )
+        .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid)
         .with_source_span(reference));
     }
     Ok(())
@@ -57,9 +59,10 @@ pub(crate) fn retain_application(
                 (*symbol, arena::HandleSpan::empty(), Vec::new())
             }
             _ => {
-                return Err(Diagnostic::error(
-                    "type alias application lost its declaration head",
-                ));
+                return Err(
+                    Diagnostic::error("type alias application lost its declaration head")
+                        .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid),
+                );
             }
         };
     check_declaration(source, declaration, declaration_source, reference)?;
@@ -118,6 +121,7 @@ pub(crate) fn check_applications(
             return Err(Diagnostic::error(
                 "type alias application does not supply its declared arguments",
             )
+            .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid)
             .with_source_span(site));
         }
         // An argument copied across a substitution retains its supplier.
@@ -143,7 +147,9 @@ pub(crate) fn check_applications(
             &application.lifetime_arguments,
         )
         .map_err(|reason| {
-            Diagnostic::error(format!("type alias {reason}")).with_source_span(site)
+            Diagnostic::error(format!("type alias {reason}"))
+                .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid)
+                .with_source_span(site)
         })?;
         let mut const_parameters = None;
         for (position, (formal, actual)) in formals.iter().zip(actuals).enumerate() {
@@ -172,6 +178,7 @@ pub(crate) fn check_applications(
                     "type alias argument {} requires a type but was supplied a value",
                     position + 1
                 ))
+                .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid)
                 .with_source_span(site));
             }
             if let typed::types::TypeReferenceNode::Named { symbol, name } =
@@ -183,13 +190,19 @@ pub(crate) fn check_applications(
                     position + 1,
                     name.as_str(),
                 ))
+                .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid)
                 .with_source_span(site));
             }
             typed_trees::data_applications::check_type_argument(program, *actual, supplying_owner)
-                .map_err(|reason| Diagnostic::error(reason).with_source_span(site))?;
+                .map_err(|reason| {
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid)
+                        .with_source_span(site)
+                })?;
             type_argument_meets_bounds(program, formal, *actual).map_err(|stop| {
                 match stop {
-                    Stop::Rejected(reason) => Diagnostic::error(reason),
+                    Stop::Rejected(reason) => Diagnostic::error(reason)
+                        .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid),
                     Stop::Unserved(reason) => crate::unavailable_judgment(&reason),
                     Stop::Defect(reason) => crate::unavailable_judgment(reason),
                 }
