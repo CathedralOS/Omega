@@ -11,7 +11,7 @@ validated Win32 wrappers so `terminal-runtime` remains `#![forbid(unsafe_code)]`
 
 use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
-use target::{ForeignLocatorCandidate, NormalizedForeignLocator, OperatingSystem, TargetProfile};
+use target::{ForeignLocatorCandidate, NormalizedForeignLocator, TargetProfile};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
     TerminalBoundaryByteBuffer, TerminalBoundaryStorageBuffer, TerminalEffect,
@@ -109,6 +109,7 @@ pub(super) struct WindowsGuiImport {
     signature: TerminalImportSignature,
     op: WindowsGuiOp,
     layouts: Vec<NativeBorrowedStorageLayout>,
+    aggregate_arguments: Vec<usize>,
 }
 
 fn int_type(sign: IntegerSign, bits: u16) -> Result<ScalarType, TerminalRuntimeError> {
@@ -145,10 +146,10 @@ impl WindowsGuiImport {
         let Some(op) = WindowsGuiOp::select(locator) else {
             return Ok(None);
         };
-        if target::NativeTarget::host().operating_system != OperatingSystem::Windows {
+        if Some(locator.target()) != TargetProfile::host_if_supported() {
             return Err(TerminalRuntimeError::missing(
                 "runtime-windows-gui",
-                "Windows GUI boundary import requires a Windows host",
+                "Windows GUI boundary import requires a matching Windows host",
             ));
         }
         if declaration.completion != terminal_psi::BoundaryCompletion::NormalReturn
@@ -190,8 +191,8 @@ impl WindowsGuiImport {
             }
             let layout =
                 find_layout(storage_layouts, formal.structural_type).ok_or_else(mismatch)?;
-            if layout.byte_size < min_bytes
-                || exact_bytes.is_some_and(|exact| layout.byte_size != exact)
+            if u64::from(layout.byte_size) < min_bytes
+                || exact_bytes.is_some_and(|exact| u64::from(layout.byte_size) != exact)
             {
                 return Err(mismatch());
             }
@@ -344,16 +345,48 @@ impl WindowsGuiImport {
             }
         }
 
+        let aggregate_arguments = (0..layouts.len()).collect();
         Ok(Some(Self {
             signature,
             op,
             layouts,
+            aggregate_arguments,
         }))
     }
 }
 
 import_signature_via_clone!(WindowsGuiImport);
 
+#[cfg(windows)]
+fn buffer_argument_index(buffer: &TerminalBoundaryStorageBuffer) -> usize {
+    match buffer {
+        TerminalBoundaryStorageBuffer::Scalar(buffer) => buffer.argument_index(),
+        TerminalBoundaryStorageBuffer::Structural(buffer) => buffer.argument_index(),
+        TerminalBoundaryStorageBuffer::ByteView(buffer) => buffer.argument_index(),
+    }
+}
+
+#[cfg(windows)]
+fn find_storage_slot(
+    buffers: &[TerminalBoundaryStorageBuffer],
+    argument: usize,
+) -> Result<usize, TerminalEffectRejection> {
+    let mut matching = buffers
+        .iter()
+        .enumerate()
+        .filter(|(_, buffer)| buffer_argument_index(buffer) == argument);
+    let (slot, _) = matching.next().ok_or_else(|| {
+        TerminalEffectRejection::new("Windows GUI argument lost its captured storage")
+    })?;
+    if matching.next().is_some() {
+        return Err(TerminalEffectRejection::new(
+            "Windows GUI argument has repeated storage captures",
+        ));
+    }
+    Ok(slot)
+}
+
+#[cfg(windows)]
 fn scalar_u32(args: &[TerminalScalarValue], idx: usize) -> Result<u32, TerminalEffectRejection> {
     match args.get(idx) {
         Some(TerminalScalarValue::Integer {
@@ -367,6 +400,7 @@ fn scalar_u32(args: &[TerminalScalarValue], idx: usize) -> Result<u32, TerminalE
     }
 }
 
+#[cfg(windows)]
 fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalEffectRejection> {
     match args.get(idx) {
         Some(TerminalScalarValue::Integer {
@@ -380,6 +414,7 @@ fn scalar_i32(args: &[TerminalScalarValue], idx: usize) -> Result<i32, TerminalE
     }
 }
 
+#[cfg(windows)]
 fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalEffectRejection> {
     match args.get(idx) {
         Some(TerminalScalarValue::Integer {
@@ -393,6 +428,7 @@ fn scalar_u64(args: &[TerminalScalarValue], idx: usize) -> Result<u64, TerminalE
     }
 }
 
+#[cfg(windows)]
 fn result_i32(value: i32) -> Result<TerminalEffectResult, TerminalEffectRejection> {
     let scalar_type = IntegerType::new(IntegerSign::Signed, 32)
         .map_err(|_| TerminalEffectRejection::new("i32 carrier unavailable"))?;
@@ -402,6 +438,7 @@ fn result_i32(value: i32) -> Result<TerminalEffectResult, TerminalEffectRejectio
     }))
 }
 
+#[cfg(windows)]
 fn result_u64(value: u64) -> Result<TerminalEffectResult, TerminalEffectRejection> {
     let scalar_type = IntegerType::new(IntegerSign::Unsigned, 64)
         .map_err(|_| TerminalEffectRejection::new("u64 carrier unavailable"))?;
@@ -411,6 +448,7 @@ fn result_u64(value: u64) -> Result<TerminalEffectResult, TerminalEffectRejectio
     }))
 }
 
+#[cfg(windows)]
 fn result_i64(value: i64) -> Result<TerminalEffectResult, TerminalEffectRejection> {
     let scalar_type = IntegerType::new(IntegerSign::Signed, 64)
         .map_err(|_| TerminalEffectRejection::new("i64 carrier unavailable"))?;
@@ -423,7 +461,18 @@ fn result_i64(value: i64) -> Result<TerminalEffectResult, TerminalEffectRejectio
 impl TerminalEffectHandler for WindowsGuiImport {
     handle_effect_requires_dispatch!("Windows GUI import requires effect dispatch");
 
-    fn dispatch_effect_with_storage(
+    fn storage_requirements(
+        &self,
+        _: semantic_vocabulary::BoundaryMachineId,
+        _: &[TerminalScalarValue],
+    ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
+        terminal_interpreter::TerminalCallStorageRequirements {
+            original: false,
+            arguments: &self.aggregate_arguments,
+        }
+    }
+
+    fn handle_effect_with_buffers(
         &mut self,
         effect: &TerminalEffect,
         _byte_buffers: &mut [TerminalBoundaryByteBuffer],
@@ -445,13 +494,15 @@ impl TerminalEffectHandler for WindowsGuiImport {
             let map_err = |msg: &'static str| TerminalEffectRejection::new(msg);
             match self.op {
                 WindowsGuiOp::CreateWindowExA => {
+                    let class_slot = find_storage_slot(storage_buffers, 0)?;
+                    let title_slot = find_storage_slot(storage_buffers, 1)?;
                     let class_len =
                         usize::try_from(self.layouts[0].byte_size).map_err(|_| invalid())?;
                     let title_len =
                         usize::try_from(self.layouts[1].byte_size).map_err(|_| invalid())?;
                     let class_buf = CapturedStorage::capture(
                         0,
-                        storage_buffers,
+                        &storage_buffers[class_slot..=class_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
                         class_len,
@@ -459,7 +510,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     )?;
                     let title_buf = CapturedStorage::capture(
                         1,
-                        storage_buffers,
+                        &storage_buffers[title_slot..=title_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[1]),
                         title_len,
@@ -492,9 +543,10 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     result_i32(windows_gui::destroy_window(scalar_u64(args, 0)?).map_err(map_err)?)
                 }
                 WindowsGuiOp::PeekMessageA => {
+                    let msg_slot = find_storage_slot(storage_buffers, 0)?;
                     let mut msg_buf = CapturedStorage::capture(
                         0,
-                        storage_buffers,
+                        &storage_buffers[msg_slot..=msg_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
                         48,
@@ -514,13 +566,14 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     )
                     .map_err(map_err)?;
                     msg_buf.bytes[..48].copy_from_slice(&raw);
-                    msg_buf.stage(storage_buffers, 48)?;
+                    msg_buf.stage(&mut storage_buffers[msg_slot..=msg_slot], 48)?;
                     result_i32(present)
                 }
                 WindowsGuiOp::TranslateMessage => {
+                    let msg_slot = find_storage_slot(storage_buffers, 0)?;
                     let msg_buf = CapturedStorage::capture(
                         0,
-                        storage_buffers,
+                        &storage_buffers[msg_slot..=msg_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
                         48,
@@ -534,9 +587,10 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     result_i32(windows_gui::translate_message(&raw))
                 }
                 WindowsGuiOp::DispatchMessageA => {
+                    let msg_slot = find_storage_slot(storage_buffers, 0)?;
                     let msg_buf = CapturedStorage::capture(
                         0,
-                        storage_buffers,
+                        &storage_buffers[msg_slot..=msg_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
                         48,
@@ -553,9 +607,10 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     result_i32(windows_gui::get_async_key_state(scalar_u32(args, 0)?))
                 }
                 WindowsGuiOp::AdjustWindowRectEx => {
+                    let rect_slot = find_storage_slot(storage_buffers, 0)?;
                     let mut rect_buf = CapturedStorage::capture(
                         0,
-                        storage_buffers,
+                        &storage_buffers[rect_slot..=rect_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
                         16,
@@ -573,7 +628,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         scalar_u32(args, 2)?,
                     );
                     rect_buf.bytes[..16].copy_from_slice(&raw);
-                    rect_buf.stage(storage_buffers, 16)?;
+                    rect_buf.stage(&mut storage_buffers[rect_slot..=rect_slot], 16)?;
                     result_i32(ok)
                 }
                 WindowsGuiOp::GetDC => {
@@ -584,9 +639,10 @@ impl TerminalEffectHandler for WindowsGuiImport {
                         .map_err(map_err)?,
                 ),
                 WindowsGuiOp::GetClientRect => {
+                    let rect_slot = find_storage_slot(storage_buffers, 0)?;
                     let mut rect_buf = CapturedStorage::capture(
                         0,
-                        storage_buffers,
+                        &storage_buffers[rect_slot..=rect_slot],
                         StructuralAccess::MutableBorrow,
                         Some(&self.layouts[0]),
                         16,
@@ -600,17 +656,19 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     let ok = windows_gui::get_client_rect(scalar_u64(args, 0)?, &mut raw)
                         .map_err(map_err)?;
                     rect_buf.bytes[..16].copy_from_slice(&raw);
-                    rect_buf.stage(storage_buffers, 16)?;
+                    rect_buf.stage(&mut storage_buffers[rect_slot..=rect_slot], 16)?;
                     result_i32(ok)
                 }
                 WindowsGuiOp::StretchDIBits => {
+                    let pixels_slot = find_storage_slot(storage_buffers, 0)?;
+                    let info_slot = find_storage_slot(storage_buffers, 1)?;
                     let pixels_len =
                         usize::try_from(self.layouts[0].byte_size).map_err(|_| invalid())?;
                     let info_len =
                         usize::try_from(self.layouts[1].byte_size).map_err(|_| invalid())?;
                     let pixels_buf = CapturedStorage::capture(
                         0,
-                        storage_buffers,
+                        &storage_buffers[pixels_slot..=pixels_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[0]),
                         pixels_len,
@@ -618,7 +676,7 @@ impl TerminalEffectHandler for WindowsGuiImport {
                     )?;
                     let info_buf = CapturedStorage::capture(
                         1,
-                        storage_buffers,
+                        &storage_buffers[info_slot..=info_slot],
                         StructuralAccess::SharedBorrow,
                         Some(&self.layouts[1]),
                         info_len,
