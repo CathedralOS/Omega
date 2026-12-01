@@ -597,7 +597,11 @@ impl TerminalBuildBindingAdapter {
             return Ok(result);
         }
         if let (
-            BuildSelectionRequest::Service { requirement, operation: BuildServiceOperation::Describe, .. },
+            BuildSelectionRequest::Service {
+                requirement,
+                operation: BuildServiceOperation::Describe,
+                ..
+            },
             TerminalBuildBindingOperation::DescribeService,
             [],
         ) = (&call.request, call.action, values)
@@ -632,10 +636,14 @@ impl TerminalBuildBindingAdapter {
             return Ok(TerminalEffectResult::Unit);
         }
         let selection = match (&call.request, call.action, values) {
-            (BuildSelectionRequest::Service {
-                operation: BuildServiceOperation::EnableUnsafe(atom),
-                ..
-            }, TerminalBuildBindingOperation::EnableUnsafe, []) => ExecutedBuildSelection::EnableUnsafe(*atom),
+            (
+                BuildSelectionRequest::Service {
+                    operation: BuildServiceOperation::EnableUnsafe(atom),
+                    ..
+                },
+                TerminalBuildBindingOperation::EnableUnsafe,
+                [],
+            ) => ExecutedBuildSelection::EnableUnsafe(*atom),
             (BuildSelectionRequest::Entry(binding), TerminalBuildBindingOperation::Bind, []) => {
                 let implementation = match (&binding.implementation, description) {
                     (RootBindingOperand::AuthoredPath(path), None) => {

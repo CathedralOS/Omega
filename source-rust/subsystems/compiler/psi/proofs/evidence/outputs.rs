@@ -54,9 +54,7 @@ pub enum EvidenceCallableTarget {
 impl EvidenceCallableTarget {
     pub const fn owner(self) -> super::declarations::EvidenceCallableOwner {
         match self {
-            Self::Machine(machine) => {
-                super::declarations::EvidenceCallableOwner::Machine(machine)
-            }
+            Self::Machine(machine) => super::declarations::EvidenceCallableOwner::Machine(machine),
             Self::Runtime { contract, .. } => {
                 super::declarations::EvidenceCallableOwner::Runtime(contract)
             }

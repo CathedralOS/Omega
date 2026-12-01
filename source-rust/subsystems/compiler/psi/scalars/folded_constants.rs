@@ -80,7 +80,8 @@ impl FoldedConstantClosure {
                 continue;
             };
             let count = module
-                .interfaces.provider_candidates
+                .interfaces
+                .provider_candidates
                 .iter()
                 .filter(|candidate| {
                     candidate.boundary == association.boundary

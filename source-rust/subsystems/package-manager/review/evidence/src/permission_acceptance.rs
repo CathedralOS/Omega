@@ -310,7 +310,11 @@ mod tests {
             row(ComponentAssumption, 4, "component premise"),
         ] {
             let failure = lock
-                .compare_rows(vec![changed.clone(), permission.clone(), other_permission.clone()])
+                .compare_rows(vec![
+                    changed.clone(),
+                    permission.clone(),
+                    other_permission.clone(),
+                ])
                 .unwrap_err();
             assert!(failure[0].message.contains(changed.canonical_text()));
         }

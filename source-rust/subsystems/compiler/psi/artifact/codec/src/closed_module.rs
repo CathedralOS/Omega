@@ -197,20 +197,23 @@ mod tests {
         let identity = identities.intern("closed_width_test");
         let mut module = TerminalModule::declarations();
         module.identities = identities.build();
-        module.types.structural_types.push(StructuralTypeDeclaration {
-            declaration_identity: Default::default(),
-            quotient_carrier: None,
-            id: StructuralTypeId::new(1).unwrap(),
-            identity,
-            owns_linear_claim: false,
-            multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
-            no_code_affine_cleanup: false,
-            descriptor_cleanup: false,
-            nominal_cleanup: None,
-            shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)),
-            scalar_restriction: None,
-            requires: Vec::new(),
-        });
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id: StructuralTypeId::new(1).unwrap(),
+                identity,
+                owns_linear_claim: false,
+                multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(integer)),
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
         module
     }
 
@@ -261,7 +264,14 @@ mod tests {
         assert_eq!(closed.identity(), decoded.identity());
         assert_eq!(closed.semantic_bytes(), decoded.semantic_bytes());
         for publication in [&closed, &decoded] {
-            assert!(publication.module().execution.callables.contract(contract).is_some());
+            assert!(
+                publication
+                    .module()
+                    .execution
+                    .callables
+                    .contract(contract)
+                    .is_some()
+            );
             assert_eq!(
                 publication
                     .closed_types()

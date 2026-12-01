@@ -111,9 +111,7 @@ impl RuntimeComponent {
     pub fn runtime(&self) -> &TerminalCallableRuntimeProvisions<RuntimeAdapterIdentity> {
         &self.runtime
     }
-    pub fn authority(
-        &self,
-    ) -> &provider_admission::AdmittedNativeCallableAuthority {
+    pub fn authority(&self) -> &provider_admission::AdmittedNativeCallableAuthority {
         &self.authority
     }
     pub const fn stack_bytes(&self) -> u64 {

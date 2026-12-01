@@ -1,9 +1,7 @@
 use arena::{Arena, Handle, HandleSpan};
 use bignum::BigInt;
 use numerics::integer_bounds::IntegerBoundStep;
-use numerics::scalar_predicates::{
-    PredicateNode, PredicateValueKind, ScalarValue, evaluate_nodes,
-};
+use numerics::scalar_predicates::{PredicateNode, PredicateValueKind, ScalarValue, evaluate_nodes};
 use semantic_vocabulary::{
     MachineId, ScalarApplicationId, ScalarConditionRole, ScalarType, ValueId,
 };
@@ -242,12 +240,14 @@ impl ScalarConditions {
                     .storage_slice()
                     .iter()
                     .flat_map(|condition| {
-                        condition.nodes.storage_slice().iter().filter_map(|node| {
-                            match &node.0 {
+                        condition
+                            .nodes
+                            .storage_slice()
+                            .iter()
+                            .filter_map(|node| match &node.0 {
                                 PredicateNode::Leaf(observation) => Some(observation),
                                 _ => None,
-                            }
-                        })
+                            })
                     }),
             )
     }
@@ -438,9 +438,7 @@ impl LayoutPredicate<'_> {
             }
             Proposition::Equal(left, right) => (PredicateOperator::Equal, left, right),
             Proposition::LessThan(left, right) => (PredicateOperator::Less, left, right),
-            Proposition::LessOrEqual(left, right) => {
-                (PredicateOperator::LessOrEqual, left, right)
-            }
+            Proposition::LessOrEqual(left, right) => (PredicateOperator::LessOrEqual, left, right),
             Proposition::Implication {
                 premise,
                 conclusion,

@@ -31,7 +31,10 @@ impl<'a> GitResolutionOptions<'a> {
             && let Some(resolution) = policy.resolution(request)?
         {
             let ImmutableSourceResolution::Git { commit, tree, .. } = resolution else {
-                return Err(pin_error(request, "recorded Git source has a non-Git resolution"));
+                return Err(pin_error(
+                    request,
+                    "recorded Git source has a non-Git resolution",
+                ));
             };
             return Ok(Some(ExactGitSource {
                 commit: commit.clone(),

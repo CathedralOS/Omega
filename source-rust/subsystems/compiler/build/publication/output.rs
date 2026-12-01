@@ -7,8 +7,8 @@ use crate::{
 use native_artifact::{DynamicElfNativeArtifactIdentity, NativeArtifactIdentity};
 use std::path::Path;
 use target::NativeApplicationMetadata;
-use terminal_codec::CanonicalTerminalArtifact;
 use target_bound_proposal::RetainedTerminalArtifact;
+use terminal_codec::CanonicalTerminalArtifact;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RetainedNativeProgramIdentity {

@@ -41,7 +41,8 @@ pub struct MachineOperandIdentity {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub enum MachineOperandSelectionIdentity {    Machine(String),
+pub enum MachineOperandSelectionIdentity {
+    Machine(String),
     Const(String),
     Type(String),
     Conformance(String),
@@ -244,9 +245,13 @@ pub fn requirement_application_commitment(
             MachineOperandSelectionIdentity::Const(identity) if !identity.is_empty() => {
                 ("value", identity.as_str()).hash(&mut commitment);
             }
-            MachineOperandSelectionIdentity::Machine(identity) => commitment.machine_argument(identity)?,
+            MachineOperandSelectionIdentity::Machine(identity) => {
+                commitment.machine_argument(identity)?
+            }
             _ => {
-                return Err("applied requirement needs complete type, value or machine argument identity");
+                return Err(
+                    "applied requirement needs complete type, value or machine argument identity",
+                );
             }
         }
     }

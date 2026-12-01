@@ -224,7 +224,11 @@ mod tests {
             );
         }
         assert_eq!(
-            CoreVocabularyCatalog::classify(site("integer/integer.omg", "integer::carrier", b"edited")),
+            CoreVocabularyCatalog::classify(site(
+                "integer/integer.omg",
+                "integer::carrier",
+                b"edited"
+            )),
             None
         );
         assert_eq!(

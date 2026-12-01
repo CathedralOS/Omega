@@ -84,14 +84,18 @@ fn component_references_requirement(
         .called_requirement_identities
         .iter()
         .any(|called| called == requirement)
-        || module.interfaces.provider_candidates.iter().any(|candidate| {
-            module
-                .identities
-                .text(candidate.source_requirement_identity)
-                == Some(requirement)
-                && module.identities.text(candidate.provider_identity)
-                    == Some(plan.provider_type.as_str())
-        })
+        || module
+            .interfaces
+            .provider_candidates
+            .iter()
+            .any(|candidate| {
+                module
+                    .identities
+                    .text(candidate.source_requirement_identity)
+                    == Some(requirement)
+                    && module.identities.text(candidate.provider_identity)
+                        == Some(plan.provider_type.as_str())
+            })
 }
 
 #[derive(Debug, Clone, Copy)]

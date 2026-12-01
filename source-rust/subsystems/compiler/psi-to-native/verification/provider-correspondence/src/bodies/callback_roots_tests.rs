@@ -100,7 +100,8 @@ fn installed_module() -> TerminalModule {
         body.declaration = Some(declaration.clone());
         module.machines.push(body);
         module
-            .interfaces.callback_applications
+            .interfaces
+            .callback_applications
             .push(terminal_psi::TerminalCallbackApplication {
                 application_index: ordinal,
                 registrar_machine: machine_id(1),
@@ -186,7 +187,8 @@ fn installed_helpers_rejoin_exact_bodies_and_refuse_missing_or_substituted_evide
     );
     let mut duplicate_registration = module.clone();
     duplicate_registration
-        .interfaces.installed_interrupt_registrations
+        .interfaces
+        .installed_interrupt_registrations
         .push(module.interfaces.installed_interrupt_registrations[0].clone());
     assert!(
         CallbackProviderDeclarations::installed_helper_roots(&duplicate_registration)[0]
@@ -200,9 +202,13 @@ fn equal_local_installation_operations_in_different_machines_keep_distinct_helpe
     let mut module = installed_module();
     let mut second = module.interfaces.installed_interrupt_registrations[0].clone();
     second.machine = machine_id(4);
-    module.interfaces.installed_interrupt_registrations.push(second);
+    module
+        .interfaces
+        .installed_interrupt_registrations
+        .push(second);
     let extra: Vec<_> = module
-        .interfaces.callback_applications
+        .interfaces
+        .callback_applications
         .iter()
         .cloned()
         .map(|mut callback| {

@@ -3,19 +3,19 @@
 mod frontend;
 
 use diagnostics::Diagnostic;
+use source_compiler::representations::source_inputs::SourceMap;
+use source_compiler::representations::source_symbols::SourceScopedTopLevelBinding;
 use source_compiler::test_support::resolution::{
     DeferredResolvedFrontier, ExtensionRequest, ResolutionRequest, resolve,
     test_support::resolve_complete,
 };
-use source_compiler::representations::source_inputs::SourceMap;
-use symbol_resolved_trees::source_resolved::SymbolResolvedTrees;
-use source_compiler::representations::source_symbols::SourceScopedTopLevelBinding;
 use std::collections::hash_map::DefaultHasher;
 use std::fmt::Write;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use symbol_resolved_trees::source_resolved::SymbolResolvedTrees;
 use syntax_trees::SyntaxTrees;
 
 struct Package {
@@ -76,9 +76,7 @@ impl Package {
                 )?;
                 let main = add(
                     "pkg/main.omg",
-                    include_str!(
-                        "../tests/fixtures/calls/pass/ordinary_family_binding/main.omg"
-                    ),
+                    include_str!("../tests/fixtures/calls/pass/ordinary_family_binding/main.omg"),
                 )?;
                 imports.push(SourceScopedTopLevelBinding::file_import(main, kit, "kit"));
             }
@@ -136,13 +134,15 @@ fn fingerprint(
             .hash(&mut hash);
     }
     for (_, expr) in trees.tables.bodies.expressions.iter_expressions() {
-        if let symbol_resolved_trees::source_resolved::expression::ExpressionNode::Call(call) = expr {
+        if let symbol_resolved_trees::source_resolved::expression::ExpressionNode::Call(call) = expr
+        {
             call.target.source_span().hash(&mut hash);
             call.target_symbol.hash(&mut hash);
         }
     }
     for (_, statement) in trees.tables.declarations.state_statements.iter() {
-        if let symbol_resolved_trees::source_resolved::statement::Statement::Call(call) = statement {
+        if let symbol_resolved_trees::source_resolved::statement::Statement::Call(call) = statement
+        {
             call.target.source_span().hash(&mut hash);
             call.target_symbol.hash(&mut hash);
         }

@@ -101,9 +101,8 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
                 | StatementNode::AssemblyFact(_)
                 | StatementNode::RootBinding(_)
                 | StatementNode::ProofOutputBindingStatement(_) => {
-                    return Err(statement_start.error_here(
-                        syntax_trees::root_bindings::BLOCK_VALUE_STATEMENT_ERROR,
-                    ));
+                    return Err(statement_start
+                        .error_here(syntax_trees::root_bindings::BLOCK_VALUE_STATEMENT_ERROR));
                 }
                 StatementNode::Assignment(_)
                 | StatementNode::Call(_)

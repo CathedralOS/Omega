@@ -10,8 +10,8 @@ use language_core::DomainPredicatePresence;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::ExpressionNode;
 use syntax_trees::identifier::Identifier;
-use syntax_trees::item::{DomainAliasDefinition, DomainDefinition, ProofFact, ProofMembershipFact};
 use syntax_trees::item::TypeParameterKind;
+use syntax_trees::item::{DomainAliasDefinition, DomainDefinition, ProofFact, ProofMembershipFact};
 use syntax_trees::types::TypeReferenceHandle;
 use syntax_trees::types::TypeReferenceNode;
 use tokens::{KeywordKind, PunctuationKind};
@@ -28,33 +28,32 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
         ));
     }
     let file_carrier = input.at_punctuation(PunctuationKind::Pipe);
-    let (target_type, target_label, target_identifier, input) = if input
-        .at_punctuation(PunctuationKind::LeftBracket)
-    {
-        let (handle, input) =
-            crate::types::references::parse_type_reference_handle(syntax_trees, input)?;
-        let label = type_reference_target_label(syntax_trees, handle);
-        (handle, label, None, input)
-    } else {
-        let (target_name, member, input) = if file_carrier {
-            input.take_file_qualified_head()?
+    let (target_type, target_label, target_identifier, input) =
+        if input.at_punctuation(PunctuationKind::LeftBracket) {
+            let (handle, input) =
+                crate::types::references::parse_type_reference_handle(syntax_trees, input)?;
+            let label = type_reference_target_label(syntax_trees, handle);
+            (handle, label, None, input)
         } else {
-            let (name, input) = input.take_identifier()?;
-            (name.clone(), name, input)
+            let (target_name, member, input) = if file_carrier {
+                input.take_file_qualified_head()?
+            } else {
+                let (name, input) = input.take_identifier()?;
+                (name.clone(), name, input)
+            };
+            let (handle, input) = parse_named_type_reference(
+                syntax_trees,
+                target_name,
+                input,
+                crate::types::references::TypePosition::WithoutDomainSuffix,
+            )?;
+            (
+                handle,
+                member.as_str(syntax_trees).to_owned(),
+                Some(member),
+                input,
+            )
         };
-        let (handle, input) = parse_named_type_reference(
-            syntax_trees,
-            target_name,
-            input,
-            crate::types::references::TypePosition::WithoutDomainSuffix,
-        )?;
-        (
-            handle,
-            member.as_str(syntax_trees).to_owned(),
-            Some(member),
-            input,
-        )
-    };
     let input = input.take_punctuation(PunctuationKind::ColonColon, "::")?;
     let (first_segment, mut input) = input.take_identifier()?;
     let (first_arguments, rest) = parse_domain_argument_handles(syntax_trees, input)?;
@@ -137,58 +136,52 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
             .join("::"),
         domain_name.source_span(),
     );
-    let (
-        alias,
-        (authored_routes, access_policy),
-        predicate_presence,
-        facts,
-        operators,
-        input,
-    ) = if input.at_punctuation(PunctuationKind::Equal) {
-        if refinement_parent.is_some() {
-            return Err(input.error_here(
+    let (alias, (authored_routes, access_policy), predicate_presence, facts, operators, input) =
+        if input.at_punctuation(PunctuationKind::Equal) {
+            if refinement_parent.is_some() {
+                return Err(input.error_here(
                 "a domain refinement chain cannot be an alias; write the parent membership in the alias explicitly",
             ));
-        }
-        let (alias, input) = parse_domain_alias(syntax_trees, input)?;
-        (
-            Some(alias),
-            (Vec::new(), None),
-            DomainPredicatePresence::Absent,
-            HandleSpan::empty(),
-            HandleSpan::empty(),
-            input,
-        )
-    } else {
-        let parent_fact = refinement_parent.map(|(membership, parent_span)| {
-            let handle = syntax_trees
-                .items
-                .append_proof_fact(ProofFact::Membership(membership));
-            syntax_trees
-                .items
-                .set_proof_fact_source_span(handle, parent_span);
-            handle
-        });
-        let ((predicate_presence, authored_facts), input) =
-            parse_domain_requires(syntax_trees, input)?;
-        let (predicate_presence, facts) = match parent_fact {
-            Some(handle) => (
-                DomainPredicatePresence::Present,
-                HandleSpan::from_parts(handle, 1 + authored_facts.count()),
-            ),
-            None => (predicate_presence, authored_facts),
+            }
+            let (alias, input) = parse_domain_alias(syntax_trees, input)?;
+            (
+                Some(alias),
+                (Vec::new(), None),
+                DomainPredicatePresence::Absent,
+                HandleSpan::empty(),
+                HandleSpan::empty(),
+                input,
+            )
+        } else {
+            let parent_fact = refinement_parent.map(|(membership, parent_span)| {
+                let handle = syntax_trees
+                    .items
+                    .append_proof_fact(ProofFact::Membership(membership));
+                syntax_trees
+                    .items
+                    .set_proof_fact_source_span(handle, parent_span);
+                handle
+            });
+            let ((predicate_presence, authored_facts), input) =
+                parse_domain_requires(syntax_trees, input)?;
+            let (predicate_presence, facts) = match parent_fact {
+                Some(handle) => (
+                    DomainPredicatePresence::Present,
+                    HandleSpan::from_parts(handle, 1 + authored_facts.count()),
+                ),
+                None => (predicate_presence, authored_facts),
+            };
+            let (issuance, input) =
+                parse_domain_establishment(syntax_trees, input, predicate_presence.is_present())?;
+            (
+                None,
+                issuance,
+                predicate_presence,
+                facts,
+                HandleSpan::empty(),
+                input,
+            )
         };
-        let (issuance, input) =
-            parse_domain_establishment(syntax_trees, input, predicate_presence.is_present())?;
-        (
-            None,
-            issuance,
-            predicate_presence,
-            facts,
-            HandleSpan::empty(),
-            input,
-        )
-    };
 
     Ok((
         DomainDefinition {
@@ -248,10 +241,7 @@ fn parse_domain_requires<'tokens, 'source>(
     let input = input.take_contextual("requires")?;
     let (facts, input) =
         parse_required_logical_proof_facts_until(syntax_trees, input, domain_requires_terminator)?;
-    Ok((
-        (DomainPredicatePresence::Present, facts),
-        input,
-    ))
+    Ok(((DomainPredicatePresence::Present, facts), input))
 }
 
 fn domain_requires_terminator(input: Input<'_, '_>, after_separator: bool) -> bool {

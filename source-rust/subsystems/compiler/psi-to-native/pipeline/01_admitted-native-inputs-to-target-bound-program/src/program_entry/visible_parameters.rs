@@ -67,7 +67,10 @@ pub(super) fn from_terminal(
     let parameters = &machine.structural_parameters;
     if parameters.len() != arguments.len()
         || machine.parameter_order.len() != arguments.len()
-        || machine.parameter_order.iter().any(|kind| *kind != BoundaryParameterKind::Structural)
+        || machine
+            .parameter_order
+            .iter()
+            .any(|kind| *kind != BoundaryParameterKind::Structural)
         || checked.parameter_types.len() != arguments.len()
         || method.has_result
         || machine.entry_claims.len() != arguments.len()

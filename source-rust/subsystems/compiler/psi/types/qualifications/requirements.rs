@@ -97,10 +97,7 @@ fn walk<'a, Node: RequirementNode>(
     Some(nodes)
 }
 
-fn closure<'a, Node: RequirementNode>(
-    root: &Node,
-    rows: &'a [Node],
-) -> Option<Closure<'a, Node>> {
+fn closure<'a, Node: RequirementNode>(root: &Node, rows: &'a [Node]) -> Option<Closure<'a, Node>> {
     let nodes = walk(root, rows, |_| false)?;
     let complete = nodes.iter().all(|node| node.required().is_some());
     Some(Closure { nodes, complete })

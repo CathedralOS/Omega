@@ -50,11 +50,8 @@ mod tests {
                     .expect("valid symbol and available ledger capacity")
             })
             .collect::<Vec<_>>();
-        let mut exclusions = AuthoredSelectionExclusions::from(vec![
-            occurrences[2],
-            occurrences[0],
-            occurrences[2],
-        ]);
+        let mut exclusions =
+            AuthoredSelectionExclusions::from(vec![occurrences[2], occurrences[0], occurrences[2]]);
         let expected = [occurrences[0], occurrences[2]];
         assert_eq!(exclusions.occurrences.as_ref(), expected.as_slice());
         assert!(exclusions.contains(occurrences[0]));

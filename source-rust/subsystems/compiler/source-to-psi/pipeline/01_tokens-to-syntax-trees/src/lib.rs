@@ -148,9 +148,9 @@ mod errors {
     pub(crate) mod parse_error;
 }
 mod token_input {
-    pub(crate) mod file_qualifiers;
     pub(crate) mod cursor;
     pub(crate) mod delimiters;
+    pub(crate) mod file_qualifiers;
 }
 mod literals {
     pub(crate) mod numbers;

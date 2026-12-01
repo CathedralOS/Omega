@@ -131,7 +131,8 @@ impl TargetReach {
             .collect::<Vec<_>>();
         function_positions.sort_unstable_by_key(|(machine, _)| *machine);
         let mut boundaries = module
-            .interfaces.boundary_machines
+            .interfaces
+            .boundary_machines
             .iter()
             .map(|row| {
                 (
@@ -196,7 +197,8 @@ impl TargetReach {
         let mut pending = vec![entry];
         pending.extend(
             module
-                .execution.dynamic_dispatch
+                .execution
+                .dynamic_dispatch
                 .tables
                 .iter()
                 .flat_map(|table| table.rows.iter().flatten())
@@ -272,14 +274,19 @@ impl TargetReach {
                                     reason,
                                 };
                             let selected = module
-                                .execution.callables
+                                .execution
+                                .callables
                                 .descriptor(*descriptor)
                                 .ok_or_else(|| invalid("selected descriptor is absent"))?;
                             if operation.result.scalar().map(|value| value.scalar_type)
                                 != Some(semantic_vocabulary::ScalarType::Callable(
                                     selected.contract,
                                 ))
-                                || module.execution.callables.contract(selected.contract).is_none()
+                                || module
+                                    .execution
+                                    .callables
+                                    .contract(selected.contract)
+                                    .is_none()
                             {
                                 return Err(invalid(
                                     "selected descriptor changes its callable contract",

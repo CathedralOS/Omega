@@ -771,8 +771,7 @@ fn count_cache_state(text: &str) -> usize {
 
 // --- Ratchet runner ---
 
-const CLAUSE_READER_ROOT: &str =
-    "source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read";
+const CLAUSE_READER_ROOT: &str = "source-rust/subsystems/compiler/source-to-psi/pipeline/05_prepared-typed-trees-to-lowered-program/src/read";
 
 /// Count term-producing functions by their return type so a new reader also
 /// counts when it lives in a new file or has a different name.
@@ -792,9 +791,14 @@ pub(super) fn count_clause_term_readers(text: &str) -> usize {
         }
         let signature = signature.split('{').next().unwrap_or_default();
         if let Some((_, result)) = signature.rsplit_once("->")
-            && result.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|word| {
-                matches!(word, "ScalarTerm" | "IntegerMathTerm" | "ProofTerm" | "ClauseTerm")
-            })
+            && result
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| {
+                    matches!(
+                        word,
+                        "ScalarTerm" | "IntegerMathTerm" | "ProofTerm" | "ClauseTerm"
+                    )
+                })
         {
             count += 1;
         }

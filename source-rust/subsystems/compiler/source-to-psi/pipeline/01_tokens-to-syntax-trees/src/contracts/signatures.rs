@@ -110,7 +110,8 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
 
         if input.at_contextual("invokes") {
             input = input.take_contextual("invokes")?;
-            let (binding, after_binding) = crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
+            let (binding, after_binding) =
+                crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
             invokes.push(binding);
             input = after_binding;
             continue;
@@ -181,13 +182,12 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                 CapabilityContractKind::Ensures
             };
             let (binding, fact_input) = input.take_optional_label()?;
-            let (facts, rest) =
-                crate::contracts::facts::parse_required_proof_facts_until(
-                    syntax_trees,
-                    fact_input,
-                    signature_clause_boundary,
-                    false,
-                )?;
+            let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
+                syntax_trees,
+                fact_input,
+                signature_clause_boundary,
+                false,
+            )?;
             if binding.is_some() && facts.count() != 1 {
                 return Err(fact_input.error_here(
                     "a named bodyless-signature contract must contain exactly one proposition",
@@ -238,10 +238,13 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
     Ok((
         SignatureClauses {
             service_reaches: syntax_trees
-                .type_references.insert_type_reference_handles(service_reaches),
+                .type_references
+                .insert_type_reference_handles(service_reaches),
             service_reach_keyword_source_spans,
             service_reach_is_installation_bound,
-            invokes: syntax_trees.type_references.insert_type_reference_handles(invokes),
+            invokes: syntax_trees
+                .type_references
+                .insert_type_reference_handles(invokes),
             suspends_keyword_source_spans,
             blocks_keyword_source_spans,
             suspends,

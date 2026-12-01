@@ -117,12 +117,12 @@ impl MachineContract {
 
     pub fn runtime_parameter_formals(&self) -> Result<Vec<u32>, &'static str> {
         self.validate_parameter_order()?;
-        let positions =
-            |kind| {
-                self.parameter_order.iter().enumerate().filter_map(
-                    move |(position, candidate)| (*candidate == kind).then_some(position),
-                )
-            };
+        let positions = |kind| {
+            self.parameter_order
+                .iter()
+                .enumerate()
+                .filter_map(move |(position, candidate)| (*candidate == kind).then_some(position))
+        };
         positions(crate::BoundaryParameterKind::Scalar)
             .chain(positions(crate::BoundaryParameterKind::Structural))
             .map(|position| {

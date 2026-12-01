@@ -1,5 +1,5 @@
-use crate::ValueDeclaration;
 use crate::TerminalIdentityIndex;
+use crate::ValueDeclaration;
 use semantic_vocabulary::{EvidenceTermId, MachineId, Proposition};
 
 /// A transparent mathematical definition. Its body must form under the

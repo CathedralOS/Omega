@@ -29,12 +29,19 @@ pub fn directory_namespace<'a>(
                 path.display()
             ));
         };
-        let name = directory.to_str().filter(|name| {
-            name.chars().all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
-        }).ok_or_else(|| format!(
-            "directory `{}` in source `{}` is not a logical filename component",
-            directory.to_string_lossy(), path.display()
-        ))?;
+        let name = directory
+            .to_str()
+            .filter(|name| {
+                name.chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '_' | '-'))
+            })
+            .ok_or_else(|| {
+                format!(
+                    "directory `{}` in source `{}` is not a logical filename component",
+                    directory.to_string_lossy(),
+                    path.display()
+                )
+            })?;
         namespace.push(name);
     }
     Ok(namespace)
@@ -53,7 +60,11 @@ pub const GENERATED_SOURCE_DIRECTORY: &str = ".omega/generated";
 
 impl SourceResolutionStratum {
     /// Generated-source names are relative to the compiler's generated-source store.
-    pub fn directory_namespace<'a>(self, path: &'a Path, package_root: &Path) -> Result<Vec<&'a str>, String> {
+    pub fn directory_namespace<'a>(
+        self,
+        path: &'a Path,
+        package_root: &Path,
+    ) -> Result<Vec<&'a str>, String> {
         match self {
             Self::Base => directory_namespace(path, package_root),
             Self::CurrentActivationExtension | Self::DependencyActivationExtension => {
@@ -203,7 +214,8 @@ pub mod source_identity {
             None => true,
             Some(Component::Normal(namespace)) => {
                 namespace.to_str().is_some_and(|name| {
-                    name.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+                    name.bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
                 }) && parts.as_path() == Path::new("mod.omg")
             }
             _ => false,
@@ -255,10 +267,14 @@ pub mod source_identity {
                 None,
                 canonical_path_components(&source.path, &source.path)?,
             ),
-            SourceOrigin::ToolchainContract | SourceOrigin::ToolchainLibrary if is_virtual_toolchain_path(&source.path) => {
+            SourceOrigin::ToolchainContract | SourceOrigin::ToolchainLibrary
+                if is_virtual_toolchain_path(&source.path) =>
+            {
                 return Err("installed toolchain files require an owned source path".into());
             }
-            SourceOrigin::Toolchain | SourceOrigin::ToolchainContract | SourceOrigin::ToolchainLibrary => {
+            SourceOrigin::Toolchain
+            | SourceOrigin::ToolchainContract
+            | SourceOrigin::ToolchainLibrary => {
                 let namespace = source
                     .package_root
                     .file_name()
@@ -391,11 +407,20 @@ mod directory_tests {
     #[test]
     fn generated_names_follow_the_included_logical_path_in_both_scopes() {
         let root = Path::new("workspace/package");
-        let path = root.join(GENERATED_SOURCE_DIRECTORY).join("audio/tables.omg");
-        for stratum in [SourceResolutionStratum::CurrentActivationExtension, SourceResolutionStratum::DependencyActivationExtension] {
+        let path = root
+            .join(GENERATED_SOURCE_DIRECTORY)
+            .join("audio/tables.omg");
+        for stratum in [
+            SourceResolutionStratum::CurrentActivationExtension,
+            SourceResolutionStratum::DependencyActivationExtension,
+        ] {
             assert_eq!(stratum.directory_namespace(&path, root).unwrap(), ["audio"]);
         }
-        assert!(SourceResolutionStratum::Base.directory_namespace(&path, root).is_err());
+        assert!(
+            SourceResolutionStratum::Base
+                .directory_namespace(&path, root)
+                .is_err()
+        );
     }
 
     #[test]

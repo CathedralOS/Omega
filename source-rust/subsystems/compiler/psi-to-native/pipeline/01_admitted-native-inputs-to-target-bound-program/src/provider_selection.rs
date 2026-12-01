@@ -1,6 +1,6 @@
 //! Select the native providers for one published program and target.
-use crate::target_supply::MissingTargetSupplies;
 use crate::SelectedExecution;
+use crate::target_supply::MissingTargetSupplies;
 use diagnostics::Diagnostic;
 use provider_demand::ProviderDemandInputs;
 

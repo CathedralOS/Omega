@@ -27,8 +27,13 @@ pub enum ForeignStackExtent {
     },
     None,
     Admitted(provider_stack_contribution::AdmittedSameStackContribution),
-    Hosted { receipt: Option<[u8; 32]> },
-    NativeBinding { bytes: std::num::NonZeroU64, commitment: provider_stack_contribution::SameStackContributionCommitment },
+    Hosted {
+        receipt: Option<[u8; 32]>,
+    },
+    NativeBinding {
+        bytes: std::num::NonZeroU64,
+        commitment: provider_stack_contribution::SameStackContributionCommitment,
+    },
     CompilerImport(target_vocabulary::CompilerImport),
 }
 
@@ -45,10 +50,16 @@ impl ForeignStackExtent {
                 ..
             }
             | Mechanism::Table {
-                source: target_vocabulary::TableBindingSource::Provider(same_stack_contribution), ..
+                source: target_vocabulary::TableBindingSource::Provider(same_stack_contribution),
+                ..
             } => Self::Admitted(same_stack_contribution.clone()),
-            Mechanism::Table { source: target_vocabulary::TableBindingSource::BuildBinding { stack, receipt, .. }, .. }
-            | Mechanism::BuildImport { stack, receipt, .. } => Self::from_native_binding(*stack, *receipt),
+            Mechanism::Table {
+                source: target_vocabulary::TableBindingSource::BuildBinding { stack, receipt, .. },
+                ..
+            }
+            | Mechanism::BuildImport { stack, receipt, .. } => {
+                Self::from_native_binding(*stack, *receipt)
+            }
             Mechanism::CompilerImport { import, .. } => Self::CompilerImport(*import),
             Mechanism::FixedActivation(_) => Self::FixedActivation {
                 caller_bytes: binding.fixed_activation_stack_bytes(),

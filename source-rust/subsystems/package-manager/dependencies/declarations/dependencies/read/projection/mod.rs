@@ -79,10 +79,6 @@ fn project_editable_dependencies(
 ) -> Result<Vec<EditableDependency>, DependencyProjectionError> {
     let dependencies = calls::project_direct_dependencies(syntax_trees, build_entry)?;
     let sources: Vec<_> = dependencies.rows.iter().map(|row| row.source).collect();
-    reject_unprojected_dependency_syntax(
-        syntax_trees,
-        &sources,
-        &dependencies.accepted_calls,
-    )?;
+    reject_unprojected_dependency_syntax(syntax_trees, &sources, &dependencies.accepted_calls)?;
     Ok(dependencies.rows)
 }

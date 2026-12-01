@@ -6,7 +6,8 @@ impl Psi {
         &self,
         id: semantic_vocabulary::ContractId,
     ) -> Option<&crate::MachineContract> {
-        self.execution.declaration_contracts
+        self.execution
+            .declaration_contracts
             .binary_search_by_key(&id, |contract| contract.id)
             .ok()
             .map(|position| &self.execution.declaration_contracts[position])

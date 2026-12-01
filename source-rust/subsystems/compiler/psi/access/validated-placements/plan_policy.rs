@@ -438,7 +438,9 @@ pub(crate) mod access_fields_validation {
         let fragment = |offset, destination_lsb, source_lsb, width| {
             LogicalFieldFragment::from_layout_placement(offset, destination_lsb, source_lsb, width)
                 .ok_or_else(|| {
-                    AccessPlanDiagnostic(format!("access field `{field}` layout bit range overflows"))
+                    AccessPlanDiagnostic(format!(
+                        "access field `{field}` layout bit range overflows"
+                    ))
                 })
         };
         let transfer_bytes = u64::from(transfer_width_bits / 8);

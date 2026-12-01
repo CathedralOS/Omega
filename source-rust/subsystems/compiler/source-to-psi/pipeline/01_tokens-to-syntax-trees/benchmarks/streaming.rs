@@ -1,6 +1,6 @@
 //! Measure the compiler's complete loaded-source to syntax operation.
+use source_compiler::{CompileTimings, SourceInput};
 use source_files::{LoadedSource, LoadedSources};
-use source_compiler::{SourceInput, CompileTimings};
 use source_text::SourceId;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;

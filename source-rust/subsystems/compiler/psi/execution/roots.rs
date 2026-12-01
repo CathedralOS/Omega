@@ -36,8 +36,7 @@ impl PreparedNominalRoot {
             return Err(NominalRootError::MissingEntryDeclaration);
         }
         let mut identities = crate::TerminalIdentityTableBuilder::default();
-        let declaration =
-            crate::NominalDeclarationIdentity::new(identities.intern(declaration));
+        let declaration = crate::NominalDeclarationIdentity::new(identities.intern(declaration));
         Ok(Self {
             identities: identities.build(),
             declaration,
@@ -122,9 +121,8 @@ impl PreparedTerminalRoots {
                         .as_ref()
                         .is_none_or(|specialization| {
                             !identities.is_invocation_local(specialization.template.identity())
-                                && !identities.is_invocation_local(
-                                    specialization.template_entry.identity(),
-                                )
+                                && !identities
+                                    .is_invocation_local(specialization.template_entry.identity())
                                 && !identities.is_invocation_local(
                                     specialization.template_semantic_declaration,
                                 )
@@ -154,11 +152,7 @@ impl PreparedTerminalRoots {
             };
             let mut matches = module.machines.iter().filter(|machine| {
                 machine.declaration.as_ref().is_some_and(|candidate| {
-                    declaration.same_identity_as(
-                        &self.identities,
-                        candidate,
-                        &module.identities,
-                    )
+                    declaration.same_identity_as(&self.identities, candidate, &module.identities)
                 })
             });
             let machine = matches

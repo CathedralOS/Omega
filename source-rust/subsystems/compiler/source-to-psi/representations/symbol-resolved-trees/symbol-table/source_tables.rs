@@ -232,14 +232,19 @@ impl<A: Clone + PartialEq> ServiceReachTable<A> {
             return ServiceReachId(u32::try_from(index + 1).expect("service table fits u32"));
         }
         self.definitions.push(ServiceReachDefinition {
-            symbol, name: name.to_owned(), application, canonical: None, parents: Vec::new(),
+            symbol,
+            name: name.to_owned(),
+            application,
+            canonical: None,
+            parents: Vec::new(),
         });
         ServiceReachId(u32::try_from(self.definitions.len()).expect("service table fits u32"))
     }
 
     pub fn id_for_symbol(&self, symbol: symbols::SymbolHandle) -> Option<ServiceReachId> {
-        self.definitions.iter().position(|definition|
-            definition.application.is_none() && definition.symbol == symbol)
+        self.definitions
+            .iter()
+            .position(|definition| definition.application.is_none() && definition.symbol == symbol)
             .map(|index| ServiceReachId(u32::try_from(index + 1).expect("service table fits u32")))
     }
 

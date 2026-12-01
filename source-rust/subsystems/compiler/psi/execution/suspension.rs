@@ -299,8 +299,7 @@ impl TerminalSuspensionCallPlan {
                     }
                 }
             }
-            if let TerminalSuspensionLoanBacking::IncomingReferent { argument } = &loan.backing
-            {
+            if let TerminalSuspensionLoanBacking::IncomingReferent { argument } = &loan.backing {
                 for segment in &argument.path {
                     if let StructuralPathSegment::RuntimeIndex { index, .. } = segment {
                         visit(*index);

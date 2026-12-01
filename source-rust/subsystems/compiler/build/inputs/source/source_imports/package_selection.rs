@@ -2,8 +2,8 @@
 
 use crate::PackageCompilationInputs;
 use build_declarations::DependencyPurpose;
-use source_provenance::DependencyScope;
 use diagnostics::Diagnostic;
+use source_provenance::DependencyScope;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
@@ -72,8 +72,7 @@ impl ReconciledPackageImportRequest {
         resolved: &Path,
         packages: &PackageCompilationInputs,
     ) -> Result<(), Vec<Diagnostic>> {
-        if self.dependency_build_forbidden
-            && packages.dependency_build_file(self.package, resolved)
+        if self.dependency_build_forbidden && packages.dependency_build_file(self.package, resolved)
         {
             return Err(vec![Diagnostic::error(format!(
                 "package import in {} may not load dependency build file {}",

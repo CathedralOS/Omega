@@ -258,7 +258,12 @@ impl TypedTrees {
                 return Err("refinement callable view lost its authored reach row");
             }
             let row = self.applied_refinement_row(
-                environment, row, matches!(clause.service_reach, TraitRefinementReach::IndependentBounded(_)),
+                environment,
+                row,
+                matches!(
+                    clause.service_reach,
+                    TraitRefinementReach::IndependentBounded(_)
+                ),
             )?;
             if signature.service_reach_is_installation_bound {
                 signature.service_reach_row = row;

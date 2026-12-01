@@ -135,7 +135,11 @@ impl RetainedProductApplication {
                 let declaration = operand.declaration?;
                 // Written paths already contribute their non-builtin declarations above.
                 // A closed operand can also refer to a declaration without spelling its name.
-                let written = self.graph.names.span(operand.path).and_then(|path| path.last());
+                let written = self
+                    .graph
+                    .names
+                    .span(operand.path)
+                    .and_then(|path| path.last());
                 (written.and_then(|name| name.declaration) != Some(declaration))
                     .then_some(declaration)
             }))

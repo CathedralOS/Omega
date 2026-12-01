@@ -19,16 +19,16 @@ pub mod source;
 pub(crate) use compiler_input::PackageCompilationScope;
 
 mod accepted_compilation_identity;
-mod reviewed_host_packages;
 pub mod declarations;
 mod prepare_project;
+mod reviewed_host_packages;
 mod stage_build_edit;
 
 pub(crate) use accepted_compilation_identity::compiler_input_identity;
-pub use reviewed_host_packages::ReviewedHostPackages;
 pub(crate) use prepare_project::LOCAL_PROJECT_CONTEXT;
 pub use prepare_project::{
     AcceptedDeployment, LocalProjectPreparation, PrepareLocalProjectError, PreparedLocalProject,
     begin_local_project_preparation,
 };
+pub use reviewed_host_packages::ReviewedHostPackages;
 pub(crate) use stage_build_edit::stage_build_dependency_edit;

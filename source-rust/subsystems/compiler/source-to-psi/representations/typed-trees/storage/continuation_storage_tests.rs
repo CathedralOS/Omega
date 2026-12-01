@@ -180,9 +180,8 @@ fn selected_continuation_shares_callable_children_and_isolates_writes() {
         facts.start(),
         domain::ProofFact::Expression(arena::Handle::from_parts(1, 1)),
     );
-    fork.signature_contracts
-        .get_mut(contracts.start())
-        .binding = Some(Identifier::generated("changed"));
+    fork.signature_contracts.get_mut(contracts.start()).binding =
+        Some(Identifier::generated("changed"));
     fork.machine_states.get_mut(states.start()).name = Identifier::generated("changed");
     fork.trait_machine_signatures
         .get_mut(signatures.start())
@@ -321,8 +320,7 @@ fn selected_continuation_shares_data_children_and_replaces_only_its_application(
         fork.data_application_definitions.get(row)
     ));
 
-    fork.data_type_parameters.get_mut(parameters.start()).name =
-        Identifier::generated("changed");
+    fork.data_type_parameters.get_mut(parameters.start()).name = Identifier::generated("changed");
     fork.data_payload_fields.get_mut(payload.start()).name =
         Identifier::generated("changed payload");
     let DataMember::Field(field) = fork.data_members.get_mut(members.start()) else {

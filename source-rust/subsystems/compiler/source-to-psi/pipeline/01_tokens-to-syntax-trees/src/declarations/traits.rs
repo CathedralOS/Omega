@@ -151,7 +151,9 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
         validate_machine_parameter_contracts(syntax_trees, signature.type_parameters, rest)?;
         let is_default = rest.at_punctuation(PunctuationKind::LeftBrace);
         if clauses.admitted_same_stack_bytes != 0 && (!is_boundary || is_default) {
-            return Err(rest.error_here("`stack N bytes` requires a bodyless foreign boundary requirement"));
+            return Err(
+                rest.error_here("`stack N bytes` requires a bodyless foreign boundary requirement")
+            );
         }
         if !signature.native_callback_parameters.is_empty() && (!is_boundary || is_default) {
             return Err(rest.error_here(

@@ -12,10 +12,10 @@ activation.
 
 use super::{BindingState, TerminalBuildBindingHost, lock_state};
 use build_model::accounting::EvaluationStorageLease;
+use source_compiler::publication::{TerminalBuildQueryCall, TerminalBuildQueryOperation};
 use source_compiler::representations::declaration_selection::DescribedProductEntry;
 use source_compiler::representations::declaration_selection::DescribedProductProvider;
 use source_compiler::representations::declaration_selection::DescribedProductSchema;
-use source_compiler::publication::{TerminalBuildQueryCall, TerminalBuildQueryOperation};
 use std::sync::Arc;
 use terminal_interpreter::{
     TerminalEffect, TerminalEffectRejection, TerminalEffectResult, TerminalStructuralValue,
