@@ -42,7 +42,7 @@ plain wording over the shorthand:
 - **Positive / negative twin**: two test programs that differ in one input.
   The positive must compile and run; the negative must be refused with a
   specific error.
-- **Hosted target**: one of the five operating-system/CPU pairs Omega must
+- **Hosted target**: one of the six operating-system/CPU pairs Omega must
   produce native programs for (listed below).
 - **Release gate**: one of the six areas that must all be finished before the
   compiler ships (listed below).
@@ -51,11 +51,12 @@ plain wording over the shorthand:
 
 **The goal is a complete compiler that ships.** Follow the work and review rules below and [Rust compiler completion](wiki/drafts/reference/rust_compiler_completion.md)
 for the six release gates (`repository`, `source semantics`, `build and packages`,
-`native matrix`, `diagnostics`, and `representative programs`) across all five
-hosted targets (`linux_x86_64`, `linux_arm64`, `macos_arm64`, `windows_x86_64`,
-`windows_arm64`). The owner added `windows_arm64` on 2026-11-23. Programs can
-bind `windows_arm64::ProgramEntry`; `TASKS.md` **WINDOWS-ARM64-TARGET** tracks
-its system providers and the first run on a Windows ARM64 host.
+`native matrix`, `diagnostics`, and `representative programs`) across all six
+hosted targets (`linux_x86_64`, `linux_arm64`, `macos_arm64`, `macos_x86_64`,
+`windows_x86_64`, `windows_arm64`). The owner added `windows_arm64` on 2026-11-23
+and `macos_x86_64` on 2026-12-01. Programs can bind `windows_arm64::ProgramEntry`
+and `macos_x86_64::ProgramEntry`; `TASKS.md` **WINDOWS-ARM64-TARGET** tracks
+the first run on a Windows ARM64 host.
 
 Omega has one specification in [wiki/spec/](wiki/spec/). Describe
 compiler-specific implementation status in the compiler's plan or layer

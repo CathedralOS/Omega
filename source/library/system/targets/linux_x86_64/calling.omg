@@ -11,17 +11,21 @@ use posix_byte_view_calling.omg as posix;
 
 public LinuxX86_64CCalling satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
-        let mutable plan: |abi|::BoundaryEntryPlan = |posix|::posix_byte_view_system_v_entry();
-        plan.state.permitted_transitive_use.instruction_pointer = true;
-        plan.state.permitted_transitive_use.stack_pointer = true;
-        plan.state.permitted_transitive_use.control_state = true;
-        let accepted: bool = sysv_amd64_c_signature(@signature, @mutable plan);
-        transition accepted {
-            true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
-            _ -> |abi|::BoundaryPlanResult::Rejected {
-                reason: |abi|::CallingPolicyRejection {
-                    reason: "signature is outside the supported fixed System V AMD64 C calling policy" as + |abi|::Utf8
-                }
+        sysv_amd64_c_plan(signature)
+    }
+}
+
+machine sysv_amd64_c_plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+    let mutable plan: |abi|::BoundaryEntryPlan = |posix|::posix_byte_view_system_v_entry();
+    plan.state.permitted_transitive_use.instruction_pointer = true;
+    plan.state.permitted_transitive_use.stack_pointer = true;
+    plan.state.permitted_transitive_use.control_state = true;
+    let accepted: bool = sysv_amd64_c_signature(@signature, @mutable plan);
+    transition accepted {
+        true -> |abi|::BoundaryPlanResult::Accepted { plan: plan },
+        _ -> |abi|::BoundaryPlanResult::Rejected {
+            reason: |abi|::CallingPolicyRejection {
+                reason: "signature is outside the supported fixed System V AMD64 C calling policy" as + |abi|::Utf8
             }
         }
     }

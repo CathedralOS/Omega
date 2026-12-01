@@ -9,11 +9,15 @@ use std::path::{Path, PathBuf};
 /// Both Windows targets compile the Windows adapters kept in this directory;
 /// a target's own directory adds only what its ABI changes.
 const SHARED_WINDOWS_ADAPTERS: &str = "windows_x86_64";
+/// Both macOS targets share the Darwin adapters kept in this directory;
+/// `macos_x86_64` adds its own entry, calling, and byte-view adapters.
+const SHARED_MACOS_ADAPTERS: &str = "macos_arm64";
 /// The `.omg` files one target compiles from `system`: the shared root files,
 /// minus root files another family owns by prefix, plus the target directory
-/// and, for Windows, the shared Windows adapter directory.
+/// and, for Windows or macOS, its shared OS adapter directory.
 fn family_files(system_root: &Path, target: &str) -> Result<Vec<PathBuf>, String> {
     let windows = target.starts_with("windows_");
+    let macos = target.starts_with("macos_");
     let posix = !windows;
     let mut files = Vec::new();
     let entries = fs::read_dir(system_root)
@@ -28,8 +32,7 @@ fn family_files(system_root: &Path, target: &str) -> Result<Vec<PathBuf>, String
         }
         let owned_elsewhere = (name.starts_with("posix_") && !posix)
             || (name.starts_with("windows_") && !windows)
-            || ((name.starts_with("darwin_") || name.starts_with("macos_"))
-                && target != "macos_arm64");
+            || ((name.starts_with("darwin_") || name.starts_with("macos_")) && !macos);
         if !owned_elsewhere {
             files.push(path);
         }
@@ -44,6 +47,12 @@ fn family_files(system_root: &Path, target: &str) -> Result<Vec<PathBuf>, String
     if windows && target != SHARED_WINDOWS_ADAPTERS {
         collect_omg(
             &system_root.join("targets").join(SHARED_WINDOWS_ADAPTERS),
+            &mut nested,
+        )?;
+    }
+    if macos && target != SHARED_MACOS_ADAPTERS {
+        collect_omg(
+            &system_root.join("targets").join(SHARED_MACOS_ADAPTERS),
             &mut nested,
         )?;
     }
