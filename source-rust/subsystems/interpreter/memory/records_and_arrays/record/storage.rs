@@ -496,7 +496,7 @@ impl ConstructorStorage {
         mut decoded: ConstructorStorage,
     ) -> Result<(), TerminalInterpretError> {
         let original = &retained.storage;
-        if !original.references.is_empty() || !original.owner_writes.is_empty() {
+        if !original.owner_writes.is_empty() {
             return Err(
                 crate::boundary::errors::TerminalInterpretError::UnsupportedSemanticVariant(
                     "resident extraction requires live forwarding of carried loans",
@@ -507,6 +507,9 @@ impl ConstructorStorage {
         let relocate = |home: &StructuralRuntimePlace| {
             relocate_place(&source, destination, home).ok_or_else(malformed)
         };
+        for (home, referent) in &original.references {
+            self.references.insert(relocate(home)?, referent.clone())?;
+        }
         for (home, ty) in &original.package_owner_storage {
             self.package_owner_storage.insert(relocate(home)?, *ty)?;
         }
@@ -565,10 +568,6 @@ impl ConstructorStorage {
         Ok(())
     }
 
-    pub(crate) fn retains_references(&self) -> bool {
-        !self.references.is_empty()
-    }
-
     pub(crate) fn resident_field_has_bindings(
         &self,
         root: &StructuralRuntimePlace,
@@ -600,6 +599,15 @@ impl ConstructorStorage {
             );
         }
         Ok(DetachedConstructorStorage(self))
+    }
+
+    pub(crate) fn stage_provider_descriptor(
+        &mut self,
+        home: StructuralRuntimePlace,
+        binding: crate::storage::provider_storage::ProviderStorageBinding,
+    ) -> Result<(), TerminalInterpretError> {
+        self.provider_descriptors.insert(home, binding)?;
+        Ok(())
     }
 
     pub(crate) fn take_provider_descriptor(

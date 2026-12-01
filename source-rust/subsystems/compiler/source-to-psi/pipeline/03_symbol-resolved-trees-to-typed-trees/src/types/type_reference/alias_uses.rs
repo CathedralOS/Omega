@@ -125,9 +125,16 @@ pub(crate) fn check_applications(
         let supplying_owner = if application.supplied_operand_owner.is_valid() {
             application.supplied_operand_owner
         } else {
-            program
+            let from_application = program
                 .type_reference_table
-                .operand_lifetime_owner(application.application)
+                .operand_lifetime_owner(application.application);
+            if from_application.is_valid() {
+                from_application
+            } else {
+                program
+                    .type_reference_table
+                    .operand_lifetime_owner(application.instance)
+            }
         };
         typed_trees::data_applications::check_supplied_lifetimes(
             program,

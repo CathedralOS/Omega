@@ -451,8 +451,170 @@ impl Program<'_> {
         }
         let own = self.record_region_parameters(id, record)?;
         let applied = self.region_tuple(regions);
-        record_lifetime_bindings(&own, applied)
+        self.record_field_lifetime_bindings(record, &own, applied)
             .map_err(|reason| refuse_at(id, Unserved::Typing(reason)))
+    }
+
+    pub(super) fn record_field_lifetime_bindings(
+        &self,
+        record: semantic_vocabulary::StructuralTypeId,
+        own: &[Region],
+        applied: &[Region],
+    ) -> Result<Substitution, &'static str> {
+        match record_lifetime_bindings(own, applied) {
+            Ok(bindings) => Ok(bindings),
+            Err(reason) => {
+                if own.len() != applied.len() {
+                    return Err(reason);
+                }
+                let mut visited = Vec::new();
+                if !self.record_transitively_carries_references(record, &mut visited) {
+                    return Ok(Vec::new());
+                }
+                // A mixed container (e.g. `AccessOutcome<Run<P, T>, AccessReturn<Vacant, T>, E>`)
+                // may have a phantom-only child record (`Run<P, T>`) whose type arguments
+                // carry regions alongside a reference-carrying child (`AccessReturn<Vacant, T>`).
+                // Bind only the regions contributed by non-phantom arguments.
+                let Some(source) = self.record_sources.get(record) else {
+                    return Err(reason);
+                };
+                let Some(application) = &source.application else {
+                    return Err(reason);
+                };
+                let own_declared = self.own_regions(source.declaration).len();
+                let mut filtered_own = own[..own_declared.min(own.len())].to_vec();
+                let mut filtered_applied = applied[..own_declared.min(applied.len())].to_vec();
+                let mut offset = own_declared;
+                for (_, argument) in &application.substitutions {
+                    let Some(parameters) = crate::read::source_records::retained_regions(
+                        self.typed,
+                        &application.scope,
+                        *argument,
+                    ) else {
+                        return Err(reason);
+                    };
+                    let count = parameters.len();
+                    if offset + count > own.len() {
+                        return Err(reason);
+                    }
+                    if !self.type_argument_is_phantom_only_field(record, *argument) {
+                        filtered_own.extend_from_slice(&own[offset..offset + count]);
+                        filtered_applied.extend_from_slice(&applied[offset..offset + count]);
+                    }
+                    offset += count;
+                }
+                record_lifetime_bindings(&filtered_own, &filtered_applied)
+            }
+        }
+    }
+
+    fn record_transitively_carries_references(
+        &self,
+        record: semantic_vocabulary::StructuralTypeId,
+        visited: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+    ) -> bool {
+        if visited.contains(&record) {
+            return false;
+        }
+        visited.push(record);
+        let carries = self.records.get(record).is_none_or(|row| match &row.shape {
+            crate::body::StorageShape::Record(fields) => fields
+                .iter()
+                .any(|field| self.value_type_carries_references(field.value_type, visited)),
+            crate::body::StorageShape::Sum(cases) => cases
+                .iter()
+                .flat_map(|case| case.fields.iter())
+                .any(|field| self.value_type_carries_references(field.value_type, visited)),
+            crate::body::StorageShape::FixedArray { element, .. } => {
+                self.record_transitively_carries_references(*element, visited)
+            }
+            crate::body::StorageShape::Reference { .. }
+            | crate::body::StorageShape::ElementView { .. }
+            | crate::body::StorageShape::BorrowingOpaque { .. } => true,
+            crate::body::StorageShape::ByteSequence(
+                terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                | terminal_psi::ByteSequenceCarrier::BoundedView { .. },
+            ) => true,
+            crate::body::StorageShape::Opaque
+            | crate::body::StorageShape::TypeParameter(_)
+            | crate::body::StorageShape::ByteSequence(_)
+            | crate::body::StorageShape::AtomicCell(_)
+            | crate::body::StorageShape::PrimitiveScalar { .. } => false,
+        });
+        visited.pop();
+        carries
+    }
+
+    fn value_type_carries_references(
+        &self,
+        value_type: ValueType,
+        visited: &mut Vec<semantic_vocabulary::StructuralTypeId>,
+    ) -> bool {
+        match value_type {
+            ValueType::Record(child, _, regions) => {
+                regions != Regions::NONE
+                    && self.record_transitively_carries_references(child, visited)
+            }
+            _ => false,
+        }
+    }
+
+    fn type_argument_is_phantom_only_field(
+        &self,
+        parent: semantic_vocabulary::StructuralTypeId,
+        mut argument: crate::source_state::types::TypeReferenceHandle,
+    ) -> bool {
+        let table = &self.typed.type_reference_table;
+        while table.contains_type_reference(argument) {
+            match table.type_reference(argument) {
+                crate::source_state::types::TypeReferenceNode::Constrained {
+                    base_type, ..
+                } => argument = *base_type,
+                crate::source_state::types::TypeReferenceNode::Generic { base_symbol, .. }
+                | crate::source_state::types::TypeReferenceNode::Named {
+                    symbol: base_symbol,
+                    ..
+                } => {
+                    let Some(row) = self.records.get(parent) else {
+                        return false;
+                    };
+                    let mut matched = false;
+                    let mut any_carries = false;
+                    let mut check_field = |field: &crate::body::RecordField| {
+                        if let ValueType::Record(child, _, _) = field.value_type
+                            && self
+                                .record_sources
+                                .get(child)
+                                .is_some_and(|src| src.declaration == *base_symbol)
+                        {
+                            matched = true;
+                            let mut visited = Vec::new();
+                            if self.record_transitively_carries_references(child, &mut visited) {
+                                any_carries = true;
+                            }
+                        }
+                    };
+                    match &row.shape {
+                        crate::body::StorageShape::Record(fields) => {
+                            for field in fields {
+                                check_field(field);
+                            }
+                        }
+                        crate::body::StorageShape::Sum(cases) => {
+                            for case in cases {
+                                for field in &case.fields {
+                                    check_field(field);
+                                }
+                            }
+                        }
+                        _ => return false,
+                    }
+                    return matched && !any_carries;
+                }
+                _ => return false,
+            }
+        }
+        false
     }
 
     /// Extends `bound` so that `formal`, with `bound` applied, is `actual`,

@@ -168,6 +168,14 @@ impl<'t> Program<'t> {
         reading: &Reading,
     ) -> Checked<MachineRow> {
         let outer = std::mem::take(&mut self.scope);
+        if self.rigid && matches!(reading, Reading::Applied(_)) {
+            self.scope.extend(
+                outer
+                    .iter()
+                    .copied()
+                    .filter(|(_, value)| matches!(value, ValueType::Rigid(_))),
+            );
+        }
         let outer_source = self.source_scope.clone();
         if matches!(
             reading,

@@ -2191,6 +2191,7 @@ dependencies = [
  "bignum",
  "diagnostics",
  "language-core",
+ "layout-plans",
  "lowered-source-publication",
  "lowered-source-publication-issuer",
  "mathematical-kernel",

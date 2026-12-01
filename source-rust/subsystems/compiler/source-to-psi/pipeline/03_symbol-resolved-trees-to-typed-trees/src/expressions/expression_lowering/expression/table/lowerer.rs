@@ -663,6 +663,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     let machine_arguments = crate::signatures::lexical_context::call_arguments(
                         self.program,
                         self.target_trees,
+                        self.source_owner,
                         self.source.authored_expression_exposure(expression),
                         symbols::SymbolHandle::invalid(),
                         &call.machine_arguments,
@@ -933,6 +934,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     crate::signatures::lexical_context::call_arguments(
                         self.program,
                         self.target_trees,
+                        self.source_owner,
                         self.source.authored_expression_exposure(expression),
                         target_symbol,
                         if installed_interrupt_operation.is_some() {

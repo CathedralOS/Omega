@@ -309,16 +309,26 @@ impl TypedReferences for Capture<'_> {
             return false;
         }
         // A closed application reads substituted facts. Its family's check form
-        // answers the selections in the declaration's original facts.
+        // (or closed domain application theories) answers the selections in the
+        // declaration's original facts.
         let owner = (self.owner.arena_index(), self.owner.generation());
         if self
-            .template_requirements
-            .binary_search_by_key(&owner, |symbol| (symbol.arena_index(), symbol.generation()))
-            .is_ok()
-            && self
-                .typed
-                .domain_definition(self.owner)
-                .is_some_and(|domain| domain.facts.handles().any(|source| source == fact))
+            .typed
+            .domain_definition(self.owner)
+            .is_some_and(|domain| {
+                (self
+                    .template_requirements
+                    .binary_search_by_key(&owner, |symbol| {
+                        (symbol.arena_index(), symbol.generation())
+                    })
+                    .is_ok()
+                    || (!self.typed.domain_type_parameters(domain).is_empty()
+                        && self.typed.applied_domain_applications.iter().any(|row| {
+                            row.declaration == self.owner
+                                && row.theory.as_ref().is_some_and(Result::is_ok)
+                        })))
+                    && domain.facts.handles().any(|source| source == fact)
+            })
         {
             return false;
         }

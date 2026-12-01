@@ -56,17 +56,24 @@ impl TerminalExecution<'_> {
             parameter.multiplicity,
             &mut identity_cursor,
         )?;
-        if owner.claim_paths.as_slice() != [Vec::<StructuralPathSegment>::new()]
+        let backing_path = plan
+            .storage
+            .owner_storage_path(&program.catalogs.types.structural_types)
+            .ok_or(malformed())?;
+        let expected_owner_claims = match plan.storage.owner {
+            terminal_psi::TerminalAccessOwner::Extent => {
+                BTreeSet::from([Vec::<StructuralPathSegment>::new()])
+            }
+            terminal_psi::TerminalAccessOwner::Run { .. } => BTreeSet::from([backing_path.clone()]),
+        };
+        let actual_owner_claims: BTreeSet<_> = owner.claim_paths.iter().cloned().collect();
+        if actual_owner_claims != expected_owner_claims
             || !owner.value.qualifications.contains(&resident_domain)
         {
             return Err(TerminalInterpretError::ClaimTransferMismatch);
         }
         let mut backing_source = source.clone();
-        backing_source.path.extend(
-            plan.storage
-                .owner_storage_path(&program.catalogs.types.structural_types)
-                .ok_or(malformed())?,
-        );
+        backing_source.path.extend(backing_path);
         let child = ConstructorValue::resolve(self, &backing_source)?;
         let ConstructorValue::Access(original_extent) = &child else {
             return Err(malformed());

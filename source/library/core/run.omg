@@ -62,6 +62,8 @@ ensures
     result.left.count == cut,
     result.right.count == run.count - cut,
     result.left.storage.base == run.storage.base,
+    result.left.storage.length <= run.storage.length,
+    result.right.storage.length <= run.storage.length,
     embed(result.left.storage.length) + embed(result.right.storage.length) == embed(run.storage.length),
     embed(result.left.storage.length) * embed(run.count) == embed(run.storage.length) * embed(cut),
     cut != 0 || result.left.storage.length == 0,
@@ -92,6 +94,17 @@ ensures
 // It grants no storage or custody and is not an alternative to Live.
 public domain<P, T> Run<P, T>::Singleton<P, T>
 requires self.count == 1;
+
+public machine forget_singleton<P, T>(run: Run<P, T> in Live<P, T> & Singleton<P, T>)
+    -> Run<P, T> in Live<P, T>
+reaches none
+crashes none
+terminates
+ensures result.count == 1, result.count == run.count, result.storage.base == run.storage.base,
+    result.storage.length == run.storage.length
+{
+    run as = Run::Live<P, T> - Run::Singleton<P, T>
+}
 
 public machine initialize_cell<P, T, Role>(
     storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, value: T
@@ -131,12 +144,23 @@ boundary machine Run::initialize_from_profile<P, T, Role>(
     Run<P, T> in Live<P, T> & Singleton<P, T>,
     |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>,
     |layout|::AccessInitializationFailure
->;
+>
+reaches none
+crashes none
+ensures (match result {
+    |layout|::AccessOutcome::Ready { view } -> view.storage.base == storage.base && view.storage.length == storage.length,
+    |layout|::AccessOutcome::Rejected { returned, reason } -> returned.source.base == storage.base && returned.source.length == storage.length,
+});
 
 boundary machine Run::extract_from_profile<P, T, Role>(
     run: Run<P, T> in Live<P, T>, profile: @|layout|::ResourceProfile
 ) -> |layout|::AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
-requires run.count == 1;
+reaches none
+crashes none
+requires run.count == 1
+ensures (match result {
+    |layout|::AccessExtraction::Moved { storage, value } -> storage.base == run.storage.base && storage.length == run.storage.length,
+});
 
 // A successful move keeps the cell count and returns the old backing to its
 // caller. Neither the run nor this result allocates or releases storage.
@@ -145,7 +169,7 @@ public data RunRelocation<P, T> {
     vacated: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
 }
 
-public machine Run::relocate<P, T, SourceRole, DestinationRole>(
+public machine relocate<P, T, SourceRole, DestinationRole>(
     run: Run<P, T> in Live<P, T>, destination: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
 ) -> |layout|::AccessOutcome<
     RunRelocation<P, T>,
@@ -182,4 +206,16 @@ boundary machine Run::relocate_from_profiles<P, T, SourceRole, DestinationRole>(
     RunRelocation<P, T>,
     |layout|::AccessReturn<Run<P, T> in Live<P, T>, |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant>,
     |layout|::AccessInitializationFailure
->;
+>
+reaches none
+crashes none
+ensures (match result {
+    |layout|::AccessOutcome::Ready { view } ->
+        view.run.count == run.count &&
+        view.run.storage.base == destination.base && view.run.storage.length == destination.length &&
+        view.vacated.base == run.storage.base && view.vacated.length == run.storage.length,
+    |layout|::AccessOutcome::Rejected { returned, reason } ->
+        returned.source.count == run.count &&
+        returned.source.storage.base == run.storage.base && returned.source.storage.length == run.storage.length &&
+        returned.custody.base == destination.base && returned.custody.length == destination.length,
+});

@@ -9,12 +9,25 @@ impl TerminalExecution<'_> {
         let terminal_psi::OperationResult::Structural(result) = &operation.result else {
             return Err(malformed());
         };
-        if self.structural_values.contains_key(&result.place)
-            || !matches!(result.multiplicity, nonlinear_multiplicity_pair_pattern!())
+        if self.structural_values.contains_key(&result.place) {
+            return Err(malformed());
+        }
+        if !matches!(result.multiplicity, nonlinear_multiplicity_pair_pattern!())
             || !result.projected_qualifications.is_empty()
             || !result.claims.is_empty()
         {
-            return Err(malformed());
+            let structural_fields: Vec<_> = fields
+                .iter()
+                .map(|binding| terminal_psi::RecordFieldInitializer {
+                    field: binding.field,
+                    value: terminal_psi::RecordFieldValue::Scalar {
+                        value: binding.value,
+                        range_obligation: None,
+                    },
+                })
+                .collect();
+            self.establish_structural_case(result, result_case, &structural_fields)?;
+            return Ok(OperationFlow::Advance);
         }
         let mut value = TerminalAggregateValue::from_scalars(
             result.structural_type,

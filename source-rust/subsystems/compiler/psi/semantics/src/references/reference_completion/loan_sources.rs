@@ -770,6 +770,29 @@ pub fn borrowed_loan_sources<'a>(
     {
         return Ok(BorrowedLoanSources::Incoming(family));
     }
+    let (provider_origins, backing_origins): (Vec<_>, Vec<_>) =
+        origins.iter().cloned().partition(|origin| {
+            matches!(
+                origin,
+                crate::descriptor_results::DescriptorSourceOrigin::Provider(_)
+            )
+        });
+    if !provider_origins.is_empty()
+        && !backing_origins.is_empty()
+        && provider_loan_access(module, machine, descriptor, &provider_origins)?.is_some()
+        && let Some((referent, access, family)) =
+            transported_input_reference(module, machine, descriptor, &backing_origins)
+        && input_storage_admits(
+            module,
+            machine,
+            analysis.nominal_calls(),
+            &family,
+            Ok(referent),
+            access,
+        )?
+    {
+        return Ok(BorrowedLoanSources::Incoming(family));
+    }
     if origins.is_empty() {
         return Err("reference descriptor has no authenticated formation or incoming loan");
     }

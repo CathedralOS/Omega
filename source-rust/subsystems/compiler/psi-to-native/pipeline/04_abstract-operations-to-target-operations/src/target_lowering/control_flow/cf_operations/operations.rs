@@ -874,6 +874,7 @@ pub(crate) fn lower_operation(
                     settlement.execution,
                     target_operations::BoundaryExecutionBinding::CompilerBuiltin(
                         target_operations::CompilerBuiltinExecution::FixedActivation(_)
+                            | target_operations::CompilerBuiltinExecution::AccessLifecycle { .. }
                     )
                 )
             {

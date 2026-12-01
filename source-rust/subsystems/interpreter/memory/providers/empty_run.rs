@@ -6,6 +6,7 @@ use crate::engine::custody::bind_result_claim;
 use crate::engine::execution::{TerminalExecution, operation_kind};
 use crate::storage::record::storage::{ConstructorStorage, ConstructorValue};
 use semantic_vocabulary::{IntegerValue, StructuralFieldId};
+use std::collections::BTreeSet;
 use terminal_psi::{BoundaryMachineDeclaration, Operation, OperationKind, StructuralPathSegment};
 
 impl TerminalExecution<'_> {
@@ -76,8 +77,11 @@ impl TerminalExecution<'_> {
             parameter.multiplicity,
             &mut identity_cursor,
         )?;
-        if retained.claim_paths.as_slice() != [Vec::<StructuralPathSegment>::new()]
-            || completion_receipts.len() != 1
+        let expected_run_claims =
+            BTreeSet::from([vec![StructuralPathSegment::Field(contract.storage)]]);
+        let actual_run_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
+        if actual_run_claims != expected_run_claims
+            || completion_receipts.len() != retained.claim_paths.len()
             || backing
                 .qualifications
                 .iter()
@@ -249,7 +253,7 @@ impl TerminalExecution<'_> {
             },
         )?;
         if let Some(binding) = binding {
-            storage.take_provider_descriptor(&backing_home, binding)?;
+            storage.stage_provider_descriptor(backing_home, binding)?;
         }
         Ok(())
     }
@@ -335,6 +339,22 @@ impl TerminalExecution<'_> {
         } else {
             base.1.checked_add(left_len).ok_or(malformed())?
         };
+        let mut identity_cursor = self.local_structural_identities.cursor();
+        let parameter = &boundary.structural_parameters[0];
+        let retained = self.stage_owned_value(
+            source,
+            parameter.structural_type,
+            parameter.multiplicity,
+            &mut identity_cursor,
+        )?;
+        let expected_run_claims =
+            BTreeSet::from([vec![StructuralPathSegment::Field(contract.run.storage)]]);
+        let actual_run_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
+        if actual_run_claims != expected_run_claims
+            || completion_receipts.len() != retained.claim_paths.len()
+        {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
         let (left_binding, right_binding) =
             if let Some(&binding) = self.provider_storage.descriptors.get(&backing_place) {
                 if !self.provider_storage.binding_is_live(binding) || binding.length != length.1 {
@@ -383,9 +403,52 @@ impl TerminalExecution<'_> {
                     };
                     let (left_resident, right_resident) =
                         if binding.resident != arena::Handle::default() {
-                            return Err(TerminalInterpretError::ContentTransformationMismatch(
-                                "splitting a multi-cell resident requires per-cell custody",
-                            ));
+                            let super::ResidentStorageSlot::Live {
+                                initialized_by,
+                                mut cells,
+                                compatibility,
+                                _lease,
+                                ..
+                            } = std::mem::take(
+                                self.provider_storage.residents.get_mut(binding.resident),
+                            )
+                            else {
+                                return Err(malformed());
+                            };
+                            let cut_index = usize::try_from(cut).map_err(|_| malformed())?;
+                            if cells.len() != usize::try_from(count.1).map_err(|_| malformed())?
+                                || cut_index > cells.len()
+                            {
+                                return Err(TerminalInterpretError::ContentTransformationMismatch(
+                                    "run split cell custody count does not match run count",
+                                ));
+                            }
+                            let right_cells = cells.split_off(cut_index);
+                            let right_lease = self
+                                .account
+                                .as_ref()
+                                .map(|account| account.reserve_storage(1, 0))
+                                .transpose()
+                                .map_err(TerminalInterpretError::Storage)?;
+                            let left_handle = self.provider_storage.residents.insert(
+                                super::ResidentStorageSlot::Live {
+                                    window: left_window,
+                                    initialized_by,
+                                    cells,
+                                    compatibility: compatibility.clone(),
+                                    _lease,
+                                },
+                            );
+                            let right_handle = self.provider_storage.residents.insert(
+                                super::ResidentStorageSlot::Live {
+                                    window: right_window,
+                                    initialized_by,
+                                    cells: right_cells,
+                                    compatibility,
+                                    _lease: right_lease,
+                                },
+                            );
+                            (left_handle, right_handle)
                         } else {
                             (arena::Handle::default(), arena::Handle::default())
                         };
@@ -403,19 +466,6 @@ impl TerminalExecution<'_> {
             } else {
                 (None, None)
             };
-        let mut identity_cursor = self.local_structural_identities.cursor();
-        let parameter = &boundary.structural_parameters[0];
-        let retained = self.stage_owned_value(
-            source,
-            parameter.structural_type,
-            parameter.multiplicity,
-            &mut identity_cursor,
-        )?;
-        if retained.claim_paths.as_slice() != [Vec::<StructuralPathSegment>::new()]
-            || completion_receipts.len() != 1
-        {
-            return Err(TerminalInterpretError::ClaimTransferMismatch);
-        }
         let mut claims = crate::engine::custody::complete_claims(
             &self.live_claims,
             structural_arguments,
@@ -526,6 +576,29 @@ impl TerminalExecution<'_> {
             .descriptors
             .get(&right_backing)
             .copied();
+        let mut identity_cursor = self.local_structural_identities.cursor();
+        let expected_run_claims =
+            BTreeSet::from([vec![StructuralPathSegment::Field(contract.run.storage)]]);
+        let mut expected_receipts = 0usize;
+        for (source, parameter) in structural_arguments
+            .iter()
+            .zip(&boundary.structural_parameters)
+        {
+            let retained = self.stage_owned_value(
+                source,
+                parameter.structural_type,
+                parameter.multiplicity,
+                &mut identity_cursor,
+            )?;
+            let actual_claims: BTreeSet<_> = retained.claim_paths.iter().cloned().collect();
+            if actual_claims != expected_run_claims {
+                return Err(TerminalInterpretError::ClaimTransferMismatch);
+            }
+            expected_receipts += retained.claim_paths.len();
+        }
+        if completion_receipts.len() != expected_receipts {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
         let merged_binding = match (left_desc, right_desc) {
             (Some(lb), Some(rb)) => {
                 if !self.provider_storage.binding_is_live(lb)
@@ -553,18 +626,60 @@ impl TerminalExecution<'_> {
                             "run merge requires compatible adjacent backing allocations",
                         ));
                     }
-                    if lb.resident != arena::Handle::default()
-                        || rb.resident != arena::Handle::default()
-                    {
-                        return Err(TerminalInterpretError::ContentTransformationMismatch(
-                            "merging two occupied resident runs requires per-cell custody",
-                        ));
-                    }
-                    Some(super::ProviderStorageBinding {
+                    let merged_window = super::ProviderStorageBinding {
                         allocation: lb.allocation,
                         offset: if lb.length == 0 { rb.offset } else { lb.offset },
                         length: total_len,
                         resident: arena::Handle::default(),
+                    };
+                    let merged_resident = if lb.resident != arena::Handle::default()
+                        && rb.resident != arena::Handle::default()
+                    {
+                        let super::ResidentStorageSlot::Live {
+                            initialized_by: left_init,
+                            mut cells,
+                            compatibility: left_compat,
+                            _lease: left_lease,
+                            ..
+                        } = std::mem::take(self.provider_storage.residents.get_mut(lb.resident))
+                        else {
+                            return Err(malformed());
+                        };
+                        let super::ResidentStorageSlot::Live {
+                            initialized_by: right_init,
+                            cells: right_cells,
+                            ..
+                        } = std::mem::take(self.provider_storage.residents.get_mut(rb.resident))
+                        else {
+                            return Err(malformed());
+                        };
+                        if left_init != right_init {
+                            return Err(TerminalInterpretError::ContentTransformationMismatch(
+                                "run merge requires matching cell initialization plans",
+                            ));
+                        }
+                        cells.extend(right_cells);
+                        self.provider_storage
+                            .residents
+                            .insert(super::ResidentStorageSlot::Live {
+                                window: merged_window,
+                                initialized_by: left_init,
+                                cells,
+                                compatibility: left_compat,
+                                _lease: left_lease,
+                            })
+                    } else if lb.resident != arena::Handle::default()
+                        || rb.resident != arena::Handle::default()
+                    {
+                        return Err(TerminalInterpretError::ContentTransformationMismatch(
+                            "run merge cannot combine an occupied resident run with an untracked run",
+                        ));
+                    } else {
+                        arena::Handle::default()
+                    };
+                    Some(super::ProviderStorageBinding {
+                        resident: merged_resident,
+                        ..merged_window
                     })
                 }
             }
@@ -577,24 +692,6 @@ impl TerminalExecution<'_> {
                 ));
             }
         };
-        let mut identity_cursor = self.local_structural_identities.cursor();
-        for (source, parameter) in structural_arguments
-            .iter()
-            .zip(&boundary.structural_parameters)
-        {
-            let retained = self.stage_owned_value(
-                source,
-                parameter.structural_type,
-                parameter.multiplicity,
-                &mut identity_cursor,
-            )?;
-            if retained.claim_paths.as_slice() != [Vec::<StructuralPathSegment>::new()] {
-                return Err(TerminalInterpretError::ClaimTransferMismatch);
-            }
-        }
-        if completion_receipts.len() != 2 {
-            return Err(TerminalInterpretError::ClaimTransferMismatch);
-        }
         let mut claims = crate::engine::custody::complete_claims(
             &self.live_claims,
             structural_arguments,

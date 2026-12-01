@@ -25,7 +25,8 @@ pub(super) fn specializes_sealed_header(program: &TypedTrees, declaration: Symbo
                 || (matches!(
                     intrinsic,
                     language_core::sealed_intrinsics::SealedIntrinsic::PlacementLifecycle {
-                        content: language_core::sealed_intrinsics::PlacementContent::Resident,
+                        content: language_core::sealed_intrinsics::PlacementContent::Resident
+                            | language_core::sealed_intrinsics::PlacementContent::Run,
                         ..
                     }
                 ) && program.access_borrow_factory(declaration).is_none())

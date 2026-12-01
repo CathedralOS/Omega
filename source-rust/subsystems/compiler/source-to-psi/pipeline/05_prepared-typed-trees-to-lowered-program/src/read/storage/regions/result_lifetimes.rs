@@ -462,7 +462,10 @@ impl Frontier<'_, '_> {
                 .program
                 .record_region_parameters(self.machine, record)
                 .map_err(|_| "declared reference frontier lost its record source")?;
-            bound.extend(super::record_lifetime_bindings(&own, regions)?);
+            bound.extend(
+                self.program
+                    .record_field_lifetime_bindings(record, &own, regions)?,
+            );
         }
         let known = match &source.shape {
             StorageShape::FixedArray {

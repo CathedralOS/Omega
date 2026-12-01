@@ -436,14 +436,6 @@ fn require_image_contract(
     let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
         return Err("native lifecycle has no complete record image");
     };
-    if terminal_psi::structural_type_has_borrowed_storage_by(
-        |identity| module.structural_type(identity),
-        plan.schema,
-    ) {
-        return Err(
-            "native resident content requires retained loan forwarding for reference fields",
-        );
-    }
     require_runtime_value(module, plan.schema, &mut Vec::new())?;
     if plan.operation != terminal_psi::TerminalAccessLifecycleOperation::Initialize {
         return Ok(());
