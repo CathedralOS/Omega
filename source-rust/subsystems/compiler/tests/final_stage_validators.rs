@@ -120,3 +120,170 @@ fn final_native_image_passes_checks_and_runtime_admission_obeys_applicability() 
         1
     );
 }
+
+#[test]
+fn saved_psi_verifies_custody_runs_validators_and_executes_on_linux_x86_64() {
+    use compiler::stage_validators::StageValidator;
+
+    let bytes = include_bytes!(
+        "../../../../tests/fixtures/calls/run/scalar_contract_route_exit/linux_x86_64.psi"
+    );
+    let artifact = Arc::new(CanonicalTerminalArtifact::from_bytes(bytes).unwrap());
+    let trust = HostProducerTrust::accept("value custody qualification");
+    let all = StageValidatorRequest::from_exact_names([], true).unwrap();
+    let settings = Default::default();
+
+    // Negative custody control 1: contained (untrusted) Psi cannot enter native emission.
+    let contained =
+        psi_authorization::admit_contained_interpretation(Arc::clone(&artifact)).unwrap();
+    let refused = compiler::compile(
+        CompileRequest::Native {
+            program: Program::ContainedPsi {
+                program: contained,
+                target: NativeTarget {
+                    profile: TargetProfile::LinuxX64,
+                    installation: TargetProviderInstallation::new(
+                        artifact.manifest().identity(),
+                        TargetProfile::LinuxX64,
+                        Default::default(),
+                    ),
+                    requested_boundaries: vec![],
+                    application: Default::default(),
+                    optimizations: &settings,
+                    behavior_exclusions: &[],
+                    x86_scalar_fma_provider: None,
+                },
+            },
+            entry_memory: &[],
+        },
+        compiler::CompileOptions {
+            validators: Some(&all),
+            ..Default::default()
+        },
+    )
+    .err()
+    .expect("contained Psi must be refused for native compilation");
+    let refused_text = format!("{refused:?}");
+    assert!(
+        refused_text.contains("producer trust"),
+        "expected producer-trust refusal, got: {refused_text}"
+    );
+
+    // Negative custody control 2: a Psi artifact bound only for linux_x86_64
+    // cannot be lowered for an unbound target.
+    let unbound_refused = compiler::compile(
+        CompileRequest::Native {
+            program: Program::Psi {
+                program: authorize_terminal_artifact(Arc::clone(&artifact), Some(&trust)).unwrap(),
+                target: NativeTarget {
+                    profile: TargetProfile::LinuxArm64,
+                    installation: TargetProviderInstallation::new(
+                        artifact.manifest().identity(),
+                        TargetProfile::LinuxArm64,
+                        Default::default(),
+                    ),
+                    requested_boundaries: vec![],
+                    application: Default::default(),
+                    optimizations: &settings,
+                    behavior_exclusions: &[],
+                    x86_scalar_fma_provider: None,
+                },
+            },
+            entry_memory: &[],
+        },
+        compiler::CompileOptions {
+            validators: Some(&all),
+            ..Default::default()
+        },
+    )
+    .err()
+    .expect("unbound target must be refused for linux_x86_64-only Psi");
+    let unbound_text = format!("{unbound_refused:?}");
+    assert!(
+        unbound_text.contains("checked entry contract"),
+        "expected checked-entry-contract refusal, got: {unbound_text}"
+    );
+
+    // Positive route: compile the checked Psi artifact through the shipped
+    // compiler entry with full stage validation, confirm Psi manifest identity
+    // custody, and execute the resulting linux_x86_64 binary.
+    let profile = TargetProfile::LinuxX64;
+    let compiler::CompileOutput {
+        artifact: product,
+        validations,
+    } = compiler::compile(
+        CompileRequest::Native {
+            program: Program::Psi {
+                program: authorize_terminal_artifact(Arc::clone(&artifact), Some(&trust)).unwrap(),
+                target: NativeTarget {
+                    profile,
+                    installation: TargetProviderInstallation::new(
+                        artifact.manifest().identity(),
+                        profile,
+                        Default::default(),
+                    ),
+                    requested_boundaries: vec![],
+                    application: Default::default(),
+                    optimizations: &settings,
+                    behavior_exclusions: &[],
+                    x86_scalar_fma_provider: None,
+                },
+            },
+            entry_memory: &[],
+        },
+        compiler::CompileOptions {
+            validators: Some(&all),
+            ..Default::default()
+        },
+    )
+    .unwrap_or_else(|error| panic!("native compilation failed on {profile:?}: {error:?}"));
+
+    let Artifact::Native(product) = product else {
+        panic!("expected native artifact on {profile:?}");
+    };
+    assert_eq!(
+        product
+            .retained_native_artifact()
+            .unwrap()
+            .psi_artifact()
+            .manifest()
+            .identity(),
+        artifact.manifest().identity(),
+        "native artifact lost checked Psi identity on {profile:?}"
+    );
+    for required in [
+        StageValidator::TargetOperationCorrespondence,
+        StageValidator::FixedFrameCorrespondence,
+    ] {
+        assert!(
+            validations.iter().any(|row| {
+                row.validator == required
+                    && row.target.as_deref() == Some(profile.target_name())
+                    && row.result == StageValidationResult::Passed
+            }),
+            "{required:?} did not pass on {profile:?}: {validations:?}"
+        );
+    }
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        let tmp = std::env::temp_dir().join(format!(
+            "omega-pipeline-custody-linux-x64-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(&tmp).unwrap();
+        let published = product.publish(&tmp, &tmp).unwrap();
+        let exe = published.checked_native_executable_path().unwrap();
+        let status = std::process::Command::new(exe)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .expect("qualified linux_x86_64 executable runs");
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert_eq!(
+            status.code(),
+            Some(0),
+            "qualified linux_x86_64 executable must exit 0"
+        );
+    }
+}

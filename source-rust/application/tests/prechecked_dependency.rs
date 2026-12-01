@@ -165,14 +165,36 @@ fn build(root: &Path, output: &Path, product: &PlannedProduct, supplied: &dyn Co
         runtime_consent,
         suppliers: supplied,
     };
+    let validators =
+        compiler::stage_validators::StageValidatorRequest::from_exact_names([], true).unwrap();
     let compiled = compiler::compile(
         CompileRequest::Native {
             program,
             entry_memory: &[],
         },
-        Default::default(),
+        compiler::CompileOptions {
+            validators: Some(&validators),
+            ..Default::default()
+        },
     )
     .unwrap();
+    assert!(
+        compiled.validations.iter().any(|row| {
+            row.validator
+                == compiler::stage_validators::StageValidator::TargetOperationCorrespondence
+                && row.result == compiler::stage_validators::StageValidationResult::Passed
+        }),
+        "expected TargetOperationCorrespondence to pass on independently supplied component: {:?}",
+        compiled.validations
+    );
+    assert!(
+        compiled.validations.iter().any(|row| {
+            row.validator == compiler::stage_validators::StageValidator::FixedFrameCorrespondence
+                && row.result == compiler::stage_validators::StageValidationResult::Passed
+        }),
+        "expected FixedFrameCorrespondence to pass on independently supplied component: {:?}",
+        compiled.validations
+    );
     let Artifact::Native(native) = compiled.artifact else {
         panic!("expected native application")
     };
@@ -233,7 +255,7 @@ fn exercise() {
     let app = |value| {
         format!(
             r#"use {{signals}}/main.omg as signals;
-machine main() reaches |signals|::Samples crashes Trap {{
+machine main() reaches |signals|::Samples crashes? Trap {{
     let value: u32 = |signals|::Samples::read({value}u32);
     transition value == 0u32 {{ true -> done(), false -> bad() }}
     machine done() {{}}

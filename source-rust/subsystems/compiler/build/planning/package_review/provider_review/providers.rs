@@ -75,10 +75,24 @@ impl ReviewedProviders {
                     .or_insert(Some(*id));
             }
         }
+        let module = declarations.accepted.module();
+        let entry_contract_services = module
+            .interfaces
+            .services
+            .iter()
+            .filter(|service| {
+                module
+                    .interfaces
+                    .program_entry_contracts
+                    .iter()
+                    .any(|contract| contract.schema_application == service.identity)
+            })
+            .map(|service| service.id);
         let cited: BTreeSet<_> = applications
             .into_values()
             .flatten()
             .chain(unsafe_services.iter().copied())
+            .chain(entry_contract_services)
             .collect();
         for ReviewedService {
             id: service,
