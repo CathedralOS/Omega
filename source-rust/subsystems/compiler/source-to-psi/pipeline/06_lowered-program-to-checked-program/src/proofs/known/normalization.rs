@@ -122,7 +122,7 @@ impl<'parent> BranchPreparation<'parent> {
         equations: &[usize],
         selected: &[usize],
     ) {
-        let Some(slot @ None) = self.prepared.rows.get_mut(index) else {
+        let Some(slot) = self.prepared.rows.get_mut(index) else {
             return;
         };
         let inputs = &mut self.prepared.equation_facts;

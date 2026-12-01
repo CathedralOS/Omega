@@ -549,15 +549,15 @@ pub(crate) struct Prover<'a> {
     /// True if a cycle hit an `active_goals` index `>= 128` during the current
     /// subgoal (too deep for the bitmask; disables memoization for that chain).
     active_goal_hit_overflow: bool,
-    /// Subgoals that failed under this `Prover`'s fixed premises, keyed by
-    /// `(case_split, refuting, goal)` -> `(exact Unproven error, ancestor_hit_mask)`.
+    /// Subgoals that failed under this `Prover`'s fixed premises, partitioned by
+    /// `(case_split, refuting)` bucket and keyed by `goal` -> `(exact Unproven error, ancestor_hit_mask)`.
     /// Entries with `ancestor_hit_mask == 0` are unconditional; entries with a
     /// nonzero mask are valid while all ancestors in the mask stay on
     /// `active_goals` and are evicted when the deepest ancestor pops.
-    failed_goals: std::collections::BTreeMap<(bool, bool, Proposition), (Unproven, u128)>,
+    failed_goals: [std::collections::HashMap<Proposition, (Unproven, u128), CandidateHash>; 4],
     /// Rollback buckets indexed by the deepest `active_goals` depth an entry in
     /// `failed_goals` depends on; drained when that `active_goals` frame pops.
-    scoped_failed_goals: Vec<Vec<(bool, bool, Proposition)>>,
+    scoped_failed_goals: Vec<Vec<(u8, Proposition)>>,
     /// A direct Falsehood or unreachable query already searches these premises
     /// for a contradiction. Repeating that search for another conclusion adds
     /// no information and multiplies work by the order facts at each level.
@@ -1141,7 +1141,9 @@ impl<'a> Prover<'a> {
             active_goals: Vec::new(),
             active_goal_hit_mask: 0,
             active_goal_hit_overflow: false,
-            failed_goals: std::collections::BTreeMap::new(),
+            failed_goals: std::array::from_fn(|_| {
+                std::collections::HashMap::with_hasher(CandidateHash::default())
+            }),
             scoped_failed_goals: Vec::new(),
             refuting: false,
             remaining_steps: PROOF_STEP_BUDGET,
@@ -1331,11 +1333,10 @@ impl<'a> Prover<'a> {
             self.steps_exhausted = false;
             self.step_limit = budget;
         }
+        let failed_bucket = (usize::from(self.case_split) << 1) | usize::from(self.refuting);
         if !top_level
             && self.active_cuts.len() == self.initial_active_cuts
-            && let Some(&(reason, dep_mask)) =
-                self.failed_goals
-                    .get(&(self.case_split, self.refuting, goal.clone()))
+            && let Some(&(reason, dep_mask)) = self.failed_goals[failed_bucket].get(goal)
         {
             self.active_goal_hit_mask |= dep_mask;
             return Err(reason);
@@ -1351,10 +1352,10 @@ impl<'a> Prover<'a> {
         let saved_case_exhausted = std::mem::replace(&mut self.subgoal_case_exhausted, false);
         self.active_goals.push(goal.clone());
         let result = self.prove_goal(goal);
-        self.active_goals.pop();
+        let popped_goal = self.active_goals.pop();
         if let Some(bucket) = self.scoped_failed_goals.get_mut(depth) {
-            for key in bucket.drain(..) {
-                self.failed_goals.remove(&key);
+            for (slot, key) in bucket.drain(..) {
+                self.failed_goals[usize::from(slot)].remove(&key);
             }
         }
         let inner_hit_mask = self.active_goal_hit_mask;
@@ -1375,16 +1376,17 @@ impl<'a> Prover<'a> {
             && !inner_hit_overflow
             && depth < 128
         {
-            let key = (self.case_split, self.refuting, goal.clone());
+            let key = popped_goal.unwrap_or_else(|| goal.clone());
+            let slot = (u8::from(self.case_split) << 1) | u8::from(self.refuting);
             if dep_mask != 0 {
                 let owner_depth = 127 - dep_mask.leading_zeros() as usize;
                 if self.scoped_failed_goals.len() <= owner_depth {
                     self.scoped_failed_goals
                         .resize_with(owner_depth + 1, Vec::new);
                 }
-                self.scoped_failed_goals[owner_depth].push(key.clone());
+                self.scoped_failed_goals[owner_depth].push((slot, key.clone()));
             }
-            self.failed_goals.insert(key, (reason, dep_mask));
+            self.failed_goals[usize::from(slot)].insert(key, (reason, dep_mask));
         }
         if top_level && self.steps_exhausted {
             self.activity.exhausted_steps = self.activity.exhausted_steps.saturating_add(budget);
