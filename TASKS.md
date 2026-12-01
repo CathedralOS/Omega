@@ -10,8 +10,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
   - Complete ownership and loan facts for affine locals, mutable sequence backing, views and mixed-origin reference results. Check fixed-array lengths on call results, indexed values and case payloads, and reject out-of-extent indices at the access.
 
-  - Cover full-package checking of generic declarations with lifetimes, bounds, cleanup and computed extents. Preserve the admitted entry's logical contracts and the declaration that owns an unsupported obligation in diagnostics.
-
   - Verify actual keyboard input on a Windows x86-64 desktop changes the [Hollow](samples/gui/dungeon_crawler/README.md) framebuffer. The [Windows run](https://github.com/CathedralOS/Omega/pull/6499) confirmed the native window, representative pixels, close event, and native/Psi campaign output. Capture the player's position or pixels before and after a movement key while the window has focus.
 
 - **NESTED-MACHINE-UNIFICATION.** Finish checking calls and returns in nested machines ([machines.md](wiki/spec/language/machines.md#nested-machines-and-identity), [state_contracts.md](wiki/spec/language/state_contracts.md)).

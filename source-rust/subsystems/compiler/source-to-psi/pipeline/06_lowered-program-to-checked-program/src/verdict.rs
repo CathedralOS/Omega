@@ -86,6 +86,7 @@ pub(crate) use compilation::judge_compilation_with_activity;
 pub use compilation::{CompilationRefusal, judge_compilation_with_policy};
 #[cfg(any(test, feature = "test-support"))]
 pub use diagnostics::ConsumptionSite;
+pub(crate) use diagnostics::Roster;
 pub use diagnostics::{
     ConflictingUse, ExceededReach, ObligationSource, RuleViolation, UnestablishedUse,
     UnprovedObligation,

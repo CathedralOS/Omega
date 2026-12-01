@@ -8,7 +8,7 @@ impl Program<'_> {
         while let Some((record, executable)) = self.pending_cleanup.pop() {
             let diagnostic = self.next_identity()?;
             let definition = self.required_machine(diagnostic, executable, "selected cleanup")?;
-            if crate::is_generic_template(self.typed, definition) {
+            if !self.is_generic_check_form() && crate::is_generic_template(self.typed, definition) {
                 return Err(refuse_at(
                     diagnostic,
                     Unserved::Declaration("selected cleanup needs a closed ordinary application"),

@@ -733,7 +733,7 @@ machine keep(value: u32 in Small) -> u32 in Small { value }
 machine tag(value: Reading) -> Reading in Limited
 requires embed(value.number) + 1 <= 8
 { value as +Limited }
-machine build_entry() {
+machine build_entry() crashes? Trap {
     let first: u32 in Small = 3u32 as +Small;
     let mutable cell: Cell = Cell {
         before: 41u32, value: first,
@@ -749,7 +749,7 @@ machine build_entry() {
         false -> failed()
     }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }
 "#;
     executed_source(SOURCE);

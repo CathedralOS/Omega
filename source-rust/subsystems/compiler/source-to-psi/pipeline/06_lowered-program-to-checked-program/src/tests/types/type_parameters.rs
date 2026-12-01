@@ -3505,3 +3505,134 @@ fn forwarded_callable_inference_combines_structural_and_rejects_conflicting_nomi
         "incompatible structural shapes during inference must reject"
     );
 }
+
+#[test]
+fn full_package_checks_generic_data_with_lifetimes_bounds_cleanup_and_computed_extents() {
+    let source = r#"
+        trait Tag {}
+        Alpha satisfies Tag {}
+        data Borrowed<'a, T> { item: @'a T; }
+        data Tagged<Impl satisfies Tag> { value: u32; }
+        data TaggedAlias<Impl satisfies Tag> = Tagged<Impl>;
+        data Padded<const N: u64> { bytes: [u8; N + 1]; }
+        data Handle<T> dropped by close<T> { mark: u8; }
+        machine close<T>(h: Handle<T>) { let { mark as _ } = move h; }
+        machine main() -> u32 {
+            let tagged: Tagged<Alpha> = Tagged::<Alpha> { value: 7u32 };
+            tagged.value
+        }
+    "#;
+    let verdicts = judge_prepared_source(source);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "full-package check of generic declarations with lifetimes, bounds, cleanup, and computed extents must accept: {verdicts:?}"
+    );
+}
+
+#[test]
+fn full_package_generic_data_rejects_invalid_bounds_and_computed_extents() {
+    let wrong_bound = r#"
+        trait Tag {}
+        trait Other {}
+        Beta satisfies Other {}
+        data Tagged<Impl satisfies Tag> { value: u32; }
+        machine main() -> u32 {
+            let tagged: Tagged<Beta> = Tagged::<Beta> { value: 7u32 };
+            tagged.value
+        }
+    "#;
+    let err = crate::tests::boundary_calls::try_typed(wrong_bound);
+    match err {
+        Err(_) => {}
+        Ok(typed) => {
+            let prepared = crate::prepare_fixture(typed);
+            let entry = crate::tests::boundary_calls::entry(prepared.trees());
+            let compilation = crate::lowering::prepare_compilation(
+                &prepared,
+                crate::lowering::Compilation {
+                    declaration_metadata: &[],
+                    entries: &[entry],
+                    subjects: &[None],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    calling: None,
+                    providers: None,
+                    bindings: &[],
+                    supplies: &[],
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .unwrap();
+            let verdicts = crate::judge_compilation(compilation.program);
+            assert!(
+                verdicts
+                    .iter()
+                    .any(|v| matches!(v, Ok(RouteVerdict::Rejected { .. }))),
+                "mismatched conformance bound on generic data must reject: {verdicts:?}"
+            );
+        }
+    }
+
+    let bad_extent = r#"
+        data BadExtent<const Flag: bool> { bytes: [u8; Flag]; }
+        machine main() {}
+    "#;
+    match crate::tests::boundary_calls::try_typed(bad_extent) {
+        Err(_) => {}
+        Ok(typed) => {
+            let prepared = crate::prepare_fixture(typed);
+            let entry = crate::tests::boundary_calls::entry(prepared.trees());
+            let compilation = crate::lowering::prepare_compilation(
+                &prepared,
+                crate::lowering::Compilation {
+                    declaration_metadata: &[],
+                    entries: &[entry],
+                    subjects: &[None],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    calling: None,
+                    providers: None,
+                    bindings: &[],
+                    supplies: &[],
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .unwrap();
+            let verdicts = crate::judge_compilation(compilation.program);
+            assert!(
+                verdicts.iter().any(|v| matches!(
+                    v,
+                    Ok(RouteVerdict::Rejected { .. } | RouteVerdict::FallBack(_))
+                )),
+                "non-integer computed extent on generic data must refuse: {verdicts:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn unsupported_generic_data_preserves_owning_declaration_in_diagnostic() {
+    let source = r#"
+        data UnsupportedCarrier<const N: f64> { value: u32; }
+        machine main() {}
+    "#;
+    let verdicts = judge_prepared_source(source);
+    let fallback = verdicts.iter().find_map(|v| match v {
+        Ok(RouteVerdict::FallBack(refusal)) => Some(refusal),
+        _ => None,
+    });
+    let refusal = fallback.unwrap_or_else(|| {
+        panic!("unsupported generic data must produce a FallBack refusal: {verdicts:?}")
+    });
+    assert!(
+        refusal.detail.contains("UnsupportedCarrier"),
+        "unsupported refusal must name its owning generic data declaration: {refusal:?}"
+    );
+    assert!(
+        refusal.source_span.is_some(),
+        "unsupported refusal must retain its owning declaration source span: {refusal:?}"
+    );
+}

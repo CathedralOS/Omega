@@ -1191,10 +1191,22 @@ impl Program<'_> {
             self.value_records.insert(position, record);
         }
         if let Some(selection) = data.cleanup_selection {
-            if data.generic_instance.is_some() {
-                return Err(unserved("nominal cleanup on an applied data type"));
-            }
-            let executable = self.ordinary_application_target(id, selection.application)?;
+            let executable = if self.is_generic_check_form()
+                && self
+                    .typed
+                    .expression_table
+                    .static_machine_application_is_valid(selection.application)
+            {
+                let registered = self
+                    .typed
+                    .expression_table
+                    .static_machine_application(selection.application)
+                    .registration_operation;
+                self.entered_machine(registered)
+                    .ok_or_else(|| unserved("selected cleanup application has no machine body"))?
+            } else {
+                self.ordinary_application_target(id, selection.application)?
+            };
             self.pending_cleanup.push((record, executable));
         }
         Ok(ValueType::record(record))
