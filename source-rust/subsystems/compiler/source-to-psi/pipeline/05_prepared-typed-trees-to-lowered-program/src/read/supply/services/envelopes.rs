@@ -450,6 +450,12 @@ impl Program<'_> {
                         invocation.target,
                         invocation.required_contract,
                     )?;
+                    let checked_callee_body = invocation.required_contract.is_none()
+                        && matches!(
+                            invocation.target,
+                            CallTarget::Machine(callee)
+                                if abstract_requirements.binary_search(callee).is_err()
+                        );
                     let envelope = if let Some(required) = invocation.required_contract {
                         let declaration = terminal_check_tables::row(
                             &self.declarations,
@@ -563,10 +569,17 @@ impl Program<'_> {
                                         ),
                                         Invocation::Parameter(_)
                                         | Invocation::ProjectedParameter { .. } => {
-                                            return Err(unavailable(
-                                                id,
-                                                "nested invocation permission needs the invocation's exact actual mapping",
-                                            ));
+                                            // A checked callee body already mapped any nested
+                                            // parameter invocation of this actual at its own call
+                                            // site into `envelope.invocations` and
+                                            // `envelope.service_reach`. Only bodyless targets
+                                            // lack that mapping.
+                                            if !checked_callee_body {
+                                                return Err(unavailable(
+                                                    id,
+                                                    "nested invocation permission needs the invocation's exact actual mapping",
+                                                ));
+                                            }
                                         }
                                     }
                                 }
