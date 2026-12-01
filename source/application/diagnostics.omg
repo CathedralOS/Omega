@@ -188,6 +188,7 @@ public machine chk_message(code: u8) -> @[u8] {
         86  -> "SIMD vector shape mismatch",
         87  -> "SIMD memory access alignment not proved",
         88  -> "SIMD slice access out of bounds",
+        89  -> "declare the callable signature with `data Name = machine(...);` and use its alias here",
         90  -> "open callable value cannot escape to runtime",
         91  -> "callable contract refinement violation",
         92  -> "callable capture not closed",

@@ -3,13 +3,13 @@
 
 use lexer.omg as lex;
 
-machine test_lex_empty(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_empty(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let src: [u8; 0] = "";
     let ok: bool = |lex|::lex_slice(@src[..], ts);
     ok && ts.ok && ts.count == 0
 }
 
-machine test_lex_basic(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_basic(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let src: [u8; 39] = "public machine add(a: u32) -> u32 {a+1}";
     let ok: bool = |lex|::lex_slice(@src[..], ts);
     ok
@@ -25,7 +25,7 @@ machine test_lex_basic(ts: @mutable |lex|::TokenStream) -> bool {
         && ts.tokens[15].kind == |lex|::TOK_RBRACE
 }
 
-machine test_lex_keyword_prefixes_and_retired(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_keyword_prefixes_and_retired(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     // Prefix collisions and retired `invariant` must all lex as TOK_IDENT.
     let src: [u8; 33] = "machine1 let_x data_a invariant _";
     let ok: bool = |lex|::lex_slice(@src[..], ts);
@@ -38,7 +38,7 @@ machine test_lex_keyword_prefixes_and_retired(ts: @mutable |lex|::TokenStream) -
         && ts.tokens[5].kind == |lex|::TOK_IDENT
 }
 
-machine test_lex_comments_and_ops(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_comments_and_ops(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     // Nested block comments, line comment at EOF, and multi-char ops.
     let src: [u8; 56] = "/* a /* b */ c */ |m|::f(0..=9) == true && ok; // at eof";
     let ok: bool = |lex|::lex_slice(@src[..], ts);
@@ -53,7 +53,7 @@ machine test_lex_comments_and_ops(ts: @mutable |lex|::TokenStream) -> bool {
         && ts.tokens[15].kind == |lex|::TOK_SEMI
 }
 
-machine test_lex_eof_single_ops(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_eof_single_ops(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     // Operators with multi-char lookahead sitting at the very last byte.
     let s1: [u8; 1] = "-";
     let s2: [u8; 1] = ".";
@@ -66,14 +66,14 @@ machine test_lex_eof_single_ops(ts: @mutable |lex|::TokenStream) -> bool {
     ok1 && ok2 && ok3 && ok4
 }
 
-machine test_lex_string_escapes(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_string_escapes(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     // All valid Omega escapes: \", \\, \n, \r, \t, \0, \x4A
     let src: [u8; 18] = "\"\\\"\\\\\\n\\r\\t\\0\\x4A\"";
     let ok: bool = |lex|::lex_slice(@src[..], ts);
     ok && ts.count == 1 && ts.tokens[1].kind == |lex|::TOK_STRING
 }
 
-machine test_lex_neg_bad_escapes(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_neg_bad_escapes(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     // Retired \u escape and truncated \x4 must fail closed.
     let s1: [u8; 5] = "\"\\u0\"";
     let s2: [u8; 5] = "\"\\x4\"";
@@ -82,7 +82,7 @@ machine test_lex_neg_bad_escapes(ts: @mutable |lex|::TokenStream) -> bool {
     r1 && r2
 }
 
-machine test_lex_neg_whitespace_and_illegal(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_neg_whitespace_and_illegal(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     // Closed whitespace set: vertical tab (0x0B) and '?' must reject; M5/M13 tokens ($, 'a, write, move, #) must lex.
     let s1: [u8; 3] = [97, 11, 98]; // "a\x0Bb"
     let s2: [u8; 11] = "let x = ?1;";
@@ -102,7 +102,7 @@ machine test_lex_neg_whitespace_and_illegal(ts: @mutable |lex|::TokenStream) -> 
     r1 && r2 && r3 && r4
 }
 
-machine test_lex_neg_unterminated(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_neg_unterminated(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let s1: [u8; 16] = "let s = \"hello!!";
     let s2: [u8; 18] = "data X /* /* hi */";
     let r1: bool = !|lex|::lex_slice(@s1[..], ts) && !ts.ok && ts.err_pos == 8;
@@ -110,7 +110,7 @@ machine test_lex_neg_unterminated(ts: @mutable |lex|::TokenStream) -> bool {
     r1 && r2
 }
 
-machine test_lex_int_radix_and_suffixes(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_int_radix_and_suffixes(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let src: [u8; 48] = "0xFF 0x1_0000u32 0b1010_0101u8 0o755u16 1_000u64";
     let ok: bool = |lex|::lex_slice(@src[..], ts);
     ok
@@ -122,7 +122,7 @@ machine test_lex_int_radix_and_suffixes(ts: @mutable |lex|::TokenStream) -> bool
         && ts.tokens[5].kind == |lex|::TOK_INT
 }
 
-machine test_lex_neg_bad_int_literals(ts: @mutable |lex|::TokenStream) -> bool {
+machine test_lex_neg_bad_int_literals(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let s1: [u8; 2] = "0x";
     let s2: [u8; 3] = "0b2";
     let s3: [u8; 3] = "0o8";
@@ -136,7 +136,7 @@ machine test_lex_neg_bad_int_literals(ts: @mutable |lex|::TokenStream) -> bool {
     r1 && r2 && r3 && r4 && r5
 }
 
-public machine run_all(ts: @mutable |lex|::TokenStream) -> bool {
+public machine run_all(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     |lex|::lifecycle_example()
         && test_lex_empty(ts)
         && test_lex_basic(ts)

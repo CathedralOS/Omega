@@ -7,12 +7,12 @@ use index.omg as index;
 use mono.omg as mono;
 use lower.omg as lower;
 
-machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool {
+machine lower_plain(src: @[u8], prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, ts: @mutable |lex|::TokenStream, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |mono|::reset_mono(mono);
     let es: |mono|::TypeSubst = |mono|::empty_subst();
     |lower|::lower_machine_mono(src, prog, mono, did, @es, 0, ts, ir)
 }
-machine test_lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool {
+machine test_lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
@@ -27,7 +27,7 @@ machine test_lower_add_consts(ts: @mutable |lex|::TokenStream, prog: @mutable |a
         && ir.insts[4].op == |fir|::OP_RETURN && ir.insts[4].arg0 == 3
 }
 
-machine test_lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool {
+machine test_lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     // End-to-end Pass 1 -> Pass 2 with params, mutable local, reassignment, and + / -.
     let src: [u8; 79] = "machine calc(a: u32, b: u32) -> u32 { let mutable x: u32 = a + b; x = x - 1; x}";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
@@ -47,21 +47,21 @@ machine test_lower_params_locals_assign(ts: @mutable |lex|::TokenStream, prog: @
         && ir.insts[10].op == |fir|::OP_RETURN
 }
 
-machine test_lower_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool {
+machine test_lower_void_machine(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let src: [u8; 17] = "machine noop() {}";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = ok1 && lower_plain(@src[..], prog, mono, 1, ts, ir);
     ok2 && ir.ok && ir.ret_type == |fir|::TY_UNIT && ir.inst_count == 1 && ir.insts[1].op == |fir|::OP_RETURN && ir.insts[1].arg0 == 0
 }
 
-machine test_lower_neg_immutable_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool {
+machine test_lower_neg_immutable_assign(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let src: [u8; 49] = "machine bad() -> u32 { let x: u32 = 1; x = 2; x }";
     let ok1: bool = |index|::scan_file(@src[..], ts, prog);
     let ok2: bool = lower_plain(@src[..], prog, mono, 1, ts, ir);
     ok1 && !ok2 && !ir.ok && ts.count == 0
 }
 
-machine test_lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool {
+machine test_lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let s1: [u8; 29] = "machine bad() -> u32 { nope }";
     let s2: [u8; 32] = "machine bad(a: u32) -> u8 { a } ";
     let s3: [u8; 54] = "machine bad() -> u8 { let x: u8 = 1; let x: u8 = 2; x}";
@@ -79,7 +79,7 @@ machine test_lower_neg_unknown_and_mismatch(ts: @mutable |lex|::TokenStream, pro
     r1 && r2 && r3 && r4 && r5 && r6 && r7
 }
 
-public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool {
+public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR) -> bool terminates? {
     |lower|::lifecycle_example()
         && test_lower_add_consts(ts, prog, mono, ir)
         && test_lower_params_locals_assign(ts, prog, mono, ir)
