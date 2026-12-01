@@ -72,10 +72,11 @@ public LinuxArm64TimeHost satisfies |time_host|::TimeHost {
     machine sleep(milliseconds: u32)
     reaches |time_host|::TimeHost
     blocks?
+    terminates?
     {
         transition { _ -> blocks? wait(milliseconds) }
 
-        machine wait(milliseconds: u32) blocks? {
+        machine wait(milliseconds: u32) blocks? terminates? {
             let request: LinuxArm64TimeHostInstant = LinuxArm64TimeHostInstant {
                 seconds: |numeric|::widen_u32_to_i64(milliseconds / 1000),
                 nanoseconds: |numeric|::widen_u32_to_i64(milliseconds % 1000) * 1000000

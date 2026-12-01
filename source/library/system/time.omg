@@ -1054,6 +1054,7 @@ public machine sleep_for(duration: Duration) -> u32
 reaches
     |time_host|::TimeHost
 blocks?
+terminates?
 {
     let seconds_scaled: u64 in Saturating = (duration.seconds as +Saturating) * 1000;
     let subsecond_milliseconds: u32 = duration.subsecond_nanoseconds / 1000000;
