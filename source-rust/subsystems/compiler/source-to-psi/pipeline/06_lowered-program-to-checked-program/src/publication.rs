@@ -213,6 +213,17 @@ fn accept_compilation(
                     refused.unproved_obligation(),
                 ));
             }
+            Err(CompilationRefusal::Elaboration(
+                refused @ terminal_check_tables::Refusal {
+                    reason: terminal_check_tables::RefusalReason::Conflict,
+                    ..
+                },
+            )) => {
+                let mut diagnostic = Diagnostic::error(refused.detail)
+                    .with_refusal_kind(CheckingRefusalKind::RuleViolation);
+                diagnostic.source_span = refused.source_span;
+                diagnostics.push(diagnostic);
+            }
             Err(CompilationRefusal::Elaboration(refused)) if refused.source_span.is_some() => {
                 let mut diagnostic = route_defect(&refused.detail);
                 diagnostic.source_span = refused.source_span;

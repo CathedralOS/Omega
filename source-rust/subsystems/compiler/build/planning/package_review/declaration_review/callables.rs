@@ -750,7 +750,23 @@ pub(in crate::planning::package_review) fn body_effects(
     body: &terminal_psi::TerminalMachine,
     original: &terminal_psi::UnoptimizedMachineBehavior,
 ) -> Result<([Vec<ServiceId>; 2], [bool; 2]), Vec<Diagnostic>> {
-    if body.callable_invocations().next().is_some()
+    let calls_parameterized_helper = body
+        .module_invocations()
+        .map(|call| call.inputs.callee)
+        .chain(body.call_formations.iter().filter_map(|f| f.tail_callee))
+        .any(|callee| {
+            module
+                .execution
+                .callables
+                .machine_envelope(callee)
+                .is_some_and(|envelope| {
+                    envelope
+                        .invocations
+                        .iter()
+                        .any(|entry| entry.parameter().is_some())
+                })
+        });
+    if (body.callable_invocations().next().is_some() || calls_parameterized_helper)
         && let Some(envelope) = module.execution.callables.machine_envelope(body.id)
     {
         let mut reach = envelope.service_reach.clone();
