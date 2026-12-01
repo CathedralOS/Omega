@@ -43,7 +43,7 @@ These are design guarantees, within the stated trust boundaries:
 | Hidden or unexpected service reach | ✅ Prevented | Queryable call reachability graphs with no circumvention. |
 | Deadlocks / indefinite waits | ✅ Prevented | Protocol proofs for accounted participants and waits ([concurrency specification](wiki/spec/language/concurrency.md#default-admission-obligation)). |
 | Integer overflow / division by zero | 🌟 Prevented by default | Compile-time checked by default. |
-| Unintended infinite loops | 🌟 Opt-in Prevention | Termination proofs. |
+| Unintended infinite loops | 🌟 Prevented by default | Termination proofs. |
 | Dependency supply-chain attacks | 🌟 Preventable | Reviewable reach graphs, package manager reports. |
 | Compiler supply-chain attacks | 🌟 Preventable | Auditable bootstrap chain. |
 
@@ -63,7 +63,7 @@ machine divide(
     numerator: u32,
     denominator: u32
 ) -> u32
-crashes Trap denominator == 0
+crashes? Trap denominator == 0
 {
     transition denominator == 0 {
         true -> zero_divisor()
@@ -77,12 +77,11 @@ crashes Trap denominator == 0
     }
 }
 
-// This machine cannot crash, because the crashy 0 case is handled.
+// This machine cannot crash: it omits `crashes?`, and handles the crashy 0 case.
 machine distribute_damage_to_enemies(
     total_damage: u32,
     enemy_count: u32
 ) -> u32
-crashes Trap false
 {
     transition enemy_count == 0 {
         true -> 0
@@ -91,14 +90,16 @@ crashes Trap false
 }
 ```
 
-`divide` may crash with `Trap` only under its condition; the caller's
-`crashes Trap false` allows no crash. The zero-enemy branch returns directly.
-On the other branch the checker knows `enemy_count != 0`, so it proves this
-call cannot crash.
+`divide` uses `crashes? Trap denominator == 0` because it may crash with `Trap`
+only under that condition (`zero_divisor` uses bare `crashes Trap` because it
+always crashes). `distribute_damage_to_enemies` omits `crashes?`, which promises
+no crash by default. The zero-enemy branch returns directly. On the other branch
+the checker knows `enemy_count != 0`, so it proves this call cannot crash.
 
 Remove the branch and call `divide` directly, and the caller must prove
-a nonzero count another way or drop its no-Trap contract. This is not exception handling
-or an assertion asking the compiler to trust the programmer.
+a nonzero count another way or add `crashes? Trap` to permit the crash. This is
+not exception handling or an assertion asking the compiler to trust the
+programmer.
 
 Longer control flow uses nested machines and explicit transitions. Proved
 tail loops carry values and ownership without growing the call stack.
@@ -282,10 +283,10 @@ machine save_game(
     save_file: File,
     bytes: @[u8]
 ) -> IoResult
-blocks
+blocks?
 reaches FilesystemContentWrite
 {
-    block Filesystem::write(save_file, bytes)
+    blocks? Filesystem::write(save_file, bytes)
 }
 ```
 
@@ -293,17 +294,21 @@ reaches FilesystemContentWrite
 calls may do. Adding network, Console or process-launch access anywhere in that
 call chain fails to compile.
 
-`blocks` and the call-site `block` state that the worker may be busy while the
-operation waits. `suspend` instead pauses the call and returns control to its
-executor. Neither grants extra service access.
+`blocks?` on the header and call site states that the worker may stay busy while
+the operation waits; `suspends?` instead allows pausing the call and returning
+control to its executor. Dropping `?` (`blocks` or `suspends`) asserts the
+operation always blocks or suspends on every normal path, while omitting them
+promises neither happens. Neither grants extra service access.
 
 ## Trust Boundaries
 
 Omega can check calls into a foreign library, but it cannot prove that the
 library obeys its declared contract.
 
-The system package declares the Windows clock operation with a writable
-64-bit output and a crash ceiling.
+The system package declares the Windows clock operations with their service
+reach and operational ceilings. Omitting `crashes?`, `blocks?`, `suspends?`,
+and `terminates?` promises the safe defaults (no crash, no waiting, and
+termination); `sleep` writes `blocks?` because it may block the worker.
 
 ```omega
 use time_host.omg as time_host;
@@ -311,14 +316,16 @@ use time_host.omg as time_host;
 // From targets/windows_x86_64/time_host_impl.omg
 boundary trait WindowsTimeRead {
     machine system_time_as_file_time(file_time: @mutable u64)
+        reaches |time_host|::TimeHost;
+    machine sleep(milliseconds: u32)
         reaches |time_host|::TimeHost
-        crashes none;
+        blocks?;
     // Other clock operations omitted.
 }
 ```
 
-Its Build selects the DLL export for that declaration. Here is the relevant
-binding from `build.omg`.
+Its Build selects the DLL export for each declaration. Here is the binding
+for `system_time_as_file_time` from `build.omg`.
 
 ```omega
 use targets/windows_x86_64/time_host_impl.omg as clock;
