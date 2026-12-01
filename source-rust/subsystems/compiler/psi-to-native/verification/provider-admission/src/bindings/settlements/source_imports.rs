@@ -100,56 +100,12 @@ pub(super) fn derive_source_evaluated_mechanisms(
             ))]);
         }
         let mechanism = match &row.binding {
-            ProviderBinding::VtableField { .. } | ProviderBinding::TableFunction { .. } => {
-                let external = rows
-                    .external
-                    .filter(|_| rows.external_count == 1)
-                    .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "table binding has no exact retained layout",
-                        )]
-                    })?;
-                let (byte_offset, dispatch_only) = match external.binding {
-                    calling_conventions::ExternalBindingKind::VtableField {
-                        byte_offset, ..
-                    } => (byte_offset, false),
-                    calling_conventions::ExternalBindingKind::TableFunction {
-                        byte_offset, ..
-                    } => (byte_offset, true),
-                    _ => {
-                        return Err(vec![Diagnostic::error(
-                            "table binding changed its mechanism",
-                        )]);
-                    }
-                };
-                let application =
-                    super::external_calling_application(external, provider_plan, &abi)?;
-                let entry = application.plan.plan();
-                let signature = calling_conventions::CallSignature::of_placements(
-                    &entry.call.parameters,
-                    entry.call.result.as_ref(),
-                );
-                let validated =
-                    calling_conventions::validate_boundary_entry_plan(entry.clone(), &signature)
-                        .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
-                terminal_authority_receipts::TerminalMechanismIdentity::Table {
-                    target: target::TargetProfile::from_canonical_target_name(
-                        &provider_plan.target,
-                    )
-                    .map_err(|error| vec![error])?,
-                    authority: terminal_authority_receipts::TableBindingAuthority::Provider(
-                        provider_plan.identity_digest(),
-                    ),
-                    calling: build_providers::plans::BoundaryCallingPlanCommitment::from_digest(
-                        validated.contract_commitment_digest(),
-                    ),
-                    byte_offset,
-                    table_operand: application
-                        .call_projection()
-                        .and_then(|projection| projection.operand_for_formal(0))
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?,
-                    dispatch_only,
-                }
+            ProviderBinding::VtableField { .. }
+            | ProviderBinding::TableFunction { .. }
+            | ProviderBinding::VtableSlot { .. } => {
+                return Err(vec![Diagnostic::error(format!(
+                    "legacy table binding for `{requirement}` is retired; use Build-owned FunctionFieldBinding"
+                ))]);
             }
             ProviderBinding::Syscall { number } => {
                 let target_profile =
@@ -362,6 +318,7 @@ fn join_import_coverage_rows<'input>(
                             | ProviderBinding::Syscall { .. }
                             | ProviderBinding::VtableField { .. }
                             | ProviderBinding::TableFunction { .. }
+                            | ProviderBinding::VtableSlot { .. }
                     ) {
                         rows.selected_external = Some((provider_plan, row));
                         has_external_demand = true;

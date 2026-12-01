@@ -1,6 +1,6 @@
 # Original byte-array backing behind a foreign element loan
 
-Parent: **BUILD-OWNED-NATIVE-BINDINGS** in [TASKS.md](../../../../../TASKS.md),
+Parent: Build-owned native bindings in [TASKS.md](../../../../../TASKS.md),
 requirement: transport original loans of Build-owned native rows through both
 execution engines.
 

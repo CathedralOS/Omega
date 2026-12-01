@@ -14,8 +14,10 @@ actually demands.
 /*
 We keep physical settlement separated by transport role:
 - `rejoin_normalized_foreign_call`: joins same-stack custody, external calling
-  application, and either a table offset (`VtableField` / `TableFunction`) or
-  an evaluated import locator (`Import`).
+  application, and an evaluated import locator (`Import`). Legacy table forms
+  (`VtableField` / `TableFunction` / `VtableSlot`) are retired; function-table
+  bindings settle exclusively through Build-owned `FunctionFieldBinding` in
+  `native_binding_settlements`.
 - `rejoin_component_call`: joins an already checked cross-artifact call,
   verifying the producer's `AdmittedNativeCallableAuthority`, export slot
   commitment, ABI application, and same-stack contribution without inferring
@@ -169,9 +171,6 @@ fn settle_boundary<'request>(
                     abi,
                 )?,
             ),
-            NativeBoundaryRealization::Builtin(realization) => {
-                target_vocabulary::BoundarySettlementRealization::Builtin(realization)
-            }
         })
     };
     let matching_boundaries = input
@@ -213,57 +212,14 @@ fn settle_boundary<'request>(
         if input.plan().boundary_machine(boundary.id).is_none() {
             continue;
         }
-        let realization =
-            match settlement.realization {
-                NativeBoundaryRealization::Builtin(realization) => {
-                    target_vocabulary::BoundarySettlementRealization::Builtin(realization)
-                }
-                _ => realize(&input.selected_calling_abi_identity(boundary.id).map_err(
-                    |reason| {
-                        vec![Diagnostic::error(format!(
-                            "provider settlement for `{requirement}` at {:?}: {reason}",
-                            boundary.id
-                        ))]
-                    },
-                )?)?,
-            };
-        if let target_vocabulary::BoundarySettlementRealization::Builtin(builtin) = &realization {
-            let completion = match builtin {
-                target_vocabulary::BoundaryRealization::StaticInterrupt { .. } => {
-                    return Err(vec![Diagnostic::error(
-                        "provider execution cannot replace installed interrupt admission",
-                    )]);
-                }
-                target_vocabulary::BoundaryRealization::AccessLifecycle { .. }
-                | target_vocabulary::BoundaryRealization::EmptyRunRelease
-                | target_vocabulary::BoundaryRealization::RunPartition(_) => {
-                    return Err(vec![Diagnostic::error(
-                        "provider execution cannot replace a private access lifecycle",
-                    )]);
-                }
-                target_vocabulary::BoundaryRealization::HostedExitProcessI32(_) => {
-                    semantic_vocabulary::BoundaryCompletion::External(
-                        semantic_vocabulary::ExternalCompletionKind::ProcessExit,
-                    )
-                }
-                target_vocabulary::BoundaryRealization::ProgramImageRetainedSuffixStart
-                | target_vocabulary::BoundaryRealization::MetadataOnlyPort(_)
-                | target_vocabulary::BoundaryRealization::DirectPortReadU8(_)
-                | target_vocabulary::BoundaryRealization::LinuxWriteLine(_)
-                | target_vocabulary::BoundaryRealization::HostedReadByte(_)
-                | target_vocabulary::BoundaryRealization::HostedWriteByteI32(_)
-                | target_vocabulary::BoundaryRealization::ClaimCompletionOnly(_)
-                | target_vocabulary::BoundaryRealization::AccessorScalarAccess(_)
-                | target_vocabulary::BoundaryRealization::NearestIeeeFloatArithmetic(_) => {
-                    semantic_vocabulary::BoundaryCompletion::NormalReturn
-                }
-            };
-            if boundary.completion != completion {
-                return Err(vec![Diagnostic::error(format!(
-                    "provider builtin for `{requirement}` contradicts its retained completion contract"
-                ))]);
-            }
-        }
+        let realization = realize(&input.selected_calling_abi_identity(boundary.id).map_err(
+            |reason| {
+                vec![Diagnostic::error(format!(
+                    "provider settlement for `{requirement}` at {:?}: {reason}",
+                    boundary.id
+                ))]
+            },
+        )?)?;
         admitted.push(AdmittedBoundarySettlement {
             boundary: boundary.id,
             execution: crate::AdmittedBoundaryExecution::Provider(evidence),
@@ -283,14 +239,9 @@ fn external_calling_application<'row>(
             "external binding lost its exact declaration ABI application",
         )]
     })?;
-    let dispatch_only = matches!(
-        row.binding,
-        calling_conventions::ExternalBindingKind::TableFunction { .. }
-    )
-    .then_some(0);
-    if application.dispatch_only_formal != dispatch_only {
+    if application.dispatch_only_formal.is_some() {
         return Err(vec![Diagnostic::error(
-            "external calling application has another dispatch projection",
+            "external calling application has a dispatch-only table projection outside Build-owned FunctionFieldBinding",
         )]);
     }
     let declared = plan
@@ -447,44 +398,15 @@ fn rejoin_normalized_foreign_call(
     };
     let application = external_calling_application(external, selected_plan, abi)?;
     let boundary_entry_plan = application.plan.plan();
-    let table = match (&selected_row.binding, &external.binding) {
-        (
-            build_providers::plans::ProviderBinding::VtableField { field, .. },
-            calling_conventions::ExternalBindingKind::VtableField {
-                field: retained,
-                byte_offset,
-            },
-        ) if field == retained => Some((*byte_offset, false)),
-        (
-            build_providers::plans::ProviderBinding::TableFunction { field, .. },
-            calling_conventions::ExternalBindingKind::TableFunction {
-                field: retained,
-                byte_offset,
-            },
-        ) if field == retained => Some((*byte_offset, true)),
-        _ => None,
-    };
-    if let Some((byte_offset, dispatch_only)) = table {
-        let profile = target::TargetProfile::from_canonical_target_name(&selected_plan.target)
-            .map_err(|error| vec![error])?;
-        if profile.native_target() != target {
-            return Err(vec![Diagnostic::error(
-                "table call names a different native target",
-            )]);
-        }
-        return Ok(NormalizedForeignCallBinding {
-            boundary_entry_plan: boundary_entry_plan.clone(),
-            mechanism: target_vocabulary::NormalizedForeignCallMechanism::Table {
-                target: profile,
-                byte_offset,
-                table_operand: application
-                    .call_projection()
-                    .and_then(|projection| projection.operand_for_formal(0))
-                    .map_err(|error| vec![Diagnostic::error(error)])?,
-                dispatch_only,
-                source: target_vocabulary::TableBindingSource::Provider(same_stack.clone()),
-            },
-        });
+    if matches!(
+        selected_row.binding,
+        build_providers::plans::ProviderBinding::VtableField { .. }
+            | build_providers::plans::ProviderBinding::TableFunction { .. }
+            | build_providers::plans::ProviderBinding::VtableSlot { .. }
+    ) {
+        return Err(vec![Diagnostic::error(format!(
+            "legacy table binding for `{requirement}` is retired; use Build-owned FunctionFieldBinding"
+        ))]);
     }
     let (
         build_providers::plans::ProviderBinding::Import {

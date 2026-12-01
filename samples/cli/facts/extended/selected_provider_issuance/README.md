@@ -2,7 +2,7 @@
 
 Only an admitted selected InitialSupply call establishes fresh Count1 ownership, preserved with exact backing through submit/complete and release.
 
-This row also discharges its **Build-owned target selection / BUILD-OWNED-NATIVE-BINDINGS** source migration. It establishes the selected-invocation introduction needed by **EXTENT-LIBRARY-TRANSFORMS / BOUNDARY-ISSUANCE** in [TASKS.md](../../../../../TASKS.md). The admitted `InitialSupply::acquire` result supplies one owned buffer after successful fresh allocation. Writer submit/complete preserve its Count1 content and exact pointer; release consumes that buffer. Allocation, matching fields, quantity equality, and an ordinary call to the implementation supply no fresh authority.
+This row also discharges its **Build-owned target selection / Build-owned native bindings** source migration. It establishes the selected-invocation introduction needed by **EXTENT-LIBRARY-TRANSFORMS / BOUNDARY-ISSUANCE** in [TASKS.md](../../../../../TASKS.md). The admitted `InitialSupply::acquire` result supplies one owned buffer after successful fresh allocation. Writer submit/complete preserve its Count1 content and exact pointer; release consumes that buffer. Allocation, matching fields, quantity equality, and an ordinary call to the implementation supply no fresh authority.
 
 The complete Writer content equations now use
 `core::Identity<CountedQuantity<ByteUnit>>`. Both projections declare this exact

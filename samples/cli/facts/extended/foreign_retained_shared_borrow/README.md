@@ -1,7 +1,7 @@
 # Retained shared foreign backing
 
 Parents: **FOREIGN-RETAINED-ARGUMENT-BACKING**,
-Build-owned target selection, and **BUILD-OWNED-NATIVE-BINDINGS** in
+Build-owned target selection, and Build-owned native bindings in
 `TASKS.md`.
 
 The migration requirement is to preserve this entire shared-loan row and its

@@ -139,4 +139,41 @@ mod integer_width_tests {
             );
         }
     }
+
+    #[test]
+    fn non_catalog_and_private_lifecycle_identities_cannot_settle_as_ordinary_builtins() {
+        let boundary = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+        // Register/segment operations are not in the closed native builtin catalog.
+        for non_catalog in [
+            CompilerIntrinsicExecutionIdentity::TaskRegisterActivate,
+            CompilerIntrinsicExecutionIdentity::TaskRegisterRead,
+            CompilerIntrinsicExecutionIdentity::SegmentReload(
+                language_core::descriptor_tables::SegmentReload::Data,
+            ),
+            CompilerIntrinsicExecutionIdentity::SegmentRead(
+                language_core::descriptor_tables::SegmentRegister::Code,
+            ),
+        ] {
+            assert!(
+                SettledCompilerBuiltin::from_identity(non_catalog, boundary, None).is_none(),
+                "non-catalog identity {non_catalog:?} must not settle"
+            );
+        }
+        // Retired byte-read intrinsic has no supported target realization.
+        assert!(
+            !target_vocabulary::HostedReadByteRealization::supports_target(
+                target::TargetProfile::LinuxX64.native_target()
+            )
+        );
+        assert!(
+            !target_vocabulary::HostedReadByteRealization::supports_target(
+                target::TargetProfile::MacosArm64.native_target()
+            )
+        );
+        assert!(
+            !target_vocabulary::HostedReadByteRealization::supports_target(
+                target::TargetProfile::WindowsX64.native_target()
+            )
+        );
+    }
 }

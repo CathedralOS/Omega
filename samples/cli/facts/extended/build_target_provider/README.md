@@ -122,4 +122,4 @@ paths; migrate their callers, layouts, callbacks, entry and audio witnesses;
 complete other structural type applications, evaluated const-call arguments
 in ordinary Build helpers, lifetime/evidence/callback applications, selected-closure
 refusal controls and matching-host observations for the other targets. Build-owned native locators
-are the paired BUILD-OWNED-NATIVE-BINDINGS outcome and remain separate acceptance.
+are the paired Build-owned native bindings outcome and remain separate acceptance.

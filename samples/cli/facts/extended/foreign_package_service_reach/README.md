@@ -1,6 +1,6 @@
 # Package-declared reach of a Build-bound foreign requirement
 
-Parent: **BUILD-OWNED-NATIVE-BINDINGS** in [TASKS.md](../../../../../TASKS.md),
+Parent: Build-owned native bindings in [TASKS.md](../../../../../TASKS.md),
 requirement: transport operational ceilings of Build-owned native rows through
 both execution engines.
 
