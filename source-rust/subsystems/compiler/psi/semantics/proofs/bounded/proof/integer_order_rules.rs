@@ -1,6 +1,6 @@
 use super::dispatched_rule;
 use super::integer_math_normalization::{
-    lift_exact_integer_order, lower_integer_math_relation,
+    lift_exact_integer_order, lift_fixed_integer_relation, lower_integer_math_relation,
     propositions_match_under_integer_math_normalization,
 };
 use super::{AcceptanceBuilder, AcceptedProofRule, ProofError, mathematical_order, scalar_order};
@@ -204,7 +204,8 @@ pub(crate) fn endpoint_substitution(
                 "integer order substitution equality",
             ));
         };
-        let lifted = lift_exact_integer_order(conclusion);
+        let lifted = lift_exact_integer_order(conclusion)
+            .or_else(|| lift_fixed_integer_relation(conclusion));
         let conclusion = mathematical_order(lifted.as_ref().unwrap_or(conclusion)).ok_or(
             ProofError::RuleConclusionMismatch("integer order substitution"),
         )?;

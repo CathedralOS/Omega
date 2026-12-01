@@ -31,8 +31,8 @@ machine host_optional<'storage>(left: @'storage mutable Cell, right: @'storage m
 data WriteCarrier<'storage> { cell: @'storage write Cell; }
 machine host_write_only<'storage>(left: @'storage mutable Cell, right: @'storage mutable Cell, first: bool) -> WriteCarrier<'storage> {
     transition first {
-        true -> WriteCarrier { cell: @write left },
-        false -> WriteCarrier { cell: @write right }
+        true -> WriteCarrier { cell: @write $left },
+        false -> WriteCarrier { cell: @write $right }
     }
 }
 machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) -> bool {
@@ -54,5 +54,5 @@ machine main() crashes? Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

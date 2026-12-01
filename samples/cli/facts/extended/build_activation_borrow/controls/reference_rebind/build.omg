@@ -1,6 +1,6 @@
 use main.omg as app;
-data Configuration<'activation, 'storage> { builder: @'activation Build<'storage>; }
-machine rebind<'activation>(builder: @'activation Build) {
+data Configuration<'activation, 'storage> { builder: @'activation BuildPlan<'storage>; }
+machine rebind<'activation>(builder: @'activation BuildPlan) {
     let mutable configuration: Configuration = Configuration { builder: builder };
     configuration.builder = builder;
     let observed: bool = configuration.builder.tests.disabled;
