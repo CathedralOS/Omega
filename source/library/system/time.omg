@@ -1060,7 +1060,7 @@ terminates?
     let subsecond_milliseconds: u32 = duration.subsecond_nanoseconds / 1000000;
     let total: u64 in Saturating =
         seconds_scaled + (|numeric|::widen_u32_to_u64(subsecond_milliseconds) as +Saturating);
-    let milliseconds: u32 = |numeric|::narrow_u64_to_u32_saturating(total as -Wrapping);
+    let milliseconds: u32 = |numeric|::narrow_u64_to_u32_saturating(total as -Saturating);
     blocks? |time_host|::TimeHost::sleep(milliseconds);
     milliseconds
 }
