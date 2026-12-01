@@ -3248,3 +3248,78 @@ public machine exercise(flag: Flag, input: @Cell in NonZero) -> u32 {
     )
     .expect("domain casts on calls, matches, annotated locals and references must check cleanly");
 }
+
+#[test]
+fn zero_initialized_locals_enforce_issued_by_access_policies() {
+    let positive = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Token { id: u64; }
+public domain Token::Issued
+    access |layout|::IssuedBy<|reflect|::callable(make_holder)>;
+public domain u64::ZeroCount
+    requires self == 0
+    access |layout|::IssuedBy<|reflect|::callable(make_holder)>;
+public data Holder {
+    token: Token in Issued;
+    count: u64 in ZeroCount;
+}
+
+public machine make_holder() -> Holder {
+    let h: Holder;
+    h
+}
+
+public machine main() -> u64 {
+    let holder: Holder = make_holder();
+    holder.token.id
+}
+"#;
+    let typed = evaluate_domain_plans(positive, "main");
+    let entries = [typed.realized_machine_named("main").unwrap().symbol];
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    judge_lowered_source::judge_terminal_source(
+        prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect("zero-initialized local with IssuedBy fields must check inside authorized issuer");
+
+    let forge = positive.replace("let holder: Holder = make_holder();", "let holder: Holder;");
+    let typed = evaluate_domain_plans(&forge, "main");
+    let entries = [typed.realized_machine_named("main").unwrap().symbol];
+    let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+    let error = judge_lowered_source::judge_terminal_source(
+        prepared,
+        lowered_source_publication::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &entries,
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Portable,
+    )
+    .expect_err("unauthorized zero-initialized local with IssuedBy fields must be rejected");
+    let text = diagnostics::join_messages(&error);
+    assert!(
+        text.contains("not one of the domain's establishment routes"),
+        "{text}"
+    );
+}

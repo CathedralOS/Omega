@@ -774,22 +774,10 @@ impl Program<'_> {
         result.qualified(before).ok_or_else(unavailable)
     }
 
-    /// Add a domain after checking its predicates. Canonical checking decides
+    /// Add domains after checking their predicates. Canonical checking decides
     /// whether the value already proves membership or its author may issue it.
     /// Fresh zero construction separately requires issuance authority.
-    pub(in crate::read) fn add_domain(
-        &mut self,
-        id: MachineId,
-        operand: Expression,
-        result: ValueType,
-        domain: crate::body::DomainInstance,
-        source: SourceOrigin,
-    ) -> Checked<Expression> {
-        let added = DomainSet::EMPTY.with(domain).expect("one domain fits");
-        self.establish_domains(id, operand, result, added, source)
-    }
-
-    fn establish_domains(
+    pub(in crate::read) fn establish_domains(
         &mut self,
         id: MachineId,
         operand: Expression,

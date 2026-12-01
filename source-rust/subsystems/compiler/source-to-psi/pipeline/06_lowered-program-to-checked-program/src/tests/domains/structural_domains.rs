@@ -492,16 +492,22 @@ machine entry() -> u32 {
         incomplete,
         "zero provisioning cannot establish a structural domain",
     );
+    let zero_valid = source.replace(
+        "domain Ticket::Stamped;",
+        "domain Ticket::Stamped requires self.number == 0u32;",
+    );
+    assert_unsigned_invocation(&zero_valid, 0);
     let predicated = source.replace(
         "domain Ticket::Stamped;",
         "domain Ticket::Stamped requires self.number > 0u32;",
     );
-    let refusal = invocation(&predicated).unwrap_err();
     assert!(
-        refusal
-            .detail
-            .contains("zero-established value in a domain that must be established"),
-        "{refusal:?}"
+        matches!(
+            checked_invocation(&predicated).unwrap(),
+            RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "zeroed array whose element domain excludes zero must fail proof checking: {:?}",
+        checked_invocation(&predicated)
     );
 }
 
@@ -1551,5 +1557,216 @@ machine entry() -> u32 {
         ),
         "weakening a predicated domain without checked ensures must reject: {:?}",
         checked_invocation(&missing_pred_ensures)
+    );
+}
+
+#[test]
+fn zero_initialized_locals_establish_field_domains_with_checked_issuer_evidence() {
+    // 1. Record field, nested record, first sum case payload, fixed array,
+    //    child domain, and direct qualified scalar/record locals all construct
+    //    with checked issuer evidence inside their authorized issuer.
+    let positive = r#"
+data Token { id: u32; }
+domain Token::Issued established by make_outer, make_choice, make_direct;
+domain Token::Audited requires self.id == 0u32 established by make_outer;
+
+domain u32::ZeroStamped requires self == 0u32 established by make_outer, make_scalar;
+
+data Holder {
+    token: Token in Issued;
+    audited: Token in Issued & Audited;
+    count: u32 in ZeroStamped;
+    pair: [Token in Issued; 2];
+}
+data Outer { inner: Holder; tag: u32; }
+data Choice { case First(token: Token in Issued); case Second; }
+data SafeChoice { case Empty; case Holding(token: Token in Issued); }
+
+machine make_outer() -> Outer
+ensures result.inner.token.id == 0u32
+    && result.inner.audited.id == 0u32
+    && (result.inner.count as -ZeroStamped) == 0u32
+    && result.inner.pair[1u64].id == 0u32
+    && result.tag == 0u32
+{
+    let mutable outer: Outer;
+    outer
+}
+
+machine make_choice() -> Choice {
+    let choice: Choice;
+    choice
+}
+
+machine make_scalar() -> u32 in ZeroStamped ensures (result as -ZeroStamped) == 0u32 {
+    let mutable scalar: u32 in ZeroStamped;
+    scalar
+}
+
+machine make_direct() -> Token in Issued ensures result.id == 0u32 {
+    let mutable direct: Token in Issued;
+    direct
+}
+
+machine make_safe() -> u32 ensures result == 0u32 {
+    let safe: SafeChoice;
+    let empty_arr: [Token in Issued; 0];
+    match safe {
+        SafeChoice::Empty -> 0u32,
+        SafeChoice::Holding { token } -> token.id,
+    }
+}
+
+machine entry() -> u32 {
+    let outer: Outer = make_outer();
+    let choice: Choice = make_choice();
+    let scalar: u32 in ZeroStamped = make_scalar();
+    let direct: Token in Issued = make_direct();
+    let from_choice: u32 = match choice {
+        Choice::First { token } -> match token.id == 0u32 {
+            true -> 0u32,
+            false -> 1u32,
+        },
+        Choice::Second -> 1u32,
+    };
+    outer.inner.token.id
+        + outer.inner.audited.id
+        + (outer.inner.count as -ZeroStamped)
+        + outer.inner.pair[1u64].id
+        + outer.tag
+        + from_choice
+        + (scalar as -ZeroStamped)
+        + direct.id
+        + make_safe()
+}
+"#;
+    assert_unsigned_invocation(positive, 0);
+
+    // Verify every constructed structural field carries checked issuer evidence
+    // (`establishments` non-empty) and tampering with it is refused by stage 06.
+    let lowered = invocation(positive).unwrap();
+    let issuer_id = lowered
+        .module
+        .machines
+        .iter()
+        .find(|machine| {
+            machine.contract.declaration.as_ref().is_some_and(|decl| {
+                lowered
+                    .module
+                    .identities
+                    .text(decl.semantic_declaration)
+                    .is_some_and(|name| name.contains("make_outer"))
+            })
+        })
+        .expect("make_outer machine")
+        .id;
+    let issuer_changes: Vec<_> = lowered
+        .module
+        .types
+        .structural_qualification_changes
+        .iter()
+        .filter(|change| change.machine == issuer_id)
+        .collect();
+    assert!(
+        issuer_changes.len() >= 4
+            && issuer_changes
+                .iter()
+                .all(|change| !change.establishments.is_empty()),
+        "each zero-constructed routed record field must carry checked issuer evidence: {issuer_changes:?}"
+    );
+    let mut tampered = lowered;
+    tampered
+        .module
+        .types
+        .structural_qualification_changes
+        .iter_mut()
+        .find(|change| change.machine == issuer_id)
+        .unwrap()
+        .establishments
+        .clear();
+    refused(
+        tampered,
+        "a structural cast lacks both an existing membership and an authorized issuer route",
+    );
+
+    // 2. Negative twin: unauthorized machine cannot zero-initialize a local
+    //    holding a field whose domain requires another issuer.
+    let unauthorized_record = r#"
+data Token { id: u32; }
+domain Token::Issued established by mint;
+data Holder { token: Token in Issued; }
+machine mint() -> Holder { let h: Holder; h }
+machine entry() -> u32 {
+    let forged: Holder;
+    forged.token.id
+}
+"#;
+    let err = invocation(unauthorized_record).unwrap_err();
+    assert!(
+        err.detail
+            .contains("not one of the domain's establishment routes"),
+        "{err:?}"
+    );
+
+    // 3. Negative twin: unauthorized machine cannot zero-initialize a local
+    //    holding a scalar field whose domain requires another issuer.
+    let unauthorized_scalar = r#"
+domain u32::Stamped established by mint;
+data Box { value: u32 in Stamped; }
+machine mint() -> Box { let b: Box; b }
+machine entry() -> u32 {
+    let forged: Box;
+    forged.value as -Stamped
+}
+"#;
+    let err = invocation(unauthorized_scalar).unwrap_err();
+    assert!(
+        err.detail
+            .contains("not one of the domain's establishment routes"),
+        "{err:?}"
+    );
+
+    // 4. Negative twin: zero-initializing a local whose field domain excludes
+    //    zero fails proof checking even inside the authorized issuer.
+    let excludes_zero = r#"
+domain u32::PosStamped requires self > 0u32 established by make_box;
+data Box { value: u32 in PosStamped; }
+machine make_box() -> Box {
+    let b: Box;
+    b
+}
+machine entry() -> u32 {
+    let b: Box = make_box();
+    b.value as -PosStamped
+}
+"#;
+    assert!(
+        matches!(
+            checked_invocation(excludes_zero).unwrap(),
+            RouteVerdict::Rejected { ref unproved, .. } if !unproved.is_empty()
+        ),
+        "zero-initialized field whose domain excludes zero must fail proof checking"
+    );
+
+    // 5. Negative twin: zero-initializing a local with a first sum case payload
+    //    whose domain requires another issuer is rejected.
+    let unauthorized_sum = r#"
+data Token { id: u32; }
+domain Token::Issued established by mint;
+data Choice { case First(token: Token in Issued); case Second; }
+machine mint() -> Choice { let c: Choice; c }
+machine entry() -> u32 {
+    let c: Choice;
+    match c {
+        Choice::First { token } -> token.id,
+        Choice::Second -> 0u32,
+    }
+}
+"#;
+    let err = invocation(unauthorized_sum).unwrap_err();
+    assert!(
+        err.detail
+            .contains("not one of the domain's establishment routes"),
+        "{err:?}"
     );
 }
