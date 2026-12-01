@@ -95,3 +95,121 @@ fn selecting_a_domain_operator_preserves_its_issuer_reader_and_writer_restrictio
         );
     }
 }
+
+#[test]
+fn operator_independent_composition_and_predicate_result_overloads_run_across_packages() {
+    let scratch = stage_customer();
+    let units_path = scratch.path().join("provider/units/units.omg");
+    let provider_main_path = scratch.path().join("provider/main.omg");
+    let provider_ops_path = scratch.path().join("provider/operations/operations.omg");
+    let app_main_path = scratch.path().join("app/main.omg");
+    let base_units = std::fs::read_to_string(&units_path).unwrap();
+    std::fs::write(&provider_main_path, "use units/units.omg;\n").unwrap();
+    std::fs::write(&provider_ops_path, "// unused in this test\n").unwrap();
+
+    let extra_units = r#"
+public machine + Distance::add(
+    left: u32 in Distance,
+    right: u32 in Distance
+) -> u32 in Distance {
+    ((left as -Distance) +% (right as -Distance)) as +Distance
+}
+public domain u32::Positive requires self > 0;
+public domain u32::NonZero requires self >= 1;
+public machine choose(value: u32) -> u32 in Positive
+requires value > 0
+{ value as +Positive }
+public machine choose(value: u32) -> u32 in NonZero
+requires value >= 1
+{ value as +NonZero }
+public machine + Span::add_distance(
+    left: u32 in Distance & Span,
+    right: u32 in Distance & Span
+) -> u32 in Distance & Span {
+    ((left as -Distance -Span) +% (right as -Distance -Span)) as +Distance +Span
+}
+"#;
+    let comparison_operator = r#"
+public machine > Positive::greater(left: u32 in Positive, right: u32) -> bool {
+    (left as -Positive) > right
+}
+"#;
+    let app_main = r#"
+use {measure}/units/units.omg;
+
+machine pass_combined(value: u32 in |units|::u32::Distance & |units|::u32::Span)
+    -> u32 in |units|::u32::Distance & |units|::u32::Span
+{
+    value
+}
+
+machine main() crashes? Trap {
+    let left: u32 in |units|::u32::Distance & |units|::u32::Span =
+        pass_combined(4u32 as + |units|::u32::Distance + |units|::u32::Span);
+    let right: u32 in |units|::u32::Distance & |units|::u32::Span =
+        9u32 as + |units|::u32::Distance + |units|::u32::Span;
+    let combined: u32 in |units|::u32::Distance & |units|::u32::Span = left + right;
+    let positive: u32 in |units|::u32::Positive = |units|::choose(7u32);
+    let nonzero: u32 in |units|::u32::NonZero = |units|::choose(11u32);
+    transition (combined as - |units|::u32::Distance - |units|::u32::Span) == 13u32
+        && (positive as - |units|::u32::Positive) == 7u32
+        && (nonzero as - |units|::u32::NonZero) == 11u32
+    {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes? Trap { crash Trap; }
+}
+"#;
+
+    // 1. Two operator-owning qualifications compose and predicate result overloads
+    //    select cleanly across packages, both before and after adding a comparison.
+    std::fs::write(&app_main_path, app_main).unwrap();
+    for suffix in ["", comparison_operator] {
+        std::fs::write(
+            &units_path,
+            format!("{base_units}\n{extra_units}\n{suffix}"),
+        )
+        .unwrap();
+        let output = run(scratch.path());
+        assert!(
+            output.status.success(),
+            "expected Psi exit 0, got: {output:?}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    // 2. A false result predicate rejects independently of successful operator selection.
+    let bad_predicate = r#"
+public domain u32::Small requires self < 5;
+public machine + Small::bad_add(
+    left: u32 in Distance & Small,
+    right: u32 in Distance & Small
+) -> u32 in Distance & Small {
+    ((left as -Distance -Small) +% (right as -Distance -Small)) as +Distance +Small
+}
+"#;
+    let bad_main = r#"
+use {measure}/units/units.omg;
+
+machine main() {
+    let left: u32 in |units|::u32::Distance & |units|::u32::Small =
+        3u32 as + |units|::u32::Distance + |units|::u32::Small;
+    let right: u32 in |units|::u32::Distance & |units|::u32::Small =
+        4u32 as + |units|::u32::Distance + |units|::u32::Small;
+    let _sum: u32 in |units|::u32::Distance & |units|::u32::Small = left + right;
+}
+"#;
+    std::fs::write(
+        &units_path,
+        format!("{base_units}\n{extra_units}\n{bad_predicate}"),
+    )
+    .unwrap();
+    std::fs::write(&app_main_path, bad_main).unwrap();
+    let refused = run(scratch.path());
+    assert!(
+        !refused.status.success(),
+        "false result predicate must reject independently of operator selection"
+    );
+}

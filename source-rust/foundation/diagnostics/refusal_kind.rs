@@ -594,6 +594,8 @@ pub enum TypingRefusalKind {
     RuntimeCallableInvalid,
     /// Two declarations bound the same fixed operator token for the same owner and operand shape.
     DuplicateOperatorBinding,
+    /// Two callable declarations shared the same path, parameter signature, and normalized result-domain set.
+    DuplicateCallableOverload,
     /// An indexed domain argument had an ineligible binder, invalid substitution, non-const expression, or mismatched declaration value.
     DomainIndexArgumentInvalid,
     /// An indexed domain const argument had a different canonical type than its declared parameter.
@@ -709,6 +711,7 @@ impl TypingRefusalKind {
             Self::CollectionMemberNotFound => "typing:collection_member_not_found",
             Self::RuntimeCallableInvalid => "typing:runtime_callable_invalid",
             Self::DuplicateOperatorBinding => "typing:duplicate_operator_binding",
+            Self::DuplicateCallableOverload => "typing:duplicate_callable_overload",
             Self::DomainIndexArgumentInvalid => "typing:domain_index_argument_invalid",
             Self::DomainIndexTypeMismatch => "typing:domain_index_type_mismatch",
             Self::DomainIndexUnresolved => "typing:domain_index_unresolved",

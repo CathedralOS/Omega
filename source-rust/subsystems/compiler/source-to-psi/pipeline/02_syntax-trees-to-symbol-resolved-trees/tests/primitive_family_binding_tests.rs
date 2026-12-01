@@ -178,7 +178,7 @@ fn domain_token_homes_keep_distinct_build_and_product_instances() {
             .expect("each checked instance declares a binding");
         assert!(bindings.next().is_none());
         assert_eq!(binding.attached_domain_symbol, domain.symbol);
-        assert_eq!(domain.semantic_roles.denotation_dimension, None);
+        assert!(domain.semantic_roles.is_empty());
     }
 }
 

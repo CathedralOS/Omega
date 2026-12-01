@@ -105,8 +105,6 @@ fn apply(
     theory.type_parameters = Default::default();
     theory.index_arguments.clear();
     theory.semantic_id = identity;
-    theory.semantic_roles.denotation_dimension =
-        theory.semantic_roles.denotation_dimension.map(|_| identity);
     theory.semantic_roles.arithmetic_policy =
         theory.semantic_roles.arithmetic_policy.map(|_| identity);
     Ok(theory)

@@ -1265,3 +1265,110 @@ fn closed_call_families_refuse_missing_incompatible_access_domains_and_ambiguity
     assert_ne!(left, right);
     assert!(!owned_call(&explicit, "unqualified").0.is_valid());
 }
+
+#[test]
+fn predicate_result_overloads_are_distinct_stable_across_operators_and_reject_alias_duplicates() {
+    let base = r#"
+        public domain u32::Positive requires self > 0;
+        public domain u32::NonZero requires self >= 1;
+        public domain<const N: u64> u32::Bounded<N> requires self < N;
+        public machine pick(value: u32) -> u32 { value }
+        public machine pick(value: u32) -> u32 in Positive
+        requires value > 0
+        { value as +Positive }
+        public machine pick(value: u32) -> u32 in NonZero
+        requires value >= 1
+        { value as +NonZero }
+        public machine pick(value: u32) -> u32 in Bounded<10>
+        requires value < 10
+        { value as +Bounded<10> }
+        public machine pick(value: u32) -> u32 in Bounded<20>
+        requires value < 20
+        { value as +Bounded<20> }
+        machine call_plain(value: u32) { pick(value); }
+        machine call_positive(value: u32) -> u32 in Positive requires value > 0 { pick(value) }
+        machine call_nonzero(value: u32) -> u32 in NonZero requires value >= 1 { pick(value) }
+        machine call_bounded_10(value: u32) -> u32 in Bounded<10> requires value < 10 { pick(value) }
+        machine call_bounded_20(value: u32) -> u32 in Bounded<20> requires value < 20 { pick(value) }
+        machine call_flow_fact(value: u32) -> u32 requires value in Positive { pick(value) }
+    "#;
+    let with_operator = format!(
+        "{base}\n\
+         public machine > u32::Positive::greater(left: u32 in Positive, right: u32) -> bool \
+         {{ (left as -Positive) > right }}\n"
+    );
+
+    let mut keys_without_operator = Vec::new();
+    let mut keys_with_operator = Vec::new();
+    for (source, keys_out) in [
+        (base, &mut keys_without_operator),
+        (with_operator.as_str(), &mut keys_with_operator),
+    ] {
+        let program = checked(&[("kit/predicates.omg", source)])
+            .expect("distinct named predicate and indexed result overloads type");
+        let positive = owned_call(&program, "call_positive").0;
+        let nonzero = owned_call(&program, "call_nonzero").0;
+        let bounded_10 = owned_call(&program, "call_bounded_10").0;
+        let bounded_20 = owned_call(&program, "call_bounded_20").0;
+        let plain = owned_call(&program, "call_plain").0;
+        let flow_fact = owned_call(&program, "call_flow_fact").0;
+        assert!(positive.is_valid() && nonzero.is_valid());
+        assert!(bounded_10.is_valid() && bounded_20.is_valid());
+        assert!(plain.is_valid() && flow_fact.is_valid());
+        assert_ne!(
+            positive, nonzero,
+            "equivalent predicates keep distinct named keys"
+        );
+        assert_ne!(positive, plain);
+        assert_ne!(
+            bounded_10, bounded_20,
+            "indexed result applications keep distinct keys"
+        );
+        assert_eq!(flow_fact, plain, "flow membership selects nothing");
+
+        for owner in [
+            "call_plain",
+            "call_positive",
+            "call_nonzero",
+            "call_bounded_10",
+            "call_bounded_20",
+            "call_flow_fact",
+        ] {
+            let target = owned_call(&program, owner).0;
+            let machine = program.machine_by_own_or_state_symbol(target).unwrap();
+            let entry = &program.machine_states(machine)[0];
+            keys_out.push(
+                program
+                    .normalized_result_dispatch_set(entry.return_type)
+                    .identity(),
+            );
+        }
+    }
+    assert_eq!(
+        keys_without_operator, keys_with_operator,
+        "adding an operator to a predicate domain must not change result-dispatch keys"
+    );
+
+    let duplicate_alias = r#"
+        public domain u32::Positive requires self > 0;
+        public domain u32::Even requires self % 2 == 0;
+        public domain u32::First = Positive & Even;
+        public domain u32::Second = Even & Positive;
+        public machine pick(value: u32) -> u32 in First
+        requires value > 0 && value % 2 == 0
+        { value as +Positive +Even }
+        public machine pick(value: u32) -> u32 in Second
+        requires value > 0 && value % 2 == 0
+        { value as +Positive +Even }
+    "#;
+    let error = crate::qualified_operator_home_tests::checked_diagnostic(&[(
+        "kit/dup.omg",
+        duplicate_alias,
+    )])
+    .expect_err("alias-expanded duplicate result-domain keys must reject at declaration site");
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::DuplicateCallableOverload.into()),
+        "{error:?}"
+    );
+}

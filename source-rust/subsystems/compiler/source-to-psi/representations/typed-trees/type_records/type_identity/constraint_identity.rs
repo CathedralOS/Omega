@@ -66,7 +66,7 @@ pub(crate) fn normalized_constraints(
         .collect()
 }
 
-fn normalized_declared_domain_identity(
+pub(crate) fn normalized_declared_domain_identity(
     program: &TypedTrees,
     domain: &DomainConstraint,
     context: &TypeIdentityContext<'_>,

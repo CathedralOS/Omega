@@ -178,9 +178,6 @@ pub(crate) fn normalize_domain_operator_homes(
             rebuilt.append_to_span(&mut operators, operator);
         }
         domain.operators = operators;
-        if !operators.is_empty() {
-            domain.semantic_roles.denotation_dimension = Some(domain.semantic_id);
-        }
         domain_index += 1;
     });
 

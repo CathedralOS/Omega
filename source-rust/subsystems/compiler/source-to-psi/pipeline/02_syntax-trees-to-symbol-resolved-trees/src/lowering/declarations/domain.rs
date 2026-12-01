@@ -111,7 +111,6 @@ pub(crate) fn lower_domain_definition(
         .semantic_domains
         .intern(&semantic_identity);
     let semantic_roles = source_declarations::DomainSemanticRoles {
-        denotation_dimension: (!operators.is_empty()).then_some(semantic_id),
         arithmetic_policy: None,
     };
 
