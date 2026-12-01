@@ -12,7 +12,7 @@ machine from_join<'row>(items: @'row mutable [u8; 4], which: i64, flag: bool) ->
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable left: [u8; 4] = [1, 2, 3, 4];
     let window: @mutable [u8] = from_join(@mutable left, 0, true);
     transition window.length == 2 { true -> done(), false -> bad() }

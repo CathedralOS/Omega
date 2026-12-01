@@ -13,7 +13,7 @@ machine user_of(command: @Command) -> u64 {
         Operation::CountUsers -> 0u64,
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let asks: Command = Command { command_id: 17, op: Operation::GetUser { user_id: 42 } };
     let counts: Command = Command { command_id: 42, op: Operation::CountUsers };
     transition user_of(@asks) == 42 && user_of(@counts) == 0 { true -> done(), false -> failed() }

@@ -23,7 +23,7 @@ public data Extraction<Storage, Value> {
 }
 public data Returned<Storage, Value> { storage: Storage; value: Value; moved: bool; }
 public boundary trait ExtractionProvider<Storage, Value> {
-    machine extract(storage: Storage, value: Value) -> Extraction<Storage, Value> reaches none crashes none;
+    machine extract(storage: Storage, value: Value) -> Extraction<Storage, Value> reaches none;
 }
 Extract satisfies ExtractionProvider<u64, u32> {
     machine extract(storage: u64, value: u32) -> Extraction<u64, u32> {
@@ -47,7 +47,7 @@ machine unpack<Storage, Value>(result: Extraction<Storage, Value>)
         Extraction::Held { storage, value } -> Returned { storage: storage, value: value, moved: false }
     }
 }
-machine main() reaches ExtractionProvider crashes Trap {
+machine main() reaches ExtractionProvider crashes? Trap {
     let direct: Returned<u64, u32> = extract::<u64, u32>(17, 29);
     let result: Extraction<u32, u64> = Extraction::Held { storage: 31, value: 43 };
     let forwarded: Returned<u32, u64> = unpack::<u32, u64>(result);

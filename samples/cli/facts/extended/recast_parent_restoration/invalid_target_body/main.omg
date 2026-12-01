@@ -13,7 +13,7 @@ requires self.start >= 0 && self.start <= self.end,
 public boundary trait RestorationValue {
     machine identity(value: u32) -> u32
     ensures result == value
-    reaches none crashes none;
+    reaches none;
 }
 SelectedRestoration satisfies RestorationValue {
     machine identity(value: u32) -> u32 ensures result == value { value }
@@ -32,7 +32,7 @@ invokes RestorationValue
     restore(@mutable view, replacement);
     pair.end = 10;
 }
-machine main() crashes Trap invokes RestorationValue {
+machine main() crashes? Trap invokes RestorationValue {
     let mutable first: Pair = Pair { before: 0x13579BDF, start: 3, end: 10, after: 0x2468ACE0, marker: 0, origin: 11 };
     inspect(@mutable first);
     let mutable second: Pair = Pair { before: 0x13579BDF, start: 5, end: 10, after: 0x2468ACE0, marker: 0, origin: 13 };

@@ -31,7 +31,7 @@ requires window.length >= 1 {
     cell_real(window[0])
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable row: [Complex; 4] = [
         Complex { real: 1.0, imaginary: 0.5 },
         Complex { real: -1.0, imaginary: 0.25 },

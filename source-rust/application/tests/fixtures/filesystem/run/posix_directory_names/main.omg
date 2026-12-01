@@ -17,7 +17,7 @@ machine indexed(path: @[u8] in |paths|::Path, n: u64) -> i64 {
     let out: |fs|::DirEntryResult = |adapter|::posix_filesystem_read_dir_nth(@mutable context, path, n);
     transition out { |fs|::DirEntryResult::Ok { entry } -> (entry.name[0] as i64), |fs|::DirEntryResult::End -> 0, _ -> (-1) }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let missing: i64 = count("a" as + |paths|::Path);
     let mixed: i64 = count("batches" as + |paths|::Path);
     let late: i64 = count("io" as + |paths|::Path);

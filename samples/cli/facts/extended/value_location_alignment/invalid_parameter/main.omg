@@ -10,7 +10,7 @@ machine referent_alignment(tag: @u8) -> u64 {
     align_of(tag)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: u32 = 41u32;
     let tag: u8 = 3u8;
     let slack: u64 = slack_of(@cell);

@@ -8,7 +8,7 @@ machine probe() -> bool {
     let view: @Pair = @bytes[1] as @Pair;
     address_of(@view.first) == original && view.second == 37
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let accepted: bool = probe();
     transition accepted { true -> done(), false -> bad() }
     machine done() {}

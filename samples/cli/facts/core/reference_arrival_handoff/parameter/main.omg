@@ -2,7 +2,7 @@
 // Place: parameter.
 // Expected exit: 0.
 machine write(child: @mutable i64) { $child = 41; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: i64 = 17;
     let original: @mutable i64 = @mutable backing;
     write(original);

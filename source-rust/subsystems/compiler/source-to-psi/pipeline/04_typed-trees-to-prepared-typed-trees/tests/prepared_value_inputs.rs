@@ -58,8 +58,8 @@ fn an_alias_lists_the_constant_it_names_not_another_with_the_same_value() {
 #[test]
 fn a_constant_read_inside_a_called_machine_is_an_input_of_the_caller() {
     let program = "const SEED: u8 = 9u8; const UNREAD: u8 = 9u8; \
-        machine aggregate(x: u8) -> u8 crashes none { let seed: u8 = SEED; x } \
-        machine plain(x: u8) -> u8 crashes none { x } \
+        machine aggregate(x: u8) -> u8 { let seed: u8 = SEED; x } \
+        machine plain(x: u8) -> u8 { x } \
         const RECORD: u8 = aggregate(5u8); const PLAIN: u8 = plain(5u8);";
     let prepared = prepare(&[("main.omg", program)], Demand::Package).unwrap();
     assert_eq!(prepared.inputs_for("RECORD").constants, ["SEED"]);
@@ -74,7 +74,7 @@ fn a_constant_read_inside_a_called_machine_is_an_input_of_the_caller() {
     assert_eq!(integer(prepared.value("PLAIN")), Some(5));
 }
 
-const WIDTH: &str = "public machine width(n: u8) -> u8 crashes none { n +% 1u8 }";
+const WIDTH: &str = "public machine width(n: u8) -> u8 { n +% 1u8 }";
 
 /// `A` and `B` call `width` from two files, so their initializers are the
 /// first expression of their own file and share expression numbers and
@@ -121,10 +121,10 @@ fn calls_in_two_files_are_evaluated_with_their_own_operands() {
 #[test]
 fn a_frozen_record_keeps_declaration_order_and_its_case() {
     let program = "data Pair [copy] { zeta: u8; alpha: u8; } \
-        machine make() -> Pair crashes none { Pair { alpha: 2u8, zeta: 1u8 } } \
+        machine make() -> Pair { Pair { alpha: 2u8, zeta: 1u8 } } \
         const PAIR: Pair = make(); \
         data Shape [copy] { case Round(radius: u8); case Square(side: u8); } \
-        machine shape() -> Shape crashes none { Shape::Square { side: 4u8 } } \
+        machine shape() -> Shape { Shape::Square { side: 4u8 } } \
         const SHAPE: Shape = shape();";
     let prepared = prepare(&[("main.omg", program)], Demand::Package).unwrap();
     use application_identity::const_value::DecodedCanonicalConstValue as Value;
@@ -263,14 +263,14 @@ fn stage_04_refuses_inputs_it_cannot_match_to_this_program() {
 fn a_call_freezes_the_value_of_the_machine_in_its_own_file() {
     let other = (
         "b.omg",
-        "machine three() -> u64 crashes none { 5u64 } \
-         machine four() -> u64 crashes none { 6u64 } \
+        "machine three() -> u64 { 5u64 } \
+         machine four() -> u64 { 6u64 } \
          const SIZE: u64 = 8u64;",
     );
     for (selected, expected) in [("three", 3), ("four", 4)] {
         let own = format!(
-            "machine three() -> u64 crashes none {{ 3u64 }} \
-             machine four() -> u64 crashes none {{ 4u64 }} \
+            "machine three() -> u64 {{ 3u64 }} \
+             machine four() -> u64 {{ 4u64 }} \
              const SIZE: u64 = {selected}();"
         );
         for files in [

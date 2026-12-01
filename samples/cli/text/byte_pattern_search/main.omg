@@ -92,7 +92,7 @@ requires pattern.length > 0
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let offset: |option|::Optional<u64> = find("abracadabra", "cad");
     let overlapping: |option|::Optional<u64> = find("aaaab", "aab");
     let zero: |option|::Optional<u64> = find("a\0bc", "\0b");

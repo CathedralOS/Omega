@@ -5,9 +5,9 @@ use {omega}/language/core/process_exit.omg;
 use {system}/windows_gui_host.omg;
 
 public boundary trait WindowsDisplaySync {
-    machine flush() -> i32 reaches ExecutionDelay crashes none;
-    machine query_counter(value: @mutable u64) -> i32 reaches ClockObservation crashes none;
-    machine query_frequency(value: @mutable u64) -> i32 reaches ClockObservation crashes none;
+    machine flush() -> i32 reaches ExecutionDelay;
+    machine query_counter(value: @mutable u64) -> i32 reaches ClockObservation;
+    machine query_frequency(value: @mutable u64) -> i32 reaches ClockObservation;
 }
 
 const CLIENT_WIDTH: i32 = (|configuration|::FRAME_WIDTH as i32) * |configuration|::WINDOW_SCALE;

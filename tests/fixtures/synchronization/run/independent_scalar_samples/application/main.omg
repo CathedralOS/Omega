@@ -1,6 +1,6 @@
 use {signals}/main.omg as signals;
 
-machine sample(source: @|signals|::Signal) -> u32 reaches |signals|::Samples crashes none {
+machine sample(source: @|signals|::Signal) -> u32 reaches |signals|::Samples {
     |signals|::Samples::read(source)
 }
 machine wait(signal: @|signals|::Signal, expected: u32) {
@@ -8,7 +8,7 @@ machine wait(signal: @|signals|::Signal, expected: u32) {
     transition sampled != expected { true -> wait(signal, expected), _ -> done() }
     machine done() {}
 }
-machine main() reaches |signals|::Samples crashes none {
+machine main() reaches |signals|::Samples {
     let mutable source: |signals|::Signal;
     source.word.store(0, Publish);
     let first: u32 = sample(@source);

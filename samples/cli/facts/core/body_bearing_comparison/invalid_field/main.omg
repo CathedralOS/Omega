@@ -26,7 +26,7 @@ data Carriers [copy] {
     right: f64 in Marked;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let carriers: Carriers = Carriers { left: 1.0, right: 1.0 };
     let direct: bool = compare(carriers.left, carriers.right);
     let matched: u64 = choose(carriers.left, carriers.right);

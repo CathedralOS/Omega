@@ -300,7 +300,7 @@ permit restoration. Reject it if a carried reference, callback or provider
 authority could expose the incomplete connection. `reaches none` alone
 bounds service reach and leaves those access questions open.
 
-`blocks` alone permits waiting on the worker while the caller retains
+`blocks?` / `blocks` alone permits waiting on the worker while the caller retains
 exclusive custody. It does not require closing the window. Suspension,
 cancellation, recoverable failure and abandonment retain the rules above.
 
@@ -433,9 +433,9 @@ not an internal synthesized predicate.
 Cleanup promises only its owner's disposition, not durable output or protocol
 completion. Fallible/coordinating work uses explicit `flush`, `close`, `commit`,
 `finish`, or cancellation/settlement operations and their ordinary result
-contracts. Source `suspend`/`block` acknowledgements apply when needed but do not
-discharge custody. A task without automatic disposition must be finished or
-transferred; `request_cancel` retains its claim. Scope exit cannot implicitly
+contracts. Source `suspends`/`suspends?` and `blocks`/`blocks?` acknowledgements
+apply when needed but do not discharge custody. A task without automatic
+disposition must be finished or transferred; `request_cancel` retains its claim. Scope exit cannot implicitly
 wait, detach, or lose a bound task. Strict use of returned results alone does
 not enforce that lifecycle.
 

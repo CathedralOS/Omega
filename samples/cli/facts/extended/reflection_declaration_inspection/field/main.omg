@@ -25,7 +25,7 @@ machine valid(counts: @Counts) -> bool {
         && counts.evaluations == 1u64 && counts.valid
 }
 data Holder { counts: Counts; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { counts: Counts { fields: 0u64, erased: 0u64, order: 0u64, evaluations: 0u64, valid: true } };
     |reflect|::inspect_record_fields::<Subject, describe>(once(@mutable holder.counts));
     transition valid(@holder.counts) { true -> done(), false -> bad() }

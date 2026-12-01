@@ -107,7 +107,7 @@ public boundary trait UefiPhysicalEntry {
         invokes UefiFirmwareBootstrap
         invokes |storage|::ExtentRootProvider
         invokes |program_image|::ProgramImage
-        crashes Trap crashes Abort;
+        crashes? Trap crashes? Abort;
 }
 
 UefiX86_64CallingPolicy satisfies |abi|::CallingPolicy {

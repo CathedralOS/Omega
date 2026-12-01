@@ -34,7 +34,7 @@ const COUNT: &str = "data Lease dropped by finish { mark: u64; } \
         } \
     }";
 
-/// The block that starts each iteration: the target of the back edges,
+/// The blocks? that starts each iteration: the target of the back edges,
 /// whose parameters are `n` and `m`.
 fn head(machine: &TerminalMachine) -> BlockId {
     let found: Vec<_> = machine
@@ -50,7 +50,7 @@ fn head(machine: &TerminalMachine) -> BlockId {
 }
 
 /// The cleanup actions on each edge of `machine` that carries any, as
-/// `(from, to, count)` in block order.
+/// `(from, to, count)` in blocks? order.
 fn disposals(machine: &TerminalMachine) -> Vec<(BlockId, BlockId, usize)> {
     let mut found = Vec::new();
     for block in &machine.blocks {

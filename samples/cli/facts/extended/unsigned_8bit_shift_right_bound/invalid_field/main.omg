@@ -17,7 +17,7 @@ data ShiftCarrier {
     shifted: u8;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u8 = 120;
     let carrier: ShiftCarrier = ShiftCarrier { shifted: compute_shift(val) };
     let check: u8 = verify_shifted(carrier.shifted);

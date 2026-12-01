@@ -27,9 +27,9 @@ fn the_initial_build_reads_and_creates_only_with_the_appropriate_directory_grant
     fs::write(&entry, r#"use grammar.omg;
 use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(plan: @mutable BuildPlan) blocks {
+machine build(plan: @mutable BuildPlan) blocks? {
     let mutable data: [u8; 1] = [0u8];
-    let read: |files|::IoResult = block |files|::Filesystem::read_all(
+    let read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/grammar/sql.txt" as + |paths|::Path, @mutable data[..], 1u64);
     transition read {
         |files|::IoResult::Ok { count } -> matched(plan, count, data[0]),
@@ -106,20 +106,20 @@ machine build(plan: @mutable BuildPlan) blocks {
     fs::write(&entry, r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 
-machine build(plan: @mutable BuildPlan) blocks {
-    let opened: |files|::OpenResult = block |files|::Filesystem::open("/grammar/sql.txt" as + |paths|::Path);
+machine build(plan: @mutable BuildPlan) blocks? {
+    let opened: |files|::OpenResult = blocks? |files|::Filesystem::open("/grammar/sql.txt" as + |paths|::Path);
     transition opened {
-        |files|::OpenResult::Ok { file } -> block consume(plan, file),
+        |files|::OpenResult::Ok { file } -> blocks? consume(plan, file),
         _ -> failed()
     }
-    machine consume(plan: @mutable BuildPlan, file: |files|::File) blocks {
+    machine consume(plan: @mutable BuildPlan, file: |files|::File) blocks? {
         let mutable first: [u8; 1];
         let mutable second: [u8; 1];
-        let a: |files|::IoResult = block |files|::Filesystem::read(file, @mutable first[..], 1u64);
-        let b: |files|::IoResult = block |files|::Filesystem::read(file, @mutable second[..], 1u64);
-        let end: |files|::IoResult = block |files|::Filesystem::read(file, @mutable second[..], 1u64);
-        let closed: |files|::UnitResult = block |files|::Filesystem::close(file);
-        let duplicate: |files|::UnitResult = block |files|::Filesystem::close(file);
+        let a: |files|::IoResult = blocks? |files|::Filesystem::read(file, @mutable first[..], 1u64);
+        let b: |files|::IoResult = blocks? |files|::Filesystem::read(file, @mutable second[..], 1u64);
+        let end: |files|::IoResult = blocks? |files|::Filesystem::read(file, @mutable second[..], 1u64);
+        let closed: |files|::UnitResult = blocks? |files|::Filesystem::close(file);
+        let duplicate: |files|::UnitResult = blocks? |files|::Filesystem::close(file);
         transition closed_again(duplicate) && read_count(a, 1u64) && read_count(b, 1u64) && read_count(end, 0u64) && first[0] == 65u8 && second[0] == 66u8 {
             true -> finish(plan, closed),
             _ -> failed()
@@ -150,8 +150,8 @@ machine build(plan: @mutable BuildPlan) blocks {
 
     fs::write(&entry, r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(plan: @mutable BuildPlan) blocks {
-    let made: |files|::UnitResult = block |files|::Filesystem::create_dir(
+machine build(plan: @mutable BuildPlan) blocks? {
+    let made: |files|::UnitResult = blocks? |files|::Filesystem::create_dir(
         "/grammar/generated" as + |paths|::Path);
     transition made {
         |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "created" }; },

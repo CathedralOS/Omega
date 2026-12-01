@@ -35,7 +35,7 @@ machine repair(holder: @mutable Holder, succeed: bool) {
     holder.token = recover(second);
 }
 data Envelope { prefix: u64; holder: Holder; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable envelope: Envelope = Envelope { prefix: 73, holder: Holder { token: Token { value: 42 }, sibling: 7 } };
     repair(@mutable envelope.holder, false);
     repair(@mutable envelope.holder, true);

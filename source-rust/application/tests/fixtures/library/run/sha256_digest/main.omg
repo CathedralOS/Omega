@@ -94,7 +94,7 @@ machine digests_hold() -> bool {
     abc && full && block_over && abc_again && byte_over
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition digests_hold() { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }

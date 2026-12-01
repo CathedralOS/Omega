@@ -2,7 +2,7 @@
 // Expected exit: 0.
 const MASK: u64 = 63u64;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u64 = 100u64;
     let masked: u64 = val & MASK;
     let diff: u64 = 63u64 - masked;

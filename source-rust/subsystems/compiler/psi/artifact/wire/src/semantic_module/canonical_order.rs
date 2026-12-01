@@ -200,7 +200,7 @@ pub(crate) fn validate_canonical_order(module: &TerminalModule) -> Result<(), Co
             .scalar_block_invariants
             .iter()
             .map(|i| (i.machine, i.header)),
-        "scalar block invariants by machine and header"
+        "scalar blocks? invariants by machine and header"
     );
     check_order!(
         module

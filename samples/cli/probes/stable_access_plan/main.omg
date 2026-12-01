@@ -10,7 +10,7 @@ public domain Pair::Restricted access PairAccess;
 
 PairAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Pair::readable),
             |layout|::FieldAccess::Stable {
@@ -22,7 +22,7 @@ PairAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-machine read_only(field: @|layout|::FieldAccess) -> bool reaches none crashes none terminates {
+machine read_only(field: @|layout|::FieldAccess) -> bool reaches none {
     match field {
         |layout|::FieldAccess::Stable { read, take, write, swap, exposure as _ } ->
             read && take == false && write == false && swap == false,
@@ -30,7 +30,7 @@ machine read_only(field: @|layout|::FieldAccess) -> bool reaches none crashes no
     }
 }
 
-machine inaccessible(field: @|layout|::FieldAccess) -> bool reaches none crashes none terminates {
+machine inaccessible(field: @|layout|::FieldAccess) -> bool reaches none {
     match field { |layout|::FieldAccess::Inaccessible -> true, _ -> false }
 }
 
@@ -41,7 +41,7 @@ machine check_policy() -> bool {
     plan.field_count == 2u64 && read_only(@plan.fields[0].access) && inaccessible(@plan.fields[1].access)
 }
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     transition PolicyIsReadOnly {
         true -> done(), _ -> fail()
     }

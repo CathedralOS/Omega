@@ -16,7 +16,7 @@ machine extract<T>(v: Value<T>) -> T {
 data Carrier [copy] { number: Value<i32>; flag: Value<bool>; }
 machine number_of(carrier: Carrier) -> i32 { extract(carrier.number) }
 machine flag_of(carrier: Carrier) -> bool { extract(carrier.flag) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let carrier: Carrier = Carrier {
         number: Value::Integer { value: 7 },
         flag: Value::Boolean { value: true }

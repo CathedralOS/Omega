@@ -21,7 +21,7 @@ machine mismatch(cells: @Cells) -> bool {
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> (false)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cells: Cells;
     transition probe(@cells) && mismatch(@cells) { true -> done(), _ -> bad() }
     machine done() {}

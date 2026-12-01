@@ -2,7 +2,7 @@ use {omega}/build/dependency.omg;
 use {kit}/generated.omg as kit;
 use main.omg as app;
 
-machine build(plan: @mutable BuildPlan) crashes Trap {
+machine build(plan: @mutable BuildPlan) crashes? Trap {
     transition |kit|::value() == 7 {
         true -> application(plan),
         false -> failed()

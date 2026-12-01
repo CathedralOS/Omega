@@ -21,7 +21,7 @@ machine probe() -> u64 {
     bitwise_or_param(20u64, 32u64)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 23 {
         true -> done(),
         _ -> bad()

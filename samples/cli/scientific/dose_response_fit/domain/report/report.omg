@@ -46,7 +46,7 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
 }
 public machine report(observations: @|model|::Observations, fit: @|model|::Fit) reaches |process_authority|::StandardOutput
 invokes |console|::Console
-crashes Trap
+crashes? Trap
 {
     |console|::Console::write_line("dose_response_fit synthetic bounded 4PL");
     |console|::Console::write_line("converged=true"); |console|::Console::write_line("identifiable=true");

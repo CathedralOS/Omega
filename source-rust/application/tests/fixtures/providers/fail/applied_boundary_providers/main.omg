@@ -2,11 +2,11 @@
 data ProductRole {}
 data Slot<T> {}
 boundary trait Service<T> {
-    machine value() -> u64 reaches none crashes none;
+    machine value() -> u64 reaches none;
 }
-First satisfies Service<u32> { machine value() -> u64 reaches none crashes none { 29u64 } }
-Second satisfies Service<Slot<ProductRole>> { machine value() -> u64 reaches none crashes none { 37u64 } }
-machine main() crashes Trap {
+First satisfies Service<u32> { machine value() -> u64 reaches none { 29u64 } }
+Second satisfies Service<Slot<ProductRole>> { machine value() -> u64 reaches none { 37u64 } }
+machine main() crashes? Trap {
     let first: u64 = Service::<u32>::value();
     let second: u64 = Service::<Slot<ProductRole>>::value();
     transition first == 29u64 && second == 37u64 {
@@ -14,5 +14,5 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

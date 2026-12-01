@@ -8,7 +8,7 @@ machine carry(value: f64, sink: @mutable Checksum) -> f64 {
     (value + 1.0)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable sink: Checksum;
     let observed: f64 = carry(41.5, @mutable sink);
     transition observed == 42.5 && sink.count == 1 {

@@ -1,15 +1,15 @@
 // An AArch64 ldr destination, place reads the typed place, and the following Omega use reads that recorded value.
 // Expected exit: 0.
-machine main() crashes Trap {
+machine main() crashes? Trap {
     SelectedLoad::load();
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -17,7 +17,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -26,12 +26,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedLoad {
     machine load()
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Load satisfies SelectedLoad {
     machine load()
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let source: u32 = 37;
@@ -44,13 +44,13 @@ X86Load satisfies SelectedLoad {
             false -> bad()
         }
         machine done() {}
-        machine bad() crashes Trap { crash Trap; }
+        machine bad() crashes? Trap { crash Trap; }
     }
 }
 
 ArmLoad satisfies SelectedLoad {
     machine load()
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let source: u32 = 37;
@@ -63,14 +63,14 @@ ArmLoad satisfies SelectedLoad {
             false -> bad()
         }
         machine done() {}
-        machine bad() crashes Trap { crash Trap; }
+        machine bad() crashes? Trap { crash Trap; }
     }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

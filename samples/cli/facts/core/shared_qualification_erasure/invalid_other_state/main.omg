@@ -15,7 +15,7 @@ machine inspect(ticket: Ticket in Ticket::Labelled) -> u64 {
         observe((@ticket) as @Ticket in Ticket::Observed)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: u64 = inspect(issue());
     transition observed == 17 { true -> done(), _ -> wrong() }
     machine done() {}

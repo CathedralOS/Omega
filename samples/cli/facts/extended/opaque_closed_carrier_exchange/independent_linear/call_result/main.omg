@@ -15,7 +15,7 @@ machine consume(first: |producer|::InternetAddress, second: |producer|::Internet
 machine produce() -> |producer|::InternetAddress reaches |producer|::AddressParts, |producer|::AddressBridge { |producer|::AddressBridge::make(10, 66051) }
 machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressBridge { consume(produce(), |producer|::AddressBridge::make(44048, 513)) }
 
-machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes Trap {
+machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

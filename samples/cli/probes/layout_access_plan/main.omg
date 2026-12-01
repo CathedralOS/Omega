@@ -10,7 +10,7 @@ public domain Pair::Restricted access PairAccess;
 
 PairAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Pair::readable),
             |layout|::FieldAccess::Stable {
@@ -26,7 +26,7 @@ data PairStorage = |layout|::LayoutStorage<Pair, PairLayout>;
 
 PairLayout satisfies |layout|::FixedLayout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 4 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -41,7 +41,7 @@ machine described_fields() -> u64 {
     policy.field_count
 }
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable pair: PairStorage;
     pair.readable = 3u32;
     pair.hidden = 17u32;

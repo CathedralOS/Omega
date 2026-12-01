@@ -14,7 +14,7 @@ machine write_read(bytes: @mutable [u8]) -> u8 {
     }
 }
 
-machine run_attempt() -> bool crashes Trap {
+machine run_attempt() -> bool crashes? Trap {
     transition |activation|::Activation::try_claim::<8>(3) {
         |activation|::ActivationClaimAttempt::Established { claim } -> established(claim),
         |activation|::ActivationClaimAttempt::Rejected -> (false)
@@ -42,7 +42,7 @@ machine run_attempt() -> bool crashes Trap {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let ok: bool = run_attempt();
     transition ok {
         true -> done(),

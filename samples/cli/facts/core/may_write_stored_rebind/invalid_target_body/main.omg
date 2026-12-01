@@ -18,11 +18,11 @@ machine add(first: u64 in Wrapping, second: u64 in Wrapping) -> u64 in Wrapping 
     first + second
 }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -30,7 +30,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -39,12 +39,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedProbe {
     machine probe(chosen: @mutable u64, other: @mutable u64, items: @[u8; 4]) -> u8
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires $chosen < 4 && $other < 4;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires $chosen < 4 && $other < 4;
 }
 
 X86Probe satisfies SelectedProbe {
     machine probe(chosen: @mutable u64, other: @mutable u64, items: @[u8; 4]) -> u8
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires $chosen < 4 && $other < 4
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires $chosen < 4 && $other < 4
     {
         SelectedBodyCheck::require_tag(17u64);
         let mutable scratch: u64 = 3;
@@ -63,7 +63,7 @@ X86Probe satisfies SelectedProbe {
 
 ArmProbe satisfies SelectedProbe {
     machine probe(chosen: @mutable u64, other: @mutable u64, items: @[u8; 4]) -> u8
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires $chosen < 4 && $other < 4
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires $chosen < 4 && $other < 4
     {
         SelectedBodyCheck::require_tag(29u64);
         let mutable scratch: u64 = 3;
@@ -81,7 +81,7 @@ ArmProbe satisfies SelectedProbe {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: u64 = 0;
     let mutable other: u64 = 1;
     let items: [u8; 4] = [4, 7, 8, 9];
@@ -93,11 +93,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

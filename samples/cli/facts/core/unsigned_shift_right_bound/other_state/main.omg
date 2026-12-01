@@ -2,7 +2,7 @@
 // Place: other state. A transition forwards the bounded operands to a successor state.
 // Expected exit: 0
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition 400 >= 400 && 400 <= 400 && 2 >= 2 && 2 <= 2 {
         true -> compute(400, 2),
         _ -> bad()

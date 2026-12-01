@@ -20,7 +20,7 @@ trait IdentityMap<T> {
 Selected<Element> satisfies IdentityMap<Element> {}
 machine forward<T>(value: T, seen: @mutable bool) -> T { Selected::<T>::relay(value, seen) }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable first: bool = false;
     let mutable second: bool = false;
     let x: u32 = forward::<u32>(42, @mutable first);

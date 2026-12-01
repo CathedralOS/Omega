@@ -21,7 +21,7 @@ machine weight(light: Light) -> u64 {
 machine short(light: Light) -> u64 {
     match light { Light::Green -> 5u64, Light::Amber -> 6u64, _ -> 7u64 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition next(Light::Amber) + weight(Light::Red) + short(Light::Red) == 39u64 {
         true -> done(),
         _ -> bad()

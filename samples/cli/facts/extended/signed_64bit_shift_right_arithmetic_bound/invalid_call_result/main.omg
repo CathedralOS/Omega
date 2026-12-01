@@ -14,7 +14,7 @@ machine produce_shifted(val: i64) -> i64
     val >> 2u64
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: i64 = 296;
     let shifted: i64 = produce_shifted(val);
     let check: i64 = verify_shifted(shifted);

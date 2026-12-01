@@ -18,7 +18,7 @@ machine produce_diff(lhs: i8, rhs: i8) -> i8
     lhs - rhs
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: i8 = 80;
     let rhs: i8 = 15;
     let diff: i8 = produce_diff(lhs, rhs);

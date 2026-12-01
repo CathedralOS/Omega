@@ -200,7 +200,7 @@ machine build_entry(session: @mutable Session) {
 
     let executable = format!(
         r#"{SOURCE}
-machine entry() crashes Trap {{
+machine entry() crashes? Trap {{
     let mutable session: Session;
     build_entry(@mutable session);
     transition session.inner.name.length == 4 {{
@@ -208,7 +208,7 @@ machine entry() crashes Trap {{
         _ -> bad()
     }}
     machine done() {{}}
-    machine bad() crashes Trap {{ crash Trap; }}
+    machine bad() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -245,7 +245,7 @@ machine read(bytes: @[u8]) -> u8 {
     transition bytes.length > 0u64 { true -> first(bytes), _ -> (0u8) }
     machine first(bytes: @[u8]) -> u8 requires bytes.length > 0u64 { bytes[0] }
 }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable left: [u8; 2] = [1u8, 2u8];
     let mutable right: [u8; 2] = [3u8, 4u8];
     let rows: [Kept; 1] = [Kept { first: @left[..], second: @right[..] }];
@@ -259,7 +259,7 @@ machine entry() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }"#;
     let run = |before: &str, after: &str, changed: &str| {
         let source = program

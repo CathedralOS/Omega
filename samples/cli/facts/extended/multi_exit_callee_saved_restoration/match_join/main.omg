@@ -85,7 +85,7 @@ machine run(flag: bool) -> i32 {
     diff as i32
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let outcome1: i32 = run(true);
     let outcome2: i32 = run(false);
     transition outcome1 == 0 && outcome2 == 0 {

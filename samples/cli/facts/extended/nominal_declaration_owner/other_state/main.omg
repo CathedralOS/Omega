@@ -2,7 +2,7 @@
 // Expected exit: 0
 use {shared}/library/library.omg as shared_library;
 machine transported() -> u8 { transition { _ -> receive(|shared_library|::Token { value: 7 }) } machine receive(token: |shared_library|::Token) -> u8 { |shared_library|::read(token) } }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition transported() == 7 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

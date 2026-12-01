@@ -4,7 +4,7 @@ use {omega}/language/core/c_layout.omg;
 use {omega}/language/core/layout.omg;
 data Record [copy] { first: u8; second: u64; last: u16; }
 OtherPolicy satisfies |layout|::FixedLayout<Record> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         |c_layout|::CAbiPolicy::<Record>::plan(schema, target)
     }
 }
@@ -17,8 +17,8 @@ machine make() -> |c_layout|::CLayout<Record> {
     record
 }
 boundary trait RecordDelivery {
-    machine value() -> |c_layout|::CLayout<Record> reaches none terminates crashes none;
-    machine marker() -> u64 reaches none terminates crashes none;
+    machine value() -> |c_layout|::CLayout<Record> reaches none;
+    machine marker() -> u64 reaches none;
 }
 FirstDelivery satisfies RecordDelivery {
     machine value() -> |c_layout|::CLayout<Record> { make() }
@@ -28,7 +28,7 @@ SecondDelivery satisfies RecordDelivery {
     machine value() -> |c_layout|::CLayout<Record> { explicit(make()) }
     machine marker() -> u64 { 29u64 }
 }
-machine verify(expected_marker: u64) reaches RecordDelivery crashes Trap {
+machine verify(expected_marker: u64) reaches RecordDelivery crashes? Trap {
     let value: |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> = explicit(RecordDelivery::value());
     let mutable words: [u64; 3];
     words[0] = 17u64;
@@ -40,5 +40,5 @@ machine verify(expected_marker: u64) reaches RecordDelivery crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main_first() reaches RecordDelivery crashes Trap { verify(17u64); }
-machine main_second() reaches RecordDelivery crashes Trap { verify(29u64); }
+machine main_first() reaches RecordDelivery crashes? Trap { verify(17u64); }
+machine main_second() reaches RecordDelivery crashes? Trap { verify(29u64); }

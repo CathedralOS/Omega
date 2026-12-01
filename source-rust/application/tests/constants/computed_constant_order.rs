@@ -75,8 +75,8 @@ fn a_constant_that_its_own_argument_reads_is_refused() {
         "constant_through_const_argument",
         "constant_through_its_own_argument",
         (
-            "machine capacity() -> u64 crashes none { 3u64 }",
-            "machine capacity() -> u64 crashes none { TOTAL }",
+            "machine capacity() -> u64 { 3u64 }",
+            "machine capacity() -> u64 { TOTAL }",
         ),
         // `capacity()` in `Buffer<capacity()>`.
         "main.omg:10:24",
@@ -89,8 +89,8 @@ fn an_extent_call_that_may_crash_is_refused() {
         "extent_call_reads_constant",
         "extent_call_may_crash",
         (
-            "machine width() -> u64 crashes none { WIDTH }",
-            "machine width() -> u64 crashes Trap { crash Trap; }",
+            "machine width() -> u64 { WIDTH }",
+            "machine width() -> u64 crashes? Trap { crash Trap; }",
         ),
         // `width()` in `[u8; width()]`.
         "main.omg:11:30",

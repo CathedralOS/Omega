@@ -17,7 +17,7 @@ machine relay(tag: u8) -> u8 {
     packet[2] = 29;
     read_third(Input { tag: tag, bytes: @packet, tail: 9 })
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let third: u8 = relay(5);
     let other: u8 = relay(6);
     transition third == 29 && other == 0 {
@@ -25,5 +25,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -30,77 +30,77 @@ public const WSA_HOST_NOT_FOUND: i32 = 11001;
 public boundary trait WindowsNetworkHost {
     machine wsa_startup(version_requested: u16) -> i32
     reaches |authority|::Network
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine wsa_cleanup() -> i32
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine socket_open(af: i32, sock_type: i32, protocol: i32) -> u64
     reaches |authority|::Network
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine connect_raw(sock: u64, sockaddr: @[u8]) -> i32
     reaches |authority|::NetworkInitiateContact
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine bind_raw(sock: u64, sockaddr: @[u8]) -> i32
     reaches |authority|::Network
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine listen_raw(sock: u64, backlog: i32) -> i32
     reaches |authority|::NetworkServe
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine accept_raw(sock: u64, peer_out: @mutable [u8]) -> u64
     reaches |authority|::NetworkServe
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine send_raw(sock: u64, bytes: @[u8], flags: i32) -> i32
     reaches |authority|::NetworkSend
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine recv_raw(sock: u64, buffer: @mutable [u8], count: u64, flags: i32) -> i32
     reaches |authority|::NetworkReceive
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine sendto_raw(sock: u64, bytes: @[u8], flags: i32, dest_addr: @[u8]) -> i32
     reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine recvfrom_raw(sock: u64, buffer: @mutable [u8], count: u64, flags: i32, src_addr_out: @mutable [u8]) -> i32
     reaches |authority|::NetworkReceive
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine getaddrinfo_raw(node: @[u8], service: @[u8], af: i32, out_addr: @mutable [u8]) -> i32
     reaches |authority|::NetworkResolveName
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine shutdown_raw(sock: u64, how: i32) -> i32
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine closesocket_raw(sock: u64) -> i32
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine wsa_get_last_error() -> i32
     reaches none
-    crashes none;
+;
 }
 
 public machine windows_wsa_error_to_kind(code: i32) -> |net|::NetworkErrorKind {

@@ -48,7 +48,7 @@ ensures result <= 80
     Total
 }
 data Holder { total: u64; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left_zero_a [erased]: Tree<0, 0> = Tree::Empty;
     let left_zero_b [erased]: Tree<0, 0> = Tree::Empty;
     let right_zero_a [erased]: Tree<0, 0> = Tree::Empty;

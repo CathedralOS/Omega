@@ -1,17 +1,17 @@
 boundary trait SelectedFamily {
-    machine run<T>(value: u64) -> u64 reaches none crashes none;
+    machine run<T>(value: u64) -> u64 reaches none;
 }
 LinuxX86Family satisfies SelectedFamily {
-    machine run<T>(value: u64) -> u64 terminates { value }
+    machine run<T>(value: u64) -> u64 { value }
 }
 LinuxArmFamily satisfies SelectedFamily {
-    machine run<T>(value: u64) -> u64 terminates { value }
+    machine run<T>(value: u64) -> u64 { value }
 }
 MacosFamily satisfies SelectedFamily {
-    machine run<T>(value: u64) -> u64 terminates { value }
+    machine run<T>(value: u64) -> u64 { value }
 }
 WindowsFamily satisfies SelectedFamily {
     machine run<T>(value: u64) -> u64 { value }
 }
-machine checked_caller(value: u64) -> u64 reaches SelectedFamily terminates { SelectedFamily::run::<u64>(value) }
+machine checked_caller(value: u64) -> u64 reaches SelectedFamily { SelectedFamily::run::<u64>(value) }
 machine main() {}

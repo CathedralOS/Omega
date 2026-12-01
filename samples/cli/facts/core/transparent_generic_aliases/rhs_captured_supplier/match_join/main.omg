@@ -12,7 +12,7 @@ machine joined(flag: bool) -> bool {
     let alias_again: |buffers|::Padded<3u64> = forwarded;
     observe(@alias_again) == 42u8 && represented[0u64] == 17u8 && Count == 17u64 && Bias == 9u64
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition joined(true) && joined(false) {
         true -> done(),
         _ -> bad()

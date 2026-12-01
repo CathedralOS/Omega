@@ -38,7 +38,7 @@ ensures result >= 100
 boundary trait SelectedRead {
     machine read(packet: Packet, width: u32) -> u64 reaches none
     requires width == 16 || width == 32
-    ensures result >= 100 crashes none;
+    ensures result >= 100;
 }
 HostedRead satisfies SelectedRead {
     machine read(packet: Packet, width: u32) -> u64
@@ -48,7 +48,7 @@ HostedRead satisfies SelectedRead {
         dispatch(ReadField as dyn FieldReader, 29, packet, width)
     }
 }
-machine exercise(value: u64 in StoredValue, width: u32, expected: u64) crashes Trap invokes SelectedRead
+machine exercise(value: u64 in StoredValue, width: u32, expected: u64) crashes? Trap invokes SelectedRead
 requires width == 16 || width == 32
 {
     let packet: Packet = Packet {
@@ -62,7 +62,7 @@ requires width == 16 || width == 32
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() crashes Trap invokes SelectedRead {
+machine main() crashes? Trap invokes SelectedRead {
     exercise(103, 16, 3);
     exercise(107, 16, 7);
     exercise(103, 32, 3);

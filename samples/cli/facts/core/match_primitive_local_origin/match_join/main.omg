@@ -14,7 +14,7 @@ requires value == 17
     value
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let decide: bool = true;
     let chosen: i64 = match decide {
         true -> 17,

@@ -19,7 +19,7 @@ data SumCarrier {
     sum: u8;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: u8 in Wrapping = 85u8 as +Wrapping;
     let rhs: u8 in Wrapping = 20u8 as +Wrapping;
     let carrier: SumCarrier = SumCarrier { sum: compute_wrap(lhs, rhs) as -Wrapping };

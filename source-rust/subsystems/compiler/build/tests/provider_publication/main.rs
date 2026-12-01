@@ -154,11 +154,11 @@ fn a_mixed_build_keeps_a_firmware_provider_selection_scoped_to_uefi() {
     std::fs::write(
         &root,
         r"use {omega}/language/core/extent.omg;
-boundary trait Sensor { machine read() -> u32 reaches none crashes none; }
+boundary trait Sensor { machine read() -> u32 reaches none; }
 FirmwareSensor satisfies Sensor { machine read() -> u32 { 17u32 } }
-boundary trait Counter { machine value() -> u64 reaches none crashes none; }
+boundary trait Counter { machine value() -> u64 reaches none; }
 LocalCounter satisfies Counter { machine value() -> u64 { 42u64 } }
-boundary trait Clock { machine tick() -> u64 reaches none crashes none; }
+boundary trait Clock { machine tick() -> u64 reaches none; }
 FixedClock satisfies Clock { machine tick() -> u64 { 0u64 } }
 machine hosted() {}
 machine firmware(image: |extent|::Extent in Granted, initial_storage: |extent|::Extent in Granted)
@@ -884,9 +884,9 @@ machine build(builder: @mutable BuildPlan) {
                 r"use {{omega}}/language/core/never.omg;
 use {{omega}}/language/core/process_exit.omg;
 use {{omega}}/language/core/process_exit_native.omg;
-machine exit_helper(code: i32) reaches |process_exit|::ProcessExit crashes none terminates {{ |process_exit_native|::ProcessExitPrimitive(code); }}
+machine exit_helper(code: i32) reaches |process_exit|::ProcessExit terminates {{ |process_exit_native|::ProcessExitPrimitive(code); }}
 machine passthrough(value: i32) -> i32 {{ value }}
-machine main() reaches |process_exit|::ProcessExit crashes none terminates {{ exit_helper(passthrough({literal})); }}"
+machine main() reaches |process_exit|::ProcessExit terminates {{ exit_helper(passthrough({literal})); }}"
             ),
         )
         .unwrap();
@@ -1170,7 +1170,7 @@ fn public_service_ceilings_are_reviewed_without_an_installed_provider_or_grant()
             r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "review_ceiling" }; }"#,
         )
         .unwrap();
-        std::fs::write(root.join("main.omg"), format!("{service}\npublic machine inspect_value(value: u32) -> u32 reaches {reach} crashes none {{ value }}\n")).unwrap();
+        std::fs::write(root.join("main.omg"), format!("{service}\npublic machine inspect_value(value: u32) -> u32 reaches {reach} {{ value }}\n")).unwrap();
         let checked = reviewed_policy(&root.join("build.omg"), target);
         let callable = checked
             .policy
@@ -1230,7 +1230,7 @@ fn review_nominates_the_referenced_host_declaration() {
             root.join("main.omg"),
             format!(
                 "use other/host.omg as other; public boundary trait TimeHost {{}} \
-                public machine probe() reaches {reference} crashes none {{}}"
+                public machine probe() reaches {reference} {{}}"
             ),
         )
         .unwrap();
@@ -1303,11 +1303,11 @@ use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/process_exit_native.omg;
         public LeafExit satisfies |process_exit|::ProcessExit {
-            machine exit_process(code: i32) -> |never|::Never reaches |process_exit|::ProcessExit crashes none terminates {
+            machine exit_process(code: i32) -> |never|::Never reaches |process_exit|::ProcessExit {
                 |process_exit_native|::ProcessExitPrimitive(code);
             }
         }
-        public machine finish(code: i32) -> |never|::Never reaches |process_exit|::ProcessExit crashes none terminates {
+        public machine finish(code: i32) -> |never|::Never reaches |process_exit|::ProcessExit {
             |process_exit|::ProcessExit::exit_process(code);
         }"#,
     )
@@ -1358,8 +1358,8 @@ fn review_records_an_explicit_empty_grant_and_the_unpermitted_sibling() {
         root.join("main.omg"),
         r#"
 public boundary trait TimeHost {
-    machine ticks() -> u64 reaches none crashes none;
-    machine frequency() -> u64 reaches TimeHost crashes none;
+    machine ticks() -> u64 reaches none;
+    machine frequency() -> u64 reaches TimeHost;
 }
 "#,
     )
@@ -1509,19 +1509,19 @@ fn public_method_contracts_keep_their_declaration_binders() {
         r#"
 public boundary trait Receiver {
     machine send<const Count: u64>(text: @[u8; Count]) -> u64
-    requires Count > 0 reaches none crashes none;
+    requires Count > 0 reaches none;
 }
 public machine deliver<'input>(text: @'input [u8; 22]) -> u64
 reaches none invokes Receiver { Receiver::send(text) }
 
 public boundary trait Framed<Frame> {
     machine send<const Count: u64>(text: @[u8; Count]) -> u64
-    requires Count > 0 requires text[Count - 1] == 0 reaches none crashes none;
+    requires Count > 0 requires text[Count - 1] == 0 reaches none;
 }
 public data Socket [linear] dropped by close_socket { handle: u64; }
 machine close_socket(socket: Socket) { let Socket { handle } = move socket; }
 public boundary trait ReferenceOrder {
-    machine compare(first: @u64, second: @u64) requires $first < $second reaches none crashes none;
+    machine compare(first: @u64, second: @u64) requires $first < $second reaches none;
 }
 "#,
     )
@@ -1830,8 +1830,8 @@ machine build(builder: @mutable BuildPlan) {
 use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 public domain [u8]::Path requires |bytes|::no_nul(@self[..]);
 public boundary trait Reading {
-    machine read(path: @[u8] in Path) -> i32 reaches none crashes none;
-    machine one(path: @[u8] in Path) -> i32 ensures result == 1i32 reaches none crashes none;
+    machine read(path: @[u8] in Path) -> i32 reaches none;
+    machine one(path: @[u8] in Path) -> i32 ensures result == 1i32 reaches none;
 }
 Provider satisfies Reading {
     machine read(path: @[u8] in Path) -> i32 { 0i32 }
@@ -1937,7 +1937,7 @@ machine build(builder: @mutable BuildPlan) {
 public domain {carrier}::Marked requires {predicate};
 public domain {carrier}::Other requires {other};
 public boundary trait Reading {{
-    machine read(plain: i32, value: {carrier} in Marked) -> i32 reaches none crashes none;
+    machine read(plain: i32, value: {carrier} in Marked) -> i32 reaches none;
 }}
 public machine run(plain: i32, value: {carrier} in Marked) -> i32 reaches Reading {{
     Reading::read(plain, value)
@@ -2079,13 +2079,13 @@ fn selected_provider_review_preserves_declared_crash_suspend_and_stack_contracts
         .join("samples/cli/support/fact_dependencies/scalar_lending_producer");
     std::fs::copy(source.join("build.omg"), temporary.path().join("build.omg")).unwrap();
     let program = std::fs::read_to_string(source.join("main.omg")).unwrap();
-    let observation = "machine seen(value: @Token) reaches none crashes none;";
+    let observation = "machine seen(value: @Token) reaches none;";
     assert_eq!(program.matches(observation).count(), 1);
     std::fs::write(
         temporary.path().join("main.omg"),
         program.replace(
             observation,
-            "machine seen(value: @Token) reaches none crashes none stack 128 bytes;",
+            "machine seen(value: @Token) reaches none stack 128 bytes;",
         ),
     )
     .unwrap();
@@ -2187,7 +2187,7 @@ fn a_supplier_exports_one_record_without_selecting_it_for_local_calls() {
         public machine issue(ticket: Ticket) -> Ticket in Issued { ticket as +Issued }
         public boundary trait Reading {
             machine value(spare: Ticket, checked: Ticket) -> u64
-            requires checked in Issued reaches none crashes none;
+            requires checked in Issued reaches none;
         }
         public Internal satisfies Reading {
             machine value(spare: Ticket, checked: Ticket) -> u64 { 11u64 }
@@ -2319,7 +2319,7 @@ fn review_and_deployment_publish_the_same_entryless_provider() {
         root.join("main.omg"),
         r#"
 public boundary trait Reading {
-    machine value(input: u64) -> u64 reaches none crashes none;
+    machine value(input: u64) -> u64 reaches none;
 }
 public ConstantReading satisfies Reading {
     machine value(input: u64) -> u64 { input }

@@ -4,11 +4,11 @@
 data Main requires count <= 11 { count: u32; j: u32; out: i32; }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -16,7 +16,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -25,12 +25,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedGap {
     machine gap(count: u32, used: u32) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires used <= count && count <= 11;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires used <= count && count <= 11;
 }
 
 X86Gap satisfies SelectedGap {
     machine gap(count: u32, used: u32) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires used <= count && count <= 11
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires used <= count && count <= 11
     {
         SelectedBodyCheck::require_tag(17u64);
         let remaining: u32 = count - used;
@@ -40,7 +40,7 @@ X86Gap satisfies SelectedGap {
 
 ArmGap satisfies SelectedGap {
     machine gap(count: u32, used: u32) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires used <= count && count <= 11
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires used <= count && count <= 11
     {
         SelectedBodyCheck::require_tag(29u64);
         let remaining: u32 = count - used;
@@ -54,7 +54,7 @@ machine remaining_count(main: @mutable Main)
     main.out = SelectedGap::gap(main.count, main.j);
 }
 
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable a: Main = Main { count: 11, j: 4, out: 0 };
     remaining_count(@mutable a);
     let mutable b: Main = Main { count: 11, j: 11, out: 0 };
@@ -68,11 +68,11 @@ machine entry() crashes Trap {
         crash Trap;
     }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     entry();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     entry();
 }

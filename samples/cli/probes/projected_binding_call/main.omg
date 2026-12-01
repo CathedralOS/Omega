@@ -16,7 +16,7 @@ public data Receipt [linear] dropped by drop_receipt { code: i32; }
 machine drop_receipt(receipt: Receipt) { let Receipt { code as _ } = move receipt; }
 
 public boundary trait Settlement {
-    machine settle(prefix: i32, receipt: Receipt, suffix: i32) -> i32 reaches none crashes none;
+    machine settle(prefix: i32, receipt: Receipt, suffix: i32) -> i32 reaches none;
 }
 
 Settler satisfies Settlement {

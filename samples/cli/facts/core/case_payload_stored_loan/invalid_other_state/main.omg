@@ -25,7 +25,7 @@ machine store_code(source: @Cell) -> i64 ensures result == 41 {
     let observation: i64 = source.value;
     transition observation == 19 { true -> 41, false -> 41 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: Cell = Cell { value: 17 };
     let sibling: Cell = Cell { value: 19 };
     let loan: Loan = through_state(lend(@mutable backing));

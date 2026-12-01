@@ -37,7 +37,7 @@ machine prepare() -> Holder {
     repair(@mutable holder, false); repair(@mutable holder, true);
     holder
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder = prepare();
     let correct: bool = holder.tokens[first_slot()].value == 44 && holder.sibling == 19 && holder.tokens[1].value == 7;
     |drop|::drop(holder.tokens[first_slot()]);

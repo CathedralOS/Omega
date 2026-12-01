@@ -6,22 +6,22 @@ use {omega}/language/core/process_authority.omg as process;
 // The tape reader supplies 0..255 or -1 at EOF. Any other word is an input
 // error. A write consumes one byte.
 boundary trait AlphaConsoleIo {
-    machine read() -> i32 reaches |process|::StandardInput blocks crashes none;
-    machine write(byte: u8) reaches |process|::StandardOutput crashes none;
+    machine read() -> i32 reaches |process|::StandardInput blocks?;
+    machine write(byte: u8) reaches |process|::StandardOutput;
 }
 
 AlphaConsoleBytes satisfies |console|::ConsoleByteOperations {
-    machine read_byte() -> |console|::ByteRead reaches |process|::StandardInput blocks crashes none {
-        let word: i32 = block AlphaConsoleIo::read();
+    machine read_byte() -> |console|::ByteRead reaches |process|::StandardInput blocks? {
+        let word: i32 = blocks? AlphaConsoleIo::read();
         alpha_console_read_result(word)
     }
 
-    machine write_byte(byte: i32) reaches |process|::StandardOutput crashes none {
+    machine write_byte(byte: i32) reaches |process|::StandardOutput {
         AlphaConsoleIo::write(|numeric|::narrow_i32_to_u8_wrapping(byte));
     }
 }
 
-machine alpha_console_read_result(word: i32) -> |console|::ByteRead crashes none {
+machine alpha_console_read_result(word: i32) -> |console|::ByteRead {
     transition word == -1 {
         true -> eof(),
         _ -> decode(word)

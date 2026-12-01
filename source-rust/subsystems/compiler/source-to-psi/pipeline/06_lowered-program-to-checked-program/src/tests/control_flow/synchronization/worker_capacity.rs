@@ -35,7 +35,7 @@ fn a_runtime_choice_to_keep_the_slot_needs_a_progress_proof() {
 fn a_pool_shared_with_the_caller_needs_evidence_of_a_runnable_worker() {
     let (dispatch, _) = POOL.split_once("machine build_entry(").unwrap();
     let source = format!(
-        "{dispatch} machine build_entry(pool: @Pool) {{
+        "{dispatch} machine build_entry(pool: @Pool) terminates? {{
             let mutable child: Job;
             child.queued.store(1, Publish);
             run_queued(pool, @child);
@@ -54,7 +54,7 @@ fn a_parent_can_help_its_queued_child_using_its_own_slot() {
         )
         .replace(
             "    machine dispatch(",
-            "    machine help(pool: @Pool, job: @Job, queued: u32) {
+            "    machine help(pool: @Pool, job: @Job, queued: u32) terminates? {
             transition queued == 1 { true -> complete_job(job), false -> run_queued(pool, job) }
         }
         machine dispatch(",

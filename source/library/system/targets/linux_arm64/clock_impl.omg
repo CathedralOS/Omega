@@ -15,6 +15,6 @@ boundary trait LinuxArmClockWait: |abi|::Calling<|byte_views|::LinuxArm64ByteVie
     machine nanosleep(request: @|adapter|::LinuxArmClockSleepRequest, remainder: u64)
     reaches
         |clock|::Clock
-    blocks
-    crashes none;
+    blocks?
+;
 }

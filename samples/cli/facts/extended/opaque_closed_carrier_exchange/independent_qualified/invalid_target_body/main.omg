@@ -14,7 +14,7 @@ machine consume(first: |producer|::InternetAddress in |producer|::InternetAddres
 }
 
 boundary trait ExchangeObservation {
-    machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressBridge crashes none;
+    machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressBridge;
 }
 UnissuedExchangeObservationCode satisfies ExchangeObservation {
     machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressBridge {
@@ -27,7 +27,7 @@ ClassifiedExchangeObservationCode satisfies ExchangeObservation {
     }
 }
 
-machine main() reaches |producer|::AddressParts, |producer|::AddressBridge, ExchangeObservation crashes Trap {
+machine main() reaches |producer|::AddressParts, |producer|::AddressBridge, ExchangeObservation crashes? Trap {
  transition ExchangeObservation::observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

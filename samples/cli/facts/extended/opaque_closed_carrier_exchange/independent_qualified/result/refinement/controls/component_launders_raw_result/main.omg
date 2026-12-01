@@ -1,6 +1,6 @@
 // Expected native admission rejection: a checked wrapper cannot launder a raw child qualification.
 use {producer}/main.omg as producer;
-machine main() reaches |producer|::AddressBridge, |producer|::AddressParts, |producer|::UncheckedFactory crashes Trap {
+machine main() reaches |producer|::AddressBridge, |producer|::AddressParts, |producer|::UncheckedFactory crashes? Trap {
  let address: |producer|::InternetAddress in |producer|::InternetAddress::Classified::Ready = |producer|::AddressBridge::classified_make(10, 66051);
  let host: u32 = |producer|::AddressBridge::classified_host(address);
  transition host == 66051 { true -> done(), _ -> failed() }

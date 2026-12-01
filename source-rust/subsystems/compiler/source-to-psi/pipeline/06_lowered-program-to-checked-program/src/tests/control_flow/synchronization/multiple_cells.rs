@@ -3,14 +3,14 @@ use super::{execute_with_input, expect_unproved_progress, reject_deadlock};
 fn wait(condition: &str, left: &str, right: &str) -> String {
     format!(
         "data Flag {{ word: AtomicU32; }}
-        machine await_ready(left: @Flag, right: @Flag) {{
+        machine await_ready(left: @Flag, right: @Flag) terminates? {{
             let a: u32 = left.word.load(Receive);
             let b: u32 = right.word.load(Receive);
             transition {condition} {{ true -> await_ready(left, right), false -> done() }}
             machine done() {{}}
         }}
-        machine await_change(left: @Flag, right: @Flag) {{ await_ready(right, left); }}
-        machine build_entry(input: u32) {{
+        machine await_change(left: @Flag, right: @Flag) terminates? {{ await_ready(right, left); }}
+        machine build_entry(input: u32) terminates? {{
             let mutable left: Flag;
             let mutable right: Flag;
             left.word.store({left}, Publish);

@@ -19,7 +19,7 @@ machine verify_xored(xored: u64) -> i32
 
 const RAW: u64 = 59;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let xored: u64 = compute_xor(RAW);
     let check: i32 = verify_xored(xored);
     transition check == 0 {

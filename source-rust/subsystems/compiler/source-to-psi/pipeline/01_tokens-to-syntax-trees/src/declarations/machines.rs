@@ -161,6 +161,8 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             blocks_keyword_source_spans: clauses.blocks_keyword_source_spans,
             suspends: clauses.suspends,
             blocks: clauses.blocks,
+            suspend_modality: clauses.suspend_modality,
+            block_modality: clauses.block_modality,
             admitted_same_stack_bytes: clauses.admitted_same_stack_bytes,
             declares_no_crash_route: clauses.declares_no_crash_route,
             contracts: clauses.contracts,

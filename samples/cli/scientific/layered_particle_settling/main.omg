@@ -18,8 +18,8 @@ data Main {
 
 // Protocol: one bounded line "M 0D", M=1..6 and density D=1..8. EOF without LF
 // is accepted, CRLF is accepted, full buffers and trailing bytes are rejected.
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
-    let read: |console|::LineReadResult = block |console|::Console::read_line(@mutable main.input[..]);
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+    let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.input[..]);
     transition read {
         |console|::LineReadResult::LineComplete { count } -> line(main, count),
         |console|::LineReadResult::EndOfInput { count } -> end(main, count),
@@ -159,14 +159,14 @@ machine crossing(step: i32, before: i32, after: i32, density: f64) reaches |proc
     }
     machine quiet() {}
 }
-machine trace(step: i32, index: i32, particle: |model|::Particle, net: f64, residual: f64) reaches |process_authority|::StandardOutput invokes |console|::Console crashes Trap {
+machine trace(step: i32, index: i32, particle: |model|::Particle, net: f64, residual: f64) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
     |console|::Console::write("TRACE "); |numbers|::number(step); |console|::Console::write(" "); |numbers|::number(index);
     |console|::Console::write(" "); |numbers|::micro(particle.depth); |console|::Console::write(" "); |numbers|::micro(particle.velocity);
     |console|::Console::write(" "); |numbers|::micro(net); |console|::Console::write(" "); |numbers|::micro(residual); |console|::Console::write_line("");
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

@@ -22,7 +22,7 @@ use std::process::ExitStatus;
 
 const REQUIREMENT: &str = "\
 boundary trait Service {
-    machine go(value: u32) -> u32 requires value <= 10 ensures result <= 11 reaches none crashes none;
+    machine go(value: u32) -> u32 requires value <= 10 ensures result <= 11 reaches none;
 }
 ";
 
@@ -49,7 +49,7 @@ machine build(builder: @mutable BuildPlan) {
 }
 ";
 
-const CONTRACT: &str = "requires value <= 10 ensures result <= 11 reaches none crashes none";
+const CONTRACT: &str = "requires value <= 10 ensures result <= 11 reaches none";
 
 fn referenced(body: &str) -> String {
     format!(
@@ -75,7 +75,7 @@ fn provider_constant_keeps_the_selected_body_through_forwarding() {
 #[test]
 fn provider_constant_requires_the_schema_declared_at_each_name() {
     let source = referenced("value + 1")
-        + "\nboundary trait Other { machine go(value: u32) -> u32 reaches none crashes none; }\nconst Pick: Other = Native;\nconst Forward: Service = Pick;";
+        + "\nboundary trait Other { machine go(value: u32) -> u32 reaches none; }\nconst Pick: Other = Native;\nconst Forward: Service = Pick;";
     let build = BUILD.replace("|app|::Native>", "|app|::Forward>");
     let (status, report) = run_fixture(
         Invocation::Interpret,
@@ -161,12 +161,12 @@ data Word {}
 data Receipt<T> { value: T; }
 data Outcome<T> { case Ready(value: T); case Empty; }
 boundary trait Echo<P, T> {
-    machine carry(x: u32) -> u32 reaches none crashes none;
-    machine restore(x: Outcome<Receipt<T>>) -> Outcome<Receipt<T>> reaches none crashes none;
+    machine carry(x: u32) -> u32 reaches none;
+    machine restore(x: Outcome<Receipt<T>>) -> Outcome<Receipt<T>> reaches none;
 }
 Copy<P, T, R> satisfies Echo<P, T> {
-    machine carry(x: u32) -> u32 reaches none crashes none { x }
-    machine restore(x: Outcome<Receipt<T>>) -> Outcome<Receipt<T>> reaches none crashes none { x }
+    machine carry(x: u32) -> u32 reaches none { x }
+    machine restore(x: Outcome<Receipt<T>>) -> Outcome<Receipt<T>> reaches none { x }
 }
 machine entry() {}
 "#;
@@ -261,10 +261,10 @@ data Tag {}
 data Other {}
 domain Tag::Left;
 domain Tag::Right;
-boundary trait Service<T> { machine value() -> u32 reaches none crashes none; }
+boundary trait Service<T> { machine value() -> u32 reaches none; }
 First satisfies Service<Tag in Tag::Left> { machine value() -> u32 { 29u32 } }
 Second satisfies Service<Tag in Tag::Right> { machine value() -> u32 { 37u32 } }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let left: u32 = Service::<Tag in Tag::Left>::value();
     let right: u32 = Service::<Tag in Tag::Right>::value();
     transition left == 29u32 && right == 37u32 { true -> done(), _ -> bad() }
@@ -325,10 +325,10 @@ data Pack<T> = Packet<T>;
 data WordPacket = Pack<u32>;
 data CopyPacket<T [copy]> = Packet<u32>;
 data Ticket [linear] {}
-boundary trait Reading<T> { machine read() -> u32 reaches none crashes none; }
+boundary trait Reading<T> { machine read() -> u32 reaches none; }
 Words satisfies Reading<Packet<u32>> { machine read() -> u32 { 29u32 } }
 Wide satisfies Reading<Packet<u64>> { machine read() -> u32 { 37u32 } }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let word: u32 = Reading::<Packet<u32>>::read();
     let wide: u32 = Reading::<Packet<u64>>::read();
     transition word == 29u32 && wide == 37u32 { true -> done(), _ -> bad() }
@@ -361,9 +361,9 @@ fn an_ordinary_build_helper_forwards_the_type_of_its_checked_alias() {
         return;
     };
     let target = host.target_name();
-    let product = r#"boundary trait Reading<T> { machine read() -> u32 reaches none crashes none; }
+    let product = r#"boundary trait Reading<T> { machine read() -> u32 reaches none; }
 Words satisfies Reading<u32> { machine read() -> u32 { 29u32 } }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let word: u32 = Reading::<u32>::read();
     transition word == 29u32 { true -> done(), _ -> bad() }
     machine done() {} machine bad() { crash Trap; }
@@ -415,12 +415,12 @@ public data WordPlacement = Word in Word::Placed;
 public data OtherPlacement = Other in Other::Placed;
 public data WordStorage = |layout|::LayoutStorage<Word, WordLayout>;
 public NoFields satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
     }
 }
 public WordLayout satisfies |layout|::FixedLayout<Word> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none crashes none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let entries: [|layout|::FieldEntry; 64];
         |layout|::LayoutPlan { entries: entries, entry_count: 0, size_fixed: 0, size_is_dynamic: false, align: 1 }
     }

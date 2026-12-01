@@ -15,7 +15,7 @@ machine entry() -> bool {
         && (total as -Saturating) == 4294967295u32
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition entry() { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

@@ -62,9 +62,9 @@ machine exercise(main: @mutable Main) {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
     transition entry_storage.hits == 1 { true -> {}, false -> bad() }
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

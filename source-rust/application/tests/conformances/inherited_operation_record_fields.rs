@@ -10,17 +10,17 @@ use crate::program;
 fn diamond_inheritance_operation_record_constructs_projects_and_executes() {
     let positive = r#"
 trait Base {
-    machine op() -> u32 reaches none crashes none terminates;
+    machine op() -> u32 reaches none;
 }
 trait Left: Base {}
 trait Right: Base {}
 trait Diamond: Left + Right {}
 
 BaseImpl satisfies Base {
-    machine op() -> u32 reaches none crashes none terminates { 21u32 }
+    machine op() -> u32 reaches none { 21u32 }
 }
 
-machine forward_from_left(left: @Left) -> Diamond reaches none crashes none terminates {
+machine forward_from_left(left: @Left) -> Diamond reaches none {
     Diamond { Base::op: left.op }
 }
 
@@ -32,7 +32,7 @@ machine run_qualified(ops: @Diamond) -> u32 {
     ops.Base::op()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: Left = Left { op: BaseImpl::op };
     let from_qualified: Diamond = Diamond { Base::op: BaseImpl::op };
     let from_short: Diamond = Diamond { op: BaseImpl::op };
@@ -47,7 +47,7 @@ machine main() crashes Trap {
         false -> wrong(),
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(positive);
@@ -55,11 +55,11 @@ machine main() crashes Trap {
     // Negative twin 1: supplying both qualified and short labels duplicates the
     // single originating diamond field.
     let duplicate = r#"
-trait Base { machine op() -> u32 reaches none crashes none terminates; }
+trait Base { machine op() -> u32 reaches none; }
 trait Left: Base {}
 trait Right: Base {}
 trait Diamond: Left + Right {}
-BaseImpl satisfies Base { machine op() -> u32 reaches none crashes none terminates { 21u32 } }
+BaseImpl satisfies Base { machine op() -> u32 reaches none { 21u32 } }
 machine main() {
     let _d: Diamond = Diamond { Base::op: BaseImpl::op, op: BaseImpl::op };
 }
@@ -70,11 +70,11 @@ machine main() {
     // Negative twin 2: qualifying by an intermediate trait rather than the
     // originating declaring trait rejects.
     let wrong_qualifier = r#"
-trait Base { machine op() -> u32 reaches none crashes none terminates; }
+trait Base { machine op() -> u32 reaches none; }
 trait Left: Base {}
 trait Right: Base {}
 trait Diamond: Left + Right {}
-BaseImpl satisfies Base { machine op() -> u32 reaches none crashes none terminates { 21u32 } }
+BaseImpl satisfies Base { machine op() -> u32 reaches none { 21u32 } }
 machine main() {
     let _d: Diamond = Diamond { Left::op: BaseImpl::op };
 }
@@ -87,18 +87,18 @@ machine main() {
 fn distinct_inherited_origins_with_same_short_name_disambiguate_by_origin() {
     let positive = r#"
 trait Left {
-    machine op() -> u32 reaches none crashes none terminates;
+    machine op() -> u32 reaches none;
 }
 trait Right {
-    machine op() -> u32 reaches none crashes none terminates;
+    machine op() -> u32 reaches none;
 }
 trait Both: Left + Right {}
 
 LeftImpl satisfies Left {
-    machine op() -> u32 reaches none crashes none terminates { 17u32 }
+    machine op() -> u32 reaches none { 17u32 }
 }
 RightImpl satisfies Right {
-    machine op() -> u32 reaches none crashes none terminates { 25u32 }
+    machine op() -> u32 reaches none { 25u32 }
 }
 
 machine call_left(ops: @Both) -> u32 {
@@ -109,7 +109,7 @@ machine call_right(ops: @Both) -> u32 {
     ops.Right::op()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let both: Both = Both {
         Left::op: LeftImpl::op,
         Right::op: RightImpl::op,
@@ -121,18 +121,18 @@ machine main() crashes Trap {
         false -> wrong(),
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(positive);
 
     // Negative twin 1: short label in literal is ambiguous across Left and Right.
     let ambiguous_literal = r#"
-trait Left { machine op() -> u32 reaches none crashes none terminates; }
-trait Right { machine op() -> u32 reaches none crashes none terminates; }
+trait Left { machine op() -> u32 reaches none; }
+trait Right { machine op() -> u32 reaches none; }
 trait Both: Left + Right {}
-LeftImpl satisfies Left { machine op() -> u32 reaches none crashes none terminates { 17u32 } }
-RightImpl satisfies Right { machine op() -> u32 reaches none crashes none terminates { 25u32 } }
+LeftImpl satisfies Left { machine op() -> u32 reaches none { 17u32 } }
+RightImpl satisfies Right { machine op() -> u32 reaches none { 25u32 } }
 machine main() {
     let _b: Both = Both { op: LeftImpl::op, Right::op: RightImpl::op };
 }
@@ -142,8 +142,8 @@ machine main() {
 
     // Negative twin 2: unqualified projection is ambiguous across Left and Right.
     let ambiguous_projection = r#"
-trait Left { machine op() -> u32 reaches none crashes none terminates; }
-trait Right { machine op() -> u32 reaches none crashes none terminates; }
+trait Left { machine op() -> u32 reaches none; }
+trait Right { machine op() -> u32 reaches none; }
 trait Both: Left + Right {}
 machine bad(ops: @Both) -> u32 { ops.op() }
 machine main() {}
@@ -153,10 +153,10 @@ machine main() {}
 
     // Negative twin 3: supplying RightImpl::op to Left::op rejects (wrong route).
     let wrong_route = r#"
-trait Left { machine op() -> u32 reaches none crashes none terminates; }
-trait Right { machine op() -> u32 reaches none crashes none terminates; }
+trait Left { machine op() -> u32 reaches none; }
+trait Right { machine op() -> u32 reaches none; }
 trait Both: Left + Right {}
-RightImpl satisfies Right { machine op() -> u32 reaches none crashes none terminates { 25u32 } }
+RightImpl satisfies Right { machine op() -> u32 reaches none { 25u32 } }
 machine main() {
     let _b: Both = Both { Left::op: RightImpl::op, Right::op: RightImpl::op };
 }

@@ -3,7 +3,7 @@
 // Expected exit: 0
 machine choose() -> bool { true }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[..]];
     let selected: [@mutable [u8]; 1] = match choose() {

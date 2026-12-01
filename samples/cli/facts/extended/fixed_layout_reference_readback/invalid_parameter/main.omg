@@ -3,7 +3,7 @@
 use {omega}/language/core/layout.omg;
 data Payload [copy] { value: u64; }
 PayloadLayout<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         let extent: u64 = match Marker == 11u64 { true -> 16u64, _ -> 8u64 };
@@ -13,7 +13,7 @@ PayloadLayout<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
 data Envelope<'view, T> [copy] { value: u64; pointer: @'view T; }
 data Readback<'held, T> [copy] { value: u64; pointer: @'held T; }
 EnvelopeLayout<T> satisfies |layout|::FixedLayout<Envelope<T> > {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::IntegerAt { offset: 0, stored_width: 8, interpretation: |layout|::IntegerInterpretation::Unsigned } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -35,7 +35,7 @@ machine observe<'source, 'storage>(pointer: @'source |layout|::LayoutStorage<Pay
     let result: Readback<'source, |layout|::LayoutStorage<Payload, PayloadLayout<7u64> > > = update::<7u64>(pointer, storage);
     inspect::<7u64>(result)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pointee: |layout|::LayoutStorage<Payload, PayloadLayout<7u64> >;
     pointee.value = 43u64;
     let storage: u64 = 23u64;

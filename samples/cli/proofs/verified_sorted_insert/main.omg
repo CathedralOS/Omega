@@ -19,7 +19,6 @@ machine sorted(values: @[i32; 16]) -> bool {
 
 machine check_sorted(values: @[i32; 16], remaining: u64) -> bool
 requires remaining <= 15
-terminates
 terminates by remaining in 0..=15
 {
     transition remaining >= 1 {
@@ -134,7 +133,7 @@ terminates by width -> Nat::Descending in 0..=16
 // live count. `sorted` is deliberately absent from the contracts: the
 // suffix copy cannot carry the entry fact across its own writes, so the
 // caller re-verifies the table at runtime after the call.
-machine insert(context: @mutable Main, key: i32, pos: u64, live: u64, cursor: u64) -> u64 crashes Trap
+machine insert(context: @mutable Main, key: i32, pos: u64, live: u64, cursor: u64) -> u64 crashes? Trap
 requires pos <= cursor
 requires cursor <= live
 requires live <= 15
@@ -191,7 +190,7 @@ ensures sorted(values) == true
     values[0] = 1;
 }
 
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit crashes Trap {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit crashes? Trap {
     main.live = 4;
     seed(@mutable main.values);
     transition { _ -> probe(main) }
@@ -232,7 +231,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit crashes Tr
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit crashes Trap {
+machine entry_start() reaches |process_exit|::ProcessExit crashes? Trap {
     let mutable entry_storage: Main;
     main(@mutable entry_storage);
 }

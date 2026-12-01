@@ -3,7 +3,7 @@
 // Public, implementation and forwarding binders keep distinct lexical identities.
 boundary trait BoundedValue {
     machine bound<const Bound: u64>(value: u64) -> u64 reaches none
-        requires value <= Bound ensures result <= Bound crashes none;
+        requires value <= Bound ensures result <= Bound;
 }
 
 PortableBoundedValue satisfies BoundedValue {
@@ -19,7 +19,7 @@ machine observe_arm(value: u64, arm: u64) -> BranchValue
     requires value <= 64
     ensures result.value <= 64, result.arm == arm
 { BranchValue { value: value, arm: arm } }
-machine main() reaches BoundedValue invokes BoundedValue crashes Trap {
+machine main() reaches BoundedValue invokes BoundedValue crashes? Trap {
     let result: u64 = forward::<64>(42);
     let joined: BranchValue = match true {
         true -> observe_arm(result, 17),
@@ -35,5 +35,5 @@ machine main() reaches BoundedValue invokes BoundedValue crashes Trap {
         true -> done(), false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -15,7 +15,7 @@ fn passing_a_transitive_result_keeps_its_type_without_granting_member_access() {
             (
                 "supplier/main.omg",
                 "public data Packet [copy] { count: u32; }
-         public machine packet() -> Packet reaches none crashes none { Packet { count: 41u32 } }",
+         public machine packet() -> Packet reaches none { Packet { count: 41u32 } }",
             ),
             (
                 "api/build.omg",
@@ -28,8 +28,8 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "api/main.omg",
                 r#"use {packet_library}/main.omg as packet_library;
-           public machine exported_packet() -> |packet_library|::Packet reaches none crashes none { |packet_library|::packet() }
-           public machine read_packet(value: |packet_library|::Packet) -> u32 reaches none crashes none { value.count }"#,
+           public machine exported_packet() -> |packet_library|::Packet reaches none { |packet_library|::packet() }
+           public machine read_packet(value: |packet_library|::Packet) -> u32 reaches none { value.count }"#,
             ),
             (
                 "consumer/build.omg",
@@ -47,7 +47,7 @@ machine build(builder: @mutable BuildPlan) {
     let compile = |arguments: &[&str], observation| {
         let main = format!(
             r#"use {{packet_api}}/main.omg as packet_api;
-                   machine main() crashes Trap {{
+                   machine main() crashes? Trap {{
                        transition {observation} == 41u32 {{ true -> done(), _ -> wrong() }}
                        machine done() {{}}
                        machine wrong() {{ crash Trap; }}

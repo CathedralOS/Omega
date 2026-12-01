@@ -25,7 +25,7 @@ machine valid(counts: @Counts) -> bool {
         && counts.evaluations == 1u64 && counts.valid
 }
 const INITIAL: Counts = Counts { fields: 0u64, erased: 0u64, order: 0u64, evaluations: 0u64, valid: true };
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable counts: Counts = INITIAL;
     |reflect|::inspect_record_fields::<Subject, describe>(once(@mutable counts));
     transition valid(@counts) { true -> done(), false -> bad() }

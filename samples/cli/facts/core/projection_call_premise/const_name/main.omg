@@ -18,7 +18,7 @@ requires direct == true
 
 const NAMED: Mark = Mark { kept: true };
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let direct: bool = project(NAMED);
     transition hold(direct) {
         true -> done(),

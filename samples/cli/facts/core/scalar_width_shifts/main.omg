@@ -25,7 +25,7 @@ machine compute(val: u32 in Wrapping, shift: u32) -> u32 in Wrapping
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u32 in Wrapping = 21 as u32 +Wrapping;
     let shift: u32 = 1;
     let result: u32 in Wrapping = compute(val, shift);

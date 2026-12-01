@@ -8,19 +8,17 @@ requires position < values.length
 
 machine read(position: u64) -> u8
 requires position < 3u64
-crashes none
 { deref(@BYTES[position]) }
 
 machine from_view(position: u64) -> u8
 requires position < 3u64
-crashes none
 { element(@BYTES[..], position) }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition read(0u64) == 11u8 && read(2u64) == 23u8
             && from_view(0u64) == 11u8 && from_view(2u64) == 23u8 {
         true -> done(), false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

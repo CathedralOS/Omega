@@ -13,7 +13,7 @@ use {omega}/language/core/extent.omg as storage;
 // loader admission, receiver, or numeric stack guarantee. ProviderSelected
 // requires independent backing.
 boundary trait WindowsArm64ProcessEntry {
-    machine enter() -> u32 reaches none crashes Trap crashes Abort;
+    machine enter() -> u32 reaches none crashes? Trap crashes? Abort;
 }
 
 WindowsArm64CallingPolicy satisfies |abi|::CallingPolicy {

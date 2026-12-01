@@ -12,7 +12,7 @@ machine carry() -> u64 {
     machine onward(seed: Seed) -> u64
     requires seed.ready { read(@make_token(@seed)) }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let answer: u64 = carry();
     transition answer == 7 { true -> done(), false -> bad() }
     machine done() {}

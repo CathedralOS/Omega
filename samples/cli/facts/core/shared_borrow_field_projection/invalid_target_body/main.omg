@@ -6,11 +6,11 @@ data Window requires used <= 91, {
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -18,7 +18,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -27,12 +27,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedEvaluate {
     machine evaluate(seed: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires seed <= 91;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed <= 91;
 }
 
 X86Evaluate satisfies SelectedEvaluate {
     machine evaluate(seed: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires seed <= 91
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed <= 91
     {
         SelectedBodyCheck::require_tag(17u64);
         let window: Window = Window { used: seed };
@@ -45,7 +45,7 @@ X86Evaluate satisfies SelectedEvaluate {
 
 ArmEvaluate satisfies SelectedEvaluate {
     machine evaluate(seed: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires seed <= 91
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed <= 91
     {
         SelectedBodyCheck::require_tag(29u64);
         let window: Window = Window { used: seed };
@@ -56,7 +56,7 @@ ArmEvaluate satisfies SelectedEvaluate {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = SelectedEvaluate::evaluate(40);
     transition diff == 50 {
         true -> done(),
@@ -65,11 +65,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

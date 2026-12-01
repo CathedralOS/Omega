@@ -80,6 +80,8 @@ pub struct Machine {
     pub invokes: HandleSpan<AuthoredInvocation>,
     pub suspends: bool,
     pub blocks: bool,
+    pub suspend_modality: language_core::OperationalModality,
+    pub block_modality: language_core::OperationalModality,
     pub contracts: HandleSpan<SignatureContract>,
     pub states: HandleSpan<State>,
 }
@@ -157,6 +159,8 @@ impl Default for Machine {
             invokes: HandleSpan::empty(),
             suspends: false,
             blocks: false,
+            suspend_modality: language_core::OperationalModality::Never,
+            block_modality: language_core::OperationalModality::Never,
             contracts: HandleSpan::empty(),
             states: HandleSpan::empty(),
         }

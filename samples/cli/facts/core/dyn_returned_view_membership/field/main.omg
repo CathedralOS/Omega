@@ -30,7 +30,7 @@ machine accented(bytes: @[u8]) -> u64 {
         false -> 9
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let accent: @[u8] in Utf8 = "é";
     let word: @[u8] in Utf8 = "abc";
     let chosen_first: dyn Payload = First as dyn Payload;
@@ -42,5 +42,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

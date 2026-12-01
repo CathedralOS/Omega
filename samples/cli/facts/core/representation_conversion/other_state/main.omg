@@ -52,7 +52,7 @@ machine nested_observation(source: FirstFrame) -> u64 {
     machine consume(frame: FirstFrame) -> u64 { observe::<ReadFirst>(frame) }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let saved: FirstFrame = FirstFrame { tag: 165u8, bits: 212u8 };
     let malformed: FirstFrame = FirstFrame { tag: 0u8, bits: 212u8 };
     let observed: u64 = nested_observation(saved);

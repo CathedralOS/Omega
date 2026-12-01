@@ -24,7 +24,7 @@ machine runner(mode: Mode) -> u64 {
     diff1 + diff2
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let m: Mode = Mode::Mid { val: 40 };
     let sum: u64 = runner(m);
     transition sum == 40 {

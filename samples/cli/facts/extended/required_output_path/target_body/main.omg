@@ -2,7 +2,7 @@
 // Place: target_body
 // Expected exit: 0
 machine main() {}
-machine wrong_entry() crashes Trap { crash Trap; }
-trait Entry { machine enter() crashes Trap; }
-SelectedEntry satisfies Entry { machine enter() crashes Trap { main(); } }
-RejectedEntry satisfies Entry { machine enter() crashes Trap { wrong_entry(); } }
+machine wrong_entry() crashes? Trap { crash Trap; }
+trait Entry { machine enter() crashes? Trap; }
+SelectedEntry satisfies Entry { machine enter() crashes? Trap { main(); } }
+RejectedEntry satisfies Entry { machine enter() crashes? Trap { wrong_entry(); } }

@@ -25,7 +25,7 @@ machine evaluate(packet: Packet) -> u64 {
     let holder: Holder = Holder { packet: packet };
     consume(holder.packet)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable counter: u64 = 0;
     let first: u64 = evaluate(select(Choice::First, @mutable counter));
     let second: u64 = evaluate(select(Choice::Second, @mutable counter));

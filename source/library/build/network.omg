@@ -3,16 +3,14 @@ use {omega}/language/core/sandbox/datagram.omg as datagram;
 
 public machine send(bytes: @[u8]) -> bool
     reaches |authority|::NetworkSend
-    blocks
-    crashes none
+    blocks?
 {
-    block |datagram|::Datagram::send(bytes)
+    blocks? |datagram|::Datagram::send(bytes)
 }
 
 public machine receive_reply(bytes: @mutable [u8]) -> |datagram|::ReceiveResult
     reaches |authority|::NetworkReceive
-    blocks
-    crashes none
+    blocks?
 {
-    block |datagram|::DatagramReplies::receive(bytes)
+    blocks? |datagram|::DatagramReplies::receive(bytes)
 }

@@ -9,7 +9,7 @@ data Payload [copy] requires self.second >= 42u64 {
     last: u16;
 }
 Spread satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
@@ -30,11 +30,11 @@ machine copy_bytes(source: @[u8; 40], destination: @mutable [u8; 40]) {
     destination = $source;
 }
 boundary trait SelectedDecode {
-    machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> reaches none terminates crashes none;
-    machine marker() -> u64 reaches none terminates crashes none;
+    machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> reaches none;
+    machine marker() -> u64 reaches none;
 }
 X86Decode satisfies SelectedDecode {
-    machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> reaches none terminates {
+    machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> reaches none {
         let view: @'backing mutable |layout|::LayoutStorage<Payload, Spread> = @mutable backing[1..6] as @mutable |layout|::LayoutStorage<Payload, Spread>;
         // The scalar field itself admits every bit pattern. Its comparison must
         // establish the whole payload predicate before a valid view can escape.
@@ -43,10 +43,10 @@ X86Decode satisfies SelectedDecode {
             false -> |option|::Optional::None
         }
     }
-    machine marker() -> u64 reaches none terminates { 17u64 }
+    machine marker() -> u64 reaches none { 17u64 }
 }
 ArmDecode satisfies SelectedDecode {
-    machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> reaches none terminates {
+    machine decode<'backing>(backing: @'backing mutable [u64; 7]) -> |option|::Optional<Decoded<'backing>> reaches none {
         let view: @'backing mutable |layout|::LayoutStorage<Payload, Spread> = @mutable backing[1..6] as @mutable |layout|::LayoutStorage<Payload, Spread>;
         // The scalar field itself admits every bit pattern. Its comparison must
         // establish the whole payload predicate before a valid view can escape.
@@ -55,7 +55,7 @@ ArmDecode satisfies SelectedDecode {
             false -> |option|::Optional::None
         }
     }
-    machine marker() -> u64 reaches none terminates { 29u64 }
+    machine marker() -> u64 reaches none { 29u64 }
 }
 machine consume(value: @|layout|::LayoutStorage<Payload, Spread>) -> u64 {
     let difference: u64 = value.second - 42u64;
@@ -64,7 +64,7 @@ machine consume(value: @|layout|::LayoutStorage<Payload, Spread>) -> u64 {
         false -> 0u64
     }
 }
-machine roundtrip(payload: u64) -> u64 crashes Trap {
+machine roundtrip(payload: u64) -> u64 crashes? Trap {
     // Every word, including both padding regions, is initialized. Only the
     // five interior words belong to the representation footprint.
     let mutable source: [u64; 7] = [17u64, 0u64, 0u64, 0u64, 0u64, 0u64, 53u64];
@@ -87,7 +87,7 @@ machine roundtrip(payload: u64) -> u64 crashes Trap {
     machine bad() -> u64 { crash Trap; }
 }
 
-machine check_selected(expected_tag: u64) crashes Trap {
+machine check_selected(expected_tag: u64) crashes? Trap {
     let valid: u64 = roundtrip(42u64);
     let rejected: u64 = roundtrip(41u64);
     transition valid == 1u64 && rejected == 0u64 && SelectedDecode::marker() == expected_tag {
@@ -98,5 +98,5 @@ machine check_selected(expected_tag: u64) crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine x86_entry() crashes Trap { check_selected(17u64); }
-machine arm_entry() crashes Trap { check_selected(29u64); }
+machine x86_entry() crashes? Trap { check_selected(17u64); }
+machine arm_entry() crashes? Trap { check_selected(29u64); }

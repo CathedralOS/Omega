@@ -22,7 +22,7 @@ machine entry() -> bool {
     observed(@reading)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition entry() { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

@@ -85,7 +85,7 @@ fn generic_with_tables(
             (
                 "proof_clause_operation.omg",
                 "f",
-                "public boundary machine f(x: u64) -> u64 reaches none crashes none terminates;",
+                "public boundary machine f(x: u64) -> u64 reaches none;",
             ),
         ],
     );

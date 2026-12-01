@@ -16,10 +16,10 @@ data Token {
 // The caller sets a 4096-byte budget; exhaustion is distinct from real EOF.
 machine next_byte(reader: @mutable InputReader) -> |console|::ByteRead reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    let byte: |console|::ByteRead = block |console|::Console::read_byte();
+    let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition byte {
         |console|::ByteRead::Error -> |console|::ByteRead::Error,
         |console|::ByteRead::Eof -> |console|::ByteRead::Eof,
@@ -46,12 +46,12 @@ crashes Trap
 }
 machine token(reader: @mutable InputReader) -> Token reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
     transition { _ -> skip(reader) }
-    machine skip(reader: @mutable InputReader) -> Token {
-        let byte: |console|::ByteRead = block next_byte(reader);
+    machine skip(reader: @mutable InputReader) -> Token blocks? {
+        let byte: |console|::ByteRead = blocks? next_byte(reader);
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
             |console|::ByteRead::Eof -> Token::End,
@@ -86,8 +86,8 @@ crashes Trap
         }
     }
     machine next(reader: @mutable InputReader, magnitude: i32 in Wrapping,
-               digits: i32 in Wrapping, negative: bool) -> Token {
-        let byte: |console|::ByteRead = block next_byte(reader);
+               digits: i32 in Wrapping, negative: bool) -> Token blocks? {
+        let byte: |console|::ByteRead = blocks? next_byte(reader);
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
             |console|::ByteRead::Eof -> finish(magnitude, digits, negative),
@@ -117,10 +117,10 @@ crashes Trap
 data Row { dose: i32; replicate: i32; role: i32; }
 public machine read_input(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    let item: Token = block token(reader);
+    let item: Token = blocks? token(reader);
     transition item {
         Token::Number { value } -> direction(reader, observations, value),
         _ -> false
@@ -132,8 +132,8 @@ crashes Trap
             _ -> false
         }
     }
-    machine size(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool {
-        let item: Token = block token(reader);
+    machine size(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool blocks? {
+        let item: Token = blocks? token(reader);
         transition item {
             Token::Number { value } -> count(reader, observations, value),
             _ -> false
@@ -146,8 +146,8 @@ crashes Trap
             _ -> false
         }
     }
-    machine noise(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool {
-        let item: Token = block token(reader);
+    machine noise(reader: @mutable InputReader, observations: @mutable |model|::Observations) -> bool blocks? {
+        let item: Token = blocks? token(reader);
         transition item {
             Token::Number { value } -> sigma(reader, observations, value),
             _ -> false
@@ -165,8 +165,8 @@ crashes Trap
         transition { _ -> rows(reader, observations, @mutable row, 0, 0) }
     }
     machine rows(reader: @mutable InputReader, observations: @mutable |model|::Observations, row: @mutable Row,
-               position: i32 in Wrapping, field: i32 in Wrapping) -> bool {
-        let item: Token = block token(reader);
+               position: i32 in Wrapping, field: i32 in Wrapping) -> bool blocks? {
+        let item: Token = blocks? token(reader);
         transition item {
             Token::End -> finish(reader, observations, position, field),
             Token::Number { value } -> capacity(reader, observations, row, position, field, value),

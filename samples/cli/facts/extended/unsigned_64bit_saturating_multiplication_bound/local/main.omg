@@ -21,7 +21,7 @@ machine multiply_local(lhs: u64, rhs: u64) -> i32
     machine fail() -> i32 { 1 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i32 = multiply_local(15u64, 8u64);
     transition res == 0 {
         true -> done(),

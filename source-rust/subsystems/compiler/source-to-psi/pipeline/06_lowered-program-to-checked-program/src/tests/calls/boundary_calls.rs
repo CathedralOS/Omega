@@ -100,9 +100,9 @@ boundary trait Probe {{
     {reach}
     requires value <= 10
     ensures result <= 10
-    crashes none;
+;
 }}
-machine entry() -> u32 crashes none {{ Probe::read({actual}) }}
+machine entry() -> u32 {{ Probe::read({actual}) }}
 "#
     )
 }
@@ -142,8 +142,8 @@ fn a_named_boundary_operator_checks_the_contract_of_its_trait_member() {
     let source = r#"
 data Meter [copy] { raw: u32; }
 boundary trait Ops {
-    machine + sum(left: Meter, right: Meter) -> u32 reaches none terminates
-        ensures result == 12u32 crashes none;
+    machine + sum(left: Meter, right: Meter) -> u32 reaches none
+        ensures result == 12u32;
 }
 machine add(left: Meter, right: Meter) -> u32 satisfies Ops::sum { 12u32 }
 Choice satisfies Ops { Ops::sum = add; }
@@ -190,9 +190,9 @@ fn a_record_index_and_a_machine_argument_name_the_same_enum_case() {
 #[test]
 fn a_forwarded_operation_record_keeps_its_complete_schema() {
     let source = r"
-trait Factory<T> { machine make() -> T reaches none crashes none; }
-Words satisfies Factory<u32> { machine make() -> u32 reaches none crashes none { 7u32 } }
-Flags satisfies Factory<bool> { machine make() -> bool reaches none crashes none { true } }
+trait Factory<T> { machine make() -> T reaches none; }
+Words satisfies Factory<u32> { machine make() -> u32 reaches none { 7u32 } }
+Flags satisfies Factory<bool> { machine make() -> bool reaches none { true } }
 data Slot<T, const Ops: Factory<T>> { value: T; }
 data Bundle<T, const Active: Factory<T>> { slot: Slot<T, Active>; }
 machine entry(box: Bundle<u32, Words>) -> u32 { box.slot.value }
@@ -261,11 +261,11 @@ fn a_boundary_call_selects_its_structural_const_by_value() {
         const fixed_plan: Storage = Storage::Fixed;
         boundary trait Runtime {
             machine register<T, machine Worker, const Plan: Storage>(value: T) -> T
-            requires machine Worker(value: T) -> T reaches none crashes none;
-            ensures true reaches none crashes none;
+            requires machine Worker(value: T) -> T reaches none;
+            ensures true reaches none;
         }
-        machine worker(value: u32) -> u32 reaches none crashes none { value }
-        machine entry() -> u32 reaches Runtime invokes Runtime crashes none {
+        machine worker(value: u32) -> u32 reaches none { value }
+        machine entry() -> u32 reaches Runtime invokes Runtime {
             let first: u32 = Runtime::register::<u32, worker, Storage::Fixed>(3u32);
             let second: u32 = Runtime::register::<u32, worker, fixed_plan>(first);
             Runtime::register::<u32, worker, Storage::Split>(second)
@@ -362,16 +362,16 @@ fn a_generic_boundary_caller_forwards_its_plan_and_checks_the_worker() {
         data Storage [copy] { case Fixed; case Split; }
         boundary trait Runtime {
             machine register<T, machine Worker, const Plan: Storage>(value: T) -> T
-            requires machine Worker(value: T) -> T reaches none crashes none;
-            ensures true reaches none crashes none;
+            requires machine Worker(value: T) -> T reaches none;
+            ensures true reaches none;
         }
-        machine worker(value: u32) -> u32 reaches none crashes none { value }
+        machine worker(value: u32) -> u32 reaches none { value }
         machine schedule<T, machine Candidate, const Plan: Storage>(value: T) -> T
-        requires machine Candidate(value: T) -> T reaches none crashes none;
-        reaches Runtime invokes Runtime crashes none {
+        requires machine Candidate(value: T) -> T reaches none;
+        reaches Runtime invokes Runtime {
             Runtime::register::<T, Candidate, Plan>(value)
         }
-        machine entry() -> u32 reaches Runtime invokes Runtime crashes none {
+        machine entry() -> u32 reaches Runtime invokes Runtime {
             let first: u32 = schedule::<u32, worker, Storage::Fixed>(3u32);
             schedule::<u32, worker, Storage::Split>(first)
         }
@@ -394,10 +394,10 @@ fn a_generic_boundary_caller_forwards_its_plan_and_checks_the_worker() {
         "machine worker(value: u32) -> u32 requires value == 3 reaches none",
     ) + r#"
         machine schedule<const Plan: Storage>(value: u32) -> u32
-        reaches Runtime invokes Runtime crashes none {
+        reaches Runtime invokes Runtime {
             Runtime::register::<u32, worker, Plan>(value)
         }
-        machine entry() -> u32 reaches none crashes none { 0u32 }
+        machine entry() -> u32 reaches none { 0u32 }
     "#;
     let verdicts = judge_boundary_package(&negative);
     assert!(matches!(
@@ -418,11 +418,11 @@ fn a_boundary_call_checks_the_requested_machine_at_its_closed_contract() {
     let source = r#"
         boundary trait Runtime {
             machine register<T, machine Worker>(value: T) -> T
-            requires machine Worker(value: T) -> T reaches none crashes none;
-            ensures true reaches none crashes none;
+            requires machine Worker(value: T) -> T reaches none;
+            ensures true reaches none;
         }
-        machine worker(value: u32) -> u32 reaches none crashes none { value }
-        machine entry() -> u32 reaches Runtime invokes Runtime crashes none {
+        machine worker(value: u32) -> u32 reaches none { value }
+        machine entry() -> u32 reaches Runtime invokes Runtime {
             Runtime::register::<u32, worker>(3u32)
         }
     "#;
@@ -519,7 +519,7 @@ fn a_boundary_call_checks_the_requested_machine_at_its_closed_contract() {
     };
     let alternate = source.replace(
         "machine entry",
-        "machine alternate(value: u32) -> u32 reaches none crashes none { value } machine entry",
+        "machine alternate(value: u32) -> u32 reaches none { value } machine entry",
     );
     assert_ne!(
         publish(&alternate, "worker"),
@@ -622,7 +622,7 @@ data Envelope [copy] { left: Ticket in Stamped; right: Ticket in Other; }
 domain Envelope::Ready;
 domain Envelope::OtherReady;
 boundary trait Probe {
-    machine read(ordinal: u32, packet: Envelope in Ready) -> u32 reaches none crashes none;
+    machine read(ordinal: u32, packet: Envelope in Ready) -> u32 reaches none;
 }
 machine entry(packet: Envelope in Ready, bare: Envelope,
     other: Envelope in OtherReady) -> u32 {
@@ -814,11 +814,11 @@ fn published_service_signature(elaboration: &crate::lowering::Elaboration) -> [u
 fn inherited_boundary_schemas_keep_declaring_applications_and_refuse_conflicts() {
     let source = r#"
 boundary trait Parent<Value> {
-    machine echo(value: Value) -> Value reaches none crashes none;
+    machine echo(value: Value) -> Value reaches none;
 }
 boundary trait Child: Parent<i32> {}
 boundary trait Concrete {
-    machine echo(value: i32) -> i32 reaches none crashes none;
+    machine echo(value: i32) -> i32 reaches none;
 }
 machine entry() reaches Child {}
 "#;
@@ -884,7 +884,7 @@ machine entry() reaches Child {}
     let entry_program = typed(
         r#"
 boundary trait Parent {
-    machine echo(value: i32) -> i32 reaches none crashes none;
+    machine echo(value: i32) -> i32 reaches none;
 }
 boundary trait Child: Parent {}
 machine entry() reaches Child {}
@@ -954,7 +954,7 @@ fn source_boundary_applied_signature_keeps_actual_types_and_caller_lifetimes() {
     let program = typed(
         r#"
 boundary trait Write<'storage, Value> {
-    machine write(value: @'storage mutable Value) -> @'storage mutable Value reaches none crashes none;
+    machine write(value: @'storage mutable Value) -> @'storage mutable Value reaches none;
 }
 machine carrier<'left, 'right>(first: @'left mutable i32, second: @'right mutable i64) -> i64 { 0 }
 "#,
@@ -1058,7 +1058,7 @@ fn source_boundary_top_level_schema_keeps_independent_input_lifetimes() {
     let program = typed(
         r#"
 data Host {}
-boundary machine + Operations::write(left: @mutable Host, right: @mutable Host) reaches none crashes none;
+boundary machine + Operations::write(left: @mutable Host, right: @mutable Host) reaches none;
 machine entry() {}
 "#,
     );
@@ -1089,7 +1089,7 @@ fn source_boundary_schema_and_header_share_elided_input_lifetimes() {
     let source = r#"
 boundary trait Write {
     machine write(left: @mutable i64, right: @mutable i64)
-    reaches none crashes none;
+    reaches none;
 }
 machine entry() {
     let mutable left: i64 = 17;
@@ -1108,7 +1108,7 @@ fn source_boundary_calls_retain_independent_input_lifetime_binders() {
     let source = r#"
 boundary trait Write {
     machine write<'left, 'right>(left: @'left mutable i64, right: @'right mutable i64)
-    reaches none crashes none;
+    reaches none;
 }
 machine entry() {
     let mutable left: i64 = 17;
@@ -1175,9 +1175,9 @@ boundary trait Probe {{
     reaches none
     requires limit <= 10
     ensures result <= 10
-    crashes none;
+;
 }}
-machine entry() -> u32 crashes none {{
+machine entry() -> u32 {{
     let first: u32 = Probe::take::<u32>(7, {limit});
     let room: u32 = 10u32 - first;
     let second: u32 = Probe::take::<Reading>(Reading {{ level: 3 }}, 4);
@@ -1219,8 +1219,8 @@ fn applied_boundary(limit: u32) -> Checked<crate::lowering::Elaboration> {
 fn inferred_boundary_const_arguments_keep_their_value_and_carrier() {
     let source = r#"
 boundary trait Probe {
-    machine size<const N: u64>(bytes: @[u8; N]) -> u64 reaches none crashes none;
-    machine marker<const N: u32>() -> u32 reaches none crashes none;
+    machine size<const N: u64>(bytes: @[u8; N]) -> u64 reaches none;
+    machine marker<const N: u32>() -> u32 reaches none;
 }
 machine entry(three: @[u8; 3], four: @[u8; 4]) -> u64 {
     let a: u64 = Probe::size(three);
@@ -1438,11 +1438,11 @@ fn closed_boundary_calling_templates_keep_one_declaration() {
         r#"
 boundary trait Pair {
     machine first<const Limit: u64>(value: u32) -> u32
-    reaches none requires value <= Limit crashes none;
+    reaches none requires value <= Limit;
     machine second<const Limit: u64>(value: u32) -> u32
-    reaches none requires value <= Limit crashes none;
+    reaches none requires value <= Limit;
 }
-machine entry() -> u32 crashes none {
+machine entry() -> u32 {
     let first: u32 = Pair::first::<4>(3);
     let second: u32 = Pair::second::<4>(3);
     first
@@ -1523,11 +1523,11 @@ fn overloaded_boundary_calling_templates_keep_one_signature() {
         r#"
 boundary trait Pair {
     machine take<const Limit: u64>(value: u32) -> u32
-    reaches none requires value <= Limit crashes none;
+    reaches none requires value <= Limit;
     machine take<const Limit: u64>(value: i32) -> i32
-    reaches none requires value <= Limit crashes none;
+    reaches none requires value <= Limit;
 }
-machine entry() -> u32 crashes none { 3 }
+machine entry() -> u32 { 3 }
 "#,
     );
     let mut program = crate::preparation::prepare_typed_trees(source, &[], &[])
@@ -1653,9 +1653,9 @@ boundary trait Sink {{
     machine take<const Count: u64>(items: @[u8; Count], used: i32) -> u32
     reaches none
     requires used <= Count
-    crashes none;
+;
 }}
-machine entry() -> u32 crashes none {{
+machine entry() -> u32 {{
     let buffer: [u8; 4] = [0, 0, 0, 0];
     {calls}
 }}
@@ -1671,7 +1671,7 @@ public boundary trait ObjectiveC {
     machine send_byte_string<const Count: u64>(recv: u64, sel: u64, text: @[u8; Count]) -> u64
     requires Count > 0
     requires text[Count - 1] == 0
-    reaches none crashes none;
+    reaches none;
 }
 public machine entry<const Count: u64>(title: @[u8; Count]) -> u64
 requires Count > 0
@@ -1861,9 +1861,9 @@ boundary trait Probe {
     machine take<const Limit: u64>(value: u32) -> u32
     reaches none
     requires value <= Limit
-    crashes none;
+;
 }
-machine entry() -> u32 crashes none {
+machine entry() -> u32 {
     let first: u32 = Probe::take::<4>(3);
     let second: u32 = Probe::take::<8>(7);
     first
@@ -2288,10 +2288,13 @@ fn changed_boundary_effects_must_match_the_published_call_envelope() {
 
 #[test]
 fn source_boundary_effects_still_require_their_invocation_proof() {
-    for (effect, acknowledgement) in [("suspends", "suspend"), ("blocks", "block")] {
+    for (effect, acknowledgement) in [("suspends?", "suspend"), ("blocks?", "block")] {
         // The source declares the effect; no mutation of the published
         // metadata supplies it. This ordinary call has no operational proof.
-        let text = boundary_source(&format!("reaches none {effect}"), 7);
+        let text = boundary_source(&format!("reaches none {effect}"), 7).replace(
+            "machine entry() -> u32",
+            &format!("machine entry() -> u32 {effect}"),
+        );
         let mut elaboration = invocation(typed(&text))
             .expect("the declared boundary contract reaches invocation checking");
         let published = &elaboration.module.interfaces.boundary_machines[0]
@@ -2299,8 +2302,8 @@ fn source_boundary_effects_still_require_their_invocation_proof() {
             .as_ref()
             .unwrap()
             .source;
-        assert_eq!(published.published_may_suspend, effect == "suspends");
-        assert_eq!(published.published_may_block, effect == "blocks");
+        assert_eq!(published.published_may_suspend, effect == "suspends?");
+        assert_eq!(published.published_may_block, effect == "blocks?");
         let refusal =
             discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap_err();
         assert_eq!(refusal.reason, RefusalReason::Violation);
@@ -2339,7 +2342,10 @@ fn source_boundary_effects_still_require_their_invocation_proof() {
         );
         assert_eq!(
             refusal.detail,
-            format!("call may {acknowledgement} and requires a {acknowledgement} acknowledgement")
+            format!(
+                "call may {acknowledgement} and requires a `{effect}` or `{}` acknowledgement",
+                effect.trim_end_matches('?')
+            )
         );
     }
 }
@@ -2352,9 +2358,9 @@ fn source_boundary_crashes_are_not_erased_by_the_call_operand_shape() {
 boundary trait Probe {{
     machine read(value: u32) -> u32
     reaches none
-    crashes Trap value == 0;
+    crashes? Trap value == 0;
 }}
-machine entry() -> u32 crashes none {{ Probe::read({actual}) }}
+machine entry() -> u32 {{ Probe::read({actual}) }}
 "#
         ));
         invocation(typed)
@@ -2379,9 +2385,9 @@ fn source_crash_guards_substitute_total_operations_at_the_call() {
 boundary trait Probe {{
     machine read(value: u32) -> u32
     reaches none
-    crashes Trap {guard};
+    crashes? Trap {guard};
 }}
-machine entry() -> u32 crashes none {{ Probe::read({actual}) }}
+machine entry() -> u32 {{ Probe::read({actual}) }}
 "#
             )))
         };
@@ -2405,11 +2411,10 @@ fn borrowed_requirement(second: &str, caller_bound: &str) -> crate::lowering::El
 trait Touch {{
     machine write(left: @mutable u32, right: @mutable u32)
     requires $left < 10
-    crashes none;
+;
 }}
 machine entry<Selected satisfies Touch>(left: @mutable u32, right: @mutable u32)
 requires $left {caller_bound}
-crashes none
 {{
     Selected::write(left, {second});
 }}
@@ -2459,13 +2464,13 @@ trait Step {{
     machine apply(value: u32) -> u32
     requires value > 0
     ensures result < value
-    crashes none;
+;
 }}
 Previous satisfies Step {{
     {member}
 }}
 {plain}
-machine entry() crashes none {{}}
+machine entry() {{}}
 "#
     );
     compilation_results_for_subjects(&crate::prepare_fixture(typed(&text)), &[None])
@@ -2478,10 +2483,7 @@ machine entry() crashes none {{}}
 fn inline_conformers_inherit_the_requirements_logical_contract() {
     // The member deliberately uses another formal name: inherited clauses
     // refer to the same logical input by position, not by its spelling.
-    let verdicts = conformer_contracts(
-        "machine apply(input: u32) -> u32 crashes none { input - 1 }",
-        "",
-    );
+    let verdicts = conformer_contracts("machine apply(input: u32) -> u32 { input - 1 }", "");
     for verdict in verdicts {
         assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
     }
@@ -2489,10 +2491,7 @@ fn inline_conformers_inherit_the_requirements_logical_contract() {
 
 #[test]
 fn an_omitted_member_guarantee_still_has_to_hold_of_the_actual_body() {
-    let verdicts = conformer_contracts(
-        "machine apply(input: u32) -> u32 crashes none { input }",
-        "",
-    );
+    let verdicts = conformer_contracts("machine apply(input: u32) -> u32 { input }", "");
     assert!(
         verdicts.iter().all(|verdict| matches!(
             verdict,
@@ -2514,17 +2513,14 @@ fn a_requirement_does_not_replace_written_inputs_or_donate_them_to_a_selection()
     for (member, plain) in [
         // The originating requirement admits one, so this omission must
         // not infer the narrower input >= 2 that a private helper could.
+        ("machine apply(input: u32) -> u32 { input - 2 }", ""),
         (
-            "machine apply(input: u32) -> u32 crashes none { input - 2 }",
-            "",
-        ),
-        (
-            "machine apply(input: u32) -> u32 requires true crashes none { input - 1 }",
+            "machine apply(input: u32) -> u32 requires true { input - 1 }",
             "",
         ),
         (
             "Step::apply = previous;",
-            "machine previous(input: u32) -> u32 requires true crashes none { input - 1 }",
+            "machine previous(input: u32) -> u32 requires true { input - 1 }",
         ),
     ] {
         let verdicts = conformer_contracts(member, plain);
@@ -2549,15 +2545,13 @@ trait Step {{
     machine apply(value: u32) -> u32
     requires value > 0
     ensures result < value
-    crashes none;
+;
 }}
 machine previous(input: u32) -> u32 satisfies Step::apply
 {contract}
-crashes none
 {{ {body} }}
 machine entry() -> u32
 {promised}
-crashes none
 {{ previous({actual}) }}
 "#
     )
@@ -2620,7 +2614,7 @@ pub(in crate::tests) fn compilation_results_for_subjects(
 fn an_executable_satisfier_keeps_its_concrete_trait_requirement() {
     let good = r#"
 trait Convert<T> {
-    machine read(tag: T, x: u32) -> u32 ensures result == x crashes none;
+    machine read(tag: T, x: u32) -> u32 ensures result == x;
 }
 machine narrow(tag: u8, x: u32) -> u32 satisfies Convert<u8>::read { x }
 machine wide(tag: u16, x: u32) -> u32 satisfies Convert<u16>::read { x }
@@ -2725,8 +2719,8 @@ fn a_conformer_has_no_callable_direct_contract_beside_its_requirement() {
 fn recursive_named_calls_in_a_body_witness_keep_the_requirement_inputs() {
     // A postcondition on a call cycle has no served inference rule. This
     // control isolates the named recursive call's input obligation.
-    let text = declared_source("requires true", "previous(0)", "7", "")
-        .replace("ensures result < value", "");
+    let text = declared_source("requires true terminates?", "previous(0)", "7", "")
+        .replace("ensures result < value", "terminates?");
     let typed = typed(&text);
     let member = typed
         .machines()
@@ -2800,10 +2794,10 @@ fn a_declared_conformers_call_keeps_the_requirement_reach_ceiling() {
         r#"
 boundary trait Service {}
 trait Read {
-    machine value() -> u32 reaches Service crashes none;
+    machine value() -> u32 reaches Service;
 }
-machine chosen() -> u32 satisfies Read::value crashes none { 7 }
-machine entry() -> u32 reaches none crashes none { chosen() }
+machine chosen() -> u32 satisfies Read::value { 7 }
+machine entry() -> u32 reaches none { chosen() }
 "#,
     ));
     let entry = entry(typed.trees());
@@ -2845,11 +2839,11 @@ fn named_selected_calls_keep_their_public_reach_ceiling() {
     for (ceiling, accepts) in [("Service", true), ("none", false)] {
         let typed = crate::prepare_fixture(typed(&format!(
             "boundary trait Service {{}}
-             trait Read {{ machine value() -> u32 reaches Service crashes none; }}
+             trait Read {{ machine value() -> u32 reaches Service; }}
              Named satisfies Read {{
-                 machine value() -> u32 reaches none crashes none {{ 7 }}
+                 machine value() -> u32 reaches none {{ 7 }}
              }}
-             machine entry() -> u32 reaches {ceiling} crashes none {{ Named::value() }}"
+             machine entry() -> u32 reaches {ceiling} {{ Named::value() }}"
         )));
         let entry = entry(typed.trees());
         let verdicts = crate::judge_compilation(
@@ -2902,7 +2896,7 @@ fn a_declared_conformer_cannot_be_rebound_by_a_selection_row() {
         + r#"
 trait Other {
     machine apply(value: u32) -> u32
-    requires value > 0 ensures result < value crashes none;
+    requires value > 0 ensures result < value;
 }
 
 Rebound satisfies Other { Other::apply = previous; }
@@ -2970,13 +2964,13 @@ fn a_reference_row_cannot_rebind_an_instantiated_requirement() {
         let text = format!(
             r#"
 trait G<T> {{
-    machine go(value: u32) -> u32 reaches none crashes none;
+    machine go(value: u32) -> u32 reaches none;
 }}
 Owner satisfies G<u32> {{
-    machine go(value: u32) -> u32 reaches none crashes none {{ value }}
+    machine go(value: u32) -> u32 reaches none {{ value }}
 }}
 Selected satisfies G<{selected_type}> {{ G::go = Owner::go; }}
-machine entry() -> u32 reaches none crashes none {{ 7 }}
+machine entry() -> u32 reaches none {{ 7 }}
 "#
         );
         let typed = crate::prepare_fixture(typed(&text));
@@ -3030,11 +3024,11 @@ data Bucket<const Limit: u64> [copy] {{
 }}
 machine pass<const M: u64, const N: u64>(b: Bucket<M>) -> Bucket<N>
 {premise}
-reaches none crashes none terminates {{
+reaches none {{
     let moved: Bucket<N> = b;
     moved
 }}
-machine entry() -> u64 reaches none crashes none terminates {{
+machine entry() -> u64 reaches none {{
     let b: Bucket<6> = Bucket {{ value: 5u64 }};
     let moved: Bucket<6> = pass::<6, 6>(b);
     moved.value
@@ -3089,13 +3083,13 @@ machine entry() -> u64 reaches none crashes none terminates {{
         let text = format!(
             r#"
 trait G<const N: u64> {{
-    machine go(value: u32) -> u32 reaches none crashes none;
+    machine go(value: u32) -> u32 reaches none;
 }}
 Owner satisfies G<{owner_index}> {{
-    machine go(value: u32) -> u32 reaches none crashes none {{ value }}
+    machine go(value: u32) -> u32 reaches none {{ value }}
 }}
 Selected satisfies G<4> {{ G::go = Owner::go; }}
-machine entry() -> u32 reaches none crashes none {{ Selected::go(7u32) }}
+machine entry() -> u32 reaches none {{ Selected::go(7u32) }}
 "#
         );
         let typed = crate::prepare_fixture(typed(&text));
@@ -3139,8 +3133,11 @@ machine entry() -> u32 reaches none crashes none {{ Selected::go(7u32) }}
 #[test]
 fn an_own_progress_promise_does_not_change_a_silent_requirement_contract() {
     let mut published = Vec::new();
-    for contract in ["", "terminates"] {
-        let verdicts = declared_verdicts(&declared_source(contract, "input - 1", "7", ""));
+    for contract in ["terminates?", ""] {
+        let verdicts = declared_verdicts(&declared_source(contract, "input - 1", "7", "").replace(
+            "ensures result < value;",
+            "ensures result < value terminates?;",
+        ));
         assert!(
             verdicts
                 .iter()
@@ -3171,18 +3168,17 @@ fn inline_parameter_prepared_with(
         r#"
 trait Step {{
     machine apply(value: u32) -> u32
-    requires value > 0 ensures result < value crashes none;
+    requires value > 0 ensures result < value;
 }}
 Inline satisfies Step {{
     machine apply(input: u32) -> u32
-    requires true ensures result == 0 crashes none {{ 0 }}
+    requires true ensures result == 0 {{ 0 }}
 }}
 machine relay<Chosen satisfies Step>() -> u32
 requires true
 {guarantee}
-crashes none
 {{ Chosen::apply({actual}) }}
-machine entry() -> u32 crashes none {{ relay::<Inline>() }}
+machine entry() -> u32 {{ relay::<Inline>() }}
 "#
     );
     // Use the actual specialization pass, retaining the exact source
@@ -3408,10 +3404,10 @@ fn required_progress_source(body: &str) -> String {
     format!(
         r#"
 trait Finish {{
-    machine finish() -> u32 terminates crashes none;
+    machine finish() -> u32;
 }}
-machine finish() -> u32 satisfies Finish::finish crashes none {{ {body} }}
-machine entry() -> u32 terminates crashes none {{ finish() }}
+machine finish() -> u32 satisfies Finish::finish {{ {body} }}
+machine entry() -> u32 {{ finish() }}
 "#
     )
 }
@@ -3457,8 +3453,8 @@ fn an_inherited_termination_promise_does_not_validate_an_unranked_cycle() {
     // The second caller supplies no separate progress obligation. The
     // callee must still keep the promise inherited from its requirement.
     let silent_caller = source.replacen(
-        "machine entry() -> u32 terminates",
         "machine entry() -> u32",
+        "machine entry() -> u32 terminates?",
         1,
     );
     assert_ne!(source, silent_caller);
@@ -3481,13 +3477,13 @@ fn named_owned_source(actual: &str, promised: &str, body: &str) -> String {
         r#"
 trait Step {{
     machine apply(value: u32) -> u32
-    requires value > 0 ensures result < value crashes none;
+    requires value > 0 ensures result < value;
 }}
 Inline satisfies Step {{
     machine apply(input: u32) -> u32
-    requires true ensures result == 0 crashes none {{ {body} }}
+    requires true ensures result == 0 {{ {body} }}
 }}
-machine entry() -> u32 {promised} crashes none {{ Inline::apply({actual}) }}
+machine entry() -> u32 {promised} {{ Inline::apply({actual}) }}
 "#
     )
 }
@@ -3672,9 +3668,9 @@ fn a_named_owned_resultless_call_keeps_its_requirement() {
     for (actual, accepted) in [(7, true), (0, false)] {
         let text = format!(
             r#"
-trait Step {{ machine apply(value: u32) requires value > 0 crashes none; }}
-Inline satisfies Step {{ machine apply(input: u32) requires true crashes none {{ }} }}
-machine entry() crashes none {{ Inline::apply({actual}); }}
+trait Step {{ machine apply(value: u32) requires value > 0; }}
+Inline satisfies Step {{ machine apply(input: u32) requires true {{ }} }}
+machine entry() {{ Inline::apply({actual}); }}
 "#
         );
         let verdicts = declared_verdicts(&text);
@@ -3702,13 +3698,13 @@ fn a_named_boundary_implementation_has_no_direct_entry() {
     let text = r#"
 boundary trait Step {
     machine apply(value: u32) -> u32
-    requires value > 0 ensures result < value reaches none crashes none;
+    requires value > 0 ensures result < value reaches none;
 }
 Inline satisfies Step {
     machine apply(input: u32) -> u32
-    requires true ensures result == 0 reaches none crashes none { 0 }
+    requires true ensures result == 0 reaches none { 0 }
 }
-machine entry() -> u32 reaches none crashes none { Inline::apply(7) }
+machine entry() -> u32 reaches none { Inline::apply(7) }
 "#;
     let Err(refusal) = invocation(typed(text)) else {
         panic!("a boundary implementation requires its provider slot")
@@ -3736,7 +3732,7 @@ fn named_two_packages(public_map: bool) -> crate::source_state::TypedTrees {
                 "Inline satisfies"
             },
         );
-    let client = "machine entry() -> u32 crashes none { Inline::apply(7) }";
+    let client = "machine entry() -> u32 { Inline::apply(7) }";
     let mut sources = crate::source_inputs::SourceMap::default();
     let mut syntax = None;
     let mut source_ids = Vec::new();
@@ -3961,17 +3957,17 @@ fn closed_named_members_keep_two_applications_of_one_trait_distinct() {
     let text = r#"
 trait Step<Value> {
     machine apply(value: Value) -> Value
-    requires value > 0 ensures result < value crashes none;
+    requires value > 0 ensures result < value;
 }
 Small satisfies Step<u32> {
     machine apply(input: u32) -> u32
-    requires true ensures result == 0 crashes none { 0 }
+    requires true ensures result == 0 { 0 }
 }
 Large satisfies Step<u64> {
     machine apply(input: u64) -> u64
-    requires input > 0 ensures result < input crashes none { input - 1 }
+    requires input > 0 ensures result < input { input - 1 }
 }
-machine entry() -> u64 crashes none {
+machine entry() -> u64 {
     let first: u32 = Small::apply(7);
     Large::apply(9)
 }
@@ -4012,10 +4008,10 @@ fn a_closed_named_witness_cannot_borrow_another_application_scope() {
         r#"
 trait Other<Value> {
     machine apply(value: Value) -> Value
-    requires value > 0 ensures result < value crashes none;
+    requires value > 0 ensures result < value;
 }
 machine plain(input: u32) -> u32
-requires input > 0 ensures result < input crashes none { input - 1 }
+requires input > 0 ensures result < input { input - 1 }
 "#
     );
     let prepared = typed(&text);
@@ -4077,12 +4073,12 @@ requires input > 0 ensures result < input crashes none { input - 1 }
 fn generic_named_map_source() -> &'static str {
     r#"
 trait Step<Value> {
-    machine apply(value: Value) -> Value reaches none crashes none;
+    machine apply(value: Value) -> Value reaches none;
 }
 Selected<Value> satisfies Step<Value> {
-    machine apply(input: Value) -> Value reaches none crashes none { input }
+    machine apply(input: Value) -> Value reaches none { input }
 }
-machine entry() -> u32 reaches none crashes none { Selected::<u32>::apply(7) }
+machine entry() -> u32 reaches none { Selected::<u32>::apply(7) }
 "#
 }
 
@@ -4426,9 +4422,9 @@ fn named_map_arguments_keep_the_supplying_machines_distinct_regions() {
         r#"
 data Cell { value: u32; }
 data Link<'storage> { cell: @'storage Cell; }
-trait Measure { machine number() -> u32 reaches none crashes none; }
+trait Measure { machine number() -> u32 reaches none; }
 Chosen<T> satisfies Measure {
-    machine number() -> u32 reaches none crashes none { 1 }
+    machine number() -> u32 reaches none { 1 }
 }
 machine observe<'left, 'right>(first: @'left Cell, second: @'right Cell) -> u32 {
     let left: u32 = Chosen::<Link<'left>>::number();
@@ -4618,23 +4614,23 @@ fn generic_named_map_captures_keep_every_unused_binder() {
 fn generic_named_map_reuses_owned_members_across_lexical_and_explicit_calls() {
     let text = r#"
 trait Parent<Value> {
-    machine observe(value: @Value) reaches none crashes none;
-    machine next(value: Value) -> Value reaches none crashes none;
+    machine observe(value: @Value) reaches none;
+    machine next(value: Value) -> Value reaches none;
 }
 trait Child<Value>: Parent<Value> {
-    machine apply(value: Value) -> Value reaches none crashes none {
+    machine apply(value: Value) -> Value reaches none {
         pass(value)
-        machine pass(item: Value) -> Value reaches none crashes none {
+        machine pass(item: Value) -> Value reaches none {
             observe(@item);
             next(item)
         }
     }
 }
 Selected<Value, Unused> satisfies Child<Value> {
-    machine observe(item: @Value) reaches none crashes none {}
-    machine next(item: Value) -> Value reaches none crashes none { item }
+    machine observe(item: @Value) reaches none {}
+    machine next(item: Value) -> Value reaches none { item }
 }
-machine entry() -> u32 reaches none crashes none {
+machine entry() -> u32 reaches none {
     let first: u32 = Selected::<u32, bool>::next(3);
     Selected::<u32, bool>::apply(7)
 }"#;
@@ -4658,14 +4654,14 @@ fn generic_named_map_prepares_mutually_recursive_members_once() {
     let prepared = prepare_named_map(
         r#"
 trait Cycle {
-    machine left(value: u32) -> u32 reaches none crashes none;
-    machine right(value: u32) -> u32 reaches none crashes none;
+    machine left(value: u32) -> u32 reaches none;
+    machine right(value: u32) -> u32 reaches none;
 }
 Selected<Unused> satisfies Cycle {
-    machine left(value: u32) -> u32 reaches none crashes none { Selected::<Unused>::right(value) }
-    machine right(value: u32) -> u32 reaches none crashes none { left(value) }
+    machine left(value: u32) -> u32 reaches none { Selected::<Unused>::right(value) }
+    machine right(value: u32) -> u32 reaches none { left(value) }
 }
-machine entry() -> u32 reaches none crashes none { Selected::<bool>::left(7) }
+machine entry() -> u32 reaches none { Selected::<bool>::left(7) }
 "#,
     );
     let mut groups = prepared.trees().captured_machine_applications.iter();
@@ -4681,11 +4677,11 @@ machine entry() -> u32 reaches none crashes none { Selected::<bool>::left(7) }
 #[test]
 fn recursive_named_map_preparation_closes_finite_tuples_and_defers_expansion() {
     let program = r#"
-trait Ring { machine turn() reaches none crashes none; }
+trait Ring { machine turn() reaches none; }
 Selected<A, B, C, D> satisfies Ring {
-    machine turn() reaches none crashes none { Selected::<B, C, D, A>::turn(); }
+    machine turn() reaches none { Selected::<B, C, D, A>::turn(); }
 }
-machine entry() reaches none crashes none { Selected::<u32, bool, u64, u8>::turn(); }
+machine entry() reaches none { Selected::<u32, bool, u64, u8>::turn(); }
 "#;
     let finite = prepare_named_map(program);
     assert_eq!(
@@ -4722,7 +4718,7 @@ fn private_helpers_belong_to_their_own_map_application() {
     let source = generic_named_map_source()
         .replace(
             "{ input }",
-            "{ pass(input) machine pass(item: Value) -> Value reaches none crashes none { item } }",
+            "{ pass(input) machine pass(item: Value) -> Value reaches none { item } }",
         )
         .replace(
             "Selected::<u32>::apply(7)",
@@ -4781,9 +4777,9 @@ fn private_helpers_belong_to_their_own_map_application() {
 #[test]
 fn generic_named_map_captures_keep_the_actual_source_owner() {
     let text = generic_named_map_source().replace(
-        "machine entry() -> u32 reaches none crashes none { Selected::<u32>::apply(7) }",
-        "machine other() -> u32 reaches none crashes none { Selected::<u32>::apply(3) }
-         machine entry() -> u32 reaches none crashes none { let first: u32 = other(); Selected::<u32>::apply(7) }",
+        "machine entry() -> u32 reaches none { Selected::<u32>::apply(7) }",
+        "machine other() -> u32 reaches none { Selected::<u32>::apply(3) }
+         machine entry() -> u32 reaches none { let first: u32 = other(); Selected::<u32>::apply(7) }",
     );
     let prepared = prepare_named_map(&text);
     let captures = prepared
@@ -4842,12 +4838,12 @@ fn generic_named_map_calls_keep_public_requirements_and_guarantees() {
 #[test]
 fn a_generic_caller_uses_the_selected_maps_public_requirement() {
     let source = r#"
-trait Step<T> { machine next(value: T) -> T reaches none crashes none requires false; }
+trait Step<T> { machine next(value: T) -> T reaches none requires false; }
 Selected<T, Second> satisfies Step<T> {
-    machine next(value: T) -> T reaches none crashes none { value }
+    machine next(value: T) -> T reaches none { value }
 }
-machine forward<A, B>(value: A) -> A reaches none crashes none { Selected::<A, B>::next(value) }
-machine entry() -> u32 reaches none crashes none { forward::<u32, u32>(7) }
+machine forward<A, B>(value: A) -> A reaches none { Selected::<A, B>::next(value) }
+machine entry() -> u32 reaches none { forward::<u32, u32>(7) }
 "#;
     let positive = source.replace(" requires false", "");
     assert_named_invocation_value(
@@ -5005,7 +5001,7 @@ fn generic_named_map_full_subject_reads_unused_generic_requirement_headers() {
         "machine entry()",
         r#"
 trait Unused<Value> {
-    machine bad(input: Value) requires input > 0 crashes none;
+    machine bad(input: Value) requires input > 0;
 }
 machine entry()"#,
     );
@@ -5023,7 +5019,7 @@ machine entry()"#,
 fn a_boundary_call_uses_its_callers_type_argument() {
     let source = r#"
         boundary trait Transport {
-            machine keep<Item>(input: Item) -> Item reaches none crashes none;
+            machine keep<Item>(input: Item) -> Item reaches none;
         }
         machine relay<A, B>(second: B) -> B
         reaches Transport invokes Transport {
@@ -5040,7 +5036,7 @@ fn a_boundary_call_uses_its_callers_type_argument() {
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
     let bounded = r#"
         boundary trait Transport {
-            machine observe<Item [copy]>() reaches none crashes none;
+            machine observe<Item [copy]>() reaches none;
         }
         machine relay<A, B [copy]>() reaches Transport invokes Transport {
             Transport::observe::<B>();
@@ -5066,7 +5062,7 @@ domain Ticket::Stamped;
 domain Ticket::Other;
 data Envelope [copy] { left: Ticket in Stamped; right: Ticket in Other; }
 boundary trait Reading {
-    machine read(input: Envelope) -> Envelope reaches none crashes none;
+    machine read(input: Envelope) -> Envelope reaches none;
 }
 machine entry(input: Envelope) -> Envelope reaches Reading { Reading::read(input) }
 Provider satisfies Reading {

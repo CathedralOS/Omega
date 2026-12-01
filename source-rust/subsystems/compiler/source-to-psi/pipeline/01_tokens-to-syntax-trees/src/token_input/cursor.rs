@@ -554,6 +554,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         let Some(punctuation) = next.punctuation() else {
             return false;
         };
+        if punctuation == PunctuationKind::Question {
+            return false;
+        }
         if punctuation == PunctuationKind::LessEqual && self.at_contextual("reaches") {
             return false;
         }

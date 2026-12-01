@@ -130,7 +130,7 @@ machine build(builder: @mutable BuildPlan) {
     let lib_narrow = r#"
 public data Entry [copy] { at: u64; owner: u64; }
 public machine set_time(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 {
     entry.at = time;
 }
@@ -138,7 +138,7 @@ reaches none crashes none terminates
     let lib_widened = r#"
 public data Entry [copy] { at: u64; owner: u64; }
 public machine set_time(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 {
     entry.at = time;
     entry.owner = time;
@@ -170,12 +170,12 @@ ensures result == 42u64
     e.owner
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable e: |entry_lib|::Entry = |entry_lib|::Entry { at: 1u64, owner: 42u64 };
     let owner: u64 = verify_owner(e);
     transition owner == 42u64 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     let app_unconstrained = r#"
@@ -261,28 +261,28 @@ machine main() {
 fn generic_apply_and_forward_publish_write_frame_dependency_and_refuse_tampering() {
     let prelude = r#"
 public data Entry [copy] { at: u64; owner: u64; }
-public data UpdateEntry = machine(entry: @mutable Entry, time: u64) reaches none crashes none terminates;
+public data UpdateEntry = machine(entry: @mutable Entry, time: u64) reaches none;
 
 public machine set_time(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 {
     entry.at = time;
 }
 
 public machine reset_entry(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 {
     $entry = Entry { at: time, owner: 0u64 };
 }
 
 public machine apply<const F: UpdateEntry>(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 {
     F(entry, time);
 }
 
 public machine forward<const G: UpdateEntry>(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 {
     apply::<G>(entry, time);
 }
@@ -309,7 +309,7 @@ machine touch_whole(mutable e: Entry) {{
     apply::<reset_entry>(@mutable e, 5u64);
 }}
 
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let e1: Entry = Entry {{ at: 1u64, owner: 42u64 }};
     let e2: Entry = Entry {{ at: 2u64, owner: 42u64 }};
     let e3: Entry = Entry {{ at: 3u64, owner: 42u64 }};
@@ -318,7 +318,7 @@ machine main() crashes Trap {{
     touch_whole(e3);
     transition a == 42u64 && b == 42u64 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -460,23 +460,23 @@ fn static_requirement_call_takes_selected_conformer_published_frame() {
 public data Entry [copy] { at: u64; owner: u64; }
 
 public trait Updater {
-    machine update(entry: @mutable Entry, time: u64) reaches none crashes none terminates;
+    machine update(entry: @mutable Entry, time: u64) reaches none;
 }
 
 public TimeOnly satisfies Updater {
-    machine update(entry: @mutable Entry, time: u64) reaches none crashes none terminates {
+    machine update(entry: @mutable Entry, time: u64) reaches none {
         entry.at = time;
     }
 }
 
 public WholeEntry satisfies Updater {
-    machine update(entry: @mutable Entry, time: u64) reaches none crashes none terminates {
+    machine update(entry: @mutable Entry, time: u64) reaches none {
         $entry = Entry { at: time, owner: 0u64 };
     }
 }
 
 public machine run<const U: Updater>(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 {
     U::update(entry, time);
 }
@@ -490,12 +490,12 @@ ensures result == 42u64
     run::<TimeOnly>(@mutable e, 5u64);
     e.owner
 }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let e: Entry = Entry {{ at: 1u64, owner: 42u64 }};
     let owner: u64 = check_time_only(e);
     transition owner == 42u64 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -524,11 +524,11 @@ machine main() {{}}
 fn runtime_callable_and_boundary_use_ceiling_while_ensures_old_returns_value_fact() {
     let runtime_without_ensures = r#"
 public data Entry [copy] { at: u64; owner: u64; }
-public data Op = machine(entry: @mutable Entry, time: u64) reaches none crashes none terminates;
+public data Op = machine(entry: @mutable Entry, time: u64) reaches none;
 public data Holder { op: Op; }
 
 public machine set_time(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 {
     entry.at = time;
 }
@@ -557,12 +557,12 @@ machine main() {
     let runtime_with_ensures = r#"
 public data Entry [copy] { at: u64; owner: u64; }
 public data PreservingOp = machine(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 ensures entry.owner == old(entry.owner);
 public data Holder { op: PreservingOp; }
 
 public machine set_time(entry: @mutable Entry, time: u64)
-reaches none crashes none terminates
+reaches none
 ensures entry.owner == old(entry.owner)
 {
     entry.at = time;
@@ -577,13 +577,13 @@ ensures result == 42u64
     e.owner
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let h: Holder = Holder { op: set_time };
     let e: Entry = Entry { at: 1u64, owner: 42u64 };
     let owner: u64 = call_preserving(@h, e);
     transition owner == 42u64 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(runtime_with_ensures);
@@ -606,10 +606,10 @@ machine build(builder: @mutable BuildPlan) {
     let boundary_without_ensures = r#"
 public data Entry [copy] { at: u64; owner: u64; }
 public boundary trait EntryClock {
-    machine stamp(entry: @mutable Entry, time: u64) reaches none crashes none terminates;
+    machine stamp(entry: @mutable Entry, time: u64) reaches none;
 }
 public LocalClock satisfies EntryClock {
-    machine stamp(entry: @mutable Entry, time: u64) reaches none crashes none terminates {
+    machine stamp(entry: @mutable Entry, time: u64) reaches none {
         entry.at = time;
     }
 }
@@ -645,12 +645,12 @@ machine main() {
 public data Entry [copy] { at: u64; owner: u64; }
 public boundary trait EntryClock {
     machine stamp(entry: @mutable Entry, time: u64)
-    reaches none crashes none terminates
+    reaches none
     ensures entry.owner == old(entry.owner);
 }
 public LocalClock satisfies EntryClock {
     machine stamp(entry: @mutable Entry, time: u64)
-    reaches none crashes none terminates
+    reaches none
     ensures entry.owner == old(entry.owner)
     {
         entry.at = time;
@@ -663,12 +663,12 @@ ensures result == 42u64
     EntryClock::stamp(@mutable e, 5u64);
     e.owner
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let e: Entry = Entry { at: 1u64, owner: 42u64 };
     let owner: u64 = call_boundary(e);
     transition owner == 42u64 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     let pos_dir = program::project::stage(
@@ -702,7 +702,7 @@ fn atomic_store_through_shared_reference_appears_in_published_frame() {
 public data SharedEntry { counter: AtomicU64; owner: u64; }
 
 public machine bump(entry: @SharedEntry, value: u64)
-reaches none crashes none terminates
+reaches none
 {
     entry.counter.store(value, Publish);
 }
@@ -715,14 +715,14 @@ ensures result == 42u64
     entry.owner
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable e: SharedEntry;
     e.owner = 42u64;
     let owner: u64 = verify_owner(@e);
     let count: u64 = e.counter.load(Receive);
     transition owner == 42u64 && count == 7u64 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(source);
@@ -746,7 +746,7 @@ public data SmallVec [copy] { buf: [u64; 4]; len: u64; }
 public data Entry [copy] { at: u64; owner: u64; }
 
 public machine push_fresh(vec: @mutable SmallVec, value: u64)
-reaches none crashes none terminates
+reaches none
 {
     let mutable fresh: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     fresh[0] = value;
@@ -754,7 +754,7 @@ reaches none crashes none terminates
 }
 
 public machine local_only_scalar(n: u64) -> u64
-reaches none crashes none terminates
+reaches none
 {
     let mutable x: u64 = n;
     x = 7u64;
@@ -762,7 +762,7 @@ reaches none crashes none terminates
 }
 
 public machine local_only_struct(entry: @mutable Entry) -> u64
-reaches none crashes none terminates
+reaches none
 {
     let mutable scratch: Entry = Entry { at: 1u64, owner: 2u64 };
     scratch.at = 9u64;
@@ -777,7 +777,7 @@ ensures result == 52u64
     e.at + e.owner
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable v: SmallVec = SmallVec { buf: [0u64, 0u64, 0u64, 0u64], len: 0u64 };
     push_fresh(@mutable v, 19u64);
     let s: u64 = local_only_scalar(3u64);
@@ -788,7 +788,7 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(source);
@@ -823,7 +823,7 @@ public data SlotBox [copy] { items: [u64; 4]; owner: u64; }
 
 public machine touch_element(slots: @mutable SlotBox, index: u64)
 requires index < 4u64
-reaches none crashes none terminates
+reaches none
 {
     let saved: u64 = slots.items[index];
     slots.items[index] = 99u64;
@@ -840,12 +840,12 @@ ensures result == 42u64
     slots.owner
 }}
 
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let slots: SlotBox = SlotBox {{ items: [1u64, 7u64, 3u64, 4u64], owner: 42u64 }};
     let owner: u64 = keep_owner(slots);
     transition owner == 42u64 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );

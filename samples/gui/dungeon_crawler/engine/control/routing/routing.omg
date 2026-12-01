@@ -7,7 +7,6 @@ use {omega}/language/core/iteration.omg;
 use {omega}/language/core/nat.omg;
 
 public machine clear_intents<const Actors: u64>(intents: @mutable |control_state|::IntentSet<Actors>)
-terminates
 requires Actors >= 1 {
     |iteration|::for_each::<|control_state|::Command, clear_command>(@mutable intents.items[..]);
 }
@@ -19,12 +18,11 @@ satisfies |iteration|::ElementStep<|control_state|::Command>::apply {
 }
 
 public machine route_autonomy(controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>, actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, clock: |clock|::FrameClock)
-terminates {
+ {
     route_autonomous_bindings(controls, actors, intents, clock, 0, controls.count);
 }
 
 machine route_autonomous_bindings(controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>, actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, clock: |clock|::FrameClock, index: u64, remaining: u64)
-terminates
 terminates by remaining -> |nat|::Nat::Descending {
     transition remaining > 0 && index < |configuration|::CONTROLLER_CAPACITY { true -> head(controls, actors, intents, clock, index, remaining), _ -> done() }
     machine head(controls: @|control_state|::ControllerSet<|configuration|::CONTROLLER_CAPACITY, |configuration|::ACTOR_CAPACITY>, actors: @|state_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @mutable |control_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, clock: |clock|::FrameClock, index: u64, remaining: u64)
@@ -57,7 +55,6 @@ terminates by remaining -> |nat|::Nat::Descending {
 }
 
 public machine route_input<const Bindings: u64, const Actors: u64>(controls: @|control_state|::ControllerSet<Bindings, Actors>, intents: @mutable |control_state|::IntentSet<Actors>, device: u32, command: |control_state|::Command)
-terminates
 requires Bindings >= 1 && Actors >= 1 {
     transition controls.count > 0 {
         true -> route_bindings::<Actors>(@controls.bindings[..controls.count], intents, device, command),
@@ -79,7 +76,6 @@ requires Actors >= 1 && bindings.length > 0 {
 }
 
 machine route_binding<const Actors: u64>(binding: |control_state|::ControllerBinding<Actors>, intents: @mutable |control_state|::IntentSet<Actors>, device: u32, command: |control_state|::Command)
-terminates
 requires Actors >= 1 {
     let source: |control_state|::ControlSource<Actors> = binding.source;
     transition source {

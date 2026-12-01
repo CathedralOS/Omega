@@ -15,7 +15,7 @@ machine probe() -> bool {
     bytes[2] = 99;
     relay(view, original)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let accepted: bool = probe();
     transition accepted { true -> done(), false -> bad() }
     machine done() {}

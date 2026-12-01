@@ -23,7 +23,7 @@ public boundary trait Transfer {
     reaches none
     ensures result in Owned, |proof|::Identity::<|content|::CountedQuantity<Bytes>>(
         Owned::measure(old(@input)), Owned::measure(@result))
-    crashes none;
+;
 }
 machine relay(input: Region in Owned) -> Region { Transfer::pass(input) }
 "#;
@@ -242,7 +242,7 @@ fn selected_provider_must_return_the_promised_input_under_its_result_field() {
     let definitions = definitions.replace("data Region {", "data Region [linear] {");
     let header = r#"machine pass(first: Region in Owned, second: Region in Owned) -> Pair
         reaches none ensures result.left in Owned, |proof|::Identity::<|content|::CountedQuantity<Bytes>>(
-            Owned::measure(old(@first)), Owned::measure(@result.left)) crashes none"#;
+            Owned::measure(old(@first)), Owned::measure(@result.left))"#;
     let checked = |supplied: &str, left: &str, right: &str| {
         let source = format!(
             r#"{definitions}

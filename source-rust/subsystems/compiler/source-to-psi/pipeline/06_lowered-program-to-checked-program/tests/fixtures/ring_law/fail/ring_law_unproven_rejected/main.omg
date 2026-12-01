@@ -3,7 +3,7 @@ use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/foundation.omg as proof;
 data Peano { case Zero; case Succ(pred: Peano); }
 trait RingOps2<T> {
-    machine add(a: T, b: T) -> T reaches none crashes none terminates;
+    machine add(a: T, b: T) -> T reaches none;
     machine add_assoc(a: T, b: T, c: T)
     ensures |proof|::Identity::<T>(add(add(a, b), c), add(a, add(b, c)));
 }

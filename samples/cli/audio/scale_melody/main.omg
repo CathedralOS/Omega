@@ -82,12 +82,12 @@ machine render(main: @mutable Main) reaches |process_authority|::StandardOutput 
     main.buffer[43] = 0;
 
     main.note = 0;
-    transition { _ -> block notes(main) }
+    transition { _ -> blocks? notes(main) }
 
-    machine notes(main: @mutable Main) {
-        transition main.note >= 0 && main.note < 8 { true -> block pick(main), _ -> block write_file(main) }
+    machine notes(main: @mutable Main) blocks? {
+        transition main.note >= 0 && main.note < 8 { true -> blocks? pick(main), _ -> blocks? write_file(main) }
     }
-    machine pick(main: @mutable Main) {
+    machine pick(main: @mutable Main) blocks? {
         // Samples per cycle for C4..C5 at 8000 Hz.
         main.period = match main.note {
             0 -> 31,
@@ -101,35 +101,35 @@ machine render(main: @mutable Main) reaches |process_authority|::StandardOutput 
         };
         main.half = main.period / 2;
         main.i = main.note * 2000;
-        transition { _ -> block within(main) }
+        transition { _ -> blocks? within(main) }
     }
-    machine within(main: @mutable Main) {
+    machine within(main: @mutable Main) blocks? {
         // Note index 0..7 narrows i to 0..15999 one product step at a time.
-        transition main.i >= 0 && main.i < 16000 { true -> block position(main), _ -> block next_note(main) }
+        transition main.i >= 0 && main.i < 16000 { true -> blocks? position(main), _ -> blocks? next_note(main) }
     }
-    machine position(main: @mutable Main) {
+    machine position(main: @mutable Main) blocks? {
         // End of the current 2000-sample block for this note.
         main.phase = main.i - main.note * 2000;
-        transition main.phase < 2000 && main.period > 0 { true -> block sample(main), _ -> block next_note(main) }
+        transition main.phase < 2000 && main.period > 0 { true -> blocks? sample(main), _ -> blocks? next_note(main) }
     }
-    machine sample(main: @mutable Main) {
+    machine sample(main: @mutable Main) blocks? {
         main.phase = main.phase % main.period;
         main.byte = match main.phase < main.half { true -> 192, _ -> 64 };
         main.buffer[main.i + 44] = main.byte;
         main.i = main.i + 1;
-        transition { _ -> block within(main) }
+        transition { _ -> blocks? within(main) }
     }
-    machine next_note(main: @mutable Main) {
+    machine next_note(main: @mutable Main) blocks? {
         main.note = main.note + 1;
-        transition { _ -> block notes(main) }
+        transition { _ -> blocks? notes(main) }
     }
 
-    machine write_file(main: @mutable Main) {
-        main.n = block |output|::WavOutput::write_wav("scale_melody.wav" as + |paths|::Path, @main.buffer[..]);
-        transition main.n == 16044 { true -> block play_it(main), _ -> bad(main) }
+    machine write_file(main: @mutable Main) blocks? {
+        main.n = blocks? |output|::WavOutput::write_wav("scale_melody.wav" as + |paths|::Path, @main.buffer[..]);
+        transition main.n == 16044 { true -> blocks? play_it(main), _ -> bad(main) }
     }
-    machine play_it(main: @mutable Main) {
-        main.rc = block |audio_playback|::AudioPlayback::play(@main.buffer[0], 16044, @main.buffer[44], 16000);
+    machine play_it(main: @mutable Main) blocks? {
+        main.rc = blocks? |audio_playback|::AudioPlayback::play(@main.buffer[0], 16044, @main.buffer[44], 16000);
         transition main.rc == 0 { true -> good(main), _ -> play_failed(main) }
     }
     machine good(main: @mutable Main) {
@@ -176,5 +176,5 @@ machine render(main: @mutable Main) reaches |process_authority|::StandardOutput 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_authority|::StandardOutput + |output|::WavOutput + |audio_playback|::AudioPlayback + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |process_exit|::ProcessExit {
     let mutable entry_storage: Main;
-    block render(@mutable entry_storage);
+    blocks? render(@mutable entry_storage);
 }

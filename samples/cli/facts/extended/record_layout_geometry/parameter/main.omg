@@ -11,7 +11,7 @@ machine receive_geometry(geometry: u64) -> u64 {
     geometry
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = size_of::<PaddedFrame>();
     let a: u64 = align_of::<PaddedFrame>();
     let extra: u64 = align_of::<u32>();

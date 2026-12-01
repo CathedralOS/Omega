@@ -74,8 +74,8 @@ fn judged_parts(
 fn declaration_only_library_checks_requirements_without_an_executable_machine() {
     let result = judged(
         "public boundary trait TimeHost {
-            machine ticks() -> u64 reaches none crashes none;
-            machine frequency() -> u64 reaches none crashes none;
+            machine ticks() -> u64 reaches none;
+            machine frequency() -> u64 reaches none;
         }",
         false,
     );
@@ -195,8 +195,8 @@ fn specialized_callback_reach_keeps_omission_empty_and_named_services_distinct()
     ] {
         let text = format!(
             "boundary trait Output {{}}
-             data Observe = machine(value: u64) -> u64 {clause} crashes none;
-             machine read(value: u64) -> u64 reaches none crashes none {{ value }}
+             data Observe = machine(value: u64) -> u64 {clause};
+             machine read(value: u64) -> u64 reaches none {{ value }}
              machine choose<T>(operation: Observe, value: T) -> u64 {{ operation(47u64) }}
              machine main() -> u64 {{ choose::<u64>(read, 1u64) }}"
         );
@@ -252,7 +252,7 @@ fn specialized_callback_reach_keeps_omission_empty_and_named_services_distinct()
 fn declared_callback_lifetimes_bind_in_the_named_owners_parameter_identity() {
     fn named_key(left: &str, right: &str, captured: &str) -> String {
         let source = format!(
-            "public data Visit<'item,T> = machine(item: @'item T) -> u64 reaches none crashes none;
+            "public data Visit<'item,T> = machine(item: @'item T) -> u64 reaches none;
                               machine visit<{left},{right}>(callback: Visit<{captured},u64>) {{}}"
         );
         let program = typed(&source);
@@ -276,10 +276,10 @@ fn declared_callback_lifetimes_bind_in_the_named_owners_parameter_identity() {
 fn declared_callback_lifetimes_bind_in_the_requirement_parameter_identity() {
     fn requirement_key(first: &str, second: &str, captured: &str) -> String {
         let source = format!(
-            "public data Visit<'item,T> = machine(item: @'item T) -> u64 reaches none crashes none;
+            "public data Visit<'item,T> = machine(item: @'item T) -> u64 reaches none;
              public trait Hooks {{
                  machine attach<{first},{second}>(callback: Visit<{captured},u64>)
-                 reaches none crashes none;
+                 reaches none;
              }}"
         );
         let program = typed(&source);
@@ -370,7 +370,7 @@ fn whole_subject_acceptance_requires_every_generic_check_form() {
 #[test]
 fn a_later_generic_guarantee_rejection_prevents_whole_subject_acceptance() {
     let source = "machine unchanged<T>(value: u32) -> u32 \
-                  ensures result == value crashes none { value }\n";
+                  ensures result == value { value }\n";
     let accepted = judged(source, false);
     assert!(
         matches!(accepted, RouteVerdict::Accepted(_)),

@@ -62,7 +62,7 @@ data Cells {
 
 data CellsRef<'s> { cells: @'s Cells; }
 
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine fence_producer<'s>(r: CellsRef<'s>) -> u8 {
     r.cells.payload.store(0x1234_5678u64, NoOrdering);
@@ -85,11 +85,11 @@ machine fence_consumer<'s>(r: CellsRef<'s>) -> u8 {
 }
 
 machine run_fence_pair<'s>(c: @'s Cells, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: CellsRef<'s> = CellsRef { cells: c };
     let r1: u8 = match |activation|::prepare::<CellsRef<'s>, u8, fence_producer, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<CellsRef<'s>, u8, fence_producer>(move owner) {
+            match blocks? |activation|::step_fixed::<CellsRef<'s>, u8, fence_producer>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -98,7 +98,7 @@ blocks crashes Abort crashes Trap {
     let i2: CellsRef<'s> = CellsRef { cells: c };
     let r2: u8 = match |activation|::prepare::<CellsRef<'s>, u8, fence_consumer, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<CellsRef<'s>, u8, fence_consumer>(move owner) {
+            match blocks? |activation|::step_fixed::<CellsRef<'s>, u8, fence_consumer>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -107,7 +107,7 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-public machine main() blocks crashes Abort crashes Trap {
+public machine main() blocks? crashes? Abort crashes? Trap {
     let mutable c: Cells;
     // AtomicBool: store, swap, compare_exchange, compare_exchange_once
     c.b.store(false, Publish);
@@ -165,7 +165,7 @@ public machine main() blocks crashes Abort crashes Trap {
     c.published.store(false, NoOrdering);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let pair: u8 = block run_fence_pair(@c, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let pair: u8 = blocks? run_fence_pair(@c, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 
     let all_ok: bool = !b0 && b_cas_ok && b_once_ok
         && u8_prev == 5u8 && u8_now == 8u8
@@ -183,7 +183,7 @@ public machine main() blocks crashes Abort crashes Trap {
         false -> wrong()
     }
     machine ok() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
 

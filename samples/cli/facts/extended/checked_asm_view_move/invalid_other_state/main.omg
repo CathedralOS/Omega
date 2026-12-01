@@ -1,7 +1,7 @@
 // An x86 mov through a typed view index copies the indexed element by the place's ordinary assignment.
 // Expected exit: 0.
 data Cells { values: [u32; 2]; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cells: Cells = Cells { values: [7, 9] };
     transition { _ -> write(cells) }
     machine write(cells: Cells) {

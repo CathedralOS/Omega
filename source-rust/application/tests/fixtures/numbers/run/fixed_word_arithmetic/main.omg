@@ -9,7 +9,7 @@ machine remainder(x: u13) -> u13 { ((x as +Wrapping) % 5u13) as -Wrapping }
 machine halve(x: i13) -> i13 { x / 2i13 }
 machine modulo(x: i13) -> i13 { x % 5i13 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     match add(8191u13, 2u13) == 1u13
         && sub(-4096i13, 1i13) == 4095i13
         && mul(2048i13, 2i13) == -4096i13

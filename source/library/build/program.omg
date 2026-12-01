@@ -11,16 +11,14 @@ public data RunResult {
 boundary trait Launcher {
     machine launch_program(path: @[u8], arguments: @[@[u8]]) -> RunResult
         reaches |authority|::ProgramLaunch
-        blocks
-        crashes none
+        blocks?
         ensures !(result in RunResult::NotRun);
 }
 
 public machine launch_program(path: @[u8], arguments: @[@[u8]]) -> RunResult
     reaches |authority|::ProgramLaunch
-    blocks
-    crashes none
+    blocks?
     ensures !(result in RunResult::NotRun)
 {
-    block Launcher::launch_program(path, arguments)
+    blocks? Launcher::launch_program(path, arguments)
 }

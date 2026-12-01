@@ -12,7 +12,7 @@ requires count >= 10
     transition again { true -> first(count, false), _ -> (value) }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition first(12, true) == 7 && second(12, true) == 2 {
         true -> done(),
         _ -> bad()

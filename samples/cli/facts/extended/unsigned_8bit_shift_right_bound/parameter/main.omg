@@ -19,7 +19,7 @@ machine check_param(val: u8) -> u8
     verify_shifted(val)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u8 = 160;
     let shifted: u8 = compute_shift(val);
     let check: u8 = check_param(shifted);

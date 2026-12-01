@@ -48,7 +48,7 @@ machine compare(value: i32 in Counted) -> bool {
 
 data Main { hits: i32 in Wrapping; }
 
-machine Main::main(main: @mutable Main) crashes Trap {
+machine Main::main(main: @mutable Main) crashes? Trap {
     main.hits = 0;
     let flag: bool = compare(5);
     transition flag {
@@ -63,7 +63,7 @@ machine Main::main(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     Main::main(@mutable entry_storage);
 }

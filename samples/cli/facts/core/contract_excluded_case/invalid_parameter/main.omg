@@ -20,7 +20,7 @@ machine extract_flag<T>(v: Value<T>) -> T requires T == bool {
 machine probe(number: Value<i32>, other_number: Value<i32>, flag: Value<bool>, other_flag: Value<bool>) -> bool {
     extract_int(number) == 7 && extract_int(other_number) == 9 && extract_flag(flag) == true && extract_flag(other_flag) == false
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe(Value::Integer { value: 7 }, Value::Integer { value: 9 }, Value::Boolean { value: true }, Value::Boolean { value: false }) == true {
         true -> done(),
         _ -> bad()

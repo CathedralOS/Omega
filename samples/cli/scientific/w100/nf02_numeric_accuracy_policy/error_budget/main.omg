@@ -3,7 +3,7 @@ use {omega}/language/core/float/float.omg;
 use {omega}/language/core/float_accuracy/float_accuracy.omg;
 use {omega}/language/core/float_operations.omg;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let exact32: |float_accuracy|::SymmetricAnyTolerance32 = |float_accuracy|::SymmetricAnyTolerance32 { absolute: 0.0f32, relative: 0.0f32 };
     let infinity32: f32 = |float|::infinity::<f32>();
     let nan32: f32 = |float|::quiet_nan::<f32>();

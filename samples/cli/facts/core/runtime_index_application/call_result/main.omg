@@ -10,7 +10,7 @@ machine probe(input:u32)->u32 requires input>=9 && input<=10 {
  let indexed:Index<limit> = Index{value:8};
  indexed.value
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let first:u32=probe(9);
  let second:u32=probe(10);
  transition first==8 && second==8 { true->done(), _->bad() }

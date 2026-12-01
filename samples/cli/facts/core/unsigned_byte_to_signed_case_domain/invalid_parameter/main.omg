@@ -18,7 +18,7 @@ public machine consume(parcel: ByteParcel) -> i32 {
     }
 }
 public machine probe(parcel: ByteParcel) -> i32 { consume(parcel) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: i32 = probe(make(128u8));
     let second: i32 = probe(make(255u8));
     transition first == 127 && second == 0 && consume(ByteParcel::Empty) == -1 {
@@ -26,5 +26,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -24,7 +24,7 @@ requires direct == false
 const LEFT: f64 in Marked = 1.0;
 const RIGHT: f64 in Marked = 1.0;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let direct: bool = compare(LEFT, RIGHT);
     let matched: u64 = choose(LEFT, RIGHT);
     transition hold(direct) && matched == 11 {

@@ -10,7 +10,7 @@ requires $counter == 0
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Slot = match true {
         true -> Slot::Present { value: 17 },
         false -> Slot::Present { value: 17 }

@@ -150,14 +150,14 @@ fn an_untaken_arm_still_requires_its_supplied_backing() {
     let source = r#"use main.omg as app;
 use {omega}/language/core/program_image.omg as image;
 use {images}/main.omg as backing;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "untaken_readiness" };
     transition false {
-        true -> suspend unused(builder),
+        true -> suspends? unused(builder),
         false -> finish(builder)
     }
-    machine unused(builder: @mutable BuildPlan) suspends {
-        suspend Build::await_provider::<|image|::ProgramImage, |backing|::TestImage>(builder);
+    machine unused(builder: @mutable BuildPlan) suspends? {
+        suspends? Build::await_provider::<|image|::ProgramImage, |backing|::TestImage>(builder);
     }
     machine finish(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main); }
 }
@@ -177,11 +177,11 @@ fn a_newly_installed_wait_runs_on_the_receivers_disjoint_private_cell() {
     );
     let source = r#"use main.omg as app;
 use {images}/main.omg as signals;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "deferred_wait" };
     let mutable signal: |signals|::Signal;
     signal.word.store(0, Publish);
-    suspend Build::await_provider::<|signals|::Wait, |signals|::ObservedWait>(builder);
+    suspends? Build::await_provider::<|signals|::Wait, |signals|::ObservedWait>(builder);
     |signals|::Wait::until_clear(@signal);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }"#;

@@ -18,7 +18,7 @@ machine produce<'input>(input: @'input [u8]) -> BorrowedCase<'input> {
     }
 }
 machine forward<'input>(input: @'input [u8]) -> BorrowedCase<'input> { produce(input) }
-boundary trait Inspect { machine selected(input: @[u8]) -> u64 reaches none crashes none; }
+boundary trait Inspect { machine selected(input: @[u8]) -> u64 reaches none; }
 WindowsInspect satisfies Inspect {
     machine selected(input: @[u8]) -> u64 {
 
@@ -119,7 +119,7 @@ LinuxArmInspect satisfies Inspect {
 
     }
 }
-machine main() reaches Inspect crashes Trap {
+machine main() reaches Inspect crashes? Trap {
     let bytes: [u8; 4] = [3u8, 11u8, 29u8, 47u8];
     transition Inspect::selected(@bytes[..]) == 3u64 {
         true -> done(),

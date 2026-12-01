@@ -84,21 +84,21 @@ use posix_byte_view_calling.omg as byte_views;
 public boundary trait LinuxFileIo: |abi|::Calling<|byte_views|::{calling}> {{
     machine openat(dirfd: i32, path: @[u8; 4], flags: i32, mode: i32) -> i32
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine fstat(fd: i32, buf: @mutable [u8; 144]) -> i32
     reaches |fs|::FilesystemMetadataQuery
-    crashes none;
+;
     machine close(fd: i32) -> i32
     reaches none
-    crashes none;
+;
     machine dup(fd: i32) -> i32
     reaches none
-    crashes none;
+;
 }}
 
 machine main()
 reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
-crashes none {{
+ {{
 {body}
 }}
 "#
@@ -113,12 +113,12 @@ const LINUX_POSITIVE_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 109, 0];
     }
     machine inspect_and_close(fd: i32)
     reaches |fs|::FilesystemMetadataQuery
-    crashes none {
+     {
         let mutable stat: [u8; 144];
         let _rc: i32 = LinuxFileIo::fstat(fd, @mutable stat);
         let _closed: i32 = LinuxFileIo::close(fd);
     }
-    machine done() crashes none {}"#;
+    machine done() {}"#;
 
 const LINUX_FORGED_BODY: &str = r#"    let _closed: i32 = LinuxFileIo::close(3);"#;
 
@@ -132,11 +132,11 @@ const LINUX_DOUBLE_CLOSE_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 109, 
         true -> close_twice(fd),
         false -> done()
     }
-    machine close_twice(fd: i32) crashes none {
+    machine close_twice(fd: i32) {
         let _first: i32 = LinuxFileIo::close(fd);
         let _second: i32 = LinuxFileIo::close(fd);
     }
-    machine done() crashes none {}"#;
+    machine done() {}"#;
 
 const LINUX_USE_AFTER_CLOSE_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 109, 0];
     let fd: i32 = LinuxFileIo::openat(-100, @path, 0, 0);
@@ -146,12 +146,12 @@ const LINUX_USE_AFTER_CLOSE_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 10
     }
     machine close_then_query(fd: i32)
     reaches |fs|::FilesystemMetadataQuery
-    crashes none {
+     {
         let _closed: i32 = LinuxFileIo::close(fd);
         let mutable stat: [u8; 144];
         let _rc: i32 = LinuxFileIo::fstat(fd, @mutable stat);
     }
-    machine done() crashes none {}"#;
+    machine done() {}"#;
 
 const LINUX_DUP_BETWEEN_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 109, 0];
     let fd: i32 = LinuxFileIo::openat(-100, @path, 0, 0);
@@ -159,11 +159,11 @@ const LINUX_DUP_BETWEEN_BODY: &str = r#"    let path: [u8; 4] = [47, 116, 109, 0
         true -> dup_then_close(fd),
         false -> done()
     }
-    machine dup_then_close(fd: i32) crashes none {
+    machine dup_then_close(fd: i32) {
         let _alias: i32 = LinuxFileIo::dup(fd);
         let _closed: i32 = LinuxFileIo::close(fd);
     }
-    machine done() crashes none {}"#;
+    machine done() {}"#;
 
 #[test]
 fn linux_x86_64_and_arm64_classify_bounded_close_and_refuse_unproved_twins() {
@@ -285,21 +285,21 @@ fn darwin_main(body: &str) -> String {
 public boundary trait DarwinFileIo {{
     machine c_open(path: @[u8; 4], flags: i32) -> i32
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine c_fstat(fd: i32, buf: @mutable [u8; 144]) -> i32
     reaches |fs|::FilesystemMetadataQuery
-    crashes none;
+;
     machine c_close(fd: i32) -> i32
     reaches none
-    crashes none;
+;
     machine c_dup(fd: i32) -> i32
     reaches none
-    crashes none;
+;
 }}
 
 machine main()
 reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
-crashes none {{
+ {{
 {body}
 }}
 "#
@@ -316,12 +316,12 @@ fn macos_arm64_classifies_bounded_close_and_refuses_unproved_twins() {
     }
     machine inspect_and_close(fd: i32)
     reaches |fs|::FilesystemMetadataQuery
-    crashes none {
+     {
         let mutable stat: [u8; 144];
         let _rc: i32 = DarwinFileIo::c_fstat(fd, @mutable stat);
         let _closed: i32 = DarwinFileIo::c_close(fd);
     }
-    machine done() crashes none {}"#;
+    machine done() {}"#;
 
     emit_program(
         "macos-bounded-close-ok",
@@ -338,11 +338,11 @@ fn macos_arm64_classifies_bounded_close_and_refuses_unproved_twins() {
         true -> dup_and_close(fd),
         false -> done()
     }
-    machine dup_and_close(fd: i32) crashes none {
+    machine dup_and_close(fd: i32) {
         let _alias: i32 = DarwinFileIo::c_dup(fd);
         let _closed: i32 = DarwinFileIo::c_close(fd);
     }
-    machine done() crashes none {}"#;
+    machine done() {}"#;
 
     for (label, body) in [("forged", forged), ("dup", dup_between)] {
         let err = emit_program(
@@ -399,18 +399,18 @@ public boundary trait WinFileIo {{
         template: u64
     ) -> i64
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine c_final_path(handle: i64, buf: @mutable [u16; 4], len: u32, flags: u32) -> u32
     reaches |fs|::FilesystemMetadataQuery
-    crashes none;
+;
     machine c_close_handle(handle: i64) -> i32
     reaches none
-    crashes none;
+;
 }}
 
 machine main()
 reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation
-crashes none {{
+ {{
 {body}
 }}
 "#
@@ -429,12 +429,12 @@ fn windows_x86_64_and_arm64_classify_bounded_close_handle_and_refuse_delete_on_c
     }
     machine inspect_and_close(handle: i64)
     reaches |fs|::FilesystemMetadataQuery
-    crashes none {
+     {
         let mutable out: [u16; 4];
         let _len: u32 = WinFileIo::c_final_path(handle, @mutable out, 4, 0);
         let _closed: i32 = WinFileIo::c_close_handle(handle);
     }
-    machine done() crashes none {}"#;
+    machine done() {}"#;
 
     let delete_on_close = r#"    let path: [u16; 4] = [67, 58, 92, 0];
     let handle: i64 = WinFileIo::c_create_file(@path, 0, 7, 0, 3, 67108992, 0);
@@ -442,10 +442,10 @@ fn windows_x86_64_and_arm64_classify_bounded_close_handle_and_refuse_delete_on_c
         true -> close_it(handle),
         false -> done()
     }
-    machine close_it(handle: i64) crashes none {
+    machine close_it(handle: i64) {
         let _closed: i32 = WinFileIo::c_close_handle(handle);
     }
-    machine done() crashes none {}"#;
+    machine done() {}"#;
 
     let partial_check = r#"    let path: [u16; 4] = [67, 58, 92, 0];
     let handle: i64 = WinFileIo::c_create_file(@path, 0, 7, 0, 3, 33554560, 0);
@@ -453,10 +453,10 @@ fn windows_x86_64_and_arm64_classify_bounded_close_handle_and_refuse_delete_on_c
         true -> close_it(handle),
         false -> done()
     }
-    machine close_it(handle: i64) crashes none {
+    machine close_it(handle: i64) {
         let _closed: i32 = WinFileIo::c_close_handle(handle);
     }
-    machine done() crashes none {}"#;
+    machine done() {}"#;
 
     let forged = r#"    let _closed: i32 = WinFileIo::c_close_handle(4);"#;
 

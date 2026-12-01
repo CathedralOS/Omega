@@ -5,7 +5,7 @@ domain Token::Ready established by Transfer::transfer;
 boundary trait Transfer {
     machine transfer(input: Token in Ready, other: Token) -> Token
     reaches none
-    ensures result in Ready crashes none;
+    ensures result in Ready;
 }
 Adapter satisfies Transfer {
     machine transfer(input: Token in Ready, other: Token) -> Token

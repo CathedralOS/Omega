@@ -9,7 +9,7 @@ machine probe(mutable value: Pair) -> bool {
     let current: address = address_of(@value);
     original != 0 && original == forwarded && original == current && value.left == 13
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe(Pair { left: 7, right: 11 }) { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

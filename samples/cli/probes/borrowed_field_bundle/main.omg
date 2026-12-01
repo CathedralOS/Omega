@@ -35,7 +35,7 @@ machine exercise<'storage>(pair: @'storage mutable Pair) -> bool {
     captured && pair.first.value == 47 && pair.second.value == 31 && pair.marker == 42
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pair: Pair;
     transition exercise(@mutable pair) {
         true -> done(),

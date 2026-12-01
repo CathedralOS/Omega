@@ -4,7 +4,7 @@
 
 machine store(r: @write f64) { $r = 6.0 / 8.0; let _x: f64 = $r; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable slot: f64;
     store(@write slot);
     transition { _ -> compare(slot) }

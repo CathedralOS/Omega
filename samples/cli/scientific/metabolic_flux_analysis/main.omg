@@ -8,59 +8,59 @@ use {system}/console.omg;
 // Expected exit: 0 for input.txt; exact rational / HiGHS oracle in validation/.
 
 data Application { reader: |input|::Reader; solver: |solver|::Solver; }
-machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
-    let metabolites: |input|::Number = block |input|::number(@mutable application.reader);
-    let reactions: |input|::Number = block |input|::number(@mutable application.reader);
-    let biomass: |input|::Number = block |input|::number(@mutable application.reader);
+machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+    let metabolites: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let reactions: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let biomass: |input|::Number = blocks? |input|::number(@mutable application.reader);
     transition metabolites.valid && reactions.valid && biomass.valid &&
         metabolites.value >= 2000000000 && metabolites.value <= 4000000000 && metabolites.value % 1000000000 == 0 &&
         reactions.value >= 3000000000 && reactions.value <= 6000000000 && reactions.value % 1000000000 == 0 &&
         biomass.value >= 0 && biomass.value < reactions.value && biomass.value % 1000000000 == 0 {
-        true -> block configure(application, metabolites.value, reactions.value, biomass.value),
+        true -> blocks? configure(application, metabolites.value, reactions.value, biomass.value),
         _ -> invalid(application)
     }
     machine invalid(application: @mutable Application) {
         |console|::Console::write_line("ERROR input"); |process_exit|::ProcessExit::exit_process(10);
     }
-    machine configure(application: @mutable Application, metabolites: i64 in Wrapping, reactions: i64 in Wrapping, biomass: i64 in Wrapping) {
+    machine configure(application: @mutable Application, metabolites: i64 in Wrapping, reactions: i64 in Wrapping, biomass: i64 in Wrapping) blocks? {
         application.solver.metabolites = |numeric_conversion|::narrow_i64_to_i32_wrapping((metabolites / 1000000000) as i64) as i32 +Wrapping;
         application.solver.reactions = |numeric_conversion|::narrow_i64_to_i32_wrapping((reactions / 1000000000) as i64) as i32 +Wrapping;
         application.solver.biomass = |numeric_conversion|::narrow_i64_to_i32_wrapping((biomass / 1000000000) as i64) as i32 +Wrapping;
-        transition { _ -> block matrix_row(application, 0, 0) }
+        transition { _ -> blocks? matrix_row(application, 0, 0) }
     }
-    machine matrix_row(application: @mutable Application, row: i32 in Wrapping, column: i32 in Wrapping) {
-        transition row < application.solver.metabolites { true -> block matrix_column(application, row, column), _ -> block bound(application, 0) }
+    machine matrix_row(application: @mutable Application, row: i32 in Wrapping, column: i32 in Wrapping) blocks? {
+        transition row < application.solver.metabolites { true -> blocks? matrix_column(application, row, column), _ -> blocks? bound(application, 0) }
     }
-    machine matrix_column(application: @mutable Application, row: i32 in Wrapping, column: i32 in Wrapping) {
-        transition column < application.solver.reactions { true -> block coefficient(application, row, column), _ -> block matrix_row(application, row + 1, 0) }
+    machine matrix_column(application: @mutable Application, row: i32 in Wrapping, column: i32 in Wrapping) blocks? {
+        transition column < application.solver.reactions { true -> blocks? coefficient(application, row, column), _ -> blocks? matrix_row(application, row + 1, 0) }
     }
-    machine coefficient(application: @mutable Application, row: i32 in Wrapping, column: i32 in Wrapping) {
-        let value: |input|::Number = block |input|::number(@mutable application.reader);
+    machine coefficient(application: @mutable Application, row: i32 in Wrapping, column: i32 in Wrapping) blocks? {
+        let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid && value.value >= -3000000000 && value.value <= 3000000000 && value.value % 1000000000 == 0 {
-            true -> block coefficient_store(application, row, column, value.value), _ -> invalid(application)
+            true -> blocks? coefficient_store(application, row, column, value.value), _ -> invalid(application)
         }
     }
-    machine coefficient_store(application: @mutable Application, row: i32 in Wrapping, column: i32 in Wrapping, value: i64 in Wrapping) {
+    machine coefficient_store(application: @mutable Application, row: i32 in Wrapping, column: i32 in Wrapping, value: i64 in Wrapping) blocks? {
         |solver|::write_matrix(@mutable application.solver.matrix, row * 6 + column, value / 1000000000);
-        transition { _ -> block matrix_row(application, row, column + 1) }
+        transition { _ -> blocks? matrix_row(application, row, column + 1) }
     }
-    machine bound(application: @mutable Application, index: i32 in Wrapping) {
-        transition index < application.solver.reactions { true -> block bounds(application, index), _ -> block finish(application) }
+    machine bound(application: @mutable Application, index: i32 in Wrapping) blocks? {
+        transition index < application.solver.reactions { true -> blocks? bounds(application, index), _ -> blocks? finish(application) }
     }
-    machine bounds(application: @mutable Application, index: i32 in Wrapping) {
-        let lower: |input|::Number = block |input|::number(@mutable application.reader);
-        let upper: |input|::Number = block |input|::number(@mutable application.reader);
+    machine bounds(application: @mutable Application, index: i32 in Wrapping) blocks? {
+        let lower: |input|::Number = blocks? |input|::number(@mutable application.reader);
+        let upper: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition lower.valid && upper.valid && lower.value >= 0 && lower.value <= upper.value && upper.value <= 10000000000 {
-            true -> block bound_store(application, index, lower.value, upper.value), _ -> invalid(application)
+            true -> blocks? bound_store(application, index, lower.value, upper.value), _ -> invalid(application)
         }
     }
-    machine bound_store(application: @mutable Application, index: i32 in Wrapping, lower: i64 in Wrapping, upper: i64 in Wrapping) {
+    machine bound_store(application: @mutable Application, index: i32 in Wrapping, lower: i64 in Wrapping, upper: i64 in Wrapping) blocks? {
         |solver|::write_six(@mutable application.solver.lower, index, lower);
         |solver|::write_six(@mutable application.solver.upper, index, upper);
-        transition { _ -> block bound(application, index + 1) }
+        transition { _ -> blocks? bound(application, index + 1) }
     }
-    machine finish(application: @mutable Application) {
-        let complete: bool = block |input|::ended(@mutable application.reader);
+    machine finish(application: @mutable Application) blocks? {
+        let complete: bool = blocks? |input|::ended(@mutable application.reader);
         transition complete { true -> optimize(application), _ -> invalid(application) }
     }
     machine optimize(application: @mutable Application) {
@@ -109,7 +109,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Application;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

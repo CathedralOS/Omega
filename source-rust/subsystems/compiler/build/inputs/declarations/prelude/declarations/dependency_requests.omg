@@ -10,24 +10,24 @@ public data Source<'storage> {
 // Executed project requests cross one compiler-issued host protocol. Source
 // variants are decomposed by ordinary Omega code, not a host syntax visitor.
 public boundary trait BuildRequestOperations {
-    machine copy_bytes<'storage>(builder: @BuildPlan<'storage>, bytes: @[u8]) -> @'storage [u8] reaches none crashes none;
-    machine extend_workspace(builder: @BuildPlan, prefix: WorkspaceMembers, path: @[u8]) -> WorkspaceMembers reaches none crashes none;
-    machine artifact_only(builder: @BuildPlan) reaches none crashes none;
-    machine register_path_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none crashes none;
-    machine register_bundled_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], name: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none crashes none;
-    machine register_git_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none crashes none;
-    machine input_binding(builder: @BuildPlan, alias: @[u8]) -> PackageBinding reaches none crashes none;
-    machine inherit_network() -> DependencyOptions reaches none crashes none;
-    machine delegate_programs(builder: @BuildPlan, prior: DependencyOptions, paths: @[@[u8]]) -> DependencyOptions reaches none crashes none;
-    machine remap_directory(builder: @BuildPlan, prior: DependencyOptions, from: @[u8], to: @[u8]) -> DependencyOptions reaches none crashes none;
-    machine extend_reach(builder: @BuildPlan, prior: DependencyOptions, service: BoundaryServiceReference) -> DependencyOptions reaches none crashes none;
-    machine add_binding(builder: @BuildPlan, binding: PackageBinding, max_reach: DependencyOptions) -> DependencyRegistration reaches none crashes none;
-    machine validate_binding(builder: @BuildPlan, binding: PackageBinding) reaches none crashes none;
-    machine validate_dependency(builder: @BuildPlan, registered: DependencyRegistration) reaches none crashes none;
-    machine prepare_dependency(builder: @BuildPlan, registered: DependencyRegistration) reaches none crashes none suspends;
-    machine configure_test_engine(group: @mutable TestGroupSettings, target: u64, engine: u64, policy: u64) reaches none crashes none;
-    machine configure_test_fixture(group: @mutable TestGroupSettings, setting: u64, path: @[u8], bytes: @[u8]) reaches none crashes none;
-    machine write_log(log: @BuildLog, text: @[u8]) reaches none crashes none;
+    machine copy_bytes<'storage>(builder: @BuildPlan<'storage>, bytes: @[u8]) -> @'storage [u8] reaches none;
+    machine extend_workspace(builder: @BuildPlan, prefix: WorkspaceMembers, path: @[u8]) -> WorkspaceMembers reaches none;
+    machine artifact_only(builder: @BuildPlan) reaches none;
+    machine register_path_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none;
+    machine register_bundled_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], name: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none;
+    machine register_git_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none;
+    machine input_binding(builder: @BuildPlan, alias: @[u8]) -> PackageBinding reaches none;
+    machine inherit_network() -> DependencyOptions reaches none;
+    machine delegate_programs(builder: @BuildPlan, prior: DependencyOptions, paths: @[@[u8]]) -> DependencyOptions reaches none;
+    machine remap_directory(builder: @BuildPlan, prior: DependencyOptions, from: @[u8], to: @[u8]) -> DependencyOptions reaches none;
+    machine extend_reach(builder: @BuildPlan, prior: DependencyOptions, service: BoundaryServiceReference) -> DependencyOptions reaches none;
+    machine add_binding(builder: @BuildPlan, binding: PackageBinding, max_reach: DependencyOptions) -> DependencyRegistration reaches none;
+    machine validate_binding(builder: @BuildPlan, binding: PackageBinding) reaches none;
+    machine validate_dependency(builder: @BuildPlan, registered: DependencyRegistration) reaches none;
+    machine prepare_dependency(builder: @BuildPlan, registered: DependencyRegistration) reaches none suspends?;
+    machine configure_test_engine(group: @mutable TestGroupSettings, target: u64, engine: u64, policy: u64) reaches none;
+    machine configure_test_fixture(group: @mutable TestGroupSettings, setting: u64, path: @[u8], bytes: @[u8]) reaches none;
+    machine write_log(log: @BuildLog, text: @[u8]) reaches none;
 }
 // Configured dependency description
 // (wiki/spec/build/scoped_execution.md#dependency-declarations-and-binding).

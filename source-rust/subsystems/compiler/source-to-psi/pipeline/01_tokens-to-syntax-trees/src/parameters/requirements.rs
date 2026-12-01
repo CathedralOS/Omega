@@ -124,6 +124,8 @@ pub(crate) fn parse_structural_machine_contract<'tokens, 'source>(
         blocks_keyword_source_spans: clauses.blocks_keyword_source_spans,
         suspends: clauses.suspends,
         blocks: clauses.blocks,
+        suspend_modality: clauses.suspend_modality,
+        block_modality: clauses.block_modality,
         admitted_same_stack_bytes: 0,
         contracts: clauses.contracts,
         terminates_guarantee: clauses.terminates_guarantee,

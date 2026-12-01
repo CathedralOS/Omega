@@ -8,7 +8,7 @@ use {system}/console.omg;
 // Expected exit: 0.
 
 machine input_byte() -> i32 reaches |process_authority|::StandardInput {
-    let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition observed {
         |console|::ByteRead::Error -> -2,
         |console|::ByteRead::Byte { value } -> present(value),
@@ -19,25 +19,25 @@ machine input_byte() -> i32 reaches |process_authority|::StandardInput {
 }
 
 machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let sites: i32 = block input_byte();
-    let activity: i32 = block input_byte();
-    let bond: i32 = block input_byte();
-    let topology: i32 = block input_byte();
-    let ending: i32 = block input_byte();
+    let sites: i32 = blocks? input_byte();
+    let activity: i32 = blocks? input_byte();
+    let bond: i32 = blocks? input_byte();
+    let topology: i32 = blocks? input_byte();
+    let ending: i32 = blocks? input_byte();
     transition sites >= 49 && sites <= 56 && activity >= 49 && activity <= 51
         && bond >= 49 && bond <= 51 && (topology == 111 || topology == 114)
         && (ending == 10 || ending == -1) && (topology != 114 || sites >= 51) {
-        true -> block valid(sites, activity, bond, topology, ending),
+        true -> blocks? valid(sites, activity, bond, topology, ending),
         false -> invalid()
     }
-    machine valid(sites: i32, activity: i32, bond: i32, topology: i32, ending: i32) {
+    machine valid(sites: i32, activity: i32, bond: i32, topology: i32, ending: i32) blocks? {
         transition ending == 10 {
-            true -> block trailing(sites, activity, bond, topology),
+            true -> blocks? trailing(sites, activity, bond, topology),
             false -> calculate(sites, activity, bond, topology)
         }
     }
-    machine trailing(sites: i32, activity: i32, bond: i32, topology: i32) {
-        let extra: i32 = block input_byte();
+    machine trailing(sites: i32, activity: i32, bond: i32, topology: i32) blocks? {
+        let extra: i32 = blocks? input_byte();
         transition extra == -1 {
             true -> calculate(sites, activity, bond, topology),
             false -> invalid()

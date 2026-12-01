@@ -73,7 +73,7 @@ machine emit_number(value: f64) reaches |process_authority|::StandardOutput {
 }
 public machine report(volume: f64, result: @|equilibrium|::Equilibrium) reaches |process_authority|::StandardOutput
 invokes |console|::Console
-crashes Trap
+crashes? Trap
 {
     |console|::Console::write("volume="); emit_number(volume);
     |console|::Console::write("pH="); emit_number(result.ph);

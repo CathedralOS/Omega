@@ -38,7 +38,7 @@ ensures result.base == run.storage.base, result.length == run.storage.length
 
 boundary machine retire_empty<P, T>(run: Run<P, T> in Live<P, T>)
     -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-reaches none crashes none
+reaches none
 requires run.count == 0, run.storage.length == 0
 ensures result.base == run.storage.base, result.length == run.storage.length;
 
@@ -55,8 +55,7 @@ public data RunParts<P, T> [linear] {
 public machine split<P, T>(run: Run<P, T> in Live<P, T>, cut: u64)
     -> RunParts<P, T>
 reaches none
-crashes none
-terminates
+
 requires cut <= run.count
 ensures
     result.left.count == cut,
@@ -78,8 +77,7 @@ ensures
 public machine merge<P, T>(left: Run<P, T> in Live<P, T>, right: Run<P, T> in Live<P, T>)
     -> Run<P, T> in Live<P, T>
 reaches none
-crashes none
-terminates
+
 requires
     embed(left.count) + embed(right.count) <= 18446744073709551615,
     embed(left.storage.length) + embed(right.storage.length) <= 18446744073709551615,
@@ -98,8 +96,7 @@ requires self.count == 1;
 public machine forget_singleton<P, T>(run: Run<P, T> in Live<P, T> & Singleton<P, T>)
     -> Run<P, T> in Live<P, T>
 reaches none
-crashes none
-terminates
+
 ensures result.count == 1, result.count == run.count, result.storage.base == run.storage.base,
     result.storage.length == run.storage.length
 {
@@ -146,7 +143,6 @@ boundary machine Run::initialize_from_profile<P, T, Role>(
     |layout|::AccessInitializationFailure
 >
 reaches none
-crashes none
 ensures (match result {
     |layout|::AccessOutcome::Ready { view } -> view.storage.base == storage.base && view.storage.length == storage.length,
     |layout|::AccessOutcome::Rejected { returned, reason } -> returned.source.base == storage.base && returned.source.length == storage.length,
@@ -156,7 +152,6 @@ boundary machine Run::extract_from_profile<P, T, Role>(
     run: Run<P, T> in Live<P, T>, profile: @|layout|::ResourceProfile
 ) -> |layout|::AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
 reaches none
-crashes none
 requires run.count == 1
 ensures (match result {
     |layout|::AccessExtraction::Moved { storage, value } -> storage.base == run.storage.base && storage.length == run.storage.length,
@@ -208,7 +203,6 @@ boundary machine Run::relocate_from_profiles<P, T, SourceRole, DestinationRole>(
     |layout|::AccessInitializationFailure
 >
 reaches none
-crashes none
 ensures (match result {
     |layout|::AccessOutcome::Ready { view } ->
         view.run.count == run.count &&

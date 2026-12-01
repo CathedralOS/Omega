@@ -19,7 +19,7 @@ machine make(choice: Choice) -> Counter requires true {
     let selected: u8 = select(choice.left, choice.right);
     Counter { value: selected }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
 
     let first: Counter = make(LEFT);
     let second: Counter = make(RIGHT);

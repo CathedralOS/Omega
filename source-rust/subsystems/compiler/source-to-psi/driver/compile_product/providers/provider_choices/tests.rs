@@ -14,11 +14,11 @@ use lowered_source_publication::provider_selections::ProviderUse;
 use std::sync::Arc;
 
 const TARGET: &str = "linux_x86_64";
-const SLOT: &str = "public boundary trait Service {\n    machine go() reaches none crashes none;\n}\ndata Native {}\ndata Other {}\n";
+const SLOT: &str = "public boundary trait Service {\n    machine go() reaches none;\n}\ndata Native {}\ndata Other {}\n";
 const ORIGINAL_NATIVE_DEFAULT: &str = "machine Native::provider_defaults(defaults: @mutable Native) {\n    Native::select_provider::<Service, Native>(defaults);\n}\n";
 
 // The named implementations supply the operations. Separate data declarations select defaults.
-const NAMED_SLOT: &str = "public boundary trait Service {\n    machine go() reaches none crashes none;\n}\npublic Native satisfies Service {\n    machine go() reaches none crashes none {}\n}\npublic Other satisfies Service {\n    machine go() reaches none crashes none {}\n}\ndata NativeDefaults {}\ndata OtherDefaults {}\n";
+const NAMED_SLOT: &str = "public boundary trait Service {\n    machine go() reaches none;\n}\npublic Native satisfies Service {\n    machine go() reaches none {}\n}\npublic Other satisfies Service {\n    machine go() reaches none {}\n}\ndata NativeDefaults {}\ndata OtherDefaults {}\n";
 const NATIVE_DEFAULT: &str = "machine NativeDefaults::provider_defaults(defaults: @mutable NativeDefaults) {\n    NativeDefaults::select_provider::<Service, Native>(defaults);\n}\n";
 const OTHER_DEFAULT: &str = "machine OtherDefaults::provider_defaults(defaults: @mutable OtherDefaults) {\n    OtherDefaults::select_provider::<Service, Other>(defaults);\n}\n";
 const REACHES: &str = "machine main() {\n    Service::go();\n}\n";
@@ -313,7 +313,7 @@ fn interpreted_build_checks_and_executes_the_provider_chosen_for_its_source() {
     };
 
     let library = format!(
-        "public boundary trait Service {{ machine go() -> u32 reaches none crashes none; }}
+        "public boundary trait Service {{ machine go() -> u32 reaches none; }}
          public Native satisfies Service {{ machine go() -> u32 {{ 17u32 }} }}
          public Other satisfies Service {{ machine go() -> u32 {{ 23u32 }} }}
          data NativeDefaults {{}}

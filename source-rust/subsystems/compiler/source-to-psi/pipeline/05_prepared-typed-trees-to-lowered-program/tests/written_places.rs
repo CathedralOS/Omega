@@ -379,9 +379,9 @@ fn a_returned_record_names_the_parameter_the_body_names_in_either_file_order() {
 fn public_machines_get_the_effect_bounds_an_explicit_none_states() {
     let program = Program::of(
         "public machine implicit() {}
-public machine explicit() crashes none blocks false suspends false {}
+public machine explicit() blocks false suspends false {}
 machine private_one() {}
-machine private_explicit() crashes none blocks false suspends false {}
+machine private_explicit() blocks false suspends false {}
 ",
     );
     let lowered = program.lower();

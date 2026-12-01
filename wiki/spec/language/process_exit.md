@@ -17,9 +17,7 @@ contract terms:
 ```omega
 public boundary trait ProcessExit {
     machine exit_process(return_code: i32) -> Never
-    reaches ProcessExit
-    crashes none
-    terminates;
+    reaches ProcessExit;
 }
 ```
 
@@ -59,7 +57,7 @@ continuation and permits no source crash. Abrupt exit means no implicit cleanup,
 not instantaneous completion, bounded latency, or an atomic stop of all
 activations. Preceding observable events and the exact exit argument survive.
 
-`terminates` continues to promise eventual arrival at a permitted terminal
+The default termination guarantee continues to promise eventual arrival at a permitted terminal
 outcome under the invocation's premises. It neither authorizes that outcome nor
 promises normal return. `terminates by ...` supplies a ranking witness where
 needed; callee/provider progress remains independently required. An exit leaf

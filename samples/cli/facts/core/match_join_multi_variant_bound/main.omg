@@ -17,7 +17,7 @@ machine evaluate(mode: Mode) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let m: Mode = Mode::Mid { val: 40 };
     let joined: u64 = evaluate(m);
     let diff1: u64 = 60u64 - joined;

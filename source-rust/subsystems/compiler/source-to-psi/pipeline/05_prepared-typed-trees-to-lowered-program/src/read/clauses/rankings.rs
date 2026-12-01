@@ -116,7 +116,9 @@ impl Program<'_> {
                 .is_some()
             || declaration.termination_plan.interface
                 != source_declarations::TerminationInterface::Published(
-                    source_declarations::TerminationGuarantee::NoGuarantee,
+                    source_declarations::TerminationGuarantee::Terminates {
+                        premises: Vec::new(),
+                    },
                 )
         {
             return Err(unsupported(

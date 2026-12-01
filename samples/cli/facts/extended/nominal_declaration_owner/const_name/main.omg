@@ -3,7 +3,7 @@
 use {shared}/library/library.omg as shared_library;
 const TOKEN: |shared_library|::Token = |shared_library|::Token { value: 7 };
 machine transported() -> u8 { |shared_library|::read(TOKEN) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition transported() == 7 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

@@ -19,7 +19,7 @@ machine receive(first: |producer|::InternetAddress) -> bool reaches |producer|::
  consumed_copy && retained_host == 66051
 }
 
-machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes Trap {
+machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition { _ -> arrived(|producer|::AddressBridge::make(10, 66051)) }
  machine arrived(first: |producer|::InternetAddress) { transition receive(first) { true -> done(), _ -> failed() } }
  machine done() {}

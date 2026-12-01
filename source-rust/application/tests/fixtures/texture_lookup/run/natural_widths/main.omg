@@ -20,7 +20,7 @@ machine general_mod(x: u64, divisor: u64) -> u64 requires divisor > 0 { x % divi
 machine one(x: u64) -> u64 { x % 1 }
 machine high(x: u64) -> u64 { x % 9223372036854775808u64 }
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let table: Palette = Palette {
         padding: 91,
         halves: [0u16, 1u16, 2u16, 65535u16],

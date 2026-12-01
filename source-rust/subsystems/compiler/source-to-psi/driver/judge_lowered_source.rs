@@ -382,8 +382,8 @@ fn a_machine_index_selects_an_opaque_owner_without_giving_a_field_record_runtime
     let declarations = r"
         use {omega}/language/core/activation.omg;
         use {omega}/language/core/task.omg;
-        data Worker = machine(x: u8) -> u8 reaches none crashes none;
-        machine identity(x: u8) -> u8 reaches none crashes none { x }
+        data Worker = machine(x: u8) -> u8 reaches none;
+        machine identity(x: u8) -> u8 reaches none { x }
     ";
     let owner = "|activation|::ReadyActivation<'storage, u8, u8, identity, |task|::ActivationStorage::Fixed>";
     let opaque =
@@ -445,10 +445,10 @@ fn a_trait_requirement_keeps_the_record_that_supplied_its_type_arguments() {
     let source = r"
         data Optional<Item> { case None; case Some(value: Item); }
         trait Transport<Endpoint, Item> {
-            machine take(endpoint: @Endpoint) -> Optional<Item> reaches none crashes none;
+            machine take(endpoint: @Endpoint) -> Optional<Item> reaches none;
         }
         data Emitter<Endpoint, Item, const Ops: Transport<Endpoint, Item>> { tag: u8; }
-        machine main() reaches none crashes none { }
+        machine main() reaches none { }
     ";
     let judged = judge_authored_product(source, "main")
         .unwrap_or_else(|rows| panic!("{}", diagnostics::join_messages(&rows)));

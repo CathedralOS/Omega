@@ -3,8 +3,8 @@
 public data Word [copy] { value: i64; guard: [u8; 4]; }
 public data Division [copy] { parts: [Word; 2]; }
 public boundary trait IntegerDivision {
- machine divide(numerator: i64, denominator: i64) -> Division reaches none crashes none;
- machine verify(first: Division, copied: Division) -> bool reaches none crashes none;
+ machine divide(numerator: i64, denominator: i64) -> Division reaches none;
+ machine verify(first: Division, copied: Division) -> bool reaches none;
 }
 
 machine consume(first: Division, copied: Division) -> bool reaches IntegerDivision {
@@ -21,11 +21,11 @@ machine consume(first: Division, copied: Division) -> bool reaches IntegerDivisi
  && IntegerDivision::verify(first, copied)
 }
 machine receive(value: Division) -> bool reaches IntegerDivision { consume(value, value) }
-machine main() reaches IntegerDivision crashes Trap {
+machine main() reaches IntegerDivision crashes? Trap {
  transition { _ -> arrived(IntegerDivision::divide(-70000000000, 3)) }
- machine arrived(value: Division) reaches IntegerDivision crashes Trap {
+ machine arrived(value: Division) reaches IntegerDivision crashes? Trap {
   transition receive(value) { true -> done(), _ -> failed() }
  }
  machine done() {}
- machine failed() crashes Trap { crash Trap; }
+ machine failed() crashes? Trap { crash Trap; }
 }

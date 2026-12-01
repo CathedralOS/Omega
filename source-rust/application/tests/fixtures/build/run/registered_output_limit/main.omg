@@ -3,7 +3,7 @@ use {omega}/language/core/process_authority.omg;
 boundary trait Output {
     machine write(descriptor: i32, bytes: @[u8; 4096], count: u64) -> i64
     requires descriptor == 1 && count <= 4096
-    reaches |process_authority|::StandardOutput crashes none;
+    reaches |process_authority|::StandardOutput;
 }
 
 trait Tests { machine capture() reaches |process_authority|::StandardOutput; }

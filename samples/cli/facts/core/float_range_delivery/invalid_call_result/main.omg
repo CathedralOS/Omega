@@ -8,7 +8,7 @@ machine source(reading: Reading) -> f64
 ensures result >= 0.0
 { reading.value }
 machine probe(reading: Reading) -> f64 { admit(source(reading)) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let reading: Reading = Reading { value: 0.25 };
     let observed: f64 = probe(reading);
     transition observed == 0.25 { true -> done(), _ -> bad() }

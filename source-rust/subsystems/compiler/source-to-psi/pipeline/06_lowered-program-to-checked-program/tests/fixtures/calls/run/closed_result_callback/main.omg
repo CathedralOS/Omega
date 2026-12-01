@@ -17,23 +17,23 @@ machine other(flag: bool) -> Result<Other> {
     }
 }
 machine invoke<const Make: MakePayloadResult>(flag: bool) -> Result<Payload> { Make(flag) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition invoke::<make>(true) {
         Result::Full { payload } -> verify(payload),
         _ -> wrong()
     }
-    machine verify(payload: Payload) crashes Trap {
+    machine verify(payload: Payload) crashes? Trap {
         transition payload.before == 17u64 && payload.value == 37u64 && payload.after == 91u64 {
             true -> empty(),
             false -> wrong()
         }
     }
-    machine empty() crashes Trap {
+    machine empty() crashes? Trap {
         transition invoke::<make>(false) {
             Result::Empty -> done(),
             _ -> wrong()
         }
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

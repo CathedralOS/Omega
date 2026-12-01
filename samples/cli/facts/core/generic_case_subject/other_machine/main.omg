@@ -24,7 +24,7 @@ machine observe() -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let number: u64 = observe();
     let flag: bool = observe_flag();
     transition number == 17 && flag && observe_empty() == 0 {

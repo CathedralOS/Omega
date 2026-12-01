@@ -45,35 +45,35 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // After 4 advances the light should be Green and advances == 4.
     transition main.light.advances == 4 {
-        true -> block check_phase(main),
-        false -> block bad_count(main)
+        true -> blocks? check_phase(main),
+        false -> blocks? bad_count(main)
     }
 
-    machine check_phase(main: @mutable Main) {
+    machine check_phase(main: @mutable Main) blocks? {
         transition main.light.phase {
-            Phase::Green -> block good(main),
-            _ -> block bad_phase(main)
+            Phase::Green -> blocks? good(main),
+            _ -> blocks? bad_phase(main)
         }
     }
 
-    machine good(main: @mutable Main) {
+    machine good(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: 4 advances landed on Green as expected (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad_count(main: @mutable Main) {
+    machine bad_count(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: the advance count was not 4 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine bad_phase(main: @mutable Main) {
+    machine bad_phase(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: the final phase was not Green (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 }
@@ -104,5 +104,5 @@ machine advance(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

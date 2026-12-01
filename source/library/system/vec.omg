@@ -10,23 +10,19 @@ public data GrowOutcome<T> = |core_vec|::GrowOutcome<T>;
 
 public machine capacity_for<T>(bytes: u64) -> u64
 reaches none
-crashes none
 { |core_vec|::capacity_for::<T>(bytes) }
 
 public machine capacity<T>(vec: @|core_vec|::Vec<T>) -> u64
 reaches none
-crashes none
 { |core_vec|::capacity::<T>(vec) }
 
 public machine length<T>(vec: @|core_vec|::Vec<T>) -> u64
 reaches none
-crashes none
 ensures result == vec.live.count
 { |core_vec|::length::<T>(vec) }
 
 public machine open<T>(storage: Vacant) -> |core_vec|::Vec<T>
 reaches none
-crashes none
 ensures
     result.live.count == 0,
     result.live.storage.base == storage.base,
@@ -37,7 +33,6 @@ ensures
 
 public machine push<T, Role>(vec: |core_vec|::Vec<T>, value: T) -> |core_vec|::PushOutcome<T>
 reaches none
-crashes none
 requires vec.live.count < 18446744073709551615
 ensures (match result {
     |core_vec|::PushOutcome::Pushed { vec as pushed } ->
@@ -57,7 +52,7 @@ ensures (match result {
 
 public machine pop<T, Role>(vec: |core_vec|::Vec<T>) -> |core_vec|::Popped<T>
 reaches none
-crashes Trap
+crashes? Trap
 requires vec.live.count > 0
 ensures
     result.vec.live.count == vec.live.count - 1,
@@ -68,7 +63,6 @@ ensures
 
 public machine grow<T, SourceRole, DestinationRole>(vec: |core_vec|::Vec<T>, replacement: Vacant) -> |core_vec|::GrowOutcome<T>
 reaches none
-crashes none
 ensures (match result {
     |core_vec|::GrowOutcome::Grown { vec as grown, retired_storage } ->
         grown.live.count == vec.live.count &&
@@ -91,7 +85,6 @@ ensures (match result {
 
 public machine close_empty<T>(vec: |core_vec|::Vec<T>) -> Vacant
 reaches none
-crashes none
 requires vec.live.count == 0
 ensures
     vec.spare.length == 0 || result.base == vec.spare.base,

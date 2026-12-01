@@ -58,7 +58,7 @@ machine scan<'storage>(visitor: dyn Visitor<Matches<'storage>>, input: @[i32], o
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let input: [i32; 5] = [-3, 7, 0, -1, 9];
     let mutable exact: [i32; 3] = [-1, -1, -1];
     let mutable tagged: [i32; 3] = [-1, -1, -1];

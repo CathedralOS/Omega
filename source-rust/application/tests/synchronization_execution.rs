@@ -37,38 +37,38 @@ public data Lock { word: AtomicU32; }
 public data Signal { ready: AtomicU32; }
 public data Guard<'s> dropped by unlock { lock: @'s Lock; }
 
-public machine acquire(lock: @Lock) reaches none crashes none {
+public machine acquire(lock: @Lock) reaches none {
     let previous: u32 = lock.word.swap(1, ReceivePublish);
     transition previous == 1u32 {
         true -> acquire(lock),
         _ -> done()
     }
-    machine done() reaches none crashes none {}
+    machine done() reaches none {}
 }
 
-public machine release(lock: @Lock) reaches none crashes none {
+public machine release(lock: @Lock) reaches none {
     lock.word.store(0, Publish);
 }
 
-public machine unlock<'s>(guard: Guard<'s>) reaches none crashes none {
+public machine unlock<'s>(guard: Guard<'s>) reaches none {
     let { lock } = move guard;
     lock.word.store(0, Publish);
 }
 
-public machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none crashes none {
+public machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none {
     acquire(lock);
     Guard { lock: lock }
 }
 
-public machine await_signal(sig: @Signal) reaches none crashes none {
+public machine await_signal(sig: @Signal) reaches none {
     transition sig.ready.load(Receive) == 0u32 {
         true -> await_signal(sig),
         _ -> done()
     }
-    machine done() reaches none crashes none {}
+    machine done() reaches none {}
 }
 
-public machine publish_signal(sig: @Signal) reaches none crashes none {
+public machine publish_signal(sig: @Signal) reaches none {
     sig.ready.store(1, Publish);
 }
 "#;
@@ -104,7 +104,7 @@ data Shared {
 }
 data SharedRef<'s> { shared: @'s Shared; }
 
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine producer<'s>(r: SharedRef<'s>) -> u8 {
     |sync|::acquire(@r.shared.lock);
@@ -124,11 +124,11 @@ machine consumer<'s>(r: SharedRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(sh: @'s Shared, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: SharedRef<'s> = SharedRef { shared: sh };
     let r1: u8 = match |activation|::prepare::<SharedRef<'s>, u8, producer, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, producer>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, producer>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -137,7 +137,7 @@ blocks crashes Abort crashes Trap {
     let i2: SharedRef<'s> = SharedRef { shared: sh };
     let r2: u8 = match |activation|::prepare::<SharedRef<'s>, u8, consumer, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, consumer>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, consumer>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -146,7 +146,7 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-public machine main() blocks crashes Abort crashes Trap {
+public machine main() blocks? crashes? Abort crashes? Trap {
     let mutable sh: Shared;
     sh.lock.word.store(0, Publish);
     sh.req.ready.store(0, Publish);
@@ -154,14 +154,14 @@ public machine main() blocks crashes Abort crashes Trap {
     sh.counter.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let sum: u8 = block run_pair(@sh, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let sum: u8 = blocks? run_pair(@sh, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
     let total: u32 = sh.counter.load(Receive);
     transition sum == 3u8 && total == 30u32 {
         true -> ok(),
         false -> wrong()
     }
     machine ok() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
 
@@ -254,7 +254,7 @@ use {omega}/language/core/task.omg;
 data Pair { first: |sync|::Lock; second: |sync|::Lock; }
 data PairRef<'s> { pair: @'s Pair; }
 
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine worker_ab<'s>(r: PairRef<'s>) -> u8 {
     |sync|::acquire(@r.pair.first);
@@ -272,11 +272,11 @@ machine worker_ba<'s>(r: PairRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(pair: @'s Pair, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: PairRef<'s> = PairRef { pair: pair };
     let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -285,7 +285,7 @@ blocks crashes Abort crashes Trap {
     let i2: PairRef<'s> = PairRef { pair: pair };
     let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ba, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ba>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, worker_ba>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -294,13 +294,13 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-public machine main() blocks crashes Abort crashes Trap {
+public machine main() blocks? crashes? Abort crashes? Trap {
     let mutable pair: Pair;
     pair.first.word.store(0, Publish);
     pair.second.word.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@pair, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@pair, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
     std::fs::write(dir.path().join("app/main.omg"), app_abba).unwrap();
@@ -332,21 +332,21 @@ data Lock { word: AtomicU32; }
 data Counter { word: AtomicU32; }
 data Guard<'s> dropped by unlock { lock: @'s Lock; }
 
-machine acquire(lock: @Lock) reaches none crashes none {
+machine acquire(lock: @Lock) reaches none {
     let prev: u32 = lock.word.swap(1, ReceivePublish);
     transition prev == 1u32 {
         true -> acquire(lock),
         _ -> done()
     }
-    machine done() reaches none crashes none {}
+    machine done() reaches none {}
 }
 
-machine unlock<'s>(guard: Guard<'s>) reaches none crashes none {
+machine unlock<'s>(guard: Guard<'s>) reaches none {
     let { lock } = move guard;
     lock.word.store(0, Publish);
 }
 
-machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none crashes none {
+machine lock_guard<'s>(lock: @'s Lock) -> Guard<'s> reaches none {
     acquire(lock);
     Guard { lock: lock }
 }
@@ -361,7 +361,7 @@ machine sequential_reacquire<'s>(lock: @'s Lock, counter: @'s Counter) {
     add_under_guard(lock, counter, 35u32);
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let mutable lock: Lock;
     let mutable counter: Counter;
     lock.word.store(0, Publish);
@@ -374,7 +374,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine ok() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
 

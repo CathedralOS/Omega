@@ -51,7 +51,7 @@ fn refused_before_checking(main: &str, message: &str) {
 /// that it returns.
 const COIN: &str = "data Coin { value: i32; year: i32; }
 CoinByValue satisfies Equatable<Coin> {
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {
         left.value == right.value
     }
 }
@@ -137,12 +137,12 @@ machine forward(a: Coin, b: Coin) requires a.value == b.value { needs(a, b); }
 fn another_implementation_for_the_same_type_is_another_operation() {
     let two = "data Coin { value: i32; year: i32; }
 CoinByValue satisfies Equatable<Coin> {
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {
         left.value == right.value
     }
 }
 CoinByYear satisfies Equatable<Coin> {
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {
         left.year == right.year
     }
 }
@@ -230,12 +230,12 @@ fn congruence_needs_the_same_values() {
 fn congruence_needs_the_same_operation() {
     let two = "data Coin { value: i32; year: i32; }
 CoinByValue satisfies Equatable<Coin> {
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {
         left.value == right.value
     }
 }
 CoinByYear satisfies Equatable<Coin> {
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {
         left.year == right.year
     }
 }
@@ -430,7 +430,7 @@ fn unproved(main: &str) -> Vec<String> {
 const BOTH: &str = "use {omega}/language/core/foundation.omg as proof;
 data Coin { value: i32; year: i32; }
 CoinByBoth satisfies EqualImpliesIdentity<Coin> {
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {
         left.value == right.value && left.year == right.year
     }
     machine identity_of_equal(left: Coin, right: Coin)
@@ -486,7 +486,7 @@ ensures |proof|::Identity::<Coin>(a, b) {
 fn a_law_about_both_fields_says_nothing_of_a_comparison_of_one() {
     premise_owed(
         "CoinByValue satisfies Equatable<Coin> {
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {
         left.value == right.value
     }
 }
@@ -534,7 +534,7 @@ fn always(contract: &str, body: &str, law: &str) -> String {
         "use {{omega}}/language/core/foundation.omg as proof;
 data Flag {{ set: bool; }}
 FlagAlways satisfies {law}<Flag> {{
-    machine equals(left: @Flag, right: @Flag) -> bool reaches none crashes none terminates
+    machine equals(left: @Flag, right: @Flag) -> bool reaches none
     {contract} {{ {body} }}
 {}
 }}
@@ -609,7 +609,7 @@ ensures |proof|::Identity::<Coin>(a, b) {
 fn an_evidence_implementation_is_the_type_s_one_comparison() {
     match checked(&format!(
         "{BOTH}CoinByValue satisfies Equatable<Coin> {{
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {{
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {{
         left.value == right.value
     }}
 }}
@@ -667,7 +667,7 @@ ensures |proof|::Identity::<Coin>(a, b) {{
 fn a_law_cited_through_an_implementation_parameter_owes_that_implementation_s_comparison() {
     premise_owed(&format!(
         "{THROUGH_E}CoinByValue satisfies Equatable<Coin> {{
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {{
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {{
         left.value == right.value
     }}
 }}
@@ -720,7 +720,7 @@ fn field_law(data: &str, compared: &str, kind: &str) -> String {
         "use {{omega}}/language/core/foundation.omg as proof;
 data Coin {{ {data} }}
 CoinByValue satisfies {kind}<Coin> {{
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none
     ensures result == ({compared}) {{
         {compared}
     }}
@@ -1172,7 +1172,7 @@ fn a_field_without_evidence_justifies_no_synthesized_law() {
     let owed = unproved(&format!(
         "data Inner {{ value: i32; year: i32; }}
 InnerByValue satisfies Equatable<Inner> {{
-    machine equals(left: @Inner, right: @Inner) -> bool reaches none crashes none terminates {{
+    machine equals(left: @Inner, right: @Inner) -> bool reaches none {{
         left.value == right.value
     }}
 }}
@@ -1211,7 +1211,7 @@ fn an_authored_comparison_receives_no_synthesized_law() {
     refused_before_checking(
         "data Coin { value: i32; }
 CoinByValue satisfies EqualImpliesIdentity<Coin> {
-    machine equals(left: @Coin, right: @Coin) -> bool reaches none crashes none terminates {
+    machine equals(left: @Coin, right: @Coin) -> bool reaches none {
         left.value == right.value
     }
 }

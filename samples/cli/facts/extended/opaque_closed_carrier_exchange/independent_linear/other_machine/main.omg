@@ -15,7 +15,7 @@ machine consume(first: |producer|::InternetAddress, second: |producer|::Internet
 machine forward(first: |producer|::InternetAddress) -> |producer|::InternetAddress { first }
 machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressBridge { consume(forward(|producer|::AddressBridge::make(10, 66051)), |producer|::AddressBridge::make(44048, 513)) }
 
-machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes Trap {
+machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

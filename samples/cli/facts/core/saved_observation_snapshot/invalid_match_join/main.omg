@@ -18,12 +18,12 @@ machine probe(select: bool, marker: @mutable u64) -> u64 {
     let result: u64 = agree(saved, items[0]);
     transition items[1] == 4 { true -> result, false -> 777 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable marker: u64 = 0;
     let first: u64 = probe(true, @mutable marker);
     let first_trace: bool = marker == 11;
     let second: u64 = probe(false, @mutable marker);
     transition first == 7 && second == 7 && first_trace && marker == 13 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

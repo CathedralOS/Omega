@@ -23,7 +23,7 @@ machine mutate_match_join(bytes: @mutable [u64], choose_first: bool) -> u64
     diff
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: Backing = Backing { guard: 18446744073709551615, items: [0, 0, 0] };
     backing.items[0] = 10u64;
     backing.items[1] = 20u64;

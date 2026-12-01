@@ -5,7 +5,7 @@
 const SLICE_SIZE: u64 = size_of::<@[u64]>();
 const SLICE_ALIGN: u64 = align_of::<@[u64]>();
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = SLICE_SIZE - (SLICE_ALIGN * 2u64);
     transition diff == 0 {
         true -> done(),

@@ -8,7 +8,7 @@ data Box [copy] { held: u64 in Nested::Inherited; }
 machine consume(box: Box) -> u64 {
     5 - (box.held as -Nested::Inherited -Nested)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let held: Box = Box { held: 3u64 as +Nested +Nested::Inherited };
     transition consume(held) == 2 {
         true -> done(),

@@ -9,7 +9,7 @@ machine establish() -> u64 in Small {
     value
 }
 machine probe() -> u64 { 5u64 - (establish() as -Small) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 2 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

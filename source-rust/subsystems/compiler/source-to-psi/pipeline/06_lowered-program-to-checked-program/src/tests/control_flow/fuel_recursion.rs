@@ -318,7 +318,7 @@ fn judged_cauchy(cauchy: &str) -> Vec<RouteVerdict> {
 const GENERATORS: &str = "machine raw(n: |nat|::Nat, d: |nat|::Nat) -> |rat|::Rat {
     |rat|::Rat { num: |int|::IntPair { neg: |nat|::Nat::Zero, pos: n }, den: d }
 }
-machine ones(n: |nat|::Nat) -> |rat|::Rat reaches none crashes none terminates {
+machine ones(n: |nat|::Nat) -> |rat|::Rat reaches none {
     raw(|nat|::one(), |nat|::one())
 }
 machine generated() -> Sequence<RationalFunction, apply> { from_function(ones) }

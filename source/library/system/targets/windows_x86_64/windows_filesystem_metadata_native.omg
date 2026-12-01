@@ -24,7 +24,7 @@ requires self != -1
 access WindowsDiskFileIssuance;
 
 WindowsDiskFileIssuance satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [
             |reflect|::callable(|classifier|::windows_classify_metadata_disk_file)
         ] })
@@ -50,22 +50,22 @@ data WindowsNativeFileStandardInfo {
 data WindowsNativeFileAttributeTagInfo { attributes: u32; reparse_tag: u32; }
 
 boundary trait WindowsFilesystemMetadataIo {
-    machine file_type(handle: i64) -> u32 reaches |authority|::FilesystemMetadataQuery blocks crashes none;
+    machine file_type(handle: i64) -> u32 reaches |authority|::FilesystemMetadataQuery blocks?;
     machine open_attributes(path: @[u16; 32768] in |win_io|::WindowsNativePath, desired_access: u32, sharing: u32, security: u64, disposition: u32, flags: u32, template: u64) -> i64
     requires desired_access == 128 && sharing == 7 && security == 0 && disposition == 3
         && (flags == 34603008 || flags == 36700160) && template == 0
-    reaches |authority|::FilesystemMetadataQuery blocks
-    crashes none;
+    reaches |authority|::FilesystemMetadataQuery blocks?
+;
     machine basic(handle: i64 in WindowsDiskFileOrAbsent, information_class: u32, output: @mutable WindowsNativeFileBasicInfo, size: u32) -> i32
     requires (handle as -WindowsDiskFileOrAbsent) != 0 && information_class == 0 && size == 40
-    reaches |authority|::FilesystemMetadataQuery blocks
-    crashes none;
+    reaches |authority|::FilesystemMetadataQuery blocks?
+;
     machine standard(handle: i64 in WindowsDiskFileOrAbsent, information_class: u32, output: @mutable WindowsNativeFileStandardInfo, size: u32) -> i32
     requires (handle as -WindowsDiskFileOrAbsent) != 0 && information_class == 1 && size == 24
-    reaches |authority|::FilesystemMetadataQuery blocks
-    crashes none;
+    reaches |authority|::FilesystemMetadataQuery blocks?
+;
     machine attribute_tag(handle: i64 in WindowsDiskFileOrAbsent, information_class: u32, output: @mutable WindowsNativeFileAttributeTagInfo, size: u32) -> i32
     requires (handle as -WindowsDiskFileOrAbsent) != 0 && information_class == 9 && size == 8
-    reaches |authority|::FilesystemMetadataQuery blocks
-    crashes none;
+    reaches |authority|::FilesystemMetadataQuery blocks?
+;
 }

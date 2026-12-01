@@ -20,7 +20,7 @@ machine produced() -> u64 {
     1u64
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: u64 = produced();
     let right: u64 = produced();
     let direct: bool = compare::<u64>(left, right);

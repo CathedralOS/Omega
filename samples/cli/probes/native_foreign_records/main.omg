@@ -6,14 +6,14 @@ public data Comparison { code: i32; }
 public data Functions { compare: address; }
 
 public boundary trait Symbols {
-    machine module(name: @[u8; 13]) -> address reaches none crashes none;
-    machine symbol(module: address, name: @[u8; 21]) -> address reaches none crashes none;
+    machine module(name: @[u8; 13]) -> address reaches none;
+    machine symbol(module: address, name: @[u8; 21]) -> address reaches none;
 }
 public boundary trait Imports {
-    machine compare(left: @[u16; 5], left_count: i32, right: @[u16; 5], right_count: i32, ignore_case: i32) -> Comparison reaches none crashes none;
+    machine compare(left: @[u16; 5], left_count: i32, right: @[u16; 5], right_count: i32, ignore_case: i32) -> Comparison reaches none;
 }
 public boundary trait Tables {
-    machine compare(table: @Functions, left: @[u16; 5], left_count: i32, right: @[u16; 5], right_count: i32, ignore_case: i32) -> Comparison reaches none crashes none;
+    machine compare(table: @Functions, left: @[u16; 5], left_count: i32, right: @[u16; 5], right_count: i32, ignore_case: i32) -> Comparison reaches none;
 }
 
 machine compare_folded(table: @Functions, left: @[u16; 5], right: @[u16; 5]) -> Comparison
@@ -28,7 +28,7 @@ reaches Symbols + Imports + Tables
 invokes Symbols
 invokes Imports
 invokes Tables
-crashes Trap
+crashes? Trap
 {
     let library: [u8; 13] = "kernel32.dll\0";
     let name: [u8; 21] = "CompareStringOrdinal\0";

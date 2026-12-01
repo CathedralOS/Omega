@@ -47,7 +47,7 @@ ensures result <= 80
     tree_bound::<Nodes, Total>(next);
     Total
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left_zero_a [erased]: Tree<0, 0> = Tree::Empty;
     let left_zero_b [erased]: Tree<0, 0> = Tree::Empty;
     let right_zero_a [erased]: Tree<0, 0> = Tree::Empty;

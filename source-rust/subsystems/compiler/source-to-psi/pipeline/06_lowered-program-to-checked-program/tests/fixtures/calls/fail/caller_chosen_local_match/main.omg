@@ -1,5 +1,5 @@
 // The second arm has the same bytes, but borrows storage lost on return.
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: @[u8] = made(true);
     let second: @[u8] = made(false);
     transition first == "a" && second == "bb" {

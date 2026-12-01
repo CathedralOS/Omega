@@ -4,7 +4,7 @@
 public boundary trait Journal {
     machine note(value: u64) -> u64
     ensures result == value
-    reaches Journal crashes none;
+    reaches Journal;
 }
 
 InlineJournal satisfies Journal {
@@ -45,7 +45,7 @@ reaches none
     Source::get(selected, value)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: u64 = observe(100u64);
     let difference: u64 = observed - 100u64;
     transition difference == 0u64 {
@@ -53,5 +53,5 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

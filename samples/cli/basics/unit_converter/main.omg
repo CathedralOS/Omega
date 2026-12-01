@@ -50,156 +50,156 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     // Check 1: 100°C → 212°F.
     let result: f64 = celsius_to_fahrenheit(100.0);
     transition result > 211.5 {
-        true -> block check_c2f_upper(context, result),
-        _ -> block bad_c2f_low(context)
+        true -> blocks? check_c2f_upper(context, result),
+        _ -> blocks? bad_c2f_low(context)
     }
-    machine bad_c2f_low(context: @mutable Main) {
+    machine bad_c2f_low(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 100 C converted below 211.5 F (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine check_c2f_upper(context: @mutable Main, result: f64) {
+    machine check_c2f_upper(context: @mutable Main, result: f64) blocks? {
         transition result < 212.5 {
-            true -> block check_f2c(context),
-            _ -> block bad_c2f_high(context)
+            true -> blocks? check_f2c(context),
+            _ -> blocks? bad_c2f_high(context)
         }
     }
-    machine bad_c2f_high(context: @mutable Main) {
+    machine bad_c2f_high(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 100 C converted above 212.5 F (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
     // Check 2: 212°F → 100°C.
-    machine check_f2c(context: @mutable Main) {
+    machine check_f2c(context: @mutable Main) blocks? {
         let result: f64 = fahrenheit_to_celsius(212.0);
         transition result > 99.5 {
-            true -> block check_f2c_upper(context, result),
-            _ -> block bad_f2c_low(context)
+            true -> blocks? check_f2c_upper(context, result),
+            _ -> blocks? bad_f2c_low(context)
         }
     }
-    machine bad_f2c_low(context: @mutable Main) {
+    machine bad_f2c_low(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 212 F converted below 99.5 C (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
-    machine check_f2c_upper(context: @mutable Main, result: f64) {
+    machine check_f2c_upper(context: @mutable Main, result: f64) blocks? {
         transition result < 100.5 {
-            true -> block check_k2c(context),
-            _ -> block bad_f2c_high(context)
+            true -> blocks? check_k2c(context),
+            _ -> blocks? bad_f2c_high(context)
         }
     }
-    machine bad_f2c_high(context: @mutable Main) {
+    machine bad_f2c_high(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 212 F converted above 100.5 C (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
     // Check 3: 373.15K → 100°C.
-    machine check_k2c(context: @mutable Main) {
+    machine check_k2c(context: @mutable Main) blocks? {
         let result: f64 = kelvin_to_celsius(373.15);
         transition result > 99.9 {
-            true -> block check_k2c_upper(context, result),
-            _ -> block bad_k2c_low(context)
+            true -> blocks? check_k2c_upper(context, result),
+            _ -> blocks? bad_k2c_low(context)
         }
     }
-    machine bad_k2c_low(context: @mutable Main) {
+    machine bad_k2c_low(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 373.15 K converted below 99.9 C (exit 75)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(75);
     }
 
-    machine check_k2c_upper(context: @mutable Main, result: f64) {
+    machine check_k2c_upper(context: @mutable Main, result: f64) blocks? {
         transition result < 100.1 {
-            true -> block check_km(context),
-            _ -> block bad_k2c_high(context)
+            true -> blocks? check_km(context),
+            _ -> blocks? bad_k2c_high(context)
         }
     }
-    machine bad_k2c_high(context: @mutable Main) {
+    machine bad_k2c_high(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 373.15 K converted above 100.1 C (exit 76)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(76);
     }
 
     // Check 4: 10 km → ~6.21 miles.
-    machine check_km(context: @mutable Main) {
+    machine check_km(context: @mutable Main) blocks? {
         let result: f64 = km_to_miles(10.0);
         transition result > 6.1 {
-            true -> block check_km_upper(context, result),
-            _ -> block bad_km_low(context)
+            true -> blocks? check_km_upper(context, result),
+            _ -> blocks? bad_km_low(context)
         }
     }
-    machine bad_km_low(context: @mutable Main) {
+    machine bad_km_low(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 10 km converted below 6.1 miles (exit 77)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(77);
     }
 
-    machine check_km_upper(context: @mutable Main, result: f64) {
+    machine check_km_upper(context: @mutable Main, result: f64) blocks? {
         transition result < 6.3 {
-            true -> block check_kg(context),
-            _ -> block bad_km_high(context)
+            true -> blocks? check_kg(context),
+            _ -> blocks? bad_km_high(context)
         }
     }
-    machine bad_km_high(context: @mutable Main) {
+    machine bad_km_high(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 10 km converted above 6.3 miles (exit 78)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(78);
     }
 
     // Check 5: 5 kg → ~11.023 lbs.
-    machine check_kg(context: @mutable Main) {
+    machine check_kg(context: @mutable Main) blocks? {
         let result: f64 = kg_to_lbs(5.0);
         transition result > 11.0 {
-            true -> block check_kg_upper(context, result),
-            _ -> block bad_kg_low(context)
+            true -> blocks? check_kg_upper(context, result),
+            _ -> blocks? bad_kg_low(context)
         }
     }
-    machine bad_kg_low(context: @mutable Main) {
+    machine bad_kg_low(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 5 kg converted below 11.0 lbs (exit 79)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(79);
     }
 
-    machine check_kg_upper(context: @mutable Main, result: f64) {
+    machine check_kg_upper(context: @mutable Main, result: f64) blocks? {
         transition result < 11.1 {
-            true -> block good(context),
-            _ -> block bad_kg_high(context)
+            true -> blocks? good(context),
+            _ -> blocks? bad_kg_high(context)
         }
     }
-    machine bad_kg_high(context: @mutable Main) {
+    machine bad_kg_high(context: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: 5 kg converted above 11.1 lbs (exit 80)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(80);
     }
 
-    machine good(context: @mutable Main) {
+    machine good(context: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: all five conversions landed in tolerance (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 }
@@ -207,5 +207,5 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

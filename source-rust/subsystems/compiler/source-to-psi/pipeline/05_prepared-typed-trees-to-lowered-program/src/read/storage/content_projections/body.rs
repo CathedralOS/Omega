@@ -27,17 +27,23 @@ impl Program<'_> {
             )
             .map_err(|_| missing("content projection lost its exact constructor application"))
         };
-        // A conformance can inherit a published interface with no termination promise.
+        // Under termination-by-default, an ordinary acyclic content projection
+        // carries unconditional termination (empty premises) with no witness.
+        // Reject only progress premises or an explicit ranking witness.
         let termination = &machine.termination_plan;
-        if termination
-            .interface
-            .published()
-            .is_some_and(source_declarations::TerminationGuarantee::promises_termination)
-            || termination.checked_summary.promises_termination()
+        let has_premises = |g: &source_declarations::TerminationGuarantee| {
+            matches!(
+                g,
+                source_declarations::TerminationGuarantee::Terminates { premises }
+                    if !premises.is_empty()
+            )
+        };
+        if termination.interface.published().is_some_and(has_premises)
+            || has_premises(&termination.checked_summary)
             || termination.implementation_witness.is_some()
         {
             return Err(missing(
-                "content projection has a termination guarantee or ranking witness that requires a separate judgment",
+                "content projection has termination premises or ranking witness that requires a separate judgment",
             ));
         }
         if machine.supply_mode != source_declarations::MachineSupplyMode::CheckedBody

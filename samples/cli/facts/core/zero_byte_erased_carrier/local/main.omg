@@ -22,7 +22,7 @@ requires carrier.value >= 100u64 && carrier.value <= 100u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let carrier: Carrier = Carrier { token: Token { empty: [] }, value: 100u64 };
     let local_carrier: Carrier = carrier;
     let exit_code: u64 = verify_carrier(local_carrier);

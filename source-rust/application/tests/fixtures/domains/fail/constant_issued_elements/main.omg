@@ -9,7 +9,7 @@ use {omega}/language/core/reflect/reflect.omg;
 use {omega}/language/core/access/access.omg;
 
 StampAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(stamp)] })
     }
 }
@@ -23,8 +23,8 @@ machine make() -> [Ticket in Stamped; 2] {
 const ISSUED: [Ticket in Stamped; 2] = make();
 machine number(ticket: Ticket in Stamped) -> u32 { ticket.number }
 machine complete() { }
-machine fail() crashes Trap { crash Trap; }
-machine main() crashes Trap {
+machine fail() crashes? Trap { crash Trap; }
+machine main() crashes? Trap {
     let second: u32 = number(ISSUED[1u64]);
     transition second == 9 { true -> complete(), _ -> fail() }
 }

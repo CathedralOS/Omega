@@ -14,7 +14,7 @@ ensures result == 0
     shifted - 100
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let payload: ShiftPayload = ShiftPayload { val: 399, shift: 2 };
     let res: u64 = shift_right_field(payload);
     transition res == 0 {

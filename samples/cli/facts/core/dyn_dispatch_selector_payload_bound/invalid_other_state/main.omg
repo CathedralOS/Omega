@@ -33,7 +33,7 @@ machine forward_to_nested(selector: dyn PayloadEvaluator, base: u64) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: dyn PayloadEvaluator = ActualEvaluator as dyn PayloadEvaluator;
     let second: dyn PayloadEvaluator = AlternateEvaluator as dyn PayloadEvaluator;
     let first_at_ten: u64 = forward_to_nested(first, 10u64);

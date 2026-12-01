@@ -61,7 +61,7 @@ fn call(kind: &OperationKind) -> (MachineId, &[ValueId], &[ObligationId]) {
 fn locally_opened_readers_borrow_their_own_captured_state() {
     let source = r#"data File { byte: u8; }
 data Socket { port: u64; byte: u8; }
-data Read<S> = machine(input: @S) -> u8 reaches none crashes none;
+data Read<S> = machine(input: @S) -> u8 reaches none;
 data Reader<'a, some S> [copy] { state: @'a S; read: Read<S>; }
 
 machine file_byte(input: @File) -> u8 { input.byte }
@@ -69,7 +69,7 @@ machine socket_byte(input: @Socket) -> u8 {
     transition input.byte == 41u8 { true -> 42u8, false -> 0u8 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let file: File = File { byte: 17u8 };
     let socket: Socket = Socket { port: 80u64, byte: 41u8 };
     let file_reader: Reader = Reader { state: @file, read: file_byte };
@@ -419,9 +419,9 @@ fn guarded_value(routes: &[CrashRouteBucket]) -> ValueId {
 #[test]
 fn a_callee_guard_is_instantiated_with_the_actual_the_call_passes() {
     let program = Program::of(
-        "machine pick(a: u8, b: u8) -> u8 crashes Trap b == 0 { a }
-machine run(x: u8, y: u8) -> u8 crashes Trap y == 0 { pick(x, y) }
-machine swapped(x: u8, y: u8) -> u8 crashes Trap x == 0 { pick(y, x) }
+        "machine pick(a: u8, b: u8) -> u8 crashes? Trap b == 0 { a }
+machine run(x: u8, y: u8) -> u8 crashes? Trap y == 0 { pick(x, y) }
+machine swapped(x: u8, y: u8) -> u8 crashes? Trap x == 0 { pick(y, x) }
 ",
     );
     let lowered = program.lower();
@@ -545,10 +545,10 @@ fn calls_invalidate_the_actual_lenders_of_two_hidden_mutable_fields() {
     let source = "
 data File { byte: u8; }
 data Socket { unused: u8; byte: u8; }
-data Read<S> = machine(state: @mutable S) -> u8 reaches none crashes none;
+data Read<S> = machine(state: @mutable S) -> u8 reaches none;
 data Reader<'a, some S> { state: @'a mutable S; read: Read<S>; }
-machine read_file(state: @mutable File) -> u8 reaches none crashes none { state.byte }
-machine read_socket(state: @mutable Socket) -> u8 reaches none crashes none { state.byte }
+machine read_file(state: @mutable File) -> u8 reaches none { state.byte }
+machine read_socket(state: @mutable Socket) -> u8 reaches none { state.byte }
 machine read(reader: @mutable Reader) -> u8 { (reader.read)(reader.state) }
 machine main() -> bool {
     let mutable file: File = File { byte: 17u8 };
@@ -767,10 +767,10 @@ machine main() {
 machine update(p: @mutable Pair) { p.first = p.second; }";
     let reader = "
 data File { byte: u8; }
-data Read<S> = machine(state: @S) -> u8 reaches none crashes none;
+data Read<S> = machine(state: @S) -> u8 reaches none;
 data Reader<'a, some S> { state: @'a S; read: Read<S>; fallback: Read<S>; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let file: File = File { byte: 42u8 };
     let mutable reader: Reader = Reader { state: @file, read: old, fallback: read_file };
     update(@mutable reader);
@@ -778,8 +778,8 @@ machine main() crashes Trap {
     machine done() {}
     machine wrong() { crash Trap; }
 }
-machine old(state: @File) -> u8 reaches none crashes none { 11u8 }
-machine read_file(state: @File) -> u8 reaches none crashes none { state.byte }
+machine old(state: @File) -> u8 reaches none { 11u8 }
+machine read_file(state: @File) -> u8 reaches none { state.byte }
 machine update(reader: @mutable Reader<some S>) {
     let replacement: Read<S> = reader.fallback;
     reader.fallback = reader.read;

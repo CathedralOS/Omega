@@ -52,7 +52,7 @@ machine join_total(flag: bool) -> u64 {
     let total: u64 = match flag { true -> open_total::<bool, 0, 0, 1, 7>(nil, true), false -> open_total::<bool, 0, 0, 1, 7>(nil, true) };
     80u64 - total
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let remaining: u64 = join_total(true);
     transition remaining == 73 { true -> done(), _ -> bad() }
     machine done() {}

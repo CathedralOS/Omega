@@ -5,18 +5,16 @@
 machine forward<T>(item: @T, limit: u32) -> u32
 requires limit <= 10
 ensures result <= 10
-crashes none
 {
     limit
 }
 machine relay<T>(item: @T, limit: u32) -> u32
 requires limit <= 10
 ensures result <= 10
-crashes none
 {
     forward::<T>(item, limit) + 1
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let small_item: u8 = 3u8;
     let flag_item: bool = true;
     let small: u32 = relay::<u8>(@small_item, 4);

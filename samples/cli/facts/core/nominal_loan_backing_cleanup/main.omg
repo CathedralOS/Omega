@@ -4,7 +4,7 @@ machine drop_room(mutable room: Room) {
  room.count = 99u32 as +Wrapping;
  let Room { count } = move room;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let mutable room: Room = Room { count: 10u32 as +Wrapping };
  transition { _ -> observe(@mutable room) }
  machine observe(room: @mutable Room) { transition room.count == 10 { true -> done(), false -> bad() } }

@@ -25,7 +25,7 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
     let right: Region = Region { start: cut, end: whole.end };
     Pieces { left: left, right: right }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let whole: Region in Owned = Region { start: 10, end: 90 };
     let pieces: Pieces = split(whole, 30);
     let correct: bool = pieces.left.start == 10 && pieces.left.end == 30

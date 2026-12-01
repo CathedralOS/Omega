@@ -126,7 +126,7 @@ requires requested <= 48
     correct
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let empty: bool = exercise(0, true);
     let interior: bool = exercise(16, false);
     let full: bool = exercise(48, true);

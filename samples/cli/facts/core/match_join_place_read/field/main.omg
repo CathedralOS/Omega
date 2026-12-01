@@ -18,7 +18,7 @@ requires place.kept == 17
 
 data Holder { chosen: Pair; spare: Pair; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder = Holder {
         chosen: Pair { kept: 17, other: 5 },
         spare: Pair { kept: 0, other: 8 }

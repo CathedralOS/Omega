@@ -38,7 +38,7 @@ machine remainder_u48(x: u48, y: u48) -> u48 requires y != 0u48 {
     ((x as +Saturating) % y) as -Saturating
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     match sum_i13(4095i13, 1i13) == 4095i13
         && difference_i13(-4096i13, 1i13) == -4096i13
         && product_i13(-4096i13, -1i13) == 4095i13

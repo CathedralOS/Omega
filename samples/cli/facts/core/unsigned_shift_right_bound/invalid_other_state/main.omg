@@ -2,7 +2,7 @@
 // Invalid: successor state requires bound is weakened to 399..399, so 399 >> 2 == 99 underflows shifted - 100.
 // Expected rejection: exact arithmetic in machine `main` state `compute` local `res` may overflow `u64`.
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition 399 >= 399 && 399 <= 399 && 2 >= 2 && 2 <= 2 {
         true -> compute(399, 2),
         _ -> bad()

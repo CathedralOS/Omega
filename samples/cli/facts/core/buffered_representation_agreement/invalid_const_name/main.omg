@@ -250,7 +250,7 @@ machine observation_matches(observed: Observation, expected: Pair) -> bool {
 const FIRST_OBSERVATION: Observation = observe_storage(Pair { first: 17u8, last: 42u8 });
 const EDGE_OBSERVATION: Observation = observe_storage(Pair { first: 0u8, last: 255u8 });
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let constant_first: bool = observation_matches(FIRST_OBSERVATION, Pair { first: 17u8, last: 42u8 });
     let constant_edge: bool = observation_matches(EDGE_OBSERVATION, Pair { first: 0u8, last: 255u8 });
     let live_first: Observation = observe_storage(Pair { first: 17u8, last: 42u8 });

@@ -5,7 +5,7 @@
 data Carrier { v: f64; }
 machine store(r: @write f64) { $r = 6.0 / 8.0; let _x: f64 = $r; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable slot: f64;
     store(@write slot);
     let carrier: Carrier = Carrier { v: slot };

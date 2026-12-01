@@ -34,7 +34,7 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     }
     machine done() { }
 }
-public machine emit(input: @|input|::Input, solution: @|stages|::Solution) reaches |process_authority|::StandardOutput invokes |console|::Console crashes Trap {
+public machine emit(input: @|input|::Input, solution: @|stages|::Solution) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
     |console|::Console::write_line("heat_exchanger_balances midpoint counterflow; temperature=mdegC heat=mW");
     transition { _ -> node(input, solution, 0) }
     machine node(input: @|input|::Input, solution: @|stages|::Solution, position: u32) {

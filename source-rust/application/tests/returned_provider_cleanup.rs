@@ -9,10 +9,10 @@ public data View<'a> dropped by end { cell: @'a Cell; }
 machine end<'a>(view: View<'a>) { let { cell } = move view; }
 
 public boundary trait Loan {
-    machine lend<'a>(cell: @'a Cell) -> View<'a> reaches none crashes none;
+    machine lend<'a>(cell: @'a Cell) -> View<'a> reaches none;
 }
 
-machine work(first: @Cell, second: @Cell) reaches Loan crashes none {
+machine work(first: @Cell, second: @Cell) reaches Loan {
     let outer: View = Loan::lend(first);
     let inner: View = Loan::lend(second);
     let kept: View = move outer;

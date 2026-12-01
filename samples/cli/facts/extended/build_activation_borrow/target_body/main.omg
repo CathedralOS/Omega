@@ -20,7 +20,7 @@ machine journey(left: @mutable Cell, right: @mutable Cell, first: bool) -> bool 
     let mutable carrier: Carrier = selected(left, right, first);
     apply(@mutable carrier)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable left: Cell = Cell { before: 11, value: 5, after: 17 };
     let mutable right: Cell = Cell { before: 23, value: 9, after: 29 };
     let first: bool = journey(@mutable left, @mutable right, true);
@@ -36,7 +36,7 @@ machine main() crashes Trap {
     machine bad() { crash Trap; }
 }
 
-trait Entry { machine enter() crashes Trap; }
+trait Entry { machine enter() crashes? Trap; }
 SelectedEntry satisfies Entry {
-    machine enter() crashes Trap { main(); }
+    machine enter() crashes? Trap { main(); }
 }

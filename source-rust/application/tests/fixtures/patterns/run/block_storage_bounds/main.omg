@@ -72,7 +72,7 @@ machine nested_subjects(first: bool, second: bool) -> u32 {
     let next: u32 = stored + 1;
     transition outer.retired && inner.retired == first { true -> next, false -> 0 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let selected: Ticket = select_ticket(Ticket { slot: 4 }, true);
     let { slot } = move selected;
     transition scalar(true) == 9 && scalar(false) == 5

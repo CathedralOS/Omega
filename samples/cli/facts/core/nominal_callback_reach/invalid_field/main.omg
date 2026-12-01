@@ -27,7 +27,7 @@ data Meter {
     observed: u64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let meter: Meter = Meter { observed: walk::<noise>(35) };
     transition meter.observed == 42u64 {
         true -> done(),

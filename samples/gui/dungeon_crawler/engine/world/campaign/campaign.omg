@@ -1,7 +1,6 @@
 use world/rooms/rooms.omg;
 
 public machine hollow_dungeon() -> |rooms|::Dungeon<6>
-terminates
 {
     let wall: |rooms|::Exit<6> = |rooms|::Exit { destination: 0, open: false, needs_key: false };
     |rooms|::Dungeon { rooms: [

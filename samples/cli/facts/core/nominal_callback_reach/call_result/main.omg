@@ -21,7 +21,7 @@ machine produce() -> u64 {
     walk::<bump>(35)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition produce() == 42u64 {
         true -> done(),
         _ -> bad()

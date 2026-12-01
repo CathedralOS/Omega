@@ -19,7 +19,7 @@ use {omega}/language/core/extent.omg as storage;
 // ProviderSelected requires independent backing.
 // See :HostedArgumentAuthority in entry_shapes.omg for the handoff to source.
 boundary trait LinuxArm64PhysicalEntry {
-    machine enter(argc: u64) -> i32 reaches none crashes Trap crashes Abort;
+    machine enter(argc: u64) -> i32 reaches none crashes? Trap crashes? Abort;
 }
 
 LinuxArm64CallingPolicy satisfies |abi|::CallingPolicy {

@@ -4,7 +4,7 @@
 
 domain u32::Marked;
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let value: u32 = 42u32;
     let marked: u32 in Marked = value as +Marked;
     transition (marked as -Marked) == 42u32 {
@@ -12,5 +12,5 @@ machine entry_start() crashes Trap {
         _ -> fail()
     }
     machine pass() {}
-    machine fail() crashes Trap { crash Trap; }
+    machine fail() crashes? Trap { crash Trap; }
 }

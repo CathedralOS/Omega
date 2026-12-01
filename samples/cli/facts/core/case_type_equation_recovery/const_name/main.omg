@@ -17,7 +17,7 @@ const NUMBER: Value<i32> = Value::Integer { value: 7 };
 const OTHER_NUMBER: Value<i32> = Value::Integer { value: 9 };
 const FLAG: Value<bool> = Value::Boolean { value: true };
 const OTHER_FLAG: Value<bool> = Value::Boolean { value: false };
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition extract(NUMBER) == 7 && extract(OTHER_NUMBER) == 9
         && extract(FLAG) == true && extract(OTHER_FLAG) == false {
         true -> done(),

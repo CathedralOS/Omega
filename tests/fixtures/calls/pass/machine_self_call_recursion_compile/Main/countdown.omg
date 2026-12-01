@@ -9,7 +9,7 @@ machine countdown(remaining: u64) -> u64
         false -> 7
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u64 = |recursion|::countdown(2);
     transition value == 7 {
         true -> yes(),

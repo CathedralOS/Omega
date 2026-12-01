@@ -11,7 +11,7 @@ machine capture<'borrow, 'view>(receipt: @'borrow CapturedReceipt<'view>) -> Cap
 machine read_captured(receipt: @CapturedReceipt) -> u64 {
     transition receipt.counter[0] == 0 { true -> (receipt.code), false -> (0) }
 }
-machine verify_captured(code: u64, counter: @[u64; 1]) crashes Trap {
+machine verify_captured(code: u64, counter: @[u64; 1]) crashes? Trap {
     transition code == 7 && counter[0] == 1 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
@@ -32,17 +32,17 @@ data Receipt [linear] dropped by drop_receipt { code: u64; }
 machine drop_receipt(receipt: Receipt) requires receipt.code == 7 { let Receipt { code as _ } = move receipt; }
 data Pair dropped by drop_pair { first: Receipt; second: Receipt; }
 machine drop_pair(pair: Pair) { let Pair { first as _, second as _ } = move pair; }
-machine observe(receipt: @Receipt) crashes Trap {
+machine observe(receipt: @Receipt) crashes? Trap {
     transition receipt.code == 7 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -50,7 +50,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -59,12 +59,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedAcross {
     machine across()
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Across satisfies SelectedAcross {
     machine across()
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
      let seed: Seed = Seed { code: 6 }; observe(@Pair { first: Receipt { code: 7 }, second: Receipt { code: seed.code } }.second);
@@ -82,7 +82,7 @@ X86Across satisfies SelectedAcross {
 
 ArmAcross satisfies SelectedAcross {
     machine across()
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
      let seed: Seed = Seed { code: 6 }; observe(@Pair { first: Receipt { code: 7 }, second: Receipt { code: seed.code } }.second);
@@ -99,14 +99,14 @@ ArmAcross satisfies SelectedAcross {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     SelectedAcross::across();
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

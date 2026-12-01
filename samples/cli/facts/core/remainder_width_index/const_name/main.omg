@@ -10,7 +10,7 @@ requires buckets.length > 0 && buckets.length as u64 == WIDTH
     buckets[value % WIDTH]
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let buckets: [u8; 4] = [7, 8, 9, 6];
     transition pick(10, @buckets[..]) == 9 && pick(15, @buckets[..]) == 6 {
         true -> done(),

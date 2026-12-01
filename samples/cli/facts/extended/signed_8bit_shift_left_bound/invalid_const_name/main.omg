@@ -20,7 +20,7 @@ machine exercise() -> i32 {
     verify_i8_shifted(shifted)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let exit_code: i32 = exercise();
     transition exit_code == 0i32 {
         true -> done(),

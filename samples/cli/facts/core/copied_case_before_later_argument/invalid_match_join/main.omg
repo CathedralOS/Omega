@@ -16,12 +16,12 @@ requires before in Slot::Present
 
 data Joined [copy] { chosen: Slot; route: u64; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     exercise(true);
     exercise(false);
 }
 
-machine exercise(flag: bool) crashes Trap {
+machine exercise(flag: bool) crashes? Trap {
     let joined: Joined = match flag {
         true -> Joined { chosen: Slot::Absent {}, route: 17 },
         false -> Joined { chosen: Slot::Absent {}, route: 23 }

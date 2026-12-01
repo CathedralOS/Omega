@@ -20,52 +20,52 @@ data Bounded<const Limit: u64> [copy] requires value < Limit {
 
 machine take_doubled<const N: u64>(b: Bucket<2 * N>) -> u64
 requires N < 1000
-reaches none crashes none terminates {
+reaches none {
     b.value
 }
 
 machine pass_algebraic<const N: u64>(b: Bucket<N + N>) -> u64
 requires N < 1000
-reaches none crashes none terminates {
+reaches none {
     take_doubled::<N>(b)
 }
 
 machine pass_by_premise<const M: u64, const N: u64>(b: Bucket<M>) -> u64
 requires N < 1000
 requires M == N + N
-reaches none crashes none terminates {
+reaches none {
     take_doubled::<N>(b)
 }
 
 machine init_wrap_and_return<const M: u64, const N: u64>(b: Bucket<M>) -> Bucket<N>
 requires M == N
-reaches none crashes none terminates {
+reaches none {
     let moved: Bucket<N> = b;
     let wrapped: Wrapper<N> = Wrapper { item: b };
     Bucket { value: moved.value +% wrapped.item.value }
 }
 
-machine read_bounded<const N: u64>(b: Bounded<N>) -> u64 reaches none crashes none terminates {
+machine read_bounded<const N: u64>(b: Bounded<N>) -> u64 reaches none {
     b.value
 }
 
 machine forward_bounded<const M: u64, const N: u64>(b: Bounded<M>) -> u64
 requires M == N
-reaches none crashes none terminates {
+reaches none {
     read_bounded::<N>(b)
 }
 
-machine bump<const N: u64>(b: @mutable Bucket<N>) reaches none crashes none terminates {
+machine bump<const N: u64>(b: @mutable Bucket<N>) reaches none {
     b.value = b.value +% 1u64;
 }
 
 machine forward_bump<const M: u64, const N: u64>(b: @mutable Bucket<M>)
 requires M == N
-reaches none crashes none terminates {
+reaches none {
     bump::<N>(b);
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable b: Bucket<6> = Bucket { value: 5u64 };
     let a: u64 = pass_algebraic::<3>(b);
     let c: u64 = pass_by_premise::<6, 3>(b);
@@ -78,7 +78,7 @@ machine main() crashes Trap {
         false -> wrong(),
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(positive);
@@ -91,7 +91,7 @@ data Bucket<const Limit: u64> [copy] {
 }
 
 machine pass<const M: u64, const N: u64>(b: Bucket<M>) -> Bucket<N>
-reaches none crashes none terminates {
+reaches none {
     let moved: Bucket<N> = b;
     moved
 }
@@ -117,12 +117,12 @@ data Bucket<const Limit: u64> [copy] {
     value: u64;
 }
 
-machine bump<const N: u64>(b: @mutable Bucket<N>) reaches none crashes none terminates {
+machine bump<const N: u64>(b: @mutable Bucket<N>) reaches none {
     b.value = b.value +% 1u64;
 }
 
 machine forward_bump<const M: u64, const N: u64>(b: @mutable Bucket<M>)
-reaches none crashes none terminates {
+reaches none {
     bump::<N>(b);
 }
 
@@ -154,7 +154,7 @@ data BucketB<const Limit: u64> [copy] {
 
 machine pass<const M: u64, const N: u64>(b: BucketA<M>) -> BucketB<N>
 requires M == N
-reaches none crashes none terminates {
+reaches none {
     let moved: BucketB<N> = b;
     moved
 }
@@ -175,34 +175,34 @@ machine main() {
 fn static_and_runtime_operation_records_transport_across_proved_indices_and_reject_unproved() {
     let positive = r#"
 trait Ops<const N: u64> {
-    machine read() -> u32 reaches none crashes none terminates;
+    machine read() -> u32 reaches none;
 }
 
 OpsSix satisfies Ops<6> {
-    machine read() -> u32 reaches none crashes none terminates { 7u32 }
+    machine read() -> u32 reaches none { 7u32 }
 }
 
-machine run_ops<const N: u64, const O: Ops<N>>() -> u32 reaches none crashes none terminates {
+machine run_ops<const N: u64, const O: Ops<N>>() -> u32 reaches none {
     O::read()
 }
 
 machine forward_ops<const M: u64, const N: u64, const O: Ops<M>>() -> u32
 requires M == N
-reaches none crashes none terminates {
+reaches none {
     run_ops::<N, O>()
 }
 
 machine reindex_ops<const M: u64, const N: u64>(ops: Ops<M>) -> Ops<N>
 requires M == N
-reaches none crashes none terminates {
+reaches none {
     ops
 }
 
-machine invoke_six(ops: @Ops<6>) -> u32 reaches none crashes none terminates {
+machine invoke_six(ops: @Ops<6>) -> u32 reaches none {
     ops.read()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let from_static: u32 = forward_ops::<6, 6, OpsSix>();
     let runtime_ops: Ops<6> = Ops { read: OpsSix::read };
     let moved_ops: Ops<6> = reindex_ops::<6, 6>(runtime_ops);
@@ -212,7 +212,7 @@ machine main() crashes Trap {
         false -> wrong(),
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(positive);
@@ -220,19 +220,19 @@ machine main() crashes Trap {
     // Negative twin 1: static operation record forwarding without `requires M == N`.
     let unproved_static = r#"
 trait Ops<const N: u64> {
-    machine read() -> u32 reaches none crashes none terminates;
+    machine read() -> u32 reaches none;
 }
 
 OpsSix satisfies Ops<6> {
-    machine read() -> u32 reaches none crashes none terminates { 7u32 }
+    machine read() -> u32 reaches none { 7u32 }
 }
 
-machine run_ops<const N: u64, const O: Ops<N>>() -> u32 reaches none crashes none terminates {
+machine run_ops<const N: u64, const O: Ops<N>>() -> u32 reaches none {
     O::read()
 }
 
 machine forward_ops<const M: u64, const N: u64, const O: Ops<M>>() -> u32
-reaches none crashes none terminates {
+reaches none {
     run_ops::<N, O>()
 }
 
@@ -253,15 +253,15 @@ machine main() {
     // Negative twin 2: runtime operation record transport without `requires M == N`.
     let unproved_runtime = r#"
 trait Ops<const N: u64> {
-    machine read() -> u32 reaches none crashes none terminates;
+    machine read() -> u32 reaches none;
 }
 
 OpsSix satisfies Ops<6> {
-    machine read() -> u32 reaches none crashes none terminates { 7u32 }
+    machine read() -> u32 reaches none { 7u32 }
 }
 
 machine reindex_ops<const M: u64, const N: u64>(ops: Ops<M>) -> Ops<N>
-reaches none crashes none terminates {
+reaches none {
     ops
 }
 
@@ -283,24 +283,24 @@ machine main() {
     // Negative twin 3: distinct originating trait declarations never transport.
     let different_trait = r#"
 trait OpsA<const N: u64> {
-    machine read() -> u32 reaches none crashes none terminates;
+    machine read() -> u32 reaches none;
 }
 
 trait OpsB<const N: u64> {
-    machine read() -> u32 reaches none crashes none terminates;
+    machine read() -> u32 reaches none;
 }
 
 OpsSix satisfies OpsA<6> {
-    machine read() -> u32 reaches none crashes none terminates { 7u32 }
+    machine read() -> u32 reaches none { 7u32 }
 }
 
-machine run_ops<const N: u64, const O: OpsB<N>>() -> u32 reaches none crashes none terminates {
+machine run_ops<const N: u64, const O: OpsB<N>>() -> u32 reaches none {
     O::read()
 }
 
 machine forward_ops<const M: u64, const N: u64, const O: OpsA<M>>() -> u32
 requires M == N
-reaches none crashes none terminates {
+reaches none {
     run_ops::<N, O>()
 }
 
@@ -323,25 +323,25 @@ machine main() {
 fn requirement_bound_selection_crosses_proved_equal_application_and_rejects_mismatch() {
     let positive = r#"
 trait G<const N: u64> {
-    machine go() -> u32 reaches none crashes none terminates;
+    machine go() -> u32 reaches none;
 }
 
 Owner satisfies G<2 + 2> {
-    machine go() -> u32 reaches none crashes none terminates { 42u32 }
+    machine go() -> u32 reaches none { 42u32 }
 }
 
 Selected satisfies G<4> {
     G::go = Owner::go;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let r: u32 = Selected::go();
     transition r == 42u32 {
         true -> done(),
         false -> wrong(),
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(positive);
@@ -349,11 +349,11 @@ machine main() crashes Trap {
     // Negative twin 1: unequal closed indices are refused.
     let unequal_indices = r#"
 trait G<const N: u64> {
-    machine go() -> u32 reaches none crashes none terminates;
+    machine go() -> u32 reaches none;
 }
 
 Owner satisfies G<2 + 3> {
-    machine go() -> u32 reaches none crashes none terminates { 42u32 }
+    machine go() -> u32 reaches none { 42u32 }
 }
 
 Selected satisfies G<4> {
@@ -374,15 +374,15 @@ machine main() {
     // declaration cannot satisfy `G::go`.
     let other_requirement = r#"
 trait G<const N: u64> {
-    machine go() -> u32 reaches none crashes none terminates;
+    machine go() -> u32 reaches none;
 }
 
 trait Other<const N: u64> {
-    machine go() -> u32 reaches none crashes none terminates;
+    machine go() -> u32 reaches none;
 }
 
 Owner satisfies Other<4> {
-    machine go() -> u32 reaches none crashes none terminates { 42u32 }
+    machine go() -> u32 reaches none { 42u32 }
 }
 
 Selected satisfies G<4> {

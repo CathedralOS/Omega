@@ -28,7 +28,7 @@ requires ready == false
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: u64 = probe(false);
     transition observed == 0u64 {
         true -> done(),

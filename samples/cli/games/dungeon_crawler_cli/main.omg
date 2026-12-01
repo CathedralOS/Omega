@@ -12,16 +12,16 @@ data Main {
     game: |game|::Game;
 }
 
-machine main(main: @mutable Main) {
+machine main(main: @mutable Main) terminates? blocks? {
     |game|::game_initialize(@mutable main.game, 7u64 as +Wrapping);
 
     transition {
-        _ -> block running(main)
+        _ -> blocks? running(main)
     }
 
 
-    machine running(main: @mutable Main) {
-        block |game|::run_game_loop(@mutable main.game);
+    machine running(main: @mutable Main) terminates? blocks? {
+        blocks? |game|::run_game_loop(@mutable main.game);
 
         transition {
             _ -> shutdown(main)
@@ -35,8 +35,9 @@ machine main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 public machine entry_start()
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput
-blocks
+blocks?
+terminates?
 {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

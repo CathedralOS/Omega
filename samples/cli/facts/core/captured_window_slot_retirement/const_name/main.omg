@@ -46,7 +46,7 @@ requires windows.length == 2
 }
 
 const FIRST: i32 = 0;
-machine exercise() crashes Trap {
+machine exercise() crashes? Trap {
     let mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
     let mutable neighbor: [Cell; 1] = [Cell { value: 31, tag: 41 }];
     let mutable replacement: [Cell; 2] = [Cell { value: 42, tag: 7 }, Cell { value: 19, tag: 29 }];
@@ -60,4 +60,4 @@ machine exercise() crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main() crashes Trap { exercise(); }
+machine main() crashes? Trap { exercise(); }

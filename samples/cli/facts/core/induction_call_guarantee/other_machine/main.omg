@@ -41,7 +41,7 @@ machine forward(n: u64 in Wrapping) -> bool {
     relay(n)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition forward(4u64 as +Wrapping) {
         true -> done(),
         _ -> bad()

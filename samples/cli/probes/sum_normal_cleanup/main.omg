@@ -25,7 +25,7 @@ machine onward(parcel: Parcel) -> u64 {
     machine carry(token: Token) -> u64 { token.value }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let empty: u64 = observe(Choice::Empty {});
     let populated: u64 = observe(Choice::Value { token: Token { value: 7 } });
     let temporary: u64 = peek(@choose_choice(true));

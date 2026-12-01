@@ -44,6 +44,8 @@ pub(crate) mod callable_signature {
             blocks_keyword_source_spans: signature.blocks_keyword_source_spans.clone(),
             suspends: signature.suspends,
             blocks: signature.blocks,
+            suspend_modality: signature.suspend_modality,
+            block_modality: signature.block_modality,
             admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
             contracts: Default::default(),
             termination_guarantee: if signature.terminates_guarantee {

@@ -7,7 +7,7 @@ machine choose(flag: bool, first: f64, second: f64) -> f64 {
     transition flag { true -> first, false -> second }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable slot: f64;
     store(@write slot);
     let v: f64 = choose(true, slot, 0.0);

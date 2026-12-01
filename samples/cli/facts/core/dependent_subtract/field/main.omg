@@ -10,7 +10,7 @@ machine remaining_count(main: @mutable Main)
     main.out = remaining as i32;
 }
 
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable a: Main = Main { count: 11, j: 4, out: 0 };
     remaining_count(@mutable a);
     let mutable b: Main = Main { count: 11, j: 11, out: 0 };

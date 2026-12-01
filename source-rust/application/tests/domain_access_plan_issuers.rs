@@ -106,7 +106,7 @@ StampAccess satisfies |layout|::AccessPolicy {
 }
 machine stamp() -> i64 in Stamped { 1i64 as +Stamped }
 machine unrelated() -> i64 { 1i64 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let result: i64 in Stamped = stamp();
     transition (result as -Stamped) == 1i64 { true -> done(), _ -> wrong() }
     machine done() {}
@@ -191,7 +191,7 @@ machine build(builder: @mutable BuildPlan) {
             (
                 "main.omg",
                 r#"use {stamp_kit}/main/stamps.omg as stamp_kit;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: i64 = |stamp_kit|::Probe::probe();
     transition value == 4i64 { true -> done(), _ -> wrong() }
     machine done() {}
@@ -206,7 +206,7 @@ machine main() crashes Trap {
 use {omega}/language/core/access/access.omg as plans;
 use {omega}/language/core/reflect/reflect.omg as reflection;
 public boundary trait Probe {
-    machine probe() -> i64 reaches none crashes none;
+    machine probe() -> i64 reaches none;
 }
 domain i64::Stamped requires self != -1 access StampAccess;
 StampAccess satisfies |layout|::AccessPolicy {

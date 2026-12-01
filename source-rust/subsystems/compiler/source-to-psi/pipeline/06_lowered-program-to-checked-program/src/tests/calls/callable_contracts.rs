@@ -448,7 +448,7 @@ fn checker_refuses_operational_strengthening_before_publication() {
         crate::finalize_callable_refinements(&mut module, &mut Default::default()).unwrap_err();
     assert_eq!(
         refusal.detail,
-        "selected machine may block outside the callable contract"
+        "selected machine may blocks? outside the callable contract"
     );
 
     let mut abstract_form = refinement_module();
@@ -672,16 +672,16 @@ fn acknowledgements_use_completed_named_selected_and_boundary_envelopes() {
         (
             "inferred named",
             r#"
-machine wait(value: u32) -> u32 blocks crashes none { value }
-machine relay(value: u32) -> u32 crashes none { block wait(value) }
-machine build_entry(value: u32) -> u32 crashes none { ACK relay(value) }
+machine wait(value: u32) -> u32 blocks? { value }
+machine relay(value: u32) -> u32 { blocks? wait(value) }
+machine build_entry(value: u32) -> u32 { ACK relay(value) }
 "#,
         ),
         (
             "opaque callable",
             r#"
-data BlockingOperation = machine(value: u32) -> u32 reaches none blocks crashes none;
-machine build_entry(operation: BlockingOperation, value: u32) -> u32 crashes none {
+data BlockingOperation = machine(value: u32) -> u32 reaches none blocks?;
+machine build_entry(operation: BlockingOperation, value: u32) -> u32 {
     ACK operation(value)
 }
 "#,
@@ -690,9 +690,9 @@ machine build_entry(operation: BlockingOperation, value: u32) -> u32 crashes non
             "boundary",
             r#"
 boundary trait Probe {
-    machine read(value: u32) -> u32 reaches none blocks crashes none;
+    machine read(value: u32) -> u32 reaches none blocks?;
 }
-machine build_entry(value: u32) -> u32 crashes none { ACK Probe::read(value) }
+machine build_entry(value: u32) -> u32 { ACK Probe::read(value) }
 "#,
         ),
     ] {
@@ -769,9 +769,9 @@ machine build_entry(value: u32) -> u32 crashes none { ACK Probe::read(value) }
 #[test]
 fn redundant_suspend_markers_still_require_a_complete_source_position() {
     let legal = r#"
-machine pure(value: u32) -> u32 crashes none { value }
-machine build_entry(value: u32) -> u32 crashes none {
-    let result: u32 = suspend pure(value);
+machine pure(value: u32) -> u32 { value }
+machine build_entry(value: u32) -> u32 {
+    let result: u32 = suspends? pure(value);
     result
 }
 "#;
@@ -780,9 +780,9 @@ machine build_entry(value: u32) -> u32 crashes none {
         RouteVerdict::Accepted(_)
     ));
     let nested = r#"
-machine pure(value: u32) -> u32 crashes none { value }
-machine build_entry(value: u32) -> u32 crashes none {
-    pure(suspend pure(value))
+machine pure(value: u32) -> u32 { value }
+machine build_entry(value: u32) -> u32 {
+    pure(suspends? pure(value))
 }
 "#;
     let verdict = crate::tests::build_purpose::judge_build(nested).unwrap();

@@ -65,8 +65,8 @@ fn every_build_host_operation_writes_its_crash_ceiling() {
     assert_eq!(
         requirements_with_crash_routes(
             "boundary trait Host {
-             machine closed(value: u64) reaches none crashes none;
-             machine trapping(value: u64) reaches none crashes Trap;
+             machine closed(value: u64) reaches none;
+             machine trapping(value: u64) reaches none crashes? Trap;
              }
 "
         ),

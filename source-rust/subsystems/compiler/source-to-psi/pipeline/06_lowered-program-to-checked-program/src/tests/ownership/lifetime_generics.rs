@@ -265,7 +265,7 @@ boundary trait Source {{
     machine take<'scope>(holder: @'scope Holder, used: u32) -> u32
     reaches none
     {contract}
-    crashes none;
+;
 }}
 machine entry() -> u32 {{ let holder: Holder = Holder {{ value: 3 }}; Source::take(@holder, 1) }}"
         )),
@@ -336,10 +336,10 @@ fn a_lifetime_requirement_is_checked_once_for_every_argument() {
 #[test]
 fn selected_generic_helpers_keep_their_ordinary_lifetime_obligations() {
     let source = r#"
-data Action = machine() reaches none crashes none;
+data Action = machine() reaches none;
 machine make<'storage>(action: Action, bytes: @'storage [u8]) -> u64 { bytes.length }
 machine relay<'storage, Kind, machine Make>(action: Action, bytes: @'storage [u8], other: @'storage [u8], count: @mutable u64) -> u64
-requires machine Make(action: Action, bytes: @'storage [u8]) -> u64 reaches none crashes none;
+requires machine Make(action: Action, bytes: @'storage [u8]) -> u64 reaches none;
 { let length: u64 = Make(action, bytes); count = length; length }
 machine entry(action: Action, left: @[u8], right: @[u8], count: @mutable u64) {
     let selected: u64 = relay::<u32, make>(action, left, left, count);
@@ -474,8 +474,8 @@ machine entry(action: Action, left: @[u8], right: @[u8], count: @mutable u64) {
         "the actual callback requirement must retain its operational bound"
     );
     let entering = source.replace(
-        "-> u64 reaches none crashes none;",
-        "-> u64 reaches none crashes none invokes action;",
+        "-> u64 reaches none;",
+        "-> u64 reaches none invokes action;",
     );
     let outside = format!(
         "boundary trait Foreign {{}}\n{}",

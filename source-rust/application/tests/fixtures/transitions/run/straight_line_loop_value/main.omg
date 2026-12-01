@@ -17,9 +17,9 @@ machine mix(reps: u64) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let total: u64 = mix(1000);
     transition total == 8968425615673229001 { true -> done(), _ -> fail() }
 }
 machine done() {}
-machine fail() crashes Trap { crash Trap; }
+machine fail() crashes? Trap { crash Trap; }

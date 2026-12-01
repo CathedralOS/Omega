@@ -97,7 +97,7 @@ ensures result == 0
     carrier.total - 100
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: u64 = loop_calc(10, 99);
     let carrier: TotalCarrier = TotalCarrier { total: res };
     let diff: u64 = evaluate(carrier);

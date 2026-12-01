@@ -18,7 +18,7 @@
 public domain i32::Compared;
 
 boundary machine == Comparison::equal(left: i32 in Compared, right: i32 in Compared) -> bool
-crashes Trap !(right >= 0);
+crashes? Trap !(right >= 0);
 
 data Comparison { }
 data ComparisonProvider { }
@@ -42,11 +42,11 @@ machine may_crash(left: i32 in Compared, right: i32 in Compared) -> bool {
 }
 
 public machine wrapper(left: i32 in Compared, right: i32 in Compared) -> bool
-crashes Trap {
+crashes? Trap {
     may_crash(left, right)
 }
 
-machine boundary_crash_route() crashes Trap {
+machine boundary_crash_route() crashes? Trap {
     let discharged: bool = safe(1);
     let covered: bool = wrapper(2, 2);
     transition discharged && covered {

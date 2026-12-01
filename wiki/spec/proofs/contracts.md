@@ -96,8 +96,8 @@ arguments. Applying the law to `a == b` requires the operator to select that
 same applied comparison.
 
 Either evidence bound guarantees that its inherited `equals` is admissible in
-a proof clause. Every conformance must establish `reaches none crashes none
-terminates` for that operation. This lets a generic caller with evidence
+a proof clause. Every conformance must establish `reaches none`, no crash
+routes, and termination for that operation. This lets a generic caller with evidence
 parameter `E` use `E::equals(@a, @b)` in a clause and cite the corresponding
 theorem from `E`. Plain `Equatable<T>` requires only the executable comparison.
 Check the theorem's premises, subjects, value versions, and assumption closure

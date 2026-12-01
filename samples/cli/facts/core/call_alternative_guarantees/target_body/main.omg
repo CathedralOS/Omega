@@ -13,14 +13,14 @@ ensures result <= 60
     { value }
 }
 machine total(counter: Counter) -> u8 { counter.value + 195 }
-boundary trait Choose { machine make(choice: Choice) -> Counter reaches none crashes none; }
+boundary trait Choose { machine make(choice: Choice) -> Counter reaches none; }
 HostedChoose satisfies Choose {
     machine make(choice: Choice) -> Counter {
         let selected: u8 = select(choice.left, choice.right);
         Counter { value: selected }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
 
     let first: Counter = Choose::make(Choice { left: 17, right: 200 });
     let second: Counter = Choose::make(Choice { left: 200, right: 43 });

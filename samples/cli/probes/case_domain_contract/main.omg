@@ -40,7 +40,7 @@ requires choice in Choice::Cell
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let choice: Choice = make();
     let first: u32 = observe(@choice, 3);
     let second: u32 = observe(@choice, 4);

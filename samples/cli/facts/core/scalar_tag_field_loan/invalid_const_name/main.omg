@@ -4,7 +4,7 @@ data Cell { value: u32; }
 domain u32::Controlled;
 machine consume(value: @u32 in Controlled) -> u32 { $value ^ 0 }
 const VALUE: u32 = 73;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable storage: Cell = Cell { value: VALUE };
     let selected: @u32 in Controlled = @storage.value;
     storage.value = 74;

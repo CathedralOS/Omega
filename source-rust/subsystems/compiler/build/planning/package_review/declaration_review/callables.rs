@@ -627,7 +627,7 @@ impl PolicySource<'_> {
         use source_compiler::representations::source_state::signature::SignatureContractKind;
         let mut routes: Vec<PackagePolicyCrashRoute> = Vec::new();
         for clause in clauses {
-            let SignatureContractKind::Crashes { cause } = clause.kind else {
+            let SignatureContractKind::Crashes { cause, .. } = clause.kind else {
                 continue;
             };
             use source_compiler::representations::source_state::signature::CrashCause;

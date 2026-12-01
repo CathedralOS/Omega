@@ -10,7 +10,7 @@ requires
     value: u32;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let index: Index<5> = Index { value: 5u32 };
     transition index.value == 4 { true -> done(), false -> wrong() }
     machine done() {}

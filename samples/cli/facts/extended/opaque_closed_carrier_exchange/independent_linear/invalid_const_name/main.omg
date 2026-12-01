@@ -16,7 +16,7 @@ const FIRST_HOST: u32 = 66051;
 const SECOND_HOST: u32 = 513;
 machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressBridge { consume(|producer|::AddressBridge::make(10, FIRST_HOST), |producer|::AddressBridge::make(44048, SECOND_HOST)) }
 
-machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes Trap {
+machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

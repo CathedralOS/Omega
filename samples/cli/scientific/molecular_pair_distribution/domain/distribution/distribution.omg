@@ -14,7 +14,7 @@ requires box > 0
     let remainder: i32 in Wrapping = value % box;
     transition remainder < 0 { true -> (remainder + box), _ -> remainder }
 }
-machine separation(first: i32, second: i32, box: i32) -> f64 crashes Trap {
+machine separation(first: i32, second: i32, box: i32) -> f64 crashes? Trap {
     transition box > 0 { true -> calculate(first, second, box), _ -> invalid_box() }
     machine calculate(first: i32, second: i32, box: i32) -> f64 requires box > 0 {
     let a: i32 in Wrapping = wrap(first as i32 +Wrapping, box as i32 +Wrapping);
@@ -27,7 +27,7 @@ machine separation(first: i32, second: i32, box: i32) -> f64 crashes Trap {
         transition delta > box / 2 { true -> |float_operations|::F64::from_i32(((box as i32 +Wrapping) - (delta as i32 +Wrapping)) as i32), _ -> |float_operations|::F64::from_i32(delta) }
     }
 }
-public machine histogram(distribution: @mutable |model|::Distribution) crashes Trap {
+public machine histogram(distribution: @mutable |model|::Distribution) crashes? Trap {
     transition { _ -> snapshot(distribution, 0) }
     machine snapshot(distribution: @mutable |model|::Distribution, snapshot: i32 in Wrapping) {
         transition snapshot >= 0 && snapshot < 8 && snapshot < distribution.snapshots {
@@ -74,7 +74,7 @@ public machine histogram(distribution: @mutable |model|::Distribution) crashes T
     }
     machine done() { }
 }
-public machine report(distribution: @|model|::Distribution) reaches |process_authority|::StandardOutput invokes |console|::Console crashes Trap {
+public machine report(distribution: @|model|::Distribution) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
     |console|::Console::write_line("molecular_pair_distribution bin count g coordination");
     transition { _ -> row(distribution, 0, 0.0, 0) }
     machine row(distribution: @|model|::Distribution, bin: i32 in Wrapping, lower: f64, cumulative: i32 in Wrapping) {

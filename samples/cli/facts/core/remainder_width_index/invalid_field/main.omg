@@ -12,7 +12,7 @@ requires buckets.length > 0 && buckets.length < 100 && window.width == (buckets.
     buckets[value % window.width]
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let buckets: [u8; 4] = [7, 8, 9, 6];
     let window: Window = Window { width: 5 };
     transition pick(10, @buckets[..], window) == 9 && pick(15, @buckets[..], window) == 6 {

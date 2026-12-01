@@ -6,12 +6,12 @@ use crate::tests::build_purpose::judge_build;
 fn one_cell(condition: &str, initial: &str) -> String {
     format!(
         "data Flag {{ word:AtomicU32; }}
-        machine await_change(flag:@Flag, key:u32) {{
+        machine await_change(flag:@Flag, key:u32) terminates? {{
             let observed:u32=flag.word.load(Receive);
             transition {condition} {{true -> await_change(flag,key), _ -> done()}}
             machine done() {{}}
         }}
-        machine build_entry() {{
+        machine build_entry() terminates? {{
             let mutable flag:Flag;
             flag.word.store({initial},Publish);
             await_change(@flag,2);
@@ -34,13 +34,13 @@ fn a_read_only_arithmetic_predicate_cannot_hide_a_private_wait() {
 #[test]
 fn two_independent_read_operands_are_evaluated_in_the_same_retry() {
     let source = "data Pair { a:AtomicU32; b:AtomicU32; }
-        machine await_change(pair:@Pair) {
+        machine await_change(pair:@Pair) terminates? {
             let left:u32=pair.a.load(Receive);
             let right:u32=pair.b.load(Receive);
             transition (left ^ right) == 0 {true -> await_change(pair), _ -> done()}
             machine done() {}
         }
-        machine build_entry() {
+        machine build_entry() terminates? {
             let mutable pair:Pair;
             pair.a.store(6,Publish);
             pair.b.store(6,Publish);
@@ -71,7 +71,9 @@ fn forwarding_substitutes_both_the_borrowed_cell_and_the_calculation_operand() {
     let run = |initial| {
         let source = one_cell("(observed | key) == 3", initial)
             .replace("await_change(@flag,2);", "forward(2,@flag);");
-        format!("{source} machine forward(key:u32, flag:@Flag) {{ await_change(flag,key); }}")
+        format!(
+            "{source} machine forward(key:u32, flag:@Flag) terminates? {{ await_change(flag,key); }}"
+        )
     };
     reject_deadlock(&run("1"));
     execute_unit(&run("0"));
@@ -83,7 +85,7 @@ fn a_shared_cell_cannot_fix_a_computed_retry_across_iterations() {
     let prefix = source.split_once("machine build_entry").unwrap().0;
     expect_unproved_progress(&format!(
         "{prefix}
-        machine build_entry(flag:@Flag) {{
+        machine build_entry(flag:@Flag) terminates? {{
             flag.word.store(0,Publish);
             await_change(flag,2);
         }}"
@@ -95,11 +97,11 @@ fn moving_a_retry_comparison_into_a_scalar_helper_preserves_its_private_wait() {
     for call in ["blocked(observed,key)", "forward(key,observed)"] {
         let source = |initial| {
             format!(
-                "{} machine blocked(value:u32, mask:u32) -> bool {{
+                "{} machine blocked(value:u32, mask:u32) -> bool terminates? {{
                 let selected:u32=value | mask;
                 selected == 3
             }}
-            machine forward(mask:u32, value:u32) -> bool {{ blocked(value,mask) }}",
+            machine forward(mask:u32, value:u32) -> bool terminates? {{ blocked(value,mask) }}",
                 one_cell(call, initial)
             )
         };
@@ -111,7 +113,7 @@ fn moving_a_retry_comparison_into_a_scalar_helper_preserves_its_private_wait() {
 #[test]
 fn a_helper_that_does_not_use_its_atomic_argument_cannot_imply_a_wait() {
     let source = format!(
-        "{} machine ignores(value:u32, mask:u32) -> bool {{ mask == 2 }}",
+        "{} machine ignores(value:u32, mask:u32) -> bool terminates? {{ mask == 2 }}",
         one_cell("ignores(observed,key)", "1")
     );
     assert!(matches!(
@@ -123,7 +125,7 @@ fn a_helper_that_does_not_use_its_atomic_argument_cannot_imply_a_wait() {
 #[test]
 fn a_helper_with_a_write_cannot_certify_a_deadlock_from_its_return_value() {
     let source = format!(
-        "{} machine clears(flag:@Flag, value:u32) -> bool {{
+        "{} machine clears(flag:@Flag, value:u32) -> bool terminates? {{
         flag.word.store(0,Publish);
         value == 1
     }}",
@@ -136,12 +138,20 @@ fn a_helper_with_a_write_cannot_certify_a_deadlock_from_its_return_value() {
 fn a_possible_trap_in_a_helper_may_prevent_the_next_retry() {
     let source = |initial| {
         format!(
-            "{} machine blocked(value:u32, mask:u32) -> bool {{
+            "{} machine blocked(value:u32, mask:u32) -> bool crashes? Trap terminates? {{
             let limit:u32=4294967295;
             let result:u32=limit +! value;
             (value | mask) == 3
         }}",
             one_cell("blocked(observed,key)", initial)
+                .replace(
+                    "machine await_change(flag:@Flag, key:u32)",
+                    "machine await_change(flag:@Flag, key:u32) crashes? Trap"
+                )
+                .replace(
+                    "machine build_entry()",
+                    "machine build_entry() crashes? Trap"
+                )
         )
     };
     expect_unproved_progress(&source("1"));

@@ -14,10 +14,10 @@ requires values.length == 2, first_index < values.length, second_index < values.
 machine forward(values: @mutable [Cell], selected: u64)
 requires values.length == 2, selected == 0
 { replace(values, selected, 1); }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable values: [Cell; 2] = [Cell { value: 1 }, Cell { value: 2 }];
     forward(@mutable values[..], 0);
     transition values[0].value == 17 && values[1].value == 53 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -5,32 +5,25 @@ public machine [] read<'backing, Element [copy]>(
 ) -> Element
 reaches none
 requires index < items.length
-crashes none
-terminates;
+;
 
 public machine borrow<'backing, Element>(
     items: @'backing [Element], index: u64
 ) -> @'backing Element
 reaches none
-requires index < items.length
-crashes none
-terminates;
+requires index < items.length;
 
 public machine borrow_mut<'backing, Element>(
     items: @'backing mutable [Element], index: u64
 ) -> @'backing mutable Element
 reaches none
-requires index < items.length
-crashes none
-terminates;
+requires index < items.length;
 
 public machine write<'backing, Element>(
     items: @'backing mutable [Element], index: u64, value: Element
 )
 reaches none
-requires index < items.length
-crashes none
-terminates;
+requires index < items.length;
 
 public machine [..] range<'backing, Element>(
     items: @'backing [Element], start: u64, end: u64
@@ -38,62 +31,48 @@ public machine [..] range<'backing, Element>(
 reaches none
 requires start <= end && end <= items.length
 ensures result.length == end - start
-crashes none
-terminates;
+;
 
 public machine range_mut<'backing, Element>(
     items: @'backing mutable [Element], start: u64, end: u64
 ) -> @'backing mutable [Element]
 reaches none
 requires start <= end && end <= items.length
-ensures result.length == end - start
-crashes none
-terminates;
+ensures result.length == end - start;
 
 public machine view<'backing, Element, const Extent: u64>(
     items: @'backing [Element; Extent]
 ) -> @'backing [Element]
 reaches none
 ensures result.length == Extent
-crashes none
-terminates;
+;
 
 public machine view_mut<'backing, Element, const Extent: u64>(
     items: @'backing mutable [Element; Extent]
 ) -> @'backing mutable [Element]
 reaches none
-ensures result.length == Extent
-crashes none
-terminates;
+ensures result.length == Extent;
 
 public machine read_array<'backing, Element [copy], const Extent: u64, Index>(
     items: @'backing [Element; Extent], index: Index
 ) -> Element
 reaches none
-requires 0 <= index && index < Extent
-crashes none
-terminates;
+requires 0 <= index && index < Extent;
 
 public machine borrow_array<'backing, Element, const Extent: u64, Index>(
     items: @'backing [Element; Extent], index: Index
 ) -> @'backing Element
 reaches none
-requires 0 <= index && index < Extent
-crashes none
-terminates;
+requires 0 <= index && index < Extent;
 
 public machine borrow_array_mut<'backing, Element, const Extent: u64, Index>(
     items: @'backing mutable [Element; Extent], index: Index
 ) -> @'backing mutable Element
 reaches none
-requires 0 <= index && index < Extent
-crashes none
-terminates;
+requires 0 <= index && index < Extent;
 
 public machine write_array<'backing, Element, const Extent: u64, Index>(
     items: @'backing mutable [Element; Extent], index: Index, value: Element
 )
 reaches none
-requires 0 <= index && index < Extent
-crashes none
-terminates;
+requires 0 <= index && index < Extent;

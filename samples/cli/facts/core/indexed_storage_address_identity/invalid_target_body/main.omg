@@ -1,11 +1,11 @@
 // For runtime u64 index < 2 into live [u64; 2], compatible references to items[index] expose the same nonzero address and differ from the other live element address.
 // Invalid: the shared query overlaps a live exclusive loan.
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -13,7 +13,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -22,12 +22,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedObserve {
     machine observe(index: u64) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires index < 2;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires index < 2;
 }
 
 X86Observe satisfies SelectedObserve {
     machine observe(index: u64) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires index < 2
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires index < 2
     {
         SelectedBodyCheck::require_tag(17u64);
         let mutable items: [u64; 2] = [7, 11];
@@ -46,7 +46,7 @@ X86Observe satisfies SelectedObserve {
 
 ArmObserve satisfies SelectedObserve {
     machine observe(index: u64) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires index < 2
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires index < 2
     {
         SelectedBodyCheck::require_tag(29u64);
         let mutable items: [u64; 2] = [7, 11];
@@ -65,18 +65,18 @@ ArmObserve satisfies SelectedObserve {
 
 
 machine probe(input: u64) -> bool requires input < 2 { SelectedObserve::observe(input) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let zero: bool = probe(0);
     let one: bool = probe(1);
     transition zero && one { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

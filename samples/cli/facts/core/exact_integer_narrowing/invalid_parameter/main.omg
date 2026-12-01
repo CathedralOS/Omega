@@ -11,7 +11,7 @@ machine probe(value: i32, select: bool) -> Note {
         Note { value: result, tag: tag }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Note = probe(7, true);
     let second: Note = probe(231, false);
     let zero: Note = probe(0, true);
@@ -20,5 +20,5 @@ machine main() crashes Trap {
     transition out_of_range.value == 0 && out_of_range.tag == 0 && first.value == 7 && first.tag == 11 && second.value == 231 && second.tag == 13 && zero.value == 0 && zero.tag == 11 && maximum.value == 255 && maximum.tag == 13 {
         true -> done(), false -> bad()
     }
-    machine done() {} machine bad() crashes Trap { crash Trap; }
+    machine done() {} machine bad() crashes? Trap { crash Trap; }
 }

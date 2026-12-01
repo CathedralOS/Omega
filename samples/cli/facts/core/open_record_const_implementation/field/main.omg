@@ -17,7 +17,7 @@ ensures result >= Base + 4
     selected::<(Configuration { minimum: Base + 4 }), Selected<(Configuration { minimum: Base + 4 })>>()
 }
 data Envelope { value: u64; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let envelope: Envelope = Envelope { value: construct::<3>() };
     let value: u64 = envelope.value;
     let difference: u64 = value - 7;

@@ -22,7 +22,7 @@ machine probe() -> bool requires true {
         && nan != nan
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() { true -> done(), _ -> bad() }
     machine done() { }
     machine bad() { crash Trap; }

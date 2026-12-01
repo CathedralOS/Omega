@@ -18,7 +18,7 @@ public domain<Role, Reply> Publication::Issued<Role, Reply> access ReplyIssuance
 
 public ReplyIssuance satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(
             @schema, |layout|::Issuance::Only { routes: [|reflect|::callable(new_reply_pair)] }
         );
@@ -35,7 +35,7 @@ public data ReplyPair<'slot, Reply> {
 // Neither retained reference can survive the slot. The second exclusive
 // borrow needed to issue another pair must wait until both halves settle.
 public machine new_reply_pair<'slot, Reply>(slot: @'slot mutable ReplySlot) -> ReplyPair<'slot, Reply>
-reaches none crashes none {
+reaches none {
     let request: Publication<'slot> = Publication { anchor: @slot.anchor };
     let permit: Publication<'slot> = Publication { anchor: @slot.anchor };
     ReplyPair { request: request as +Issued<RequestRole, Reply>, permit: permit as +Issued<AnswerRole, Reply> }

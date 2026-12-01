@@ -146,7 +146,7 @@ boundary trait Verifier {
     machine read(other: @mutable Ticket, width: u32, checked: Ticket) -> u32
     requires checked in Stamped
     ensures other in Stamped
-    reaches none crashes none;
+    reaches none;
 }
 machine entry() -> u32 {
     let mutable other: Ticket = Ticket { number: 7u32 };
@@ -885,7 +885,7 @@ machine scalar_value(number: u32) -> u32 {
     let tagged: u32 in WordStamped = plain as +WordStamped;
     tagged as -WordStamped
 }
-machine entry() -> u32 crashes Trap {
+machine entry() -> u32 crashes? Trap {
     let first: u32 = record_value(7u32);
     let second: u32 = record_value(11u32);
     let first_word: u32 = scalar_value(7u32);
@@ -894,7 +894,7 @@ machine entry() -> u32 crashes Trap {
         true -> 0u32,
         false -> wrong()
     }
-    machine wrong() -> u32 crashes Trap { crash Trap; }
+    machine wrong() -> u32 crashes? Trap { crash Trap; }
 }
 "#;
 
@@ -1019,9 +1019,9 @@ boundary trait Seal {
     machine issue(ticket: Ticket) -> Ticket
     reaches none
     ensures result in Stamped
-    crashes none;
+;
 }
-machine entry() -> u32 crashes none {
+machine entry() -> u32 {
     let ticket: Ticket = Seal::issue(Ticket { number: 7u32 });
     let stamped: Ticket in Stamped = ticket as +Stamped;
     stamped.number
@@ -1304,10 +1304,10 @@ machine tick_source(value: u64) -> u64 ensures result in Ticked {
     tagged as -Ticked
 }
 boundary trait Service {
-    machine tick() -> u64 reaches none ensures result in Ticked crashes none;
+    machine tick() -> u64 reaches none ensures result in Ticked;
 }
 Selected satisfies Service {
-    machine tick() -> u64 reaches none crashes none { tick_source(29u64) }
+    machine tick() -> u64 reaches none { tick_source(29u64) }
 }
 machine entry() -> u64 reaches Service { Service::tick() }
 "#;
@@ -1400,10 +1400,10 @@ fn native_scalar_promises_require_their_exact_nominal_issuer() {
         r#"
 domain u64::Issued established by Native::issue;
 boundary trait Native {
-    machine issue() -> u64 reaches none ensures result in Issued crashes none;
-    machine other() -> u64 reaches none crashes none;
+    machine issue() -> u64 reaches none ensures result in Issued;
+    machine other() -> u64 reaches none;
 }
-machine entry() -> u64 crashes none {
+machine entry() -> u64 {
     let other: u64 = Native::other();
     Native::issue()
 }

@@ -28,14 +28,14 @@ use support/support.omg as amounts;
 
 use {{omega}}/build/dependency.omg;
 machine build(builder: @mutable BuildPlan)
-suspends
+suspends?
 {{
     builder.tests.disabled = true;
     let mutable kit_request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: \"dep\" }});
     |dependency|::with_alias(@mutable kit_request, \"kit\");
     let kit_registered: DependencyRegistration = register(builder, kit_request);
 {before}
-    suspend Build::prepare_dependency(builder, kit_registered);
+    suspends? Build::prepare_dependency(builder, kit_registered);
 {after}
     machine carried(builder: @mutable BuildPlan) {{
         Build::bind(builder, {target}::ProgramEntry, |app|::main);
@@ -342,13 +342,13 @@ fn build_helpers_are_checked_at_the_call_site_in_both_file_layouts() {
             r#"use main.omg as app;
 {import}
 use {{omega}}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {{
+machine build(builder: @mutable BuildPlan) suspends? {{
     announce(builder);
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     let expected: i32 = 7;
-    suspend Build::prepare_dependency(builder, registered);
+    suspends? Build::prepare_dependency(builder, registered);
     transition {call} == expected {{ true -> bind(builder), _ -> wrong(builder) }}
     machine announce(builder: @mutable BuildPlan) {{ set_role(builder); }}
     machine set_role(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Application {{ name: "staged" }}; }}
@@ -463,17 +463,17 @@ requires a == b && a < larger && flag == second && enabled { }";
             r#"use main.omg as app;
 use counts.omg as counts;
 use {{omega}}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {{
+machine build(builder: @mutable BuildPlan) suspends? {{
     builder.product = BuildProduct::Application {{ name: "staged" }};
     builder.tests.disabled = true;
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
 {before}
-    suspend Build::prepare_dependency(builder, registered);
+    suspends? Build::prepare_dependency(builder, registered);
     let seven: i32 = |counts|::value();
     require_related(amount, expected, larger, flag, second, enabled);
-    suspend Build::prepare_dependency(builder, registered);
+    suspends? Build::prepare_dependency(builder, registered);
     Build::bind(builder, {target}::ProgramEntry, |app|::main);
 }}
 machine choose_amount(flag: bool) -> i32 ensures result >= 7 && result <= 9 {{
@@ -587,13 +587,13 @@ fn a_build_keeps_the_byte_its_helper_read_before_preparation() {
 use counts.omg as counts;
 machine middle(bytes: @[u8]) -> u8 requires bytes.length == 3 { bytes[1] }
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "staged_byte_read" };
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     let byte: u8 = middle("kit");
-    suspend Build::prepare_dependency(builder, registered);
+    suspends? Build::prepare_dependency(builder, registered);
     let seven: i32 = |counts|::value();
     transition byte == 105u8 && seven == 7 {
         true -> done(builder),
@@ -688,7 +688,7 @@ fn a_transition_can_use_the_result_of_a_suspending_build_helper() {
     let build = r#"use main.omg as app;
 use counts.omg as counts;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "ready_subject" };
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
@@ -700,8 +700,8 @@ machine build(builder: @mutable BuildPlan) suspends {
     machine finish(builder: @mutable BuildPlan) { Build::bind(builder, HOST::ProgramEntry, |app|::main); }
     machine wrong(builder: @mutable BuildPlan) { builder.product = BuildProduct::Unselected; }
 }
-machine ready(builder: @mutable BuildPlan, item: DependencyRegistration) -> bool suspends {
-    suspend Build::prepare_dependency(builder, item);
+machine ready(builder: @mutable BuildPlan, item: DependencyRegistration) -> bool suspends? {
+    suspends? Build::prepare_dependency(builder, item);
     |counts|::value() == 7
 }
 "#.replace("HOST", target.target_name());
@@ -785,12 +785,12 @@ public machine score() -> i32 {
     let build = r#"use main.omg as app;
 use support/helpers.omg as support;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "prepared_type" };
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "vendor" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
-    suspend Build::prepare_dependency(builder, registered);
+    suspends? Build::prepare_dependency(builder, registered);
     let score: i32 = |support|::score();
     transition score == 7 { true -> finish(builder), _ -> wrong(builder) }
     machine finish(builder: @mutable BuildPlan) { Build::bind(builder, HOST::ProgramEntry, |app|::main); }
@@ -848,22 +848,22 @@ fn each_transition_arm_can_prepare_its_own_dependency() {
 use alpha.omg as alpha;
 use beta.omg as beta;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "alternatives" };
     builder.tests.disabled = FLAG;
     transition builder.tests.disabled {
-        true -> suspend left(builder),
-        _ -> suspend right(builder)
+        true -> suspends? left(builder),
+        _ -> suspends? right(builder)
     }
-    machine left(builder: @mutable BuildPlan) suspends {
+    machine left(builder: @mutable BuildPlan) suspends? {
         let item: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../left_vendor" }));
-        suspend Build::prepare_dependency(builder, item);
+        suspends? Build::prepare_dependency(builder, item);
         let actual: i32 = |alpha|::value();
         transition actual == 7 { true -> done(builder), _ -> wrong(builder) }
     }
-    machine right(builder: @mutable BuildPlan) suspends {
+    machine right(builder: @mutable BuildPlan) suspends? {
         let item: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../right_vendor" }));
-        suspend Build::prepare_dependency(builder, item);
+        suspends? Build::prepare_dependency(builder, item);
         let actual: i32 = |beta|::value();
         transition actual == 13 { true -> done(builder), _ -> wrong(builder) }
     }
@@ -903,7 +903,7 @@ fn resumption_preserves_arithmetic_and_float_contracts() {
     let build = r#"use main.omg as app;
 use counts.omg as counts;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "staged_proofs" };
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
@@ -911,7 +911,7 @@ machine build(builder: @mutable BuildPlan) suspends {
     let start: i32 = pick(builder.tests.disabled);
     let after: i32 = increment(start);
     let measured: f64 = reading(builder.optimizations.human_report != 0u8);
-    suspend Build::prepare_dependency(builder, registered);
+    suspends? Build::prepare_dependency(builder, registered);
     let value: i32 = |counts|::value();
     require_step(start, after);
     require_small(measured);
@@ -959,18 +959,18 @@ fn only_the_selected_transition_arm_waits_for_its_dependency() {
 use counts.omg as counts;
 const CHOSEN: bool = FLAG;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "conditional" };
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
     builder.tests.disabled = CHOSEN;
     transition builder.tests.disabled {
-        true -> suspend ready(builder, registered),
+        true -> suspends? ready(builder, registered),
         _ -> finish(builder)
     }
-    machine ready(builder: @mutable BuildPlan, registered: DependencyRegistration) suspends {
-        suspend Build::prepare_dependency(builder, registered);
+    machine ready(builder: @mutable BuildPlan, registered: DependencyRegistration) suspends? {
+        suspends? Build::prepare_dependency(builder, registered);
         let value: i32 = |counts|::value();
         transition value == 7 { true -> finish(builder), _ -> wrong(builder) }
     }
@@ -1201,13 +1201,13 @@ use counts.omg as counts;
 use support/support.omg as issued;
 data DependencyRegistration [copy] {{ mark: u32; }}
 use {{omega}}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {{
+machine build(builder: @mutable BuildPlan) suspends? {{
     builder.product = BuildProduct::Application {{ name: "staged" }};
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "dep" }});
     |dependency|::with_alias(@mutable request, "kit");
     let shadow: DependencyRegistration = DependencyRegistration {{ mark: 7u32 }};
     let real: |issued|::IssuedRegistration = Build::dependency(builder, request);
-    suspend Build::prepare_dependency(builder, real);
+    suspends? Build::prepare_dependency(builder, real);
     builder.tests.disabled = shadow.mark == 7u32;
     let seven: i32 = |counts|::value();
     transition seven == 7 && builder.tests.disabled {{
@@ -1419,14 +1419,14 @@ fn preparation_makes_a_product_dependency_ready_only_for_its_product() {
             (
                 "main.omg",
                 r#"use {kit}/main.omg as kit;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition |kit|::value() == 7 {
         true -> pass(),
         _ -> wrong()
     }
 }
 machine pass() {}
-machine wrong() crashes Trap { crash Trap; }
+machine wrong() crashes? Trap { crash Trap; }
 "#,
             ),
         ],
@@ -1437,10 +1437,10 @@ machine wrong() crashes Trap { crash Trap; }
     };
     let build = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "prepared_product" };
     let registered: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "vendor" }));
-    suspend Build::prepare_dependency(builder, registered);
+    suspends? Build::prepare_dependency(builder, registered);
     Build::bind(builder, HOST_TARGET::ProgramEntry, |app|::main);
 }
 "#.replace("HOST_TARGET", host.target_name());
@@ -1557,12 +1557,12 @@ fn a_wait_cannot_add_a_library_to_the_checked_build() {
     let build = r#"use main.omg as app;
 use {kit}/main.omg as chosen;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "fixed_imports" };
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
     let registered: DependencyRegistration = Build::dependency(builder, request);
-    suspend Build::prepare_dependency(builder, registered);
+    suspends? Build::prepare_dependency(builder, registered);
     let value: i32 = |chosen|::v();
     Build::bind(builder, HOST::ProgramEntry, |app|::main);
 }"#.replace("HOST", host.target_name());
@@ -1620,10 +1620,10 @@ fn a_build_binds_its_products_file_without_being_able_to_call_it() {
     let root = scratch.path();
     let build = r#"use {kit}/entry.omg as selected;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "product_file" };
     let registered: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "vendor" }));
-    suspend Build::prepare_dependency(builder, registered);
+    suspends? Build::prepare_dependency(builder, registered);
     Build::bind(builder, HOST::ProgramEntry, |selected|::start);
 }"#.replace("HOST", host.target_name());
     let invoke = |source: &str, args: &[&str]| {

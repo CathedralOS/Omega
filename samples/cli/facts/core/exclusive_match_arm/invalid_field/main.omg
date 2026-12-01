@@ -9,7 +9,7 @@ requires $counter == 0
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pair: Pair = Pair { left: 17, right: 0 };
     let mutable visits: u64 = 0;
     let selected: @mutable i64 = match choose(@mutable visits) {

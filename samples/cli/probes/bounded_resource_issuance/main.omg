@@ -31,7 +31,7 @@ machine acquire(input: i32) -> Acquisition {
 }
 machine inspect(resource: @Resource in Open) -> u64 { resource.identity }
 machine release(resource: Resource in Open) {}
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let acquired: Acquisition = acquire(0);
     transition acquired {
         Acquisition::Ok { resource } -> owned(resource),

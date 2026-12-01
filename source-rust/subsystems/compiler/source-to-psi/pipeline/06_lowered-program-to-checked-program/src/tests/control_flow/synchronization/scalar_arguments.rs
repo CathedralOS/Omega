@@ -3,13 +3,13 @@ use super::{execute_with_input, expect_unproved_progress, reject_deadlock};
 fn wait(resident: &str, argument: &str) -> String {
     format!(
         "data Flag {{ word: AtomicU32; }}
-        machine wait(flag: @Flag, blocked: u32) {{
+        machine wait(flag: @Flag, blocked: u32) terminates? {{
             let old: u32 = flag.word.load(Receive);
             transition old == blocked {{ true -> wait(flag, blocked), false -> done() }}
             machine done() {{}}
         }}
-        machine await_change(ignored: u32, flag: @Flag, blocked: u32) {{ wait(flag, blocked); }}
-        machine build_entry(input: u32) {{
+        machine await_change(ignored: u32, flag: @Flag, blocked: u32) terminates? {{ wait(flag, blocked); }}
+        machine build_entry(input: u32) terminates? {{
             let mutable flag: Flag;
             flag.word.store({resident}, Publish);
             await_change(17, @flag, {argument});
@@ -63,24 +63,24 @@ fn a_changed_argument_on_retry_cannot_establish_a_permanent_wait() {
 fn swap(resident: &str, occupied: &str, proposal: &str, after: &str) -> String {
     format!(
         "data Flag {{ word: AtomicU32; }}
-        machine exchange(flag: @Flag, occupied: u32, proposal: u32) {{
+        machine exchange(flag: @Flag, occupied: u32, proposal: u32) terminates? {{
             let prior: u32 = flag.word.swap(proposal, ReceivePublish);
             transition prior == occupied {{
                 true -> exchange(flag, occupied, proposal), false -> done()
             }}
             machine done() {{}}
         }}
-        machine await_change(flag: @Flag, proposal: u32, occupied: u32) {{
+        machine await_change(flag: @Flag, proposal: u32, occupied: u32) terminates? {{
             exchange(flag, occupied, proposal);
         }}
-        machine wait_on_installed(flag: @Flag, occupied: u32) {{
+        machine wait_on_installed(flag: @Flag, occupied: u32) terminates? {{
             let prior: u32 = flag.word.load(Receive);
             transition prior == occupied {{
                 true -> wait_on_installed(flag, occupied), false -> done()
             }}
             machine done() {{}}
         }}
-        machine build_entry(input: u32) {{
+        machine build_entry(input: u32) terminates? {{
             let mutable flag: Flag;
             flag.word.store({resident}, Publish);
             await_change(@flag, {proposal}, {occupied});

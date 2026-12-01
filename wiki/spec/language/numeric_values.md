@@ -709,8 +709,8 @@ either order, so `counter + 1` needs no cast. The operator is the corresponding 
 operation on the operands with the domain removed, and its result carries the
 same domain. Core declares the comparisons for the same operand shapes; they
 compare the stored values and return `bool`. Arithmetic and shift overloads
-whose selected policy is `Trapping` publish `crashes Trap`; comparisons and
-bitwise operations publish `crashes none`. The float policy rows are unchanged.
+whose selected policy is `Trapping` publish `crashes? Trap`; comparisons and
+bitwise operations have no crash routes. The float policy rows are unchanged.
 
 The plain operand may be a landed literal, local, parameter, field projection
 or call result. Its expression form does not change overload eligibility.

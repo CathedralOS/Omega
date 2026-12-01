@@ -2,7 +2,7 @@
 // Invalid: querying narrower array [u64; 3] (size == 24u64, align == 8u64), so size - (align * 4u64) underflows u64.
 // Expected exit: 0
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = size_of::<[u64; 3]>();
     let a: u64 = align_of::<[u64; 3]>();
     let local_size: u64 = s;

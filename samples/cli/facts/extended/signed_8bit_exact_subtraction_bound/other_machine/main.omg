@@ -29,7 +29,7 @@ machine runner(val: i8) -> i32
     forward(val)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: i8 = 80;
     let rhs: i8 = 15;
     let diff: i8 = compute_diff(lhs, rhs);

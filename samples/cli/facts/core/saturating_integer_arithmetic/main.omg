@@ -26,7 +26,7 @@ machine compute(clamped: u64) -> u64
     headroom + above_floor
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let raw: u64 = 60u64;
     let clamped: u64 = clamp(raw);
     let total: u64 = compute(clamped);

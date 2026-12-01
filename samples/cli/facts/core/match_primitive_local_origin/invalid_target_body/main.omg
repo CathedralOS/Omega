@@ -15,11 +15,11 @@ requires value == 17
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -27,7 +27,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -36,12 +36,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedApply {
     machine apply(chosen: i64, spare: i64) -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Apply satisfies SelectedApply {
     machine apply(chosen: i64, spare: i64) -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let joined: i64 = match choose() {
@@ -54,7 +54,7 @@ X86Apply satisfies SelectedApply {
 
 ArmApply satisfies SelectedApply {
     machine apply(chosen: i64, spare: i64) -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let joined: i64 = match choose() {
@@ -65,7 +65,7 @@ ArmApply satisfies SelectedApply {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: i64 = SelectedApply::apply(17, 5);
     transition observed == 17 {
         true -> done(),
@@ -75,11 +75,11 @@ machine main() crashes Trap {
     machine done() {}
     machine wrong() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

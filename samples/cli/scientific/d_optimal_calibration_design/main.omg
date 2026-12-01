@@ -31,50 +31,50 @@ machine rational(main: @mutable Main, numerator: i64 in Wrapping, denominator: i
 }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     main.bytes = 0; main.used = 0;
-    transition { _ -> block mode(main) }
-    machine mode(main: @mutable Main) {
-        let byte: |console|::ByteRead = block |console|::Console::read_byte();
+    transition { _ -> blocks? mode(main) }
+    machine mode(main: @mutable Main) blocks? {
+        let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         main.bytes = main.bytes+1;
-        transition byte { |console|::ByteRead::Byte { value } -> block mode_byte(main, value), _ -> invalid(main) }
+        transition byte { |console|::ByteRead::Byte { value } -> blocks? mode_byte(main, value), _ -> invalid(main) }
     }
-    machine mode_byte(main: @mutable Main, value: i32) {
-        transition main.bytes <= 512 { true -> block mode_start(main, value), _ -> invalid(main) }
+    machine mode_byte(main: @mutable Main, value: i32) blocks? {
+        transition main.bytes <= 512 { true -> blocks? mode_start(main, value), _ -> invalid(main) }
     }
-    machine mode_start(main: @mutable Main, value: i32) {
-        transition value { 32 -> block mode(main), 9 -> block mode(main), 10 -> block mode(main), 13 -> block mode(main),
-            108 -> block mode_tail(main, 1, 1), 113 -> block mode_tail(main, 2, 1), _ -> invalid(main) }
+    machine mode_start(main: @mutable Main, value: i32) blocks? {
+        transition value { 32 -> blocks? mode(main), 9 -> blocks? mode(main), 10 -> blocks? mode(main), 13 -> blocks? mode(main),
+            108 -> blocks? mode_tail(main, 1, 1), 113 -> blocks? mode_tail(main, 2, 1), _ -> invalid(main) }
     }
-    machine mode_tail(main: @mutable Main, degree: i64 in Wrapping, position: i64 in Wrapping) {
-        let byte: |console|::ByteRead = block |console|::Console::read_byte();
+    machine mode_tail(main: @mutable Main, degree: i64 in Wrapping, position: i64 in Wrapping) blocks? {
+        let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         main.bytes = main.bytes+1;
-        transition byte { |console|::ByteRead::Byte { value } -> block mode_match(main, degree, position, value), _ -> invalid(main) }
+        transition byte { |console|::ByteRead::Byte { value } -> blocks? mode_match(main, degree, position, value), _ -> invalid(main) }
     }
-    machine mode_match(main: @mutable Main, degree: i64 in Wrapping, position: i64 in Wrapping, value: i32) {
+    machine mode_match(main: @mutable Main, degree: i64 in Wrapping, position: i64 in Wrapping, value: i32) blocks? {
         let expected: i32 = mode_character(degree, position);
         transition main.bytes <= 512 && value == expected {
-            true -> block mode_advance(main, degree, position),
-            _ -> block mode_separator(main, degree, position, value)
+            true -> blocks? mode_advance(main, degree, position),
+            _ -> blocks? mode_separator(main, degree, position, value)
         }
     }
-    machine mode_advance(main: @mutable Main, degree: i64 in Wrapping, position: i64 in Wrapping) {
-        transition { _ -> block mode_tail(main, degree, position+1) }
+    machine mode_advance(main: @mutable Main, degree: i64 in Wrapping, position: i64 in Wrapping) blocks? {
+        transition { _ -> blocks? mode_tail(main, degree, position+1) }
     }
-    machine mode_separator(main: @mutable Main, degree: i64 in Wrapping, position: i64 in Wrapping, value: i32) {
+    machine mode_separator(main: @mutable Main, degree: i64 in Wrapping, position: i64 in Wrapping, value: i32) blocks? {
         transition main.bytes <= 512 && ((degree == 1 && position == 6) || (degree == 2 && position == 9)) &&
                    (value == 32 || value == 9 || value == 10 || value == 13) {
-            true -> block begin_numbers(main, degree), _ -> invalid(main)
+            true -> blocks? begin_numbers(main, degree), _ -> invalid(main)
         }
     }
-    machine begin_numbers(main: @mutable Main, degree: i64 in Wrapping) {
+    machine begin_numbers(main: @mutable Main, degree: i64 in Wrapping) blocks? {
         main.design.degree = degree;
-        transition { _ -> block read(main, 0, 1, 0, 0) }
+        transition { _ -> blocks? read(main, 0, 1, 0, 0) }
     }
-    machine read(main: @mutable Main, accumulator: i64 in Wrapping, sign: i64 in Wrapping, active: i64 in Wrapping, digits: i64 in Wrapping) {
-        let byte: |console|::ByteRead = block |console|::Console::read_byte();
+    machine read(main: @mutable Main, accumulator: i64 in Wrapping, sign: i64 in Wrapping, active: i64 in Wrapping, digits: i64 in Wrapping) blocks? {
+        let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         main.bytes = main.bytes+1;
         transition byte {
             |console|::ByteRead::Error -> invalid(main),
-            |console|::ByteRead::Byte { value } -> block bounded(main, accumulator, sign, active, digits, value),
+            |console|::ByteRead::Byte { value } -> blocks? bounded(main, accumulator, sign, active, digits, value),
             |console|::ByteRead::Eof -> eof(main, accumulator, sign, active, digits)
         }
     }
@@ -92,8 +92,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine digit(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, digits: i64 in Wrapping, character: i32) {
         transition digits < 2 { true -> append(main, value, sign, digits, character), _ -> invalid(main) }
     }
-    machine append(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, digits: i64 in Wrapping, character: i32) {
-        transition { _ -> block read(main, value*10+(character as i64 +Wrapping)-48, sign, 1, digits+1) }
+    machine append(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, digits: i64 in Wrapping, character: i32) blocks? {
+        transition { _ -> blocks? read(main, value*10+(character as i64 +Wrapping)-48, sign, 1, digits+1) }
     }
     machine separator(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, active: i64 in Wrapping,
                     digits: i64 in Wrapping, character: i32) {
@@ -102,11 +102,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             _ -> minus(main, active, character)
         }
     }
-    machine minus(main: @mutable Main, active: i64 in Wrapping, character: i32) {
-        transition active == 0 && character == 45 { true -> block read(main, 0, -1, 1, 0), _ -> invalid(main) }
+    machine minus(main: @mutable Main, active: i64 in Wrapping, character: i32) blocks? {
+        transition active == 0 && character == 45 { true -> blocks? read(main, 0, -1, 1, 0), _ -> invalid(main) }
     }
-    machine separated(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, active: i64 in Wrapping, digits: i64 in Wrapping) {
-        transition active == 0 { true -> block read(main, 0, 1, 0, 0), _ -> store(main, value, sign, digits, 0) }
+    machine separated(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, active: i64 in Wrapping, digits: i64 in Wrapping) blocks? {
+        transition active == 0 { true -> blocks? read(main, 0, 1, 0, 0), _ -> store(main, value, sign, digits, 0) }
     }
     machine eof(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, active: i64 in Wrapping, digits: i64 in Wrapping) {
         transition active == 0 { true -> header(main), _ -> store(main, value, sign, digits, 1) }
@@ -114,9 +114,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine store(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, digits: i64 in Wrapping, eof: i64 in Wrapping) {
         transition digits > 0 && main.used >= 0 && main.used < 29 { true -> save(main, value, sign, eof), _ -> invalid(main) }
     }
-    machine save(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, eof: i64 in Wrapping) {
+    machine save(main: @mutable Main, value: i64 in Wrapping, sign: i64 in Wrapping, eof: i64 in Wrapping) blocks? {
         main.tokens[main.used] = value*sign; main.used = main.used+1;
-        transition eof == 1 { true -> header(main), _ -> block read(main, 0, 1, 0, 0) }
+        transition eof == 1 { true -> header(main), _ -> blocks? read(main, 0, 1, 0, 0) }
     }
     machine header(main: @mutable Main) {
         let count: i64 in Wrapping = main.tokens[0];
@@ -263,5 +263,5 @@ machine mode_character(degree: i64 in Wrapping, position: i64 in Wrapping) -> i3
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

@@ -13,9 +13,9 @@ ensures result == 42u64
     transition { _ -> scan(40u64) }
 }
 
-machine start() crashes Trap {
+machine start() crashes? Trap {
     let actual: u64 = Main::main();
     transition actual == 42u64 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -129,11 +129,11 @@ fn a_measure_that_decreases_on_the_recursive_call_is_accepted() {
         .iter()
         .find(|machine| machine.ranked_scc.is_some())
         .expect("the subject retains its ranked machine");
-    // The witness supplies local progress evidence. It does not replace the
-    // published promise retained from the header or selected requirement.
+    // Uniform termination-by-default: a ranked machine without `terminates?`
+    // publishes `Terminates`.
     assert_eq!(
         lowered.contract.termination,
-        semantic_vocabulary::Termination::NoGuarantee
+        semantic_vocabulary::Termination::Terminates
     );
     let Some(TerminalRankedScc::Natural(cycles)) = &lowered.ranked_scc else {
         panic!("the loop keeps its ranking");
@@ -178,8 +178,7 @@ fn every_rank_obligation_of_an_accepted_loop_has_checked_evidence() {
             }
         }
     }
-    let promised = count_down("remaining", "remaining - 1")
-        .replace("terminates by", "terminates\nterminates by");
+    let promised = count_down("remaining", "remaining - 1");
     assert!(matches!(judged(&promised), RouteVerdict::Accepted(_)));
 }
 
@@ -328,7 +327,7 @@ fn a_promise_holds_over_a_ranked_loop_and_not_over_an_unranked_one() {
                      false -> 0\n    \
                  }}\n\
              }}\n\
-             machine caller() -> u64 terminates {{ count_down(3) }}\n"
+             machine caller() -> u64 {{ count_down(3) }}\n"
         )
     };
     accepted(&program("\nterminates by remaining"));
@@ -341,9 +340,12 @@ fn a_promise_holds_over_a_ranked_loop_and_not_over_an_unranked_one() {
         &ranked.replace("count_down(remaining - 1)", "count_down(remaining)"),
     );
     assert!(
-        refused(&ranked.replacen("machine count_down", "public machine count_down", 1))
-            .contains("termination promise invokes a callable without a termination guarantee"),
-        "a private witness cannot publish progress for a silent export"
+        refused(
+            "public machine non_terminating() -> u64 terminates? { 0 }\n\
+             machine caller() -> u64 { non_terminating() }\n"
+        )
+        .contains("termination promise invokes a callable without a termination guarantee"),
+        "a terminating caller cannot invoke a `terminates?` callee"
     );
 }
 
@@ -697,8 +699,8 @@ fn one_authored_measure_follows_actual_bindings_through_owned_record_helpers() {
             .machines
             .iter()
             .all(|machine| machine.contract.termination
-                == semantic_vocabulary::Termination::NoGuarantee),
-        "private witness transport must not add public progress promises"
+                == semantic_vocabulary::Termination::Terminates),
+        "ranked machines without `terminates?` publish termination by default"
     );
     let unchanged = program.replace("remaining - 1", "remaining");
     assert_unchanged_measure_refuses(&unchanged);

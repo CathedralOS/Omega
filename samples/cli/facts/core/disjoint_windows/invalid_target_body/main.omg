@@ -3,11 +3,11 @@
 // disjoint, permitting simultaneous exclusive loans and writes a[0] = 11, b[1] = 41.
 // Both loans remain live through the writes and readback.
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -15,7 +15,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -24,13 +24,13 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedProbe {
     machine exercise(items: @mutable [i32], split: u64) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         requires items.length == 4 && split == 1;
 }
 
 X86Probe satisfies SelectedProbe {
     machine exercise(items: @mutable [i32], split: u64) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         requires items.length == 4 && split == 1
     {
         SelectedBodyCheck::require_tag(17u64);
@@ -44,7 +44,7 @@ X86Probe satisfies SelectedProbe {
 
 ArmProbe satisfies SelectedProbe {
     machine exercise(items: @mutable [i32], split: u64) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         requires items.length == 4 && split == 1
     {
         SelectedBodyCheck::require_tag(29u64);
@@ -65,7 +65,7 @@ ArmProbe satisfies SelectedProbe {
 
 machine main()
     reaches SelectedProbe, SelectedBodyCheck
-    crashes Trap
+    crashes? Trap
 {
     let mutable entries: [i32; 4] = [10, 20, 30, 40];
     let written: bool = SelectedProbe::exercise(@mutable entries[..], 1);
@@ -75,11 +75,11 @@ machine main()
     machine wrong() { crash Trap; }
 }
 
-machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

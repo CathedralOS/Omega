@@ -26,7 +26,7 @@ ensures result.saved == item.kept && result.saved == 7.0
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let item: Ends = Ends { kept: 7.0, other: 1.0 };
     let left: Observed = marked_read(@item, true);
     let right: Observed = marked_read(@item, false);

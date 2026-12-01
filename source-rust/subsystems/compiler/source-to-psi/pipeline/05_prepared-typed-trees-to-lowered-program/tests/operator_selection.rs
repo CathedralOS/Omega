@@ -123,9 +123,9 @@ fn a_policy_operand_on_either_side_selects_that_policys_operation() {
     }
 
     let program = Program::of(
-        "machine eq(x: i13 in Wrapping, y: i13) -> bool crashes none { x == y }
-machine lt(x: i13 in Trapping, y: i13 in Trapping) -> bool crashes none { x < y }
-machine ge(x: u8 in Saturating, y: u8) -> bool crashes none { x >= y }",
+        "machine eq(x: i13 in Wrapping, y: i13) -> bool { x == y }
+machine lt(x: i13 in Trapping, y: i13 in Trapping) -> bool { x < y }
+machine ge(x: u8 in Saturating, y: u8) -> bool { x >= y }",
     );
     assert_eq!(
         only_operation(&program, "eq"),
@@ -141,9 +141,8 @@ machine ge(x: u8 in Saturating, y: u8) -> bool crashes none { x >= y }",
     );
     program.judged(|_| {}).accepted();
 
-    let uncovered = Program::of(
-        "machine trap(x: u8 in Trapping, y: u8) -> u8 in Trapping crashes none { x - y }",
-    );
+    let uncovered =
+        Program::of("machine trap(x: u8 in Trapping, y: u8) -> u8 in Trapping { x - y }");
     assert_eq!(
         uncovered.judged(|_| {}).rejected().unproved,
         ["CrashCoverage { site: Operation(OperationId(1)), cause: Trap }"]
@@ -157,7 +156,7 @@ machine ge(x: u8 in Saturating, y: u8) -> bool crashes none { x >= y }",
 fn a_machine_named_add_is_called_beside_a_policy_add() {
     let program = Program::of(
         "machine add(x: u8) -> u8 { x }
-machine both(x: u8 in Wrapping) -> u8 in Wrapping crashes none { x + add(1u8) }",
+machine both(x: u8 in Wrapping) -> u8 in Wrapping { x + add(1u8) }",
     );
     let lowered = program.lower();
     let operations = lowered.operations("both");
@@ -186,11 +185,11 @@ machine both(x: u8 in Wrapping) -> u8 in Wrapping crashes none { x + add(1u8) }"
 /// same `x + 10u8` is the wrapping addition.
 #[test]
 fn a_packages_own_wrapping_domain_is_not_the_core_policy() {
-    let caller = "machine shifted(x: u8 in Wrapping) -> u8 in Wrapping crashes none { x + 10u8 }
-machine start() -> u8 in Wrapping crashes none { 250u8 as +Wrapping }";
+    let caller = "machine shifted(x: u8 in Wrapping) -> u8 in Wrapping { x + 10u8 }
+machine start() -> u8 in Wrapping { 250u8 as +Wrapping }";
     let own = Program::of(&format!(
         "domain u8::Wrapping;
-machine + add(x: u8 in Wrapping, y: u8) -> u8 in Wrapping crashes none {{
+machine + add(x: u8 in Wrapping, y: u8) -> u8 in Wrapping {{
     ((x as -Wrapping) +% y +% 1u8) as +Wrapping
 }}
 {caller}"
@@ -404,8 +403,7 @@ machine [] pick(v: u8 in Km, i: u8) -> u8 { i }";
         assert!(refusal.message.contains(refused), "{body}: {refusal:?}");
     }
 
-    let program =
-        Program::of("machine negate(w: i8 in Wrapping) -> i8 in Wrapping crashes none { -w }");
+    let program = Program::of("machine negate(w: i8 in Wrapping) -> i8 in Wrapping { -w }");
     let lowered = program.lower();
     let operations = lowered.operations("negate");
     let [(_, zero), (_, difference)] = operations[..] else {

@@ -19,7 +19,7 @@ machine produce_sum(lhs: u8 in Wrapping, rhs: u8 in Wrapping) -> u8
     wrapped as u8
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: u8 in Wrapping = 60u8 as +Wrapping;
     let rhs: u8 in Wrapping = 15u8 as +Wrapping;
     let sum: u8 = produce_sum(lhs, rhs);

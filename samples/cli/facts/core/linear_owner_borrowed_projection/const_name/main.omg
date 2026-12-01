@@ -6,7 +6,7 @@ use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 
 CellIssuance satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(mint_cell)] })
     }
 }
@@ -34,7 +34,7 @@ machine cleanup_buffer<'cells, 'cleanup>(buffer: Buffer<'cells, 'cleanup>) {
 data Observation [copy] { value: u64; marker: u64; route: u64; }
 const ORIGINAL: u64 = 37;
 const MARKER: u64 = 91;
-machine exercise_case(initial_cleanup: u64, expected_cleanup: u64, choose: bool, expected_route: u64) crashes Trap {
+machine exercise_case(initial_cleanup: u64, expected_cleanup: u64, choose: bool, expected_route: u64) crashes? Trap {
     let mutable cells: [Cell in Cell::Issued; 3] = [mint_cell(305419896u64 as +ResidentValue) as +Cell::Issued, mint_cell(ORIGINAL as +ResidentValue) as +Cell::Issued, mint_cell(1515863100u64 as +ResidentValue) as +Cell::Issued];
     let original: u64 = cells[1].value as -ResidentValue;
     let before: u64 = observe_cell(@cells[1]);
@@ -48,9 +48,9 @@ machine exercise_case(initial_cleanup: u64, expected_cleanup: u64, choose: bool,
     let after: u64 = observe_cell(@cells[1]);
     transition before == 37 && observed.value == 37 && observed.marker == 91 && observed.route == expected_route && after == 37 && original == 37 && (cells[0].value as -ResidentValue) == 305419896 && (cells[1].value as -ResidentValue) == 37 && (cells[2].value as -ResidentValue) == 1515863100 && cleanup_slots[0] == 287454020 && cleanup_slots[1] == expected_cleanup && cleanup_slots[2] == 1432778632 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     exercise_case(0, 73, true, 11);
     exercise_case(9, 99, false, 22);
 }

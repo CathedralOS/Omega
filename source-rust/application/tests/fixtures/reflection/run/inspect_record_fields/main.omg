@@ -23,7 +23,7 @@ machine described() -> bool {
     |reflect|::inspect_record_fields::<Reading, note>(@mutable notes);
     notes.first_seen && notes.last == 1u64
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition described() { true -> done(), false -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }

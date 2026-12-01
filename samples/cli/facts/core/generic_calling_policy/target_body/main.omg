@@ -3,7 +3,7 @@
 use {system}/calling.omg;
 public data Box<Element> { value: Element; }
 boundary trait ValuePlan {
-    machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult reaches none crashes none;
+    machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult reaches none;
 }
 SysVValuePlan satisfies ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
@@ -28,7 +28,7 @@ public GenericPolicy<Element, const Width: u64> satisfies |calling|::CallingPoli
 }
 public const PolicyWidth: u64 = 8;
 public boundary trait LocalEntry: |calling|::Calling<GenericPolicy<Box<u64>, PolicyWidth>> {
-    machine value() -> u64 reaches none crashes none;
+    machine value() -> u64 reaches none;
 }
 LocalMap satisfies LocalEntry {
     machine value() -> u64 { 42 }
@@ -76,12 +76,12 @@ machine scalar_plan(signature: |calling|::BoundarySignature, allow_vectors: bool
 
 
 
-machine main() reaches LocalEntry crashes Trap {
+machine main() reaches LocalEntry crashes? Trap {
     let value: u64 = Acquire::acquire();
     transition value == 42 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
 
-boundary trait Acquire { machine acquire() -> u64 reaches LocalEntry crashes none; }
+boundary trait Acquire { machine acquire() -> u64 reaches LocalEntry; }
 AcquireCode satisfies Acquire { machine acquire() -> u64 reaches LocalEntry { LocalEntry::value() } }

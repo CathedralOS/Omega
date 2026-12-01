@@ -2,7 +2,7 @@
 // Invalid: reading the write-only destination to compute its replacement.
 data Destination<'view> { loan: @'view write i32; }
 machine lend_write(destination: @write i32) -> @write i32 { @write destination }
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let mutable value: i32 = 7;
  let neighbor: i32 = 19;
  let mutable destination: Destination = Destination { loan: lend_write(@write value) };

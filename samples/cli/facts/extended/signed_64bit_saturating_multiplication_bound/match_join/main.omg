@@ -27,7 +27,7 @@ machine evaluate() -> i64 {
     compute_match_join(15, 8, true)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i64 = evaluate();
     transition res == 150 {
         true -> done(),

@@ -19,6 +19,6 @@ public boundary trait Clock {
     invokes |linux_arm64_wait|::LinuxArmClockWait
     invokes |macos_arm64_wait|::DarwinClockWait
     invokes |windows_x86_64_wait|::WindowsClockWait
-    blocks
-    crashes none;
+    blocks?
+;
 }

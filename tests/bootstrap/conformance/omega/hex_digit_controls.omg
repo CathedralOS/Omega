@@ -1,4 +1,4 @@
-machine main() -> u8 crashes none {
+machine main() -> u8 {
     let invalid: u32 = 4294967295;
     transition hex_digit_value(48 as +Trapping) == 0 && hex_digit_value(57 as +Trapping) == 9 &&
         hex_digit_value(65 as +Trapping) == 10 && hex_digit_value(70 as +Trapping) == 15 &&

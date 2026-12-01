@@ -16,7 +16,7 @@ requires direct == true
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mark: Mark = Mark { kept: true };
     transition { _ -> check(mark) }
     machine check(mark: Mark) {

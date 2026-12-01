@@ -20,18 +20,18 @@ satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUn
 public data Capacity [linear] { token: u64; }
 public domain Capacity::Available established by Reader::acquire, Reader::complete;
 public boundary trait Reader {
-    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes Trap;
+    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes? Trap;
     machine register<'source>(capacity: Capacity in Capacity::Available, buffer: @'source Buffer in Buffer::Owned) -> Pending<'source>
     reaches none
-    ensures result in Pending::Retained crashes Trap;
+    ensures result in Pending::Retained crashes? Trap;
     machine complete<'source>(pending: Pending<'source> in Pending::Retained, observed: @mutable u64) -> Capacity
     reaches none
-    ensures result in Capacity::Available crashes Trap;
-    machine release(capacity: Capacity in Capacity::Available) reaches none crashes Trap;
+    ensures result in Capacity::Available crashes? Trap;
+    machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 const ORIGINAL: u64 = 37;
 data Main {}
-machine run_main(main: @mutable Main) reaches Reader crashes Trap {
+machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
     let capacity: Capacity in Capacity::Available = Reader::acquire();
     let buffer: Buffer in Buffer::Owned = Buffer { value: ORIGINAL };
     let pending: Pending = Reader::register(capacity, @buffer);
@@ -46,7 +46,7 @@ machine run_main(main: @mutable Main) reaches Reader crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches Reader crashes Trap {
+machine entry_start() reaches Reader crashes? Trap {
     let mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

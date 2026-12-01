@@ -14,7 +14,7 @@ machine headroom(value: u8) -> u8 requires value in Small {
     10 - value
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition headroom(pick(true)) == 3 && headroom(pick(false)) == 8 {
         true -> done(),
         _ -> bad()

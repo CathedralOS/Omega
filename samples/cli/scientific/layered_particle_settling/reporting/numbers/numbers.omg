@@ -29,7 +29,7 @@ machine digits(value: i32) reaches |process_authority|::StandardOutput invokes |
     |console|::Console::write_byte((magnitude % 10 + 48) as i32);
 }
 
-public machine micro(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console crashes Trap {
+public machine micro(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
     let scaled: i32 in Trapping = |float_operations|::I32::from_f64(value * 1000000.0);
     number(scaled as i32);
 }

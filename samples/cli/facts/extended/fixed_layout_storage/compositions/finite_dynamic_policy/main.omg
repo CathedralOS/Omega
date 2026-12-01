@@ -3,7 +3,7 @@ use {omega}/language/core/layout.omg;
 use {omega}/language/core/numeric_conversion.omg;
 data Payload [copy] { first: u64; value: u64; }
 Policy satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -20,7 +20,7 @@ SelectedRead satisfies ReadValue {
         |numeric_conversion|::widen_u8_to_u64(bytes[8])
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let selected: dyn ReadValue = SelectedRead as dyn ReadValue;
     let first: u64 = ReadValue::read::<16>(selected);
     let second: u64 = ReadValue::read::<32>(selected);

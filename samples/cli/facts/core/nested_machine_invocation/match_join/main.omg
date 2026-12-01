@@ -4,12 +4,12 @@ machine identity<T>(value: T) -> T {
     keep(value)
     machine keep(item: T) -> T { item }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition true { true -> check(42), _ -> check(42) }
-    machine check(value: u64) crashes Trap {
+    machine check(value: u64) crashes? Trap {
         let result: u64 = identity::<u64>(value);
     transition result == 42 { true -> done(), _ -> failed() }
     machine done() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
     }
 }

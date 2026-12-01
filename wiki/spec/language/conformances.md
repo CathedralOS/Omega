@@ -348,8 +348,7 @@ boundary trait TimeObservation {}
 
 trait ClockOps<S> {
     machine now(state: @mutable S) -> u64
-        reaches TimeObservation
-        crashes none;
+        reaches TimeObservation;
 }
 
 boundary trait WallClock: ClockOps<NoState> {}
@@ -400,7 +399,7 @@ the view reach nothing.
 crashes, suspension, blocking, guarantees and write frame. An application over
 the view receives that contract and never a narrower fact about the selected
 provider. The parent's requirements must therefore be ones a boundary
-requirement can carry, with `reaches` and `crashes` written under
+requirement can carry, with `reaches` written under
 [open callable contracts](effects.md#open-callable-contracts); an inherited
 open contract is never closed by inspecting a provider. A written reach is a
 ceiling, so an ordinary implementation of the same parent may publish less,
@@ -619,8 +618,7 @@ public trait LocalLogger = Logger {
     machine *
         reaches none
         suspends false
-        blocks false
-        terminates;
+        blocks false;
 }
 ```
 

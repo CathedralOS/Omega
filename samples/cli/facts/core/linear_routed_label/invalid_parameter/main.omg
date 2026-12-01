@@ -19,7 +19,7 @@ machine label(claim: Claim in Issued) -> u64 {
 }
 machine exercise(select: bool) -> u64 { label(Claim { value: 29 }) }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u64 = exercise(true);
     let second: u64 = exercise(false);
     transition first == 29 && second == 29 { true -> done(), _ -> wrong() }

@@ -208,9 +208,9 @@ fn returning_a_borrowed_field_disposes_only_the_matched_payload() {
             case Returned(value: @'value u8, retained: @'back mutable [u8]);
             case Parked(ticket: Ticket);
         }
-        machine failed() -> |never|::Never crashes Trap { crash Trap; }
+        machine failed() -> |never|::Never crashes? Trap { crash Trap; }
         machine select<'value, 'back>(outcome: Outcome<'value, 'back>, fallback: @'value u8)
-            -> @'value u8 crashes Trap {
+            -> @'value u8 crashes? Trap {
             match outcome {
                 Outcome::Returned { value, retained } -> value,
                 Outcome::Parked { ticket } -> failed(),

@@ -2,7 +2,7 @@
 // Expected exit: 0
 // Place: target_body.
 boundary trait WideRowTarget {
-    machine preserve(value: u32) -> u32 reaches none crashes none;
+    machine preserve(value: u32) -> u32 reaches none;
 }
 HostedWideRow satisfies WideRowTarget {
     machine preserve(value: u32) -> u32 reaches none { value }
@@ -38,13 +38,13 @@ requires width == 16 || width == 32 {
 
 boundary trait FamilyForward {
     machine forward(selected: dyn Family, width: u32) -> u32
-    requires width == 16 || width == 32 reaches none invokes WideRowTarget crashes none;
+    requires width == 16 || width == 32 reaches none invokes WideRowTarget;
 }
 HostedFamily satisfies FamilyForward {
     machine forward(selected: dyn Family, width: u32) -> u32
 requires width == 16 || width == 32 { selected_width(selected, width) }
 }
-machine main() crashes Trap invokes FamilyForward {
+machine main() crashes? Trap invokes FamilyForward {
     let first: u32 = FamilyForward::forward(Selected as dyn Family, 16);
     let first_wide: u32 = FamilyForward::forward(Selected as dyn Family, 32);
     let second: u32 = FamilyForward::forward(Other as dyn Family, 16);

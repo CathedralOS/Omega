@@ -42,7 +42,7 @@ requires kept == true
     relay(kept)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition forward(true) {
         true -> done(),
         _ -> bad()

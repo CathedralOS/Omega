@@ -22,15 +22,15 @@ mod program;
 use program::{Program, the_operation};
 use terminal_psi::{OperationKind, TerminalCallableInvocation, Terminator};
 
-const TYPES: &str = "data Left = machine(x: u8) -> u8 reaches none crashes none; \
-    data Right = machine(x: u8) -> u8 reaches none crashes none; \
-    data Chosen = machine(x: u8) -> u8 reaches none crashes none; \
-    machine named(x: u8) -> u8 reaches none crashes none { x }";
+const TYPES: &str = "data Left = machine(x: u8) -> u8 reaches none; \
+    data Right = machine(x: u8) -> u8 reaches none; \
+    data Chosen = machine(x: u8) -> u8 reaches none; \
+    machine named(x: u8) -> u8 reaches none { x }";
 
 #[test]
 fn a_trait_record_projects_the_exact_callable_named_by_its_field() {
     let program = Program::of(
-        "trait Preview { machine read() -> i32 reaches none crashes none; } \
+        "trait Preview { machine read() -> i32 reaches none; } \
          machine display(ops: @Preview) -> i32 { let read: Preview::read = ops.read; read() } \
          machine direct(ops: @Preview) -> i32 { ops.read() }",
     );
@@ -53,9 +53,9 @@ fn a_trait_record_projects_the_exact_callable_named_by_its_field() {
 fn a_trait_record_constructor_requires_its_own_operation() {
     let program = |owner: &str| {
         format!(
-            "trait First {{ machine read() -> i32 reaches none crashes none; }} \
-             trait Second {{ machine read() -> i32 reaches none crashes none; }} \
-             Version satisfies {owner} {{ machine read() -> i32 reaches none crashes none {{ 29 }} }} \
+            "trait First {{ machine read() -> i32 reaches none; }} \
+             trait Second {{ machine read() -> i32 reaches none; }} \
+             Version satisfies {owner} {{ machine read() -> i32 reaches none {{ 29 }} }} \
              machine built() -> First {{ First {{ read: Version::read }} }}"
         )
     };
@@ -73,11 +73,11 @@ fn a_trait_record_constructor_requires_its_own_operation() {
 #[test]
 fn diamond_inheritance_contributes_one_operation_record_field() {
     let positive = r#"
-trait Base { machine op() -> i32 reaches none crashes none; }
+trait Base { machine op() -> i32 reaches none; }
 trait Left: Base {}
 trait Right: Base {}
 trait Diamond: Left + Right {}
-BaseImpl satisfies Base { machine op() -> i32 reaches none crashes none { 41 } }
+BaseImpl satisfies Base { machine op() -> i32 reaches none { 41 } }
 machine built_qualified() -> Diamond { Diamond { Base::op: BaseImpl::op } }
 machine built_short() -> Diamond { Diamond { op: BaseImpl::op } }
 machine forward_from_left(left: @Left) -> Diamond { Diamond { Base::op: left.op } }
@@ -102,11 +102,11 @@ machine call_qualified(ops: @Diamond) -> i32 { ops.Base::op() }
     // Negative twin 1: supplying both qualified and short labels for the same
     // diamond-inherited field duplicates the single originating field.
     let duplicate = r#"
-trait Base { machine op() -> i32 reaches none crashes none; }
+trait Base { machine op() -> i32 reaches none; }
 trait Left: Base {}
 trait Right: Base {}
 trait Diamond: Left + Right {}
-BaseImpl satisfies Base { machine op() -> i32 reaches none crashes none { 41 } }
+BaseImpl satisfies Base { machine op() -> i32 reaches none { 41 } }
 machine dup() -> Diamond { Diamond { Base::op: BaseImpl::op, op: BaseImpl::op } }
 "#;
     assert!(
@@ -117,11 +117,11 @@ machine dup() -> Diamond { Diamond { Base::op: BaseImpl::op, op: BaseImpl::op } 
     // Negative twin 2: qualifying by an intermediate inheriting trait rather than
     // the originating declaring trait rejects.
     let wrong_qualifier = r#"
-trait Base { machine op() -> i32 reaches none crashes none; }
+trait Base { machine op() -> i32 reaches none; }
 trait Left: Base {}
 trait Right: Base {}
 trait Diamond: Left + Right {}
-BaseImpl satisfies Base { machine op() -> i32 reaches none crashes none { 41 } }
+BaseImpl satisfies Base { machine op() -> i32 reaches none { 41 } }
 machine wrong() -> Diamond { Diamond { Left::op: BaseImpl::op } }
 "#;
     let refusal = Program::try_of(&[("product/main.omg", wrong_qualifier)])
@@ -136,11 +136,11 @@ machine wrong() -> Diamond { Diamond { Left::op: BaseImpl::op } }
 #[test]
 fn distinct_inherited_origins_with_same_short_name_require_qualification() {
     let positive = r#"
-trait Left { machine op() -> i32 reaches none crashes none; }
-trait Right { machine op() -> i32 reaches none crashes none; }
+trait Left { machine op() -> i32 reaches none; }
+trait Right { machine op() -> i32 reaches none; }
 trait Both: Left + Right {}
-LeftImpl satisfies Left { machine op() -> i32 reaches none crashes none { 10 } }
-RightImpl satisfies Right { machine op() -> i32 reaches none crashes none { 20 } }
+LeftImpl satisfies Left { machine op() -> i32 reaches none { 10 } }
+RightImpl satisfies Right { machine op() -> i32 reaches none { 20 } }
 machine built() -> Both { Both { Left::op: LeftImpl::op, Right::op: RightImpl::op } }
 machine call_left(ops: @Both) -> i32 { ops.Left::op() }
 machine call_right(ops: @Both) -> i32 { ops.Right::op() }
@@ -162,11 +162,11 @@ machine call_right(ops: @Both) -> i32 { ops.Right::op() }
 
     // Negative twin 1: unqualified short label in struct literal is ambiguous.
     let ambiguous_literal = r#"
-trait Left { machine op() -> i32 reaches none crashes none; }
-trait Right { machine op() -> i32 reaches none crashes none; }
+trait Left { machine op() -> i32 reaches none; }
+trait Right { machine op() -> i32 reaches none; }
 trait Both: Left + Right {}
-LeftImpl satisfies Left { machine op() -> i32 reaches none crashes none { 10 } }
-RightImpl satisfies Right { machine op() -> i32 reaches none crashes none { 20 } }
+LeftImpl satisfies Left { machine op() -> i32 reaches none { 10 } }
+RightImpl satisfies Right { machine op() -> i32 reaches none { 20 } }
 machine bad() -> Both { Both { op: LeftImpl::op, Right::op: RightImpl::op } }
 "#;
     let refusal = Program::try_of(&[("product/main.omg", ambiguous_literal)])
@@ -176,8 +176,8 @@ machine bad() -> Both { Both { op: LeftImpl::op, Right::op: RightImpl::op } }
 
     // Negative twin 2: unqualified projection on @Both is ambiguous.
     let ambiguous_projection = r#"
-trait Left { machine op() -> i32 reaches none crashes none; }
-trait Right { machine op() -> i32 reaches none crashes none; }
+trait Left { machine op() -> i32 reaches none; }
+trait Right { machine op() -> i32 reaches none; }
 trait Both: Left + Right {}
 machine bad(ops: @Both) -> i32 { ops.op() }
 "#;
@@ -188,10 +188,10 @@ machine bad(ops: @Both) -> i32 { ops.op() }
 
     // Negative twin 3: supplying Right::op's selection to Left::op rejects.
     let wrong_route = r#"
-trait Left { machine op() -> i32 reaches none crashes none; }
-trait Right { machine op() -> i32 reaches none crashes none; }
+trait Left { machine op() -> i32 reaches none; }
+trait Right { machine op() -> i32 reaches none; }
 trait Both: Left + Right {}
-RightImpl satisfies Right { machine op() -> i32 reaches none crashes none { 20 } }
+RightImpl satisfies Right { machine op() -> i32 reaches none { 20 } }
 machine bad() -> Both { Both { Left::op: RightImpl::op, Right::op: RightImpl::op } }
 "#;
     let refusal = Program::try_of(&[("product/main.omg", wrong_route)])
@@ -206,9 +206,9 @@ machine bad() -> Both { Both { Left::op: RightImpl::op, Right::op: RightImpl::op
 #[test]
 fn a_named_requirement_parameter_keeps_its_route_when_called() {
     let program = Program::of(
-        "trait First { machine read() -> i32 reaches none crashes none; } \
-         trait Second { machine read() -> i32 reaches none crashes none; } \
-         Admitted satisfies First { machine read() -> i32 reaches none crashes none { 23 } } \
+        "trait First { machine read() -> i32 reaches none; } \
+         trait Second { machine read() -> i32 reaches none; } \
+         Admitted satisfies First { machine read() -> i32 reaches none { 23 } } \
          machine selected() -> i32 { let read: First::read = Admitted::read; read() } \
          machine first(read: First::read) -> i32 { read() } \
          machine second(read: Second::read) -> i32 { read() }",
@@ -267,8 +267,8 @@ fn a_named_requirement_parameter_keeps_its_route_when_called() {
     );
     let rejected = Program::try_of(&[(
         "product/main.omg",
-        "trait First { machine read() -> i32 reaches none crashes none; } \
-         machine plain() -> i32 reaches none crashes none { 4 } \
+        "trait First { machine read() -> i32 reaches none; } \
+         machine plain() -> i32 reaches none { 4 } \
          machine forged() -> i32 { let read: First::read = plain; read() }",
     )])
     .err()
@@ -383,7 +383,7 @@ fn a_call_through_a_joined_machine_value_invokes_each_formal_that_reaches_it() {
 #[test]
 fn borrowing_and_forwarding_a_record_invokes_only_its_selected_field() {
     let program = Program::of(
-        "data Read = machine() -> i32 reaches none crashes none; \
+        "data Read = machine() -> i32 reaches none; \
         data Preview { active: Read; idle: Read; } \
         machine display(operations: @Preview) -> i32 { operations.active() } \
         machine display_idle(operations: @Preview) -> i32 { operations.idle() } \
@@ -464,7 +464,7 @@ fn a_joined_named_machine_adds_no_formal_to_the_invocation_row() {
 fn measure(requires: &str) -> Program {
     Program::of(&format!(
         "data Measure = machine(n: u64) -> u8 requires n < 1000 ensures result < 200 \
-         reaches none crashes none; \
+         reaches none; \
          machine pick<'a>(flag: bool, left: @'a [u32], right: @'a [u32], f: Measure, \
          g: Measure) -> u8 requires left.length < 1000 {requires} {{ \
          let chosen: @'a [u32] = match flag {{ true -> left, false -> right, }}; \

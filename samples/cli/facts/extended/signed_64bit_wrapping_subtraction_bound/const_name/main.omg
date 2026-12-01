@@ -18,7 +18,7 @@ machine verify_diff(diff: i64) -> i32
 const LHS: i64 in Wrapping = 100i64 as +Wrapping;
 const RHS: i64 in Wrapping = 30i64 as +Wrapping;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff_wrapped: i64 in Wrapping = compute_wrap(LHS, RHS);
     let diff: i64 = diff_wrapped as -Wrapping;
     let check: i32 = verify_diff(diff);

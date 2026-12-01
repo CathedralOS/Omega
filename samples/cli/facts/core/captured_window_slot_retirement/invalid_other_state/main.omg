@@ -45,7 +45,7 @@ requires windows.length == 2
     valid && adjacent && original[0].value == 9 && original[0].tag == 17
 }
 
-machine exercise() crashes Trap {
+machine exercise() crashes? Trap {
     transition { _ -> selected(first_slot()) }
     machine selected(slot: i32) requires slot == 0 {
     let mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
@@ -62,4 +62,4 @@ machine exercise() crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main() crashes Trap { exercise(); }
+machine main() crashes? Trap { exercise(); }

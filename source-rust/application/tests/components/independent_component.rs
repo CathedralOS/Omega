@@ -21,8 +21,8 @@ fn entryless_supplier_sources(root: &Path) -> std::path::PathBuf {
                 "supplier/main.omg",
                 r#"
 public boundary trait Reading {
-    machine value(input: u64) -> u64 reaches none crashes none;
-    machine unused() -> u64 reaches none crashes none;
+    machine value(input: u64) -> u64 reaches none;
+    machine unused() -> u64 reaches none;
 }
 public ConstantReading satisfies Reading {
     machine value(input: u64) -> u64 { input }
@@ -50,7 +50,7 @@ machine independent_mode() -> CompositionMode { CompositionMode::Independent }
                 "application/main.omg",
                 r#"
 use {numbers}/main.omg as numbers;
-machine main() reaches |numbers|::Reading crashes Trap {
+machine main() reaches |numbers|::Reading crashes? Trap {
     let number: u64 = |numbers|::Reading::value(73u64);
     transition number == 73u64 { true -> done(), false -> bad() }
     machine done() {}
@@ -308,7 +308,7 @@ machine build(builder: @mutable BuildPlan) {{
         (
             "leaf/main.omg",
             r#"public boundary trait Measure {
-    machine pass(input: u64) -> u64 reaches none crashes none;
+    machine pass(input: u64) -> u64 reaches none;
 }
 public Device satisfies Measure {
     machine pass(input: u64) -> u64 { input }
@@ -328,7 +328,7 @@ machine build(builder: @mutable BuildPlan) {
             "supplier/main.omg",
             r#"use {measurements}/main.omg as measurements;
 public boundary trait Reading {
-    machine value(input: u64) -> u64 reaches |measurements|::Measure crashes none;
+    machine value(input: u64) -> u64 reaches |measurements|::Measure;
 }
 public Sensor satisfies Reading {
     machine value(input: u64) -> u64 reaches |measurements|::Measure { |measurements|::Measure::pass(input) }
@@ -338,7 +338,7 @@ public Sensor satisfies Reading {
         (
             "application/main.omg",
             r#"use {numbers}/main.omg as numbers;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let measured: u64 = |numbers|::Reading::value(73u64);
     transition measured == 73u64 { true -> done(), false -> bad() }
     machine done() {} machine bad() { crash Trap; }
@@ -453,9 +453,9 @@ public TwoWaits satisfies Wait {
     ] {
         let mut work = application
             .replace("machine main()", "public machine work(input: u32)")
-            .replace("crashes none {", &format!("crashes none {requires} {{"))
+            .replace("{", &format!("{requires} {{"))
             .replace("store(0, Publish)", "store(input, Publish)");
-        work.push_str("machine main() reaches |signals|::Wait crashes none { work(2); }");
+        work.push_str("machine main() reaches |signals|::Wait { work(2); }");
         if lend_before_wait {
             work = work
                 .replace("reaches |signals|::Wait", "reaches |signals|::Wait + Gate")
@@ -463,18 +463,20 @@ public TwoWaits satisfies Wait {
                     "|signals|::Wait::until_clear(@signal);",
                     "Gate::receive(@signal); |signals|::Wait::until_clear(@signal);",
                 );
-            work.push_str("public boundary trait Gate { machine receive(signal: @|signals|::Signal) reaches none crashes none; }");
+            work.push_str("public boundary trait Gate { machine receive(signal: @|signals|::Signal) reaches none; }");
         }
         if use_descriptor {
             work = work.replace(
                 "|signals|::Wait::until_clear(@signal);",
                 "let run: Action = dispatch; run(@signal);",
             );
-            work.push_str("
-data Action = machine(signal: @|signals|::Signal) reaches |signals|::Wait invokes |signals|::Wait crashes none;
-machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |signals|::Wait crashes none {
+            work.push_str(
+                "
+data Action = machine(signal: @|signals|::Signal) reaches |signals|::Wait invokes |signals|::Wait;
+machine dispatch(signal: @|signals|::Signal) reaches |signals|::Wait invokes |signals|::Wait {
     |signals|::Wait::until_clear(signal);
-}");
+}",
+            );
         }
         let scratch = project::stage(
             "selected-component-wait-progress",

@@ -21,7 +21,7 @@ requires direct == false
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: f64 in Marked = 1.0;
     transition { _ -> check(value, value) }
     machine check(left: f64 in Marked, right: f64 in Marked) {

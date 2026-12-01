@@ -114,21 +114,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     exec(main, Token::Literal { value: 20i32 as +Saturating });
 
     transition main.interp.acc == 70 {
-        true -> block good(main),
-        _ -> block bad(main)
+        true -> blocks? good(main),
+        _ -> blocks? bad(main)
     }
 
-    machine good(main: @mutable Main) {
+    machine good(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: the token script left the accumulator at 70 (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine bad(main: @mutable Main) {
+    machine bad(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: the final accumulator was not 70 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 }
@@ -136,5 +136,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

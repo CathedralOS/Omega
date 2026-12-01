@@ -60,7 +60,7 @@ requires first.l1.l2.l3.l4.l5.l6.l7.l8.val >= 40 && first.l1.l2.l3.l4.l5.l6.l7.l
     headroom + margin
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let r1: RootRec = RootRec {
         l1: Level1 {
             l2: Level2 {

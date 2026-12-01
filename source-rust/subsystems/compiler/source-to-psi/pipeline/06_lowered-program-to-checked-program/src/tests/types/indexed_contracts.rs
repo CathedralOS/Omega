@@ -435,7 +435,7 @@ fn a_storage_snapshot_requires_its_exact_establishing_call() {
 fn stored_callable_result_bound_reads_its_mutable_output_after_the_call() {
     const SOURCE: &str = r#"
         data ReadInto<S> = machine(state: @mutable S, output: @mutable [u8]) -> u64
-            ensures result <= output.length reaches none crashes none;
+            ensures result <= output.length reaches none;
         data File { byte: u8; }
         machine read_one(read: ReadInto<File>, state: @mutable File, output: @mutable [u8]) -> u64
         ensures result <= output.length { (read)(state, output) }
@@ -460,7 +460,7 @@ fn a_stored_callable_may_change_an_exclusive_fields_entry_value() {
     const SOURCE: &str = r#"
         data Counter { count: u64; }
         data ReadCount = machine(output: @mutable Counter) -> u64
-            ensures result <= output.count reaches none crashes none;
+            ensures result <= output.count reaches none;
         machine relay(read: ReadCount, output: @mutable Counter) -> u64
             requires output.count == 0u64
             ensures result <= output.count { (read)(output) }
@@ -489,7 +489,7 @@ fn a_reader_package_keeps_its_callbacks_output_bound() {
         data ReadInto<S> = machine(state: @mutable S, output: @mutable [u8]) -> u64
             ensures result <= output.length
             reaches none
-            crashes none;
+;
 
         data Reader<'a, some S> {
             state: @'a mutable S;

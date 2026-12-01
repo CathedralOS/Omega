@@ -11,9 +11,9 @@
 public data NativeTable { reserved0: address; reserved1: address; via_vtable: address; }
 
 public boundary trait Mixed {
-    machine via_syscall() reaches Mixed crashes none;
-    machine via_import() reaches Mixed crashes none;
-    machine via_vtable(table: @NativeTable) reaches Mixed crashes none;
+    machine via_syscall() reaches Mixed;
+    machine via_import() reaches Mixed;
+    machine via_vtable(table: @NativeTable) reaches Mixed;
 }
 
 data Main { hits: i32 in Wrapping; }

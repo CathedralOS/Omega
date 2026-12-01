@@ -9,7 +9,7 @@ machine exercise(select: bool) -> bool {
     let second: |borrowed_partition_support|::Region in |borrowed_partition_support|::Region::Owned = |borrowed_partition_support|::carve(@mutable strategy, 32, 8);
     |borrowed_partition_support|::finish(strategy, first, second)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: bool = exercise(true);
     let second: bool = exercise(false);
     transition first && second { true -> done(), _ -> bad() }

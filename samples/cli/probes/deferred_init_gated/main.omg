@@ -17,7 +17,7 @@ data Session requires retries <= 3 {
 
 data Registry { session: Session; }
 
-machine deferred_init_gated() crashes Trap {
+machine deferred_init_gated() crashes? Trap {
     let registry: Registry = Registry { .. };
     let mutable total: i32 in Wrapping;
     total = 10i32 as +Wrapping;

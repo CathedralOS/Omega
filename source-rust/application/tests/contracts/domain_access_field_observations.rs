@@ -10,7 +10,7 @@ use {omega}/language/core/reflect/reflect.omg as reflect;
 data Pair { visible: u32; hidden: u32; }
 domain Pair::Restricted access Limit;
 Limit satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Pair::hidden), |layout|::FieldAccess::Inaccessible);
         plan
@@ -20,7 +20,7 @@ machine select(pair: @mutable Pair in Restricted) -> u32 {
     pair.visible = 42u32;
     pair.visible
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pair: Pair in Restricted = Pair { visible: 1u32, hidden: 17u32 } as +Restricted;
     transition select(@mutable pair) == 42u32 { true -> done(), _ -> fail() }
     machine done() {}
@@ -62,14 +62,14 @@ fn a_policy_follows_its_semantic_fields_through_reordered_storage() {
     let layout = r#"data Storage = |layout|::LayoutStorage<Pair, Reversed>;
 Reversed satisfies |layout|::FixedLayout<Pair> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 4 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 8, size_is_dynamic: false, align: 4 }
     }
 }
-machine make() -> Storage crashes Trap {
+machine make() -> Storage crashes? Trap {
     let mutable value: Storage;
     value.visible = 1u32;
     value.hidden = 17u32;
@@ -115,7 +115,7 @@ fn a_recast_array_lends_the_reordered_record_bytes_to_a_slice() {
 data Pair { first: u32; second: u32; }
 data PairStorage = |layout|::LayoutStorage<Pair, Reversed>;
 Reversed satisfies |layout|::FixedLayout<Pair> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none crashes none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 4 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -128,7 +128,7 @@ machine observe(pair: @PairStorage) -> bool {
     transition bytes.length == 8u64 { true -> values(bytes), _ -> (false) }
     machine values(bytes: @[u8]) -> bool requires bytes.length == 8u64 { bytes[0] == 17u8 && bytes[4] == 1u8 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pair: PairStorage;
     pair.first = 1u32;
     pair.second = 17u32;
@@ -158,7 +158,7 @@ machine flag_byte(flag: @bool) -> u8 {
     let seen: @u8 = flag as @u8;
     $seen
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell = Cell { head: 1u8, other: 255u8 };
     let local_seen: @i8 = @cell.other as @i8;
     let from_field: @i8 = view_field(@cell);
@@ -201,7 +201,7 @@ public domain Frame::Placed
     access FrameAccess;
 
 public FrameLayout satisfies |layout|::FixedLayout<Frame> {
-    public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none crashes none terminates {
+    public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
@@ -212,7 +212,7 @@ public FrameLayout satisfies |layout|::FixedLayout<Frame> {
 }
 
 public FrameAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Frame::status),
             |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
@@ -238,7 +238,7 @@ requires idx < 4
     (s1 as u64) + (s2 as u64) + (w2 as u64) + (wi as u64)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable frame: Frame = Frame { status: 41u32, transmit: 3u8, words: [10u32, 20u32, 30u32, 40u32], secret: 777u32 };
     let view: @mutable FrameStorage in Frame::Placed = |access|::view_mut::<Frame, FrameStorage in Frame::Placed>(@mutable frame);
     let sum: u64 = update(view, 1);
@@ -372,7 +372,7 @@ public data WordPlacement = Word in Word::Placed;
 
 public WordLayout satisfies |layout|::FixedLayout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -383,7 +383,7 @@ public WordLayout satisfies |layout|::FixedLayout<Word> {
 
 public WordAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
             |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
@@ -397,7 +397,7 @@ public WordAccess satisfies |layout|::AccessPolicy {
 
 MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
     machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
-    reaches none crashes none
+    reaches none
     {
         let services: [u64; 32];
         let mutable regions: [|layout|::ResourceRegion; 32];
@@ -414,14 +414,14 @@ MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
 }
 
 boundary trait NativeAllocation {
-    machine allocate(count: u64, width: u64) -> address reaches none crashes none;
+    machine allocate(count: u64, width: u64) -> address reaches none;
 }
 
 TestRoots satisfies |extent|::ExtentRootProvider {
     machine grant(root: |extent|::Extent) -> |extent|::Extent
     reaches none
     ensures |extent|::no_wrap(result.base, result.length)
-    crashes Trap
+    crashes? Trap
     {
         transition root.length <= 1048576 && root.base <= 18446744073708503039 {
             true -> ok(root),
@@ -437,7 +437,7 @@ TestRoots satisfies |extent|::ExtentRootProvider {
 
 TestVacant satisfies |extent|::VacantContentTransfer {
     machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
-    reaches none crashes none
+    reaches none
     ensures result in |extent|::Extent::Granted,
         |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
             |extent|::Granted::content(old(@storage)),
@@ -449,7 +449,7 @@ TestVacant satisfies |extent|::VacantContentTransfer {
 const CAPACITY: u64 = 64;
 const MAX_BASE: address = 18446744073709551551;
 
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let addr: address = NativeAllocation::allocate(1, CAPACITY);
     transition addr != 0 && addr <= MAX_BASE {
         true -> allocated(addr),
@@ -479,7 +479,7 @@ machine main() crashes Trap crashes Abort {
 
 machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant)
     -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-crashes Trap {
+crashes? Trap {
     transition |access|::initialize_owned::<WordPlacement, Word>(vacant, Word { prefix: 101, value: 17, suffix: 103 }) {
         |layout|::AccessOutcome::Ready { view } -> extract(view),
         |layout|::AccessOutcome::Rejected { returned, reason } -> bad()
@@ -531,7 +531,7 @@ machine read_through(storage: @|extent|::Extent in |extent|::Extent::Granted) ->
 
 machine exercise_borrow(granted: |extent|::Extent in |extent|::Extent::Granted)
     -> |extent|::Extent in |extent|::Extent::Granted
-crashes Trap {
+crashes? Trap {
     let mutable kept: |extent|::Extent in |extent|::Extent::Granted = granted;
     let written: bool = write_through(@mutable kept);
     let read_ok: bool = read_through(@kept);

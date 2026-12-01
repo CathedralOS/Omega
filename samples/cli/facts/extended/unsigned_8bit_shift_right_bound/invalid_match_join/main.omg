@@ -13,7 +13,7 @@ machine verify_shifted(shifted: u8) -> u8
     shifted - 40
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u8 = 120;
     let shifted: u8 = compute_shift(val);
     let joined: u8 = match true {

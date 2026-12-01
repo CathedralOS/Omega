@@ -3,11 +3,11 @@
 data Bound [copy] requires self.value >= 0 && self.value <= 255 { value: i32; }
 trait SelectedProbe {
     machine convert(value: u8) -> Bound;
-    machine start() crashes Trap;
+    machine start() crashes? Trap;
 }
 Actual satisfies SelectedProbe {
     machine convert(value: u8) -> Bound { Bound { value: value as i32 } }
-    machine start() crashes Trap {
+    machine start() crashes? Trap {
         let low: Bound = Actual::convert(0);
         let high: Bound = Actual::convert(255);
         transition low.value == 0 && high.value == 255 {
@@ -18,4 +18,4 @@ Actual satisfies SelectedProbe {
         machine bad() { crash Trap; }
     }
 }
-machine main() crashes Trap { Actual::start(); }
+machine main() crashes? Trap { Actual::start(); }

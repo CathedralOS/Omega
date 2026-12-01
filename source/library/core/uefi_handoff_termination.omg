@@ -10,8 +10,8 @@ use {omega}/language/core/never.omg;
 public boundary trait UefiOsHandoffTermination {
     machine transfer() -> |never|::Never
         reaches UefiOsHandoffTermination
-        crashes none;
+;
     machine firmware_return(status: u64) -> |never|::Never
         reaches UefiOsHandoffTermination
-        crashes none;
+;
 }

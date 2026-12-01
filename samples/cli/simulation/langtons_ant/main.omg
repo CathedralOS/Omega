@@ -58,62 +58,62 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
     main.line = "                        ";
     main.k = 0;
     main.gen = 0;
-    transition { _ -> block clear(main) }
+    transition { _ -> blocks? clear(main) }
 
-    machine clear(main: @mutable Main) {
-        transition main.k >= 0 && main.k < 336 { true -> block clear_cell(main), _ -> block show(main) }
+    machine clear(main: @mutable Main) blocks? {
+        transition main.k >= 0 && main.k < 336 { true -> blocks? clear_cell(main), _ -> blocks? show(main) }
     }
-    machine clear_cell(main: @mutable Main) {
+    machine clear_cell(main: @mutable Main) blocks? {
         main.grid[main.k] = 0;
         main.k = main.k + 1;
-        transition { _ -> block clear(main) }
+        transition { _ -> blocks? clear(main) }
     }
 
     // --- render grid + ant in place ---
-    machine show(main: @mutable Main) {
+    machine show(main: @mutable Main) blocks? {
         |console|::Console::write(main.home);
         main.ry = 0;
-        transition { _ -> block show_row(main) }
+        transition { _ -> blocks? show_row(main) }
     }
-    machine show_row(main: @mutable Main) {
-        transition main.ry >= 0 && main.ry < 14 { true -> block show_col_init(main), _ -> block show_done(main) }
+    machine show_row(main: @mutable Main) blocks? {
+        transition main.ry >= 0 && main.ry < 14 { true -> blocks? show_col_init(main), _ -> blocks? show_done(main) }
     }
-    machine show_col_init(main: @mutable Main) {
+    machine show_col_init(main: @mutable Main) blocks? {
         main.cx = 0;
-        transition { _ -> block show_col(main) }
+        transition { _ -> blocks? show_col(main) }
     }
-    machine show_col(main: @mutable Main) {
-        transition main.cx >= 0 && main.cx < 24 { true -> block show_cell(main), _ -> block emit_row(main) }
+    machine show_col(main: @mutable Main) blocks? {
+        transition main.cx >= 0 && main.cx < 24 { true -> blocks? show_cell(main), _ -> blocks? emit_row(main) }
     }
-    machine show_cell(main: @mutable Main) {
-        transition main.ry == main.ay && main.cx == main.ax { true -> block put_ant(main), _ -> block put_cell(main) }
+    machine show_cell(main: @mutable Main) blocks? {
+        transition main.ry == main.ay && main.cx == main.ax { true -> blocks? put_ant(main), _ -> blocks? put_cell(main) }
     }
-    machine put_ant(main: @mutable Main) {
+    machine put_ant(main: @mutable Main) blocks? {
         main.line[main.cx] = 64; // '@'
         main.cx = main.cx + 1;
-        transition { _ -> block show_col(main) }
+        transition { _ -> blocks? show_col(main) }
     }
-    machine put_cell(main: @mutable Main) {
+    machine put_cell(main: @mutable Main) blocks? {
         main.flat = main.ry * 24 + main.cx;
-        transition main.flat >= 0 && main.flat < 336 { true -> block put_cell_r(main), _ -> block bad(main) }
+        transition main.flat >= 0 && main.flat < 336 { true -> blocks? put_cell_r(main), _ -> blocks? bad(main) }
     }
-    machine put_cell_r(main: @mutable Main) {
+    machine put_cell_r(main: @mutable Main) blocks? {
         main.v = main.grid[main.flat];
-        transition main.v >= 0 && main.v < 2 { true -> block put_cell_g(main), _ -> block bad(main) }
+        transition main.v >= 0 && main.v < 2 { true -> blocks? put_cell_g(main), _ -> blocks? bad(main) }
     }
-    machine put_cell_g(main: @mutable Main) {
+    machine put_cell_g(main: @mutable Main) blocks? {
         main.glyph = main.chars[main.v];
         main.line[main.cx] = main.glyph;
         main.cx = main.cx + 1;
-        transition { _ -> block show_col(main) }
+        transition { _ -> blocks? show_col(main) }
     }
-    machine emit_row(main: @mutable Main) {
+    machine emit_row(main: @mutable Main) blocks? {
         |console|::Console::write_line(main.line);
         main.ry = main.ry + 1;
-        transition { _ -> block show_row(main) }
+        transition { _ -> blocks? show_row(main) }
     }
-    machine show_done(main: @mutable Main) {
-        block |clock|::Clock::sleep(45);
+    machine show_done(main: @mutable Main) blocks? {
+        blocks? |clock|::Clock::sleep(45);
         transition { _ -> step(main) }
     }
 
@@ -121,9 +121,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
     machine step(main: @mutable Main) {
         transition main.gen < 120 { true -> rule(main), _ -> finish(main) }
     }
-    machine rule(main: @mutable Main) {
+    machine rule(main: @mutable Main) blocks? {
         main.flat = main.ay * 24 + main.ax;
-        transition main.flat >= 0 && main.flat < 336 { true -> rule_read(main), _ -> block bad(main) }
+        transition main.flat >= 0 && main.flat < 336 { true -> rule_read(main), _ -> blocks? bad(main) }
     }
     machine rule_read(main: @mutable Main) {
         main.c = main.grid[main.flat];
@@ -192,21 +192,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         main.ax = 0;
         transition { _ -> advance(main) }
     }
-    machine advance(main: @mutable Main) {
+    machine advance(main: @mutable Main) blocks? {
         main.gen = main.gen + 1;
-        transition { _ -> block show(main) }
+        transition { _ -> blocks? show(main) }
     }
 
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: 120 ant steps rendered (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) {
+    machine bad(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: internal bounds check failed (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(1);
     }
 }
@@ -214,5 +214,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

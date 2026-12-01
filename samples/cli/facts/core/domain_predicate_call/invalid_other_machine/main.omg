@@ -28,7 +28,7 @@ requires kept == true
     observe(kept)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition relay(true) {
         true -> done(),
         _ -> bad()

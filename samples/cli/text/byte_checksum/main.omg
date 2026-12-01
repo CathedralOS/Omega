@@ -15,21 +15,21 @@ use {system}/console.omg;
 
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
-    transition { _ -> block read_next_byte(0 as +Wrapping, 0 as +Wrapping) }
+    transition { _ -> blocks? read_next_byte(0 as +Wrapping, 0 as +Wrapping) }
 
-    machine read_next_byte(sum: i32 in Wrapping, count: i32 in Wrapping) {
-        let read_result: |console|::ByteRead = block |console|::Console::read_byte();
+    machine read_next_byte(sum: i32 in Wrapping, count: i32 in Wrapping) blocks? {
+        let read_result: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition read_result {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
-            |console|::ByteRead::Byte { value } -> block add_byte(sum, count, value),
+            |console|::ByteRead::Byte { value } -> blocks? add_byte(sum, count, value),
             |console|::ByteRead::Eof -> exit_with_checksum(sum, count)
         }
     }
 
     machine add_byte(sum: i32 in Wrapping, count: i32 in Wrapping, value: i32)
-    requires value >= 0 && value <= 0xFF {
+    requires value >= 0 && value <= 0xFF blocks? {
         let byte: i32 in Wrapping = value as +Wrapping;
-        transition { _ -> block read_next_byte(sum + byte, count + 1) }
+        transition { _ -> blocks? read_next_byte(sum + byte, count + 1) }
     }
 
     machine exit_with_checksum(sum: i32 in Wrapping, count: i32 in Wrapping) {
@@ -41,5 +41,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

@@ -3,7 +3,6 @@
 use {omega}/language/core/code_layout.omg;
 machine selected<T, const Salt: u64>(value: T) -> T { value }
 machine inspect(layout: @|code_layout|::CodeLayout) -> bool
-terminates
 {
     transition layout.regions.length > 0 { true -> region(layout), _ -> false }
     machine region(layout: @|code_layout|::CodeLayout) -> bool
@@ -13,11 +12,11 @@ terminates
     }
 }
 const SALT: u64 = 7;
-machine witness() -> bool terminates {
+machine witness() -> bool {
     let layout: |code_layout|::CodeLayout = code_layout::<selected<u64, SALT>>();
     inspect(@layout)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition witness() { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

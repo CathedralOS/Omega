@@ -448,10 +448,10 @@ fn indexed_writer_source(requirement: &str) -> String {
         r#"
 trait Writer {{
     machine put(items: @mutable [u32; 4], index: u64)
-    requires index < 4u64 reaches none crashes none;
+    requires index < 4u64 reaches none;
 }}
 machine supplied(items: @mutable [u32; 4], index: u64)
-{requirement} reaches none crashes none
+{requirement} reaches none
 {{ items[index] = 7u32; }}
 machine entry() -> bool {{
     let mutable items: [u32; 4];
@@ -470,10 +470,7 @@ fn logical_callable_witnesses_capture_headers_without_reading_indexed_bodies() {
         // inferring entries from the uninvoked body, as in the ceiling tests.
         let complete = format!(
             "boundary trait HeaderCallback {{}}\n{}",
-            source.replace(
-                "reaches none crashes none",
-                "reaches none crashes none invokes HeaderCallback",
-            )
+            source.replace("reaches none", "reaches none invokes HeaderCallback",)
         );
         for (source, complete_header) in [(&source, false), (&complete, true)] {
             let typed = crate::tests::boundary_calls::typed(source);

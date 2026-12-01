@@ -6,7 +6,7 @@ use operations.omg;
 machine forwarded(destination: @mutable u64) {
     |operations|::store(destination, |operations|::swap(17, 23));
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable observed: u64;
     |operations|::store(@mutable observed, 17);
     let swapped: u64 = |operations|::swap(11, 23);

@@ -26,28 +26,28 @@ fn assertion_selection_and_partial_crash_exclusions_match_spec_acceptance() {
     let host_name = host.target_name();
     let base_program = r#"
 boundary trait Assert {
-    machine check(ok: bool) reaches none crashes Trap;
+    machine check(ok: bool) reaches none crashes? Trap;
 }
 public Checking satisfies Assert {
-    machine check(ok: bool) reaches none crashes Trap {
+    machine check(ok: bool) reaches none crashes? Trap {
         transition ok { true -> done(), false -> fail() }
         machine done() {}
-        machine fail() crashes Trap { crash Trap; }
+        machine fail() crashes? Trap { crash Trap; }
     }
 }
 public NoOp satisfies Assert {
-    machine check(ok: bool) reaches none crashes Trap {}
+    machine check(ok: bool) reaches none crashes? Trap {}
 }
-machine predicate_traps() -> bool crashes Trap {
+machine predicate_traps() -> bool crashes? Trap {
     crash Trap;
 }
-machine dormant_trap() crashes Trap {
+machine dormant_trap() crashes? Trap {
     crash Trap;
 }
-machine abort_only() crashes Abort {
+machine abort_only() crashes? Abort {
     crash Abort;
 }
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     BODY
 }
 "#;
@@ -161,29 +161,29 @@ machine build(builder: @mutable BuildPlan) {{
     );
     let template = r#"
 boundary trait Console {
-    machine write() reaches Console crashes none;
+    machine write() reaches Console;
 }
 public SilentConsole satisfies Console {
-    machine write() reaches none crashes none {}
+    machine write() reaches none {}
 }
-data Step = machine() reaches Console crashes Trap;
-machine dormant_trap() crashes Trap {
+data Step = machine() reaches Console crashes? Trap;
+machine dormant_trap() crashes? Trap {
     crash Trap;
 }
-machine dormant_console() reaches Console crashes none {
+machine dormant_console() reaches Console {
     Console::write();
 }
-machine clean_cb() reaches Console crashes Trap {}
-machine trapping_cb() reaches Console crashes Trap {
+machine clean_cb() reaches Console crashes? Trap {}
+machine trapping_cb() reaches Console crashes? Trap {
     crash Trap;
 }
-machine console_cb() reaches Console crashes Trap {
+machine console_cb() reaches Console crashes? Trap {
     Console::write();
 }
-machine invoke_static<const Worker: Step>() reaches Console crashes Trap {
+machine invoke_static<const Worker: Step>() reaches Console crashes? Trap {
     Worker();
 }
-machine main() reaches Console crashes Trap {
+machine main() reaches Console crashes? Trap {
     BODY
 }
 "#;
@@ -245,9 +245,9 @@ machine build(builder: @mutable BuildPlan) {{
     // Clean program that never mentions Console still resolves `Build::exclude_service::<Console>`.
     let unused_service_program = r#"
 boundary trait Console {
-    machine write() reaches Console crashes none;
+    machine write() reaches Console;
 }
-machine main() reaches none crashes none {}
+machine main() reaches none {}
 "#;
     let (passed, report) = execute(
         "unused-excluded-service",
@@ -275,23 +275,23 @@ fn semantic_service_calls_are_distinguished_from_physical_effects() {
     let program = r#"
 boundary trait OutputParent {}
 boundary trait Console: OutputParent {
-    machine write() reaches Console crashes none;
+    machine write() reaches Console;
 }
 boundary trait Logger {
-    machine log() reaches <= Console crashes none;
+    machine log() reaches <= Console;
 }
 public SilentConsole satisfies Console {
-    machine write() reaches none crashes none {}
+    machine write() reaches none {}
 }
 public SilentLogger satisfies Logger {
-    machine log() reaches none crashes none {}
+    machine log() reaches none {}
 }
 public ActiveLogger satisfies Logger {
-    machine log() reaches Console crashes none {
+    machine log() reaches Console {
         Console::write();
     }
 }
-machine main() reaches Console crashes none {
+machine main() reaches Console {
     BODY
 }
 "#;
@@ -425,17 +425,17 @@ machine build(b: @mutable BuildPlan) {
 "#;
     let template = r#"use {omega}/language/core/unsafe.omg as trust;
 boundary trait Transport {
-    machine open(family: i32, kind: i32, protocol: i32) -> i32 reaches |trust|::ForeignCodeExecution crashes none;
+    machine open(family: i32, kind: i32, protocol: i32) -> i32 reaches |trust|::ForeignCodeExecution;
 }
-data Callback = machine() reaches |trust|::ForeignCodeExecution invokes Transport crashes none;
+data Callback = machine() reaches |trust|::ForeignCodeExecution invokes Transport;
 machine dormant_socket() reaches |trust|::ForeignCodeExecution invokes Transport {
     _ = Transport::open(2i32, 2i32, 0i32);
 }
-machine pure_cb() reaches |trust|::ForeignCodeExecution invokes Transport crashes none {}
-machine socket_cb() reaches |trust|::ForeignCodeExecution invokes Transport crashes none {
+machine pure_cb() reaches |trust|::ForeignCodeExecution invokes Transport {}
+machine socket_cb() reaches |trust|::ForeignCodeExecution invokes Transport {
     _ = Transport::open(2i32, 2i32, 0i32);
 }
-machine run_cb(cb: Callback) reaches |trust|::ForeignCodeExecution invokes cb invokes Transport crashes none {
+machine run_cb(cb: Callback) reaches |trust|::ForeignCodeExecution invokes cb invokes Transport {
     cb();
 }
 machine main() reaches |trust|::ForeignCodeExecution invokes Transport {

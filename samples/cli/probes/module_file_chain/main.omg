@@ -18,7 +18,7 @@ machine chain_depth(value: |right|::Right) -> i32 {
     value.value.value
 }
 
-machine module_file_chain() crashes Trap {
+machine module_file_chain() crashes? Trap {
     let node: |right|::Right = |right|::Right { value: |left|::Left { value: 7 } };
     transition chain_depth(node) == 7 {
         true -> passed(),

@@ -35,7 +35,7 @@ machine repair(holder: @mutable Holder, succeed: bool) {
     |drop|::drop(recover(second));
 }
 const START: u64 = 42;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { token: Token { value: START }, sibling: 7 };
     repair(@mutable holder, false);
     repair(@mutable holder, true);

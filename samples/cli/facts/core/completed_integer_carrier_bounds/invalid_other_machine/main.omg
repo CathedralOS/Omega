@@ -3,7 +3,7 @@
 data Bound [copy] requires self.value >= 0 && self.value <= 255 { value: i32; }
 machine receive(value: u16) -> Bound { Bound { value: value as i32 } }
 machine probe(value: u16) -> Bound { receive(value) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let low: Bound = probe(0);
     let high: Bound = probe(256);
     transition low.value == 0 && high.value == 255 {

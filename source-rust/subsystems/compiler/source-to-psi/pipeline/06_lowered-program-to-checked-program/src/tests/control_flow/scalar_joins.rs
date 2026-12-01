@@ -215,7 +215,7 @@ fn a_padding_match_keeps_its_strict_bound() {
     // must each be strictly below the same alignment.
     const SOURCE: &str = r#"
 machine c_abi_padding(offset: u64, alignment: u64) -> u64
-reaches none terminates
+reaches none
 requires alignment >= 1 && alignment <= 16
 ensures result < alignment
 {

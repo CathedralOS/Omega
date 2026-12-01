@@ -2,7 +2,7 @@
 // Place: call result. A function returns the read-only byte-pool slice literal with guaranteed length bound.
 // Expected exit: 0
 
-machine inspect_bytes(bytes: @[u8]) -> u64 crashes Trap
+machine inspect_bytes(bytes: @[u8]) -> u64 crashes? Trap
 requires bytes.length >= 5u64 && bytes.length <= 5u64
 ensures result == 0u64
 {
@@ -26,14 +26,14 @@ ensures result.length >= 5u64 && result.length <= 5u64
     "omega"
 }
 
-machine probe() -> u64 crashes Trap
+machine probe() -> u64 crashes? Trap
 ensures result == 0u64
 {
     let bytes: @[u8] = get_bytes();
     inspect_bytes(bytes)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()

@@ -3,7 +3,7 @@
 machine equal_operands(left: f64, right: f64) -> bool {
     left == right
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let equal: bool = equal_operands(212.0, 212.0);
     transition equal { true -> bad(), _ -> done() }
     machine done() {}

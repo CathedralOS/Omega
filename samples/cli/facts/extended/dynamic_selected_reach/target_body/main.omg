@@ -4,7 +4,7 @@
 public boundary trait Journal {
     machine note(value: u64) -> u64
     ensures result == value
-    reaches Journal crashes none;
+    reaches Journal;
 }
 
 InlineJournal satisfies Journal {
@@ -40,7 +40,7 @@ boundary trait SelectedObserve {
     machine observe(value: u64) -> u64
     requires value == 100u64
     ensures result >= 100u64
-    reaches none crashes none;
+    reaches none;
 }
 
 X86Observe satisfies SelectedObserve {
@@ -64,7 +64,7 @@ ArmObserve satisfies SelectedObserve {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: u64 = SelectedObserve::observe(100u64);
     let difference: u64 = observed - 100u64;
     transition difference == 0u64 {
@@ -72,5 +72,5 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -11,7 +11,7 @@ requires bytes.length == 1
 const FIRST: u64 = 0;
 const SECOND: u64 = 1;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: [u8; 4] = [11, 23, 29, 31];
     let windows: [@[u8]; 2] = [@packet[0..1], @packet[2..3]];
     let first: @[u8] = windows[FIRST];

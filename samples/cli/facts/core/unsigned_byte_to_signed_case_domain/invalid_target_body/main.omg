@@ -17,11 +17,11 @@ public machine consume(parcel: ByteParcel) -> i32 {
         ByteParcel::Empty -> (-1)
     }
 }
-boundary trait ByteSource { machine produce(byte: u8) -> ByteParcel reaches none crashes none; }
+boundary trait ByteSource { machine produce(byte: u8) -> ByteParcel reaches none; }
 HostedByteSource satisfies ByteSource {
     machine produce(byte: u8) -> ByteParcel { make(byte) }
 }
-machine main() reaches ByteSource crashes Trap {
+machine main() reaches ByteSource crashes? Trap {
     let first: i32 = consume(ByteSource::produce(128u8));
     let second: i32 = consume(ByteSource::produce(255u8));
     transition first == 127 && second == 0 && consume(ByteParcel::Empty) == -1 {
@@ -29,5 +29,5 @@ machine main() reaches ByteSource crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -7,11 +7,11 @@ public data Input {
  token: [i32 in Wrapping; 64]; valid: bool;
 }
 public machine read(input: @mutable Input)
-invokes |console|::Console reaches |process_authority|::StandardInput blocks crashes Trap {
+invokes |console|::Console reaches |process_authority|::StandardInput blocks? crashes? Trap {
  input.count = 0; input.bytes = 0; input.length = 0; input.valid = true;
  transition { _ -> receive(input) }
  machine receive(input: @mutable Input) {
-  transition block |console|::Console::read_byte() {
+  transition blocks? |console|::Console::read_byte() {
    |console|::ByteRead::Error -> invalid(input),
    |console|::ByteRead::Eof -> finish(input),
    |console|::ByteRead::Byte { value } -> bound(input, value as i32 +Wrapping)

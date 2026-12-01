@@ -53,7 +53,7 @@ requires
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable context: Partition;
-    block sort(@mutable context);
+    blocks? sort(@mutable context);
 }
 
 machine sort(context: @mutable Partition) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
@@ -65,75 +65,75 @@ machine sort(context: @mutable Partition) reaches |process_exit|::ProcessExit + 
     context.w = 0;
     context.b = 3;
     transition {
-        _ -> block head(context)
+        _ -> blocks? head(context)
     }
 
     // Loop head: partition until the white cursor meets the blue fence.
-    machine head(context: @mutable Partition) {
+    machine head(context: @mutable Partition) blocks? {
         transition context.w < context.b {
-            true -> block w_guard(context),
-            _ -> block check0(context)
+            true -> blocks? w_guard(context),
+            _ -> blocks? check0(context)
         }
     }
 
     // Literal re-guard: dominates every items[context.w] access downstream
     // (classify and both swaps -- no state between rewrites w).
-    machine w_guard(context: @mutable Partition) {
+    machine w_guard(context: @mutable Partition) blocks? {
         transition context.w < 3 {
-            true -> block classify(context),
-            _ -> block confused(96)
+            true -> blocks? classify(context),
+            _ -> blocks? confused(96)
         }
     }
 
-    machine classify(context: @mutable Partition) {
+    machine classify(context: @mutable Partition) blocks? {
         transition context.items[context.w] {
-            Color::Red -> block r_guard(context),
-            Color::White -> block w_bump_guard(context),
-            _ -> block b_guard(context)
+            Color::Red -> blocks? r_guard(context),
+            Color::White -> blocks? w_bump_guard(context),
+            _ -> blocks? b_guard(context)
         }
     }
 
-    machine r_guard(context: @mutable Partition) {
+    machine r_guard(context: @mutable Partition) blocks? {
         transition context.r < 3 {
-            true -> block red_swap(context),
-            _ -> block confused(97)
+            true -> blocks? red_swap(context),
+            _ -> blocks? confused(97)
         }
     }
 
     // Red at the cursor: swap it into the red prefix, grow the prefix
     // (`r + 1` proves on the DIRECT edge from r_guard), then join the
     // white path to bump the cursor.
-    machine red_swap(context: @mutable Partition) {
+    machine red_swap(context: @mutable Partition) blocks? {
         context.t = context.items[context.r];
         context.items[context.r] = context.items[context.w];
         context.items[context.w] = context.t;
         context.r = context.r + 1;
         transition {
-            _ -> block w_bump_guard(context)
+            _ -> blocks? w_bump_guard(context)
         }
     }
 
     // Re-guard before the increment: the bound must sit on the DIRECT edge
     // for the `+ 1` to prove (the bubble_sort `advance` idiom). The red and
     // white arms both join here.
-    machine w_bump_guard(context: @mutable Partition) {
+    machine w_bump_guard(context: @mutable Partition) blocks? {
         transition context.w < 3 {
-            true -> block w_bump(context),
-            _ -> block confused(95)
+            true -> blocks? w_bump(context),
+            _ -> blocks? confused(95)
         }
     }
 
-    machine w_bump(context: @mutable Partition) {
+    machine w_bump(context: @mutable Partition) blocks? {
         context.w = context.w + 1;
         transition {
-            _ -> block head(context)
+            _ -> blocks? head(context)
         }
     }
 
-    machine b_guard(context: @mutable Partition) {
+    machine b_guard(context: @mutable Partition) blocks? {
         transition context.b > 0 {
-            true -> block blue_swap(context),
-            _ -> block confused(98)
+            true -> blocks? blue_swap(context),
+            _ -> blocks? confused(98)
         }
     }
 
@@ -141,71 +141,71 @@ machine sort(context: @mutable Partition) reaches |process_exit|::ProcessExit + 
     // The declared b <= 3 and the b > 0 guard establish bp <= 2 before
     // its store. The existing bp < 3 re-guard carries the index proof
     // into blue_put; its else arm never fires.
-    machine blue_swap(context: @mutable Partition) {
+    machine blue_swap(context: @mutable Partition) blocks? {
         context.bp = context.b - 1;
         transition context.bp < 3 {
-            true -> block blue_put(context),
-            _ -> block confused(99)
+            true -> blocks? blue_put(context),
+            _ -> blocks? confused(99)
         }
     }
 
-    machine blue_put(context: @mutable Partition) {
+    machine blue_put(context: @mutable Partition) blocks? {
         context.t = context.items[context.w];
         context.items[context.w] = context.items[context.bp];
         context.items[context.bp] = context.t;
         context.b = context.bp;
         transition {
-            _ -> block head(context)
+            _ -> blocks? head(context)
         }
     }
 
     // Verify [Red, White, Blue] element by element via case dispatch.
-    machine check0(context: @mutable Partition) {
+    machine check0(context: @mutable Partition) blocks? {
         transition context.items[0] {
-            Color::Red -> block check1(context),
-            _ -> block bad(71)
+            Color::Red -> blocks? check1(context),
+            _ -> blocks? bad(71)
         }
     }
-    machine check1(context: @mutable Partition) {
+    machine check1(context: @mutable Partition) blocks? {
         transition context.items[1] {
-            Color::White -> block check2(context),
-            _ -> block bad(72)
+            Color::White -> blocks? check2(context),
+            _ -> blocks? bad(72)
         }
     }
-    machine check2(context: @mutable Partition) {
+    machine check2(context: @mutable Partition) blocks? {
         transition context.items[2] {
-            Color::Blue -> block good(),
-            _ -> block bad(73)
+            Color::Blue -> blocks? good(),
+            _ -> blocks? bad(73)
         }
     }
-    machine good() {
+    machine good() blocks? {
         |console|::Console::write_line("PASS: the flag reads [Red, White, Blue] (exit 70)");
         transition {
-            _ -> block report(70)
+            _ -> blocks? report(70)
         }
     }
-    machine bad(code: i32) {
+    machine bad(code: i32) blocks? {
         |console|::Console::write_line("FAIL: an element ended up out of order");
         transition {
-            _ -> block report_bad(code)
+            _ -> blocks? report_bad(code)
         }
     }
-    machine confused(code: i32) {
+    machine confused(code: i32) blocks? {
         |console|::Console::write_line("FAIL: a loop-invariant re-guard tripped");
         transition {
-            _ -> block report_bad(code)
+            _ -> blocks? report_bad(code)
         }
     }
-    machine report(code: i32) {
+    machine report(code: i32) blocks? {
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(code);
     }
-    machine report_bad(code: i32) {
+    machine report_bad(code: i32) blocks? {
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(code);
     }
 }
@@ -213,5 +213,5 @@ machine sort(context: @mutable Partition) reaches |process_exit|::ProcessExit + 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

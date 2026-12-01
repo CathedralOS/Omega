@@ -4,7 +4,7 @@
 //! `05_prepared-typed-trees-to-lowered-program/tests/support/dispatch_arms.rs`;
 //! stage 05's side of the handoff is that stage's `tests/block_values.rs`.
 //!
-//! The rule: `wiki/spec/language/expressions.md`, "A block introduces local
+//! The rule: `wiki/spec/language/expressions.md`, "A blocks? introduces local
 //! scope and cleanup edges, not a new machine declaration", and
 //! `wiki/spec/language/state_contracts.md`, "Disjoint arms or blocks may
 //! reuse names": a block local belongs to its block, not to the body.

@@ -22,7 +22,7 @@ ensures result.value >= 7
         false -> Selection { before: 13, value: construct::<3>(), tag: 29, after: 31 }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let matching: Selection = choose(true);
     let fallback: Selection = choose(false);
     let matching_difference: u64 = matching.value - 7;

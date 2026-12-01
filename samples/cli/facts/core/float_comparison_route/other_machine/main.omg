@@ -5,7 +5,7 @@ data Comparator { }
 machine equal(comparator: @mutable Comparator, left: f64, right: f64) -> bool {
     left == right
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable comparator: Comparator = Comparator {};
     let equal: bool = equal(@mutable comparator, 212.0, 2.0);
     transition equal { true -> bad(), _ -> done() }

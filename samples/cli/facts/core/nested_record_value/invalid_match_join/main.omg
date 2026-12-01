@@ -43,7 +43,7 @@ ensures result <= 100
     sum_envelope(first, second, choose_first)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Envelope = Envelope {
         header: Header { tag: 7, limit: 20 },
         payload: 22,

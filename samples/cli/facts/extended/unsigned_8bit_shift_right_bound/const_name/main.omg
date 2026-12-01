@@ -15,7 +15,7 @@ machine verify_shifted(shifted: u8) -> u8
 
 const VAL: u8 = 160;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let shifted: u8 = compute_shift(VAL);
     let check: u8 = verify_shifted(shifted);
     transition check == 0 {

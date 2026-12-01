@@ -7,21 +7,21 @@ public WindowsX8664Clock satisfies |clock|::Clock {
     machine sleep(milliseconds: u32)
     reaches |clock|::Clock
     invokes |wait|::WindowsClockWait
-    blocks
+    blocks?
     {
         transition milliseconds == 4294967295 {
-            true -> block in_halves(),
-            _ -> block at_once(milliseconds)
+            true -> blocks? in_halves(),
+            _ -> blocks? at_once(milliseconds)
         }
 
-        machine at_once(milliseconds: u32) {
-            block |wait|::WindowsClockWait::sleep(milliseconds);
+        machine at_once(milliseconds: u32) blocks? {
+            blocks? |wait|::WindowsClockWait::sleep(milliseconds);
         }
 
         // 2147483647 + 2147483648 == 4294967295.
-        machine in_halves() {
-            block |wait|::WindowsClockWait::sleep(2147483647);
-            block |wait|::WindowsClockWait::sleep(2147483648);
+        machine in_halves() blocks? {
+            blocks? |wait|::WindowsClockWait::sleep(2147483647);
+            blocks? |wait|::WindowsClockWait::sleep(2147483648);
         }
     }
 }

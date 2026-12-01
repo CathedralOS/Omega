@@ -26,7 +26,7 @@ machine produced_two() -> [u8; 2] {
     [5u8, 6u8]
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let four: [u8; 4] = produced_four();
     let two: [u8; 2] = produced_two();
     let first: u64 = apply::<FOUR, measure>(@four);

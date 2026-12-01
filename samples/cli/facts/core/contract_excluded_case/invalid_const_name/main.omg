@@ -21,7 +21,7 @@ const SEVEN: i32 = 7;
 const NINE: i32 = 9;
 const MARKED: bool = true;
 const CLEARED: bool = false;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let number: Value<i32> = Value::Integer { value: SEVEN };
     let other_number: Value<i32> = Value::Integer { value: NINE };
     let flag: Value<bool> = Value::Boolean { value: MARKED };

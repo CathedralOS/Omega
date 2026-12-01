@@ -195,9 +195,9 @@ fn the_invoker_cannot_supply_two_backing_packages_under_one_alias() {
         &client,
         r#"use {omega}/language/core/program_image.omg as image;
 use {backing}/main.omg as backing;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "client" };
-    suspend Build::await_provider::<|image|::ProgramImage, |backing|::TestImage>(builder);
+    suspends? Build::await_provider::<|image|::ProgramImage, |backing|::TestImage>(builder);
 }"#,
         "machine main() {}",
     );

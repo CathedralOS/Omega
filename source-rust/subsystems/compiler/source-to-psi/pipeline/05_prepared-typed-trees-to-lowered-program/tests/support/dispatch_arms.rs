@@ -10,7 +10,7 @@
 //!
 //! The rules: `wiki/spec/language/patterns.md`, "a comma separates each arm
 //! from the next, including after a block-valued arm", and
-//! `wiki/spec/language/expressions.md`, "A block introduces local scope and
+//! `wiki/spec/language/expressions.md`, "A blocks? introduces local scope and
 //! cleanup edges, not a new machine declaration".
 #![allow(dead_code)]
 
@@ -67,9 +67,9 @@ machine gap(a: u32, b: u32) -> u32 {
 }";
 
 /// Block-valued arms holding `crash` and `transition`:
-/// `guarded_crash` crashes only when `code == 0`, so `crashes Trap code == 0`
+/// `guarded_crash` crashes only when `code == 0`, so `crashes? Trap code == 0`
 /// covers it; `early_exit` builds an owned record in the enclosing machine and
-/// another in the block arm, then leaves the enclosing machine via `transition`.
+/// another in the blocks? arm, then leaves the enclosing machine via `transition`.
 pub const CONTROL_FLOW: &str = r"data Counter { value: u32; }
 machine read(counter: @Counter) -> u32 { counter.value }
 machine guarded_crash(code: u32) -> u32
@@ -98,7 +98,6 @@ machine early_exit(code: u32, inner: u32) -> u32 {
 
 pub const UNCOVERED_CRASH: &str = r"data Counter { value: u32; }
 machine uncovered_crash(code: u32) -> u32
-crashes none
 {
     let seen: u32 = match code {
         0 -> { let made: Counter = Counter { value: 3 }; crash Trap; },

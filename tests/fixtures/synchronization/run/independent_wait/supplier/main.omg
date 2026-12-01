@@ -1,6 +1,6 @@
 public data Signal { word: AtomicU32; }
 public boundary trait Wait {
-    machine until_clear(signal: @Signal) reaches none crashes none;
+    machine until_clear(signal: @Signal) reaches none;
 }
 machine wait_for_clear(signal: @Signal) {
     let observed: u32 = signal.word.load(Receive);

@@ -5,7 +5,7 @@ use {omega}/language/core/layout.omg;
 
 
 SignedByte satisfies |layout|::FixedLayout<PortableByte> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
     let mutable entries: [|layout|::FieldEntry; 64];
     entries[0] = |layout|::FieldEntry {
         key: schema.fields[0].key,
@@ -24,7 +24,7 @@ machine choose(value: i64, flag: bool) -> i64 ensures result == value {
     machine first(value: i64) -> i64 { value }
     machine second(value: i64) -> i64 { value }
 }
-machine main(memory: @mutable Memory) crashes Trap {
+machine main(memory: @mutable Memory) crashes? Trap {
     memory.bytes[1] = 85;
     let packed: @mutable |layout|::LayoutStorage<PortableByte, SignedByte> = @mutable memory.bytes[0] as @mutable |layout|::LayoutStorage<PortableByte, SignedByte>;
     let value: i64 = choose(200, true);
@@ -39,7 +39,7 @@ machine main(memory: @mutable Memory) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Memory;
     main(@mutable entry_storage);
 }

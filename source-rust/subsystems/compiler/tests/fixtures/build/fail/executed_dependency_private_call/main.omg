@@ -1,6 +1,6 @@
 use {selected}/main.omg as selected;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition |selected|::private_answer() == 73u32 {
         true -> done(),
         false -> bad()
@@ -8,4 +8,4 @@ machine main() crashes Trap {
 }
 
 machine done() { }
-machine bad() crashes Trap { crash Trap; }
+machine bad() crashes? Trap { crash Trap; }

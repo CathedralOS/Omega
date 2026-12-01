@@ -12,7 +12,7 @@ machine receive(line: @mutable [u8; 64]) -> ReadOutcome {
     line[INDEX] = 37;
     ReadOutcome::Complete { count: 5 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable line: [u8; 64];
     let result: ReadOutcome = receive(@mutable line);
     transition result {

@@ -34,7 +34,7 @@ machine inspect(present: bool) -> bool {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition inspect(true) && inspect(false) {
         true -> done(),
         false -> wrong()

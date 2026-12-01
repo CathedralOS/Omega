@@ -1,8 +1,8 @@
 // Expected exit: 0.
 // The checked seed-2 mov/sub/jz CFG takes its zero edge with eax == 0 and stores output == 0.
-machine main() crashes Trap { forward(2); }
-machine forward(seed: u32) requires seed == 2 crashes Trap { countdown(seed); }
-machine countdown(seed: u32) requires seed == 2 crashes Trap {
+machine main() crashes? Trap { forward(2); }
+machine forward(seed: u32) requires seed == 2 crashes? Trap { countdown(seed); }
+machine countdown(seed: u32) requires seed == 2 crashes? Trap {
  let mutable output: u32 = 99;
  asm {
      mov eax, seed;

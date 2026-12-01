@@ -5,13 +5,13 @@
 use {omega}/language/core/layout.omg;
 
 public boundary trait Measure {
-    machine measure() -> u8 reaches none crashes none;
+    machine measure() -> u8 reaches none;
 }
 
 public data Pair [copy] { lo: u64; hi: u64; }
 
 PairLayout satisfies |layout|::FixedLayout<Pair> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 8 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -22,7 +22,7 @@ PairLayout satisfies |layout|::FixedLayout<Pair> {
 public data Overlapping [copy] { lo: u64; hi: u64; }
 
 OverlappingLayout satisfies |layout|::FixedLayout<Overlapping> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };

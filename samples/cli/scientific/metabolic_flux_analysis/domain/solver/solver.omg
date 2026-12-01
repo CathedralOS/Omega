@@ -14,44 +14,44 @@ public data Solver {
     maxima: [i64 in Wrapping; 6]; maximum_denominators: [i64 in Wrapping; 6];
     found: bool;
 }
-public machine read_six(values: @[i64 in Wrapping; 6], index: i32 in Wrapping) -> i64 in Wrapping crashes Trap {
+public machine read_six(values: @[i64 in Wrapping; 6], index: i32 in Wrapping) -> i64 in Wrapping crashes? Trap {
     transition index >= 0 && index < 6 { true -> (values[index]), _ -> invalid() }
     machine invalid() -> i64 in Wrapping { crash Trap; }
 }
-public machine write_six(values: @mutable [i64 in Wrapping; 6], index: i32 in Wrapping, value: i64 in Wrapping) crashes Trap {
+public machine write_six(values: @mutable [i64 in Wrapping; 6], index: i32 in Wrapping, value: i64 in Wrapping) crashes? Trap {
     transition index >= 0 && index < 6 { true -> write(values, index, value), _ -> invalid() }
     machine write(values: @mutable [i64 in Wrapping; 6], index: i32 in Wrapping, value: i64 in Wrapping)
     requires index >= 0 && index < 6 { values[index] = value; }
     machine invalid() { crash Trap; }
 }
-public machine read_matrix(values: @[i64 in Wrapping; 24], index: i32 in Wrapping) -> i64 in Wrapping crashes Trap {
+public machine read_matrix(values: @[i64 in Wrapping; 24], index: i32 in Wrapping) -> i64 in Wrapping crashes? Trap {
     transition index >= 0 && index < 24 { true -> (values[index]), _ -> invalid() }
     machine invalid() -> i64 in Wrapping { crash Trap; }
 }
-public machine write_matrix(values: @mutable [i64 in Wrapping; 24], index: i32 in Wrapping, value: i64 in Wrapping) crashes Trap {
+public machine write_matrix(values: @mutable [i64 in Wrapping; 24], index: i32 in Wrapping, value: i64 in Wrapping) crashes? Trap {
     transition index >= 0 && index < 24 { true -> write(values, index, value), _ -> invalid() }
     machine write(values: @mutable [i64 in Wrapping; 24], index: i32 in Wrapping, value: i64 in Wrapping)
     requires index >= 0 && index < 24 { values[index] = value; }
     machine invalid() { crash Trap; }
 }
-public machine read_work(values: @[i64 in Wrapping; 28], index: i32 in Wrapping) -> i64 in Wrapping crashes Trap {
+public machine read_work(values: @[i64 in Wrapping; 28], index: i32 in Wrapping) -> i64 in Wrapping crashes? Trap {
     transition index >= 0 && index < 28 { true -> (values[index]), _ -> invalid() }
     machine invalid() -> i64 in Wrapping { crash Trap; }
 }
-public machine write_work(values: @mutable [i64 in Wrapping; 28], index: i32 in Wrapping, value: i64 in Wrapping) crashes Trap {
+public machine write_work(values: @mutable [i64 in Wrapping; 28], index: i32 in Wrapping, value: i64 in Wrapping) crashes? Trap {
     transition index >= 0 && index < 28 { true -> write(values, index, value), _ -> invalid() }
     machine write(values: @mutable [i64 in Wrapping; 28], index: i32 in Wrapping, value: i64 in Wrapping)
     requires index >= 0 && index < 28 { values[index] = value; }
     machine invalid() { crash Trap; }
 }
-machine quotient(numerator: i64 in Wrapping, denominator: i64 in Wrapping) -> i64 in Wrapping crashes Trap {
+machine quotient(numerator: i64 in Wrapping, denominator: i64 in Wrapping) -> i64 in Wrapping crashes? Trap {
     transition denominator != 0 { true -> checked(numerator, denominator), _ -> invalid() }
     machine checked(numerator: i64 in Wrapping, denominator: i64 in Wrapping) -> i64 in Wrapping requires denominator != 0 {
         transition numerator % denominator == 0 { true -> (numerator / denominator), _ -> invalid() }
     }
     machine invalid() -> i64 in Wrapping { crash Trap; }
 }
-public machine solve(solver: @mutable Solver) crashes Trap {
+public machine solve(solver: @mutable Solver) crashes? Trap {
     solver.found = false;
     transition { _ -> limit(solver, 0, 1) }
     machine limit(solver: @mutable Solver, index: i32 in Wrapping, count: i32 in Wrapping) {
@@ -69,7 +69,7 @@ public machine solve(solver: @mutable Solver) crashes Trap {
         transition { _ -> enumerate(solver, code + 1, count) }
     }
 }
-machine candidate(solver: @mutable Solver, code: i32 in Wrapping) -> bool crashes Trap {
+machine candidate(solver: @mutable Solver, code: i32 in Wrapping) -> bool crashes? Trap {
     solver.free_count = 0;
     transition { _ -> decode(solver, 0, code) }
     machine decode(solver: @mutable Solver, index: i32 in Wrapping, code: i32 in Wrapping) -> bool {
@@ -246,7 +246,7 @@ machine candidate(solver: @mutable Solver, code: i32 in Wrapping) -> bool crashe
         transition sum == 0 { true -> balance(solver, row + 1, 0, 0), _ -> false }
     }
 }
-machine aggregate(solver: @mutable Solver) crashes Trap {
+machine aggregate(solver: @mutable Solver) crashes? Trap {
     let value: i64 in Wrapping = read_six(@solver.flux, solver.biomass);
     let best: i64 in Wrapping = read_six(@solver.best, solver.biomass);
     transition !solver.found || value * solver.best_denominator > best * solver.denominator {

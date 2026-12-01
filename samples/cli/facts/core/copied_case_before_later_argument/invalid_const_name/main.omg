@@ -16,7 +16,7 @@ requires before in Slot::Present
 
 const INITIAL: Slot = Slot::Absent {};
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Slot = INITIAL;
     let observed: u64 = read_payload(chosen, set_to_absent(@mutable chosen));
     transition observe_replacement(observed, chosen) == 7 {

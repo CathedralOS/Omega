@@ -36,38 +36,38 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.monsters[2].hp = 25i32 as +Wrapping;
     main.monsters[3].hp = 8i32 as +Wrapping;
     main.i = 0;
-    transition { _ -> block damage_loop(main) }
+    transition { _ -> blocks? damage_loop(main) }
 
-    machine damage_loop(main: @mutable Main) {
-        transition main.i < 4 { true -> block damage_one(main), _ -> block sum_start(main) }
+    machine damage_loop(main: @mutable Main) blocks? {
+        transition main.i < 4 { true -> blocks? damage_one(main), _ -> blocks? sum_start(main) }
     }
-    machine damage_one(main: @mutable Main) {
+    machine damage_one(main: @mutable Main) blocks? {
         main.scratch = main.monsters[main.i].hp; // direct indexed read into a scalar
         main.scratch = main.scratch - 10;        // arithmetic on the scalar field
         main.monsters[main.i].hp = main.scratch; // direct indexed write-back
         main.i = main.i + 1;
-        transition { _ -> block damage_loop(main) }
+        transition { _ -> blocks? damage_loop(main) }
     }
 
-    machine sum_start(main: @mutable Main) {
+    machine sum_start(main: @mutable Main) blocks? {
         main.i = 0;
         main.total = 0i32 as +Wrapping;
-        transition { _ -> block sum_loop(main) }
+        transition { _ -> blocks? sum_loop(main) }
     }
-    machine sum_loop(main: @mutable Main) {
-        transition main.i < 4 { true -> block sum_one(main), _ -> block done(main) }
+    machine sum_loop(main: @mutable Main) blocks? {
+        transition main.i < 4 { true -> blocks? sum_one(main), _ -> blocks? done(main) }
     }
-    machine sum_one(main: @mutable Main) {
+    machine sum_one(main: @mutable Main) blocks? {
         main.scratch = main.monsters[main.i].hp;
         main.total = main.total + main.scratch;
         main.i = main.i + 1;
-        transition { _ -> block sum_loop(main) }
+        transition { _ -> blocks? sum_loop(main) }
     }
 
-    machine done(main: @mutable Main) {
+    machine done(main: @mutable Main) blocks? {
         |console|::Console::write_line("result: total remaining HP is the exit code (35)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.total as -Wrapping);
     }
 }
@@ -75,5 +75,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

@@ -9,44 +9,44 @@ boundary trait WindowsArm64ConsoleIo: |abi|::Calling<|windows_arm64_abi|::Window
     machine write(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
     requires descriptor == 1 && count <= 4
     reaches |process|::StandardOutput
-    crashes none;
+;
 
     machine read(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
     requires descriptor == 0 && count <= 4
     reaches |process|::StandardInput
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine set_input_mode(descriptor: i32, mode: i32) -> i32
     requires descriptor == 0 && mode == 32768
     reaches |process|::StandardInput
-    crashes none;
+;
 
     machine set_output_mode(descriptor: i32, mode: i32) -> i32
     requires descriptor == 1 && mode == 32768
     reaches |process|::StandardOutput
-    crashes none;
+;
 }
 
 WindowsArm64ConsoleHost satisfies |windows_console_host|::WindowsConsoleHost {
     machine write(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none {
+    reaches |process|::StandardOutput {
         WindowsArm64ConsoleIo::write(descriptor, buffer, count)
     }
     machine read(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none {
-        block WindowsArm64ConsoleIo::read(descriptor, buffer, count)
+    reaches |process|::StandardInput blocks? {
+        blocks? WindowsArm64ConsoleIo::read(descriptor, buffer, count)
     }
     machine set_input_mode(descriptor: i32, mode: i32) -> i32
     requires descriptor == 0 && mode == 32768
-    reaches |process|::StandardInput crashes none {
+    reaches |process|::StandardInput {
         WindowsArm64ConsoleIo::set_input_mode(descriptor, mode)
     }
     machine set_output_mode(descriptor: i32, mode: i32) -> i32
     requires descriptor == 1 && mode == 32768
-    reaches |process|::StandardOutput crashes none {
+    reaches |process|::StandardOutput {
         WindowsArm64ConsoleIo::set_output_mode(descriptor, mode)
     }
 }

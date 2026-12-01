@@ -122,63 +122,63 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // Check entry1.name.
     transition name_view(@main.catalog.entry1.name) == "Alpha" {
-        true -> block check_name2(main),
-        _ -> block bad_name1(main)
+        true -> blocks? check_name2(main),
+        _ -> blocks? bad_name1(main)
     }
 
-    machine bad_name1(main: @mutable Main) {
+    machine bad_name1(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: entry1.name did not equal Alpha (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine check_name2(main: @mutable Main) {
+    machine check_name2(main: @mutable Main) blocks? {
         transition name_view(@main.catalog.entry2.name) == "Beta" {
-            true -> block check_label(main),
-            _ -> block bad_name2(main)
+            true -> blocks? check_label(main),
+            _ -> blocks? bad_name2(main)
         }
     }
 
-    machine bad_name2(main: @mutable Main) {
+    machine bad_name2(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: entry2.name did not equal Beta (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine check_label(main: @mutable Main) {
+    machine check_label(main: @mutable Main) blocks? {
         transition live(@main.catalog.label) == "[Alpha+Beta]" {
-            true -> block check_total(main),
-            _ -> block bad_label(main)
+            true -> blocks? check_total(main),
+            _ -> blocks? bad_label(main)
         }
     }
 
-    machine bad_label(main: @mutable Main) {
+    machine bad_label(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: concatenated label was not [Alpha+Beta] (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
-    machine check_total(main: @mutable Main) {
+    machine check_total(main: @mutable Main) blocks? {
         transition main.catalog.total == 70 {
-            true -> block good(main),
-            _ -> block bad_total(main)
+            true -> blocks? good(main),
+            _ -> blocks? bad_total(main)
         }
     }
 
-    machine bad_total(main: @mutable Main) {
+    machine bad_total(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: score total was not 70 (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
-    machine good(main: @mutable Main) {
+    machine good(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: names, label [Alpha+Beta], and total 70 all verified (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 }
@@ -186,5 +186,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

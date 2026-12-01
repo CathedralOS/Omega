@@ -1,15 +1,15 @@
 public boundary trait Reading {
-    machine value() -> u8 reaches none crashes none;
+    machine value() -> u8 reaches none;
 }
 
 public DefaultReading satisfies Reading {
-    machine value() -> u8 reaches none crashes none { 17u8 }
+    machine value() -> u8 reaches none { 17u8 }
 }
 
 public ApplicationReading satisfies Reading {
-    machine value() -> u8 reaches none crashes none { 29u8 }
+    machine value() -> u8 reaches none { 29u8 }
 }
 
 public GroupReading satisfies Reading {
-    machine value() -> u8 reaches none crashes none { 41u8 }
+    machine value() -> u8 reaches none { 41u8 }
 }

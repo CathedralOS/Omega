@@ -13,7 +13,7 @@ machine select(level: @mutable Level) -> @mutable Room {
 machine count(rooms: [Room]) -> u64 { rooms.length }
 machine view_count(rooms: @[Room]) -> u64 { rooms.length }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable level: Level;
     level.rooms[0u64].value = 7u32;
     let selected: @mutable Room = select(@mutable level);

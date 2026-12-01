@@ -17,7 +17,7 @@ data Neighbors [copy] {
 
 machine consume_elsewhere(reading: Reading, expected_common: u64) -> u64
 ensures result <= 60
-crashes Trap
+crashes? Trap
 {
     let local_reading: Reading = reading;
     transition local_reading.common == expected_common {
@@ -35,12 +35,12 @@ crashes Trap
 
 machine evaluate(reading: Reading, expected_common: u64) -> u64
 ensures result <= 60
-crashes Trap
+crashes? Trap
 {
     consume_elsewhere(reading, expected_common)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let neighbors: Neighbors = Neighbors {
         left: 305419896,
         reading: Reading::Sample { common: 91, value: 32 },

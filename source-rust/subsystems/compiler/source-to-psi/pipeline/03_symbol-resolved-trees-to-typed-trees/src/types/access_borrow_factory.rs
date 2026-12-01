@@ -78,7 +78,9 @@ fn access_borrow_factory_of(
         || machine.termination_plan
             != (source_declarations::MachineTerminationPlan {
                 interface: source_declarations::TerminationInterface::Published(
-                    source_declarations::TerminationGuarantee::NoGuarantee,
+                    source_declarations::TerminationGuarantee::Terminates {
+                        premises: Vec::new(),
+                    },
                 ),
                 ..Default::default()
             })

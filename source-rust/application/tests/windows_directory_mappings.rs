@@ -61,27 +61,27 @@ public boundary trait WinFs {
     machine create_file(path: @[u16; 64], access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> i64
     requires security == 0 && template == 0
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
-    machine close_handle(handle: i64) -> i32 reaches none crashes none;
-    machine get_last_error() -> u32 reaches none crashes none;
+;
+    machine close_handle(handle: i64) -> i32 reaches none;
+    machine get_last_error() -> u32 reaches none;
 }
 
 public boundary trait WinTransfer: |abi|::Calling<|transfer_abi|::WindowsFilesystemTransferCalling> {
     machine read_file(handle: i64, bytes: @mutable [u8], transferred: @mutable u32, overlapped: u64) -> i32
     requires bytes.length <= 4294967295 && overlapped == 0
     reaches |authority|::FilesystemContentRead
-    crashes none;
+;
     machine write_file(handle: i64, bytes: @[u8], transferred: @mutable u32, overlapped: u64) -> i32
     requires bytes.length <= 4294967295 && overlapped == 0
     reaches |authority|::FilesystemContentWrite
-    crashes none;
+;
 }
 
 public boundary trait Streams {
     machine write(fd: i32, byte: @mutable u8, count: u32) -> i32
     requires fd == 1 && count <= 1
     reaches |process|::StandardOutput
-    crashes none;
+;
 }
 
 public machine main()
@@ -211,32 +211,32 @@ public boundary trait WinFs {
     machine create_file(path: @[u16; 64], access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> i64
     requires security == 0 && template == 0
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
-    machine close_handle(handle: i64) -> i32 reaches none crashes none;
-    machine get_last_error() -> u32 reaches none crashes none;
+;
+    machine close_handle(handle: i64) -> i32 reaches none;
+    machine get_last_error() -> u32 reaches none;
 }
 
 public boundary trait WinTransfer: |abi|::Calling<|transfer_abi|::WindowsFilesystemTransferCalling> {
     machine read_file(handle: i64, bytes: @mutable [u8], transferred: @mutable u32, overlapped: u64) -> i32
     requires bytes.length <= 4294967295 && overlapped == 0
     reaches |authority|::FilesystemContentRead
-    crashes none;
+;
     machine write_file(handle: i64, bytes: @[u8], transferred: @mutable u32, overlapped: u64) -> i32
     requires bytes.length <= 4294967295 && overlapped == 0
     reaches |authority|::FilesystemContentWrite
-    crashes none;
+;
 }
 
 public boundary trait Streams {
     machine write(fd: i32, byte: @mutable u8, count: u32) -> i32
     requires fd == 1 && count <= 1
     reaches |process|::StandardOutput
-    crashes none;
+;
 }
 
 public machine main()
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |process|::StandardOutput
-crashes Trap
+crashes? Trap
 {
     let mutable ro_path: [u16; 64];
     ro_path[0] = 47u16;  // '/'
@@ -269,7 +269,7 @@ crashes Trap
         false -> bad()
     }
 
-    machine write_out(buf: @mutable [u8; 1]) crashes Trap {
+    machine write_out(buf: @mutable [u8; 1]) crashes? Trap {
         let mutable rw_path: [u16; 64];
         rw_path[0] = 47u16;  // '/'
         rw_path[1] = 119u16; // 'w'
@@ -283,7 +283,7 @@ crashes Trap
         transition ok_write != 0 && written == 1u32 { true -> done(), false -> bad() }
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#;
 
@@ -540,30 +540,30 @@ use {omega}/language/core/external_binding.omg as native;
 use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
 
-machine build(plan: @mutable BuildPlan) blocks crashes Trap {
+machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let mutable build_byte: [u8; 1] = [0u8];
-    let read_build: |files|::IoResult = block |files|::Filesystem::read_all(
+    let read_build: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/b/x" as + |paths|::Path, @mutable build_byte[..], 1u64);
     transition read_build {
-        |files|::IoResult::Ok { count } -> block check_build_byte(plan, count, build_byte[0]),
+        |files|::IoResult::Ok { count } -> blocks? check_build_byte(plan, count, build_byte[0]),
         |files|::IoResult::Error { kind } -> failed()
     }
-    machine check_build_byte(plan: @mutable BuildPlan, count: u64, value: u8) blocks crashes Trap {
+    machine check_build_byte(plan: @mutable BuildPlan, count: u64, value: u8) blocks? crashes? Trap {
         transition count == 1u64 && value == 66u8 {
-            true -> block check_product_grant_hidden(plan),
+            true -> blocks? check_product_grant_hidden(plan),
             false -> failed()
         }
     }
-    machine check_product_grant_hidden(plan: @mutable BuildPlan) blocks crashes Trap {
+    machine check_product_grant_hidden(plan: @mutable BuildPlan) blocks? crashes? Trap {
         let mutable product_byte: [u8; 1] = [0u8];
-        let read_product: |files|::IoResult = block |files|::Filesystem::read_all(
+        let read_product: |files|::IoResult = blocks? |files|::Filesystem::read_all(
             "/r/x" as + |paths|::Path, @mutable product_byte[..], 1u64);
         transition read_product {
             |files|::IoResult::Error { kind } -> check_denied(plan, kind),
             |files|::IoResult::Ok { count } -> failed()
         }
     }
-    machine check_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) crashes Trap {
+    machine check_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) crashes? Trap {
         transition kind {
             |files|::ErrorKind::PermissionDenied -> emit_product(plan),
             _ -> failed()
@@ -597,7 +597,7 @@ machine build(plan: @mutable BuildPlan) blocks crashes Trap {
                 library: "msvcrt.dll", export: "_write"
             } });
     }
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 "#;
     let main_src = MIXED_MOUNTS_MAIN.replace(
@@ -659,11 +659,11 @@ public boundary trait Streams {
     machine write(fd: i32, byte: @mutable u8, count: u32) -> i32
     requires fd == 1 && count <= 1
     reaches |process|::StandardOutput
-    crashes none;
+;
 }
 
 public boundary trait ForeignPid {
-    machine pid() -> u32 reaches none crashes none;
+    machine pid() -> u32 reaches none;
 }
 
 public machine main() reaches |process|::StandardOutput {
@@ -719,13 +719,13 @@ public boundary trait Streams {
     machine write(fd: i32, byte: @[u8; 1], count: u64) -> i64
     requires count <= 1u64
     reaches |process|::StandardOutput
-    crashes none;
+;
 }
 
 public boundary trait LinuxFiles {
     machine openat(dir: i32, path: @[u8; 64], flags: i32, mode: i32) -> i32
     reaches |authority|::FilesystemContentRead
-    crashes none;
+;
 }
 
 public machine main() reaches |process|::StandardOutput + |authority|::FilesystemContentRead {

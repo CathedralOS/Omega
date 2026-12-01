@@ -442,8 +442,8 @@ machine read_value(packet: @Packet) -> u8 {
     packet.value
 }
 
-machine main() crashes Trap {
-    transition { _ -> block round(false) }
+machine main() crashes? Trap {
+    transition { _ -> blocks? round(false) }
 
     machine round(second: bool) {
         let expected: u8 = match second { true -> 42u8, _ -> 17u8 };
@@ -453,13 +453,13 @@ machine main() crashes Trap {
             value: expected,
             right: 99u8
         };
-        transition { _ -> block visit(second, expected, @packet) }
+        transition { _ -> blocks? visit(second, expected, @packet) }
     }
 
     machine visit(second: bool, expected: u8, packet: @Packet) {
         let actual: u8 = read_value(packet);
         transition actual == expected && packet.left == 11u8 && packet.right == 99u8 {
-            true -> block next(second),
+            true -> blocks? next(second),
             _ -> bad()
         }
     }
@@ -467,12 +467,12 @@ machine main() crashes Trap {
     machine next(second: bool) {
         transition second {
             true -> done(),
-            _ -> block round(true)
+            _ -> blocks? round(true)
         }
     }
 
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#;
     let prepare = |text: &str| {
@@ -517,8 +517,8 @@ machine main() crashes Trap {
     machine forward(second: bool, expected: u8, packet: @Packet) {
         let next_expected: u8 = copy_expected(expected);
         transition second {
-            true -> block visit(true, next_expected, packet),
-            _ -> block visit(false, next_expected, packet)
+            true -> blocks? visit(true, next_expected, packet),
+            _ -> blocks? visit(false, next_expected, packet)
         }
     }
 

@@ -16,58 +16,58 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("NEW021 constrained pendulum; signed micro-units; dt=0.01; gravity=9.81; mass=1");
-    let input: |console|::ByteRead = block |console|::Console::read_byte();
+    let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition input {
         |console|::ByteRead::Error -> invalid(main),
-        |console|::ByteRead::Byte { value } -> block scenario(main, value),
+        |console|::ByteRead::Byte { value } -> blocks? scenario(main, value),
         |console|::ByteRead::Eof -> invalid(main)
     }
-    machine scenario(main: @mutable Main, value: i32) {
+    machine scenario(main: @mutable Main, value: i32) blocks? {
         transition value >= 48 && value <= 51 {
-            true -> block length_input(main, value - 48),
+            true -> blocks? length_input(main, value - 48),
             false -> invalid(main)
         }
     }
-    machine length_input(main: @mutable Main, scenario: i32) {
+    machine length_input(main: @mutable Main, scenario: i32) blocks? {
         main.scenario = scenario;
-        let input: |console|::ByteRead = block |console|::Console::read_byte();
+        let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition input {
             |console|::ByteRead::Error -> invalid(main),
-            |console|::ByteRead::Byte { value } -> block length(main, value),
+            |console|::ByteRead::Byte { value } -> blocks? length(main, value),
             |console|::ByteRead::Eof -> invalid(main)
         }
     }
-    machine length(main: @mutable Main, value: i32) {
+    machine length(main: @mutable Main, value: i32) blocks? {
         transition value {
-            49 -> block unit_length(main),
-            50 -> block double_length(main),
+            49 -> blocks? unit_length(main),
+            50 -> blocks? double_length(main),
             _ -> invalid(main)
         }
     }
-    machine unit_length(main: @mutable Main) {
+    machine unit_length(main: @mutable Main) blocks? {
         main.pendulum.length = 1.0;
-        transition { _ -> block newline(main) }
+        transition { _ -> blocks? newline(main) }
     }
-    machine double_length(main: @mutable Main) {
+    machine double_length(main: @mutable Main) blocks? {
         main.pendulum.length = 2.0;
-        transition { _ -> block newline(main) }
+        transition { _ -> blocks? newline(main) }
     }
-    machine newline(main: @mutable Main) {
-        let input: |console|::ByteRead = block |console|::Console::read_byte();
+    machine newline(main: @mutable Main) blocks? {
+        let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition input {
             |console|::ByteRead::Error -> invalid(main),
-            |console|::ByteRead::Byte { value } -> block check_newline(main, value),
+            |console|::ByteRead::Byte { value } -> blocks? check_newline(main, value),
             |console|::ByteRead::Eof -> invalid(main)
         }
     }
-    machine check_newline(main: @mutable Main, value: i32) {
+    machine check_newline(main: @mutable Main, value: i32) blocks? {
         transition value == 10 {
-            true -> block end_input(main),
+            true -> blocks? end_input(main),
             false -> invalid(main)
         }
     }
-    machine end_input(main: @mutable Main) {
-        let input: |console|::ByteRead = block |console|::Console::read_byte();
+    machine end_input(main: @mutable Main) blocks? {
+        let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition input {
             |console|::ByteRead::Error -> invalid(main),
             |console|::ByteRead::Eof -> initialize(main),
@@ -160,5 +160,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

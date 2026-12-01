@@ -6,11 +6,11 @@ machine wait(signal: @|signals|::Signal) {
     machine done() {}
 }
 
-public machine work(input: u32) reaches |signals|::Clear crashes none {
+public machine work(input: u32) reaches |signals|::Clear {
     let mutable signal: |signals|::Signal;
     signal.word.store(input, Publish);
     |signals|::Clear::normalize(@signal, input);
     wait(@signal);
 }
 
-machine main() reaches |signals|::Clear crashes none { work(1); }
+machine main() reaches |signals|::Clear { work(1); }

@@ -28,9 +28,9 @@ use linux_arm64_time_host.omg as adapter;
 boundary trait LinuxArm64TimeRead: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
     machine clock_gettime(clock_id: u32, instant: @mutable |adapter|::LinuxArm64TimeHostInstant) -> i64
     reaches |time_host|::TimeHost
-    crashes none;
+;
     machine nanosleep(request: @|adapter|::LinuxArm64TimeHostInstant, remainder: u64) -> i64
     reaches |time_host|::TimeHost
-    blocks
-    crashes none;
+    blocks?
+;
 }

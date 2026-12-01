@@ -19,18 +19,18 @@ satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUn
 public data Capacity [linear] { token: u64; }
 public domain Capacity::Available established by Reader::acquire, Reader::complete;
 public boundary trait Reader {
-    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes Trap;
+    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes? Trap;
     machine register<'source>(capacity: Capacity in Capacity::Available, buffer: @'source Buffer in Buffer::Owned) -> Pending<'source>
     reaches none
-    ensures result in Pending::Retained crashes Trap;
+    ensures result in Pending::Retained crashes? Trap;
     machine complete<'source>(pending: Pending<'source> in Pending::Retained, observed: @mutable u64) -> Capacity
     reaches none
-    ensures result in Capacity::Available crashes Trap;
-    machine release(capacity: Capacity in Capacity::Available) reaches none crashes Trap;
+    ensures result in Capacity::Available crashes? Trap;
+    machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 data Main<'a> { stored: Pending<'a> in Pending::Retained; }
 machine store_pending<'a>(main: @mutable Main<'a>, source: Pending<'a> in Pending::Retained)
-reaches Reader crashes Trap {
+reaches Reader crashes? Trap {
     let old: Pending<'a> in Pending::Retained = main.stored;
     main.stored = source;
     let installed: Pending<'a> in Pending::Retained = main.stored;
@@ -39,7 +39,7 @@ reaches Reader crashes Trap {
     let capacity: Capacity in Capacity::Available = Reader::complete(installed, @mutable observed);
     Reader::release(capacity);
 }
-machine main() reaches Reader crashes Trap {
+machine main() reaches Reader crashes? Trap {
     let first_capacity: Capacity in Capacity::Available = Reader::acquire();
     let second_capacity: Capacity in Capacity::Available = Reader::acquire();
     let mutable first_buffer: Buffer in Buffer::Owned = Buffer { value: 37 };

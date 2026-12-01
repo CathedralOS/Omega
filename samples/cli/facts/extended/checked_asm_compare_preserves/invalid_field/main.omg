@@ -1,11 +1,11 @@
 // Expected exit: 0.
 // Comparing a register with itself establishes the zero flag without changing its value; both label edges preserve the original register.
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -13,7 +13,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -22,12 +22,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedCompare {
     machine compare(seed: u32) -> u32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires seed == 37 ensures result == 37;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37;
 }
 
 X86Compare satisfies SelectedCompare {
     machine compare(seed: u32) -> u32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires seed == 37 ensures result == 37
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37
     {
         SelectedBodyCheck::require_tag(17u64);
         let mutable output: u32 = 0;
@@ -54,7 +54,7 @@ X86Compare satisfies SelectedCompare {
 
 ArmCompare satisfies SelectedCompare {
     machine compare(seed: u32) -> u32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires seed == 37 ensures result == 37
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 37 ensures result == 37
     {
         SelectedBodyCheck::require_tag(29u64);
         let mutable output: u32 = 0;
@@ -82,17 +82,17 @@ ArmCompare satisfies SelectedCompare {
 
 data Carrier { value: u32; }
 machine finished() {}
-machine failed() crashes Trap { crash Trap; }
-machine main() crashes Trap {
+machine failed() crashes? Trap { crash Trap; }
+machine main() crashes? Trap {
     let carrier: Carrier = Carrier { value: SelectedCompare::compare(37) };
     let value: u32 = carrier.value;
     transition value == 37 { true -> finished(), false -> failed() }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

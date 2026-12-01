@@ -2,7 +2,7 @@
 // The native and Psi processes may have different IDs; both must receive
 // a positive ID from the exact boundary binding.
 boundary trait HostProcessId {
-    machine get() -> i32 reaches none crashes none;
+    machine get() -> i32 reaches none;
 }
 machine main() {
     let process: i32 = HostProcessId::get();

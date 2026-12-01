@@ -63,7 +63,7 @@ boundary trait Sorting {
     machine sort<T, const Order: Ordering<T>>(
         items: @mutable [T]
     )
-        reaches none crashes none;
+        reaches none;
 }
 ```
 
@@ -612,12 +612,12 @@ There is no implementing data subject, `Self` binder, or associated-type
 declaration surface. Evidence parameters name implementations, not data types.
 
 Omitted service reach on a bodyless non-boundary requirement defers to the
-selected member's published row, and omitted `crashes` defers to its published
-routes. An explicit clause bounds that row, with `reaches none` requiring it
-to be empty and `crashes none` admitting only crash-free members. Omitted
-`suspends` and `blocks` still mean never, since their markers need a known
-bound. A public generic whose body may crash under those requirements states
-its crash ceiling like any other public machine. A conformance evidence binder retains a
+selected member's published row. An explicit `reaches` clause bounds that row,
+with `reaches none` requiring it to be empty. Omitted `crashes`, `suspends`,
+`blocks`, and `terminates` take their uniform safe defaults: no crash routes,
+no suspension, no blocking, and guaranteed termination. A public generic whose
+body may crash under those requirements states its crash ceiling like any other
+public machine. A conformance evidence binder retains a
 separate dependency for each called requirement member and exact application.
 Calling `Order::compare` cannot substitute the reach of another row in `Order`.
 
@@ -769,18 +769,14 @@ noted below.
 
 ```omega
 public trait ElementStep<T> {
-    machine apply(item: @mutable T) terminates;
+    machine apply(item: @mutable T);
 }
 
-public machine apply_one<T, const F: ElementStep<T>::apply>(item: @mutable T)
-terminates
-{
+public machine apply_one<T, const F: ElementStep<T>::apply>(item: @mutable T) {
     F(item);
 }
 
-public machine visit_one<T, const F: machine>(item: @mutable T)
-terminates
-{
+public machine visit_one<T, const F: machine>(item: @mutable T) {
     apply_one::<T, F>(item);
 }
 ```

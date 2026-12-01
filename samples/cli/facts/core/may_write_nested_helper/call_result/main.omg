@@ -28,7 +28,7 @@ requires other < 4
 ensures result < 4
 { other }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: u64 = 0;
     let mutable other: u64 = 1;
     let items: [u8; 4] = [4, 7, 8, 9];

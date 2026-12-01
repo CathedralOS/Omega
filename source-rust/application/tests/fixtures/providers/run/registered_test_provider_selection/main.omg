@@ -1,14 +1,14 @@
 use {test_provider_kit}/main.omg as test_provider_kit;
 
 trait Tests {
-    machine reading() reaches none crashes Trap;
-    machine sibling() reaches none crashes Trap;
+    machine reading() reaches none crashes? Trap;
+    machine sibling() reaches none crashes? Trap;
 }
 
 machine selected_group_uses_override()
 satisfies Tests::reading
 reaches none
-crashes Trap
+crashes? Trap
 {
     expect(41u8);
 }
@@ -16,21 +16,21 @@ crashes Trap
 machine sibling_uses_default()
 satisfies Tests::sibling
 reaches none
-crashes Trap
+crashes? Trap
 {
     expect(17u8);
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     expect(29u8);
 }
 
-machine expect(expected: u8) reaches none crashes Trap {
+machine expect(expected: u8) reaches none crashes? Trap {
     let actual: u8 = |test_provider_kit|::Reading::value();
     transition actual == expected {
         true -> passed(),
         false -> wrong()
     }
     machine passed() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

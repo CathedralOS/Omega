@@ -48,32 +48,32 @@ machine build(b: @mutable BuildPlan) {
 use {omega}/language/core/process_authority.omg as process;
 
 public boundary trait PublicOutput {
-    machine emit() reaches |process|::StandardOutput crashes none;
+    machine emit() reaches |process|::StandardOutput;
 }
 
 public FixedPublicOutput satisfies PublicOutput {
-    machine emit() reaches |process|::StandardOutput crashes none {}
+    machine emit() reaches |process|::StandardOutput {}
 }
 
 public boundary trait MaintenanceAdmin {
-    machine reset() reaches |net|::NetworkSend crashes none;
+    machine reset() reaches |net|::NetworkSend;
 }
 
 public FixedMaintenanceAdmin satisfies MaintenanceAdmin {
-    machine reset() reaches |net|::NetworkSend crashes none {}
+    machine reset() reaches |net|::NetworkSend {}
 }
 
-public machine pure_health() -> u64 reaches none crashes none { 42u64 }
+public machine pure_health() -> u64 reaches none { 42u64 }
 
-public machine public_handler() reaches |process|::StandardOutput crashes none {
+public machine public_handler() reaches |process|::StandardOutput {
     PublicOutput::emit();
 }
 
-public machine maintenance_reset() reaches |net|::NetworkSend crashes none {
+public machine maintenance_reset() reaches |net|::NetworkSend {
     MaintenanceAdmin::reset();
 }
 
-machine main() reaches |process|::StandardOutput crashes none {
+machine main() reaches |process|::StandardOutput {
     public_handler();
 }"#,
         target,
@@ -191,56 +191,56 @@ machine build(b: @mutable BuildPlan) {
 use {omega}/language/core/process_authority.omg as process;
 
 public boundary trait AlertSink {
-    machine alert() reaches |net|::NetworkSend crashes none;
+    machine alert() reaches |net|::NetworkSend;
 }
 
 public FixedAlertSink satisfies AlertSink {
-    machine alert() reaches |net|::NetworkSend crashes none {}
+    machine alert() reaches |net|::NetworkSend {}
 }
 
 public boundary trait AuditSink {
-    machine record() reaches |process|::StandardOutput crashes none;
+    machine record() reaches |process|::StandardOutput;
 }
 
 public FixedAuditSink satisfies AuditSink {
-    machine record() reaches |process|::StandardOutput crashes none {}
+    machine record() reaches |process|::StandardOutput {}
 }
 
-data AlertCallback = machine() reaches |net|::NetworkSend crashes none;
-data AuditCallback = machine() reaches |process|::StandardOutput crashes none;
+data AlertCallback = machine() reaches |net|::NetworkSend;
+data AuditCallback = machine() reaches |process|::StandardOutput;
 
-machine emit_alert() reaches |net|::NetworkSend crashes none {
+machine emit_alert() reaches |net|::NetworkSend {
     AlertSink::alert();
 }
 
-machine emit_audit() reaches |process|::StandardOutput crashes none {
+machine emit_audit() reaches |process|::StandardOutput {
     AuditSink::record();
 }
 
-machine invoke_alert(cb: AlertCallback) invokes cb reaches |net|::NetworkSend crashes none {
+machine invoke_alert(cb: AlertCallback) invokes cb reaches |net|::NetworkSend {
     cb();
 }
 
-machine ignore_audit(cb: AuditCallback) reaches none crashes none {
+machine ignore_audit(cb: AuditCallback) reaches none {
     let _: AuditCallback = cb;
 }
 
-public machine with_active_callback() reaches |net|::NetworkSend crashes none {
+public machine with_active_callback() reaches |net|::NetworkSend {
     invoke_alert(emit_alert);
 }
 
-public machine with_dormant_callback() reaches none crashes none {
+public machine with_dormant_callback() reaches none {
     ignore_audit(emit_audit);
 }
 
 public machine with_unknown_callback(cb: AlertCallback)
 invokes cb
 reaches |net|::NetworkSend
-crashes none {
+ {
     cb();
 }
 
-machine main() reaches |net|::NetworkSend crashes none {
+machine main() reaches |net|::NetworkSend {
     with_active_callback();
 }"#,
         target,
@@ -315,11 +315,11 @@ fn replaceable_provider_accounts_for_replacement_contract_ceiling() {
         r#"use {omega}/language/core/network_authority.omg as net;
 
 public boundary trait Preview {
-    machine render() reaches |net|::NetworkSend crashes none;
+    machine render() reaches |net|::NetworkSend;
 }
 
 public QuietPreview satisfies Preview {
-    machine render() reaches none crashes none {}
+    machine render() reaches none {}
 }"#,
     )
     .unwrap();
@@ -361,13 +361,13 @@ machine build(b: @mutable BuildPlan) {{
         r#"use {omega}/language/core/network_authority.omg as net;
 use {preview_pkg}/main.omg as preview;
 
-public machine pure_health() -> u64 reaches none crashes none { 7u64 }
+public machine pure_health() -> u64 reaches none { 7u64 }
 
-public machine show_preview() reaches |preview|::Preview + |net|::NetworkSend crashes none {
+public machine show_preview() reaches |preview|::Preview + |net|::NetworkSend {
     |preview|::Preview::render();
 }
 
-machine main() reaches |preview|::Preview + |net|::NetworkSend crashes none {
+machine main() reaches |preview|::Preview + |net|::NetworkSend {
     show_preview();
 }"#,
     )
@@ -443,16 +443,16 @@ machine build<'selection>(b: @mutable BuildPlan) {
 public data Protocol { output: address; }
 
 public boundary trait Firmware {
-    machine write(table: @Protocol) reaches |process|::StandardOutput crashes none;
+    machine write(table: @Protocol) reaches |process|::StandardOutput;
 }
 
-public machine pure_entry() -> u64 reaches none crashes none { 1u64 }
+public machine pure_entry() -> u64 reaches none { 1u64 }
 
-public machine call_firmware(table: @Protocol) reaches |process|::StandardOutput crashes none {
+public machine call_firmware(table: @Protocol) reaches |process|::StandardOutput {
     Firmware::write(table);
 }
 
-machine main() reaches |process|::StandardOutput crashes none {
+machine main() reaches |process|::StandardOutput {
     let dummy: u8 = 0u8;
     let protocol: Protocol = Protocol { output: address_of(@dummy) };
     call_firmware(@protocol);

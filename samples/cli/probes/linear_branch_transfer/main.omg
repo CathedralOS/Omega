@@ -24,12 +24,12 @@
 public data Receipt [linear] { code: i32; }
 
 public boundary trait Acknowledgement {
-    machine ack(receipt: Receipt) -> i32 reaches none crashes none;
+    machine ack(receipt: Receipt) -> i32 reaches none;
 }
 
 data Main { hits: i32 in Wrapping; choose_first: bool; }
 
-machine verify(correct: bool) crashes Trap {
+machine verify(correct: bool) crashes? Trap {
     transition correct {
         true -> done(),
         _ -> bad()
@@ -38,7 +38,7 @@ machine verify(correct: bool) crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine exercise(main: @mutable Main) reaches Acknowledgement crashes Trap {
+machine exercise(main: @mutable Main) reaches Acknowledgement crashes? Trap {
     main.hits = (0i32) as +Wrapping;
     main.choose_first = true;
     let receipt: Receipt = Receipt { code: 7 };
@@ -61,7 +61,7 @@ machine exercise(main: @mutable Main) reaches Acknowledgement crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches Acknowledgement crashes Trap {
+machine entry_start() reaches Acknowledgement crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

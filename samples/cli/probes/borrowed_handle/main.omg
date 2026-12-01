@@ -11,7 +11,7 @@ machine borrow_handle<'owner>(handle: @'owner Handle in Open) -> HandleView<'own
 }
 machine observe(view: HandleView in OpenView) -> u64 { $view.value }
 machine close(handle: Handle in Open) {}
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let handle: Handle in Open = issue_handle(41);
     let view: HandleView in OpenView = borrow_handle(@handle);
     let observed: u64 = observe(view);

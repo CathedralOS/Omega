@@ -188,7 +188,7 @@ fn the_checker_follows_the_claim_and_the_value_on_the_jump_back() {
     );
 }
 
-/// The position of the block whose terminator is the edge `edge`.
+/// The position of the blocks? whose terminator is the edge `edge`.
 fn back_source(machine: &TerminalMachine, edge: EdgeId) -> usize {
     machine
         .blocks
@@ -204,7 +204,7 @@ fn mutual(first: &str, second: &str) -> String {
     )
 }
 
-/// The target block and comparison of each cycle edge that carries a
+/// The target blocks? and comparison of each cycle edge that carries a
 /// jump's argument, by whether that argument is a subtraction result.
 fn handoffs(
     machine: &TerminalMachine,
@@ -244,7 +244,7 @@ fn handoffs(
     rows
 }
 
-/// The head block of the member a machine's entry jumps to.
+/// The head blocks? of the member a machine's entry jumps to.
 fn own_head(machine: &TerminalMachine) -> semantic_vocabulary::BlockId {
     match &machine.blocks[0].terminator {
         Terminator::Jump { target, .. } => *target,
@@ -253,7 +253,7 @@ fn own_head(machine: &TerminalMachine) -> semantic_vocabulary::BlockId {
 }
 
 /// In a mutual cycle each member's machine holds the whole component, one
-/// head block per member. The call that passes `n - 1` is the one Strict
+/// head blocks? per member. The call that passes `n - 1` is the one Strict
 /// edge, into the head of the member it calls; the call that passes `n`
 /// unchanged is Preserving. Moving the decrement from `second` to `first`
 /// moves the Strict claim to the other head.

@@ -37,7 +37,7 @@ requires idx < 4 && row.cells[idx] <= 80
     machine bad() -> u64 { 0 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let row: Row = Row { cells: [10, 20, 50, 80] };
     transition row.cells[2] <= 80 {
         true -> run(row),

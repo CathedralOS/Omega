@@ -31,131 +31,131 @@ reaches |process_exit|::ProcessExit
     + |authority|::FilesystemMetadataQuery
     + |authority|::FilesystemNamespaceMutation
 {
-    let stale: |filesystem|::UnitResult = block |filesystem|::Filesystem::remove_dir_all("omega_fs_rules" as + |paths|::Path);
-    let made: |filesystem|::UnitResult = block |filesystem|::Filesystem::create_dir_all("omega_fs_rules" as + |paths|::Path);
-    transition made { |filesystem|::UnitResult::Ok -> block seed(context), _ -> done(1) }
+    let stale: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir_all("omega_fs_rules" as + |paths|::Path);
+    let made: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::create_dir_all("omega_fs_rules" as + |paths|::Path);
+    transition made { |filesystem|::UnitResult::Ok -> blocks? seed(context), _ -> done(1) }
 
     machine seed(context: @mutable Main) {
-        let written: |filesystem|::UnitResult = block |filesystem|::Filesystem::write_all("omega_fs_rules/keep.txt" as + |paths|::Path, "hello");
-        transition written { |filesystem|::UnitResult::Ok -> block read_only_truncate(context), _ -> done(2) }
+        let written: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::write_all("omega_fs_rules/keep.txt" as + |paths|::Path, "hello");
+        transition written { |filesystem|::UnitResult::Ok -> blocks? read_only_truncate(context), _ -> done(2) }
     }
     machine read_only_truncate(context: @mutable Main) {
         let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions { read: true, write: false, append: false, truncate: true, create: false, create_new: false };
-        let opened: |filesystem|::OpenResult = block |filesystem|::Filesystem::open_with("omega_fs_rules/keep.txt" as + |paths|::Path, options);
+        let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open_with("omega_fs_rules/keep.txt" as + |paths|::Path, options);
         transition opened {
-            |filesystem|::OpenResult::Error { kind } -> block read_only_truncate_kind(context, kind),
+            |filesystem|::OpenResult::Error { kind } -> blocks? read_only_truncate_kind(context, kind),
             _ -> done(3)
         }
     }
     machine read_only_truncate_kind(context: @mutable Main, kind: |filesystem|::ErrorKind) {
-        transition kind { |filesystem|::ErrorKind::InvalidInput -> block append_truncate(context), _ -> done(3) }
+        transition kind { |filesystem|::ErrorKind::InvalidInput -> blocks? append_truncate(context), _ -> done(3) }
     }
     machine append_truncate(context: @mutable Main) {
         let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions { read: false, write: false, append: true, truncate: true, create: false, create_new: false };
-        let opened: |filesystem|::OpenResult = block |filesystem|::Filesystem::open_with("omega_fs_rules/keep.txt" as + |paths|::Path, options);
+        let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open_with("omega_fs_rules/keep.txt" as + |paths|::Path, options);
         transition opened {
-            |filesystem|::OpenResult::Error { kind } -> block append_truncate_kind(context, kind),
+            |filesystem|::OpenResult::Error { kind } -> blocks? append_truncate_kind(context, kind),
             _ -> done(4)
         }
     }
     machine append_truncate_kind(context: @mutable Main, kind: |filesystem|::ErrorKind) {
-        transition kind { |filesystem|::ErrorKind::InvalidInput -> block intact(context), _ -> done(4) }
+        transition kind { |filesystem|::ErrorKind::InvalidInput -> blocks? intact(context), _ -> done(4) }
     }
     machine intact(context: @mutable Main) {
-        let found: |filesystem|::MetadataResult = block |filesystem|::Filesystem::metadata_path("omega_fs_rules/keep.txt" as + |paths|::Path);
+        let found: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path("omega_fs_rules/keep.txt" as + |paths|::Path);
         transition found {
-            |filesystem|::MetadataResult::Ok { meta } -> block intact_len(context, meta),
+            |filesystem|::MetadataResult::Ok { meta } -> blocks? intact_len(context, meta),
             _ -> done(5)
         }
     }
     machine intact_len(context: @mutable Main, meta: |filesystem|::Metadata) {
-        transition meta.length == 5 { true -> block oversized_read_all(context), _ -> done(5) }
+        transition meta.length == 5 { true -> blocks? oversized_read_all(context), _ -> done(5) }
     }
     machine oversized_read_all(context: @mutable Main) {
         let mutable buffer: [u8; 4];
-        let read: |filesystem|::IoResult = block |filesystem|::Filesystem::read_all("omega_fs_rules/keep.txt" as + |paths|::Path, @mutable buffer[..], 8);
+        let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_all("omega_fs_rules/keep.txt" as + |paths|::Path, @mutable buffer[..], 8);
         transition read {
-            |filesystem|::IoResult::Error { kind } -> block oversized_read_all_kind(context, kind),
+            |filesystem|::IoResult::Error { kind } -> blocks? oversized_read_all_kind(context, kind),
             _ -> done(6)
         }
     }
     machine oversized_read_all_kind(context: @mutable Main, kind: |filesystem|::ErrorKind) {
-        transition kind { |filesystem|::ErrorKind::InvalidInput -> block oversized_copy(context), _ -> done(6) }
+        transition kind { |filesystem|::ErrorKind::InvalidInput -> blocks? oversized_copy(context), _ -> done(6) }
     }
     machine oversized_copy(context: @mutable Main) {
         let mutable buffer: [u8; 4];
-        let copied: |filesystem|::IoResult = block |filesystem|::Filesystem::copy("omega_fs_rules/keep.txt" as + |paths|::Path, "omega_fs_rules/copy.txt" as + |paths|::Path, @mutable buffer[..], 8);
+        let copied: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::copy("omega_fs_rules/keep.txt" as + |paths|::Path, "omega_fs_rules/copy.txt" as + |paths|::Path, @mutable buffer[..], 8);
         transition copied {
-            |filesystem|::IoResult::Error { kind } -> block oversized_copy_kind(context, kind),
+            |filesystem|::IoResult::Error { kind } -> blocks? oversized_copy_kind(context, kind),
             _ -> done(7)
         }
     }
     machine oversized_copy_kind(context: @mutable Main, kind: |filesystem|::ErrorKind) {
-        transition kind { |filesystem|::ErrorKind::InvalidInput -> block oversized_read(context), _ -> done(7) }
+        transition kind { |filesystem|::ErrorKind::InvalidInput -> blocks? oversized_read(context), _ -> done(7) }
     }
     machine oversized_read(context: @mutable Main) {
-        let opened: |filesystem|::OpenResult = block |filesystem|::Filesystem::open("omega_fs_rules/keep.txt" as + |paths|::Path);
+        let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::open("omega_fs_rules/keep.txt" as + |paths|::Path);
         transition opened {
-            |filesystem|::OpenResult::Ok { file } -> block oversized_read_file(context, file),
+            |filesystem|::OpenResult::Ok { file } -> blocks? oversized_read_file(context, file),
             _ -> done(8)
         }
     }
     machine oversized_read_file(context: @mutable Main, file: |filesystem|::File) {
         let mutable buffer: [u8; 4];
-        let read: |filesystem|::IoResult = block |filesystem|::Filesystem::read(file, @mutable buffer[..], 8);
-        let closed: |filesystem|::UnitResult = block |filesystem|::Filesystem::close(file);
+        let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, @mutable buffer[..], 8);
+        let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
         transition read {
-            |filesystem|::IoResult::Error { kind } -> block oversized_read_file_kind(context, kind),
+            |filesystem|::IoResult::Error { kind } -> blocks? oversized_read_file_kind(context, kind),
             _ -> done(8)
         }
     }
     machine oversized_read_file_kind(context: @mutable Main, kind: |filesystem|::ErrorKind) {
-        transition kind { |filesystem|::ErrorKind::InvalidInput -> block default_permissions(context), _ -> done(8) }
+        transition kind { |filesystem|::ErrorKind::InvalidInput -> blocks? default_permissions(context), _ -> done(8) }
     }
     machine default_permissions(context: @mutable Main) {
-        let narrowed: |filesystem|::UnitResult = block |filesystem|::Filesystem::set_permissions("omega_fs_rules/keep.txt" as + |paths|::Path, |filesystem|::Permissions::Posix { mode: 365 });
-        let restored: |filesystem|::UnitResult = block |filesystem|::Filesystem::set_permissions("omega_fs_rules/keep.txt" as + |paths|::Path, |filesystem|::Permissions::Default);
-        let found: |filesystem|::MetadataResult = block |filesystem|::Filesystem::metadata_path("omega_fs_rules/keep.txt" as + |paths|::Path);
+        let narrowed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::set_permissions("omega_fs_rules/keep.txt" as + |paths|::Path, |filesystem|::Permissions::Posix { mode: 365 });
+        let restored: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::set_permissions("omega_fs_rules/keep.txt" as + |paths|::Path, |filesystem|::Permissions::Default);
+        let found: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path("omega_fs_rules/keep.txt" as + |paths|::Path);
         transition found {
-            |filesystem|::MetadataResult::Ok { meta } -> block default_mode(context, meta),
+            |filesystem|::MetadataResult::Ok { meta } -> blocks? default_mode(context, meta),
             _ -> done(9)
         }
     }
     machine default_mode(context: @mutable Main, meta: |filesystem|::Metadata) {
         transition meta.posix {
-            |filesystem|::PosixMetadataResult::Ok { details } -> block default_bits(context, details.mode & 511),
+            |filesystem|::PosixMetadataResult::Ok { details } -> blocks? default_bits(context, details.mode & 511),
             _ -> done(9)
         }
     }
     machine default_bits(context: @mutable Main, mode: u32) {
-        transition mode == 511 { true -> block long_parents(context), _ -> done(9) }
+        transition mode == 511 { true -> blocks? long_parents(context), _ -> done(9) }
     }
     machine long_parents(context: @mutable Main) {
-        let made: |filesystem|::UnitResult = block |filesystem|::Filesystem::create_dir_all("omega_fs_rules/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/leaf" as + |paths|::Path);
-        transition made { |filesystem|::UnitResult::Ok -> block blocked_parent(context), _ -> done(10) }
+        let made: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::create_dir_all("omega_fs_rules/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc/leaf" as + |paths|::Path);
+        transition made { |filesystem|::UnitResult::Ok -> blocks? blocked_parent(context), _ -> done(10) }
     }
     machine blocked_parent(context: @mutable Main) {
-        let made: |filesystem|::UnitResult = block |filesystem|::Filesystem::create_dir_all("omega_fs_rules/keep.txt/inner/leaf" as + |paths|::Path);
-        transition made { |filesystem|::UnitResult::Ok -> done(11), _ -> block deep(context) }
+        let made: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::create_dir_all("omega_fs_rules/keep.txt/inner/leaf" as + |paths|::Path);
+        transition made { |filesystem|::UnitResult::Ok -> done(11), _ -> blocks? deep(context) }
     }
     machine deep(context: @mutable Main) {
-        let made: |filesystem|::UnitResult = block |filesystem|::Filesystem::create_dir_all("omega_fs_rules/deep/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d" as + |paths|::Path);
-        transition made { |filesystem|::UnitResult::Ok -> block wide(context), _ -> done(12) }
+        let made: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::create_dir_all("omega_fs_rules/deep/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d/d" as + |paths|::Path);
+        transition made { |filesystem|::UnitResult::Ok -> blocks? wide(context), _ -> done(12) }
     }
     machine wide(context: @mutable Main) {
-        let removed: |filesystem|::UnitResult = block |filesystem|::Filesystem::remove_dir_all("omega_fs_rules_wide" as + |paths|::Path);
-        let present: bool = block |filesystem|::Filesystem::exists("omega_fs_rules_wide" as + |paths|::Path);
+        let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir_all("omega_fs_rules_wide" as + |paths|::Path);
+        let present: bool = blocks? |filesystem|::Filesystem::exists("omega_fs_rules_wide" as + |paths|::Path);
         transition removed {
-            |filesystem|::UnitResult::Ok -> block wide_gone(context, present),
+            |filesystem|::UnitResult::Ok -> blocks? wide_gone(context, present),
             _ -> done(13)
         }
     }
     machine wide_gone(context: @mutable Main, present: bool) {
-        transition present { true -> done(13), false -> block drain(context) }
+        transition present { true -> done(13), false -> blocks? drain(context) }
     }
     machine drain(context: @mutable Main) {
-        let removed: |filesystem|::UnitResult = block |filesystem|::Filesystem::remove_dir_all("omega_fs_rules" as + |paths|::Path);
-        let present: bool = block |filesystem|::Filesystem::exists("omega_fs_rules" as + |paths|::Path);
+        let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir_all("omega_fs_rules" as + |paths|::Path);
+        let present: bool = blocks? |filesystem|::Filesystem::exists("omega_fs_rules" as + |paths|::Path);
         transition removed {
             |filesystem|::UnitResult::Ok -> drained(present),
             _ -> done(12)
@@ -178,5 +178,5 @@ reaches |process_exit|::ProcessExit
     + |authority|::FilesystemNamespaceMutation
 {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

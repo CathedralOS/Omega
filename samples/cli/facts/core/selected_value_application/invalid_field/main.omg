@@ -19,7 +19,7 @@ boundary trait SelectedValue {
     ) -> Selection<Cell>
     reaches none
     requires Index <= 10
-    ensures result.right == Index crashes none;
+    ensures result.right == Index;
 }
 SelectionAdapter satisfies SelectedValue {
     machine selected<Index: u32, Implementation satisfies Choose<Cell>>(
@@ -30,7 +30,7 @@ SelectionAdapter satisfies SelectedValue {
     { Implementation::choose::<7u32, Index>(first, second) }
 }
 data Input { index: u32; }
-machine main() reaches SelectedValue crashes Trap {
+machine main() reaches SelectedValue crashes? Trap {
     let input: Input = Input { index: 11 };
     let answer: Selection<Cell> = SelectedValue::selected::<input.index, Second<Cell>>(
         Cell { value: 73 }, Cell { value: 41 }

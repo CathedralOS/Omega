@@ -9,7 +9,7 @@ requires value.value == 2 {
 }
 machine through_parameter(value: Bonus) -> bool
 requires value.value == 2 { consume(value) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let accepted: bool = through_parameter(Bonus { value: 1 });
     transition accepted { true -> done(), false -> bad() }
     machine done() {}

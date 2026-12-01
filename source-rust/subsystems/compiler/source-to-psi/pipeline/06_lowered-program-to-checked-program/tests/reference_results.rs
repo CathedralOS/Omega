@@ -357,7 +357,7 @@ fn a_local_exclusive_view_is_formed_from_the_formal_it_names() {
 }
 
 /// The formal each arm of `match flag` hands to the join, by the Boolean
-/// that selects the arm: the arm's block forms a view of that formal (or
+/// that selects the arm: the arm's blocks? forms a view of that formal (or
 /// copies it, for a shared view) and passes it to the join on its jump.
 fn arrivals(machine: &TerminalMachine) -> Vec<(bool, PlaceId, StructuralAccess)> {
     use terminal_psi::Terminator;
@@ -527,8 +527,8 @@ machine main() crashes Trap {
 fn an_indexed_borrow_only_holds_the_owner_through_its_last_use() {
     let source = r#"
         data Item { value: i32; }
-        machine clear_one(cell: @mutable Item) terminates { cell.value = 1; }
-        machine main() crashes Trap {
+        machine clear_one(cell: @mutable Item) { cell.value = 1; }
+        machine main() crashes? Trap {
             let mutable items: [Item; 2] = [Item { value: 0 }, Item { value: 0 }];
             let view: @mutable [Item] = @mutable items[..];
             clear_one(@mutable view[0]);

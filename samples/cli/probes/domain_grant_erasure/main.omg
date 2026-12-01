@@ -28,7 +28,7 @@ requires
 
 domain i32::Degrees;
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     // Grants.
     let positive: i32 in Positive = 5 as i32 +Positive;
     let degrees: i32 in Degrees = 90 as i32 +Degrees;
@@ -44,5 +44,5 @@ machine entry_start() crashes Trap {
         _ -> bad()
     }
     machine ok() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

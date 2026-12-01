@@ -11,11 +11,11 @@ machine verify_wide(wide: i64) -> i32 requires wide >= 300i64 && wide <= 500i64 
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -23,7 +23,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -32,12 +32,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedExtTarget {
     machine ext_target(narrow: i16) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires narrow >= 300 && narrow <= 500;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires narrow >= 300 && narrow <= 500;
 }
 
 X86ExtTarget satisfies SelectedExtTarget {
     machine ext_target(narrow: i16) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires narrow >= 300 && narrow <= 500
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires narrow >= 300 && narrow <= 500
     {
         SelectedBodyCheck::require_tag(17u64);
         let wide: i64 = narrow as i64;
@@ -47,7 +47,7 @@ X86ExtTarget satisfies SelectedExtTarget {
 
 ArmExtTarget satisfies SelectedExtTarget {
     machine ext_target(narrow: i16) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires narrow >= 300 && narrow <= 500
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires narrow >= 300 && narrow <= 500
     {
         SelectedBodyCheck::require_tag(29u64);
         let wide: i64 = narrow as i64;
@@ -59,7 +59,7 @@ machine probe() -> i32 {
     SelectedExtTarget::ext_target(400i16)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()
@@ -67,11 +67,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

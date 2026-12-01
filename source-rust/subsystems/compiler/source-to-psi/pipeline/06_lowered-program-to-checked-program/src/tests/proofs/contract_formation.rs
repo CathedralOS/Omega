@@ -675,9 +675,9 @@ boundary trait Device {
     machine read(value: u32) -> u32
     reaches none
     requires value >= 1
-    crashes Trap value - 1 == 0;
+    crashes? Trap value - 1 == 0;
 }
-machine build_entry() crashes none { let value: u32 = Device::read(2); }
+machine build_entry() { let value: u32 = Device::read(2); }
 "#;
     accepted_source(SOURCE);
     rejected_source(&SOURCE.replace("requires value >= 1", "requires true"));

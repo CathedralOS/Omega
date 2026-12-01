@@ -20,7 +20,7 @@ requires window.length >= 2 {
     window[1] = 8;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable image: Image;
     image.labels[0] = 1;
     image.labels[1] = 2;

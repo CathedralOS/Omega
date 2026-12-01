@@ -9,7 +9,7 @@ Quarter satisfies Fraction {
 }
 machine invoke(selected: dyn Fraction) -> f64 { Fraction::get(selected) }
 machine forward(selected: dyn Fraction) -> f64 { invoke(selected) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let selected: dyn Fraction = Quarter as dyn Fraction;
     let observed: f64 = forward(selected);
     transition observed == 0.25 {

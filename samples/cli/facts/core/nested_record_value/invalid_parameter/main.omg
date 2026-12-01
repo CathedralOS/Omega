@@ -26,7 +26,7 @@ ensures result <= 100
     sum_envelope(envelope)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let envelope: Envelope = Envelope {
         header: Header { tag: 7, limit: 20 },
         payload: 22,

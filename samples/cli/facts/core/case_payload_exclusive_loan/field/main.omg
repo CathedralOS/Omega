@@ -11,7 +11,7 @@ requires $counter == 0
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pair: Pair = Pair {
         chosen: Slot::Present { value: 17 },
         other: Slot::Present { value: 0 }

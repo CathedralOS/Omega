@@ -16,7 +16,7 @@ machine probe(factor: u64, scale: u64) -> u64
     subtract_both(product)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let combined: u64 = probe(15u64, 4u64);
     transition combined == 50u64 {
         true -> done(),

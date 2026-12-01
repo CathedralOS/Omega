@@ -23,7 +23,7 @@ machine probe() -> i32 {
     compute_wrapping(60i8, 15i8)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()

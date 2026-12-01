@@ -28,13 +28,13 @@ pub(crate) struct MachineClauses {
     pub blocks_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub suspends: bool,
     pub blocks: bool,
+    pub suspend_modality: language_core::OperationalModality,
+    pub block_modality: language_core::OperationalModality,
     pub contracts: HandleSpan<CapabilityContract>,
     pub return_type: syntax_trees::types::TypeReferenceHandle,
     pub admitted_same_stack_bytes: u64,
     pub same_stack_clause_span: Option<source_text::SourceSpan>,
-    /// The header wrote `crashes none`. That clause publishes no
-    /// contract row, so this is the only record that the empty crash
-    /// set was authored rather than omitted.
+    /// True when the header declared no crash routes (the uniform default).
     pub declares_no_crash_route: bool,
 }
 
@@ -51,7 +51,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     type_parameters: HandleSpan<syntax_trees::item::TypeParameter>,
     allow_assembly_body_clauses: bool,
 ) -> ParseResult<'tokens, 'source, MachineClauses> {
-    let mut terminates_guarantee = false;
+    let mut terminates_guarantee = true;
+    let mut terminates_question_declared = false;
     let mut ranking_subjects = HandleSpan::empty();
     let mut ranking_view = HandleSpan::empty();
     let mut ranking_view_arguments = HandleSpan::empty();
@@ -64,8 +65,9 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
     let mut blocks_keyword_source_spans = Vec::new();
     let mut suspends = false;
     let mut blocks = false;
+    let mut suspend_modality = language_core::OperationalModality::Never;
+    let mut block_modality = language_core::OperationalModality::Never;
     let mut contracts = Vec::new();
-    let mut crashes_none_declared = false;
     let mut outcome_case_groups = Vec::<String>::new();
     let mut public_selectors = Vec::<String>::new();
     let mut return_type = syntax_trees::types::TypeReferenceHandle::invalid();
@@ -89,7 +91,31 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         }
         if input.at_contextual("terminates") {
             input = input.take_contextual("terminates")?;
+            if input.at_punctuation(PunctuationKind::Question) {
+                if terminates_question_declared {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "duplicate `terminates?` operational clause",
+                    ));
+                }
+                if !ranking_subjects.is_empty() {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "`terminates?` cannot be combined with a `terminates by` ranking witness",
+                    ));
+                }
+                input = input.take_punctuation(PunctuationKind::Question, "?")?;
+                terminates_guarantee = false;
+                terminates_question_declared = true;
+                continue;
+            }
             if input.at_contextual("by") {
+                if terminates_question_declared {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "`terminates by` cannot be combined with `terminates?`",
+                    ));
+                }
                 let by_input = input.take_contextual("by")?;
                 let ((clause_subjects, clause_view, clause_view_arguments, clause_range), rest) =
                     parse_ranked_subjects(syntax_trees, by_input)?;
@@ -108,8 +134,12 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                  <subjects> [-> View] [in <range>]`",
                 ));
             }
-            terminates_guarantee = true;
-            continue;
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                "bare `terminates` is retired: termination is the uniform default — \
+                 omit it to promise termination, write `terminates?` to opt out, or \
+                 write `terminates by <subjects> [-> View]` for a cyclic witness",
+            ));
         }
 
         if input.at_contextual("decreases") {
@@ -167,7 +197,9 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             }
             suspends_keyword_source_spans.push(input.current_source_span());
             let after_keyword = input.take_contextual("suspends")?;
-            (suspends, input) = crate::contracts::effects::operational_bound(after_keyword)?;
+            (suspend_modality, input) =
+                crate::contracts::effects::operational_modality(after_keyword)?;
+            suspends = suspend_modality.is_possible();
             continue;
         }
 
@@ -180,7 +212,9 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             }
             blocks_keyword_source_spans.push(input.current_source_span());
             let after_keyword = input.take_contextual("blocks")?;
-            (blocks, input) = crate::contracts::effects::operational_bound(after_keyword)?;
+            (block_modality, input) =
+                crate::contracts::effects::operational_modality(after_keyword)?;
+            blocks = block_modality.is_possible();
             continue;
         }
 
@@ -193,25 +227,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
 
         if input.at_contextual("crashes") {
             let keyword_source_span = Some(input.current_source_span());
-            let (cause, after_header) = parse_crash_header(input)?;
-            let Some(cause) = cause else {
-                let other_route = contracts.iter().any(|contract: &CapabilityContract| {
-                    matches!(contract.kind, CapabilityContractKind::Crashes { .. })
-                });
-                input = crate::contracts::effects::finish_crashes_none(
-                    after_header,
-                    other_route,
-                    machine_reaches_clause_boundary,
-                )?;
-                crashes_none_declared = true;
-                continue;
-            };
-            if crashes_none_declared {
-                return Err(input.error_here_with_kind(
-                    diagnostics::ParseRefusalKind::InvalidClause,
-                    "a `crashes Cause` route cannot follow `crashes none`",
-                ));
-            }
+            let ((cause, modality), after_header) = parse_crash_header(input)?;
             let (facts, rest) =
                 crate::contracts::facts::parse_proof_facts_until_with_machine_semicolon(
                     syntax_trees,
@@ -224,7 +240,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
                     true,
                 )?;
             contracts.push(CapabilityContract {
-                kind: CapabilityContractKind::Crashes { cause },
+                kind: CapabilityContractKind::Crashes { cause, modality },
                 keyword_source_span,
                 binding: None,
                 facts,
@@ -348,6 +364,9 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
         ]));
     }
 
+    let declares_no_crash_route = !contracts.iter().any(|contract: &CapabilityContract| {
+        matches!(contract.kind, CapabilityContractKind::Crashes { .. })
+    });
     Ok((
         MachineClauses {
             terminates_guarantee,
@@ -367,6 +386,8 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             blocks_keyword_source_spans,
             suspends,
             blocks,
+            suspend_modality,
+            block_modality,
             contracts: crate::contracts::effects::publish_capability_contracts(
                 syntax_trees,
                 contracts,
@@ -374,7 +395,7 @@ pub(crate) fn parse_machine_clauses<'tokens, 'source>(
             return_type,
             admitted_same_stack_bytes,
             same_stack_clause_span,
-            declares_no_crash_route: crashes_none_declared,
+            declares_no_crash_route,
         },
         input,
     ))
@@ -529,15 +550,18 @@ fn machine_reaches_clause_boundary(input: Input<'_, '_>) -> bool {
 
 fn parse_crash_header<'tokens, 'source>(
     input: Input<'tokens, 'source>,
-) -> ParseResult<'tokens, 'source, Option<CrashCause>> {
+) -> ParseResult<'tokens, 'source, (CrashCause, language_core::OperationalModality)> {
     let input = input.take_contextual("crashes")?;
-    // `crashes none` carries no cause; the caller finishes the clause.
+    let (modality, input) = crate::contracts::effects::operational_modality(input)?;
     if input.at_contextual("none") {
-        return Ok((None, input.take_contextual("none")?));
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes",
+        ));
     }
     let (cause, after_cause) = input.take_identifier()?;
     let cause = crate::contracts::effects::parse_crash_cause(&cause, after_cause)?;
-    Ok((Some(cause), after_cause))
+    Ok(((cause, modality), after_cause))
 }
 
 fn parse_ranked_subjects<'tokens, 'source>(

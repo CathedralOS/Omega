@@ -9,7 +9,7 @@ data Container [copy] {
     counter: Counter;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cont: Container = Container { counter: Counter { used: 0u64, limit: 80u64 } };
     let r: @mutable Counter = @mutable cont.counter;
     r.used = 81u64;

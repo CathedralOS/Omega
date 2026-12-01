@@ -45,7 +45,7 @@ fn public_domain_review_expands_aliases_to_applied_domains_with_independent_issu
         public domain Ticket::Stamped access StampAccess;
         StampAccess satisfies |layout|::AccessPolicy {
             machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-            reaches none crashes none terminates {
+            reaches none {
                 |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(stamp)] })
             }
         }
@@ -156,14 +156,17 @@ fn public_domain_review_and_source_agree_on_nested_alias_carrier_qualifications(
 
 #[test]
 fn public_domain_review_retains_boundary_issuance_through_a_progress_profile_alias() {
-    let domains = review_domains(r#"
+    let domains = review_domains(
+        r#"
         public data Token [copy] { identity: u64; }
         public domain Token::Fair satisfies ProgressProfile established by Grants::grant;
         public domain Token::Available = Token::Fair;
         public boundary trait Grants {
-            machine grant(value: u64) -> Token reaches none ensures result in Token::Fair crashes none;
+            machine grant(value: u64) -> Token reaches none ensures result in Token::Fair;
         }
-    "#).unwrap();
+    "#,
+    )
+    .unwrap();
     let profile = domains
         .iter()
         .find(|domain| {
@@ -549,7 +552,7 @@ machine build(builder: @mutable BuildPlan) {
 
                 public ValueLayout satisfies |layout|::FixedLayout<Value> {{
                     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-                    reaches none crashes none terminates {{
+                    reaches none {{
                         let mutable entries: [|layout|::FieldEntry; 64];
                         entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
                         entries[1] = |layout|::FieldEntry {{ key: schema.fields[1].key, representation: |layout|::FieldPlan::At {{ offset: 8 }} }};
@@ -559,7 +562,7 @@ machine build(builder: @mutable BuildPlan) {
 
                 public ValueAccess satisfies |layout|::AccessPolicy {{
                     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-                    reaches none crashes none terminates {{
+                    reaches none {{
                         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
                         |access|::observe(@mutable plan, |reflect|::field(Value::number),
                             |layout|::FieldAccess::Stable {{ read: true, take: false, write: {write_allowed}, swap: false, exposure: |layout|::Exposure::Exported }});
@@ -579,7 +582,7 @@ machine build(builder: @mutable BuildPlan) {
                     update(right, left)
                 }}
 
-                machine main() crashes Trap {{
+                machine main() crashes? Trap {{
                     let mutable left: Value = Value {{ number: 10, hidden: 1 }};
                     let mutable right: Value = Value {{ number: 20, hidden: 2 }};
                     let left_view: @mutable ValueStorage in Value::Placed = |access|::view_mut::<Value, ValueStorage in Value::Placed>(@mutable left);

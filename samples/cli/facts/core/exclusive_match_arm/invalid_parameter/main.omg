@@ -17,7 +17,7 @@ machine apply(chosen: @mutable i64, other: @mutable i64, visits: @mutable u64) -
     $selected
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: i64 = 17;
     let mutable other: i64 = 0;
     let mutable visits: u64 = 0;

@@ -4,7 +4,7 @@ use {system}/posix_byte_view_calling.omg;
 boundary trait Output: |calling|::Calling<|posix_byte_view_calling|::LinuxX86ByteViewCalling> {
     machine write(descriptor: i32, bytes: @[u8]) -> i64
     requires descriptor == 1
-    reaches |process_authority|::StandardOutput crashes none;
+    reaches |process_authority|::StandardOutput;
 }
 trait Tests { machine capture() reaches |process_authority|::StandardOutput; }
 machine writes_to_capture() satisfies Tests::capture {

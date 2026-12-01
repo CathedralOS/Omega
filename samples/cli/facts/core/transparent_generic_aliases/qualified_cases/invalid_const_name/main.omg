@@ -9,7 +9,7 @@ machine inspect(value: |choices|::Chosen<u64>) -> u64 {
 }
 const PICKED: |choices|::Chosen<u64> = |choices|::Chosen::Some { value: true };
 const EMPTY: |choices|::Chosen<u64> = |choices|::Chosen::Empty;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let scalar: |choices|::Scalar<u64> = |choices|::Scalar { value: 42u64 };
     let carried: u64 = match scalar { |choices|::Scalar { value } -> value };
     let explicit: |choices|::Choice<u64> = PICKED;

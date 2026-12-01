@@ -45,7 +45,7 @@ requires machine Callback(argument: @Value, count: u64) -> bool;
 { Choosing::choose::<Value, Callback>(value, 42) }
 
 machine value() -> u64 ensures result == 42 { 42 }
-machine run_case(item_code: u64, expected: bool) reaches Choosing crashes Trap {
+machine run_case(item_code: u64, expected: bool) reaches Choosing crashes? Trap {
     let item: Item = Item { code: item_code };
     let direct: bool = Choosing::choose::<Item, matches>(@item, value());
     let forwarded: bool = forward::<Item, matches>(@item);
@@ -54,10 +54,10 @@ machine run_case(item_code: u64, expected: bool) reaches Choosing crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
-machine main() reaches Choosing crashes Trap {
+machine main() reaches Choosing crashes? Trap {
     run_case(42, true);
     run_case(43, false);
 }

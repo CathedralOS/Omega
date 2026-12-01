@@ -41,7 +41,7 @@ machine evaluate() -> i32 {
     compute_parameter(39)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let outcome: i32 = evaluate();
     transition outcome == 0 {
         true -> done(),

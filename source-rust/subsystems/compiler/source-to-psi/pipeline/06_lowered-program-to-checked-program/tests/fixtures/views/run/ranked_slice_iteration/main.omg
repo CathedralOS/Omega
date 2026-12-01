@@ -16,7 +16,7 @@ terminates by remaining -> |nat|::Nat::Descending {
     }
 }
 data Packet { before: u8; bytes: [u8; 3]; after: u8; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: Packet = Packet { before: 11, bytes: [17, 42, 99], after: 97 };
     let bytes: @[u8] = @packet.bytes[..];
     transition checksum(bytes, 0) == 88 && checksum(bytes[0..0], 73) == 73
@@ -27,5 +27,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

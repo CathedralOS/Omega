@@ -9,8 +9,8 @@ fn table_bindings_check_unreached_requirements_and_their_borrowed_fields() {
 public data Protocol { reset: address; output: address; revision: u64; }
 public data Other { reset: address; output: address; }
 public boundary trait Firmware {
-    machine write(text: @[u16; 2], table: @Protocol) reaches none crashes none;
-    machine clear(text: @[u16; 2], table: @Protocol) reaches none crashes none;
+    machine write(text: @[u16; 2], table: @Protocol) reaches none;
+    machine clear(text: @[u16; 2], table: @Protocol) reaches none;
 }
 machine main() {}
 ";
@@ -124,7 +124,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     output_string: address;
 }
 public boundary trait TextOutput {
-    machine output_string(this: @EfiTextOutputProtocol, text: @[u16; 19]) reaches none crashes none;
+    machine output_string(this: @EfiTextOutputProtocol, text: @[u16; 19]) reaches none;
 }
 ",
     )

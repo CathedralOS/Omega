@@ -164,7 +164,7 @@ fn a_negated_literal_and_a_call_that_negates_its_operand_freeze_the_same_value()
 /// the first value.
 #[test]
 fn an_array_extent_written_as_a_call_is_evaluated_with_its_own_operand() {
-    let program = "machine width(n: u8) -> u64 crashes none { n as u64 +% 1u64 } \
+    let program = "machine width(n: u8) -> u64 { n as u64 +% 1u64 } \
         const SIZE: u64 = width(7u8); \
         machine take(a: [u8; width(7u8)], b: [u8; width(8u8)], c: [u8; SIZE]) {}";
     let prepared = prepare(&[("main.omg", program)], Demand::Package).unwrap();
@@ -197,10 +197,10 @@ fn an_uncalled_requirement_keeps_its_receivers_argument_in_its_input_and_result(
         let source = format!(
             "data Receipt<T> {{ value: T; }}
              boundary trait Echo<Unused, T> {{
-                 machine restore(x: Receipt<T>) -> Receipt<T> reaches none crashes none;
+                 machine restore(x: Receipt<T>) -> Receipt<T> reaches none;
              }}
              Copy satisfies Echo<bool, {argument}> {{
-                 machine restore(x: Receipt<{argument}>) -> Receipt<{argument}> reaches none crashes none {{ x }}
+                 machine restore(x: Receipt<{argument}>) -> Receipt<{argument}> reaches none {{ x }}
              }}"
         );
         let typed = package::typed(&[("main.omg", &source)]);

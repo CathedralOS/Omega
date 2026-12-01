@@ -8,11 +8,11 @@ machine make_token(seed: @Seed) -> Token
 ensures result.ready == seed.ready { Token { ready: seed.ready, value: 7 } }
 machine read(token: @Token) -> u64 { token.value }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -20,7 +20,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -29,12 +29,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedAcross {
     machine across() -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Across satisfies SelectedAcross {
     machine across() -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
      let seed: Seed = Seed { ready: true }; read(@make_token(@seed))
@@ -43,7 +43,7 @@ X86Across satisfies SelectedAcross {
 
 ArmAcross satisfies SelectedAcross {
     machine across() -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
      let seed: Seed = Seed { ready: true }; read(@make_token(@seed))
@@ -51,17 +51,17 @@ ArmAcross satisfies SelectedAcross {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let answer: u64 = SelectedAcross::across();
     transition answer == 7 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

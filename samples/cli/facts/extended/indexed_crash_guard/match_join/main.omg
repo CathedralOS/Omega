@@ -3,7 +3,7 @@
 // Place: match_join.
 machine maybe_zero(items: @[u64; 2], index: u64) -> u64
 requires index < 2
-crashes Trap items[index] == 0
+crashes? Trap items[index] == 0
 {
     transition items[index] == 0 { true -> bad(), false -> (items[index]) }
     machine bad() -> u64 { crash Trap; }
@@ -15,7 +15,7 @@ requires items[index] == 7
     let selected: u64 = match flag { true -> index, false -> index };
     maybe_zero(items, selected)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let items: [u64; 2] = [7, 11];
     transition items[0] == 7 { true -> finish(read_seven(@items, 0, true), @items), _ -> bad() }
     machine finish(observed: u64, items: @[u64; 2]) {

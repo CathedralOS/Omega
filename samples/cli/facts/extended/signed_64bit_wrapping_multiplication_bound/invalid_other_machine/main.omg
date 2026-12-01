@@ -28,7 +28,7 @@ machine probe() -> i64 {
     forward(15i64, 8i64)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 150 {
         true -> done(),
         _ -> bad()

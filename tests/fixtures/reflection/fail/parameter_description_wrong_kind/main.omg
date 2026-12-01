@@ -6,11 +6,11 @@ use {omega}/language/core/reflect/reflect.omg;
 
 data Table { padding: u64; invoke: address; }
 boundary trait Query {
-    machine invoke(seed: u64, table: @Table) -> u64 reaches none crashes none;
+    machine invoke(seed: u64, table: @Table) -> u64 reaches none;
 }
 machine complete() { }
-machine fail() crashes Trap { crash Trap; }
-machine main() crashes Trap {
+machine fail() crashes? Trap { crash Trap; }
+machine main() crashes? Trap {
     let parameter: |reflect|::ParameterInfo = |reflect|::parameter(Table::invoke);
     let field: |reflect|::FieldInfo = |reflect|::field(Table::invoke);
     transition parameter.declaration_position == 1u64 && field.declaration_position == 1u64 {

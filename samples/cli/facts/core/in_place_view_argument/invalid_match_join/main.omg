@@ -21,7 +21,7 @@ machine choose(first: bool) -> u8 {
         _ -> Input { tag: 5, bytes: @right, tail: 9 }
     })
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let third: u8 = choose(true);
     let second: u8 = choose(false);
     let mutable packet: [u8; 4];
@@ -31,5 +31,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

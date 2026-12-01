@@ -1,15 +1,17 @@
-/// A bare operational clause permits the effect. An explicit Boolean
-/// states its bound without conflating `false` with omission.
-pub(crate) fn operational_bound<'tokens, 'source>(
+/// A `?` suffix relaxes the operational clause to `May` (`{ no, yes }`);
+/// the bare keyword asserts `Must` (`{ yes }`).
+pub(crate) fn operational_modality<'tokens, 'source>(
     input: crate::token_input::cursor::Input<'tokens, 'source>,
-) -> crate::token_input::cursor::ParseResult<'tokens, 'source, bool> {
-    use tokens::KeywordKind;
-    if input.at_keyword(KeywordKind::False) {
-        Ok((false, input.take_keyword(KeywordKind::False, "false")?))
-    } else if input.at_keyword(KeywordKind::True) {
-        Ok((true, input.take_keyword(KeywordKind::True, "true")?))
+) -> crate::token_input::cursor::ParseResult<'tokens, 'source, language_core::OperationalModality> {
+    use language_core::OperationalModality;
+    use tokens::PunctuationKind;
+    if input.at_punctuation(PunctuationKind::Question) {
+        Ok((
+            OperationalModality::May,
+            input.take_punctuation(PunctuationKind::Question, "?")?,
+        ))
     } else {
-        Ok((true, input))
+        Ok((OperationalModality::Must, input))
     }
 }
 
@@ -141,27 +143,6 @@ pub(crate) fn publish_capability_contracts(
         span.push_contiguous(syntax_trees.items.append_capability_contract(contract));
     }
     span
-}
-
-/// `crashes none` promises that no crash route exists. It names no cause,
-/// admits no route guard and cannot share a header with a `crashes Cause`
-/// route. The header then publishes no crash contract, which is the empty
-/// cause set an omitted clause denotes on a published surface today; the
-/// explicit spelling exists so that promise is readable without the rule.
-pub(crate) fn finish_crashes_none<'tokens, 'source>(
-    after_none: crate::token_input::cursor::Input<'tokens, 'source>,
-    other_route_present: bool,
-    at_clause_boundary: impl Fn(crate::token_input::cursor::Input<'_, '_>) -> bool,
-) -> Result<crate::token_input::cursor::Input<'tokens, 'source>, ParseError> {
-    if other_route_present {
-        return Err(after_none
-            .error_here("`crashes none` cannot share a header with a `crashes Cause` route"));
-    }
-    if !at_clause_boundary(after_none) {
-        return Err(after_none
-            .error_here("`crashes none` admits no route guards; name a cause to guard a route"));
-    }
-    Ok(after_none)
 }
 
 pub(crate) fn same_stack_demand<'tokens, 'source>(

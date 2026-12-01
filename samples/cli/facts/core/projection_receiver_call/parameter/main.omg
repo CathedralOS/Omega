@@ -21,7 +21,7 @@ requires kept == true
     hold(direct)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition observe(true) {
         true -> done(),
         _ -> bad()

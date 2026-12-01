@@ -5,7 +5,7 @@ data Main { cells: [Cell; 2]; position: u64; }
 
 machine replace(cell: @write Cell, value: i64) { cell.value = value; }
 
-machine exercise(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes? Trap {
     main.cells[0].padding = 11;
     main.cells[0].value = 85;
     main.cells[1].padding = 23;
@@ -28,7 +28,7 @@ machine exercise(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

@@ -42,13 +42,13 @@ boundary trait WindowsFilesystemDirectoryIo {
         information_class: u32, single_entry: u8, name_filter: u64, restart: u8) -> i32
     requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && event == 0 && callback == 0 && context == 0 && capacity == 8256
         && information_class == 1 && single_entry == 1 && name_filter == 0 && restart <= 1
-    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks
-    crashes none;
+    reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks?
+;
     machine next_name(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, event: u64, callback: u64, context: u64,
         status: @mutable |win_io|::WindowsFilesystemIoStatus, output: @mutable WindowsNativeDirectoryNameInfo, capacity: u32,
         information_class: u32, single_entry: u8, name_filter: u64, restart: u8) -> i32
     requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && event == 0 && callback == 0 && context == 0 && capacity == 8208
         && information_class == 12 && single_entry == 1 && name_filter == 0 && restart == 0
-    reaches |authority|::DirectoryEnumeration blocks
-    crashes none;
+    reaches |authority|::DirectoryEnumeration blocks?
+;
 }

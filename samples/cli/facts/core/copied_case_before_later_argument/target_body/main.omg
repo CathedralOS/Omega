@@ -16,7 +16,7 @@ requires before in Slot::Present
 
 boundary trait CopiedCaseApply {
     machine apply(mutable chosen: Slot) -> u64 reaches none
-    requires chosen in Slot::Present crashes none;
+    requires chosen in Slot::Present;
 }
 SelectedCopiedCaseApply satisfies CopiedCaseApply {
     machine apply(mutable chosen: Slot) -> u64
@@ -27,7 +27,7 @@ SelectedCopiedCaseApply satisfies CopiedCaseApply {
 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let chosen: Slot = Slot::Present { value: 7 };
     let observed: u64 = CopiedCaseApply::apply(chosen);
     transition observed == 7 && chosen in Slot::Present && chosen.value == 7 {

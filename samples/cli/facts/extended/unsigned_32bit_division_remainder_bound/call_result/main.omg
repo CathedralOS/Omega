@@ -22,7 +22,7 @@ machine remainder_call_result(dividend: u32, divisor: u32) -> i32
     machine fail() -> i32 { 1 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i32 = remainder_call_result(43u32, 16u32);
     transition res == 0 {
         true -> done(),

@@ -26,7 +26,7 @@ machine compute(left: u64, right: u64) -> u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition compute(30, 40) == 70 && compute(50, 50) == 100 {
         true -> done(),
         _ -> bad()

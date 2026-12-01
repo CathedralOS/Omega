@@ -44,7 +44,7 @@ reaches Choosing
 requires machine Callback(argument: @Value, count: u64) -> bool;
 { Choosing::choose::<Value, Callback>(value, 42) }
 
-machine run_case(item_code: u64, expected: bool, choose: bool, expected_route: u64) reaches Choosing crashes Trap {
+machine run_case(item_code: u64, expected: bool, choose: bool, expected_route: u64) reaches Choosing crashes? Trap {
     let item: Item = Item { code: item_code };
     let mutable route: u64 = 0;
     let number: u64 = match choose {
@@ -58,13 +58,13 @@ machine run_case(item_code: u64, expected: bool, choose: bool, expected_route: u
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
 machine mark_number(number: u64, route: @mutable u64, tag: u64) -> u64
 ensures result == number { $route = tag; number }
 
-machine main() reaches Choosing crashes Trap {
+machine main() reaches Choosing crashes? Trap {
     run_case(42, true, true, 11);
     run_case(43, false, false, 22);
 }

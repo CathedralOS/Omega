@@ -9,7 +9,7 @@ data Envelope<T> {
 }
 
 machine marked(x: @Envelope<u32>::Marker) -> bool { x.flag }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let body: Envelope<u32>::Body = Envelope::<u32>::Body::Value { value: 7u32 };
     let pair: Envelope<u32>::Pair<bool> = Envelope::<u32>::Pair::<bool> { first: body, second: true };
     let marker: Envelope<u32>::Marker = Envelope::<u32>::Marker { flag: true };

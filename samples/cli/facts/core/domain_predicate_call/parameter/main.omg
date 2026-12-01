@@ -22,7 +22,7 @@ requires kept == true
     hold(direct as -Held)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition observe(true) {
         true -> done(),
         _ -> bad()

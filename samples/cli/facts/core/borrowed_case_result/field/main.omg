@@ -40,7 +40,7 @@ machine inspect(input: @[u8]) -> u64 {
         }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: [u8; 4] = [3u8, 11u8, 29u8, 47u8];
     transition inspect(@bytes[..]) == 3u64 {
         true -> done(),

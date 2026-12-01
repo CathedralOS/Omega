@@ -32,7 +32,7 @@ ensures result <= 50u64
     consume_param(res)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable dropped: Counter = Counter { value: 0u64 };
     let result: u64 = exercise(@mutable dropped);
     let diff: u64 = 50u64 - result;

@@ -11,7 +11,7 @@ machine receive(line: @mutable [u8; 64]) -> ReadOutcome {
     line[0] = 37;
     ReadOutcome::Complete { count: 5 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable line: [u8; 64];
     let held: @mutable [u8; 64] = @mutable line;
     let result: ReadOutcome = receive(@mutable line);

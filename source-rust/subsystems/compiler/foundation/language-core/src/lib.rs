@@ -33,7 +33,7 @@ pub use source_semantics::{
     BindingRelevance, CallOperationalAcknowledgement, CallOperationalAcknowledgementOrigin,
     CarryAddress, CarryCpu, CarryHostThread, CarryPolicy, CarrySuspension, DataSupplyMode,
     DomainClassification, DomainPredicatePresence, LocalBindingRole, Multiplicity,
-    PatternComponent, PatternSelector, ReferenceAccess,
+    OperationalModality, PatternComponent, PatternSelector, ReferenceAccess,
 };
 
 /// Imports and generated sources use the same package-relative filenames.

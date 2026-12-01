@@ -14,7 +14,7 @@ machine present(value: [i64; 4]) -> Slot {
     Slot::Present { value: value }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Slot = present([17, 0, 5, 6]);
     let mutable other: Slot = present([0, 0, 8, 9]);
     let mutable visits: u64 = 0;

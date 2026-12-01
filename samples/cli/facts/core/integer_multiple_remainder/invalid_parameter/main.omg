@@ -9,7 +9,7 @@ machine receive(length: u16) -> u16 requires length % 2 == 0 {
 machine probe(count: u64) -> u16 requires count > 0 && count < 4096 {
     receive((count * 2 + OFFSET) as u16)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe(7) == 14 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

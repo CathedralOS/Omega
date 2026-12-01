@@ -237,7 +237,7 @@ machine main() reaches |signals|::Samples crashes Trap {{
     let value: u32 = |signals|::Samples::read({value}u32);
     transition value == 0u32 {{ true -> done(), false -> bad() }}
     machine done() {{}}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}"#
         )
     };

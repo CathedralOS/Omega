@@ -4,7 +4,7 @@ use {omega}/language/core/c_layout.omg;
 use {omega}/language/core/layout.omg;
 data Payload [copy] { first: u8; second: u64; last: u16; }
 Spread satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
@@ -17,7 +17,7 @@ machine observe(value: |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Re
     let mapped: @|c_layout|::CLayout<Record> = words as @|c_layout|::CLayout<Record>;
     value.first == 17u8 && value.child.first == 23u8 && value.child.last == 9u16 && value.child.second == 42u64 && value.last == 11u16 && mapped.first == 17u8 && mapped.child.first == 23u8 && mapped.child.last == 9u16 && mapped.child.second == 42u64 && mapped.last == 11u16 && size_of::<|c_layout|::CLayout<Record>>() == 56u64 && align_of::<|c_layout|::CLayout<Record>>() == 8u64
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable record: |c_layout|::CLayout<Record>;
     record.first = 17u8;
     record.child.first = 23u8;

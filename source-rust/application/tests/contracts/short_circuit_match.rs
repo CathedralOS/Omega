@@ -3,15 +3,15 @@ use super::program;
 
 const SOURCE: &str = r"machine need(values: @[u32; 2]) -> u32
 requires values[0u64] == 47u32
-crashes none { values[0u64] }
+{ values[0u64] }
 
-machine when_enabled(values: @[u32; 2], enabled: bool) -> u32 crashes none {
+machine when_enabled(values: @[u32; 2], enabled: bool) -> u32 {
     match enabled && values[0u64] == 47u32 {
         true -> need(values), false -> 0u32,
     }
 }
 
-machine unless_disabled(values: @[u32; 2], disabled: bool) -> u32 crashes none {
+machine unless_disabled(values: @[u32; 2], disabled: bool) -> u32 {
     match disabled || values[0u64] != 47u32 {
         false -> need(values), true -> 0u32,
     }
@@ -46,7 +46,7 @@ fn an_arm_reached_without_the_read_cannot_assume_its_value() {
 #[test]
 fn each_match_operand_runs_once_and_skips_an_unreached_crash() {
     let source = r"
-machine next_bit(bits: @mutable u64) -> bool crashes none {
+machine next_bit(bits: @mutable u64) -> bool {
     let before: u64 = $bits;
     $bits = before >> 1u64;
     (before & 1u64) == 1u64

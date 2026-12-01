@@ -3,7 +3,7 @@ use {omega}/language/core/layout.omg;
 use {omega}/language/core/numeric_conversion.omg;
 data Payload [copy] { first: u64; value: u64; }
 Policy<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -12,7 +12,7 @@ Policy<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
 }
 boundary trait ReadValue {
     machine read<const Value: u64>() -> u64 reaches none
-        requires Value == 7u64 || Value == 11u64 crashes none;
+        requires Value == 7u64 || Value == 11u64;
 }
 DefaultRead satisfies ReadValue {
     machine read<const Value: u64>() -> u64 {
@@ -23,7 +23,7 @@ DefaultRead satisfies ReadValue {
         |numeric_conversion|::widen_u8_to_u64(bytes[8])
     }
 }
-machine main() reaches ReadValue crashes Trap {
+machine main() reaches ReadValue crashes? Trap {
     let first: u64 = ReadValue::read::<7u64>();
     let second: u64 = ReadValue::read::<11u64>();
     transition first == 7u64 && second == 11u64 { true -> done(), _ -> bad() }

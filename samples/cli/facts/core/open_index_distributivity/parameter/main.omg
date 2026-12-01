@@ -6,8 +6,8 @@
 domain<T, const I: u64> T::Indexed<I>;
 
 trait IndexSemiring {
-    machine + add(a: u64, b: u64) -> u64 terminates;
-    machine * multiply(a: u64, b: u64) -> u64 terminates;
+    machine + add(a: u64, b: u64) -> u64;
+    machine * multiply(a: u64, b: u64) -> u64;
     machine distribute(a: u64, b: u64, c: u64)
     ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c));
 }
@@ -38,11 +38,11 @@ ensures times_index(a, plus_index(b, c)) == plus_index(times_index(a, b), times_
 Canonical satisfies IndexSemiring
 {
     machine add(a: u64, b: u64) -> u64
-    terminates {
+     {
         plus_index(a, b)
     }
     machine multiply(a: u64, b: u64) -> u64
-    terminates {
+     {
         times_index(a, b)
     }
     machine distribute(a: u64, b: u64, c: u64)
@@ -65,7 +65,7 @@ machine observe(raw: i64) -> i64 {
     rearrange::<2, 3, 4, Canonical>(raw)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let moved: i64 = observe(41);
     transition moved == 41 {
         true -> done(),

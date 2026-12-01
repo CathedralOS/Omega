@@ -32,7 +32,7 @@ machine acquire(first: bool) -> dyn PayloadEvaluator {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: dyn PayloadEvaluator = acquire(true);
     let second: dyn PayloadEvaluator = acquire(false);
     let first_at_ten: u64 = 88u64 - PayloadEvaluator::compute(first, 10u64);

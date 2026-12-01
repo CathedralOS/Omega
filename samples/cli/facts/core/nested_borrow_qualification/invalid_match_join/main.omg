@@ -25,7 +25,7 @@ machine choose<'scope>(first: bool, left: @'scope Attributes<'scope>, right: @'s
 }
 
 data Main {}
-machine exercise(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes? Trap {
     let mutable words: [u16; 4];
     words[0] = 11;
     words[1] = 23;
@@ -50,7 +50,7 @@ machine exercise(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

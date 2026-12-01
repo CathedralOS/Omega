@@ -43,7 +43,7 @@ machine wound(player: @mutable Player) {
     machine done() {}
 }
 
-machine gated_data_bounds() crashes Trap {
+machine gated_data_bounds() crashes? Trap {
     let mutable champion: Player = Player { health: 50 };
     let gauge: Gauge = Gauge { level: 3 };
     wound(@mutable champion);

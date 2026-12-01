@@ -19,7 +19,7 @@ data DiffCarrier {
     diff: i64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: i64 in Wrapping = 100i64 as +Wrapping;
     let rhs: i64 in Wrapping = 30i64 as +Wrapping;
     let carrier: DiffCarrier = DiffCarrier { diff: compute_wrap(lhs, rhs) as -Wrapping };

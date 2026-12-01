@@ -27,7 +27,7 @@ machine probe() -> i32 {
     ext_match_join()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()

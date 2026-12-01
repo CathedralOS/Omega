@@ -10,14 +10,14 @@ data Peano {
 }
 
 machine twice<machine Step>(a: Peano) -> Peano
-requires machine Step(a: Peano) -> Peano terminates;
+requires machine Step(a: Peano) -> Peano;
 {
     let once: Peano = Step(a);
     transition { _ -> (Step(once)) }
 }
 
 machine twice_keeps_a_fixed_point<machine Step>(a: Peano)
-requires machine Step(a: Peano) -> Peano terminates;
+requires machine Step(a: Peano) -> Peano;
 ensures
     |proof|::Identity::<Peano>(twice::<Step>(a), a)
 {
@@ -31,5 +31,5 @@ machine exit_with_status(main: @mutable Main) reaches |process_exit|::ProcessExi
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit {
     let mutable entry_storage: Main;
-    block exit_with_status(@mutable entry_storage);
+    blocks? exit_with_status(@mutable entry_storage);
 }

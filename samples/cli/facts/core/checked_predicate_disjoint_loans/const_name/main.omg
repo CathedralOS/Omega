@@ -12,10 +12,10 @@ requires values.length == 2, first_index == FIRST, FIRST < values.length, second
     $second = Cell { value: 53 };
 }
 const FIRST: u64 = 0;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable values: [Cell; 2] = [Cell { value: 1 }, Cell { value: 2 }];
     replace(@mutable values[..], FIRST, 1);
     transition values[0].value == 17 && values[1].value == 53 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

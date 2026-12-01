@@ -18,7 +18,7 @@ use {omega}/language/core/numeric_conversion.omg;
 public boundary trait AudioPlayback {
     machine play(image: @u8, image_length: u32, pcm: @u8, frames: u32) -> i32
         reaches AudioPlayback
-        blocks crashes none;
+        blocks?;
 }
 
 // ---- windows_x86_64: winmm PlaySoundW over the in-memory WAV image ----
@@ -30,14 +30,15 @@ public boundary trait AudioPlayback {
 boundary trait WindowsAudioPlaybackIo {
     machine c_play_sound(image: @u8, hmod: u64, flags: u32) -> i32
     reaches AudioPlayback
-    blocks crashes none;
+    blocks?;
 }
 
 WindowsAudioPlayback satisfies AudioPlayback {
     machine play(image: @u8, image_length: u32, pcm: @u8, frames: u32) -> i32
     reaches AudioPlayback
+    blocks?
     {
-        let ok: i32 = block WindowsAudioPlaybackIo::c_play_sound(image, 0, 6);
+        let ok: i32 = blocks? WindowsAudioPlaybackIo::c_play_sound(image, 0, 6);
         transition ok != 0 { true -> (0), _ -> (0 - 1) }
     }
 }
@@ -53,42 +54,43 @@ WindowsAudioPlayback satisfies AudioPlayback {
 
 boundary trait LinuxAudioPlaybackIo {
     machine c_open(pcm: @mutable u64, name: @u8, stream: i32, mode: i32) -> i32
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_set_params(pcm: u64, format: i32, access: i32, channels: u32, rate: u32, soft_resample: i32, latency_us: u32) -> i32
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_writei(pcm: u64, buffer: @u8, frames: u64) -> i64
     reaches AudioPlayback
-    blocks crashes none;
+    blocks?;
     machine c_drain(pcm: u64) -> i32
     reaches AudioPlayback
-    blocks crashes none;
+    blocks?;
     machine c_close(pcm: u64) -> i32
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
 }
 
 LinuxAudioPlayback satisfies AudioPlayback {
     machine play(image: @u8, image_length: u32, pcm: @u8, frames: u32) -> i32
     reaches AudioPlayback
+    blocks?
     {
-        transition { _ -> block open(pcm, frames) }
+        transition { _ -> blocks? open(pcm, frames) }
 
-        machine open(pcm: @u8, frames: u32) -> i32 {
+        machine open(pcm: @u8, frames: u32) -> i32 blocks? {
             let name: [u8; 8] = "default\0";
             let mutable handle: u64 = 0;
             let rc: i32 = LinuxAudioPlaybackIo::c_open(@mutable handle, @name[0], 0, 0);
-            transition rc >= 0 { true -> block params(handle, pcm, frames), _ -> (rc) }
+            transition rc >= 0 { true -> blocks? params(handle, pcm, frames), _ -> (rc) }
         }
-        machine params(handle: u64, pcm: @u8, frames: u32) -> i32 {
+        machine params(handle: u64, pcm: @u8, frames: u32) -> i32 blocks? {
             let rc: i32 = LinuxAudioPlaybackIo::c_set_params(handle, 1, 3, 1, 8000, 1, 500000);
-            transition rc >= 0 { true -> block play_frames(handle, pcm, frames), _ -> close_fail(handle, rc) }
+            transition rc >= 0 { true -> blocks? play_frames(handle, pcm, frames), _ -> close_fail(handle, rc) }
         }
-        machine play_frames(handle: u64, pcm: @u8, frames: u32) -> i32 {
+        machine play_frames(handle: u64, pcm: @u8, frames: u32) -> i32 blocks? {
             let total: u64 = |numeric_conversion|::widen_u32_to_u64(frames);
-            let done: i64 = block LinuxAudioPlaybackIo::c_writei(handle, pcm, total);
-            transition done >= 0 { true -> block drain(handle), _ -> close_i64(handle, done) }
+            let done: i64 = blocks? LinuxAudioPlaybackIo::c_writei(handle, pcm, total);
+            transition done >= 0 { true -> blocks? drain(handle), _ -> close_i64(handle, done) }
         }
-        machine drain(handle: u64) -> i32 {
-            let rc: i32 = block LinuxAudioPlaybackIo::c_drain(handle);
+        machine drain(handle: u64) -> i32 blocks? {
+            let rc: i32 = blocks? LinuxAudioPlaybackIo::c_drain(handle);
             transition { _ -> close_i32(handle, rc) }
         }
         machine close_i32(handle: u64, rc: i32) -> i32 {
@@ -139,26 +141,26 @@ LinuxAudioPlayback satisfies AudioPlayback {
 
 boundary trait MacosAudioPlaybackIo {
     machine c_dlsym(handle: u64, name: @u8) -> u64
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_new_output(format: @u8, callback: u64, user_data: u64, callback_run_loop: u64, callback_mode: u64, flags: u32, queue: @mutable u64) -> i32
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_allocate_buffer(queue: u64, byte_size: u32, buffer: @mutable u64) -> i32
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_enqueue_buffer(queue: u64, buffer: u64, packet_count: u32, packet_descriptions: u64) -> i32
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_start(queue: u64, start_time: u64) -> i32
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_stop(queue: u64, immediate: u32) -> i32
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_dispose(queue: u64, immediate: u32) -> i32
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_copy_to_address(destination: u64, source: @u8, count: u64) -> u64
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_load_pointer(source: u64, destination: @mutable u64, count: u64)
-    reaches AudioPlayback crashes none;
+    reaches AudioPlayback;
     machine c_usleep(microseconds: u32) -> i32
     reaches AudioPlayback
-    blocks crashes none;
+    blocks?;
 }
 
 machine macos_status(code: i32) -> i32 {
@@ -175,17 +177,18 @@ machine macos_status(code: i32) -> i32 {
 MacosAudioPlayback satisfies AudioPlayback {
     machine play(image: @u8, image_length: u32, pcm: @u8, frames: u32) -> i32
     reaches AudioPlayback
+    blocks?
     {
-        transition frames == 0 { true -> (0), _ -> block resolve(pcm, frames) }
+        transition frames == 0 { true -> (0), _ -> blocks? resolve(pcm, frames) }
 
         // dlsym(RTLD_DEFAULT, "usleep"); RTLD_DEFAULT is the (void*)-2 handle.
-        machine resolve(pcm: @u8, frames: u32) -> i32 {
+        machine resolve(pcm: @u8, frames: u32) -> i32 blocks? {
             let name: [u8; 7] = "usleep\0";
             let callback: u64 = MacosAudioPlaybackIo::c_dlsym(18446744073709551614, @name[0]);
-            transition callback != 0 { true -> block create(pcm, frames, callback), _ -> (0 - 1) }
+            transition callback != 0 { true -> blocks? create(pcm, frames, callback), _ -> (0 - 1) }
         }
 
-        machine create(pcm: @u8, frames: u32, callback: u64) -> i32 {
+        machine create(pcm: @u8, frames: u32, callback: u64) -> i32 blocks? {
             // AudioStreamBasicDescription, 40 bytes of little-endian fields:
             // 8000.0 Float64, 'lpcm', kAudioFormatFlagIsPacked, 1 byte per
             // packet, 1 frame per packet, 1 byte per frame, 1 channel, 8 bits.
@@ -202,16 +205,16 @@ MacosAudioPlayback satisfies AudioPlayback {
             format[36] = 0; format[37] = 0; format[38] = 0; format[39] = 0;
             let mutable queue: u64 = 0;
             let rc: i32 = MacosAudioPlaybackIo::c_new_output(@format[0], callback, 0, 0, 0, 0, @mutable queue);
-            transition rc == 0 { true -> block allocate(queue, pcm, frames), _ -> (macos_status(rc)) }
+            transition rc == 0 { true -> blocks? allocate(queue, pcm, frames), _ -> (macos_status(rc)) }
         }
 
-        machine allocate(queue: u64, pcm: @u8, frames: u32) -> i32 {
+        machine allocate(queue: u64, pcm: @u8, frames: u32) -> i32 blocks? {
             let mutable buffer: u64 = 0;
             let rc: i32 = MacosAudioPlaybackIo::c_allocate_buffer(queue, frames, @mutable buffer);
-            transition rc == 0 { true -> block fill(queue, buffer, pcm, frames), _ -> teardown(queue, rc) }
+            transition rc == 0 { true -> blocks? fill(queue, buffer, pcm, frames), _ -> teardown(queue, rc) }
         }
 
-        machine fill(queue: u64, buffer: u64, pcm: @u8, frames: u32) -> i32 {
+        machine fill(queue: u64, buffer: u64, pcm: @u8, frames: u32) -> i32 blocks? {
             // Read the queue-owned mAudioData pointer out of the AudioQueueBuffer.
             // Foreign addresses are wrapping arithmetic: an AudioToolbox-owned
             // pointer has no provable headroom for exact `+`.
@@ -227,30 +230,30 @@ MacosAudioPlayback satisfies AudioPlayback {
             bytes[3] = |numeric_conversion|::narrow_u32_to_u8_wrapping(frames / 16777216);
             let sized: u64 = MacosAudioPlaybackIo::c_copy_to_address(size_field, @bytes[0], 4);
             let copied: u64 = MacosAudioPlaybackIo::c_copy_to_address(data, pcm, |numeric_conversion|::widen_u32_to_u64(frames));
-            transition { _ -> block enqueue(queue, buffer, frames) }
+            transition { _ -> blocks? enqueue(queue, buffer, frames) }
         }
 
-        machine enqueue(queue: u64, buffer: u64, frames: u32) -> i32 {
+        machine enqueue(queue: u64, buffer: u64, frames: u32) -> i32 blocks? {
             let rc: i32 = MacosAudioPlaybackIo::c_enqueue_buffer(queue, buffer, 0, 0);
-            transition rc == 0 { true -> block start(queue, frames), _ -> teardown(queue, rc) }
+            transition rc == 0 { true -> blocks? start(queue, frames), _ -> teardown(queue, rc) }
         }
 
-        machine start(queue: u64, frames: u32) -> i32 {
+        machine start(queue: u64, frames: u32) -> i32 blocks? {
             let rc: i32 = MacosAudioPlaybackIo::c_start(queue, 0);
             transition rc == 0 {
-                true -> block rest(queue, (frames as u32 +Wrapping) / 400 + 5),
+                true -> blocks? rest(queue, (frames as u32 +Wrapping) / 400 + 5),
                 _ -> teardown(queue, rc)
             }
         }
 
         // Sleep the authored duration in ~50 ms chunks: each chunk covers 400
         // frames at 8000 Hz and five extra chunks give a 250 ms start-up margin.
-        machine rest(queue: u64, chunks: u32 in Wrapping) -> i32 {
-            transition chunks > 0 { true -> block chunk(queue, chunks), _ -> stop(queue) }
+        machine rest(queue: u64, chunks: u32 in Wrapping) -> i32 blocks? {
+            transition chunks > 0 { true -> blocks? chunk(queue, chunks), _ -> stop(queue) }
         }
-        machine chunk(queue: u64, chunks: u32 in Wrapping) -> i32 {
-            let rc: i32 = block MacosAudioPlaybackIo::c_usleep(50000);
-            transition { _ -> block rest(queue, chunks - 1) }
+        machine chunk(queue: u64, chunks: u32 in Wrapping) -> i32 blocks? {
+            let rc: i32 = blocks? MacosAudioPlaybackIo::c_usleep(50000);
+            transition { _ -> blocks? rest(queue, chunks - 1) }
         }
 
         machine stop(queue: u64) -> i32 {

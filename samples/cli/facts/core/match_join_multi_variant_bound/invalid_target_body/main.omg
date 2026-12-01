@@ -18,11 +18,11 @@ machine evaluate(mode: Mode) -> u64 {
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -30,7 +30,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -39,12 +39,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedExercise {
     machine exercise(m: Mode) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Exercise satisfies SelectedExercise {
     machine exercise(m: Mode) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let joined: u64 = evaluate(m);
@@ -56,7 +56,7 @@ X86Exercise satisfies SelectedExercise {
 
 ArmExercise satisfies SelectedExercise {
     machine exercise(m: Mode) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let joined: u64 = evaluate(m);
@@ -66,7 +66,7 @@ ArmExercise satisfies SelectedExercise {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let m: Mode = Mode::Mid { val: 40 };
     let sum: u64 = SelectedExercise::exercise(m);
     transition sum == 40 {
@@ -76,11 +76,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

@@ -49,7 +49,7 @@ machine choose<'storage>(
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Cell = Cell { held: 0 };
     let mutable other: Cell = Cell { held: 1 };
     let items: [u8; 4] = [4, 7, 8, 9];

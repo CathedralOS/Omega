@@ -3,11 +3,11 @@
 // Expected diagnostic: may overflow `u8`
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -15,7 +15,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -24,12 +24,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedSubTarget {
     machine sub_target(lhs: u8, rhs: u8) -> u8
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires lhs >= 100 && lhs <= 181 && rhs >= 20 && rhs <= 40;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires lhs >= 100 && lhs <= 181 && rhs >= 20 && rhs <= 40;
 }
 
 X86SubTarget satisfies SelectedSubTarget {
     machine sub_target(lhs: u8, rhs: u8) -> u8
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires lhs >= 100 && lhs <= 181 && rhs >= 20 && rhs <= 40
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires lhs >= 100 && lhs <= 181 && rhs >= 20 && rhs <= 40
     {
         SelectedBodyCheck::require_tag(17u64);
         let diff: u8 = lhs - rhs;
@@ -41,7 +41,7 @@ X86SubTarget satisfies SelectedSubTarget {
 
 ArmSubTarget satisfies SelectedSubTarget {
     machine sub_target(lhs: u8, rhs: u8) -> u8
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires lhs >= 100 && lhs <= 181 && rhs >= 20 && rhs <= 40
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires lhs >= 100 && lhs <= 181 && rhs >= 20 && rhs <= 40
     {
         SelectedBodyCheck::require_tag(29u64);
         let diff: u8 = lhs - rhs;
@@ -55,7 +55,7 @@ machine probe() -> u8 {
     SelectedSubTarget::sub_target(140u8, 30u8)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 100 {
         true -> done(),
         _ -> bad()
@@ -63,11 +63,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

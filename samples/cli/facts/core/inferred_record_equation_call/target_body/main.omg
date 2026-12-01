@@ -8,11 +8,11 @@ machine read<Item [copy], const Setting: Configuration>(items: Item) -> u64
 requires Item == Token<Setting>
 { Setting.minimum }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -20,7 +20,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -29,12 +29,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedConsume {
     machine consume(items: Token<SEVEN>) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Consume satisfies SelectedConsume {
     machine consume(items: Token<SEVEN>) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
      read(items) 
@@ -43,7 +43,7 @@ X86Consume satisfies SelectedConsume {
 
 ArmConsume satisfies SelectedConsume {
     machine consume(items: Token<SEVEN>) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
      read(items) 
@@ -51,17 +51,17 @@ ArmConsume satisfies SelectedConsume {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let items: Token<SEVEN> = Token { marker: 1 };
     let observed: u64 = SelectedConsume::consume(items);
     transition observed == 7 { true -> done(), _ -> bad() }
     machine done() {} machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

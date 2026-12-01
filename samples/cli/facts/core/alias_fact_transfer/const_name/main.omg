@@ -29,7 +29,7 @@ machine observe_player(main: @mutable Main) {
     main.observed = inspect(copy);
 }
 
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable a: Main = Main { player: Player { health: 42 }, observed: 0 };
     observe_player(@mutable a);
     let mutable b: Main = Main { player: Player { health: 1 }, observed: 0 };

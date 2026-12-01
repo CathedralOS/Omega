@@ -2,7 +2,7 @@
 // Place: another state. A successor state receives the size and alignment queries before subtracting.
 // Expected exit: 0
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = size_of::<@[u64]>();
     let a: u64 = align_of::<@[u64]>();
     transition true {

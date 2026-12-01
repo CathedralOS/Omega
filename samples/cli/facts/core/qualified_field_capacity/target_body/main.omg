@@ -27,11 +27,11 @@ ensures result.rest.length == whole.length - length,
     }
 }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -39,7 +39,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -48,12 +48,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedAllocate {
     machine allocate(strategy: Strategy, length: u64, select: bool) -> Issued
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires length <= strategy.remaining;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires length <= strategy.remaining;
 }
 
 X86Allocate satisfies SelectedAllocate {
     machine allocate(strategy: Strategy, length: u64, select: bool) -> Issued
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires length <= strategy.remaining
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires length <= strategy.remaining
     {
         SelectedBodyCheck::require_tag(17u64);
         let parts: Parts = split(strategy.tail, length);
@@ -67,7 +67,7 @@ X86Allocate satisfies SelectedAllocate {
 
 ArmAllocate satisfies SelectedAllocate {
     machine allocate(strategy: Strategy, length: u64, select: bool) -> Issued
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires length <= strategy.remaining
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires length <= strategy.remaining
     {
         SelectedBodyCheck::require_tag(29u64);
         let parts: Parts = split(strategy.tail, length);
@@ -80,7 +80,7 @@ ArmAllocate satisfies SelectedAllocate {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Issued = SelectedAllocate::allocate(Strategy { tail: Tail { length: 48 }, remaining: 48 }, 16, true);
     let second: Issued = SelectedAllocate::allocate(Strategy { tail: Tail { length: 48 }, remaining: 48 }, 16, false);
     transition first.strategy.remaining == 32 && first.strategy.tail.length == 32
@@ -92,11 +92,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

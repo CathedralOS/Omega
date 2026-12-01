@@ -187,13 +187,13 @@ machine build(builder: @mutable BuildPlan) {{
         r#"use {{omega}}/language/core/process_authority.omg;
 
 boundary trait Out {{
-    {write_sig} reaches |process_authority|::StandardOutput crashes none;
+    {write_sig} reaches |process_authority|::StandardOutput;
 }}
 
 data Registers {{ status: u32; transmit: u8; }}
 
 trait Checks {{
-    machine compute(view: @mutable Registers) -> u8 reaches none crashes Trap;
+    machine compute(view: @mutable Registers) -> u8 reaches none crashes? Trap;
 }}
 
 machine first_check(view: @mutable Registers) -> u8 satisfies Checks::compute reaches none {{
@@ -211,7 +211,7 @@ machine emit(value: u8) reaches |process_authority|::StandardOutput {{
 }}
 
 machine observe_value_and_field<machine Test>()
-requires machine Test(view: @mutable Registers) -> u8 reaches none crashes Trap;
+requires machine Test(view: @mutable Registers) -> u8 reaches none crashes? Trap;
 reaches |process_authority|::StandardOutput
 crashes Trap
 {{

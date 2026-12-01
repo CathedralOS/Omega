@@ -13,7 +13,7 @@ const SOURCE: &str = r#"public data Cell { word: AtomicU32; }
 public data BorrowedCell<'storage> { cell: @'storage Cell; }
 
 public boundary trait Loan {
-    machine lend<'storage>(cell: @'storage Cell) -> BorrowedCell<'storage> reaches none crashes none;
+    machine lend<'storage>(cell: @'storage Cell) -> BorrowedCell<'storage> reaches none;
 }
 
 public CellLoans satisfies Loan {
@@ -151,13 +151,13 @@ fn an_independent_native_call_accepts_its_declared_borrow_lifetime() {
     let package = std::fs::read_to_string(fixtures.join("supplier/build.omg")).unwrap();
     let supplier = r#"public data Cell { word: u32; }
 public boundary trait Loan {
-    machine read<'storage>(cell: @'storage Cell) -> u32 reaches none crashes none;
+    machine read<'storage>(cell: @'storage Cell) -> u32 reaches none;
 }
 public CellLoans satisfies Loan {
     machine read<'storage>(cell: @'storage Cell) -> u32 { cell.word }
 }"#;
     let main = r#"use {signals}/main.omg as cells;
-machine main() reaches |cells|::Loan crashes none {
+machine main() reaches |cells|::Loan {
     let cell: |cells|::Cell = |cells|::Cell { word: 31 };
     let value: u32 = |cells|::Loan::read(@cell);
 }"#;

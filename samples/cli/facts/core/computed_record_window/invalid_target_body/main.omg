@@ -4,28 +4,28 @@
 data Held<'samples> { values: @'samples mutable [f64]; }
 // Reject: the computed matched window is length 1, against its length-2 promise.
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
     }
 }
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
     }
 }
 boundary trait SelectedWindow {
-    machine window<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64] reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine window<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64] reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     ensures result.length == 2;
 }
 X86Window satisfies SelectedWindow {
-    machine window<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64] reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine window<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64] reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     ensures result.length == 2
     {
         SelectedBodyCheck::require_tag(17u64);
@@ -36,7 +36,7 @@ X86Window satisfies SelectedWindow {
     }
 }
 ArmWindow satisfies SelectedWindow {
-    machine window<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64] reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine window<'samples>(samples: @'samples mutable [f64; 4], which: i64) -> @'samples mutable [f64] reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     ensures result.length == 2
     {
         SelectedBodyCheck::require_tag(29u64);
@@ -59,7 +59,7 @@ requires window.length >= 2 {
     window[1] = 1.0;
 }
 
-machine exercise(which: i64) crashes Trap {
+machine exercise(which: i64) crashes? Trap {
     let mutable samples: [f64; 4] = [9.0, 9.0, 9.0, 9.0];
     let view: @mutable [f64] = SelectedWindow::window(@mutable samples, which);
     let leading: Held = hold(view);
@@ -76,15 +76,15 @@ machine exercise(which: i64) crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     exercise(0);
     exercise(1);
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

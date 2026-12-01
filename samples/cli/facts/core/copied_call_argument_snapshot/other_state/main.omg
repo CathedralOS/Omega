@@ -23,7 +23,7 @@ ensures result == 7
     { seven(value) }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable source: u64 = 7;
     let observed: u64 = receive(source, overwrite(@mutable source));
     let difference: u64 = observed - 7;

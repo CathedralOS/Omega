@@ -197,6 +197,7 @@ impl<'t> Program<'t> {
         let mut ensures_text = Vec::new();
         let mut routes = Vec::new();
         let mut crash_clauses = false;
+        let mut must_crash = false;
         for contract in contracts {
             if contract.binding.is_some() {
                 return Err(refuse_at(id, Unserved::Contract("result binding")));
@@ -295,8 +296,9 @@ impl<'t> Program<'t> {
                 // guards describe invocation entry (calls_and_outcomes.md,
                 // "Call contracts"), so they read the inputs as a `requires`
                 // does and cannot name `result`.
-                SignatureContractKind::Crashes { cause } => {
+                SignatureContractKind::Crashes { cause, modality } => {
                     crash_clauses = true;
+                    must_crash |= modality.is_guaranteed();
                     let cause = crash_cause(cause);
                     if facts.is_empty() {
                         routes.push((cause, CrashRouteGuard::Truth));
@@ -487,7 +489,10 @@ impl<'t> Program<'t> {
         };
         Ok((
             Signature {
-                operational: Default::default(),
+                operational: crate::body::OperationalCeilings {
+                    must_crash,
+                    ..Default::default()
+                },
                 parameters,
                 erased,
                 borrowed,

@@ -52,7 +52,7 @@ does not imply a universal hardware-table/executable typestate algebra.
 Named decision: `static-interrupt-validator-crash-ceiling`, settled 2026-11-15.
 
 [`StaticInterruptTableValidation::validate`](../../../source/library/core/static_interrupt.omg)
-publishes `reaches none` and `crashes none`. It returns a Boolean satisfying
+publishes `reaches none` and no crash routes. It returns a Boolean satisfying
 `Valid(result, table)`. A policy-justified `false` causes
 `X86StaticInterruptScope::run` to return `false` without publishing the new
 table or invoking its work callback. The caller decides whether that refusal
@@ -69,8 +69,8 @@ its work callback and invocation-sequence exhaustion. The scope's ceiling does
 not widen the validator's contract.
 
 This decision adds no termination promise to executable validation. The logical
-`Valid` parameter retains its existing `terminates` requirement; the executable
-`validate` requirement has none.
+`Valid` parameter retains its termination requirement; the executable
+`validate` requirement opts out with `terminates?`.
 
 ## Bootstrap safety
 

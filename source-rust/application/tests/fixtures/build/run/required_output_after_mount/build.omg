@@ -1,7 +1,7 @@
 use {omega}/build/dependency.omg;
 
 machine helper_value() -> i32 { 7 }
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "promised" };
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "kit");
@@ -12,7 +12,7 @@ machine build(builder: @mutable BuildPlan) suspends {
     let writer: i32 = BuildOutput::create(@mutable builder.output, file, 0);
     _ = BuildOutput::write(@mutable builder.output, writer, "forty-two");
     _ = BuildOutput::close(@mutable builder.output, writer);
-    suspend Build::prepare_dependency(builder, registration);
+    suspends? Build::prepare_dependency(builder, registration);
     let seven: i32 = helper_value();
     let checked: BuildPath = BuildOutput::resolve(@builder.output, held);
     let passed: bool = seven == 7 && held.length == 10u64;

@@ -24,8 +24,8 @@ reaches |process_authority|::StandardInput {
     token.valid = false;
     token.value = 0;
     transition { _ -> leading(token) }
-    machine leading(token: @mutable Token) {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine leading(token: @mutable Token) blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> stopped(),
             |console|::ByteRead::Eof -> stopped(),
@@ -48,8 +48,8 @@ reaches |process_authority|::StandardInput {
         token.value = token.value * 10 + (character as +Wrapping) - 48;
         transition { _ -> next(token, count + 1) }
     }
-    machine next(token: @mutable Token, count: i32 in Wrapping) {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine next(token: @mutable Token, count: i32 in Wrapping) blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> stopped(),
             |console|::ByteRead::Eof -> complete(token),
@@ -69,37 +69,37 @@ reaches |process_authority|::StandardInput {
 public machine read_image(image: @mutable Image) -> bool
 invokes |console|::Console
 reaches |process_authority|::StandardInput
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
     let mutable number: Token;
-    block token(@mutable number);
+    blocks? token(@mutable number);
     image.width = number.value;
     transition number.valid && number.value >= 1 && number.value <= 8 {
         true -> height(image),
         false -> false
     }
-    machine height(image: @mutable Image) -> bool {
+    machine height(image: @mutable Image) -> bool blocks? {
         let mutable number: Token;
-        block token(@mutable number);
+        blocks? token(@mutable number);
         image.height = number.value;
         transition number.valid && number.value >= 1 && number.value <= 8 {
             true -> threshold(image),
             false -> false
         }
     }
-    machine threshold(image: @mutable Image) -> bool {
+    machine threshold(image: @mutable Image) -> bool blocks? {
         let mutable number: Token;
-        block token(@mutable number);
+        blocks? token(@mutable number);
         image.threshold = number.value;
         transition number.valid && number.value <= 255 {
             true -> connectivity(image),
             false -> false
         }
     }
-    machine connectivity(image: @mutable Image) -> bool {
+    machine connectivity(image: @mutable Image) -> bool blocks? {
         let mutable number: Token;
-        block token(@mutable number);
+        blocks? token(@mutable number);
         image.connectivity = number.value;
         image.length = image.width * image.height;
         transition number.valid && (number.value == 4 || number.value == 8) {
@@ -113,9 +113,9 @@ crashes Trap
             false -> trailing()
         }
     }
-    machine store(image: @mutable Image, position: i32 in Wrapping) -> bool {
+    machine store(image: @mutable Image, position: i32 in Wrapping) -> bool blocks? {
         let mutable number: Token;
-        block token(@mutable number);
+        blocks? token(@mutable number);
         transition number.valid && number.value <= 255 {
             true -> accepted(image, position, number.value),
             false -> false
@@ -126,8 +126,8 @@ crashes Trap
         image.labels[position] = 0;
         transition { _ -> pixels(image, position + 1) }
     }
-    machine trailing() -> bool {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine trailing() -> bool blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> false,
             |console|::ByteRead::Eof -> true,

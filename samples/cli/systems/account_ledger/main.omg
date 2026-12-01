@@ -305,127 +305,127 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // Layer 1: raw field guards (bypass value-call entirely).
     transition main.accounts[0].balance == 40 {
-        true -> block raw_check_acc2(main),
-        _ -> block bad_raw0(main)
+        true -> blocks? raw_check_acc2(main),
+        _ -> blocks? bad_raw0(main)
     }
 
-    machine bad_raw0(main: @mutable Main) {
+    machine bad_raw0(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: raw acc[0].balance wrong -- expected 40 (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine raw_check_acc2(main: @mutable Main) {
+    machine raw_check_acc2(main: @mutable Main) blocks? {
         transition main.accounts[2].balance == 30 {
-            true -> block raw_check_acc1(main),
-            _ -> block bad_raw2(main)
+            true -> blocks? raw_check_acc1(main),
+            _ -> blocks? bad_raw2(main)
         }
     }
 
-    machine bad_raw2(main: @mutable Main) {
+    machine bad_raw2(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: raw acc[2].balance wrong -- expected 30 (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine raw_check_acc1(main: @mutable Main) {
+    machine raw_check_acc1(main: @mutable Main) blocks? {
         transition main.accounts[1].balance == 120 {
-            true -> block raw_check_acc3(main),
-            _ -> block bad_raw1(main)
+            true -> blocks? raw_check_acc3(main),
+            _ -> blocks? bad_raw1(main)
         }
     }
 
-    machine bad_raw1(main: @mutable Main) {
+    machine bad_raw1(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: raw acc[1].balance wrong -- expected 120 (exit 73)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(73);
     }
 
-    machine raw_check_acc3(main: @mutable Main) {
+    machine raw_check_acc3(main: @mutable Main) blocks? {
         transition main.accounts[3].balance == 40 {
-            true -> block vcall_check_b0(main),
-            _ -> block bad_raw3(main)
+            true -> blocks? vcall_check_b0(main),
+            _ -> blocks? bad_raw3(main)
         }
     }
 
-    machine bad_raw3(main: @mutable Main) {
+    machine bad_raw3(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: raw acc[3].balance wrong -- expected 40 (exit 74)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(74);
     }
 
     // Layer 2: value-call reads (balance_of captures+mutates+returns).
-    machine vcall_check_b0(main: @mutable Main) {
+    machine vcall_check_b0(main: @mutable Main) blocks? {
         let b0: i32 in Wrapping = balance_of(main, 0 as +Wrapping);
         transition b0 == 40 {
-            true -> block vcall_check_b2(main, b0),
-            _ -> block bad_vcall0(main)
+            true -> blocks? vcall_check_b2(main, b0),
+            _ -> blocks? bad_vcall0(main)
         }
     }
 
-    machine bad_vcall0(main: @mutable Main) {
+    machine bad_vcall0(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: balance_of(0) value-call read wrong -- expected 40 (exit 75)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(75);
     }
 
-    machine vcall_check_b2(main: @mutable Main, b0: i32 in Wrapping) {
+    machine vcall_check_b2(main: @mutable Main, b0: i32 in Wrapping) blocks? {
         let b2: i32 in Wrapping = balance_of(main, 2 as +Wrapping);
         transition b2 == 30 {
-            true -> block vcall_check_sum(main, b0, b2),
-            _ -> block bad_vcall2(main)
+            true -> blocks? vcall_check_sum(main, b0, b2),
+            _ -> blocks? bad_vcall2(main)
         }
     }
 
-    machine bad_vcall2(main: @mutable Main) {
+    machine bad_vcall2(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: balance_of(2) value-call read wrong -- expected 30 (exit 76)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(76);
     }
 
     // Layer 3: two sequential value-call results combined in arithmetic.
     // balance_of(0) + balance_of(2) = 40 + 30 = 70 (the key checksum).
-    machine vcall_check_sum(main: @mutable Main, b0: i32 in Wrapping, b2: i32 in Wrapping) {
+    machine vcall_check_sum(main: @mutable Main, b0: i32 in Wrapping, b2: i32 in Wrapping) blocks? {
         let checksum: i32 in Wrapping = b0 + b2;
         transition checksum == 70 {
-            true -> block check_total(main),
-            _ -> block bad_sum(main)
+            true -> blocks? check_total(main),
+            _ -> blocks? bad_sum(main)
         }
     }
 
-    machine bad_sum(main: @mutable Main) {
+    machine bad_sum(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: balance_of(0)+balance_of(2) checksum wrong -- expected 70 (exit 77)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(77);
     }
 
     // Layer 4: total() value-call.
-    machine check_total(main: @mutable Main) {
+    machine check_total(main: @mutable Main) blocks? {
         let t: i32 in Wrapping = total(main);
         transition t == 230 {
-            true -> block good(main),
-            _ -> block bad_total(main)
+            true -> blocks? good(main),
+            _ -> blocks? bad_total(main)
         }
     }
 
-    machine bad_total(main: @mutable Main) {
+    machine bad_total(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: total() wrong -- expected 230 (exit 78)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(78);
     }
 
-    machine good(main: @mutable Main) {
+    machine good(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: all 4 balances + value-call checksum 70 + total 230 verified (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 }
@@ -433,5 +433,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

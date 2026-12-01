@@ -15,7 +15,7 @@ machine choose(flag: bool) -> u16 {
     let captured: [u16; 4] in ZeroTail = (match flag { true -> values, false -> values }) as +ZeroTail;
     consume(captured)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let answer: u16 = choose(true);
     transition answer == 65535u16 { true -> done(), false -> bad() }
     machine done() {}

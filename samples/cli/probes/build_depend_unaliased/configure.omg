@@ -2,7 +2,7 @@ use {omega}/build/dependency.omg;
 use {custody_kernel}/main.omg as kernel;
 use main.omg as app;
 
-machine build(plan: @mutable BuildPlan) crashes Trap {
+machine build(plan: @mutable BuildPlan) crashes? Trap {
     transition |kernel|::seed() == 3 {
         true -> application(plan),
         false -> refused()
@@ -18,5 +18,5 @@ machine build(plan: @mutable BuildPlan) crashes Trap {
         Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
         Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
     }
-    machine refused() crashes Trap { crash Trap; }
+    machine refused() crashes? Trap { crash Trap; }
 }

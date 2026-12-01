@@ -25,8 +25,8 @@ use platform_custody::temporary_directory::TemporaryDirectory;
 
 const PRODUCT: &str = "\
 public boundary trait Host {
-    machine tick() reaches none crashes none;
-    machine tock() reaches none crashes none;
+    machine tick() reaches none;
+    machine tock() reaches none;
 }
 machine main() { }
 ";
@@ -132,8 +132,8 @@ fn a_binding_that_names_no_requirement_is_refused() {
 #[test]
 fn a_requirement_the_package_binds_is_judged_though_nothing_calls_it() {
     let product = PRODUCT.replace(
-        "machine tock() reaches none crashes none;",
-        "machine tock() reaches none crashes none { }",
+        "machine tock() reaches none;",
+        "machine tock() reaches none { }",
     );
     let stderr = check_product(
         "uncalled-binding",
@@ -150,7 +150,7 @@ fn a_requirement_the_package_binds_is_judged_though_nothing_calls_it() {
 /// the checker does not read, and a public machine that calls it.
 const BOUND_LIBRARY: &str = "\
 public boundary trait Raw {
-    machine read() reaches none crashes none { }
+    machine read() reaches none { }
 }
 public machine reads() reaches none { Raw::read(); }
 public machine answer() -> u32 { 73u32 }

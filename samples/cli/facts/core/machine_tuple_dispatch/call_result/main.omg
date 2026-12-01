@@ -31,7 +31,7 @@ requires direct == true
 
 machine produced() -> bool { true }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let kept: bool = produced();
     let direct: bool = apply::<pair<left, right>>(kept);
     transition hold(direct) {

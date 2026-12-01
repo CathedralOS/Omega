@@ -214,18 +214,18 @@ mod invocation_tests {
     fn named_calls() -> AcceptedTerminalSource {
         const TEXT: &str = r#"
 trait FirstRequirement {
-    machine pick(value: u64) -> u64 reaches none crashes none;
+    machine pick(value: u64) -> u64 reaches none;
 }
 First satisfies FirstRequirement {
     machine pick(value: u64) -> u64 { value }
 }
 trait SecondRequirement {
-    machine pick(value: u64) -> u64 reaches none crashes none;
+    machine pick(value: u64) -> u64 reaches none;
 }
 Second satisfies SecondRequirement {
     machine pick(value: u64) -> u64 { value }
 }
-machine entry() -> u64 crashes none {
+machine entry() -> u64 {
     let first: u64 = First::pick(7);
     let repeated: u64 = First::pick(first);
     Second::pick(repeated)
@@ -405,9 +405,9 @@ machine entry() -> u8 { typed::<Selected>(via::<Selected>(7u8)) }
             r#"
 boundary trait Probe {{
     machine take<const Limit: u64>(value: u32) -> u32
-    reaches none requires value <= Limit crashes none;
+    reaches none requires value <= Limit;
 }}
-machine entry() -> u32 crashes none {{
+machine entry() -> u32 {{
     {}
     let first: u32 = Probe::take::<4>(3);
     let second: u32 = Probe::take::<8>(7);
@@ -522,17 +522,17 @@ machine entry() -> u32 crashes none {{
 data Supplied {}
 data Written {}
 boundary trait Sink {
-    machine take<Argument>() -> u32 reaches none crashes none;
+    machine take<Argument>() -> u32 reaches none;
 }
-machine forward<Argument>() -> u32 reaches none crashes none {
+machine forward<Argument>() -> u32 reaches none {
     let written: Written = Written {};
     Sink::take::<Argument>()
 }
-machine direct<Argument>() -> u32 reaches none crashes none {
+machine direct<Argument>() -> u32 reaches none {
     let written: Supplied = Supplied {};
     Sink::take::<Argument>()
 }
-machine entry() -> u32 reaches none crashes none {
+machine entry() -> u32 reaches none {
     _ = direct::<Supplied>();
     forward::<Supplied>()
 }
@@ -861,13 +861,13 @@ machine entry() { repeat(0); }
     fn specialized_callbacks_publish_the_written_declaration_with_its_applied_meaning() {
         let source = accepted_source(
             r#"
-public data Observe = machine(value: u64) -> u64 reaches none crashes none;
-machine prepare() reaches none crashes none {}
-machine read(value: u64) -> u64 reaches none crashes none { value }
+public data Observe = machine(value: u64) -> u64 reaches none;
+machine prepare() reaches none {}
+machine read(value: u64) -> u64 reaches none { value }
 public machine choose<machine Prepare>(operation: Observe, value: u64) -> u64
-requires machine Prepare() crashes none;
+requires machine Prepare();
 { Prepare(); operation(value) }
-machine entry() -> u64 crashes none { choose::<prepare>(read, 47u64) }
+machine entry() -> u64 { choose::<prepare>(read, 47u64) }
 "#,
             &[],
         );
@@ -914,22 +914,22 @@ machine entry() -> u64 crashes none { choose::<prepare>(read, 47u64) }
     fn anonymous_callable_occurrences_keep_distinct_source_identity() {
         const TEXT: &str = r#"
 trait Pick {
-    machine pick(value: u64) -> u64 reaches none crashes none
+    machine pick(value: u64) -> u64 reaches none
     requires value <= 100 ensures result <= value;
 }
 Identity satisfies Pick {
-    machine pick(value: u64) -> u64 reaches none crashes none
+    machine pick(value: u64) -> u64 reaches none
     requires value <= 100 ensures result <= value { value }
 }
-data TransformValue = machine(value: u64) -> u64 reaches none crashes none
+data TransformValue = machine(value: u64) -> u64 reaches none
     requires value <= 100 ensures result <= value;
-data TransformAmount = machine(amount: u64) -> u64 reaches none crashes none
+data TransformAmount = machine(amount: u64) -> u64 reaches none
     requires amount <= 100 ensures result <= amount;
 machine apply(operation: TransformValue, input: u64) -> u64
-reaches none crashes none requires input <= 100 ensures result <= input {
+reaches none requires input <= 100 ensures result <= input {
     operation(input)
 }
-machine entry() -> u64 reaches none crashes none {
+machine entry() -> u64 reaches none {
     let selected: TransformAmount = Identity::pick;
     apply(selected, 7)
 }
@@ -1130,8 +1130,8 @@ machine entry() {
         let source = accepted_source(
             r#"
 boundary trait Input {
-    machine pick(value: u64) -> u64 reaches none crashes none;
-    machine pick(value: bool) -> bool reaches none crashes none;
+    machine pick(value: u64) -> u64 reaches none;
+    machine pick(value: bool) -> bool reaches none;
 }
 machine entry() reaches Input {}
 "#,
@@ -1256,12 +1256,12 @@ machine entry() reaches Input {}
     #[test]
     fn callable_alias_capture_keeps_distinct_concrete_applications() {
         let source = accepted_source(
-            "public data KeyHash<K> = machine(key: @K) -> u64 reaches none crashes none;
-             machine read_small(value: @u32) -> u64 reaches none crashes none { 5u64 }
-             machine read_large(value: @u64) -> u64 reaches none crashes none { $value }
-             machine small(f: KeyHash<u32>, value: @u32) -> u64 reaches none crashes none { f(value) }
-             machine large(f: KeyHash<u64>, value: @u64) -> u64 reaches none crashes none { f(value) }
-             machine entry() -> u64 reaches none crashes none {
+            "public data KeyHash<K> = machine(key: @K) -> u64 reaches none;
+             machine read_small(value: @u32) -> u64 reaches none { 5u64 }
+             machine read_large(value: @u64) -> u64 reaches none { $value }
+             machine small(f: KeyHash<u32>, value: @u32) -> u64 reaches none { f(value) }
+             machine large(f: KeyHash<u64>, value: @u64) -> u64 reaches none { f(value) }
+             machine entry() -> u64 reaches none {
                  let a: u32 = 11u32;
                  let b: u64 = 47u64;
                  small(read_small, @a) | large(read_large, @b)
@@ -1340,7 +1340,7 @@ machine entry() reaches Input {}
         use crate::source_state::{expression::ExpressionNode, types::TypeReferenceNode};
 
         let source = accepted_source(
-            "data Read<S> = machine(state: @S) -> u8 reaches none crashes none;
+            "data Read<S> = machine(state: @S) -> u8 reaches none;
              data Reader<some S> { read: Read<S>; }
              machine copy(left: @Reader, right: @Reader) -> Reader {
                  let other: Reader = Reader { read: right.read };
@@ -1523,7 +1523,7 @@ machine entry() reaches Input {}
         use semantic_vocabulary::source_selections::SelectionCallTarget;
 
         let source = accepted_source_with_core(
-            "use {omega}/language/core/process_exit.omg;\nuse {omega}/language/core/process_exit_native.omg;\nmachine entry() reaches |process_exit|::ProcessExit crashes none terminates { |process_exit_native|::ProcessExitPrimitive(7); }",
+            "use {omega}/language/core/process_exit.omg;\nuse {omega}/language/core/process_exit_native.omg;\nmachine entry() reaches |process_exit|::ProcessExit { |process_exit_native|::ProcessExitPrimitive(7); }",
             &[],
             &bundled_declarations::sealed_intrinsics::hosted_process_exit_sources(),
         );

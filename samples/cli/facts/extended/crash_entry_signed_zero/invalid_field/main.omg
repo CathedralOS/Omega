@@ -2,7 +2,7 @@
 // Expected exit: 0
 // Control: an entry f32 proved equal to 1.0 keeps maybe_nonzero's value != 0.0 Trap route live.
 machine maybe_nonzero(value: f32) -> f32
-crashes Trap value != 0.0
+crashes? Trap value != 0.0
 {
     transition value != 0.0 { true -> bad(), false -> (value) }
     machine bad() -> f32 { crash Trap; }
@@ -14,7 +14,7 @@ requires packet.value == 1.0
     let observed: f32 = packet.value;
     maybe_nonzero(observed)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: Packet = Packet { value: 1.0, marker: 11 };
     let observed: f32 = read_zero(@packet);
     transition observed == 0.0 { true -> done(), _ -> bad() }

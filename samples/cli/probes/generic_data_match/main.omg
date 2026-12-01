@@ -35,7 +35,7 @@ machine classify(code: u64) -> Verdict {
     }
 }
 
-machine generic_data_match() crashes Trap {
+machine generic_data_match() crashes? Trap {
     let p: Pair<u64, i32> = Pair { first: 20, second: 1 };
     let q: Pair<i32, u64> = swap(p);
     transition q.second == 20 {

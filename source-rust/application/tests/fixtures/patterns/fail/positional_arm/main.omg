@@ -19,7 +19,7 @@ machine size_of(shape: @Shape) -> i32 {
         Shape::Square { side } -> side,
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let pair: Pair = Pair { first: 3, second: 7 };
     let shape: Shape = Shape::Circle { radius: 5 };
     let by_rest: i32 = first_of(@pair);

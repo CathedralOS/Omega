@@ -18,7 +18,7 @@ machine probe() -> i32 {
     compute_sum(50u8, 70u8)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()

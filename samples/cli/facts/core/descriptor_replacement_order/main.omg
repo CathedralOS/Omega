@@ -18,7 +18,7 @@ machine replace<'storage>(mutable bundle: Bundle<'storage>, incoming: @'storage 
     observe(@bundle)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let old: Cell = Cell { value: 17 };
     let new: Cell = Cell { value: 41 };
     let sibling: Cell = Cell { value: 19 };

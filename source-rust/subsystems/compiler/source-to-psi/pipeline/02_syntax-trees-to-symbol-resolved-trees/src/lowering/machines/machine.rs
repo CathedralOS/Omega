@@ -530,6 +530,8 @@ fn lower_lexical_machine_parts(
             invokes,
             suspends: machine.suspends,
             blocks: machine.blocks,
+            suspend_modality: machine.suspend_modality,
+            block_modality: machine.block_modality,
             contracts,
             states,
         },

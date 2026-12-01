@@ -237,6 +237,8 @@ fn lower_machine_contents(
         invokes: HandleSpan::empty(),
         suspends: machine.suspends,
         blocks: machine.blocks,
+        suspend_modality: machine.suspend_modality,
+        block_modality: machine.block_modality,
         contracts: HandleSpan::empty(),
         states: HandleSpan::empty(),
     };

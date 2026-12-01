@@ -10,7 +10,7 @@ requires self.pumped >= 0 && self.pumped <= 16,
     marker: u32;
     origin: u32;
 }
-public machine update(counter: @mutable Counter, choose: bool) crashes Trap {
+public machine update(counter: @mutable Counter, choose: bool) crashes? Trap {
     transition { _ -> pump_loop(counter, choose) }
     machine pump_loop(counter: @mutable Counter, choose: bool) {
         counter.have = 1;
@@ -44,7 +44,7 @@ machine intact(counter: @Counter, origin: u32, marker: u32) -> bool {
 }
 
 public boundary trait CounterSource {
-    machine produce(origin: u32) -> Counter reaches none crashes none;
+    machine produce(origin: u32) -> Counter reaches none;
 }
 SelectedCounter satisfies CounterSource {
     machine produce(origin: u32) -> Counter {
@@ -52,7 +52,7 @@ SelectedCounter satisfies CounterSource {
     }
 }
 
-machine main() crashes Trap invokes CounterSource {
+machine main() crashes? Trap invokes CounterSource {
     let mutable first: Counter = CounterSource::produce(11);
     update(@mutable first, true);
     let mutable second: Counter = CounterSource::produce(13);

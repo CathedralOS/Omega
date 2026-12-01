@@ -13,48 +13,48 @@ data Application {
     width: i32 in Wrapping; index: i32 in Wrapping; cutoff: i32 in Wrapping;
     threshold: f64; input_energy: f64; coefficient_energy: f64; retained_energy: f64;
 }
-machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
-    let length: |input|::Number = block |input|::number(@mutable application.reader);
-    let threshold: |input|::Number = block |input|::number(@mutable application.reader);
-    let levels: |input|::Number = block |input|::number(@mutable application.reader);
+machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
+    let length: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let threshold: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let levels: |input|::Number = blocks? |input|::number(@mutable application.reader);
     transition length.valid && threshold.valid && levels.valid && threshold.value >= 0.0 &&
         (length.value == 8.0 || length.value == 16.0 || length.value == 32.0 || length.value == 64.0) &&
         (levels.value == 0.0 || levels.value == 1.0 || levels.value == 2.0 || levels.value == 3.0 || levels.value == 4.0 || levels.value == 5.0 || levels.value == 6.0) {
-        true -> block options(application, length.value, threshold.value, levels.value),
+        true -> blocks? options(application, length.value, threshold.value, levels.value),
         _ -> invalid(application)
     }
     machine invalid(application: @mutable Application) {
         |console|::Console::write_line("ERROR input or options"); |process_exit|::ProcessExit::exit_process(10);
     }
-    machine options(application: @mutable Application, length: f64, threshold: f64, levels: f64) {
+    machine options(application: @mutable Application, length: f64, threshold: f64, levels: f64) blocks? {
         let depth: i32 in Wrapping = match length == 8.0 { true -> 3, _ -> match length == 16.0 { true -> 4, _ -> match length == 32.0 { true -> 5, _ -> 6 } } };
-        transition levels <= |float_operations|::F64::from_i32(depth as i32) { true -> block configure(application, length, threshold, levels, depth), _ -> invalid(application) }
+        transition levels <= |float_operations|::F64::from_i32(depth as i32) { true -> blocks? configure(application, length, threshold, levels, depth), _ -> invalid(application) }
     }
-    machine configure(application: @mutable Application, length: f64, threshold: f64, levels: f64, depth: i32 in Wrapping) {
+    machine configure(application: @mutable Application, length: f64, threshold: f64, levels: f64, depth: i32 in Wrapping) blocks? {
         let size: i32 in Saturating = |float_operations|::I32::from_f64(length);
         let selected: i32 in Saturating = |float_operations|::I32::from_f64(levels);
         application.length = size as -Saturating +Wrapping; application.levels = selected as -Saturating +Wrapping;
         application.depth = depth; application.threshold = threshold;
         application.index = 0; application.input_energy = 0.0;
-        transition { _ -> block read(application) }
+        transition { _ -> blocks? read(application) }
     }
-    machine read(application: @mutable Application) {
+    machine read(application: @mutable Application) blocks? {
         transition application.index >= 0 && application.index < application.length && application.index < 64 {
-            true -> block sample(application), _ -> block finish(application)
+            true -> blocks? sample(application), _ -> blocks? finish(application)
         }
     }
-    machine sample(application: @mutable Application) {
-        let value: |input|::Number = block |input|::number(@mutable application.reader);
-        transition value.valid { true -> block store(application, value.value), _ -> invalid(application) }
+    machine sample(application: @mutable Application) blocks? {
+        let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
+        transition value.valid { true -> blocks? store(application, value.value), _ -> invalid(application) }
     }
-    machine store(application: @mutable Application, value: f64) {
+    machine store(application: @mutable Application, value: f64) blocks? {
         application.original[application.index] = value;
         application.input_energy = application.input_energy + value * value;
         application.index = application.index + 1;
-        transition { _ -> block read(application) }
+        transition { _ -> blocks? read(application) }
     }
-    machine finish(application: @mutable Application) {
-        let complete: bool = block |input|::ended(@mutable application.reader);
+    machine finish(application: @mutable Application) blocks? {
+        let complete: bool = blocks? |input|::ended(@mutable application.reader);
         application.width = application.length;
         transition complete { true -> forward_stage(application), _ -> invalid(application) }
     }
@@ -220,7 +220,7 @@ requires index < 32
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Application;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

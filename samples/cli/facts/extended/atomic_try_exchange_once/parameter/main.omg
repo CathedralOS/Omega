@@ -23,7 +23,7 @@ machine mismatch(cells: @Cells) -> bool {
     let outcome: |layout|::AtomicTryExchangeOnceOutcome<u32> = cells.selected.try_exchange_once(9, 99, ReceivePublish, Receive);
     inspect_param(outcome, cells, false)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cells: Cells;
     transition probe(@cells) && mismatch(@cells) { true -> done(), _ -> bad() }
     machine done() {}

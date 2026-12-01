@@ -6,40 +6,40 @@ use super::program;
 const COMBINATOR_PRELUDE: &str = r#"
 boundary trait Clock {}
 
-data Step = machine(value: u32) -> u32 suspends blocks reaches Clock crashes none;
+data Step = machine(value: u32) -> u32 suspends? blocks? reaches Clock;
 
-machine apply<const Action: Step>(value: u32) -> u32 suspends blocks crashes none {
-    suspend block Action(value)
+machine apply<const Action: Step>(value: u32) -> u32 suspends? blocks? {
+    suspends? blocks? Action(value)
 }
 
-machine forward<const Selected: Step>(value: u32) -> u32 suspends blocks crashes none {
-    suspend block apply::<Selected>(value)
+machine forward<const Selected: Step>(value: u32) -> u32 suspends? blocks? {
+    suspends? blocks? apply::<Selected>(value)
 }
 
 machine compose<const First: Step, const Second: Step>(value: u32) -> u32
-suspends blocks crashes none {
-    let mid: u32 = suspend block First(value);
-    suspend block Second(mid)
+suspends? blocks? {
+    let mid: u32 = suspends? blocks? First(value);
+    suspends? blocks? Second(mid)
 }
 
 machine choose<const Left: Step, const Right: Step>(pick_left: bool, value: u32) -> u32
-suspends blocks crashes none {
+suspends? blocks? {
     transition pick_left {
-        true -> suspend block run_left(value),
-        false -> suspend block run_right(value)
+        true -> suspends? blocks? run_left(value),
+        false -> suspends? blocks? run_right(value)
     }
-    machine run_left(v: u32) -> u32 crashes none {
-        suspend block Left(v)
+    machine run_left(v: u32) -> u32 {
+        suspends? blocks? Left(v)
     }
-    machine run_right(v: u32) -> u32 crashes none {
-        suspend block Right(v)
+    machine run_right(v: u32) -> u32 {
+        suspends? blocks? Right(v)
     }
 }
 
-machine quiet(value: u32) -> u32 reaches none crashes none { value }
-machine sleeper(value: u32) -> u32 suspends reaches none crashes none { value }
-machine waiter(value: u32) -> u32 blocks reaches none crashes none { value }
-machine emitter(value: u32) -> u32 reaches Clock crashes none { value }
+machine quiet(value: u32) -> u32 reaches none { value }
+machine sleeper(value: u32) -> u32 suspends? reaches none { value }
+machine waiter(value: u32) -> u32 blocks? reaches none { value }
+machine emitter(value: u32) -> u32 reaches Clock { value }
 "#;
 
 #[test]
@@ -47,11 +47,11 @@ fn forward_preserves_reach_suspension_and_blocking_through_renamed_binders_and_r
     // Quiet selection specializes `forward` to quiet and `reaches none`.
     let quiet_program = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() reaches none crashes Trap {{
+machine main() reaches none crashes? Trap {{
     let out: u32 = forward::<quiet>(7u32);
     transition out == 7u32 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -158,8 +158,8 @@ machine main() reaches none crashes Trap {{
     // Suspending selection requires `suspend` at caller; omitting it is refused.
     let suspend_ok = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() suspends reaches none crashes none {{
-    let out: u32 = suspend forward::<sleeper>(1u32);
+machine main() suspends? reaches none {{
+    let out: u32 = suspends? forward::<sleeper>(1u32);
 }}
 "#
     );
@@ -168,7 +168,7 @@ machine main() suspends reaches none crashes none {{
 
     let suspend_missing = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() suspends reaches none crashes none {{
+machine main() suspends? reaches none {{
     let out: u32 = forward::<sleeper>(1u32);
 }}
 "#
@@ -180,8 +180,8 @@ machine main() suspends reaches none crashes none {{
     // Blocking selection requires `block` at caller; omitting it is refused.
     let block_ok = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() blocks reaches none crashes none {{
-    let out: u32 = block forward::<waiter>(1u32);
+machine main() blocks? reaches none {{
+    let out: u32 = blocks? forward::<waiter>(1u32);
 }}
 "#
     );
@@ -190,7 +190,7 @@ machine main() blocks reaches none crashes none {{
 
     let block_missing = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() blocks reaches none crashes none {{
+machine main() blocks? reaches none {{
     let out: u32 = forward::<waiter>(1u32);
 }}
 "#
@@ -202,7 +202,7 @@ machine main() blocks reaches none crashes none {{
     // Service-reaching selection propagates `Clock`; `reaches none` caller is refused.
     let reach_ok = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() reaches Clock crashes none {{
+machine main() reaches Clock {{
     let out: u32 = forward::<emitter>(1u32);
 }}
 "#
@@ -212,7 +212,7 @@ machine main() reaches Clock crashes none {{
 
     let reach_exceeded = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() reaches none crashes none {{
+machine main() reaches none {{
     let out: u32 = forward::<emitter>(1u32);
 }}
 "#
@@ -227,12 +227,12 @@ fn compose_and_choose_combine_binder_reach_suspension_and_blocking() {
     // Both quiet -> quiet and `reaches none`.
     let quiet_both = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() reaches none crashes Trap {{
+machine main() reaches none crashes? Trap {{
     let a: u32 = compose::<quiet, quiet>(3u32);
     let b: u32 = choose::<quiet, quiet>(true, 4u32);
     transition a == 3u32 && b == 4u32 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -241,8 +241,8 @@ machine main() reaches none crashes Trap {{
     // `compose::<sleeper, waiter>` requires both `suspend` and `block`.
     let composed_both = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() suspends blocks reaches none crashes none {{
-    let out: u32 = suspend block compose::<sleeper, waiter>(1u32);
+machine main() suspends? blocks? reaches none {{
+    let out: u32 = suspends? blocks? compose::<sleeper, waiter>(1u32);
 }}
 "#
     );
@@ -255,7 +255,7 @@ machine main() suspends blocks reaches none crashes none {{
     ] {
         let missing_marker = format!(
             r#"{COMBINATOR_PRELUDE}
-machine main() suspends blocks reaches none crashes none {{
+machine main() suspends? blocks? reaches none {{
     let out: u32 = {marker} compose::<sleeper, waiter>(1u32);
 }}
 "#
@@ -268,7 +268,7 @@ machine main() suspends blocks reaches none crashes none {{
     // `choose::<quiet, sleeper>(true, 1u32)` still statically suspends even on the quiet arm.
     let choose_suspends_missing = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() suspends reaches none crashes none {{
+machine main() suspends? reaches none {{
     let out: u32 = choose::<quiet, sleeper>(true, 1u32);
 }}
 "#
@@ -280,7 +280,7 @@ machine main() suspends reaches none crashes none {{
     // `choose::<emitter, quiet>` reaches `Clock`; `reaches none` caller is refused.
     let choose_reach_exceeded = format!(
         r#"{COMBINATOR_PRELUDE}
-machine main() reaches none crashes none {{
+machine main() reaches none {{
     let out: u32 = choose::<emitter, quiet>(false, 1u32);
 }}
 "#
@@ -294,18 +294,18 @@ machine main() reaches none crashes none {{
 fn recursive_wrapper_converges_on_binder_reach_and_blocking() {
     let prelude = format!(
         r#"{COMBINATOR_PRELUDE}
-data SyncStep = machine(value: u32) -> u32 blocks reaches Clock crashes none;
+data SyncStep = machine(value: u32) -> u32 blocks? reaches Clock;
 machine repeat<const Action: SyncStep>(remaining: u32, value: u32) -> u32
-blocks crashes none {{
+blocks? {{
     transition remaining == 0u32 {{
         true -> value,
-        false -> block step(remaining, value)
+        false -> blocks? step(remaining, value)
     }}
     machine step(r: u32, v: u32) -> u32
     requires r > 0u32
-    crashes none {{
-        let next: u32 = block Action(v);
-        transition {{ _ -> block repeat::<Action>(r - 1u32, next) }}
+     {{
+        let next: u32 = blocks? Action(v);
+        transition {{ _ -> blocks? repeat::<Action>(r - 1u32, next) }}
     }}
 }}
 "#
@@ -313,11 +313,11 @@ blocks crashes none {{
 
     let quiet_run = format!(
         r#"{prelude}
-machine main() reaches none crashes Trap {{
+machine main() reaches none crashes? Trap {{
     let out: u32 = repeat::<quiet>(3u32, 9u32);
     transition out == 9u32 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -325,8 +325,8 @@ machine main() reaches none crashes Trap {{
 
     let block_ok = format!(
         r#"{prelude}
-machine main() blocks reaches none crashes none {{
-    let out: u32 = block repeat::<waiter>(2u32, 1u32);
+machine main() blocks? reaches none {{
+    let out: u32 = blocks? repeat::<waiter>(2u32, 1u32);
 }}
 "#
     );
@@ -335,7 +335,7 @@ machine main() blocks reaches none crashes none {{
 
     let block_missing = format!(
         r#"{prelude}
-machine main() blocks reaches none crashes none {{
+machine main() blocks? reaches none {{
     let out: u32 = repeat::<waiter>(2u32, 1u32);
 }}
 "#
@@ -346,7 +346,7 @@ machine main() blocks reaches none crashes none {{
 
     let reach_exceeded = format!(
         r#"{prelude}
-machine main() reaches none crashes none {{
+machine main() reaches none {{
     let out: u32 = repeat::<emitter>(2u32, 1u32);
 }}
 "#
@@ -359,16 +359,16 @@ machine main() reaches none crashes none {{
 #[test]
 fn authored_operational_ceiling_remains_conservative_for_unused_binder() {
     let base = r#"
-data Step = machine(value: u32) -> u32 suspends blocks reaches none crashes none;
-machine idle<const Unused: Step>(value: u32) -> u32 suspends reaches none crashes none {
+data Step = machine(value: u32) -> u32 suspends? blocks? reaches none;
+machine idle<const Unused: Step>(value: u32) -> u32 suspends? reaches none {
     value
 }
-machine quiet(value: u32) -> u32 reaches none crashes none { value }
+machine quiet(value: u32) -> u32 reaches none { value }
 "#;
     let ok = format!(
         r#"{base}
-machine main() suspends reaches none crashes none {{
-    let out: u32 = suspend idle::<quiet>(4u32);
+machine main() suspends? reaches none {{
+    let out: u32 = suspends? idle::<quiet>(4u32);
 }}
 "#
     );
@@ -377,7 +377,7 @@ machine main() suspends reaches none crashes none {{
 
     let missing_suspend = format!(
         r#"{base}
-machine main() suspends reaches none crashes none {{
+machine main() suspends? reaches none {{
     let out: u32 = idle::<quiet>(4u32);
 }}
 "#
@@ -390,26 +390,26 @@ machine main() suspends reaches none crashes none {{
 #[test]
 fn imported_forwarding_wrappers_preserve_binder_dependencies_across_modules() {
     let module_a = r#"
-public data Step = machine(value: u32) -> u32 suspends blocks reaches none crashes none;
-public machine apply<const Action: Step>(value: u32) -> u32 suspends blocks crashes none {
-    suspend block Action(value)
+public data Step = machine(value: u32) -> u32 suspends? blocks? reaches none;
+public machine apply<const Action: Step>(value: u32) -> u32 suspends? blocks? {
+    suspends? blocks? Action(value)
 }
 "#;
     let module_b = r#"
 use a.omg;
 public machine forward<const Selected: |a|::Step>(value: u32) -> u32
-suspends blocks crashes none {
-    suspend block |a|::apply::<Selected>(value)
+suspends? blocks? {
+    suspends? blocks? |a|::apply::<Selected>(value)
 }
 "#;
     let main_quiet = r#"
 use b.omg;
-machine quiet(value: u32) -> u32 reaches none crashes none { value }
-machine main() reaches none crashes Trap {
+machine quiet(value: u32) -> u32 reaches none { value }
+machine main() reaches none crashes? Trap {
     let out: u32 = |b|::forward::<quiet>(5u32);
     transition out == 5u32 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     let scratch_ok = program::project::stage(
@@ -425,8 +425,8 @@ machine main() reaches none crashes Trap {
 
     let main_sleeper_missing = r#"
 use b.omg;
-machine sleeper(value: u32) -> u32 suspends reaches none crashes none { value }
-machine main() suspends reaches none crashes none {
+machine sleeper(value: u32) -> u32 suspends? reaches none { value }
+machine main() suspends? reaches none {
     let out: u32 = |b|::forward::<sleeper>(5u32);
 }
 "#;
@@ -445,21 +445,21 @@ machine main() suspends reaches none crashes none {
 
 const CRASH_PRELUDE: &str = r#"
 data OpenStep = machine(value: u32) -> u32 reaches none;
-data TrapStep = machine(value: u32) -> u32 reaches none crashes Trap;
-data SafeStep = machine(value: u32) -> u32 reaches none crashes none;
+data TrapStep = machine(value: u32) -> u32 reaches none crashes? Trap;
+data SafeStep = machine(value: u32) -> u32 reaches none;
 
 public machine crash_apply<const Action: OpenStep>(value: u32) -> u32
-reaches none crashes Trap crashes Abort {
+reaches none crashes? Trap crashes? Abort {
     Action(value)
 }
 
 public machine crash_forward<const Selected: OpenStep>(value: u32) -> u32
-reaches none crashes Trap crashes Abort {
+reaches none crashes? Trap crashes? Abort {
     crash_apply::<Selected>(value)
 }
 
 public machine crash_compose<const First: OpenStep, const Second: OpenStep>(value: u32) -> u32
-reaches none crashes Trap crashes Abort {
+reaches none crashes? Trap crashes? Abort {
     let mid: u32 = First(value);
     Second(mid)
 }
@@ -468,7 +468,7 @@ public machine crash_choose<const Left: OpenStep, const Right: OpenStep>(
     pick_left: bool,
     value: u32
 ) -> u32
-reaches none crashes Trap crashes Abort {
+reaches none crashes? Trap crashes? Abort {
     transition pick_left {
         true -> run_left(value),
         false -> run_right(value)
@@ -482,20 +482,20 @@ machine open_private<const Action: OpenStep>(value: u32) -> u32 {
 }
 
 public machine crash_idle<const Unused: TrapStep>(value: u32) -> u32
-reaches none crashes Trap {
+reaches none crashes? Trap {
     value
 }
 
-machine safe(value: u32) -> u32 reaches none crashes none { value }
-machine trapper(value: u32) -> u32 reaches none crashes Trap {
+machine safe(value: u32) -> u32 reaches none { value }
+machine trapper(value: u32) -> u32 reaches none crashes? Trap {
     transition value == 0u32 { true -> bad(), false -> ok(value) }
-    machine bad() -> u32 crashes Trap { crash Trap; }
-    machine ok(v: u32) -> u32 crashes none { v }
+    machine bad() -> u32 crashes? Trap { crash Trap; }
+    machine ok(v: u32) -> u32 { v }
 }
-machine aborter(value: u32) -> u32 reaches none crashes Abort {
+machine aborter(value: u32) -> u32 reaches none crashes? Abort {
     transition value == 0u32 { true -> bad(), false -> ok(value) }
-    machine bad() -> u32 crashes Abort { crash Abort; }
-    machine ok(v: u32) -> u32 crashes none { v }
+    machine bad() -> u32 crashes? Abort { crash Abort; }
+    machine ok(v: u32) -> u32 { v }
 }
 "#;
 
@@ -505,17 +505,17 @@ fn crash_dependencies_specialize_through_forward_compose_and_choose_and_refuse_t
     // and private inferred wrappers over deferred `OpenStep` to crash-free.
     let safe_program = format!(
         r#"{CRASH_PRELUDE}
-machine checked_safe() -> u32 reaches none crashes none {{
+machine checked_safe() -> u32 reaches none {{
     let a: u32 = crash_forward::<safe>(1u32);
     let b: u32 = crash_compose::<safe, safe>(a);
     let c: u32 = crash_choose::<safe, safe>(true, b);
     open_private::<safe>(c)
 }}
-machine main() reaches none crashes Trap {{
+machine main() reaches none crashes? Trap {{
     let out: u32 = checked_safe();
     transition out == 1u32 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -595,7 +595,7 @@ machine main() reaches none crashes Trap {{
     // `crashes Trap`, rejected by `crashes none` and by `crashes Abort`).
     let trap_ok = format!(
         r#"{CRASH_PRELUDE}
-machine main() reaches none crashes Trap {{
+machine main() reaches none crashes? Trap {{
     let a: u32 = crash_forward::<trapper>(1u32);
     let b: u32 = crash_compose::<safe, trapper>(a);
     let c: u32 = crash_choose::<safe, trapper>(true, b);
@@ -608,7 +608,7 @@ machine main() reaches none crashes Trap {{
 
     for (label, caller_clause, call_expr) in [
         (
-            "forward trapper in crashes none",
+            "forward trapper in",
             "crashes none",
             "crash_forward::<trapper>(1u32)",
         ),
@@ -623,22 +623,22 @@ machine main() reaches none crashes Trap {{
             "crash_forward::<aborter>(1u32)",
         ),
         (
-            "compose trapper in crashes none",
+            "compose trapper in",
             "crashes none",
             "crash_compose::<safe, trapper>(1u32)",
         ),
         (
-            "choose trapper in crashes none",
+            "choose trapper in",
             "crashes none",
             "crash_choose::<safe, trapper>(true, 1u32)",
         ),
         (
-            "private open trapper in crashes none",
+            "private open trapper in",
             "crashes none",
             "open_private::<trapper>(1u32)",
         ),
         (
-            "conservative authored crash_idle in crashes none",
+            "conservative authored crash_idle in",
             "crashes none",
             "crash_idle::<safe>(1u32)",
         ),
@@ -661,7 +661,7 @@ machine main() reaches none {caller_clause} {{
 public machine bad_public<const Action: OpenStep>(value: u32) -> u32 reaches none {{
     Action(value)
 }}
-machine main() reaches none crashes none {{
+machine main() reaches none {{
     let out: u32 = bad_public::<safe>(1u32);
 }}
 "#
@@ -672,10 +672,10 @@ machine main() reaches none crashes none {{
     // `crashes none` requirement rejects a trapping callback.
     let safe_bound_rejected = format!(
         r#"{CRASH_PRELUDE}
-machine needs_safe<const Action: SafeStep>(value: u32) -> u32 reaches none crashes none {{
+machine needs_safe<const Action: SafeStep>(value: u32) -> u32 reaches none {{
     Action(value)
 }}
-machine main() reaches none crashes Trap {{
+machine main() reaches none crashes? Trap {{
     let out: u32 = needs_safe::<trapper>(1u32);
 }}
 "#
@@ -686,10 +686,10 @@ machine main() reaches none crashes Trap {{
     // `crashes Trap` requirement rejects an aborting callback.
     let trap_bound_rejects_abort = format!(
         r#"{CRASH_PRELUDE}
-machine needs_trap<const Action: TrapStep>(value: u32) -> u32 reaches none crashes Trap {{
+machine needs_trap<const Action: TrapStep>(value: u32) -> u32 reaches none crashes? Trap {{
     Action(value)
 }}
-machine main() reaches none crashes Trap crashes Abort {{
+machine main() reaches none crashes? Trap crashes? Abort {{
     let out: u32 = needs_trap::<aborter>(1u32);
 }}
 "#
@@ -701,30 +701,30 @@ machine main() reaches none crashes Trap crashes Abort {{
 #[test]
 fn guarded_crash_composition_uses_requirement_guarantee_not_selected_body() {
     let positive_requirement = r#"
-data PositiveStep = machine(value: u32) -> u32 ensures result > 0u32 reaches none crashes none;
-data NonZeroStep = machine(value: u32) -> u32 reaches none crashes Trap value == 0u32;
+data PositiveStep = machine(value: u32) -> u32 ensures result > 0u32 reaches none;
+data NonZeroStep = machine(value: u32) -> u32 reaches none crashes? Trap value == 0u32;
 
 machine compose_checked<const F: PositiveStep, const G: NonZeroStep>(value: u32) -> u32
-reaches none crashes none {
+reaches none {
     let mid: u32 = F(value);
     G(mid)
 }
 
-machine plus_one(value: u32) -> u32 ensures result > 0u32 reaches none crashes none {
+machine plus_one(value: u32) -> u32 ensures result > 0u32 reaches none {
     transition value < 100u32 { true -> small(value), false -> cap() }
-    machine small(v: u32) -> u32 requires v < 100u32 ensures result > 0u32 crashes none { v + 1u32 }
-    machine cap() -> u32 ensures result > 0u32 crashes none { 1u32 }
+    machine small(v: u32) -> u32 requires v < 100u32 ensures result > 0u32 { v + 1u32 }
+    machine cap() -> u32 ensures result > 0u32 { 1u32 }
 }
-machine guard_zero(value: u32) -> u32 reaches none crashes Trap value == 0u32 {
+machine guard_zero(value: u32) -> u32 reaches none crashes? Trap value == 0u32 {
     transition value == 0u32 { true -> bad(), false -> ok(value) }
-    machine bad() -> u32 crashes Trap { crash Trap; }
-    machine ok(v: u32) -> u32 crashes none { v }
+    machine bad() -> u32 crashes? Trap { crash Trap; }
+    machine ok(v: u32) -> u32 { v }
 }
-machine main() reaches none crashes Trap {
+machine main() reaches none crashes? Trap {
     let out: u32 = compose_checked::<plus_one, guard_zero>(4u32);
     transition out == 5u32 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(positive_requirement);
@@ -732,29 +732,29 @@ machine main() reaches none crashes Trap {
     // Negative twin: when `F`'s requirement omits `ensures result > 0u32`,
     // `plus_one`'s stronger published guarantee must NOT discharge `compose_checked`.
     let weak_requirement = positive_requirement.replace(
-        "data PositiveStep = machine(value: u32) -> u32 ensures result > 0u32 reaches none crashes none;",
-        "data PositiveStep = machine(value: u32) -> u32 reaches none crashes none;",
+        "data PositiveStep = machine(value: u32) -> u32 ensures result > 0u32 reaches none;",
+        "data PositiveStep = machine(value: u32) -> u32 reaches none;",
     );
     let (output, report) = program::invoke(&weak_requirement, &["--check"]);
     assert!(!output.status.success(), "{report}");
 }
 
 const TERMINATION_PRELUDE: &str = r#"
-data SilentStep = machine(value: u32) -> u32 reaches none crashes none;
-data TermStep = machine(value: u32) -> u32 reaches none crashes none terminates;
+data SilentStep = machine(value: u32) -> u32 reaches none;
+data TermStep = machine(value: u32) -> u32 reaches none;
 
 public machine term_apply<const Action: SilentStep>(value: u32) -> u32
-reaches none crashes none terminates {
+reaches none {
     Action(value)
 }
 
 public machine term_forward<const Selected: SilentStep>(value: u32) -> u32
-reaches none crashes none terminates {
+reaches none {
     term_apply::<Selected>(value)
 }
 
 public machine term_compose<const First: SilentStep, const Second: SilentStep>(value: u32) -> u32
-reaches none crashes none terminates {
+reaches none {
     let mid: u32 = First(value);
     Second(mid)
 }
@@ -763,7 +763,7 @@ public machine term_choose<const Left: SilentStep, const Right: SilentStep>(
     pick_left: bool,
     value: u32
 ) -> u32
-reaches none crashes none terminates {
+reaches none {
     transition pick_left {
         true -> run_left(value),
         false -> run_right(value)
@@ -772,13 +772,13 @@ reaches none crashes none terminates {
     machine run_right(v: u32) -> u32 { Right(v) }
 }
 
-machine omits_term<const Action: SilentStep>(value: u32) -> u32 reaches none crashes none {
+machine omits_term<const Action: SilentStep>(value: u32) -> u32 reaches none {
     Action(value)
 }
 
-machine promising(value: u32) -> u32 reaches none crashes none terminates { value }
-machine silent_acyclic(value: u32) -> u32 reaches none crashes none { value }
-machine divergent(value: u32) -> u32 reaches none crashes none {
+machine promising(value: u32) -> u32 reaches none { value }
+machine silent_acyclic(value: u32) -> u32 reaches none { value }
+machine divergent(value: u32) -> u32 reaches none {
     transition { _ -> divergent(value) }
 }
 "#;
@@ -789,16 +789,16 @@ fn termination_premises_propagate_through_forward_compose_and_choose_and_refuse_
     // compose, and choose, satisfying a `terminates` caller and running cleanly.
     let promising_program = format!(
         r#"{TERMINATION_PRELUDE}
-machine checked_terminates() -> u32 reaches none crashes none terminates {{
+machine checked_terminates() -> u32 reaches none {{
     let a: u32 = term_forward::<promising>(2u32);
     let b: u32 = term_compose::<promising, promising>(a);
     term_choose::<promising, promising>(true, b)
 }}
-machine main() reaches none crashes Trap {{
+machine main() reaches none crashes? Trap {{
     let out: u32 = checked_terminates();
     transition out == 2u32 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -914,7 +914,7 @@ machine main() reaches none crashes Trap {{
     // admissible when the caller does not require `terminates`.
     let silent_admissible = format!(
         r#"{TERMINATION_PRELUDE}
-machine main() reaches none crashes none {{
+machine main() reaches none {{
     let a: u32 = term_forward::<silent_acyclic>(1u32);
     let b: u32 = term_compose::<promising, silent_acyclic>(a);
     let c: u32 = term_choose::<promising, silent_acyclic>(true, b);
@@ -948,7 +948,7 @@ machine main() reaches none crashes none {{
     ] {
         let rejected = format!(
             r#"{TERMINATION_PRELUDE}
-machine main() reaches none crashes none terminates {{
+machine main() reaches none {{
     let out: u32 = {call_expr};
 }}
 "#
@@ -961,10 +961,10 @@ machine main() reaches none crashes none terminates {{
     let strict_req_rejected = format!(
         r#"{TERMINATION_PRELUDE}
 machine needs_term<const Action: TermStep>(value: u32) -> u32
-reaches none crashes none terminates {{
+reaches none {{
     Action(value)
 }}
-machine main() reaches none crashes none {{
+machine main() reaches none {{
     let out: u32 = needs_term::<silent_acyclic>(1u32);
 }}
 "#
@@ -976,11 +976,11 @@ machine main() reaches none crashes none {{
     let fixed_divergent = format!(
         r#"{TERMINATION_PRELUDE}
 machine bad_term<const Action: SilentStep>(value: u32) -> u32
-reaches none crashes none terminates {{
+reaches none {{
     let d: u32 = divergent(value);
     Action(d)
 }}
-machine main() reaches none crashes none {{
+machine main() reaches none {{
     let out: u32 = bad_term::<promising>(1u32);
 }}
 "#
@@ -999,13 +999,13 @@ public data Nondecreasing = machine(value: u64) -> u64
     requires value < 100u64
     ensures result >= value
     reaches none
-    crashes none;
+;
 
 public machine forward<const F: Nondecreasing>(x: u64) -> u64
 requires x < 100u64
 ensures F::ensures(x, result)
 reaches none
-crashes none {
+ {
     F(x)
 }
 
@@ -1013,7 +1013,7 @@ public machine forward_again<const Selected: Nondecreasing>(x: u64) -> u64
 requires x < 100u64
 ensures Selected::ensures(x, result)
 reaches none
-crashes none {
+ {
     forward::<Selected>(x)
 }
 
@@ -1024,7 +1024,7 @@ public machine choose_rel<const Left: Nondecreasing, const Right: Nondecreasing>
 requires x < 100u64
 ensures (pick_left && Left::ensures(x, result)) || (!pick_left && Right::ensures(x, result))
 reaches none
-crashes none {
+ {
     transition pick_left {
         true -> Left(x),
         false -> Right(x)
@@ -1035,7 +1035,7 @@ machine inc(value: u64) -> u64
 requires value < 100u64
 ensures result == value + 1u64
 reaches none
-crashes none {
+ {
     value + 1u64
 }
 
@@ -1043,14 +1043,14 @@ machine plus_two(value: u64) -> u64
 requires value < 100u64
 ensures result == value + 2u64
 reaches none
-crashes none {
+ {
     value + 2u64
 }
 
-machine require_five(v: u64) requires v == 5u64 reaches none crashes none {}
-machine require_six(v: u64) requires v == 6u64 reaches none crashes none {}
+machine require_five(v: u64) requires v == 5u64 reaches none {}
+machine require_six(v: u64) requires v == 6u64 reaches none {}
 
-machine main() reaches none crashes none {
+machine main() reaches none {
     let a: u64 = forward::<inc>(4u64);
     require_five(a);
     let b: u64 = forward_again::<inc>(4u64);
@@ -1068,13 +1068,13 @@ public data Nondecreasing = machine(value: u64) -> u64
     requires value < 100u64
     ensures result >= value
     reaches none
-    crashes none;
+;
 
 public machine forward<const F: Nondecreasing>(x: u64) -> u64
 requires x < 100u64
 ensures F::ensures(x, result)
 reaches none
-crashes none {
+ {
     F(x)
 }
 
@@ -1082,13 +1082,13 @@ machine opaque_inc(value: u64) -> u64
 requires value < 100u64
 ensures result >= value
 reaches none
-crashes none {
+ {
     value + 1u64
 }
 
-machine require_five(v: u64) requires v == 5u64 reaches none crashes none {}
+machine require_five(v: u64) requires v == 5u64 reaches none {}
 
-machine main() reaches none crashes none {
+machine main() reaches none {
     let a: u64 = forward::<opaque_inc>(4u64);
     require_five(a);
 }
@@ -1102,13 +1102,13 @@ public data Nondecreasing = machine(value: u64) -> u64
     requires value < 100u64
     ensures result >= value
     reaches none
-    crashes none;
+;
 
 public machine bad_forward<const F: Nondecreasing>(x: u64) -> u64
 requires x < 100u64
 ensures result == x + 1u64
 reaches none
-crashes none {
+ {
     F(x)
 }
 
@@ -1116,11 +1116,11 @@ machine inc(value: u64) -> u64
 requires value < 100u64
 ensures result == value + 1u64
 reaches none
-crashes none {
+ {
     value + 1u64
 }
 
-machine main() reaches none crashes none {
+machine main() reaches none {
     let a: u64 = bad_forward::<inc>(4u64);
 }
 "#;
@@ -1134,13 +1134,13 @@ public data Nondecreasing = machine(value: u64) -> u64
     requires value < 100u64
     ensures result >= value
     reaches none
-    crashes none;
+;
 
 public machine discard_bad<const F: Nondecreasing>(x: u64) -> u64
 requires x < 100u64
 ensures F::ensures(x, result)
 reaches none
-crashes none {
+ {
     _ = F(x);
     0u64
 }
@@ -1149,11 +1149,11 @@ machine inc(value: u64) -> u64
 requires value < 100u64
 ensures result == value + 1u64
 reaches none
-crashes none {
+ {
     value + 1u64
 }
 
-machine main() reaches none crashes none {
+machine main() reaches none {
     let a: u64 = discard_bad::<inc>(4u64);
 }
 "#;
@@ -1166,12 +1166,12 @@ public data Nondecreasing = machine(value: u64) -> u64
     requires value < 100u64
     ensures result >= value
     reaches none
-    crashes none;
+;
 
 public machine bad_runtime<const F: Nondecreasing>(x: u64) -> bool
 requires x < 100u64
 reaches none
-crashes none {
+ {
     F::ensures(x, x)
 }
 
@@ -1179,11 +1179,11 @@ machine inc(value: u64) -> u64
 requires value < 100u64
 ensures result == value + 1u64
 reaches none
-crashes none {
+ {
     value + 1u64
 }
 
-machine main() reaches none crashes none {
+machine main() reaches none {
     let b: bool = bad_runtime::<inc>(4u64);
 }
 "#;
@@ -1195,12 +1195,12 @@ public data Nondecreasing = machine(value: u64) -> u64
     requires value < 100u64
     ensures result >= value
     reaches none
-    crashes none;
+;
 
 public machine bad_proj<const F: Nondecreasing>(x: u64) -> u64
 requires F::requires(x)
 reaches none
-crashes none {
+ {
     F(x)
 }
 
@@ -1208,11 +1208,11 @@ machine inc(value: u64) -> u64
 requires value < 100u64
 ensures result == value + 1u64
 reaches none
-crashes none {
+ {
     value + 1u64
 }
 
-machine main() reaches none crashes none {
+machine main() reaches none {
     let a: u64 = bad_proj::<inc>(4u64);
 }
 "#;
@@ -1230,7 +1230,7 @@ public data SmallStep = machine(value: u64) -> u64
     requires value < 50u64
     ensures result < 50u64
     reaches none
-    crashes none;
+;
 
 public data StepChain {
     mid: u64;
@@ -1241,7 +1241,7 @@ public machine chain<const F: SmallStep, const G: SmallStep>(x: u64) -> StepChai
 requires x < 50u64
 ensures F::ensures(x, result.mid) && G::ensures(result.mid, result.out)
 reaches none
-crashes none {
+ {
     let mid: u64 = F(x);
     let out: u64 = G(mid);
     StepChain { mid: mid, out: out }
@@ -1252,10 +1252,10 @@ requires value < 50u64
 ensures (value < 49u64 && result == value + 1u64) || (value == 49u64 && result == 49u64)
 ensures result < 50u64
 reaches none
-crashes none {
+ {
     transition value < 49u64 { true -> ok(value), false -> stay() }
-    machine ok(v: u64) -> u64 requires v < 49u64 ensures result == v + 1u64 && result < 50u64 crashes none { v + 1u64 }
-    machine stay() -> u64 ensures result == 49u64 && result < 50u64 crashes none { 49u64 }
+    machine ok(v: u64) -> u64 requires v < 49u64 ensures result == v + 1u64 && result < 50u64 { v + 1u64 }
+    machine stay() -> u64 ensures result == 49u64 && result < 50u64 { 49u64 }
 }
 
 machine dbl_small(value: u64) -> u64
@@ -1263,15 +1263,15 @@ requires value < 50u64
 ensures (value < 25u64 && result == value + value) || (value >= 25u64 && result == 49u64)
 ensures result < 50u64
 reaches none
-crashes none {
+ {
     transition value < 25u64 { true -> dbl(value), false -> cap() }
-    machine dbl(v: u64) -> u64 requires v < 25u64 ensures result == v + v && result < 50u64 crashes none { v + v }
-    machine cap() -> u64 ensures result == 49u64 && result < 50u64 crashes none { 49u64 }
+    machine dbl(v: u64) -> u64 requires v < 25u64 ensures result == v + v && result < 50u64 { v + v }
+    machine cap() -> u64 ensures result == 49u64 && result < 50u64 { 49u64 }
 }
 
-machine require_ten(v: u64) requires v == 10u64 reaches none crashes none {}
+machine require_ten(v: u64) requires v == 10u64 reaches none {}
 
-machine main() reaches none crashes none {
+machine main() reaches none {
     let pair: StepChain = chain::<inc_small, dbl_small>(4u64);
     require_ten(pair.out);
 }
@@ -1284,13 +1284,13 @@ public data SmallStep = machine(value: u64) -> u64
     requires value < 50u64
     ensures result < 50u64
     reaches none
-    crashes none;
+;
 
 public machine bad_collapse<const F: SmallStep>(x: u64) -> u64
 requires x < 50u64
 ensures F::ensures(x, result)
 reaches none
-crashes none {
+ {
     let mid: u64 = F(x);
     F(mid)
 }
@@ -1299,9 +1299,9 @@ machine id(value: u64) -> u64
 requires value < 50u64
 ensures result == value
 reaches none
-crashes none { value }
+ { value }
 
-machine main() reaches none crashes none {
+machine main() reaches none {
     let out: u64 = bad_collapse::<id>(4u64);
 }
 "#;
@@ -1313,12 +1313,12 @@ machine main() reaches none crashes none {
 public data AnyStep = machine(value: u64) -> u64
     requires value < 50u64
     reaches none
-    crashes none;
+;
 
 public machine unclosed<const F: AnyStep, const G: AnyStep>(x: u64) -> u64
 requires x < 50u64
 reaches none
-crashes none {
+ {
     let mid: u64 = F(x);
     G(mid)
 }
@@ -1327,9 +1327,9 @@ machine id(value: u64) -> u64
 requires value < 50u64
 ensures result == value
 reaches none
-crashes none { value }
+ { value }
 
-machine main() reaches none crashes none {
+machine main() reaches none {
     let out: u64 = unclosed::<id, id>(4u64);
 }
 "#;
@@ -1347,8 +1347,8 @@ public machine forward_open<const F: MaybeCrashStep>(x: u64) -> u64
 requires x < 100u64
 ensures F::ensures(x, result)
 reaches none
-crashes Trap
-crashes Abort {
+crashes? Trap
+crashes? Abort {
     F(x)
 }
 
@@ -1356,15 +1356,15 @@ machine trap_or_inc(value: u64) -> u64
 requires value < 100u64
 ensures result == value + 1u64
 reaches none
-crashes Trap {
+crashes? Trap {
     transition value == 0u64 { true -> bad(), false -> ok(value) }
-    machine bad() -> u64 crashes Trap { crash Trap; }
-    machine ok(v: u64) -> u64 requires v < 100u64 ensures result == v + 1u64 crashes none { v + 1u64 }
+    machine bad() -> u64 crashes? Trap { crash Trap; }
+    machine ok(v: u64) -> u64 requires v < 100u64 ensures result == v + 1u64 { v + 1u64 }
 }
 
-machine require_five(v: u64) requires v == 5u64 reaches none crashes none {}
+machine require_five(v: u64) requires v == 5u64 reaches none {}
 
-machine main() reaches none crashes Trap {
+machine main() reaches none crashes? Trap {
     let out: u64 = forward_open::<trap_or_inc>(4u64);
     require_five(out);
 }

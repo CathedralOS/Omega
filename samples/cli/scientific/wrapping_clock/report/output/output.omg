@@ -8,7 +8,7 @@ use {system}/console.omg;
 // At most 19 digits cover every accepted nonnegative i64 magnitude. Byte output
 // avoids inventing a Utf8 proof for a mutable text carrier.
 public machine number(value: i64 in Wrapping) reaches |process_authority|::StandardOutput
-crashes Trap
+crashes? Trap
 {
     let mutable digits: [i32 in Wrapping; 19];
     transition value < 0 {
@@ -52,7 +52,7 @@ crashes Trap
 }
 
 public machine report(acquisition: @|model|::Acquisition) reaches |process_authority|::StandardOutput
-crashes Trap
+crashes? Trap
 {
     transition { _ -> row(acquisition, 0 as i64 +Wrapping) }
     machine row(acquisition: @|model|::Acquisition, index: i64 in Wrapping) {

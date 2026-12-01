@@ -7,11 +7,11 @@ use crate::tests::*;
 fn conformance(inline: bool, required: &str, supplied: &str, caller: &str) -> String {
     let implementation = if inline {
         format!(
-            "Stops satisfies Answer {{ machine answer() -> u32 crashes Trap {supplied} {{ crash Trap; }} }}"
+            "Stops satisfies Answer {{ machine answer() -> u32 crashes? Trap {supplied} {{ crash Trap; }} }}"
         )
     } else {
         format!(
-            "machine stopped() -> u32 satisfies Answer::answer crashes Trap {supplied} {{ crash Trap; }}"
+            "machine stopped() -> u32 satisfies Answer::answer crashes? Trap {supplied} {{ crash Trap; }}"
         )
     };
     let target = if inline { "Stops::answer" } else { "stopped" };
@@ -78,7 +78,7 @@ fn a_hidden_body_still_contributes_its_deferred_crash_route() {
     let verdicts = judge_build_all(
         "trait Answer { machine answer() -> u32; }\n\
          Stops satisfies Answer { machine answer() -> u32 { crash Trap; } }\n\
-         machine build_entry() crashes none { let value: u32 = Stops::answer(); }",
+         machine build_entry() { let value: u32 = Stops::answer(); }",
     );
     let [Ok(RouteVerdict::Rejected { unproved, .. }), witnesses @ ..] = &verdicts[..] else {
         panic!("the member's deferred crash still needs caller coverage");

@@ -22,7 +22,7 @@ machine consume(packet: Packet) -> u64 {
 }
 machine forward(packet: Packet) -> Packet { packet }
 machine evaluate(packet: Packet) -> u64 { consume(forward(packet)) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable counter: u64 = 0;
     let first: u64 = evaluate(select(Choice::First, @mutable counter));
     let second: u64 = evaluate(select(Choice::Second, @mutable counter));

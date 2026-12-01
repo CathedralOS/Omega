@@ -4,7 +4,7 @@ machine replace(owner: @mutable Item) {
     $owner = replacement;
 }
 machine consume(item: Item) { }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable item: Item = Item { value: 3 };
     replace(@mutable item);
     transition item.value == 7 {

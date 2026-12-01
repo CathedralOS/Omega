@@ -26,30 +26,30 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     add(main, 40 as +Saturating);   // 120, saturates to 100
 
     transition main.counter.value == 100 {
-        true -> block good_msg(main),
-        _ -> block not_hundred(main)
+        true -> blocks? good_msg(main),
+        _ -> blocks? not_hundred(main)
     }
-    machine good_msg(main: @mutable Main) {
+    machine good_msg(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: counter saturated at the bound, value == 100 (exit 70)");
-        transition { _ -> block report(main, 70) }
+        transition { _ -> blocks? report(main, 70) }
     }
-    machine not_hundred(main: @mutable Main) {
+    machine not_hundred(main: @mutable Main) blocks? {
         transition main.counter.value == 120 {
-            true -> block bad_sat_msg(main),   // saturation didn't apply
-            _ -> block bad_other_msg(main)    // some other wrong value
+            true -> blocks? bad_sat_msg(main),   // saturation didn't apply
+            _ -> blocks? bad_other_msg(main)    // some other wrong value
         }
     }
-    machine bad_sat_msg(main: @mutable Main) {
+    machine bad_sat_msg(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: counter reached 120 -- saturation did not apply (exit 81)");
-        transition { _ -> block report(main, 81) }
+        transition { _ -> blocks? report(main, 81) }
     }
-    machine bad_other_msg(main: @mutable Main) {
+    machine bad_other_msg(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: counter holds an unexpected value -- neither 100 nor 120 (exit 82)");
-        transition { _ -> block report(main, 82) }
+        transition { _ -> blocks? report(main, 82) }
     }
-    machine report(main: @mutable Main, code: i32) {
+    machine report(main: @mutable Main, code: i32) blocks? {
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(code);
     }
 }
@@ -73,5 +73,5 @@ machine add(main: @mutable Main, amount: i32 in Saturating) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

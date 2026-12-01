@@ -1,11 +1,11 @@
 // An AArch64 ldr destination, place reads the typed place, and the following Omega use reads that recorded value.
 // Expected exit: 0.
 boundary trait PlaceLoad {
-    machine run() reaches none crashes Trap;
+    machine run() reaches none crashes? Trap;
 }
 
 X86PlaceLoad satisfies PlaceLoad {
-    machine run() crashes Trap {
+    machine run() crashes? Trap {
         let source: u32 = 37;
         let mutable loaded: u32 = 0;
         asm {
@@ -16,12 +16,12 @@ X86PlaceLoad satisfies PlaceLoad {
             false -> bad()
         }
         machine done() {}
-        machine bad() crashes Trap { crash Trap; }
+        machine bad() crashes? Trap { crash Trap; }
     }
 }
 
 ArmPlaceLoad satisfies PlaceLoad {
-    machine run() crashes Trap {
+    machine run() crashes? Trap {
         let source: u32 = 37;
         let mutable loaded: u32 = 0;
         asm {
@@ -32,10 +32,10 @@ ArmPlaceLoad satisfies PlaceLoad {
             false -> bad()
         }
         machine done() {}
-        machine bad() crashes Trap { crash Trap; }
+        machine bad() crashes? Trap { crash Trap; }
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     PlaceLoad::run();
 }

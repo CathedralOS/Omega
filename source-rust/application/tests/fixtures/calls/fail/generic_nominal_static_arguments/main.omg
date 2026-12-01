@@ -14,12 +14,12 @@ satisfies Tagged<Left>::enter {
 machine apply<Tag, const Step: Tagged<Tag>::enter>(value: u64) -> u64 {
     Step(value)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let result: u64 = apply::<Right, left_step>(8u64);
     transition result == 9u64 {
         true -> done(),
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

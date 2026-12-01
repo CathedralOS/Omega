@@ -149,7 +149,7 @@ machine rejected(parsed: |option|::Optional<u64>) -> bool {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pattern: [PatternByte; 3];
     let parsed: bool = count_is(parse("4???7F", @mutable pattern[..]), 3);
     let masks: bool = pattern[0].value == 64 && pattern[0].mask == 240

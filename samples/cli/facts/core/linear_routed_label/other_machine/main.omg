@@ -18,7 +18,7 @@ machine label(claim: Claim in Issued) -> Claim in Tagged {
 }
 machine exercise(select: bool) -> u64 { consume(label(issue(29))) }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u64 = exercise(true);
     let second: u64 = exercise(false);
     transition first == 29 && second == 29 { true -> done(), _ -> wrong() }

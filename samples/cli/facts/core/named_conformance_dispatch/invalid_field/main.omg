@@ -4,7 +4,7 @@ trait Arithmetic<Value> {
     requires 0 <= left && left <= 50
     requires 0 <= right && right <= 50
     ensures result == left + right
-    blocks;
+    blocks?;
 }
 
 Selected satisfies Arithmetic<i32> {
@@ -12,19 +12,19 @@ Selected satisfies Arithmetic<i32> {
     requires 0 <= left && left <= 50
     requires 0 <= right && right <= 50
     ensures result == left + right
-    blocks
+    blocks?
     {
         left + right
     }
 }
 
 machine apply<Operations satisfies Arithmetic<i32>>(left: i32, right: i32) -> i32
-blocks
+blocks?
 requires 0 <= left && left <= 50
 requires 0 <= right && right <= 50
 ensures result == left + right
 {
-    block Operations::combine(left, right)
+    blocks? Operations::combine(left, right)
 }
 
 // Place: field (invalid twin). Bounded record fields omit the right bound, violating the combine precondition.
@@ -35,14 +35,14 @@ data Operands requires 0 <= left && left <= 50 {
 }
 
 machine probe(operands: Operands) -> i32
-blocks
+blocks?
 {
-    block apply::<Selected>(operands.left, operands.right)
+    blocks? apply::<Selected>(operands.left, operands.right)
 }
 
-machine main() blocks crashes Trap {
+machine main() blocks? crashes? Trap {
     let operands: Operands = Operands { left: 20, right: 22 };
-    let result: i32 = block probe(operands);
+    let result: i32 = blocks? probe(operands);
     transition result == 42 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

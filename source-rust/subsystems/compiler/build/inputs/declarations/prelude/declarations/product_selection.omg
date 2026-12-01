@@ -15,11 +15,11 @@ public data ProductEntryRef [copy] {
 // The source producer retains each query's lexical occurrence beside its call;
 // the activation mints descriptions only after that exact query is answered.
 public boundary trait BuildProductOperations {
-    machine entry(product: @BuildDeclarations, path: @[u8], slot: @[u8]) -> ProductEntryRef reaches none crashes none;
-    machine schema(product: @BuildDeclarations, path: @[u8]) -> ProductTypeSchema reaches none crashes none;
-    machine provider(product: @BuildDeclarations, path: @[u8]) -> ProductProviderRef reaches none crashes none;
-    machine schema_path(schema: @ProductTypeSchema) -> @[u8] reaches none crashes none;
-    machine provider_path(provider: @ProductProviderRef) -> @[u8] reaches none crashes none;
+    machine entry(product: @BuildDeclarations, path: @[u8], slot: @[u8]) -> ProductEntryRef reaches none;
+    machine schema(product: @BuildDeclarations, path: @[u8]) -> ProductTypeSchema reaches none;
+    machine provider(product: @BuildDeclarations, path: @[u8]) -> ProductProviderRef reaches none;
+    machine schema_path(schema: @ProductTypeSchema) -> @[u8] reaches none;
+    machine provider_path(provider: @ProductProviderRef) -> @[u8] reaches none;
 }
 // Execution protocol for the designated Build::bind syntax. Typing supplies
 // the exact product-selection occurrence beside the ordinary boundary call.
@@ -29,21 +29,21 @@ public boundary trait BuildProductOperations {
 // Selection first calls the checked mutable-receiver helper below. The host
 // only observes identity; it cannot replace Build's reference-bearing fields.
 public boundary trait BuildBindingOperations {
-    machine enable_unsafe(activation: u64) reaches none crashes none;
-    machine describe_service(activation: u64) -> BoundaryServiceReference reaches none crashes none;
-    machine describe_parameter() -> |reflect|::ParameterInfo reaches none crashes none;
-    machine describe_field() -> |reflect|::FieldInfo reaches none crashes none;
-    machine prepare(builder: @BuildPlan) -> u64 reaches none crashes none;
-    machine prepare_tests(tests: @BuildTests) -> u64 reaches none crashes none;
-    machine await_provider(activation: u64) reaches none crashes none suspends;
-    machine bind(activation: u64) reaches none crashes none;
-    machine bind_description(activation: u64, description: ProductEntryRef) reaches none crashes none;
-    machine bind_native<Locator>(activation: u64, target: u64, locator: Locator) reaches none crashes none;
-    machine register_test_group(activation: u64) -> @mutable TestGroupSettings reaches none crashes none;
-    machine select(activation: u64) reaches none crashes none;
-    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none crashes none;
-    machine select_provider_option<Value>(activation: u64, option: Value) reaches none crashes none;
-    machine exclude(activation: u64, code: u64) reaches none crashes none;
+    machine enable_unsafe(activation: u64) reaches none;
+    machine describe_service(activation: u64) -> BoundaryServiceReference reaches none;
+    machine describe_parameter() -> |reflect|::ParameterInfo reaches none;
+    machine describe_field() -> |reflect|::FieldInfo reaches none;
+    machine prepare(builder: @BuildPlan) -> u64 reaches none;
+    machine prepare_tests(tests: @BuildTests) -> u64 reaches none;
+    machine await_provider(activation: u64) reaches none suspends?;
+    machine bind(activation: u64) reaches none;
+    machine bind_description(activation: u64, description: ProductEntryRef) reaches none;
+    machine bind_native<Locator>(activation: u64, target: u64, locator: Locator) reaches none;
+    machine register_test_group(activation: u64) -> @mutable TestGroupSettings reaches none;
+    machine select(activation: u64) reaches none;
+    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;
+    machine select_provider_option<Value>(activation: u64, option: Value) reaches none;
+    machine exclude(activation: u64, code: u64) reaches none;
 }
 // The ordinary call establishes exclusive activation access and retains that
 // loan through the returned original view, without granting an opaque host writes.

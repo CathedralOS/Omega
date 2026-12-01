@@ -13,44 +13,44 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 machine windows_filesystem_native_read_at(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64
 reaches |authority|::FilesystemContentRead {
     transition offset >= 0 && count <= buffer.length && count <= 4294967295 {
-        true -> block pin(handle, buffer, count, offset),
+        true -> blocks? pin(handle, buffer, count, offset),
         false -> (-87)
     }
-    machine pin(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64 {
-        let pinned: |pins|::WindowsPinnedAccessResult = block |pins|::windows_positioned_pin(handle);
+    machine pin(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64 blocks? {
+        let pinned: |pins|::WindowsPinnedAccessResult = blocks? |pins|::windows_positioned_pin(handle);
         transition pinned {
             |pins|::WindowsPinnedAccessResult::Error { code } -> (|pins|::windows_positioned_error(code)),
-            |pins|::WindowsPinnedAccessResult::Value { handle as reopened, access } -> block check_access(reopened, access, buffer, count, offset)
+            |pins|::WindowsPinnedAccessResult::Value { handle as reopened, access } -> blocks? check_access(reopened, access, buffer, count, offset)
         }
     }
-    machine check_access(handle: u64, granted: u32, buffer: @mutable [u8], count: u64, offset: i64) -> i64 {
+    machine check_access(handle: u64, granted: u32, buffer: @mutable [u8], count: u64, offset: i64) -> i64 blocks? {
         transition (granted & 1048577) == 1048577 {
-            true -> block reopen(handle, buffer, count, offset),
-            false -> block denied(handle)
+            true -> blocks? reopen(handle, buffer, count, offset),
+            false -> blocks? denied(handle)
         }
     }
-    machine denied(handle: u64) -> i64 {
-        let released: i32 = block |control|::windows_filesystem_native_close_handle(handle);
+    machine denied(handle: u64) -> i64 blocks? {
+        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(handle);
         -5
     }
-    machine reopen(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64 {
-        let raw: i64 = block |position_io|::WindowsFilesystemPositionIo::reopen_read(|numeric|::narrow_u64_to_i64_wrapping(handle), 1048577, 7, 0);
-        let opened: |pins|::WindowsPositionedFile = block |pins|::windows_positioned_reopened(handle, raw);
+    machine reopen(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64 blocks? {
+        let raw: i64 = blocks? |position_io|::WindowsFilesystemPositionIo::reopen_read(|numeric|::narrow_u64_to_i64_wrapping(handle), 1048577, 7, 0);
+        let opened: |pins|::WindowsPositionedFile = blocks? |pins|::windows_positioned_reopened(handle, raw);
         transition opened {
             |pins|::WindowsPositionedFile::Error { code } -> (|pins|::windows_positioned_error(code)),
-            |pins|::WindowsPositionedFile::Handle { value } -> block position(value, buffer, count, offset)
+            |pins|::WindowsPositionedFile::Handle { value } -> blocks? position(value, buffer, count, offset)
         }
     }
-    machine position(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64 {
-        let positioned: i64 = block |control|::windows_filesystem_native_set_file_pointer(handle, offset, 0);
+    machine position(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64 blocks? {
+        let positioned: i64 = blocks? |control|::windows_filesystem_native_set_file_pointer(handle, offset, 0);
         transition positioned == offset {
-            true -> block transfer(handle, buffer, count),
-            false -> (block |pins|::windows_positioned_seek_failed(handle, positioned))
+            true -> blocks? transfer(handle, buffer, count),
+            false -> (blocks? |pins|::windows_positioned_seek_failed(handle, positioned))
         }
     }
-    machine transfer(handle: u64, buffer: @mutable [u8], count: u64) -> i64 {
-        let result: i64 = block |transfer|::windows_filesystem_native_read_file(handle, buffer, count);
-        let released: i32 = block |control|::windows_filesystem_native_close_handle(handle);
+    machine transfer(handle: u64, buffer: @mutable [u8], count: u64) -> i64 blocks? {
+        let result: i64 = blocks? |transfer|::windows_filesystem_native_read_file(handle, buffer, count);
+        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(handle);
         |transfer|::windows_transfer_completion(result, released)
     }
 }
@@ -58,44 +58,44 @@ reaches |authority|::FilesystemContentRead {
 machine windows_filesystem_native_write_at(handle: u64, bytes: @[u8], offset: i64) -> i64
 reaches |authority|::FilesystemContentWrite {
     transition offset >= 0 && bytes.length <= 4294967295 {
-        true -> block pin(handle, bytes, offset),
+        true -> blocks? pin(handle, bytes, offset),
         false -> (-87)
     }
-    machine pin(handle: u64, bytes: @[u8], offset: i64) -> i64 {
-        let pinned: |pins|::WindowsPinnedAccessResult = block |pins|::windows_positioned_pin(handle);
+    machine pin(handle: u64, bytes: @[u8], offset: i64) -> i64 blocks? {
+        let pinned: |pins|::WindowsPinnedAccessResult = blocks? |pins|::windows_positioned_pin(handle);
         transition pinned {
             |pins|::WindowsPinnedAccessResult::Error { code } -> (|pins|::windows_positioned_error(code)),
-            |pins|::WindowsPinnedAccessResult::Value { handle as reopened, access } -> block check_access(reopened, access, bytes, offset)
+            |pins|::WindowsPinnedAccessResult::Value { handle as reopened, access } -> blocks? check_access(reopened, access, bytes, offset)
         }
     }
-    machine check_access(handle: u64, granted: u32, bytes: @[u8], offset: i64) -> i64 {
+    machine check_access(handle: u64, granted: u32, bytes: @[u8], offset: i64) -> i64 blocks? {
         transition (granted & 1048578) == 1048578 {
-            true -> block reopen(handle, bytes, offset),
-            false -> block denied(handle)
+            true -> blocks? reopen(handle, bytes, offset),
+            false -> blocks? denied(handle)
         }
     }
-    machine denied(handle: u64) -> i64 {
-        let released: i32 = block |control|::windows_filesystem_native_close_handle(handle);
+    machine denied(handle: u64) -> i64 blocks? {
+        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(handle);
         -5
     }
-    machine reopen(handle: u64, bytes: @[u8], offset: i64) -> i64 {
-        let raw: i64 = block |position_io|::WindowsFilesystemPositionIo::reopen_write(|numeric|::narrow_u64_to_i64_wrapping(handle), 1048578, 7, 0);
-        let opened: |pins|::WindowsPositionedFile = block |pins|::windows_positioned_reopened(handle, raw);
+    machine reopen(handle: u64, bytes: @[u8], offset: i64) -> i64 blocks? {
+        let raw: i64 = blocks? |position_io|::WindowsFilesystemPositionIo::reopen_write(|numeric|::narrow_u64_to_i64_wrapping(handle), 1048578, 7, 0);
+        let opened: |pins|::WindowsPositionedFile = blocks? |pins|::windows_positioned_reopened(handle, raw);
         transition opened {
             |pins|::WindowsPositionedFile::Error { code } -> (|pins|::windows_positioned_error(code)),
-            |pins|::WindowsPositionedFile::Handle { value } -> block position(value, bytes, offset)
+            |pins|::WindowsPositionedFile::Handle { value } -> blocks? position(value, bytes, offset)
         }
     }
-    machine position(handle: u64, bytes: @[u8], offset: i64) -> i64 {
-        let positioned: i64 = block |control|::windows_filesystem_native_set_file_pointer(handle, offset, 0);
+    machine position(handle: u64, bytes: @[u8], offset: i64) -> i64 blocks? {
+        let positioned: i64 = blocks? |control|::windows_filesystem_native_set_file_pointer(handle, offset, 0);
         transition positioned == offset {
-            true -> block transfer(handle, bytes),
-            false -> (block |pins|::windows_positioned_seek_failed(handle, positioned))
+            true -> blocks? transfer(handle, bytes),
+            false -> (blocks? |pins|::windows_positioned_seek_failed(handle, positioned))
         }
     }
-    machine transfer(handle: u64, bytes: @[u8]) -> i64 {
-        let result: i64 = block |transfer|::windows_filesystem_native_write_file(handle, bytes);
-        let released: i32 = block |control|::windows_filesystem_native_close_handle(handle);
+    machine transfer(handle: u64, bytes: @[u8]) -> i64 blocks? {
+        let result: i64 = blocks? |transfer|::windows_filesystem_native_write_file(handle, bytes);
+        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(handle);
         |transfer|::windows_transfer_completion(result, released)
     }
 }

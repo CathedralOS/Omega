@@ -2,11 +2,11 @@
 // Invalid: each selected implementation observes a u32 local, whose guaranteed alignment is only 4u64, so the unchanged subtraction alignment - 8u64 can underflow.
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -14,7 +14,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -23,12 +23,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedObserveSlack {
     machine observe_slack() -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86ObserveSlack satisfies SelectedObserveSlack {
     machine observe_slack() -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let cell: u32 = 41u32;
@@ -42,7 +42,7 @@ X86ObserveSlack satisfies SelectedObserveSlack {
 
 ArmObserveSlack satisfies SelectedObserveSlack {
     machine observe_slack() -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let cell: u32 = 41u32;
@@ -54,11 +54,11 @@ ArmObserveSlack satisfies SelectedObserveSlack {
     }
 }
 
-machine probe() -> u64 crashes Trap {
+machine probe() -> u64 crashes? Trap {
     SelectedObserveSlack::observe_slack()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let slack: u64 = probe();
     transition slack == 0u64 {
         true -> done(),
@@ -70,18 +70,18 @@ machine main() crashes Trap {
 
 // Runtime verification follows the subtraction; it cannot establish the
 // subtraction's static range obligation.
-machine verify(alignment: u64, tag_alignment: u64, slack: u64) crashes Trap {
+machine verify(alignment: u64, tag_alignment: u64, slack: u64) crashes? Trap {
     transition alignment == 8u64 && tag_alignment == 1u64 && slack == 0u64 {
         true -> {},
         _ -> bad()
     }
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

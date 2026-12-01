@@ -50,7 +50,7 @@ requires width == 16 || width == 32
         }
     }
 }
-machine check<'counter>(drops: @'counter mutable [u64; 1]) crashes Trap {
+machine check<'counter>(drops: @'counter mutable [u64; 1]) crashes? Trap {
     let first: bool = observe(First as dyn Family<Ticket<'counter>, Delivery<'counter>>, drops, 16);
     let first_settled: bool = drops[0] == 1;
     let second: bool = observe(Second as dyn Family<Ticket<'counter>, Delivery<'counter>>, drops, 32);
@@ -59,11 +59,11 @@ machine check<'counter>(drops: @'counter mutable [u64; 1]) crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine enter(counter: @mutable [u64; 1]) crashes Trap {
+machine enter(counter: @mutable [u64; 1]) crashes? Trap {
     transition { _ -> next(counter) }
     machine next(counter: @mutable [u64; 1]) { check(counter); }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable counter: [u64; 1] = [0];
     enter(@mutable counter);
 }

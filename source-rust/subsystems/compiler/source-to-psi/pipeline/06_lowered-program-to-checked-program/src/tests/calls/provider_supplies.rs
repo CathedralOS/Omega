@@ -20,7 +20,7 @@ fn program(required: &str, supplied: &str, body: &str) -> String {
         r#"
 boundary trait Output {{}}
 boundary trait Other {{
-    machine emit(value: u32) reaches Output crashes none;
+    machine emit(value: u32) reaches Output;
 }}
 boundary trait Service {{
     machine go(value: u32) -> u32 {required};
@@ -168,7 +168,7 @@ pub(in crate::tests) fn supplied_trees(
         .collect())
 }
 
-const CONTRACT: &str = "requires value <= 10 ensures result <= 11 reaches none crashes none";
+const CONTRACT: &str = "requires value <= 10 ensures result <= 11 reaches none";
 
 /// Check the selected entry and its provider refinements as a portable package.
 pub(in crate::tests) fn checked_provider_closure(
@@ -268,9 +268,9 @@ machine entry() {{ let reply: u32 = Service::go(3); }}
 /// because its own declaration lists no machine signatures.
 #[test]
 fn an_unserved_inherited_whole_trait_supply_is_not_vacuously_accepted() {
-    let text = "boundary trait Parent { machine go() reaches none crashes none; }
+    let text = "boundary trait Parent { machine go() reaches none; }
         boundary trait Service: Parent {}
-        Native satisfies Service { machine go() reaches none crashes none {} }
+        Native satisfies Service { machine go() reaches none {} }
         machine entry() {}";
     let error = supplied(text, "Service").unwrap_err();
     assert!(
@@ -302,13 +302,13 @@ fn conformance_witness_checks_reach_and_invocation_ceilings() {
 boundary trait Output {{}}
 boundary trait Handler {{}}
 boundary trait Console {{
-    machine write(value: u32) reaches Output crashes none invokes Handler;
+    machine write(value: u32) reaches Output invokes Handler;
 }}
 boundary trait Service {{
     machine go(value: u32) -> u32 {required};
 }}
 Native satisfies Service {{
-    machine go(value: u32) -> u32 reaches Output crashes none invokes Handler {{
+    machine go(value: u32) -> u32 reaches Output invokes Handler {{
         {body}
         value
     }}
@@ -319,13 +319,13 @@ machine entry() {{ let reply: u32 = Service::go(3); }}
     };
     let calling = "Console::write(value);";
     supplied(
-        &program("reaches Output crashes none invokes Handler", calling),
+        &program("reaches Output invokes Handler", calling),
         "Service::go",
     )
     .unwrap();
     for (required, axis) in [
-        ("reaches none crashes none invokes Handler", "reach"),
-        ("reaches Output crashes none", "synchronous invocation"),
+        ("reaches none invokes Handler", "reach"),
+        ("reaches Output", "synchronous invocation"),
     ] {
         let rejection = supplied(&program(required, calling), "Service::go").unwrap_err();
         // The selected provider may be checked in the main closure before its
@@ -407,8 +407,7 @@ machine entry() {{ let reply: u32 = Service::go(3); }}
 #[test]
 fn a_provider_supply_judges_the_existing_machine_selected_by_its_row() {
     let exact = referenced_provider(CONTRACT);
-    let stricter =
-        referenced_provider("requires value <= 5 ensures result <= 11 reaches none crashes none");
+    let stricter = referenced_provider("requires value <= 5 ensures result <= 11 reaches none");
     let subjects = [Some(crate::tests::build_purpose::package())];
     for slot in ["Service::go", "Service"] {
         let machines = supplied_with_subjects(&exact, slot, &subjects).unwrap();
@@ -424,8 +423,7 @@ fn a_named_provider_selection_needs_no_edge_on_its_machine() {
     let without_edge =
         |contract| referenced_provider(contract).replacen(" satisfies Service::go ", " ", 1);
     let plain = without_edge(CONTRACT);
-    let stricter =
-        without_edge("requires value <= 5 ensures result <= 11 reaches none crashes none");
+    let stricter = without_edge("requires value <= 5 ensures result <= 11 reaches none");
     for slot in ["Service::go", "Service"] {
         assert_eq!(supplied(&plain, slot).unwrap(), ["entry", "provider_go"]);
         let rejection = supplied(&stricter, slot).unwrap_err();
@@ -437,7 +435,7 @@ fn a_named_provider_selection_needs_no_edge_on_its_machine() {
     // the plain machine's own contract, which accepts input 7.
     let narrowed = plain.replacen(
         CONTRACT,
-        "requires value <= 5 ensures result <= 11 reaches none crashes none",
+        "requires value <= 5 ensures result <= 11 reaches none",
         1,
     );
     let direct = narrowed.replace("Service::go(3)", "provider_go(7)");
@@ -498,7 +496,7 @@ fn a_provider_that_does_not_refine_its_requirement_is_not_accepted() {
     let stricter = supplied(
         &program(
             CONTRACT,
-            "requires value <= 5 ensures result <= 11 reaches none crashes none",
+            "requires value <= 5 ensures result <= 11 reaches none",
             "value + 1",
         ),
         "Service::go",
@@ -509,7 +507,7 @@ fn a_provider_that_does_not_refine_its_requirement_is_not_accepted() {
     let weaker = supplied(
         &program(
             CONTRACT,
-            "requires value <= 10 ensures result <= 12 reaches none crashes none",
+            "requires value <= 10 ensures result <= 12 reaches none",
             "value + 2",
         ),
         "Service::go",
@@ -528,7 +526,7 @@ fn a_provider_that_does_not_refine_its_requirement_is_not_accepted() {
     let reaching = supplied(
         &program(
             CONTRACT,
-            "requires value <= 10 ensures result <= 11 reaches Output crashes none",
+            "requires value <= 10 ensures result <= 11 reaches Output",
             "Other::emit(value); value + 1",
         ),
         "Service::go",

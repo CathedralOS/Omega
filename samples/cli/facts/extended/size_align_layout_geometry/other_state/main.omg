@@ -7,7 +7,7 @@ data Pair {
     hi: u64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = size_of::<Pair>();
     let a: u64 = align_of::<Pair>();
     transition true {

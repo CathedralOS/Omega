@@ -423,12 +423,13 @@ pub(crate) fn lower_contract_kind(
             result_data: *result_data,
             result_case: *result_case,
         },
-        resolved::signature::SignatureContractKind::Crashes { cause } => {
+        resolved::signature::SignatureContractKind::Crashes { cause, modality } => {
             typed::signature::SignatureContractKind::Crashes {
                 cause: match cause {
                     resolved::signature::CrashCause::Trap => typed::signature::CrashCause::Trap,
                     resolved::signature::CrashCause::Abort => typed::signature::CrashCause::Abort,
                 },
+                modality: *modality,
             }
         }
     }

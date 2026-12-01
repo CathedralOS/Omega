@@ -25,8 +25,8 @@ public machine read(input: @mutable Input) reaches |process_authority|::Standard
             false -> invalid(input)
         }
     }
-    machine receive(input: @mutable Input) {
-        transition block |console|::Console::read_byte() {
+    machine receive(input: @mutable Input) blocks? {
+        transition blocks? |console|::Console::read_byte() {
             |console|::ByteRead::Error -> invalid(input),
             |console|::ByteRead::Eof -> finish(input),
             |console|::ByteRead::Byte { value } -> classify(input, value)

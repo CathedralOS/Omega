@@ -28,94 +28,94 @@ data Application {
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable application: Application;
-    block |tokens|::next(@mutable application.reader);
+    blocks? |tokens|::next(@mutable application.reader);
     transition application.reader.status == 1 && application.reader.value >= 2 && application.reader.value <= 8 {
-        true -> block header(@mutable application),
+        true -> blocks? header(@mutable application),
         false -> invalid()
     }
-    machine header(application: @mutable Application) {
+    machine header(application: @mutable Application) blocks? {
         application.profile.count = application.reader.value as -Wrapping as u64 +Wrapping;
-        block |tokens|::next(@mutable application.reader);
+        blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value >= 1 && application.reader.value <= 8 {
-            true -> block gamma(application),
+            true -> blocks? gamma(application),
             false -> invalid()
         }
     }
-    machine gamma(application: @mutable Application) {
+    machine gamma(application: @mutable Application) blocks? {
         application.level_count = application.reader.value as -Wrapping as u64 +Wrapping;
-        block |tokens|::next(@mutable application.reader);
+        blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value >= 1 && application.reader.value <= 20000 {
-            true -> block hinge(application),
+            true -> blocks? hinge(application),
             false -> invalid()
         }
     }
-    machine hinge(application: @mutable Application) {
+    machine hinge(application: @mutable Application) blocks? {
         application.gamma = |float_operations|::F64::from_i64(application.reader.value as -Wrapping);
-        block |tokens|::next(@mutable application.reader);
+        blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value <= 100000 {
-            true -> block begin_nodes(application),
+            true -> blocks? begin_nodes(application),
             false -> invalid()
         }
     }
-    machine begin_nodes(application: @mutable Application) {
+    machine begin_nodes(application: @mutable Application) blocks? {
         application.hinge = (|float_operations|::F64::from_i64(application.reader.value as -Wrapping)) / 1000.0;
-        transition { _ -> block node(application, 0u64 as +Wrapping) }
+        transition { _ -> blocks? node(application, 0u64 as +Wrapping) }
     }
-    machine node(application: @mutable Application, index: u64 in Wrapping) {
+    machine node(application: @mutable Application, index: u64 in Wrapping) blocks? {
         transition index < application.profile.count && index < 8 {
-            true -> block elevation(application, index),
-            false -> block level(application, 0u64 as +Wrapping)
+            true -> blocks? elevation(application, index),
+            false -> blocks? level(application, 0u64 as +Wrapping)
         }
     }
-    machine elevation(application: @mutable Application, index: u64 in Wrapping) {
-        block |tokens|::next(@mutable application.reader);
+    machine elevation(application: @mutable Application, index: u64 in Wrapping) blocks? {
+        blocks? |tokens|::next(@mutable application.reader);
         let node_elevation: f64 = |float_operations|::F64::from_i64(application.reader.value as -Wrapping) / 1000.0;
         transition application.reader.status == 1 && application.reader.value <= 100000 {
-            true -> block width(application, index, node_elevation),
+            true -> blocks? width(application, index, node_elevation),
             false -> invalid()
         }
     }
-    machine width(application: @mutable Application, index: u64 in Wrapping, elevation: f64) {
-        block |tokens|::next(@mutable application.reader);
+    machine width(application: @mutable Application, index: u64 in Wrapping, elevation: f64) blocks? {
+        blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value <= 100000 && index < 8 {
-            true -> block store_node(application, index, elevation),
+            true -> blocks? store_node(application, index, elevation),
             false -> invalid()
         }
     }
-    machine store_node(application: @mutable Application, index: u64 in Wrapping, elevation: f64) {
+    machine store_node(application: @mutable Application, index: u64 in Wrapping, elevation: f64) blocks? {
         application.profile.nodes[index as -Wrapping].elevation = elevation;
         application.profile.nodes[index as -Wrapping].width = (|float_operations|::F64::from_i64(application.reader.value as -Wrapping)) / 1000.0;
         transition index > 0 {
-            true -> block validate_order(application, index, elevation),
-            false -> block node(application, index + 1)
+            true -> blocks? validate_order(application, index, elevation),
+            false -> blocks? node(application, index + 1)
         }
     }
-    machine validate_order(application: @mutable Application, index: u64 in Wrapping, elevation: f64) {
+    machine validate_order(application: @mutable Application, index: u64 in Wrapping, elevation: f64) blocks? {
         let previous: u64 in Wrapping = index - 1;
         transition previous < 8 && elevation > application.profile.nodes[previous as -Wrapping].elevation {
-            true -> block node(application, index + 1),
+            true -> blocks? node(application, index + 1),
             false -> invalid()
         }
     }
-    machine level(application: @mutable Application, index: u64 in Wrapping) {
+    machine level(application: @mutable Application, index: u64 in Wrapping) blocks? {
         transition index < application.level_count && index < 8 {
-            true -> block read_level(application, index),
-            false -> block trailing(application)
+            true -> blocks? read_level(application, index),
+            false -> blocks? trailing(application)
         }
     }
-    machine read_level(application: @mutable Application, index: u64 in Wrapping) {
-        block |tokens|::next(@mutable application.reader);
+    machine read_level(application: @mutable Application, index: u64 in Wrapping) blocks? {
+        blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value <= 100000 && index < 8 {
-            true -> block store_level(application, index),
+            true -> blocks? store_level(application, index),
             false -> invalid()
         }
     }
-    machine store_level(application: @mutable Application, index: u64 in Wrapping) {
+    machine store_level(application: @mutable Application, index: u64 in Wrapping) blocks? {
         application.levels[index as -Wrapping] = (|float_operations|::F64::from_i64(application.reader.value as -Wrapping)) / 1000.0;
-        transition { _ -> block level(application, index + 1) }
+        transition { _ -> blocks? level(application, index + 1) }
     }
-    machine trailing(application: @mutable Application) {
-        block |tokens|::next(@mutable application.reader);
+    machine trailing(application: @mutable Application) blocks? {
+        blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 0 {
             true -> begin(application),
             false -> invalid()
@@ -203,5 +203,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

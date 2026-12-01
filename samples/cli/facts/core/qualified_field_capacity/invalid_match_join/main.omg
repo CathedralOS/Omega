@@ -43,7 +43,7 @@ requires length <= strategy.remaining
         allocation: parts.taken,
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Issued = allocate(Strategy { tail: Tail { length: 48 }, remaining: 48 }, 16, true);
     let second: Issued = allocate(Strategy { tail: Tail { length: 48 }, remaining: 48 }, 16, false);
     transition first.strategy.remaining == 32 && first.strategy.tail.length == 32

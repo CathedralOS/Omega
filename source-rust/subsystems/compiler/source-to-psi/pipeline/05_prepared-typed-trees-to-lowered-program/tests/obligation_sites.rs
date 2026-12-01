@@ -175,7 +175,7 @@ fn each_closed_application_is_its_own_record_type() {
     program.judged(|_| {}).accepted();
 }
 
-const ROUTED: &str = "machine plain(x: u8) -> u8 crashes none { x }";
+const ROUTED: &str = "machine plain(x: u8) -> u8 { x }";
 
 fn routed(callee: &str, caller: &str) -> String {
     format!(

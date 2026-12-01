@@ -40,7 +40,7 @@ machine prepare() -> Holder {
 machine choose(select: bool) -> Holder {
     match select { true -> prepare(), _ -> prepare() }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder = choose(false);
     let correct: bool = holder.tokens[first_slot()].value == 44 && holder.sibling == 19 && holder.tokens[1].value == 7;
     |drop|::drop(holder.tokens[first_slot()]);

@@ -203,16 +203,16 @@ use {omega}/language/core/task.omg;
 
 public data Mailbox { item: AtomicU32; full: AtomicU32; }
 public MailboxOps satisfies |generator|::Transport<Mailbox, u32> {
-    machine publish(box: @Mailbox, item: u32) reaches none crashes none {
+    machine publish(box: @Mailbox, item: u32) reaches none {
         box.item.store(item, Publish);
         box.full.store(1u32, Publish);
     }
-    machine take(box: @Mailbox) -> |option|::Optional<u32> reaches none crashes none {
+    machine take(box: @Mailbox) -> |option|::Optional<u32> reaches none {
         match box.full.load(Receive) == 1u32 {
             false -> |option|::Optional::None,
             true -> take_full(box)
         }
-        machine take_full(box: @Mailbox) -> |option|::Optional<u32> reaches none crashes none {
+        machine take_full(box: @Mailbox) -> |option|::Optional<u32> reaches none {
             let item: u32 = box.item.load(Receive);
             box.full.store(0u32, Publish);
             |option|::Optional::Some { value: item }
@@ -228,10 +228,10 @@ data SliceWork<'slot> {
 }
 
 machine produce_from_input<'slot>(work: SliceWork<'slot>) -> u32
-reaches none crashes none suspends {
+reaches none suspends? {
     let first: u32 = work.input[0] as u32;
     let decision: |generator|::Decision =
-        suspend |generator|::emit::<Mailbox, u32, MailboxOps>(move work.emitter, first);
+        suspends? |generator|::emit::<Mailbox, u32, MailboxOps>(move work.emitter, first);
     let second: u32 = work.input[1] as u32;
     work.audit.cleanups.store(work.audit.cleanups.load(Receive) +% 1u32, Publish);
     match decision {
@@ -248,41 +248,41 @@ data Permit<'slot> =
     |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, |generator|::Decision>;
 data Received<'slot> { item: u32; permit: Permit<'slot>; }
 
-machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
-machine expect(ok: bool) reaches none crashes Trap {
+machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
+machine expect(ok: bool) reaches none crashes? Trap {
     transition ok { true -> done(), false -> failed() }
     machine done() {}
 }
-machine prepare_input<'back, 'slot>(work: SliceWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes Trap {
+machine prepare_input<'back, 'slot>(work: SliceWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes? Trap {
     match |activation|::prepare::<SliceWork<'slot>, u32, produce_from_input, |task|::ActivationStorage::Fixed>(move work, backing) {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
     }
 }
-machine until_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot> blocks crashes Trap crashes Abort {
-    match block |activation|::step_fixed::<SliceWork<'slot>, u32, produce_from_input>(move ready) {
+machine until_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot> blocks? crashes? Trap crashes? Abort {
+    match blocks? |activation|::step_fixed::<SliceWork<'slot>, u32, produce_from_input>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> move owner,
         |activation|::ActivationStep::Returned { value, retained } -> failed()
     }
 }
-machine until_return<'back, 'slot>(ready: Ready<'back, 'slot>) -> u32 blocks crashes Trap crashes Abort {
-    match block |activation|::step_fixed::<SliceWork<'slot>, u32, produce_from_input>(move ready) {
+machine until_return<'back, 'slot>(ready: Ready<'back, 'slot>) -> u32 blocks? crashes? Trap crashes? Abort {
+    match blocks? |activation|::step_fixed::<SliceWork<'slot>, u32, produce_from_input>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> failed(),
         |activation|::ActivationStep::Returned { value, retained } -> check_backing(retained, value)
     }
-    machine check_backing(retained: @mutable [u8], value: u32) -> u32 crashes Trap {
+    machine check_backing(retained: @mutable [u8], value: u32) -> u32 crashes? Trap {
         expect(retained.length == 65536u64);
         value
     }
 }
-machine receive<'slot>(waiting: |generator|::Receiver<'slot, Mailbox, u32, MailboxOps>) -> Received<'slot> crashes Trap {
+machine receive<'slot>(waiting: |generator|::Receiver<'slot, Mailbox, u32, MailboxOps>) -> Received<'slot> crashes? Trap {
     match |generator|::try_receive::<Mailbox, u32, MailboxOps>(move waiting) {
         |generator|::Reception::Pending { receiver } -> failed(),
         |generator|::Reception::Received { item, permit } -> Received { item: item, permit: move permit }
     }
 }
 machine answer<'back, 'work, 'permit>(parked: Parked<'back, 'work>, allowed: Permit<'permit>, decision: |generator|::Decision)
-    -> Ready<'back, 'work> crashes Trap {
+    -> Ready<'back, 'work> crashes? Trap {
     match |activation|::resume::<SliceWork<'work>, u32, |generator|::Decision, produce_from_input, |task|::ActivationStorage::Fixed>(
         move parked, move allowed, decision) {
         |activation|::ResumeAttempt::Ready { owner } -> move owner,
@@ -295,18 +295,18 @@ machine drive<'back, 'slot>(
     slot: @'slot mutable |generator|::Slot<Mailbox>,
     audit: @'slot Audit,
     stack: @'back mutable [u8]
-) -> u32 blocks crashes Trap crashes Abort {
+) -> u32 blocks? crashes? Trap crashes? Abort {
     let pair: |generator|::Pair<'slot, Mailbox, u32, MailboxOps> =
         |generator|::open::<Mailbox, u32, MailboxOps>(slot);
     let ready: Ready<'back, 'slot> = prepare_input(SliceWork { input: input, emitter: move pair.emitter, audit: audit }, stack);
-    let parked: Parked<'back, 'slot> = block until_park(move ready);
+    let parked: Parked<'back, 'slot> = blocks? until_park(move ready);
     let received: Received<'slot> = receive(move pair.receiver);
     expect(received.item == 19u32 && audit.cleanups.load(Receive) == 0u32);
     let resumed: Ready<'back, 'slot> = answer(move parked, move received.permit, |generator|::Decision::Continue);
-    block until_return(move resumed)
+    blocks? until_return(move resumed)
 }
 
-public machine main() reaches |process_exit|::ProcessExit blocks crashes Trap crashes Abort {
+public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort {
     let mutable box: Mailbox;
     box.full.store(0u32, Publish);
     box.item.store(0u32, Publish);
@@ -318,7 +318,7 @@ public machine main() reaches |process_exit|::ProcessExit blocks crashes Trap cr
     audit.cleanups.store(0u32, Publish);
     let mutable data_buf: [u8; 2] = [19u8, 23u8];
     let mutable stack: [u8; 65536];
-    let total: u32 = block drive(@data_buf, @mutable slot, @audit, @mutable stack[..]);
+    let total: u32 = blocks? drive(@data_buf, @mutable slot, @audit, @mutable stack[..]);
     expect(total == 42u32 && audit.cleanups.load(Receive) == 1u32);
     data_buf[0] = 99u8;
     expect(data_buf[0] == 99u8);

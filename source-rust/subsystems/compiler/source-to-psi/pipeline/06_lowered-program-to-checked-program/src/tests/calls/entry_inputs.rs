@@ -743,7 +743,7 @@ machine walk(handle: i64 in FileHandle, again: bool) -> i64 {
     }
 }
 
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let result: i64 = walk(41i64 as +FileHandle, true);
     transition result == 41 { true -> done(), false -> fail() }
     machine done() {}
@@ -1229,7 +1229,7 @@ fn an_uncovered_boundary_call_names_the_member_it_calls() {
     for (requires, accepted) in [("", false), ("requires index != 0", true)] {
         let source = format!(
             "boundary trait Forward {{
-                machine forward(index: u64) -> u64 reaches none crashes Trap index == 0;
+                machine forward(index: u64) -> u64 reaches none crashes? Trap index == 0;
             }}
             public machine entry(index: u64) -> u64 invokes Forward {requires} {{
                 Forward::forward(index)
@@ -1258,10 +1258,10 @@ fn a_private_helper_omitting_crashes_publishes_its_guarded_call_route() {
         let source = format!(
             "machine maybe_zero(items: @[u64; 2], index: u64) -> u64
             requires index < 2
-            crashes Trap items[index] == 0
+            crashes? Trap items[index] == 0
             {{
                 transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }}
-                machine bad() -> u64 {{ crash Trap; }}
+                machine bad() -> u64 crashes Trap {{ crash Trap; }}
             }}
             public machine entry(items: @[u64; 2], index: u64) -> u64
             requires index < 2

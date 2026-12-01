@@ -13,7 +13,7 @@ requires $counter == 0
     flag
 }
 
-machine store(flag: bool) -> Outcome crashes Trap {
+machine store(flag: bool) -> Outcome crashes? Trap {
     let mutable chosen: [i64; 4] = CHOSEN;
     let mutable other: [i64; 6] = UNSELECTED;
     let mutable visits: u64 = 0;
@@ -28,10 +28,10 @@ machine store(flag: bool) -> Outcome crashes Trap {
         false -> wrong()
     }
     machine report(outcome: Outcome) -> Outcome { outcome }
-    machine wrong() -> Outcome crashes Trap { crash Trap; }
+    machine wrong() -> Outcome crashes? Trap { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let taken: Outcome = store(true);
     let fallback: Outcome = store(false);
     transition taken.chosen_last == 41 && taken.other_last == 27
@@ -40,5 +40,5 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

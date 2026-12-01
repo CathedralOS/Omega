@@ -6,7 +6,7 @@ const ALIAS: [u64; 1] = SOURCE;
 machine check(arr: @[u64; SIZE]) -> bool {
     arr[0] == 3
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let local_arr: [u64; SIZE] = ALIAS;
     transition check(@local_arr) { true -> done(), _ -> bad() }
     machine done() {}

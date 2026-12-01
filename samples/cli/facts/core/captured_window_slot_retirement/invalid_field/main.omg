@@ -45,7 +45,7 @@ requires windows.length == 2
     valid && adjacent && original[0].value == 9 && original[0].tag == 17
 }
 
-machine exercise() crashes Trap {
+machine exercise() crashes? Trap {
     let selected: Choice = Choice { slot: first_slot() };
     let mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
     let mutable neighbor: [Cell; 1] = [Cell { value: 31, tag: 41 }];
@@ -60,4 +60,4 @@ machine exercise() crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main() crashes Trap { exercise(); }
+machine main() crashes? Trap { exercise(); }

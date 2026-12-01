@@ -9,7 +9,7 @@ machine headroom(reading: Reading) -> u8 requires reading.level in Small {
     10 - reading.level
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let reading: Reading = Reading { before: 41, level: 7, after: 43 };
     let other: Reading = Reading { before: 41, level: 2, after: 43 };
     transition headroom(reading) == 3 && headroom(other) == 8

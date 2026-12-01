@@ -9,7 +9,7 @@ machine copy_region(source: @[u64; 7], destination: @mutable [u64; 7], wide: boo
 machine copy_bytes(source: @[u8; 40], destination: @mutable [u8; 40]) {
     destination = $source;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let source: [u64; 7] = [17u64, 23u64, 42u64, 9u64, 50u64, 61u64, 53u64];
     let mutable destination: [u64; 7] = [29u64, 0u64, 0u64, 0u64, 0u64, 0u64, 71u64];
     copy_region(@source, @mutable destination, true);

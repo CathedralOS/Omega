@@ -45,7 +45,7 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
 }
 public machine report(fit: @|model|::Fit) reaches |process_authority|::StandardOutput
 invokes |console|::Console
-crashes Trap
+crashes? Trap
 {
     |console|::Console::write_line("chromatogram_component_fit synthetic unit-spacing NNLS");
     transition fit.nonidentifiable {

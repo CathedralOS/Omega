@@ -63,14 +63,14 @@ fn a_parked_call_certifies_only_the_remaining_private_wait() {
         let source = format!(
             "use {{signals}}/main.omg as signals;
 public boundary trait Gate {{
-    machine ready({params}) reaches none suspends crashes none;
-    machine observe(s: @|signals|::Signal) reaches none crashes none;
+    machine ready({params}) reaches none suspends?;
+    machine observe(s: @|signals|::Signal) reaches none;
 }}
-public machine work() reaches |signals|::Wait + Gate suspends crashes none {{
+public machine work() reaches |signals|::Wait + Gate suspends? {{
     let mutable signal: |signals|::Signal;
     signal.word.store({value}, Publish);
     {lends_before}
-    suspend Gate::ready({args});
+    suspends? Gate::ready({args});
     |signals|::Wait::until_clear(@signal);
 }}
 machine main() {{}}"
@@ -79,8 +79,8 @@ machine main() {{}}"
     });
     // An entry replay still sees the held arm. Only the other arm can reach this park.
     let pruned = r"use {signals}/main.omg as signals;
-public boundary trait Gate { machine ready() reaches none suspends crashes none; }
-public machine work(choose: bool) reaches |signals|::Wait + Gate suspends crashes none {
+public boundary trait Gate { machine ready() reaches none suspends; }
+public machine work(choose: bool) reaches |signals|::Wait + Gate suspends {
     match choose {
         true -> {
             let mutable signal: |signals|::Signal;

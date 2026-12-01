@@ -29,7 +29,7 @@ machine term(n: i32) -> |option|::Optional<f64> {
     }
 }
 
-machine optional_float_accumulator() crashes Trap {
+machine optional_float_accumulator() crashes? Trap {
     transition { _ -> fold(1, 0.0) }
 
     machine fold(n: i32, sum: f64) {

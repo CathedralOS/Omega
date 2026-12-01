@@ -12,7 +12,7 @@ machine write_cell(cell: @mutable Cell) {
     cell.value = TARGET;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cell: Cell = Cell { value: 0u64 };
     let held: @mutable Cell = @mutable cell;
     write_cell(@mutable cell);

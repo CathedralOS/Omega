@@ -16,7 +16,7 @@ requires place.other == 17
     place.other
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let chosen: Pair = Pair { kept: 17, other: 5 };
     let spare: Pair = Pair { kept: 0, other: 8 };
     transition { _ -> pick(@chosen, @spare) }

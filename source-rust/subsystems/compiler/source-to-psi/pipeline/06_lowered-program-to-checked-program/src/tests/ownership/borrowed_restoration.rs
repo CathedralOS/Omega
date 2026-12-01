@@ -558,8 +558,8 @@ const UNKNOWN_ACCESS: &str = CallFence::UnknownAccess.message();
 /// `Clock::tick` declares `reaches none`; `Clock::sample` reaches the
 /// `Clock` service itself, so a provider may hold its authority.
 const CLOCK: &str = "public boundary trait Clock {\n    \
-                     machine tick() reaches none crashes none;\n    \
-                     machine sample() reaches Clock crashes none;\n}\n\
+                     machine tick() reaches none;\n    \
+                     machine sample() reaches Clock;\n}\n\
                      machine helper() reaches Clock { Clock::tick(); }\n\
                      machine relay() { helper(); }\n\
                      machine observe(value: @u32) { }\n";
@@ -660,13 +660,13 @@ fn a_quiet_call_may_consume_the_detached_value_and_return_its_replacement() {
 /// or in its parameter; `Step` is a machine value with `step`'s contract.
 const SESSION: &str = "boundary trait Handler {}\n\
                        public boundary trait Session {\n    \
-                       machine step(inner: Inner) -> Inner reaches none crashes none;\n    \
-                       machine wait(inner: Inner) -> Inner reaches none crashes none blocks;\n    \
-                       machine enter(inner: Inner) -> Inner reaches none crashes none invokes Handler;\n    \
-                       machine sample(inner: Inner) -> Inner reaches Session crashes none;\n    \
-                       machine peek(holder: @Holder) reaches none crashes none;\n    \
-                       machine count(tag: @u32) reaches none crashes none;\n}\n\
-                       data Step = machine(inner: Inner) -> Inner reaches none crashes none;\n\
+                       machine step(inner: Inner) -> Inner reaches none;\n    \
+                       machine wait(inner: Inner) -> Inner reaches none blocks;\n    \
+                       machine enter(inner: Inner) -> Inner reaches none invokes Handler;\n    \
+                       machine sample(inner: Inner) -> Inner reaches Session;\n    \
+                       machine peek(holder: @Holder) reaches none;\n    \
+                       machine count(tag: @u32) reaches none;\n}\n\
+                       data Step = machine(inner: Inner) -> Inner reaches none;\n\
                        machine named(inner: Inner) -> Inner { inner }\n";
 
 /// `update` moves `holder.inner` into `call` and stores what it returns, so
@@ -740,7 +740,7 @@ const HALT: &str = "public data Empty requires false {}\n\
                     machine stop() -> Empty crashes Trap { crash Trap; }\n";
 
 /// A call to a machine whose result is empty never returns, so it ends its
-/// block as an `InvokeNoNormal` terminator rather than a call operation. It
+/// blocks? as an `InvokeNoNormal` terminator rather than a call operation. It
 /// is fenced the same way: `halt` reaches the `Clock` service and waits for
 /// the store, while `stop` reaches nothing and may run before it.
 #[test]
@@ -1394,7 +1394,7 @@ machine repair(choice: @mutable Choice) {
     let value: u64 = take(old);
     $choice = Choice::Right { token: Token { value: ((value as +Wrapping) + 1) as -Wrapping } };
 }
-machine build_entry() crashes Trap {
+machine build_entry() crashes? Trap {
     let mutable boxed: Boxed = Boxed { marker: 19u64, choice: Choice::Left { token: Token { value: 41u64 } } };
     repair(@mutable boxed.choice);
     let marker: u64 = boxed.marker;
@@ -1657,7 +1657,7 @@ machine swap(p: @mutable [Cell; 4], i: u64, j: u64)
     p[j] = move a;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cells: [Cell; 4] = [
         Cell { value: 10u32 },
         Cell { value: 20u32 },

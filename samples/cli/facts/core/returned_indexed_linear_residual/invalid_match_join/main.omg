@@ -21,7 +21,7 @@ ensures result == 7
 {
     receipt.code
 }
-machine through(choose: bool) crashes Trap {
+machine through(choose: bool) crashes? Trap {
     let seed: Seed = match choose {
         true -> Seed { code: SEED_CODE },
         false -> Seed { code: SEED_CODE }
@@ -31,7 +31,7 @@ machine through(choose: bool) crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     through(true);
     through(false);
 }

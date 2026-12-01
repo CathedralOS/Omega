@@ -2,7 +2,7 @@
 // Place: local. The size and alignment queries are copied into locals before subtracting.
 // Expected exit: 0
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = size_of::<@[u64]>();
     let a: u64 = align_of::<@[u64]>();
     let local_size: u64 = s;

@@ -14,7 +14,7 @@ machine payload(formed: Value<bool>) -> bool {
 }
 machine supply_true() -> Value<bool> { Value::Boolean { value: true } }
 machine supply_false() -> Value<bool> { Value::Boolean { value: false } }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let formed: Value<bool> = supply_true();
     let other: Value<bool> = supply_false();
     transition payload(formed) == true && payload(other) == false {

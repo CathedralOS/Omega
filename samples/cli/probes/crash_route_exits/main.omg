@@ -13,7 +13,7 @@
 //     none fires in this run.
 //
 machine inspect(n: i32) -> bool
-crashes Trap {
+crashes? Trap {
     transition n < 0 {
         true -> bad(),
         _ -> good()
@@ -29,11 +29,11 @@ crashes Trap {
 }
 
 machine probe(n: i32) -> bool
-crashes Trap {
+crashes? Trap {
     inspect(n)
 }
 
-machine crash_route_exits() crashes Trap {
+machine crash_route_exits() crashes? Trap {
     let flagged: bool = probe(5);
     transition flagged {
         true -> passed(),

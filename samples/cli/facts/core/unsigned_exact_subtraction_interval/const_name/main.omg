@@ -17,7 +17,7 @@ machine evaluate() -> i32 {
     subtract_const(90)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i32 = evaluate();
     transition res == 30 {
         true -> done(),

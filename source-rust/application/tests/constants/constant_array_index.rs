@@ -67,7 +67,7 @@ fn wide_table(guard: &str) -> String {
          \n\
          machine read(position: u64) -> u32\n\
          requires {guard}\n\
-         crashes none\n\
+\n\
          {{ TABLE[position] }}\n\
          \n\
          machine main() crashes Trap {{\n    \

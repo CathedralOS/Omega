@@ -14,7 +14,7 @@ machine route(header: @Header) -> bool {
     machine result(selected: bool) -> bool { selected }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let below: Header = Header { version: 2u8 };
     let at: Header = Header { version: 3u8 };
     transition !choose(@below) && !route(@below) && choose(@at) && route(@at) {

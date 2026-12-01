@@ -245,8 +245,8 @@ fn an_unused_subject_helper_that_reaches_the_invalid_dependency_body_fails() {
 fn a_dependency_private_helper_summary_is_the_same_for_its_root_and_a_consumer() {
     let helper = |visibility: &str| {
         format!(
-            "{VENDOR_MAIN}{visibility}machine read(value: u32) -> u64 reaches none crashes none {{ ((value as u64) & 4294967295u64) }}\n\
-             public machine codes(value: u32) -> u64 reaches none crashes none {{ let count: u64 = read(value) + 4u64; count }}\n"
+            "{VENDOR_MAIN}{visibility}machine read(value: u32) -> u64 reaches none {{ ((value as u64) & 4294967295u64) }}\n\
+             public machine codes(value: u32) -> u64 reaches none {{ let count: u64 = read(value) + 4u64; count }}\n"
         )
     };
     let app_main = format!("{APP_MAIN}public machine coded() -> u64 {{ |vendor|::codes(7u32) }}\n");
@@ -306,7 +306,7 @@ machine unused() reaches |service|::Pulse { |service|::Pulse::tick(); }
     let package = project.write("build_boundary_owner").join("../vendor");
     std::fs::write(
         package.join("service.omg"),
-        "public boundary trait Pulse { machine tick() reaches none crashes none; }",
+        "public boundary trait Pulse { machine tick() reaches none; }",
     )
     .unwrap();
     assert_accepted(&package);

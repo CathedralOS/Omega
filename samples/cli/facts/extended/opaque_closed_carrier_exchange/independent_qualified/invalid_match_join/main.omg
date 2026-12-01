@@ -19,7 +19,7 @@ machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressB
  consume(select(true), |producer|::AddressBridge::make(44048, 513)) && consume(select(false), |producer|::AddressBridge::make(44048, 513))
 }
 
-machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes Trap {
+machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

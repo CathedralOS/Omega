@@ -19,7 +19,7 @@ public machine consume(parcel: ByteParcel) -> i32 {
 }
 const MIDDLE: ByteParcel = ByteParcel::Byte { value: 128u8 as i32 };
 const HIGH: ByteParcel = ByteParcel::Byte { value: 255u8 as i32 };
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: i32 = consume(MIDDLE);
     let second: i32 = consume(HIGH);
     transition first == 127 && second == 0 && consume(ByteParcel::Empty) == -1 {
@@ -27,5 +27,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -13,7 +13,7 @@ machine apply<const Callback: TransformValue, Kind>(value: u64, marker: Kind) ->
 
 const EXPECTED: u64 = apply::<picked>(7u64, true);
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let marker: bool = false;
     let explicit: u64 = apply::<picked, bool>(7u64, marker);
     let inferred: u64 = apply::<picked>(7u64, marker);

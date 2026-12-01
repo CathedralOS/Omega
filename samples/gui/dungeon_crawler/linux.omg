@@ -19,16 +19,16 @@ public data LinuxPollFd {
 }
 
 public boundary trait LinuxX11Syscall {
-    machine socket(domain: i32, kind: i32, protocol: i32) -> i64 reaches WindowManagement crashes none;
-    machine connect(fd: i32, addr: @[u8; 110], addrlen: u64) -> i64 reaches WindowManagement crashes none;
-    machine read(fd: i32, buf: @mutable [u8; 4096], count: u64) -> i64 reaches WindowEventObservation crashes none;
-    machine write_small(fd: i32, buf: @[u8; 256], count: u64) -> i64 reaches SurfacePresentation crashes none;
-    machine write_strip(fd: i32, buf: @[u8; 65560], count: u64) -> i64 reaches SurfacePresentation crashes none;
+    machine socket(domain: i32, kind: i32, protocol: i32) -> i64 reaches WindowManagement;
+    machine connect(fd: i32, addr: @[u8; 110], addrlen: u64) -> i64 reaches WindowManagement;
+    machine read(fd: i32, buf: @mutable [u8; 4096], count: u64) -> i64 reaches WindowEventObservation;
+    machine write_small(fd: i32, buf: @[u8; 256], count: u64) -> i64 reaches SurfacePresentation;
+    machine write_strip(fd: i32, buf: @[u8; 65560], count: u64) -> i64 reaches SurfacePresentation;
     machine ppoll(fds: @mutable LinuxPollFd, nfds: u64, timeout: @LinuxTimespec, sigmask: u64, sigsetsize: u64) -> i64
     reaches ExecutionDelay
-    crashes none;
-    machine close(fd: i32) -> i64 reaches WindowManagement crashes none;
-    machine clock_gettime(clock_id: u32, tp: @mutable LinuxTimespec) -> i64 reaches ClockObservation crashes none;
+;
+    machine close(fd: i32) -> i64 reaches WindowManagement;
+    machine clock_gettime(clock_id: u32, tp: @mutable LinuxTimespec) -> i64 reaches ClockObservation;
 }
 
 const CLIENT_WIDTH: u32 = |configuration|::FRAME_WIDTH * (|configuration|::WINDOW_SCALE as u32);

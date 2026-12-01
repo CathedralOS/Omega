@@ -132,19 +132,21 @@ fn parse_operator_contract<'tokens, 'source>(
     if input.at_contextual("crashes") {
         let keyword_source_span = Some(input.current_source_span());
         *input = input.take_contextual("crashes")?;
+        let (modality, after_modality) = crate::contracts::effects::operational_modality(*input)?;
+        *input = after_modality;
         if input.at_contextual("none") {
-            return Err(input.error_here(
-                    "`crashes none` is not an operator clause; an operator head without `crashes` declares no crash routes",
-                ));
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes",
+            ));
         }
         let (cause, after_cause) = input.take_identifier()?;
         let cause = crate::contracts::effects::parse_crash_cause(&cause, after_cause)?;
-        let after_header = after_cause;
-        *input = after_header;
+        *input = after_cause;
         return parse_operator_fact_contract(
             syntax_trees,
             input,
-            CapabilityContractKind::Crashes { cause },
+            CapabilityContractKind::Crashes { cause, modality },
             keyword_source_span,
         );
     }

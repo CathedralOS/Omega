@@ -669,7 +669,7 @@ mod tests {
     #[test]
     fn infers_constant_types_from_calls_other_constants_and_typed_operands() {
         let source = "
-            machine flag() -> bool crashes none { true }
+            machine flag() -> bool { true }
             const first = second;
             const second = flag();
             const mask = 2u8 + 3;

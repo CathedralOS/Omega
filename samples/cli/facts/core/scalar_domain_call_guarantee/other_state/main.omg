@@ -2,7 +2,7 @@
 // Expected exit: 0.
 const FLOOR: i64 = 0;
 domain i64::Nonnegative requires self >= 0 established by issue;
-boundary trait Query { machine read(input: i64) -> i64 reaches none ensures result >= FLOOR crashes none; }
+boundary trait Query { machine read(input: i64) -> i64 reaches none ensures result >= FLOOR; }
 Actual satisfies Query {
     machine read(input: i64) -> i64 ensures result >= FLOOR {
         transition input >= FLOOR { true -> (input), _ -> (FLOOR) }
@@ -15,7 +15,7 @@ machine issue(input: i64) -> i64 in Nonnegative {
     machine finish(value: i64) -> i64 requires value >= 0 ensures result >= 0 { value }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: i64 in Nonnegative = issue(17);
     transition (value as -Nonnegative) == 17 { true -> done(), _ -> wrong() }
     machine done() {}

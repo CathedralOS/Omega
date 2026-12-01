@@ -11,7 +11,7 @@ requires lhs >= 100 && lhs <= 180 && rhs >= 20 && rhs <= 40
     headroom + margin
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: u8 = evaluate(140u8, 30u8);
     transition res == 100 {
         true -> done(),

@@ -7,7 +7,7 @@ machine finish(value: Loan) {
     let { counter } = move value;
     counter.value = 41;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable target: Counter = Counter { value: 17 };
     let mutable neighbor: Counter = Counter { value: 23 };
     exercise(@mutable target, @mutable neighbor);
@@ -16,7 +16,7 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 
 machine exercise<'lender>(target: @'lender mutable Counter, neighbor: @mutable Counter) {

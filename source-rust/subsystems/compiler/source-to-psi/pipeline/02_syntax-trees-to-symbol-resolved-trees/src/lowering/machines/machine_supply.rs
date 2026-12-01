@@ -357,7 +357,7 @@ fn require_exact_byte_observation_row(
 ) -> Result<(), Diagnostic> {
     let drift = || {
         Diagnostic::error(
-        "the sealed byte-observation declaration requires one explicit input lifetime, one relevant shared byte-view input, a bool result, reaches none, crashes none and unconditional terminates, with no additional header or body",
+        "the sealed byte-observation declaration requires one explicit input lifetime, one relevant shared byte-view input, a bool result, reaches none, and unconditional terminates, with no additional header or body",
     )
     .with_source_span(machine.name.source_span())
     .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration)
@@ -830,7 +830,8 @@ mod compiler_machine_tests {
 
     #[test]
     fn byte_observation_header_checker_refuses_each_changed_admission_axis() {
-        const HEADER: &str = "public machine valid_utf8<'input>(bytes: @'input [u8]) -> bool reaches none crashes none terminates;";
+        const HEADER: &str =
+            "public machine valid_utf8<'input>(bytes: @'input [u8]) -> bool reaches none;";
         let check = |text: &str| {
             // Directly exercise shape checking; these edited bytes receive
             // no catalog custody, as the separate source-origin test pins.
@@ -859,10 +860,10 @@ mod compiler_machine_tests {
             HEADER.replace("[u8]", "[u16]"),
             HEADER.replace("-> bool", "-> u64"),
             HEADER.replace("<'input>", "<'input, 'other>"),
-            HEADER.replace("reaches none ", ""),
-            HEADER.replace("crashes none ", ""),
-            HEADER.replace("terminates;", ";"),
-            HEADER.replace("terminates;", "terminates requires true;"),
+            HEADER.replace("reaches none;", ";"),
+            HEADER.replace("reaches none;", "reaches none crashes? Trap;"),
+            HEADER.replace("reaches none;", "reaches none terminates?;"),
+            HEADER.replace("reaches none;", "reaches none requires true;"),
             HEADER.replace("bytes: @'input [u8]", "bytes: @'input [u8], extra: u64"),
         ] {
             assert!(

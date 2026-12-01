@@ -4,7 +4,7 @@
 data Helper { seed: u32; }
 trait Value<T> { machine unrealized(helper: @T) -> u32; }
 boundary trait Unused {
-    machine read(helper: @Helper) -> u32 reaches none crashes none;
+    machine read(helper: @Helper) -> u32 reaches none;
 }
 
 machine helper_internal(helper: @Helper) -> u32 { helper.seed }

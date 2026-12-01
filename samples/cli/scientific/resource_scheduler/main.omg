@@ -16,7 +16,7 @@ data Main { }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable input: |input|::Input;
-    let received: |console|::LineReadResult = block |console|::Console::read_line(@mutable input.bytes[..]);
+    let received: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable input.bytes[..]);
     transition received {
         |console|::LineReadResult::LineComplete { count } -> length(main, @input, count),
         |console|::LineReadResult::EndOfInput { count } -> length(main, @input, count),
@@ -106,5 +106,5 @@ machine print_number(main: @mutable Main, value: i32 in Wrapping) reaches |proce
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

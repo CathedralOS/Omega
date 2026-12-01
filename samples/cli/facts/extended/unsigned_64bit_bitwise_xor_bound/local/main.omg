@@ -17,7 +17,7 @@ machine verify_xored(xored: u64) -> i32
     check
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let raw: u64 = 59;
     let xored: u64 = compute_xor(raw);
     let local_xored: u64 = xored;

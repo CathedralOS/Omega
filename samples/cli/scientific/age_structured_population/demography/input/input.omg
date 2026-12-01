@@ -5,39 +5,39 @@ public data Parsed [copy] { value: i64 in Wrapping; valid: bool; }
 // malformed, empty, missing and overlong fields are rejected before forecasting.
 public machine read_number() -> Parsed reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    transition { _ -> block scan(0i64 as +Wrapping, 0i32 as +Wrapping, false, false) }
-    machine scan(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, sign: bool) -> Parsed {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    transition { _ -> blocks? scan(0i64 as +Wrapping, 0i32 as +Wrapping, false, false) }
+    machine scan(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, sign: bool) -> Parsed blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Eof -> finish(accumulated, digits, negative),
-            |console|::ByteRead::Byte { value } -> block classify(accumulated, digits, negative, sign, value),
+            |console|::ByteRead::Byte { value } -> blocks? classify(accumulated, digits, negative, sign, value),
             _ -> Parsed { value: 0i64 as +Wrapping, valid: false }
         }
     }
-    machine classify(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, sign: bool, byte: i32) -> Parsed {
+    machine classify(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, sign: bool, byte: i32) -> Parsed blocks? {
         transition byte == 10 {
             true -> finish(accumulated, digits, negative),
-            false -> block character(accumulated, digits, negative, sign, byte)
+            false -> blocks? character(accumulated, digits, negative, sign, byte)
         }
     }
-    machine character(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, sign: bool, byte: i32) -> Parsed {
+    machine character(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, sign: bool, byte: i32) -> Parsed blocks? {
         transition byte == 45 && digits == 0 && !sign {
-            true -> block scan(accumulated, digits, true, true),
-            false -> block digit(accumulated, digits, negative, byte)
+            true -> blocks? scan(accumulated, digits, true, true),
+            false -> blocks? digit(accumulated, digits, negative, byte)
         }
     }
-    machine digit(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, byte: i32) -> Parsed {
+    machine digit(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, byte: i32) -> Parsed blocks? {
         transition byte >= 48 && byte <= 57 && digits < 10 {
-            true -> block accumulate(accumulated, digits, negative, byte),
+            true -> blocks? accumulate(accumulated, digits, negative, byte),
             false -> Parsed { value: 0i64 as +Wrapping, valid: false }
         }
     }
-    machine accumulate(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, byte: i32) -> Parsed {
+    machine accumulate(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool, byte: i32) -> Parsed blocks? {
         let next: i64 in Wrapping = accumulated * 10 + (byte as i64 +Wrapping) - 48;
-        transition { _ -> block scan(next, digits + 1, negative, true) }
+        transition { _ -> blocks? scan(next, digits + 1, negative, true) }
     }
     machine finish(accumulated: i64 in Wrapping, digits: i32 in Wrapping, negative: bool) -> Parsed {
         transition negative {
@@ -48,9 +48,9 @@ crashes Trap
 }
 public machine input_complete() -> bool reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition observed { |console|::ByteRead::Eof -> true, |console|::ByteRead::Byte { value } -> false, _ -> false }
 }

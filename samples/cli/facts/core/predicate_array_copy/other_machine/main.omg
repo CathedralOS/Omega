@@ -13,7 +13,7 @@ requires values[3] == 0
 {
     values as +ZeroTail
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable values: [u16; 4];
     initialize(@mutable values);
     values[3] = 0;

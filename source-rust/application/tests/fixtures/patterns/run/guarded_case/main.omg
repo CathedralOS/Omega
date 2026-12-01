@@ -17,7 +17,7 @@ machine route(reply: @Reply) -> u8 {
 machine both(reply: @Reply, expected: u8) -> bool {
     pick(reply) == expected && route(reply) == expected
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let one: Reply = Reply::Ready { code: 7u8 };
     let two: Reply = Reply::Ready { code: 9u8 };
     let three: Reply = Reply::Busy;

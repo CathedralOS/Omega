@@ -21,7 +21,7 @@ machine eval(holder: Holder) -> u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: Holder = Holder { outcome: Outcome::Ready { value: 32 } };
     let b: Holder = Holder { outcome: Outcome::Empty {} };
     transition eval(a) == 42 && eval(b) == 0 {

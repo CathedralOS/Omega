@@ -13,7 +13,7 @@ machine inspect(selected: bool) -> u64 {
     let ticket: Ticket in Ticket::Labelled = match selected { true -> issue(), false -> issue(), };
     observe((@ticket) as @Ticket in Ticket::Observed)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u64 = inspect(true);
     let second: u64 = inspect(false);
     let observed: u64 = match first == 17 { true -> second, false -> 0, };

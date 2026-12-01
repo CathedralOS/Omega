@@ -25,19 +25,19 @@ satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUn
 public data Capacity [linear] { token: u64; }
 public domain Capacity::Available established by Writer::acquire, Writer::complete;
 public boundary trait Writer {
-    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes Trap;
+    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes? Trap;
     machine register<'cells, 'source>(capacity: Capacity in Capacity::Available, buffer: @'source mutable Buffer<'cells> in Buffer::Owned) -> Pending<'source>
     reaches none
-    ensures result in Pending::Retained, buffer in Buffer::Owned crashes Trap;
+    ensures result in Pending::Retained, buffer in Buffer::Owned crashes? Trap;
     machine complete<'source>(pending: Pending<'source> in Pending::Retained, observed: @mutable u64) -> Capacity
     reaches none
-    ensures result in Capacity::Available crashes Trap;
-    machine release(capacity: Capacity in Capacity::Available) reaches none crashes Trap;
+    ensures result in Capacity::Available crashes? Trap;
+    machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 
 data Main {}
 machine observed_gap(value: u64 in ResidentValue) -> u64 { 2147483647 - value }
-machine run_main(main: @mutable Main) reaches Writer crashes Trap {
+machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire();
     let mutable cells: [Cell in Cell::Issued; 3] = [mint_cell(305419896), mint_cell(37), mint_cell(1515863100)];
     let original: u64 = cells[1].value;
@@ -63,11 +63,11 @@ machine run_main(main: @mutable Main) reaches Writer crashes Trap {
     machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
     ensures result in Pending::Retained { pending }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches Writer crashes Trap {
+machine entry_start() reaches Writer crashes? Trap {
     let mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

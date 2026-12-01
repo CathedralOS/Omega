@@ -11,11 +11,11 @@ requires $counter == 0
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -23,7 +23,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -33,13 +33,13 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 boundary trait SelectedApply {
     machine apply(chosen: @mutable [i64; 4], other: @mutable [i64; 6], visits: @mutable u64, flag: bool)
         requires $visits == 0
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Apply satisfies SelectedApply {
     machine apply(chosen: @mutable [i64; 4], other: @mutable [i64; 6], visits: @mutable u64, flag: bool)
         requires $visits == 0
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let mutable empty: [i64; 0] = [];
@@ -55,7 +55,7 @@ X86Apply satisfies SelectedApply {
 ArmApply satisfies SelectedApply {
     machine apply(chosen: @mutable [i64; 4], other: @mutable [i64; 6], visits: @mutable u64, flag: bool)
         requires $visits == 0
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let mutable empty: [i64; 0] = [];
@@ -68,7 +68,7 @@ ArmApply satisfies SelectedApply {
     }
 }
 
-machine store(flag: bool) -> Outcome crashes Trap {
+machine store(flag: bool) -> Outcome crashes? Trap {
     let mutable chosen: [i64; 4] = [3, 17, 18, 19];
     let mutable other: [i64; 6] = [7, 23, 24, 25, 26, 27];
     let mutable visits: u64 = 0;
@@ -78,10 +78,10 @@ machine store(flag: bool) -> Outcome crashes Trap {
         false -> wrong()
     }
     machine report(outcome: Outcome) -> Outcome { outcome }
-    machine wrong() -> Outcome crashes Trap { crash Trap; }
+    machine wrong() -> Outcome crashes? Trap { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let taken: Outcome = store(true);
     let fallback: Outcome = store(false);
     transition taken.chosen_last == 41 && taken.other_last == 27
@@ -90,15 +90,15 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
 
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

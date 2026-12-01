@@ -11,7 +11,7 @@ data Saved [copy] {
     picked: |choices|::Chosen<u64>;
     empty: |choices|::Chosen<u64>;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let scalar: |choices|::Scalar<u64> = |choices|::Scalar { value: 42u64 };
     let carried: u64 = match scalar { |choices|::Scalar { value } -> value };
     let saved: Saved = Saved {

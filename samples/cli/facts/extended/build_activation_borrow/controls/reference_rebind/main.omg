@@ -7,7 +7,7 @@ machine observe(left: @Cell, right: @Cell) -> bool {
     view.cell = right;
     view.cell.value == 9
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: Cell = Cell { before: 11, value: 5, after: 17 };
     let right: Cell = Cell { before: 23, value: 9, after: 29 };
     transition observe(@left, @right) && left.value == 5 && right.value == 9

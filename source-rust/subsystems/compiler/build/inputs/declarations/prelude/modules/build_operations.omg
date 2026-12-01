@@ -40,8 +40,8 @@ public machine validate(builder: @mutable BuildPlan, binding: @PackageBinding) r
 // The readiness boundary for one exact registration: the Build parks here
 // until the evaluator has acquired that dependency, run its Build and
 // prepared it, then resumes. Earlier statements never run again.
-public machine prepare_dependency(builder: @mutable BuildPlan, registered: DependencyRegistration) reaches BuildRequestOperations invokes BuildRequestOperations suspends {
-    suspend BuildRequestOperations::prepare_dependency(builder, registered);
+public machine prepare_dependency(builder: @mutable BuildPlan, registered: DependencyRegistration) reaches BuildRequestOperations invokes BuildRequestOperations suspends? {
+    suspends? BuildRequestOperations::prepare_dependency(builder, registered);
 }
 
 machine request_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], source: Source, max_reach: DependencyOptions) -> DependencyRegistration reaches BuildRequestOperations {

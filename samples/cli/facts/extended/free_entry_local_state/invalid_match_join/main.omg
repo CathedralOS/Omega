@@ -8,7 +8,7 @@ machine drop_mark(mark: Mark) requires mark.code == 7 {
     slot.total = code;
 }
 machine settle(mark: @Mark) {}
-machine start(unprovided: @mutable Unprovided) crashes Trap {
+machine start(unprovided: @mutable Unprovided) crashes? Trap {
     let flag: bool = false;
     let code: u64 = match flag { true -> 7, false -> 7 };
     let mutable tally: Tally = Tally { total: 0 };

@@ -6,8 +6,8 @@ requires start <= end && end - start == 7 { Counted { length: end - start } }
 machine reset(cursor: @mutable u64) -> u64
 ensures $cursor == 0 && result == 0 { $cursor = 0; 0 }
 machine finished() {}
-machine failed() crashes Trap { crash Trap; }
-machine main() crashes Trap {
+machine failed() crashes? Trap { crash Trap; }
+machine main() crashes? Trap {
     let mutable cursor: u64 = 2;
     let observed: u64 = received(snapshot(cursor, 9), reset(@mutable cursor));
     transition observed == 7 && cursor == 0 { true -> finished(), false -> failed() }

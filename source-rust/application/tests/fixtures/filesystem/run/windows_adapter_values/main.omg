@@ -22,7 +22,7 @@ machine ticks(seconds: i64, expected: u64) -> bool {
         _ -> false
     }
 }
-machine scalar_values() crashes Trap {
+machine scalar_values() crashes? Trap {
     let zero: u64 = |handles|::windows_filesystem_transfer_size(0u64);
     let small: u64 = |handles|::windows_filesystem_transfer_size(31u64);
     let maximum: u64 = |handles|::windows_filesystem_transfer_size(4294967295u64);
@@ -39,7 +39,7 @@ machine scalar_values() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
 // Expected exit: 0
@@ -55,14 +55,14 @@ machine invalid_length(length: u64) -> bool {
         transition kind { |filesystem|::ErrorKind::Other -> true, _ -> false }
     }
 }
-machine directory_values() crashes Trap {
+machine directory_values() crashes? Trap {
     let source: [u8; 765] = "ࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀࠀ";
     let copied: |win_fs|::WindowsDirectoryEntryResult = |native_directory|::windows_directory_copy_entry(@source, 765, 16);
     transition copied {
         |win_fs|::WindowsDirectoryEntryResult::Entry { entry } -> first(entry),
         _ -> bad()
     }
-    machine first(record: |win_fs|::WindowsDirectoryEntry) crashes Trap {
+    machine first(record: |win_fs|::WindowsDirectoryEntry) crashes? Trap {
         transition record.name_len == 765 && record.attributes == 16
             && record.name[0] == 224 && record.name[1] == 160 && record.name[2] == 128
             && record.name[762] == 224 && record.name[763] == 160 && record.name[764] == 128 {
@@ -70,21 +70,21 @@ machine directory_values() crashes Trap {
             false -> bad()
         }
     }
-    machine portable(record: |win_fs|::WindowsDirectoryEntry) crashes Trap {
+    machine portable(record: |win_fs|::WindowsDirectoryEntry) crashes? Trap {
         let value: |filesystem|::DirEntryResult = |directory|::windows_filesystem_directory_entry(record);
         transition value {
             |filesystem|::DirEntryResult::Ok { entry } -> selected(entry),
             _ -> bad()
         }
     }
-    machine selected(entry: |filesystem|::DirEntry) crashes Trap {
+    machine selected(entry: |filesystem|::DirEntry) crashes? Trap {
         transition entry.name_len == 765 && entry.is_dir && !entry.is_file
             && entry.name[0] == 224 && entry.name[764] == 128 {
             true -> second(),
             false -> bad()
         }
     }
-    machine second() crashes Trap {
+    machine second() crashes? Trap {
         let source: [u8; 765] = [240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 240u8, 159u8, 152u8, 128u8, 224u8, 160u8, 128u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
         let copied: |win_fs|::WindowsDirectoryEntryResult = |native_directory|::windows_directory_copy_entry(@source, 511, 1024);
         transition copied {
@@ -92,7 +92,7 @@ machine directory_values() crashes Trap {
             _ -> bad()
         }
     }
-    machine supplementary(record: |win_fs|::WindowsDirectoryEntry) crashes Trap {
+    machine supplementary(record: |win_fs|::WindowsDirectoryEntry) crashes? Trap {
         transition record.name_len == 511 && record.attributes == 1024
             && record.name[0] == 240 && record.name[1] == 159
             && record.name[2] == 152 && record.name[3] == 128
@@ -103,14 +103,14 @@ machine directory_values() crashes Trap {
             false -> bad()
         }
     }
-    machine reparse(record: |win_fs|::WindowsDirectoryEntry) crashes Trap {
+    machine reparse(record: |win_fs|::WindowsDirectoryEntry) crashes? Trap {
         let value: |filesystem|::DirEntryResult = |directory|::windows_filesystem_directory_entry(record);
         transition value {
             |filesystem|::DirEntryResult::Ok { entry } -> checked(entry),
             _ -> bad()
         }
     }
-    machine checked(entry: |filesystem|::DirEntry) crashes Trap {
+    machine checked(entry: |filesystem|::DirEntry) crashes? Trap {
         transition entry.name_len == 511 && !entry.is_dir && !entry.is_file
             && entry.name[3] == 128 && entry.name[510] == 128
             && invalid_length(0) && invalid_length(766) {
@@ -119,10 +119,10 @@ machine directory_values() crashes Trap {
         }
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     scalar_values();
     directory_values();
 }

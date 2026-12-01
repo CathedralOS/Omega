@@ -4,7 +4,6 @@ use configuration/configuration.omg;
 use world/rooms/rooms.omg;
 
 public machine move_actor<const Rooms: u64>(actor: |actor_state|::Actor<Rooms>, dungeon: @|rooms|::Dungeon<Rooms>, direction: i32, key: bool) -> |actor_state|::Actor<Rooms>
-terminates
 requires Rooms >= 1 && actor.room < Rooms && direction >= -1 && direction < 4 {
     transition direction >= 0 && actor.active && actor.vitality.current > 0 {
         true -> moving(actor, dungeon, direction, key),
@@ -19,7 +18,6 @@ requires Rooms >= 1 && actor.room < Rooms && direction >= -1 && direction < 4 {
 }
 
 machine resolve_step<const Rooms: u64>(actor: |actor_state|::Actor<Rooms>, dungeon: @|rooms|::Dungeon<Rooms>, direction: i32, key: bool, x: i32, y: i32) -> |actor_state|::Actor<Rooms>
-terminates
 requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4
     && x >= |coordinates|::STEP_MIN && x < |coordinates|::STEP_X_LIMIT
     && y >= |coordinates|::STEP_MIN && y < |coordinates|::STEP_Y_LIMIT {
@@ -64,14 +62,12 @@ requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4
 }
 
 machine face<const Rooms: u64>(mutable actor: |actor_state|::Actor<Rooms>, direction: i32) -> |actor_state|::Actor<Rooms>
-terminates
 requires Rooms >= 1 && direction >= 0 && direction < 4 {
     actor.facing = direction;
     actor
 }
 
 machine locate<const Rooms: u64>(mutable actor: |actor_state|::Actor<Rooms>, direction: i32, position: |actor_state|::Position) -> |actor_state|::Actor<Rooms>
-terminates
 requires Rooms >= 1 && direction >= 0 && direction < 4 {
     actor.facing = direction;
     actor.position = position;
@@ -79,7 +75,6 @@ requires Rooms >= 1 && direction >= 0 && direction < 4 {
 }
 
 machine arrive<const Rooms: u64>(actor: |actor_state|::Actor<Rooms>, direction: i32, exit: |rooms|::Exit<Rooms>) -> |actor_state|::Actor<Rooms>
-terminates
 requires Rooms >= 1 && direction >= 0 && direction < 4 {
     let destination: u64 = exit.destination;
     transition destination < Rooms { true -> arrival(actor, direction, destination), _ -> (actor) }

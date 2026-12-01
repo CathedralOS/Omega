@@ -322,7 +322,7 @@ fn ordinary_call_inference_completes_the_existing_application() {
 fn a_requirement_call_keeps_its_explicit_count_and_infers_the_element_type() {
     let source = r#"
             boundary trait Bytes {
-                machine last<const Count: u64, T [copy]>(values: @[T; Count]) -> T reaches none crashes none;
+                machine last<const Count: u64, T [copy]>(values: @[T; Count]) -> T reaches none;
             }
             machine read(values: @[u8; 3]) -> u8 { Bytes::last::<3u64>(values) }
         "#;

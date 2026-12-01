@@ -33,7 +33,7 @@ machine repair(holder: @mutable Holder, succeed: bool) {
     holder.tokens[first_slot()] = recover(second);
 }
 machine forward(holder: @mutable Holder) { repair(holder, false); repair(holder, true); }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { tokens: [Token { value: 42 }, Token { value: 7 }], sibling: 7 };
     forward(@mutable holder);
     let correct: bool = holder.tokens[first_slot()].value == 44 && holder.sibling == 19 && holder.tokens[1].value == 7;

@@ -96,12 +96,12 @@ machine narrow(value: f32) -> f32 {
         requires !(value < 0.0f32) && value <= 1.0f32
     { value }
 }
-machine verify(valid: bool) crashes Trap {
+machine verify(valid: bool) crashes? Trap {
     transition valid { true -> done(), _ -> failed() }
     machine done() {}
     machine failed() { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let zero: f64 = 0.0;
     let nan: f64 = zero / zero;
     let infinity: f64 = 1.0 / zero;

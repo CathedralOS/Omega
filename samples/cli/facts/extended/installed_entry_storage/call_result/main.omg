@@ -15,7 +15,7 @@ public data RegisterStorage = |layout|::LayoutStorage<Registers, RegisterLayout>
 
 public RegisterLayout satisfies |layout|::FixedLayout<Registers> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 4 } };
@@ -25,7 +25,7 @@ public RegisterLayout satisfies |layout|::FixedLayout<Registers> {
 
 public RegisterAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Registers::status),
             |layout|::FieldAccess::External { read: |layout|::ExternalRead::Read, write: false, exposure: |layout|::Exposure::Exported });
@@ -35,7 +35,7 @@ public RegisterAccess satisfies |layout|::AccessPolicy {
     }
 }
 
-machine finish(view: @mutable RegisterStorage in Registers::Placed, code: u8) requires code == 9u8 crashes Trap {
+machine finish(view: @mutable RegisterStorage in Registers::Placed, code: u8) requires code == 9u8 crashes? Trap {
     let observed: u32 = |layout|::read::<|layout|::Accessor<u32>, u32>(@view.status);
     transition observed == 41u32 { true -> write(view, code), _ -> bad() }
     machine write(view: @mutable RegisterStorage in Registers::Placed, code: u8) requires code == 9u8 {
@@ -44,4 +44,4 @@ machine finish(view: @mutable RegisterStorage in Registers::Placed, code: u8) re
     machine bad() { crash Trap; }
 }
 machine written() -> u8 ensures result == 9u8 { 9u8 }
-machine start(view: @mutable RegisterStorage in Registers::Placed) crashes Trap { let code: u8 = written(); finish(view, code); }
+machine start(view: @mutable RegisterStorage in Registers::Placed) crashes? Trap { let code: u8 = written(); finish(view, code); }

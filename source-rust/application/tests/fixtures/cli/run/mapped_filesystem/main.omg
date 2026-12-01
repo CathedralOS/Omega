@@ -1,11 +1,11 @@
 use {omega}/language/core/filesystem_authority.omg as authority;
 public boundary trait Files {
     machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation crashes none;
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
     machine read(descriptor: i32, bytes: @mutable [u8; 1], count: u64) -> i64
     requires count <= 1u64
-    reaches |authority|::FilesystemContentRead crashes none;
-    machine close(fd: i32) -> i32 reaches none crashes none;
+    reaches |authority|::FilesystemContentRead;
+    machine close(fd: i32) -> i32 reaches none;
 }
 public machine main() reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
     let mutable path: [u8; 4096];

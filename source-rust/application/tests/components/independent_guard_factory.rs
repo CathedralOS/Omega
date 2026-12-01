@@ -26,7 +26,7 @@ machine unlock<'storage>(guard: Guard<'storage>) {
 }
 
 public boundary trait Protect {
-    machine hold_guard<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> reaches none crashes none;
+    machine hold_guard<'storage>(lock: @'storage Lock, home: @'storage Lock) -> Guard<'storage> reaches none;
 }
 
 public GuardedPair satisfies Protect {
@@ -39,9 +39,9 @@ public GuardedPair satisfies Protect {
 
 const CALLER: &str = r#"use {signals}/main.omg as locks;
 
-machine main() reaches |locks|::Protect crashes none { work(); }
+machine main() reaches |locks|::Protect { work(); }
 
-machine work() reaches |locks|::Protect crashes none {
+machine work() reaches |locks|::Protect {
     let mutable first: |locks|::Lock;
     let mutable second: |locks|::Lock;
     let outer: |locks|::Guard = |locks|::Protect::hold_guard(@first, @first);

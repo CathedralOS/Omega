@@ -25,7 +25,7 @@ machine probe() -> u8 {
     compute_match_join(14i64)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 30 {
         true -> done(),
         _ -> bad()

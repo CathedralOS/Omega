@@ -6,12 +6,12 @@ use {omega}/language/core/process_exit.omg;
 
 public boundary trait CheckedMath {
     machine offset_zero(value: i32) -> i32
-    reaches none crashes none;
+    reaches none;
 }
 
 public CheckedMathProvider satisfies CheckedMath {
     machine offset_zero(value: i32) -> i32
-    reaches none crashes none
+    reaches none
     {
         value
     }

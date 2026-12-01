@@ -19,7 +19,7 @@ requires index < 2 {
         }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let shapes: [Shape; 2] = [Shape { value: 17u64 }, Shape { value: 42u64 }];
     let sibling: [Shape; 2] = [Shape { value: 97u64 }, Shape { value: 99u64 }];
     let initial: Shape = Shape { value: 89u64 };

@@ -22,7 +22,7 @@ machine exercise(choice: bool, expected_marker: i64) -> bool {
     slot.target = slot.target;
     held.target.value == 85 && held.stamp == 17 && left.value == 11 && marker == expected_marker
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition exercise(true, 1) && exercise(false, 0) {
         true -> done(),
         _ -> bad()

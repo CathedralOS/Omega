@@ -46,7 +46,7 @@ ensures result >= reading.value - 2 && result <= reading.value + 2
     ((reading.value + 2) / 5) * 5
 }
 
-machine exercise(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes? Trap {
     let reading: Reading = Reading { value: 7 };
     let rounded: i32 = grid(7, 2);
     let other: i32 = swapped(4, 2);
@@ -62,7 +62,7 @@ machine exercise(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

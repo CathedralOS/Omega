@@ -3,7 +3,7 @@
 
 domain u64::Operand;
 public boundary trait Math {
-    machine % remainder(left: u64 in Operand, right: u64 in Operand) -> u64 reaches none crashes none;
+    machine % remainder(left: u64 in Operand, right: u64 in Operand) -> u64 reaches none;
 }
 
 public MathProvider satisfies Math {

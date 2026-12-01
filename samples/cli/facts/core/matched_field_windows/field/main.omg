@@ -25,7 +25,7 @@ machine write_pair(window: @mutable [u8])
     window[1] = 8;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { which: 0, bytes: [1, 2, 3, 4] };
     let window: @mutable [u8] = from_field(@mutable holder);
     write_pair(window);

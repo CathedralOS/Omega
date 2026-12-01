@@ -22,29 +22,29 @@ requires
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
     }
 }
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
     }
 }
 boundary trait SelectedInspectTarget {
-    machine inspect_target(player: Player) -> i32 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine inspect_target(player: Player) -> i32 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     requires
         player in Player::Alive;
 }
 X86InspectTarget satisfies SelectedInspectTarget {
-    machine inspect_target(player: Player) -> i32 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine inspect_target(player: Player) -> i32 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     requires
         player in Player::Alive
     {
@@ -53,7 +53,7 @@ X86InspectTarget satisfies SelectedInspectTarget {
     }
 }
 ArmInspectTarget satisfies SelectedInspectTarget {
-    machine inspect_target(player: Player) -> i32 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine inspect_target(player: Player) -> i32 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     requires
         player in Player::Alive
     {
@@ -70,7 +70,7 @@ requires
     main.observed = SelectedInspectTarget::inspect_target(copy);
 }
 
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable a: Main = Main { player: Player { health: 42 }, observed: 0 };
     observe_player(@mutable a);
     let mutable b: Main = Main { player: Player { health: 1 }, observed: 0 };
@@ -84,11 +84,11 @@ machine entry() crashes Trap {
         crash Trap;
     }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     entry();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     entry();
 }

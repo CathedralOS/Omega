@@ -3,7 +3,7 @@
 data Ticket { kind: u8; number: u32; }
 machine issued(number: u32) -> [Ticket] { [Ticket { kind: 2u8, number: number }] }
 machine counted(tickets: [Ticket]) -> u64 { tickets.length }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let returned: [Ticket] = issued(11u32);
     let moved: u64 = counted(returned);
     transition moved == 1u64 { true -> done(), false -> failed() }

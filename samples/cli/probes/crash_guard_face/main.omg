@@ -17,7 +17,7 @@ data CrashFlags {
 
 machine member_guarded(flags: CrashFlags) -> bool
 requires true == true
-crashes Trap
+crashes? Trap
     flags.dangerous
 {
     transition flags.dangerous {
@@ -29,7 +29,7 @@ crashes Trap
 }
 
 machine scalar_guarded(flag: bool) -> bool
-crashes Trap
+crashes? Trap
     flag
 {
     transition flag {

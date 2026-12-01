@@ -8,12 +8,12 @@ Quarter satisfies Fraction {
     machine get() -> f64 ensures result >= 0.25 && result <= 0.25 { 0.25 }
 }
 boundary trait FloatInvocation {
-    machine invoke(selected: dyn Fraction) -> f64 reaches none crashes none;
+    machine invoke(selected: dyn Fraction) -> f64 reaches none;
 }
 SelectedFloatInvocation satisfies FloatInvocation {
     machine invoke(selected: dyn Fraction) -> f64 { Fraction::get(selected) }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let selected: dyn Fraction = Quarter as dyn Fraction;
     let observed: f64 = FloatInvocation::invoke(selected);
     transition observed == 0.25 {

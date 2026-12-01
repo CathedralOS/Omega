@@ -4,7 +4,7 @@ data Carrier [copy] {
     masked: u64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u64 = 100u64;
     let c: Carrier = Carrier { masked: val & 64u64 };
     let diff: u64 = 63u64 - c.masked;

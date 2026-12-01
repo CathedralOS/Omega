@@ -7,7 +7,7 @@ requires Kind == u32
 {
     context.calls = context.calls +% 1u64;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: Packet = Packet { first: 1u32, second: 2u32, third: 3u32 };
     let bytes: [u8; 3] = [4u8, 5u8, 6u8];
     let mutable context: Context = Context { bytes: @bytes[..], calls: 0u64 };

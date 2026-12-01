@@ -35,7 +35,7 @@ public boundary trait AppKit {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
 }
 
 // The Objective-C runtime seam (libobjc). Human method names stay here;
@@ -50,11 +50,11 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine register_selector(name: @[u8; 256]) -> u64
     requires name[255] == 0
     reaches none
-    crashes none;
+;
     machine send(recv: u64, sel: u64) -> u64
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -63,7 +63,7 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine send_scalar(recv: u64, sel: u64, arg: u64) -> u64
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -72,7 +72,7 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine send_delayed(recv: u64, sel: u64, action: u64, object: u64, delay: f64)
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -81,7 +81,7 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine send_rect(recv: u64, sel: u64, x: f64, y: f64, w: f64, h: f64, a: u64, b: u64, c: u64) -> u64
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -90,7 +90,7 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine send_image_size(recv: u64, sel: u64, image: u64, w: f64, h: f64) -> u64
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -99,7 +99,7 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine send_string<const Count: u64>(recv: u64, sel: u64, text: @[u8; Count]) -> u64
     requires Count > 0
     requires text[Count - 1] == 0
@@ -110,7 +110,7 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     // RUNTIME byte-buffer string arg (`initWithUTF8String:` over the samples'
     // title bytes). The complete borrowed extent includes its terminating NUL. Earlier NULs
     // remain legal: the foreign call observes the prefix before the first one.
@@ -124,7 +124,7 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine send_scalar4(recv: u64, sel: u64, a: u64, b: u64, c: u64, d: u64) -> u64
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -133,12 +133,12 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     // Autorelease-pool scope (objc_autoreleasePoolPush/Pop). The event pump runs
     // outside any Cocoa-managed pool, so dequeued autoreleased NSEvents would
     // leak every frame without one. `pool_pop` is a void C call; the u64 result
     // is scratch.
-    machine pool_push() -> u64 reaches none crashes none;
+    machine pool_push() -> u64 reaches none;
     machine pool_pop(pool: u64) -> u64
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -147,18 +147,18 @@ public boundary trait ObjectiveC {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
 }
 
 // The Core Graphics seam (CoreGraphics framework) for the framebuffer blit.
 public boundary trait CoreGraphics {
-    machine color_space_rgb() -> u64 reaches none crashes none;
-    machine color_space_release(space: u64) reaches none crashes none;
+    machine color_space_rgb() -> u64 reaches none;
+    machine color_space_release(space: u64) reaches none;
     // `CGEventSourceKeyState(state_id, keycode) -> bool` — is a physical key down?
     // The macOS backing for `Input.key_state` (see macos_key_state below).
     machine event_source_key_state(state_id: u64, keycode: u64) -> u64
     reaches |presentation|::GlobalInputObservation
-    crashes none;
+;
 }
 
 // Objective-C reads a class or selector name up to its NUL. Each name is
@@ -603,12 +603,12 @@ invokes CoreGraphics
 }
 
 public boundary trait DarwinClock {
-    machine clock_ns(clock_id: u32) -> u64 reaches |time|::ClockObservation crashes none;
-    machine mach_absolute_time() -> u64 reaches |time|::ClockObservation crashes none;
+    machine clock_ns(clock_id: u32) -> u64 reaches |time|::ClockObservation;
+    machine mach_absolute_time() -> u64 reaches |time|::ClockObservation;
     machine poll(fds: u64, nfds: u64, timeout_ms: i32) -> i32
     reaches |time|::ExecutionDelay
     requires fds == 0 && nfds == 0
-    crashes none;
+;
 }
 
 // Millisecond pacing through poll(NULL, 0, timeout). The conversion retains

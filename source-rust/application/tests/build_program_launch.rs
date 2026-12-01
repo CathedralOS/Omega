@@ -215,25 +215,25 @@ fn path_based_launch_pins_image_checks_ceiling_and_handles_all_completion_outcom
         &entry,
         r#"use {omega}/build/program.omg;
 
-machine unused_helper() -> |program|::RunResult blocks {
+machine unused_helper() -> |program|::RunResult blocks? {
     let args: [@[u8]; 1] = ["never"];
-    block |program|::launch_program("/tools/unused", @args[..])
+    blocks? |program|::launch_program("/tools/unused", @args[..])
 }
 
-machine build(builder: @mutable BuildPlan) blocks {
+machine build(builder: @mutable BuildPlan) blocks? {
     let a1: [@[u8]; 4] = ["args", "", "two words", "last"];
-    let r1: |program|::RunResult = block |program|::launch_program("/tools/packer", @a1[..]);
+    let r1: |program|::RunResult = blocks? |program|::launch_program("/tools/packer", @a1[..]);
     let a2: [@[u8]; 1] = ["copy-file"];
-    let r2: |program|::RunResult = block |program|::launch_program("/tools/packer", @a2[..]);
+    let r2: |program|::RunResult = blocks? |program|::launch_program("/tools/packer", @a2[..]);
     let bad_arg: [u8; 3] = [97u8, 0u8, 98u8];
     let a3: [@[u8]; 1] = [@bad_arg[..]];
-    let r3: |program|::RunResult = block |program|::launch_program("/tools/packer", @a3[..]);
+    let r3: |program|::RunResult = blocks? |program|::launch_program("/tools/packer", @a3[..]);
     let a4: [@[u8]; 1] = ["abort"];
-    let r4: |program|::RunResult = block |program|::launch_program("/tools/packer", @a4[..]);
+    let r4: |program|::RunResult = blocks? |program|::launch_program("/tools/packer", @a4[..]);
     let a5: [@[u8]; 1] = ["never"];
-    let r5: |program|::RunResult = block |program|::launch_program("/tools/short", @a5[..]);
+    let r5: |program|::RunResult = blocks? |program|::launch_program("/tools/short", @a5[..]);
     let a6: [@[u8]; 2] = ["tag-exit", "7"];
-    let r6: |program|::RunResult = block |program|::launch_program("/tools/packer", @a6[..]);
+    let r6: |program|::RunResult = blocks? |program|::launch_program("/tools/packer", @a6[..]);
 
     transition is_exit(r1, 47u32)
         && is_exit(r2, 47u32)
@@ -455,15 +455,15 @@ fn ungranted_literal_and_computed_paths_fail_at_call_preserve_writes_and_skip_un
     let untaken = run_case(
         "untaken",
         r#"use {omega}/build/program.omg;
-machine build(builder: @mutable BuildPlan) blocks {
+machine build(builder: @mutable BuildPlan) blocks? {
     let take_branch: bool = false;
     transition take_branch {
-        true -> block untaken(builder),
+        true -> blocks? untaken(builder),
         false -> ok(builder)
     }
-    machine untaken(builder: @mutable BuildPlan) blocks {
+    machine untaken(builder: @mutable BuildPlan) blocks? {
         let args: [@[u8]; 1] = ["tag-exit"];
-        _ = block |program|::launch_program("/tools/never_granted", @args[..]);
+        _ = blocks? |program|::launch_program("/tools/never_granted", @args[..]);
         builder.product = BuildProduct::Package { name: "bad" };
     }
     machine ok(builder: @mutable BuildPlan) {
@@ -491,10 +491,10 @@ machine build(builder: @mutable BuildPlan) blocks {
         r#"use {omega}/build/program.omg;
 use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(builder: @mutable BuildPlan) blocks {
-    _ = block |files|::Filesystem::write_all("/out/before_literal.txt" as + |paths|::Path, "kept_literal");
+machine build(builder: @mutable BuildPlan) blocks? {
+    _ = blocks? |files|::Filesystem::write_all("/out/before_literal.txt" as + |paths|::Path, "kept_literal");
     let args: [@[u8]; 1] = ["tag-exit"];
-    _ = block |program|::launch_program("/tools/missing_literal", @args[..]);
+    _ = blocks? |program|::launch_program("/tools/missing_literal", @args[..]);
     builder.product = BuildProduct::Package { name: "unreachable" };
 }
 "#,
@@ -519,12 +519,12 @@ machine build(builder: @mutable BuildPlan) blocks {
         r#"use {omega}/build/program.omg;
 use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(builder: @mutable BuildPlan) blocks {
-    _ = block |files|::Filesystem::write_all("/out/before_computed.txt" as + |paths|::Path, "kept_computed");
+machine build(builder: @mutable BuildPlan) blocks? {
+    _ = blocks? |files|::Filesystem::write_all("/out/before_computed.txt" as + |paths|::Path, "kept_computed");
     let mutable path_buf: [u8; 8] = [47u8, 116u8, 111u8, 111u8, 108u8, 115u8, 47u8, 120u8];
     path_buf[7] = 121u8;
     let args: [@[u8]; 1] = ["tag-exit"];
-    _ = block |program|::launch_program(@path_buf[..], @args[..]);
+    _ = blocks? |program|::launch_program(@path_buf[..], @args[..]);
     builder.product = BuildProduct::Package { name: "unreachable" };
 }
 "#,
@@ -595,9 +595,9 @@ fn staged_subset_delegation_remapped_child_ungranted_sibling_grandchild_and_unre
     fs::write(
         textures.join("build.omg"),
         r#"use {omega}/build/program.omg;
-machine build(builder: @mutable BuildPlan) blocks {
+machine build(builder: @mutable BuildPlan) blocks? {
     let args: [@[u8]; 1] = ["copy-file"];
-    let result: |program|::RunResult = block |program|::launch_program("/sdk/packer", @args[..]);
+    let result: |program|::RunResult = blocks? |program|::launch_program("/sdk/packer", @args[..]);
     transition result {
         |program|::RunResult::Exited { status } -> check(builder, status),
         _ -> failed(builder)
@@ -616,7 +616,7 @@ machine build(builder: @mutable BuildPlan) blocks {
     fs::write(
         parent.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     let delegated: [@[u8]; 1] = ["/tools/packer"];
     let opts: DependencyOptions = |dependency|::remap_directory(
         builder,
@@ -625,7 +625,7 @@ machine build(builder: @mutable BuildPlan) suspends {
         "/sdk"
     );
     let child: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../textures" }, opts);
-    suspend Build::prepare_dependency(builder, child);
+    suspends? Build::prepare_dependency(builder, child);
     let needed: RequiredOutput = BuildOutput::require(@mutable builder.output, "receipt.txt");
     let receipt_file: BuildPath = BuildOutput::resolve(@builder.output, "receipt.txt");
     let result: OutputCompletion = BuildOutput::complete(@mutable builder.output, needed, receipt_file);
@@ -687,9 +687,9 @@ machine build(builder: @mutable BuildPlan) suspends {
     fs::write(
         textures.join("build.omg"),
         r#"use {omega}/build/program.omg;
-machine build(builder: @mutable BuildPlan) blocks {
+machine build(builder: @mutable BuildPlan) blocks? {
     let args: [@[u8]; 1] = ["tag-exit"];
-    _ = block |program|::launch_program("/sdk/shader", @args[..]);
+    _ = blocks? |program|::launch_program("/sdk/shader", @args[..]);
     builder.product = BuildProduct::Package { name: "textures" };
 }"#,
     )
@@ -727,9 +727,9 @@ machine build(builder: @mutable BuildPlan) blocks {
     fs::write(
         sibling.join("build.omg"),
         r#"use {omega}/build/program.omg;
-machine build(builder: @mutable BuildPlan) blocks {
+machine build(builder: @mutable BuildPlan) blocks? {
     let args: [@[u8]; 1] = ["tag-exit"];
-    _ = block |program|::launch_program("/sdk/packer", @args[..]);
+    _ = blocks? |program|::launch_program("/sdk/packer", @args[..]);
     builder.product = BuildProduct::Package { name: "sibling" };
 }"#,
     )
@@ -737,7 +737,7 @@ machine build(builder: @mutable BuildPlan) blocks {
     fs::write(
         parent.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     let only_remap: DependencyOptions = |dependency|::remap_directory(
         builder,
         DependencyOptions {},
@@ -745,7 +745,7 @@ machine build(builder: @mutable BuildPlan) suspends {
         "/sdk"
     );
     let sib: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../sibling" }, only_remap);
-    suspend Build::prepare_dependency(builder, sib);
+    suspends? Build::prepare_dependency(builder, sib);
     builder.product = BuildProduct::Package { name: "parent" };
 }"#,
     )
@@ -775,11 +775,11 @@ machine build(builder: @mutable BuildPlan) suspends {
     fs::write(
         parent.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     let missing: [@[u8]; 1] = ["/tools/not_held"];
     let opts: DependencyOptions = |dependency|::with_programs(builder, @missing[..]);
     let sib: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../sibling" }, opts);
-    suspend Build::prepare_dependency(builder, sib);
+    suspends? Build::prepare_dependency(builder, sib);
     builder.product = BuildProduct::Package { name: "parent" };
 }"#,
     )
@@ -804,9 +804,9 @@ machine build(builder: @mutable BuildPlan) suspends {
     fs::write(
         grandchild.join("build.omg"),
         r#"use {omega}/build/program.omg;
-machine build(builder: @mutable BuildPlan) blocks {
+machine build(builder: @mutable BuildPlan) blocks? {
     let args: [@[u8]; 2] = ["tag-exit", "0"];
-    let r: |program|::RunResult = block |program|::launch_program("/sdk/packer", @args[..]);
+    let r: |program|::RunResult = blocks? |program|::launch_program("/sdk/packer", @args[..]);
     transition r {
         |program|::RunResult::Exited { status } -> check(builder, status),
         _ -> fail(builder)
@@ -822,9 +822,9 @@ machine build(builder: @mutable BuildPlan) blocks {
     fs::write(
         textures.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     let gc: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../grandchild" });
-    suspend Build::prepare_dependency(builder, gc);
+    suspends? Build::prepare_dependency(builder, gc);
     builder.product = BuildProduct::Package { name: "textures" };
 }"#,
     )
@@ -832,7 +832,7 @@ machine build(builder: @mutable BuildPlan) suspends {
     fs::write(
         parent.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     let delegated: [@[u8]; 1] = ["/tools/packer"];
     let opts: DependencyOptions = |dependency|::remap_directory(
         builder,
@@ -841,7 +841,7 @@ machine build(builder: @mutable BuildPlan) suspends {
         "/sdk"
     );
     let child: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../textures" }, opts);
-    suspend Build::prepare_dependency(builder, child);
+    suspends? Build::prepare_dependency(builder, child);
     builder.product = BuildProduct::Package { name: "parent" };
 }"#,
     )
@@ -869,7 +869,7 @@ machine build(builder: @mutable BuildPlan) suspends {
     fs::write(
         textures.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     let forward: [@[u8]; 1] = ["/sdk/packer"];
     let opts: DependencyOptions = |dependency|::with_programs(builder, @forward[..]);
     let gc: DependencyRegistration = Build::dependency(
@@ -877,7 +877,7 @@ machine build(builder: @mutable BuildPlan) suspends {
         Source::Path { location: "../grandchild" },
         opts
     );
-    suspend Build::prepare_dependency(builder, gc);
+    suspends? Build::prepare_dependency(builder, gc);
     builder.product = BuildProduct::Package { name: "textures" };
 }"#,
     )
@@ -916,9 +916,9 @@ fn version_4_install_update_review_records_and_enforces_path_based_program_grant
     fs::write(
         &entry,
         r#"use {omega}/build/program.omg;
-machine build(builder: @mutable BuildPlan) blocks {
+machine build(builder: @mutable BuildPlan) blocks? {
     let args: [@[u8]; 4] = ["args", "", "two words", "last"];
-    let outcome: |program|::RunResult = block |program|::launch_program("/tools/packer", @args[..]);
+    let outcome: |program|::RunResult = blocks? |program|::launch_program("/tools/packer", @args[..]);
     transition outcome {
         |program|::RunResult::Exited { status } -> check(builder, status),
         _ -> failed(builder)

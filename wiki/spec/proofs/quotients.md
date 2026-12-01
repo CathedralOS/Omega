@@ -227,7 +227,7 @@ sampling machine. The declarations below abbreviate the core paths for `Nat` and
 
 ```omega
 data Sampler<S> = machine(state: S, n: Nat) -> Rat
-    reaches none crashes none terminates;
+    reaches none;
 
 data Sequence<S, const At: Sampler<S>> {
     state: S;

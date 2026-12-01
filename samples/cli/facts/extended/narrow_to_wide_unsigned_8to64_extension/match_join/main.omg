@@ -21,7 +21,7 @@ machine probe(flag: bool, narrow: u8) -> u64
     headroom + margin
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let combined: u64 = probe(true, 110u8);
     transition combined == 130u64 {
         true -> done(),

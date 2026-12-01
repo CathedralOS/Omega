@@ -5,19 +5,19 @@
 data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
 
 const BASE: u64 = base();
-machine base() -> u64 crashes none { 2u64 }
-machine inner() -> u64 crashes none { BASE }
+machine base() -> u64 { 2u64 }
+machine inner() -> u64 { BASE }
 
 const HELD: u64 = held();
-machine held() -> u64 crashes none {
+machine held() -> u64 {
     let buffer: Buffer<inner()>;
     buffer.slots.length
 }
-machine outer() -> u64 crashes none { HELD }
+machine outer() -> u64 { HELD }
 
 machine second(values: @[u8; 2]) -> u8 { values[1u64] }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable values: [u8; outer()];
     values[0u64] = 3u8;
     values[1u64] = 4u8;
@@ -26,5 +26,5 @@ machine main() crashes Trap {
         true -> done(), false -> failed()
     }
     machine done() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }

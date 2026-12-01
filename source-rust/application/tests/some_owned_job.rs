@@ -177,8 +177,8 @@ data Owner<T> [linear] {
     provider: u64;
 }
 
-data Run<T> = machine(owner: Owner<T>) -> u64 reaches none crashes none;
-data Cancel<T> = machine(owner: Owner<T>) -> u64 reaches none crashes none;
+data Run<T> = machine(owner: Owner<T>) -> u64 reaches none;
+data Cancel<T> = machine(owner: Owner<T>) -> u64 reaches none;
 data Job<some S> [linear] {
     owner: Owner<S>;
     run: Run<S>;
@@ -190,31 +190,31 @@ data Queue [linear] {
     second: Job;
 }
 
-machine run_token(owner: Owner<Token>) -> u64 reaches none crashes none {
+machine run_token(owner: Owner<Token>) -> u64 reaches none {
     let { storage, provider as _ } = move owner;
     storage
 }
-machine cancel_token(owner: Owner<Token>) -> u64 reaches none crashes none {
+machine cancel_token(owner: Owner<Token>) -> u64 reaches none {
     let { storage as _, provider } = move owner;
     provider
 }
-machine run_pair(owner: Owner<Pair>) -> u64 reaches none crashes none {
+machine run_pair(owner: Owner<Pair>) -> u64 reaches none {
     let { storage, provider as _ } = move owner;
     transition storage == 20 { true -> 40, false -> 0 }
 }
-machine cancel_pair(owner: Owner<Pair>) -> u64 reaches none crashes none {
+machine cancel_pair(owner: Owner<Pair>) -> u64 reaches none {
     let { storage as _, provider } = move owner;
     provider
 }
 
-machine make_token_job(storage: u64, provider: u64) -> Job reaches none crashes none {
+machine make_token_job(storage: u64, provider: u64) -> Job reaches none {
     Job { owner: Owner { storage: storage, provider: provider }, run: run_token, cancel: cancel_token }
 }
-machine make_pair_job(storage: u64, provider: u64) -> Job reaches none crashes none {
+machine make_pair_job(storage: u64, provider: u64) -> Job reaches none {
     Job { owner: Owner { storage: storage, provider: provider }, run: run_pair, cancel: cancel_pair }
 }
 
-machine execute_job(job: Job, should_run: bool) -> u64 reaches none crashes none {
+machine execute_job(job: Job, should_run: bool) -> u64 reaches none {
     let { owner, run, cancel } = move job;
     transition should_run {
         true -> (run)(move owner),
@@ -222,7 +222,7 @@ machine execute_job(job: Job, should_run: bool) -> u64 reaches none crashes none
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let queue: Queue = Queue { first: make_token_job(11, 5), second: make_pair_job(20, 7) };
     let { first, second } = move queue;
     let r1: u64 = execute_job(move first, true);
@@ -255,8 +255,8 @@ data Owner<T> [linear] {
     provider: u64;
 }
 
-data Run<T> = machine(owner: Owner<T>) -> u64 reaches none crashes none;
-data Cancel<T> = machine(owner: Owner<T>) -> u64 reaches none crashes none;
+data Run<T> = machine(owner: Owner<T>) -> u64 reaches none;
+data Cancel<T> = machine(owner: Owner<T>) -> u64 reaches none;
 data Job<some S> [linear] {
     owner: Owner<S>;
     run: Run<S>;
@@ -267,40 +267,40 @@ data Pending<some S> [linear] {
     cancel: Cancel<S>;
 }
 
-machine run_byte(owner: Owner<u8>) -> u64 reaches none crashes none {
+machine run_byte(owner: Owner<u8>) -> u64 reaches none {
     let { storage, provider as _ } = move owner;
     storage
 }
-machine cancel_byte(owner: Owner<u8>) -> u64 reaches none crashes none {
+machine cancel_byte(owner: Owner<u8>) -> u64 reaches none {
     let { storage as _, provider } = move owner;
     provider
 }
-machine run_pair(owner: Owner<Pair>) -> u64 reaches none crashes none {
+machine run_pair(owner: Owner<Pair>) -> u64 reaches none {
     let { storage, provider as _ } = move owner;
     storage
 }
-machine cancel_pair(owner: Owner<Pair>) -> u64 reaches none crashes none {
+machine cancel_pair(owner: Owner<Pair>) -> u64 reaches none {
     let { storage as _, provider } = move owner;
     provider
 }
 
-machine defer_job(job: Job) -> Pending reaches none crashes none {
+machine defer_job(job: Job) -> Pending reaches none {
     let { owner, run as _, cancel } = move job;
     Pending { owner: move owner, cancel: cancel }
 }
 
-machine defer_named(job: Job<some S>) -> Pending reaches none crashes none {
+machine defer_named(job: Job<some S>) -> Pending reaches none {
     let { owner, run as _, cancel } = move job;
     let held: Owner<S> = move owner;
     Pending { owner: move held, cancel: cancel }
 }
 
-machine finish_pending(pending: Pending) -> u64 reaches none crashes none {
+machine finish_pending(pending: Pending) -> u64 reaches none {
     let { owner, cancel } = move pending;
     (cancel)(move owner)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let j1: Job = Job { owner: Owner { storage: 10, provider: 5 }, run: run_byte, cancel: cancel_byte };
     let p1: Pending = defer_job(move j1);
     let r1: u64 = finish_pending(move p1);
@@ -318,7 +318,7 @@ machine main() crashes Trap {
     program::assert_silent_return(REPACK_SOURCE);
 
     let crossed = format!(
-        "{REPACK_SOURCE}\nmachine bad_repack(a: Job, b: Job) -> Pending reaches none crashes none {{\n    let {{ owner as oa, run as _, cancel as ca }} = move a;\n    let {{ owner as ob, run as _, cancel as _ }} = move b;\n    _ = (ca)(move oa);\n    Pending {{ owner: move ob, cancel: ca }}\n}}\n"
+        "{REPACK_SOURCE}\nmachine bad_repack(a: Job, b: Job) -> Pending reaches none {{\n    let {{ owner as oa, run as _, cancel as ca }} = move a;\n    let {{ owner as ob, run as _, cancel as _ }} = move b;\n    _ = (ca)(move oa);\n    Pending {{ owner: move ob, cancel: ca }}\n}}\n"
     );
     let (output, report) = program::invoke(&crossed, &["--check"]);
     assert!(!output.status.success(), "{report}");
@@ -354,7 +354,7 @@ data Receipt<some S> [linear] {
 
 data Finish<T> = machine(
     owner: |owned|::ResidentOwner<Placement, PoolA, T>
-) -> Receipt reaches none crashes none;
+) -> Receipt reaches none;
 
 data Job<some S> [linear] {
     owner: |owned|::ResidentOwner<Placement, PoolA, S>;
@@ -368,23 +368,23 @@ data Pending<some S> [linear] {
 
 machine finish_byte(
     owner: |owned|::ResidentOwner<Placement, PoolA, u8>
-) -> Receipt reaches none crashes none {
+) -> Receipt reaches none {
     Receipt { returned: move owner }
 }
 
-machine defer_job(job: Job) -> Pending reaches none crashes none {
+machine defer_job(job: Job) -> Pending reaches none {
     let { owner, finish } = move job;
     Pending { owner: move owner, finish: finish }
 }
 
-machine settle_pending(pending: Pending) -> Receipt reaches none crashes none {
+machine settle_pending(pending: Pending) -> Receipt reaches none {
     let { owner, finish } = move pending;
     (finish)(move owner)
 }
 
 machine round_trip(
     owner: |owned|::ResidentOwner<Placement, PoolA, u8>
-) -> Receipt reaches none crashes none {
+) -> Receipt reaches none {
     let job: Job = Job { owner: move owner, finish: finish_byte };
     let pending: Pending = defer_job(move job);
     settle_pending(move pending)
@@ -531,7 +531,7 @@ public data CounterPlacement = Counter in Counter::Placed;
 
 public WordLayout satisfies |layout|::FixedLayout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -542,7 +542,7 @@ public WordLayout satisfies |layout|::FixedLayout<Word> {
 
 public WordAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
             |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
@@ -556,7 +556,7 @@ public WordAccess satisfies |layout|::AccessPolicy {
 
 public CounterLayout satisfies |layout|::FixedLayout<Counter> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -566,7 +566,7 @@ public CounterLayout satisfies |layout|::FixedLayout<Counter> {
 
 public CounterAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Counter::count),
             |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
@@ -593,14 +593,14 @@ MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
 }
 
 boundary trait NativeAllocation {
-    machine allocate(count: u64, width: u64) -> address reaches none crashes none;
+    machine allocate(count: u64, width: u64) -> address reaches none;
 }
 
 TestRoots satisfies |extent|::ExtentRootProvider {
     machine grant(root: |extent|::Extent) -> |extent|::Extent
     reaches none
     ensures |extent|::no_wrap(result.base, result.length)
-    crashes Trap
+    crashes? Trap
     {
         transition root.length <= 1048576 && root.base <= 18446744073708503039 {
             true -> ok(root),
@@ -632,7 +632,7 @@ data Settled [linear] {
 
 data SettleWord<T> = machine(
     owner: |owned|::ResidentOwner<WordPlacement, PoolA, T>
-) -> Settled reaches none crashes Trap;
+) -> Settled reaches none crashes? Trap;
 
 data WordJob<some S> [linear] {
     owner: |owned|::ResidentOwner<WordPlacement, PoolA, S>;
@@ -646,7 +646,7 @@ data PendingWord<some S> [linear] {
 
 data SettleCounter<T> = machine(
     owner: |owned|::ResidentOwner<CounterPlacement, PoolA, T>
-) -> Settled reaches none crashes Trap;
+) -> Settled reaches none crashes? Trap;
 
 data CounterJob<some S> [linear] {
     owner: |owned|::ResidentOwner<CounterPlacement, PoolA, S>;
@@ -660,7 +660,7 @@ data PendingCounter<some S> [linear] {
 
 machine mutate_and_retire_word(
     owner: |owned|::ResidentOwner<WordPlacement, PoolA, Word>
-) -> Settled reaches none crashes Trap {
+) -> Settled reaches none crashes? Trap {
     let { extent, align } = move owner;
     let mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = move extent;
     let view: @mutable WordStorage in Word::Placed =
@@ -683,7 +683,7 @@ machine mutate_and_retire_word(
 
 machine mutate_and_retire_counter(
     owner: |owned|::ResidentOwner<CounterPlacement, PoolA, Counter>
-) -> Settled reaches none crashes Trap {
+) -> Settled reaches none crashes? Trap {
     let { extent, align } = move owner;
     let mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<CounterPlacement, Counter> = move extent;
     let view: @mutable CounterStorage in Counter::Placed =
@@ -704,28 +704,28 @@ machine mutate_and_retire_counter(
     }
 }
 
-machine defer_word(job: WordJob) -> PendingWord reaches none crashes none {
+machine defer_word(job: WordJob) -> PendingWord reaches none {
     let { owner, settle } = move job;
     PendingWord { owner: move owner, settle: settle }
 }
 
-machine run_word(pending: PendingWord) -> Settled reaches none crashes Trap {
+machine run_word(pending: PendingWord) -> Settled reaches none crashes? Trap {
     let { owner, settle } = move pending;
     (settle)(move owner)
 }
 
-machine defer_counter(job: CounterJob) -> PendingCounter reaches none crashes none {
+machine defer_counter(job: CounterJob) -> PendingCounter reaches none {
     let { owner, settle } = move job;
     PendingCounter { owner: move owner, settle: settle }
 }
 
-machine run_counter(pending: PendingCounter) -> Settled reaches none crashes Trap {
+machine run_counter(pending: PendingCounter) -> Settled reaches none crashes? Trap {
     let { owner, settle } = move pending;
     (settle)(move owner)
 }
 
 const CAPACITY: u64 = 64;
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
     machine allocated(address: address) requires address != 0 {
@@ -874,9 +874,9 @@ requires
     align: u64;
 }
 
-public data CriticalStep<T> = machine(owner: @mutable Owner<T>) -> u64 reaches none crashes none;
-public data CloseSync<T> = machine(owner: Owner<T>) -> u64 reaches none crashes none;
-public data SettleAsync<T> = machine(owner: Owner<T>) -> u64 suspends reaches none crashes none;
+public data CriticalStep<T> = machine(owner: @mutable Owner<T>) -> u64 reaches none;
+public data CloseSync<T> = machine(owner: Owner<T>) -> u64 reaches none;
+public data SettleAsync<T> = machine(owner: Owner<T>) -> u64 suspends? reaches none;
 
 public data ResourceJob<some S> [linear] {
     owner: Owner<S>;
@@ -885,29 +885,29 @@ public data ResourceJob<some S> [linear] {
     settle_async: SettleAsync<S>;
 }
 
-machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 reaches none crashes none {
+machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 reaches none {
     owner.state = owner.state +% 5u64;
     owner.state
 }
 
-machine close_guard(owner: Owner<LocalGuard>) -> u64 reaches none crashes none {
+machine close_guard(owner: Owner<LocalGuard>) -> u64 reaches none {
     let { state, align } = move owner;
     state +% align
 }
 
-machine yield_point(v: u64) -> u64 suspends reaches none crashes none {
+machine yield_point(v: u64) -> u64 suspends? reaches none {
     v +% 1u64
 }
 
-machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends reaches none crashes none {
+machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends? reaches none {
     let { state, align } = move owner;
-    let resumed: u64 = suspend yield_point(state);
+    let resumed: u64 = suspends? yield_point(state);
     resumed +% align
 }
 
 // Non-suspending critical section: `settle_async`'s `suspends` contract does not
 // attach to `critical_step` or `close_sync` merely because they share a package.
-public machine in_critical_section(job: ResourceJob<some S>) -> u64 reaches none crashes none {
+public machine in_critical_section(job: ResourceJob<some S>) -> u64 reaches none {
     let { owner, critical_step, close_sync, settle_async as _ } = move job;
     let mutable held: Owner<S> = move owner;
     let stepped: u64 = (critical_step)(@mutable held);
@@ -917,16 +917,16 @@ public machine in_critical_section(job: ResourceJob<some S>) -> u64 reaches none
 
 // Suspending runner: mutates the hidden owner in a non-suspending step, carries
 // it across a suspension crossing, and settles it with the suspending operation.
-machine run_across_suspension(job: ResourceJob<some S>) -> u64 suspends reaches none crashes none {
+machine run_across_suspension(job: ResourceJob<some S>) -> u64 suspends? reaches none {
     let { owner, critical_step, close_sync as _, settle_async } = move job;
     let mutable held: Owner<S> = move owner;
     let before: u64 = (critical_step)(@mutable held);
-    let paused: u64 = suspend yield_point(before);
+    let paused: u64 = suspends? yield_point(before);
     let settled: u64 = suspend (settle_async)(move held);
     paused +% settled
 }
 
-machine main() suspends crashes Trap {
+machine main() suspends? crashes? Trap {
     let sync_job: ResourceJob = ResourceJob {
         owner: Owner { state: 2u64, align: 4u64 },
         critical_step: step_guard,
@@ -942,7 +942,7 @@ machine main() suspends crashes Trap {
     // sync: stepped = 7, closed = 7 + 4 = 11 -> 18
     let sync_total: u64 = in_critical_section(move sync_job);
     // async: before = 15, paused = 16, settled = (15 + 1) + 8 = 24 -> 40
-    let async_total: u64 = suspend run_across_suspension(move async_job);
+    let async_total: u64 = suspends? run_across_suspension(move async_job);
     transition sync_total == 18u64 && async_total == 40u64 {
         true -> ok(),
         false -> fail()
@@ -957,8 +957,8 @@ machine main() suspends crashes Trap {
     // Negative twin 1: packing a suspending machine into the non-suspending `critical_step` slot
     // must be refused by the lowered-form checker.
     let suspending_step = SOURCE.replace(
-        "machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 reaches none crashes none {",
-        "machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 suspends reaches none crashes none {",
+        "machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 reaches none {",
+        "machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 suspends reaches none {",
     );
     let (output, report) = program::invoke(&suspending_step, &["--check"]);
     assert!(!output.status.success(), "{report}");
@@ -1002,8 +1002,8 @@ machine main() suspends crashes Trap {
     // Negative twin 4: crossing a suspension point while an invariant window on the package's
     // hidden owner (`self.align > 0`) is open must be refused.
     let open_window_across_suspend = SOURCE.replace(
-        "machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends reaches none crashes none {\n    let { state, align } = move owner;\n    let resumed: u64 = suspend yield_point(state);\n    resumed +% align\n}",
-        "machine settle_guard(mutable owner: Owner<LocalGuard>) -> u64 suspends reaches none crashes none {\n    owner.align = 0u64;\n    let resumed: u64 = suspend yield_point(owner.state);\n    owner.align = 8u64;\n    let { state as _, align } = move owner;\n    resumed +% align\n}",
+        "machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends reaches none {\n    let { state, align } = move owner;\n    let resumed: u64 = suspend yield_point(state);\n    resumed +% align\n}",
+        "machine settle_guard(mutable owner: Owner<LocalGuard>) -> u64 suspends reaches none {\n    owner.align = 0u64;\n    let resumed: u64 = suspend yield_point(owner.state);\n    owner.align = 8u64;\n    let { state as _, align } = move owner;\n    resumed +% align\n}",
     );
     assert_ne!(open_window_across_suspend, SOURCE);
     let (output, report) = program::invoke(&open_window_across_suspend, &["--check"]);

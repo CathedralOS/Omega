@@ -22,7 +22,7 @@ machine read(carrier: Carrier) -> bool {
     extract_int(carrier.number) == 7 && extract_int(carrier.other_number) == 9
         && extract_flag(carrier.flag) == true && extract_flag(carrier.other_flag) == false
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let carrier: Carrier = Carrier {
         number: Value::Integer { value: 7 },
         other_number: Value::Integer { value: 9 },

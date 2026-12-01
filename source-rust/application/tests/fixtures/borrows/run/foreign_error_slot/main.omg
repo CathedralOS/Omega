@@ -3,7 +3,7 @@ use {omega}/language/core/unsafe.omg as trust;
 // The C runtime owns one initialized error number per thread. Each helper
 // finishes using its borrowed slot before the next foreign call.
 boundary trait ThreadError {
-    machine slot() -> address reaches |trust|::ForeignCodeExecution crashes none;
+    machine slot() -> address reaches |trust|::ForeignCodeExecution;
 }
 
 machine read_error(location: address) -> i32 {
@@ -19,7 +19,7 @@ machine set_error(location: address, value: i32) {
 machine main()
 reaches |trust|::ForeignCodeExecution, |trust|::RawMemoryRead, |trust|::RawMemoryWrite
 invokes ThreadError
-crashes Trap
+crashes? Trap
 {
     let initial: i32 = read_error(ThreadError::slot());
     set_error(ThreadError::slot(), 174i32);

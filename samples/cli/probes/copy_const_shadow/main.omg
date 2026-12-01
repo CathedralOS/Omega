@@ -38,7 +38,7 @@ machine later_key(input: Key) -> Key {
     selected
 }
 
-machine copy_const_shadow() crashes Trap {
+machine copy_const_shadow() crashes? Trap {
     let first: Key = root_key();
     let shadowed: Key = local_key(Key { value: 9 });
     let earlier: Key = later_key(Key { value: 9 });

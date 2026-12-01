@@ -6,7 +6,7 @@ machine mutate(cell: @Cell, mask: u32) -> u32 requires mask <= 63 {
     prior
 }
 data Held requires observed <= 100 { observed: u32; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     cell.value.store(99, NoOrdering);
     let prior: u32 = mutate(@cell, 63);

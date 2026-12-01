@@ -154,12 +154,12 @@ use {{omega}}/language/core/layout.omg;
             public data Packet [copy] {{ a: i64; b: i64; }}
             public data OtherPacket [copy] {{ a: i64; b: i64; }}
             public data PacketPair = [{representation}; 2];
-            public machine accepts_pair(pair: @PacketPair) reaches none crashes none {{}}
+            public machine accepts_pair(pair: @PacketPair) reaches none {{}}
             public boundary trait Reading {{
-                machine value({formal}) -> i32 reaches none crashes none;
+                machine value({formal}) -> i32 reaches none;
             }}
             public ConstantReading satisfies Reading {{
-                machine value({formal}) -> i32 reaches none crashes none {{ 7 }}
+                machine value({formal}) -> i32 reaches none {{ 7 }}
             }}"#
         );
         std::fs::write(root.path().join("main.omg"), source).unwrap();
@@ -253,10 +253,10 @@ fn an_unreached_layout_constant_keeps_its_initializer_without_target_geometry() 
                 r#"use {omega}/language/core/c_layout.omg;
         public data Packet [copy] { first: u8; second: u64; last: u16; }
         public const BYTES: u64 = size_of::<|c_layout|::CLayout<Packet>>();
-        public machine packet_bytes() -> u64 reaches none crashes none { BYTES }
-        machine extent() -> u64 reaches none crashes none { size_of::<|c_layout|::CLayout<Packet>>() }
+        public machine packet_bytes() -> u64 reaches none { BYTES }
+        machine extent() -> u64 reaches none { size_of::<|c_layout|::CLayout<Packet>>() }
         public data Envelope [copy] { bytes: [u8; extent()]; }
-        public machine read(packet: @Envelope) -> u64 reaches none crashes none { 0u64 }"#,
+        public machine read(packet: @Envelope) -> u64 reaches none { 0u64 }"#,
             ),
         ],
     );

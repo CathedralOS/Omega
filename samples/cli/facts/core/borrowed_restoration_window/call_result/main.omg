@@ -16,7 +16,7 @@ machine make_cell() -> Cell {
     c
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell = make_cell();
     let val: u64 = cell.value;
     transition val >= 100u64 && val <= 100u64 {

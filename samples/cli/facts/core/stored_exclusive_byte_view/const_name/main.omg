@@ -3,7 +3,7 @@
 // Expected exit: 0
 const FIRST: u64 = 0;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[..]];
     let length: u64 = windows[FIRST].length;

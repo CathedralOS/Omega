@@ -5,7 +5,7 @@ data Viewed { value: u32; }
 machine store(view: @mutable Viewed) { view.value = 73; }
 machine forward(view: @mutable Viewed) { store(view); }
 machine overwrite(storage: @write Original) { forward(storage as @mutable Viewed); }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable original: Original = Original { value: 0 };
     overwrite(@write original);
     transition original.value == 73 { true -> done(), _ -> bad() }

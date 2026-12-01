@@ -33,7 +33,7 @@ public data EfiLoadedImage {
 public EfiLoadedImageLayout satisfies |layout|::FixedLayout<EfiLoadedImage> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none
-    terminates {
+     {
     let mutable entries: [|layout|::FieldEntry; 64];
     entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
     entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -100,7 +100,7 @@ public data EfiSystemTableView {
 public EfiSystemTableViewLayout satisfies |layout|::FixedLayout<EfiSystemTableView> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
     reaches none
-    terminates {
+     {
     let mutable entries: [|layout|::FieldEntry; 64];
     entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
     entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 24 } };

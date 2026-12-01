@@ -11,30 +11,30 @@ requires $counter == 0
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
     }
 }
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
     }
 }
 boundary trait SelectedApply {
-    machine apply(chosen: @mutable Slot, other: @mutable Slot, visits: @mutable u64) -> i64 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine apply(chosen: @mutable Slot, other: @mutable Slot, visits: @mutable u64) -> i64 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     requires chosen in Slot::Present
     requires other in Slot::Present
     requires $visits == 0;
 }
 X86Apply satisfies SelectedApply {
-    machine apply(chosen: @mutable Slot, other: @mutable Slot, visits: @mutable u64) -> i64 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine apply(chosen: @mutable Slot, other: @mutable Slot, visits: @mutable u64) -> i64 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     requires chosen in Slot::Present
     requires other in Slot::Present
     requires $visits == 0
@@ -49,7 +49,7 @@ X86Apply satisfies SelectedApply {
     }
 }
 ArmApply satisfies SelectedApply {
-    machine apply(chosen: @mutable Slot, other: @mutable Slot, visits: @mutable u64) -> i64 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine apply(chosen: @mutable Slot, other: @mutable Slot, visits: @mutable u64) -> i64 reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     requires chosen in Slot::Present
     requires other in Slot::Present
     requires $visits == 0
@@ -65,7 +65,7 @@ ArmApply satisfies SelectedApply {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Slot = Slot::Present { value: 17 };
     let mutable other: Slot = Slot::Present { value: 0 };
     let mutable visits: u64 = 0;
@@ -77,11 +77,11 @@ machine main() crashes Trap {
     machine done() {}
     machine wrong() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

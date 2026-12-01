@@ -48,8 +48,8 @@ machine observe<Reader satisfies |conversion|::TryFrom<FirstFrame, u8, Failure>>
 }
 
 boundary trait FrameDelivery {
-    machine frame() -> FirstFrame reaches none terminates crashes none;
-    machine marker() -> u64 reaches none terminates crashes none;
+    machine frame() -> FirstFrame reaches none;
+    machine marker() -> u64 reaches none;
 }
 FirstDelivery satisfies FrameDelivery {
     machine frame() -> FirstFrame { FirstFrame { tag: 165u8, bits: 212u8 } }
@@ -60,7 +60,7 @@ SecondDelivery satisfies FrameDelivery {
     machine marker() -> u64 { 29u64 }
 }
 
-machine verify(expected_marker: u64) reaches FrameDelivery crashes Trap {
+machine verify(expected_marker: u64) reaches FrameDelivery crashes? Trap {
     let saved: FirstFrame = FrameDelivery::frame();
     let malformed: FirstFrame = FirstFrame { tag: 0u8, bits: 212u8 };
     let observed: u64 = observe::<ReadFirst>(saved);
@@ -74,5 +74,5 @@ machine verify(expected_marker: u64) reaches FrameDelivery crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main_arm() reaches FrameDelivery crashes Trap { verify(17u64); }
-machine main_other() reaches FrameDelivery crashes Trap { verify(29u64); }
+machine main_arm() reaches FrameDelivery crashes? Trap { verify(17u64); }
+machine main_other() reaches FrameDelivery crashes? Trap { verify(29u64); }

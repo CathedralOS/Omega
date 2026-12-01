@@ -39,7 +39,7 @@ machine joined(left [erased]: Tree<1, 2>, right [erased]: Tree<1, 4>) -> u64 {
     };
     bounded::<3, 7>(fork)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left_zero_a [erased]: Tree<0, 0> = Tree::Empty;
     let left_zero_b [erased]: Tree<0, 0> = Tree::Empty;
     let right_zero_a [erased]: Tree<0, 0> = Tree::Empty;

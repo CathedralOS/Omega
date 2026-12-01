@@ -13,7 +13,7 @@ requires packet.bytes.length >= 4 {
 }
 const EXTENT: u64 = 3;
 const THIRD: u8 = 29;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable packet: [u8; EXTENT];
     packet[0] = 11;
     packet[2] = THIRD;
@@ -24,5 +24,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -4,7 +4,7 @@
 public boundary trait Scheduler {
     machine identity(value: u64) -> u64
     ensures result == value
-    suspends reaches none crashes none;
+    suspends? reaches none;
 }
 
 InlineScheduler satisfies Scheduler {
@@ -15,16 +15,16 @@ trait DeferredValue {
     machine get(value: u64) -> u64
     requires value == 100u64
     ensures result == 100u64
-    suspends;
+    suspends?;
 }
 
 InlineValue satisfies DeferredValue {
     machine get(value: u64) -> u64
     requires value == 100u64
     ensures result == 100u64
-    suspends
+    suspends?
     {
-        let returned: u64 = suspend Scheduler::identity(value);
+        let returned: u64 = suspends? Scheduler::identity(value);
         returned
     }
 }
@@ -33,19 +33,19 @@ OtherInlineValue satisfies DeferredValue {
     machine get(value: u64) -> u64
     requires value == 100u64
     ensures result == 100u64
-    suspends
+    suspends?
     {
-        let returned: u64 = suspend Scheduler::identity(value);
+        let returned: u64 = suspends? Scheduler::identity(value);
         returned
     }
 }
 
 machine select(choose: bool) -> dyn DeferredValue { match choose { true -> InlineValue as dyn DeferredValue, _ -> OtherInlineValue as dyn DeferredValue } }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let selected: dyn DeferredValue = select(true);
-    let observed: u64 = suspend DeferredValue::get(selected, 99u64);
+    let observed: u64 = suspends? DeferredValue::get(selected, 99u64);
     let other_selected: dyn DeferredValue = select(false);
-    let other_observed: u64 = suspend DeferredValue::get(other_selected, 99u64);
+    let other_observed: u64 = suspends? DeferredValue::get(other_selected, 99u64);
     let other_difference: u64 = other_observed - 100u64;
     let difference: u64 = observed - 100u64;
     transition difference == 0u64 && other_difference == 0u64 {
@@ -53,5 +53,5 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

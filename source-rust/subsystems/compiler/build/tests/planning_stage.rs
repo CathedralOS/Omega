@@ -414,7 +414,7 @@ fn an_unbound_conditional_import_refuses_before_the_build_can_write() {
     let build = r#"use main.omg as app;
 use {scores}/value.omg as scores;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "fixed_wait" };
     let path: BuildPath = BuildOutput::resolve(@builder.output, "ran.txt");
     let writer: i32 = BuildOutput::create(@mutable builder.output, path, 0);
@@ -422,12 +422,12 @@ machine build(builder: @mutable BuildPlan) suspends {
     _ = BuildOutput::close(@mutable builder.output, writer);
     builder.tests.disabled = false;
     transition builder.tests.disabled {
-        true -> suspend later(builder),
+        true -> suspends? later(builder),
         _ -> done(builder)
     }
-    machine later(builder: @mutable BuildPlan) suspends {
+    machine later(builder: @mutable BuildPlan) suspends? {
         let request: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lib" }));
-        suspend Build::prepare_dependency(builder, request);
+        suspends? Build::prepare_dependency(builder, request);
         let value: i32 = |scores|::value();
     }
     machine done(builder: @mutable BuildPlan) {
@@ -872,13 +872,13 @@ fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected()
         root.path().join("main.omg"),
         r#"
         use generated.omg;
-        public machine main() crashes Trap {
+        public machine main() crashes? Trap {
             transition |generated|::answer() == 17u32 {
                 true -> done(),
                 false -> wrong()
             }
             machine done() {}
-            machine wrong() crashes Trap { crash Trap; }
+            machine wrong() crashes? Trap { crash Trap; }
         }
     "#,
     )

@@ -17,7 +17,7 @@ requires observed == current && observed == 7
     observed
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable marker: u64 = 0;
     let mutable items: [u64; 2] = [7, 1];
     let saved: u64 = read_kept(@mutable items, @mutable marker);

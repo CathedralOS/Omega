@@ -3,7 +3,7 @@ machine check(flag: @Flag<3>) -> bool {
     let Flag<4> { active } = flag;
     active
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let flag: Flag<3> = Flag { active: true };
     transition check(@flag) { true -> done(), false -> wrong() }
     machine done() {}

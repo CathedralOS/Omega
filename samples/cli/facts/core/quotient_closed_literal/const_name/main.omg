@@ -62,7 +62,7 @@ machine lifted(value: EquivalenceClass) -> i32 {
     Quotient::lift::<representative, representative_respects>(value, 3i32)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let item: EquivalenceClass = Representative { value: SEED } as EquivalenceClass;
     transition lifted(item) == EXPECTED { true -> done(), _ -> bad() }
     machine done() {}

@@ -6,7 +6,7 @@ machine wait(signal: @|signals|::Signal) {
     machine done() {}
 }
 
-public machine work(choose: u32) reaches |signals|::Clear crashes none {
+public machine work(choose: u32) reaches |signals|::Clear {
     let mutable left: |signals|::Signal;
     let mutable right: |signals|::Signal;
     left.word.store(1, Publish);
@@ -14,4 +14,4 @@ public machine work(choose: u32) reaches |signals|::Clear crashes none {
     wait(@left);
 }
 
-machine main() reaches |signals|::Clear crashes none { work(7); }
+machine main() reaches |signals|::Clear { work(7); }

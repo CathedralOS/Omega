@@ -262,6 +262,8 @@ pub(crate) fn lower_state_signature_node(
             blocks_keyword_source_spans: &signature.blocks_keyword_source_spans,
             suspends: signature.suspends,
             blocks: signature.blocks,
+            suspend_modality: signature.suspend_modality,
+            block_modality: signature.block_modality,
             admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
             contracts: signature.contracts,
             terminates_guarantee: signature.terminates_guarantee,
@@ -293,6 +295,8 @@ pub(crate) struct StateSignatureParts<'a> {
     pub(crate) blocks_keyword_source_spans: &'a [source_text::SourceSpan],
     pub(crate) suspends: bool,
     pub(crate) blocks: bool,
+    pub(crate) suspend_modality: language_core::OperationalModality,
+    pub(crate) block_modality: language_core::OperationalModality,
     pub(crate) admitted_same_stack_bytes: u64,
     pub(crate) contracts: HandleSpan<CapabilityContract>,
     pub(crate) terminates_guarantee: bool,
@@ -334,6 +338,8 @@ fn lower_state_signature_contents(
         blocks_keyword_source_spans,
         suspends,
         blocks,
+        suspend_modality,
+        block_modality,
         admitted_same_stack_bytes,
         contracts,
         terminates_guarantee,
@@ -383,6 +389,8 @@ fn lower_state_signature_contents(
                 blocks_keyword_source_spans: blocks_keyword_source_spans.to_vec(),
                 suspends,
                 blocks,
+                suspend_modality,
+                block_modality,
                 admitted_same_stack_bytes,
                 contracts,
                 terminates_guarantee,
@@ -594,12 +602,13 @@ fn lower_signature_contracts_with_result_sum(
                     )),
                 )
             }
-            CapabilityContractKind::Crashes { cause } => (
+            CapabilityContractKind::Crashes { cause, modality } => (
                 SignatureContractKind::Crashes {
                     cause: match cause {
                         syntax::item::CrashCause::Trap => CrashCause::Trap,
                         syntax::item::CrashCause::Abort => CrashCause::Abort,
                     },
+                    modality: *modality,
                 },
                 None,
             ),

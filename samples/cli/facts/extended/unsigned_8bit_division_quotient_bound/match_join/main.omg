@@ -19,7 +19,7 @@ machine divide_match_join(dividend: u8, divisor: u8, choose: bool) -> i32
     machine fail() -> i32 { 1 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res1: i32 = divide_match_join(120u8, 4u8, true);
     let res2: i32 = divide_match_join(120u8, 4u8, false);
     transition res1 == 0 && res2 == 0 {

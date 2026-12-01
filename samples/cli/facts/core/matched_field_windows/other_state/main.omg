@@ -22,7 +22,7 @@ machine write_pair(window: @mutable [u8])
     window[1] = 8;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 4] = [1, 2, 3, 4];
     let window: @mutable [u8] = from_state(@mutable bytes, 0);
     write_pair(window);

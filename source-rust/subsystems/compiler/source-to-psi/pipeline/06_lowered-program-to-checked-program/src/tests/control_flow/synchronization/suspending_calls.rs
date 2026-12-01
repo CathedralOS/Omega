@@ -6,12 +6,12 @@ use super::{AWAIT_CHANGE, execute_unit, reject_deadlock};
 fn suspending_call(body: &str) -> String {
     format!(
         "{AWAIT_CHANGE}
-        machine reset(signal: @Signal) suspends {{ signal.word.store(1, Publish); }}
-        machine change(signal: @Signal) suspends {{ {body} }}
-        machine build_entry() suspends {{
+        machine reset(signal: @Signal) suspends? {{ signal.word.store(1, Publish); }}
+        machine change(signal: @Signal) suspends? {{ {body} }}
+        machine build_entry() suspends? terminates? {{
             let mutable signal: Signal;
             signal.word.store(1, Publish);
-            suspend change(@signal);
+            suspends? change(@signal);
             await_change(@signal);
         }}"
     )
@@ -30,6 +30,6 @@ fn an_immediate_return_with_the_flag_still_held_reaches_the_wait() {
 #[test]
 fn a_nested_suspending_call_can_reestablish_the_blocking_value() {
     reject_deadlock(&suspending_call(
-        "signal.word.store(0, Publish); suspend reset(signal);",
+        "signal.word.store(0, Publish); suspends? reset(signal);",
     ));
 }

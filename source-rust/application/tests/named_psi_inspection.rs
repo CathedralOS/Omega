@@ -53,7 +53,7 @@ fn saved_artifact_observation_profile_is_bound_to_the_inspected_program() {
     .unwrap();
     std::fs::write(
         project.path().join("main.omg"),
-        r#"machine first(fail: bool) crashes Trap crashes Abort {
+        r#"machine first(fail: bool) crashes? Trap crashes? Abort {
     transition fail { true -> stop(), false -> abort() }
     machine stop() { crash Trap; }
     machine abort() { crash Abort; }
@@ -158,12 +158,12 @@ machine build(plan: @mutable BuildPlan) {
         project.path().join("main.omg"),
         r#"use {omega}/language/core/process_exit.omg as process;
 
-public machine main() reaches |process|::ProcessExit crashes Trap {
+public machine main() reaches |process|::ProcessExit crashes? Trap {
     let status: i32 = checked_step(6);
     |process|::ProcessExit::exit_process(status);
 }
 
-machine checked_step(value: i32) -> i32 crashes Trap {
+machine checked_step(value: i32) -> i32 crashes? Trap {
     transition value == 0 {
         true -> fail(),
         false -> ok(value)
@@ -287,7 +287,7 @@ machine build(plan: @mutable BuildPlan) {
         project.path().join("main.omg"),
         r#"use {omega}/language/core/process_exit.omg as process;
 
-public machine main() reaches |process|::ProcessExit crashes Trap {
+public machine main() reaches |process|::ProcessExit crashes? Trap {
     let status: i32 = next(6);
     require_nonempty("after selection");
     |process|::ProcessExit::exit_process(status);
@@ -759,7 +759,7 @@ use {system}/uefi_x86_64_handoff.omg as boot;
 use {system}/uefi_x86_64_integrity.omg as integrity;
 RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus
-    reaches |boot|::UefiBootServices invokes |memory|::ProgramStorageEntry crashes none {
+    reaches |boot|::UefiBootServices invokes |memory|::ProgramStorageEntry {
         match |integrity|::validate_system_table(system_table, 0x00020000u32)
             && system_table.boot_services != 0u64
             && system_table.console_out != 0u64 {
@@ -769,7 +769,7 @@ RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     }
 }
 machine semantic_entry(image: |memory|::Extent in |memory|::Extent::Granted, storage: |memory|::Extent in |memory|::Extent::Granted)
-crashes Abort { crash Abort; }
+crashes? Abort { crash Abort; }
 "#).unwrap();
         let issue = |flag: &str, destination: &Path| {
             let out = omega(producer.path())

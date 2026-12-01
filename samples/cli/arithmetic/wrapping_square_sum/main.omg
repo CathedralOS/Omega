@@ -21,7 +21,7 @@
 //
 // Expected exit: 0
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition { _ -> loop_(0 as +Wrapping, 1 as +Wrapping) }
 
     machine loop_(acc: u64 in Wrapping, i: u64 in Wrapping) {

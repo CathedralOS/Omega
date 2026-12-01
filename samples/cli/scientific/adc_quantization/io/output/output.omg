@@ -4,7 +4,7 @@ use {system}/console.omg;
 // Every emitted quantity is below 10^12 in magnitude by the input envelope.
 public machine integer(value: i64 in Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console
-crashes Trap
+crashes? Trap
 {
     transition value < 0 { true -> negative(value), _ -> digits(value, 1000000000000, false) }
     machine negative(value: i64 in Wrapping) {

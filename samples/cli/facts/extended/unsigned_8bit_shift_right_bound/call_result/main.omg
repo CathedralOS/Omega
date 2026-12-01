@@ -14,7 +14,7 @@ machine produce_shifted(val: u8) -> u8
     val >> 2u32
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u8 = 160;
     let shifted: u8 = produce_shifted(val);
     let check: u8 = verify_shifted(shifted);

@@ -8,7 +8,7 @@ machine join(value: bool, branch: bool) -> bool {
     let joined: bool = match branch { true -> value, false -> value, };
     joined
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     publish(@cell, true);
     |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);

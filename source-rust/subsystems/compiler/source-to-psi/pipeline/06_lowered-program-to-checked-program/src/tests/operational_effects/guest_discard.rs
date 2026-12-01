@@ -20,9 +20,9 @@ use terminal_interpreter::{
 };
 
 const WAITING: &str = r"
-boundary trait Gate { machine visit() reaches none crashes none suspends; }
-machine main() -> u8 reaches Gate invokes Gate suspends {
-    suspend Gate::visit();
+boundary trait Gate { machine visit() reaches none suspends?; }
+machine main() -> u8 reaches Gate invokes Gate suspends? {
+    suspends? Gate::visit();
     3
 }";
 

@@ -10,22 +10,22 @@ use {system}/console.omg;
 data Application { reader: |input|::Reader; }
 
 machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let value_0: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_1: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_2: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_3: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_4: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_5: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_6: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_7: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_8: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_9: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_10: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_11: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_12: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_13: |input|::Number = block |input|::number(@mutable application.reader);
-    let value_14: |input|::Number = block |input|::number(@mutable application.reader);
-    let finished: bool = block |input|::ended(@mutable application.reader);
+    let value_0: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_1: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_2: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_3: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_4: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_5: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_6: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_7: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_8: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_9: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_10: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_11: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_12: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_13: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let value_14: |input|::Number = blocks? |input|::number(@mutable application.reader);
+    let finished: bool = blocks? |input|::ended(@mutable application.reader);
     transition value_0.valid && value_1.valid && value_2.valid && value_3.valid && value_4.valid && value_5.valid && value_6.valid && value_7.valid && value_8.valid && value_9.valid && value_10.valid && value_11.valid && value_12.valid && value_13.valid && value_14.valid && finished {
         true -> calibrate(application, |model|::Segment { low: value_0.value, high: value_1.value, a: value_2.value, b: value_3.value, c: value_4.value }, |model|::Segment { low: value_5.value, high: value_6.value, a: value_7.value, b: value_8.value, c: value_9.value }, value_10.value, value_11.value, value_12.value, value_13.value, value_14.value),
         _ -> malformed(application)
@@ -80,5 +80,5 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Application;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

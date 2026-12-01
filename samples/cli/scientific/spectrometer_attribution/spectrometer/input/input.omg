@@ -9,58 +9,58 @@ use {system}/console.omg;
 public machine read_integer(application: @mutable |model|::Spectrometer) -> |model|::IntegerRead
 reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    transition { _ -> block begin(application) }
-    machine begin(application: @mutable |model|::Spectrometer) -> |model|::IntegerRead {
-        transition block |console|::Console::read_byte() {
+    transition { _ -> blocks? begin(application) }
+    machine begin(application: @mutable |model|::Spectrometer) -> |model|::IntegerRead blocks? {
+        transition blocks? |console|::Console::read_byte() {
             |console|::ByteRead::Error -> (|model|::IntegerRead::Invalid),
             |console|::ByteRead::Eof -> (|model|::IntegerRead::End),
-            |console|::ByteRead::Byte { value } -> block first(application, value)
+            |console|::ByteRead::Byte { value } -> blocks? first(application, value)
         }
     }
-    machine first(application: @mutable |model|::Spectrometer, byte: i32) -> |model|::IntegerRead {
+    machine first(application: @mutable |model|::Spectrometer, byte: i32) -> |model|::IntegerRead blocks? {
         transition byte == 32 || byte == 10 || byte == 13 || byte == 9 {
-            true -> block begin(application),
-            false -> block sign(application, byte)
+            true -> blocks? begin(application),
+            false -> blocks? sign(application, byte)
         }
     }
-    machine sign(application: @mutable |model|::Spectrometer, byte: i32) -> |model|::IntegerRead {
+    machine sign(application: @mutable |model|::Spectrometer, byte: i32) -> |model|::IntegerRead blocks? {
         transition byte == 45 {
-            true -> block following(application, 0, -1, false),
-            false -> block digit(application, byte, 0, 1, false)
+            true -> blocks? following(application, 0, -1, false),
+            false -> blocks? digit(application, byte, 0, 1, false)
         }
     }
     machine digit(application: @mutable |model|::Spectrometer, byte: i32,
                 magnitude: i32 in Wrapping, sign: i32 in Wrapping,
-                seen: bool) -> |model|::IntegerRead {
+                seen: bool) -> |model|::IntegerRead blocks? {
         transition byte >= 48 && byte <= 57 {
-            true -> block accumulate(application, byte, magnitude, sign),
+            true -> blocks? accumulate(application, byte, magnitude, sign),
             false -> delimiter(application, byte, magnitude, sign, seen)
         }
     }
     machine accumulate(application: @mutable |model|::Spectrometer, byte: i32,
-                     magnitude: i32 in Wrapping, sign: i32 in Wrapping) -> |model|::IntegerRead {
+                     magnitude: i32 in Wrapping, sign: i32 in Wrapping) -> |model|::IntegerRead blocks? {
         transition magnitude <= 100000 {
-            true -> block append(application, byte, magnitude, sign),
+            true -> blocks? append(application, byte, magnitude, sign),
             false -> (|model|::IntegerRead::Invalid)
         }
     }
     machine append(application: @mutable |model|::Spectrometer, byte: i32,
-                 magnitude: i32 in Wrapping, sign: i32 in Wrapping) -> |model|::IntegerRead {
+                 magnitude: i32 in Wrapping, sign: i32 in Wrapping) -> |model|::IntegerRead blocks? {
         let value: i32 in Wrapping = magnitude * 10 + (byte as +Wrapping) - 48;
         transition value <= 1000000 {
-            true -> block following(application, value, sign, true),
+            true -> blocks? following(application, value, sign, true),
             false -> (|model|::IntegerRead::Invalid)
         }
     }
     machine following(application: @mutable |model|::Spectrometer, magnitude: i32 in Wrapping,
-                    sign: i32 in Wrapping, seen: bool) -> |model|::IntegerRead {
-        transition block |console|::Console::read_byte() {
+                    sign: i32 in Wrapping, seen: bool) -> |model|::IntegerRead blocks? {
+        transition blocks? |console|::Console::read_byte() {
             |console|::ByteRead::Error -> (|model|::IntegerRead::Invalid),
             |console|::ByteRead::Eof -> finish(magnitude, sign, seen),
-            |console|::ByteRead::Byte { value } -> block digit(application, value, magnitude, sign, seen)
+            |console|::ByteRead::Byte { value } -> blocks? digit(application, value, magnitude, sign, seen)
         }
     }
     machine delimiter(application: @mutable |model|::Spectrometer, byte: i32,

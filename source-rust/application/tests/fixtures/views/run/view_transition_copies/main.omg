@@ -17,10 +17,10 @@ machine kept(x: @[u8], y: @[u8], rounds: u32, acc: u32) -> u32 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let b: Bufs = Bufs { a: [1, 0, 0, 0], b: [10, 0, 0, 0] };
     let k: u32 = kept(@b.a[..], @b.b[..], 3, 0);
     transition k == 33 { true -> done(), _ -> fail() }
 }
 machine done() {}
-machine fail() crashes Trap { crash Trap; }
+machine fail() crashes? Trap { crash Trap; }

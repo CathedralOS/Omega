@@ -6,7 +6,7 @@ public data Observation [copy] { remaining: u64; remaining_steps: u64; }
 public boundary trait WorkSource {
     machine produce(value: u64) -> u64
     ensures result == value
-    reaches none crashes none;
+    reaches none;
 }
 SelectedWork satisfies WorkSource {
     machine produce(value: u64) -> u64
@@ -33,7 +33,7 @@ invokes WorkSource
 }
 machine PlanGood(context: @mutable Ctx) { context.count = context.slots.length; }
 machine PlanFalse(context: @mutable Ctx) { context.valid = false; }
-machine main() crashes Trap invokes WorkSource {
+machine main() crashes? Trap invokes WorkSource {
     let mutable first: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];
     let first_result: Observation = CompactBinary::read_record::<PlanGood>(@mutable first[1u64..3u64], 2u64, true);
     let mutable second: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];

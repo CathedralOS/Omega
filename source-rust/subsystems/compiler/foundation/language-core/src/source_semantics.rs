@@ -233,20 +233,139 @@ impl std::fmt::Display for CarryPolicy {
     }
 }
 
+/// 3-state modality lattice for operational effects (`suspends`, `blocks`, `crashes`):
+/// - `Never`: `{ no }` (omitted default — guaranteed not to occur)
+/// - `May`:   `{ no, yes }` (`?` suffix — may or may not occur; covers both `Never` and `Must`)
+/// - `Must`:  `{ yes }` (bare keyword — guaranteed to occur on every normal path)
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default, record_storage::Record,
+)]
+pub enum OperationalModality {
+    #[default]
+    Never,
+    May,
+    Must,
+}
+
+impl OperationalModality {
+    pub const fn is_possible(self) -> bool {
+        !matches!(self, Self::Never)
+    }
+
+    pub const fn is_guaranteed(self) -> bool {
+        matches!(self, Self::Must)
+    }
+
+    /// Set-inclusion check: `self ⊆ ceiling`.
+    /// Both `Never` (`{ no }`) and `Must` (`{ yes }`) satisfy `May` (`{ no, yes }`).
+    pub const fn satisfies(self, ceiling: Self) -> bool {
+        match ceiling {
+            Self::May => true,
+            Self::Never => matches!(self, Self::Never),
+            Self::Must => matches!(self, Self::Must),
+        }
+    }
+
+    /// Branch join (set union across control-flow paths).
+    pub const fn join_branch(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Never, Self::Never) => Self::Never,
+            (Self::Must, Self::Must) => Self::Must,
+            _ => Self::May,
+        }
+    }
+
+    /// Sequential composition (`a; b`).
+    pub const fn compose_seq(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Must, _) | (_, Self::Must) => Self::Must,
+            (Self::May, _) | (_, Self::May) => Self::May,
+            (Self::Never, Self::Never) => Self::Never,
+        }
+    }
+
+    pub const fn from_may_must(may: bool, must: bool) -> Self {
+        if must {
+            Self::Must
+        } else if may {
+            Self::May
+        } else {
+            Self::Never
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, record_storage::Record)]
 pub struct CallOperationalAcknowledgement {
     pub origin: CallOperationalAcknowledgementOrigin,
     pub acknowledges_suspend: bool,
     pub acknowledges_block: bool,
+    pub suspend_modality: OperationalModality,
+    pub block_modality: OperationalModality,
 }
 
 impl CallOperationalAcknowledgement {
+    /// Effective suspension acknowledgement modality, staying backward-compatible
+    /// with callers that only set `acknowledges_suspend`.
+    pub const fn effective_suspend_modality(self) -> OperationalModality {
+        match self.suspend_modality {
+            OperationalModality::Never if self.acknowledges_suspend => OperationalModality::May,
+            other => other,
+        }
+    }
+
+    /// Effective blocking acknowledgement modality, staying backward-compatible
+    /// with callers that only set `acknowledges_block`.
+    pub const fn effective_block_modality(self) -> OperationalModality {
+        match self.block_modality {
+            OperationalModality::Never if self.acknowledges_block => OperationalModality::May,
+            other => other,
+        }
+    }
+
+    /// Acknowledgements cover the actual envelope's independent waiting axes
+    /// under the 3-state modality lattice.
+    pub fn require_modalities(
+        self,
+        suspends: OperationalModality,
+        blocks: OperationalModality,
+    ) -> Result<(), &'static str> {
+        let ack_suspend = self.effective_suspend_modality();
+        let ack_block = self.effective_block_modality();
+        let suspend_ok = suspends.satisfies(ack_suspend);
+        let block_ok = blocks.satisfies(ack_block);
+        match (!suspend_ok, !block_ok) {
+            (true, true) => Err(
+                "call that may suspend and block needs matching `suspends`/`blocks` acknowledgements",
+            ),
+            (true, false) => match (suspends, ack_suspend) {
+                (
+                    OperationalModality::Never | OperationalModality::May,
+                    OperationalModality::Must,
+                ) => Err(
+                    "bare `suspends` acknowledgement requires a guaranteed-suspending callee; write `suspends?` for a possibly-suspending call",
+                ),
+                _ => Err("call that may suspend needs a `suspends?` or `suspends` acknowledgement"),
+            },
+            (false, true) => match (blocks, ack_block) {
+                (
+                    OperationalModality::Never | OperationalModality::May,
+                    OperationalModality::Must,
+                ) => Err(
+                    "bare `blocks` acknowledgement requires a guaranteed-blocking callee; write `blocks?` for a possibly-blocking call",
+                ),
+                _ => Err("call that may block needs a `blocks?` or `blocks` acknowledgement"),
+            },
+            (false, false) => Ok(()),
+        }
+    }
+
     /// Acknowledgements cover the actual envelope's independent waiting axes.
     /// Extra markers grant no effect, carry or execution permission.
     pub fn require_envelope(self, suspends: bool, blocks: bool) -> Result<(), &'static str> {
         match (
-            suspends && !self.acknowledges_suspend,
-            blocks && !self.acknowledges_block,
+            suspends && !self.acknowledges_suspend && !self.suspend_modality.is_possible(),
+            blocks && !self.acknowledges_block && !self.block_modality.is_possible(),
         ) {
             (true, true) => Err("call that may suspend and block needs both acknowledgements"),
             (true, false) => Err("call that may suspend needs a suspend acknowledgement"),

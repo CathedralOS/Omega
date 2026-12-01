@@ -30,7 +30,7 @@ machine probe(flag: bool) -> u64 {
     retire(token)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe(true) == 42 && probe(false) == 42 {
         true -> done(),
         _ -> bad()

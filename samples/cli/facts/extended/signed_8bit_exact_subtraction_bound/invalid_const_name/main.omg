@@ -20,7 +20,7 @@ machine verify_diff(diff: i8) -> i32
 const LHS: i8 = 60;
 const RHS: i8 = 25;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: i8 = compute_diff(LHS, RHS);
     let check: i32 = verify_diff(diff);
     transition check == 0 {

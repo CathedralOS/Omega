@@ -18,7 +18,7 @@ machine revise(span: @mutable Interval) {
     held.hi = 3;
     $span = held;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable span: Interval = Interval::Range { lo: 1, hi: 2 };
     revise(@mutable span);
     let empty: Interval = Interval::Empty;

@@ -33,7 +33,7 @@ requires Length <= 9 && measured.total == Total
     vector_bound::<Length, Total>(measured.evidence);
     80u64 - measured.total
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let nil [erased]: Vector<0, 0> = Vector::Nil;
     let measured: Measured<0, 0> = Measured { total: 0, evidence: nil };
     let left: u64 = remaining::<0, 0>(measured);

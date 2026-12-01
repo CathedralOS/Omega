@@ -19,7 +19,7 @@ public boundary trait Net {
     machine write_line(text: @[u8] in Utf8)
     reaches
         Net
-        Allocator crashes none;
+        Allocator;
 }
 
 data Main {

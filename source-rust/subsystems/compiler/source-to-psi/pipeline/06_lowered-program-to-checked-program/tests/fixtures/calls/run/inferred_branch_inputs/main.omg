@@ -27,8 +27,8 @@ requires true
         && decoded.length == 2u64 && decoded.first == 150i64
         && decoded.second == 0i64 - 2i64 && decoded.depth == 0i64 - 64i64;
     transition bytes_ok && fields_ok {
-        true -> block good(main),
-        false -> block bad_fields(main)
+        true -> blocks? good(main),
+        false -> blocks? bad_fields(main)
     }
 
     machine good(main: @mutable Main) -> u64 {
@@ -42,7 +42,7 @@ requires true
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable input: Main = Main {
         buffer: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8],
         written: 0u64, read: 0u64, pause: [0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
@@ -72,5 +72,5 @@ machine main() crashes Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

@@ -31,7 +31,7 @@ machine choose(selected: u64, first: u64, second: u64) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first_result: u64 = choose(0, 4, 6);
     let second_result: u64 = choose(1, 4, 6);
     transition first_result == 6 && second_result == 244 {
@@ -39,5 +39,5 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

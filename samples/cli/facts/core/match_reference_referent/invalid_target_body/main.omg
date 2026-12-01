@@ -25,7 +25,7 @@ machine apply(chosen: @i64, spare: @i64) -> i64 {
 boundary trait SelectedReference {
     machine read(chosen: @i64, spare: @i64) -> i64
     requires $chosen == 17
-    reaches none crashes none;
+    reaches none;
 }
 
 LinuxX86Reference satisfies SelectedReference {
@@ -60,7 +60,7 @@ WindowsReference satisfies SelectedReference {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let chosen: i64 = 17;
     let spare: i64 = 5;
     let observed: i64 = SelectedReference::read(@chosen, @spare);

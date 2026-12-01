@@ -24,7 +24,7 @@ machine add_row(raw: @mutable [u8], out: @mutable [u8], r: Span) -> bool {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable raw: [u8; 4] = [1, 2, 3, 4];
     let mutable out: [u8; 6] = [0, 10, 20, 30, 40, 0];
     let ok: bool = add_row(@mutable raw[..], @mutable out[..], Span { s: 0, d: 1, n: 4 });
@@ -34,4 +34,4 @@ machine main() crashes Trap {
     }
 }
 machine done() {}
-machine fail() crashes Trap { crash Trap; }
+machine fail() crashes? Trap { crash Trap; }

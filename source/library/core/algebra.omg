@@ -22,10 +22,10 @@ use {omega}/language/core/foundation.omg as proof;
 public trait CommutativeSemiring<T> {
     // A clause can apply these operations because each one promises to return
     // without using a service or crashing. Each satisfier must prove that promise.
-    machine zero() -> T reaches none crashes none terminates;
-    machine one() -> T reaches none crashes none terminates;
-    machine add(a: T, b: T) -> T reaches none crashes none terminates;
-    machine mul(a: T, b: T) -> T reaches none crashes none terminates;
+    machine zero() -> T reaches none;
+    machine one() -> T reaches none;
+    machine add(a: T, b: T) -> T reaches none;
+    machine mul(a: T, b: T) -> T reaches none;
     machine add_comm(a: T, b: T)
     ensures |proof|::Identity::<T>(add(a, b), add(b, a));
     machine add_assoc(a: T, b: T, c: T)

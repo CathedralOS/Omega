@@ -856,6 +856,8 @@ impl SyntaxCopy<'_> {
             blocks_keyword_source_spans: machine.blocks_keyword_source_spans.clone(),
             suspends: machine.suspends,
             blocks: machine.blocks,
+            suspend_modality: machine.suspend_modality,
+            block_modality: machine.block_modality,
             admitted_same_stack_bytes: machine.admitted_same_stack_bytes,
             declares_no_crash_route: machine.declares_no_crash_route,
             contracts: self.copy_capability_contract_span(other, machine.contracts),
@@ -1006,8 +1008,11 @@ impl SyntaxCopy<'_> {
                         }
                     }
                     CapabilityContractKind::Requires => CapabilityContractKind::Requires,
-                    CapabilityContractKind::Crashes { cause } => {
-                        CapabilityContractKind::Crashes { cause: *cause }
+                    CapabilityContractKind::Crashes { cause, modality } => {
+                        CapabilityContractKind::Crashes {
+                            cause: *cause,
+                            modality: *modality,
+                        }
                     }
                 },
                 keyword_source_span: contract.keyword_source_span,

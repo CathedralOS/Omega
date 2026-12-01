@@ -12,7 +12,7 @@ requires value >= 40u64 && value <= 63u64
     }
 }
 
-machine compute_masked(raw: u64) -> u64 crashes Trap
+machine compute_masked(raw: u64) -> u64 crashes? Trap
 ensures result >= 40u64 && result <= 63u64
 {
     let masked: u64 = raw & 63u64;
@@ -24,12 +24,12 @@ ensures result >= 40u64 && result <= 63u64
     machine bad() -> u64 { crash Trap; }
 }
 
-machine exercise(raw: u64) -> u64 crashes Trap {
+machine exercise(raw: u64) -> u64 crashes? Trap {
     let masked: u64 = compute_masked(raw);
     verify_masked(masked)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let rc: u64 = exercise(116u64);
     transition rc == 0u64 {
         true -> done(),

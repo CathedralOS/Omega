@@ -95,6 +95,8 @@ pub struct MachineStorage {
     pub invokes: HandleSpan<crate::source_resolved::signature::InvocationReference>,
     pub suspends: bool,
     pub blocks: bool,
+    pub suspend_modality: language_core::OperationalModality,
+    pub block_modality: language_core::OperationalModality,
     pub contracts: HandleSpan<SignatureContract>,
     pub states: HandleSpan<Handle<State>>,
 }

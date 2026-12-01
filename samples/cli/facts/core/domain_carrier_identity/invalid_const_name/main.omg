@@ -9,7 +9,7 @@ machine headroom() -> u8 requires LEVEL in Small {
     10 - LEVEL
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition headroom() == 3 {
         true -> done(),
         _ -> bad()

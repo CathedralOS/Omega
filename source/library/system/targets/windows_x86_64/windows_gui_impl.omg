@@ -32,13 +32,13 @@ boundary trait WindowsGuiIo {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine foreground_window() -> u64
     reaches |presentation|::WindowManagement
-    crashes none;
+;
     machine is_window(window: u64) -> i32
     reaches |presentation|::WindowManagement
-    crashes none;
+;
     machine destroy_window(window: u64) -> i32
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -47,7 +47,7 @@ boundary trait WindowsGuiIo {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine peek_message(message: @mutable |gui|::WindowsMessage, window: u64, minimum: u32, maximum: u32, remove: u32) -> i32
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -56,10 +56,10 @@ boundary trait WindowsGuiIo {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine translate_message(message: @|gui|::WindowsMessage) -> i32
     reaches |presentation|::WindowEventDispatch
-    crashes none;
+;
     machine dispatch_message(message: @|gui|::WindowsMessage) -> i64
     reaches
         |trust|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation +
@@ -68,25 +68,25 @@ boundary trait WindowsGuiIo {
         |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
         |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
         |process|::StandardOutput + |process_exit|::ProcessExit
-    crashes none;
+;
     machine key_state(virtual_key: u32) -> i32
     reaches |presentation|::GlobalInputObservation
-    crashes none;
+;
     machine adjust_rectangle(rectangle: @mutable |gui|::WindowsRectangle, style: u32, menu: i32, extended_style: u32) -> i32
     reaches |presentation|::WindowManagement
-    crashes none;
+;
     machine get_dc(window: u64) -> u64 reaches
         |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite +
         |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
         |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine release_dc(window: u64, device: u64) -> i32 reaches
         |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite +
         |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
         |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine client_rectangle(window: u64, rectangle: @mutable |gui|::WindowsRectangle) -> i32 reaches |presentation|::WindowManagement
-    crashes none;
+;
     machine stretch_dibits(device: u64, destination_x: i32, destination_y: i32,
         destination_width: i32, destination_height: i32, source_x: i32, source_y: i32,
         source_width: i32, source_height: i32, pixels: @i32, info: @i32,
@@ -94,7 +94,7 @@ boundary trait WindowsGuiIo {
             |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite +
             |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
             |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
 }
 
 machine windows_gui_native_key_state(virtual_key: u32) -> u64

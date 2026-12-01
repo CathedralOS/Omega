@@ -4,21 +4,21 @@
 // Place: target_body.
 // Expected exit: 0
 trait Kept {
-    machine holds(value: bool) -> bool terminates;
+    machine holds(value: bool) -> bool;
 }
 
 data Yes {}
-machine Yes::holds(value: bool) -> bool terminates { true }
+machine Yes::holds(value: bool) -> bool { true }
 
 YesKept satisfies Kept {
-    machine holds(value: bool) -> bool terminates { Yes::holds(value) }
+    machine holds(value: bool) -> bool { Yes::holds(value) }
 }
 
 data No {}
-machine No::holds(value: bool) -> bool terminates { false }
+machine No::holds(value: bool) -> bool { false }
 
 NoKept satisfies Kept {
-    machine holds(value: bool) -> bool terminates { No::holds(value) }
+    machine holds(value: bool) -> bool { No::holds(value) }
 }
 
 machine project<Proof satisfies Kept>(kept: bool) -> bool
@@ -36,27 +36,27 @@ requires direct == true
 
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
     }
 }
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
     }
 }
 boundary trait SelectedObserve {
-    machine observe() -> bool reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+    machine observe() -> bool reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 X86Observe satisfies SelectedObserve {
-    machine observe() -> bool reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine observe() -> bool reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let kept: bool = true;
@@ -65,7 +65,7 @@ X86Observe satisfies SelectedObserve {
     }
 }
 ArmObserve satisfies SelectedObserve {
-    machine observe() -> bool reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+    machine observe() -> bool reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let kept: bool = true;
@@ -75,7 +75,7 @@ ArmObserve satisfies SelectedObserve {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition SelectedObserve::observe() {
         true -> done(),
         _ -> bad()
@@ -83,11 +83,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

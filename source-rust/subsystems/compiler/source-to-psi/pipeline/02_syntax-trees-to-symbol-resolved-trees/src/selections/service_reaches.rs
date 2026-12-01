@@ -776,7 +776,7 @@ mod tests {
             ),
             (
                 "boundary requirement reaches",
-                "boundary trait Sensor<const Id: u64> {} boundary trait Wrapper { machine read() reaches Sensor crashes none; }",
+                "boundary trait Sensor<const Id: u64> {} boundary trait Wrapper { machine read() reaches Sensor; }",
                 "Sensor<Id>",
             ),
             (
@@ -786,7 +786,7 @@ mod tests {
             ),
             (
                 "runtime callable reaches",
-                "boundary trait Sensor<const Id: u64> {} data Op = machine() reaches Sensor crashes none;",
+                "boundary trait Sensor<const Id: u64> {} data Op = machine() reaches Sensor;",
                 "Sensor<Id>",
             ),
             (

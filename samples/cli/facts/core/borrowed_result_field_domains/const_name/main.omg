@@ -18,7 +18,7 @@ machine observe(table: @mutable Table, index: u64) -> u8
 requires index < 2 {
     inspect(relay(table, index))
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable table: Table = Table { cells: [FIRST, SECOND] };
     let first: u8 = observe(@mutable table, 0);
     let second: u8 = observe(@mutable table, 1);
@@ -26,5 +26,5 @@ machine main() crashes Trap {
         && (@table.cells[0].storage as -Ascii)[0] == 65 && (@table.cells[1].storage as -Ascii)[0] == 66 {
         true -> {}, false -> bad()
     }
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -42,15 +42,15 @@ use time_host.omg as time_host;
 boundary trait WindowsTimeRead {
     machine query_performance_counter(counter: @mutable i64) -> i32
     reaches |time_host|::TimeHost
-    crashes none;
+;
     machine query_performance_frequency(frequency: @mutable i64) -> i32
     reaches |time_host|::TimeHost
-    crashes none;
+;
     machine system_time_as_file_time(file_time: @mutable u64)
     reaches |time_host|::TimeHost
-    crashes none;
+;
     machine sleep(milliseconds: u32)
     reaches |time_host|::TimeHost
-    blocks
-    crashes none;
+    blocks?
+;
 }

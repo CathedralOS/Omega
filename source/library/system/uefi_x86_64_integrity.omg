@@ -4,7 +4,6 @@ use targets/uefi_x86_64/tables.omg;
 // The installed x86-64 layout provides the readable 120-byte prefix.
 // Validate the claimed header extent before using it as the checksum bound.
 public machine validate_system_table(table: @|tables|::EfiSystemTable, minimum_revision: u32) -> bool
-terminates
 {
     let storage: @[u8; 120] = table as @[u8; 120];
     let bytes: @[u8] = storage[..];
@@ -17,7 +16,6 @@ public machine validate_table(
     minimum_revision: u32,
     minimum_size: u32
 ) -> bool
-terminates
 {
     transition bytes.length >= 24 {
         true -> header(bytes, signature, minimum_revision, minimum_size),

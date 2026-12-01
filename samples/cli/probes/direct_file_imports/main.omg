@@ -3,7 +3,7 @@ use m/value-cell.omg as cell;
 use m/b.omg;
 use {omega}/language/core/numeric_conversion.omg as numeric;
 
-data Read = machine(value: |cell|::A) -> i32 reaches none crashes none;
+data Read = machine(value: |cell|::A) -> i32 reaches none;
 data Reader [copy] { read: Read; }
 
 // Three distinct owners can share the name cell.
@@ -29,7 +29,7 @@ machine result() -> i32 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition result() == 7 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

@@ -14,10 +14,10 @@ machine extract<T>(v: Value<T>) -> T {
     }
 }
 boundary trait ValueProvider {
-    machine number() -> Value<i32> reaches none crashes none;
-    machine other_number() -> Value<i32> reaches none crashes none;
-    machine flag() -> Value<bool> reaches none crashes none;
-    machine other_flag() -> Value<bool> reaches none crashes none;
+    machine number() -> Value<i32> reaches none;
+    machine other_number() -> Value<i32> reaches none;
+    machine flag() -> Value<bool> reaches none;
+    machine other_flag() -> Value<bool> reaches none;
 }
 HostedValue satisfies ValueProvider {
     machine number() -> Value<i32> { Value::Integer { value: 7 } }
@@ -25,7 +25,7 @@ HostedValue satisfies ValueProvider {
     machine flag() -> Value<bool> { Value::Boolean { value: true } }
     machine other_flag() -> Value<bool> { Value::Boolean { value: false } }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let number: Value<i32> = ValueProvider::number();
     let other_number: Value<i32> = ValueProvider::other_number();
     let flag: Value<bool> = ValueProvider::flag();

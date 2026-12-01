@@ -36,7 +36,7 @@ Override satisfies Relay<u64> {
 
 machine through_generic<T>(value: T) -> T { Generic::<T, bool>::relay(value) }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let number: u64 = Numbers::relay(37);
     let flag: bool = Flags::relay(false);
     let array: [u64; 2] = Arrays::relay([20u64, 25u64]);

@@ -20,11 +20,11 @@ data Instrument {
 machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |calibration|::initialize(@mutable instrument.calibration);
     |console|::Console::write_line("row stimulus branch prediction observed residual width (response milliunits)");
-    transition { _ -> block read(instrument) }
-    machine read(instrument: @mutable Instrument) {
-        let input: |console|::LineReadResult = block |console|::Console::read_line(@mutable instrument.buffer[..]);
+    transition { _ -> blocks? read(instrument) }
+    machine read(instrument: @mutable Instrument) blocks? {
+        let input: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable instrument.buffer[..]);
         transition input {
-            |console|::LineReadResult::LineComplete { count } -> block bounded(instrument, count),
+            |console|::LineReadResult::LineComplete { count } -> blocks? bounded(instrument, count),
             |console|::LineReadResult::EndOfInput { count } -> end_of_input(instrument, count),
             _ -> invalid(instrument)
         }
@@ -35,26 +35,26 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
             false -> invalid(instrument)
         }
     }
-    machine bounded(instrument: @mutable Instrument, count: u64) {
+    machine bounded(instrument: @mutable Instrument, count: u64) blocks? {
         transition count <= 64 {
-            true -> block parse(instrument, count),
+            true -> blocks? parse(instrument, count),
             false -> invalid(instrument)
         }
     }
-    machine parse(instrument: @mutable Instrument, count: u64) requires count <= 64 {
+    machine parse(instrument: @mutable Instrument, count: u64) requires count <= 64 blocks? {
         let parsed: |input|::Input = |input|::parse_line(@instrument.buffer[0..count]);
         transition parsed {
-            |input|::Input::Sample { stimulus, observed } -> block validate(instrument, stimulus, observed),
+            |input|::Input::Sample { stimulus, observed } -> blocks? validate(instrument, stimulus, observed),
             |input|::Input::Invalid -> invalid(instrument)
         }
     }
-    machine validate(instrument: @mutable Instrument, stimulus: i32 in Wrapping, observed: i32 in Wrapping) {
+    machine validate(instrument: @mutable Instrument, stimulus: i32 in Wrapping, observed: i32 in Wrapping) blocks? {
         transition stimulus <= 100 && observed <= 200000 && instrument.trace.rows < 256 {
-            true -> block analyze(instrument, stimulus, observed),
+            true -> blocks? analyze(instrument, stimulus, observed),
             false -> range_error(instrument)
         }
     }
-    machine analyze(instrument: @mutable Instrument, stimulus: i32 in Wrapping, observed: i32 in Wrapping) {
+    machine analyze(instrument: @mutable Instrument, stimulus: i32 in Wrapping, observed: i32 in Wrapping) blocks? {
         let forward: i32 in Wrapping = |calibration|::interpolate(@instrument.calibration.forward[..], stimulus);
         let reverse: i32 in Wrapping = |calibration|::interpolate(@instrument.calibration.reverse[..], stimulus);
         let width: i32 in Wrapping = reverse - forward;
@@ -63,12 +63,12 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
         |report|::number(instrument.trace.rows);
         |report|::field(stimulus);
         transition instrument.trace.branch {
-            1 -> block calibrated(instrument, forward, observed, width, "forward"),
-            2 -> block calibrated(instrument, reverse, observed, width, "reverse"),
-            _ -> block ambiguous(instrument, observed, width)
+            1 -> blocks? calibrated(instrument, forward, observed, width, "forward"),
+            2 -> blocks? calibrated(instrument, reverse, observed, width, "reverse"),
+            _ -> blocks? ambiguous(instrument, observed, width)
         }
     }
-    machine calibrated(instrument: @mutable Instrument, prediction: i32 in Wrapping, observed: i32 in Wrapping, width: i32 in Wrapping, branch: @[u8]) {
+    machine calibrated(instrument: @mutable Instrument, prediction: i32 in Wrapping, observed: i32 in Wrapping, width: i32 in Wrapping, branch: @[u8]) blocks? {
         let residual: i32 in Wrapping = observed - prediction;
         |trace|::residual_statistics(@mutable instrument.trace, residual);
         |console|::Console::write(" ");
@@ -78,15 +78,15 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
         |report|::field(residual);
         |report|::field(width);
         |console|::Console::write_line("");
-        transition { _ -> block read(instrument) }
+        transition { _ -> blocks? read(instrument) }
     }
-    machine ambiguous(instrument: @mutable Instrument, observed: i32 in Wrapping, width: i32 in Wrapping) {
+    machine ambiguous(instrument: @mutable Instrument, observed: i32 in Wrapping, width: i32 in Wrapping) blocks? {
         |console|::Console::write(" ambiguous NA");
         |report|::field(observed);
         |console|::Console::write(" NA");
         |report|::field(width);
         |console|::Console::write_line("");
-        transition { _ -> block read(instrument) }
+        transition { _ -> blocks? read(instrument) }
     }
     machine summary(instrument: @mutable Instrument) {
         |console|::Console::write("forward count sum_abs max_abs");
@@ -121,5 +121,5 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Instrument;
-    block run(@mutable entry_storage);
+    blocks? run(@mutable entry_storage);
 }

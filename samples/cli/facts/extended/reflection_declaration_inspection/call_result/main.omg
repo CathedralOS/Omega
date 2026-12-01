@@ -25,7 +25,7 @@ machine valid(counts: @Counts) -> bool {
         && counts.evaluations == 1u64 && counts.valid
 }
 machine forwarded<'input>(counts: @'input mutable Counts) -> @'input mutable Counts { counts }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable counts: Counts = Counts { fields: 0u64, erased: 0u64, order: 0u64, evaluations: 0u64, valid: true };
     |reflect|::inspect_record_fields::<Subject, describe>(once(forwarded(@mutable counts)));
     transition valid(@counts) { true -> done(), false -> bad() }

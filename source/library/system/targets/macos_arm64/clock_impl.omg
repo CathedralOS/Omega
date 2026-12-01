@@ -17,6 +17,6 @@ boundary trait DarwinClockWait {
     machine poll(descriptors: u64, descriptor_count: u64, timeout_milliseconds: i32)
     reaches
         |clock|::Clock
-    blocks
-    crashes none;
+    blocks?
+;
 }

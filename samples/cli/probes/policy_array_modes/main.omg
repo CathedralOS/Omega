@@ -27,7 +27,7 @@ requires
 }
 
 machine Table::weigh(table: @Table, index: u64 in Trapping) -> u64
-crashes Trap
+crashes? Trap
 {
     transition index < table.count {
         true -> classify(table, index),

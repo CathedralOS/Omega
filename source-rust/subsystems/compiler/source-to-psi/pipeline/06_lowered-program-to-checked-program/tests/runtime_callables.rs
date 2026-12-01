@@ -15,9 +15,9 @@ use program::{Program, operation_mut, the_operation};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_psi::OperationKind;
 
-const CHOOSER: &str = "data Step = machine(x: u8) -> u8 reaches none crashes none; \
-    machine action(x: u8) -> u8 reaches none crashes none { x } \
-    machine second(x: u8) -> u8 reaches none crashes none { x +% 1u8 } \
+const CHOOSER: &str = "data Step = machine(x: u8) -> u8 reaches none; \
+    machine action(x: u8) -> u8 reaches none { x } \
+    machine second(x: u8) -> u8 reaches none { x +% 1u8 } \
     machine run(f: Step, x: u8) -> u8 { f(x) } \
     machine main() -> u8 { run(action, 3u8) +% run(second, 3u8) }";
 
@@ -28,7 +28,7 @@ fn two_readers_lend_the_same_output_array_to_their_callbacks() {
     let source = r#"data ReadInto<S> = machine(state: @mutable S, output: @mutable [u8]) -> u64
     ensures result <= output.length
     reaches none
-    crashes none;
+;
 
 data Reader<'a, some S> {
     state: @'a mutable S;
@@ -44,7 +44,7 @@ data File { byte: u8; }
 data Socket { port: u64; status: u8; }
 
 machine write_byte(output: @mutable [u8], value: u8) -> u64
-    ensures result <= output.length reaches none crashes none {
+    ensures result <= output.length reaches none {
     transition output.length > 0u64 {
         true -> put(output, value), false -> 0u64
     }
@@ -55,14 +55,14 @@ machine write_byte(output: @mutable [u8], value: u8) -> u64
     }
 }
 machine read_file(state: @mutable File, output: @mutable [u8]) -> u64
-    ensures result <= output.length reaches none crashes none {
+    ensures result <= output.length reaches none {
     write_byte(output, state.byte)
 }
 machine read_socket(state: @mutable Socket, output: @mutable [u8]) -> u64
-    ensures result <= output.length reaches none crashes none {
+    ensures result <= output.length reaches none {
     write_byte(output, state.status)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable file: File = File { byte: 17u8 };
     let mutable socket: Socket = Socket { port: 80u64, status: 41u8 };
     let mutable readers: [Reader; 2] = [
@@ -88,24 +88,24 @@ fn opened_callbacks_can_mutate_separate_local_lenders() {
     let source = r#"data File { byte: u8; unused: u8; }
 data Socket { port: u64; byte: u8; }
 
-data Read<S> = machine(state: @mutable S) -> u8 reaches none crashes none;
+data Read<S> = machine(state: @mutable S) -> u8 reaches none;
 data Reader<'a, some S> {
     state: @'a mutable S;
     read: Read<S>;
 }
 
-machine read_file(state: @mutable File) -> u8 reaches none crashes none {
+machine read_file(state: @mutable File) -> u8 reaches none {
     let old: u8 = state.byte;
     state.byte = old +% 1u8;
     old
 }
-machine read_socket(state: @mutable Socket) -> u8 reaches none crashes none {
+machine read_socket(state: @mutable Socket) -> u8 reaches none {
     let old: u8 = state.byte;
     state.byte = old +% 1u8;
     old
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable file: File = File { byte: 17u8, unused: 91u8 };
     let mutable socket: Socket = Socket { port: 80u64, byte: 41u8 };
     let mutable readers: [Reader; 2] = [
@@ -189,7 +189,7 @@ fn a_named_machine_value_selects_the_machine_the_source_names() {
 }
 
 const READER: &str = "data ByteReader = machine(offset: u32) -> u8 requires offset < 256 \
-    ensures result < 200 reaches none crashes none;";
+    ensures result < 200 reaches none;";
 
 /// `reader(offset)` owes the callable type's `requires offset < 256`, as
 /// one call-requirement obligation on the call. With the same clause on
@@ -261,13 +261,13 @@ fn a_call_through_a_machine_value_owes_its_callable_types_requirement() {
 #[test]
 fn a_returned_reader_can_call_its_own_state_of_the_same_concrete_type() {
     let source = r#"data File { byte: u8; }
-data ReaderFn<S> = machine(state: @S) -> u8 reaches none crashes none;
+data ReaderFn<S> = machine(state: @S) -> u8 reaches none;
 data Reader<'a, some S> { state: @'a S; read: ReaderFn<S>; }
-machine from_file(state: @File) -> u8 reaches none crashes none { state.byte }
+machine from_file(state: @File) -> u8 reaches none { state.byte }
 machine pack<'a>(file: @'a File) -> Reader<'a> {
     Reader { state: file, read: from_file }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let file: File = File { byte: 17u8 };
     let other_file: File = File { byte: 42u8 };
     let reader: Reader = pack(@file);

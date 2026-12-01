@@ -160,20 +160,12 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 "`native callback ... from ...` is permitted only on a bodyless boundary-trait requirement",
             ));
         }
-        if is_boundary && let Err(open_axis) = clauses.contract_axes.require_closed() {
-            let message = match open_axis {
-                language_core::OpenContractAxis::Reaches => format!(
-                    "boundary-trait machine requirement `{}::{}` must declare an explicit `reaches` ceiling; write `reaches none` for empty reach",
-                    name.as_str(syntax_trees),
-                    signature.name.as_str(syntax_trees),
-                ),
-                language_core::OpenContractAxis::Crashes => format!(
-                    "boundary-trait machine requirement `{}::{}` must declare its crash ceiling; write `crashes none` when it has no crash route",
-                    name.as_str(syntax_trees),
-                    signature.name.as_str(syntax_trees),
-                ),
-            };
-            return Err(rest.error_here(message));
+        if is_boundary && clauses.service_reach_keyword_source_spans.is_empty() {
+            return Err(rest.error_here(format!(
+                "boundary-trait machine requirement `{}::{}` must declare an explicit `reaches` ceiling; write `reaches none` for empty reach",
+                name.as_str(syntax_trees),
+                signature.name.as_str(syntax_trees),
+            )));
         }
         if clauses.service_reach_is_installation_bound && (!is_boundary || is_default) {
             return Err(rest.error_here(
@@ -188,6 +180,8 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
         signature.blocks_keyword_source_spans = clauses.blocks_keyword_source_spans;
         signature.suspends = clauses.suspends;
         signature.blocks = clauses.blocks;
+        signature.suspend_modality = clauses.suspend_modality;
+        signature.block_modality = clauses.block_modality;
         signature.admitted_same_stack_bytes = clauses.admitted_same_stack_bytes;
         signature.contracts = clauses.contracts;
         signature.terminates_guarantee = clauses.terminates_guarantee;
@@ -341,7 +335,9 @@ fn parse_refinement_clause<'tokens, 'source>(
                 .suspends_keyword_source_spans
                 .push(input.current_source_span());
             input = input.take_contextual("suspends")?;
-            (signature.suspends, input) = crate::contracts::effects::operational_bound(input)?;
+            (signature.suspend_modality, input) =
+                crate::contracts::effects::operational_modality(input)?;
+            signature.suspends = signature.suspend_modality.is_possible();
             continue;
         }
         if input.at_contextual("blocks") {
@@ -353,19 +349,28 @@ fn parse_refinement_clause<'tokens, 'source>(
                 .blocks_keyword_source_spans
                 .push(input.current_source_span());
             input = input.take_contextual("blocks")?;
-            (signature.blocks, input) = crate::contracts::effects::operational_bound(input)?;
+            (signature.block_modality, input) =
+                crate::contracts::effects::operational_modality(input)?;
+            signature.blocks = signature.block_modality.is_possible();
             continue;
         }
         if input.at_contextual("terminates") {
             if authored_terminates {
                 return Err(
-                    input.error_here("duplicate `terminates` clause on a refinement member")
+                    input.error_here("duplicate `terminates?` clause on a refinement member")
                 );
             }
             authored_terminates = true;
-            signature.terminates_guarantee = true;
             input = input.take_contextual("terminates")?;
-            continue;
+            if input.at_punctuation(PunctuationKind::Question) {
+                input = input.take_punctuation(PunctuationKind::Question, "?")?;
+                signature.terminates_guarantee = false;
+                continue;
+            }
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                "bare `terminates` is retired: termination is the uniform default — write `terminates?` to opt out",
+            ));
         }
         break;
     }

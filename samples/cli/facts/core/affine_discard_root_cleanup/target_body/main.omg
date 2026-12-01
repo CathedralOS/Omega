@@ -20,7 +20,7 @@ requires resource.valid == 1u64
 
 machine verify(result: u64, dropped: @Counter)
 requires result <= 50u64
-crashes Trap
+crashes? Trap
 {
     let diff: u64 = 50u64 - result;
     transition diff == 20u64 && dropped.value == 1u64 {
@@ -32,11 +32,11 @@ crashes Trap
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -44,7 +44,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -53,13 +53,13 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedProbe {
     machine exercise(dropped: @mutable Counter) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         ensures result <= 50u64;
 }
 
 X86Probe satisfies SelectedProbe {
     machine exercise(dropped: @mutable Counter) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         ensures result <= 50u64
     {
         SelectedBodyCheck::require_tag(17u64);
@@ -70,7 +70,7 @@ X86Probe satisfies SelectedProbe {
 
 ArmProbe satisfies SelectedProbe {
     machine exercise(dropped: @mutable Counter) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         ensures result <= 50u64
     {
         SelectedBodyCheck::require_tag(29u64);
@@ -89,18 +89,18 @@ ArmProbe satisfies SelectedProbe {
 
 machine main()
     reaches SelectedProbe, SelectedBodyCheck
-    crashes Trap
+    crashes? Trap
 {
     let mutable dropped: Counter = Counter { value: 0u64 };
     let val: u64 = SelectedProbe::exercise(@mutable dropped);
     verify(val, @dropped);
 }
 
-machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

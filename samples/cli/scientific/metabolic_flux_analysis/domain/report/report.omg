@@ -55,7 +55,7 @@ invokes |console|::Console
     |console|::Console::write_byte(10);
 }
 public machine rational(reader: @mutable |input|::Reader, name: @[u8], numerator: i64 in Wrapping, denominator: i64 in Wrapping)
-reaches |process_authority|::StandardOutput invokes |console|::Console crashes Trap {
+reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
     transition denominator > 0 { true -> emit(reader, name, numerator, denominator), _ -> invalid() }
     machine emit(reader: @mutable |input|::Reader, name: @[u8], numerator: i64 in Wrapping, denominator: i64 in Wrapping) requires denominator > 0 {
         let value: f64 = |float_operations|::F64::from_i64(numerator as i64) / |float_operations|::F64::from_i64(denominator as i64);

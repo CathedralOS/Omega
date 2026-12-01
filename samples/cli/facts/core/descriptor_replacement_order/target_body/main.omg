@@ -20,11 +20,11 @@ machine replace<'storage>(mutable bundle: Bundle<'storage>, intermediate: @'stor
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -32,7 +32,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -41,12 +41,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedTransport {
     machine transport<'storage>(bundle: Bundle<'storage>) -> Bundle<'storage>
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Transport satisfies SelectedTransport {
     machine transport<'storage>(bundle: Bundle<'storage>) -> Bundle<'storage>
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
      bundle 
@@ -55,14 +55,14 @@ X86Transport satisfies SelectedTransport {
 
 ArmTransport satisfies SelectedTransport {
     machine transport<'storage>(bundle: Bundle<'storage>) -> Bundle<'storage>
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
      bundle 
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let old: Cell = Cell { value: 17 };
     let intermediate: Cell = Cell { value: 31 };
     let new: Cell = Cell { value: 41 };
@@ -77,11 +77,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

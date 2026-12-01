@@ -2,7 +2,7 @@
 // Invalid: querying thin pointer @u64 (size == 8u64, align == 8u64), so joined_size - (joined_align * 2u64) underflows u64.
 // Expected exit: 0
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = size_of::<@u64>();
     let a: u64 = align_of::<@u64>();
     let joined_size: u64 = match s == 8 {

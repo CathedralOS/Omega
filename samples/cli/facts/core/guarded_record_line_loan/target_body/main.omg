@@ -12,11 +12,11 @@ data ReadOutcome {
     case Full(count: u64);
 }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -24,7 +24,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -33,12 +33,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedInspect {
     machine inspect(application: @mutable Application, line: @[u8; 64], count: u64) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Inspect satisfies SelectedInspect {
     machine inspect(application: @mutable Application, line: @[u8; 64], count: u64) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
             application.ledger.count = count as u64 +Wrapping;
@@ -48,7 +48,7 @@ X86Inspect satisfies SelectedInspect {
 
 ArmInspect satisfies SelectedInspect {
     machine inspect(application: @mutable Application, line: @[u8; 64], count: u64) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
             application.ledger.count = count as u64 +Wrapping;
@@ -77,7 +77,7 @@ machine exercise(application: @mutable Application, end: bool) -> bool {
         SelectedInspect::inspect(application, line, count)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable application: Application;
     application.ledger.count = 99u64 as +Wrapping;
     let complete: bool = exercise(@mutable application, false);
@@ -91,11 +91,11 @@ machine main() crashes Trap {
     machine done() {}
     machine wrong() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

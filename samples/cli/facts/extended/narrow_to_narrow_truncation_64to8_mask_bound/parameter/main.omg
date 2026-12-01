@@ -9,7 +9,7 @@ ensures result <= 31u64
     diff
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let x: u64 = 466u64;
     let diff: u64 = exercise((x & 31u64) as u8 as u64);
     transition diff == 13u64 {

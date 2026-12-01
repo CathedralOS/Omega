@@ -5,11 +5,11 @@ const REPLACEMENT: u32 = 99;
 data Cells { selected: AtomicU32; untouched: AtomicU32; }
 data Held { outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32>; }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -17,7 +17,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -26,12 +26,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedAttempt {
     machine attempt(cells: @Cells, expected: u32) -> |layout|::AtomicCompareExchangeOnceOutcome<u32>
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Attempt satisfies SelectedAttempt {
     machine attempt(cells: @Cells, expected: u32) -> |layout|::AtomicCompareExchangeOnceOutcome<u32>
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32> = cells.selected.compare_exchange_once(expected, REPLACEMENT, ReceivePublish, Receive);
@@ -41,7 +41,7 @@ X86Attempt satisfies SelectedAttempt {
 
 ArmAttempt satisfies SelectedAttempt {
     machine attempt(cells: @Cells, expected: u32) -> |layout|::AtomicCompareExchangeOnceOutcome<u32>
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32> = cells.selected.compare_exchange_once(expected, REPLACEMENT, ReceivePublish, Receive);
@@ -71,17 +71,17 @@ machine probe(cells: @Cells, expected: u32, want_success: bool, branch: bool) ->
         }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cells: Cells;
     transition probe(@cells, 10, true, true) && probe(@cells, 9, false, false) { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

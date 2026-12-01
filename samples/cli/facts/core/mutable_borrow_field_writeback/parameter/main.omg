@@ -9,7 +9,7 @@ machine update_counter(c: @mutable Counter) {
     c.used = 50u64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable c: Counter = Counter { used: 0u64, limit: 80u64 };
     update_counter(@mutable c);
     let diff: u64 = 80u64 - c.used;

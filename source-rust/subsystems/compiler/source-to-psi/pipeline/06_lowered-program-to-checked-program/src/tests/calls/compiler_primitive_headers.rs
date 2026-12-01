@@ -153,7 +153,7 @@ data Word { value: u64; }
 domain Word::Placed access WordAccess;
 data Placed = Word in Word::Placed;
 WordAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
     }
 }
@@ -767,7 +767,7 @@ fn a_returned_upgraded_slice_keeps_its_callers_window() {
 machine upgraded(shared: @[u32]) -> @mutable [u32] {
     |native|::upgrade_mutability::<[u32]>(shared)
 }
-machine mark(window: @mutable [u32]) crashes Trap {
+machine mark(window: @mutable [u32]) crashes? Trap {
     transition window.length == 2u64 { true -> store(window), false -> wrong() }
     machine store(window: @mutable [u32])
     requires window.length == 2u64
@@ -775,9 +775,9 @@ machine mark(window: @mutable [u32]) crashes Trap {
         window[0u64] = 65538u32;
         window[1u64] = 131075u32;
     }
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable items: [u32; 4] = [11u32, 23u32, 47u32, 59u32];
     let writable: @mutable [u32] = upgraded(@items[1..3]);
     mark(writable);
@@ -786,7 +786,7 @@ machine main() crashes Trap {
         true -> done(), false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#,
     );
@@ -1175,7 +1175,7 @@ fn packed_add_requires_the_exact_core_declaration() {
 fn packed_add_reads_both_inputs_and_establishes_an_owned_array() {
     let typed = crate::tests::build_purpose::frontier_with_core(
         r#"
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: [i16; 8] = [32767i16, -32768i16, 1i16, 2i16, 3i16, 4i16, 5i16, 6i16];
     let b: [i16; 8] = [1i16, -1i16, 0i16, 0i16, 0i16, 0i16, 0i16, 2i16];
     let mutable c: [i16; 8];
@@ -1225,7 +1225,7 @@ requires Count < 16u64 {
     shifted
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: [i16; 8] = [32767i16, -32768i16, -65i16, 128i16, 10i16, 20i16, 30i16, -40i16];
     let b: [i16; 8] = [1i16, 1i16, 0i16, 0i16, 3i16, 4i16, 5i16, 6i16];
     let mutable added: [i16; 8];
@@ -1302,14 +1302,14 @@ fn selected_byte_observation_executes_the_existing_operation_and_proves_equivale
         r#"
 use {omega}/language/core/byte_observation/byte_observation.omg;
 public machine checked<'input>(bytes: @'input [u8]) -> bool
-reaches none crashes none terminates
+reaches none
 ensures result == |byte_observation|::ascii_only(bytes)
 { |byte_observation|::ascii_only(bytes) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let valid: bool = checked("Room A1");
     let invalid: bool = checked("é");
     transition valid && !invalid { true -> {}, false -> bad() }
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#,
     );
@@ -1336,7 +1336,7 @@ fn a_constant_byte_wrapper_cannot_claim_the_observers_equivalence() {
             r#"use {{omega}}/language/core/byte_observation/byte_observation.omg;
 
 public machine checked<'input>(bytes: @'input [u8]) -> bool
-reaches none crashes none terminates
+reaches none
 ensures result == |byte_observation|::ascii_only(bytes)
 {{ {result} }}
 machine main() {{ let valid: bool = checked("Room A1"); }}
@@ -1476,13 +1476,13 @@ fn a_utf8_array_element_write_must_preserve_the_whole_sequence() {
     let positive_source = r#"use {omega}/language/core/byte_observation/byte_observation.omg;
 
 domain [u8; 2]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let plain: [u8; 2] = [65u8, 66u8];
     let mutable bytes: [u8; 2] in Utf8 = plain as +Utf8;
     (@mutable bytes as -Utf8)[0] = 65u8;
     let valid: bool = |byte_observation|::valid_utf8((@bytes as -Utf8)[..]);
     transition valid { true -> {}, false -> bad() }
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#;
     let negative_source = positive_source.replace("[65u8, 66u8]", "[195u8, 169u8]");
@@ -1558,10 +1558,10 @@ requires bytes.length >= 1
 {
     (bytes as -Utf8)[..] as +Utf8
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: @[u8] in Utf8 = whole("é" as +Utf8);
     transition bytes.length == 2 { true -> {}, false -> bad() }
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#;
     let verdicts = observed_program(program);
@@ -1693,13 +1693,13 @@ domain [u8; 2]::Ascii requires |byte_observation|::ascii_only(@self[..]);
 machine put(bytes: @mutable [u8; 2] in Ascii, index: u64, value: u8)
 requires index < 2, value <= 127u8
 { (bytes as -Ascii)[index] = value; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 2] in Ascii = [65u8, 90u8] as +Ascii;
     put(@mutable bytes, 1, 66u8);
     transition (@bytes as -Ascii)[0] == 65u8 && (@bytes as -Ascii)[1] == 66u8 {
         true -> {}, false -> bad()
     }
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#;
     let mut checked = observed_program(positive);

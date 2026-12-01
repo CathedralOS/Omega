@@ -44,43 +44,43 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     let second: i32 in Saturating = pop(@mutable ring);
     let last: i32 in Saturating = pop(@mutable ring);
     transition ring.size == 3 {
-        true -> block check_popped(@ring, first, second, last),
-        _ -> block bad_size()
+        true -> blocks? check_popped(@ring, first, second, last),
+        _ -> blocks? bad_size()
     }
 
-    machine check_popped(ring: @Ring, first: i32 in Saturating, second: i32 in Saturating, last: i32 in Saturating) {
+    machine check_popped(ring: @Ring, first: i32 in Saturating, second: i32 in Saturating, last: i32 in Saturating) blocks? {
         transition first == 20 && second == 30 && last == 40 {
-            true -> block check_sum(ring),
-            _ -> block bad_pop()
+            true -> blocks? check_sum(ring),
+            _ -> blocks? bad_pop()
         }
     }
-    machine check_sum(ring: @Ring) {
+    machine check_sum(ring: @Ring) blocks? {
         let sum: i32 in Saturating = ring.slots[3] + ring.slots[4] + ring.slots[5];
         transition sum == 70 {
-            true -> block good(),
-            _ -> block bad_sum()
+            true -> blocks? good(),
+            _ -> blocks? bad_sum()
         }
     }
-    machine good() {
+    machine good() blocks? {
         |console|::Console::write_line("PASS: size=3, last pop 40, remaining sum 70 (exit 70)");
-        transition { _ -> block finish(70) }
+        transition { _ -> blocks? finish(70) }
     }
-    machine bad_size() {
+    machine bad_size() blocks? {
         |console|::Console::write_line("FAIL: wrong ring size (exit 71)");
-        transition { _ -> block finish(71) }
+        transition { _ -> blocks? finish(71) }
     }
-    machine bad_pop() {
+    machine bad_pop() blocks? {
         |console|::Console::write_line("FAIL: wrong last-popped value (exit 72)");
-        transition { _ -> block finish(72) }
+        transition { _ -> blocks? finish(72) }
     }
-    machine bad_sum() {
+    machine bad_sum() blocks? {
         |console|::Console::write_line("FAIL: wrong sum of remaining slots (exit 73)");
-        transition { _ -> block finish(73) }
+        transition { _ -> blocks? finish(73) }
     }
-    machine finish(code: i32) {
+    machine finish(code: i32) blocks? {
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(code);
     }
 }
@@ -88,5 +88,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

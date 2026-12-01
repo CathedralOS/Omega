@@ -71,9 +71,9 @@ machine two(x: u8) -> bool {{ Blue::paint(x) }}",
     }
 }
 
-const SERVICE: &str = "trait Service { machine read(x: u8, y: u8) crashes Trap y == 0; }
+const SERVICE: &str = "trait Service { machine read(x: u8, y: u8) crashes? Trap y == 0; }
 Impl satisfies Service { Service::read = go; }
-machine go(x: u8, y: u8) crashes Trap y == 0 { }";
+machine go(x: u8, y: u8) crashes? Trap y == 0 { }";
 
 /// `Service::read` may trap when its `y` is 0. Calling it through `Impl`
 /// with `(a, b)` owes that route over `b`: a caller that declares the trap
@@ -82,13 +82,13 @@ machine go(x: u8, y: u8) crashes Trap y == 0 { }";
 #[test]
 fn a_call_through_a_requirement_owes_its_guarded_route_over_the_actual() {
     accepted(&format!(
-        "{SERVICE} machine caller(a: u8, b: u8) crashes Trap {{ Impl::read(a, b) }}"
+        "{SERVICE} machine caller(a: u8, b: u8) crashes? Trap {{ Impl::read(a, b) }}"
     ));
     accepted(&format!(
-        "{SERVICE} machine caller(a: u8, b: u8) crashes none requires b != 0 {{ Impl::read(a, b) }}"
+        "{SERVICE} machine caller(a: u8, b: u8) requires b != 0 {{ Impl::read(a, b) }}"
     ));
     let twin = verdict(&format!(
-        "{SERVICE} machine caller(a: u8, b: u8) crashes none requires a != 0 {{ Impl::read(a, b) }}"
+        "{SERVICE} machine caller(a: u8, b: u8) requires a != 0 {{ Impl::read(a, b) }}"
     ))
     .rejected();
     assert_eq!(
@@ -102,12 +102,12 @@ fn a_call_through_a_requirement_owes_its_guarded_route_over_the_actual() {
 /// `stop` reaches `Other` instead, reaching `MotorControl` does not cover it.
 #[test]
 fn a_requirement_reaches_the_service_it_declares() {
-    let own = "boundary trait MotorControl { machine stop() reaches MotorControl crashes none; }";
+    let own = "boundary trait MotorControl { machine stop() reaches MotorControl; }";
     accepted(&format!(
-        "{own} machine go() reaches MotorControl crashes none {{ MotorControl::stop(); }}"
+        "{own} machine go() reaches MotorControl {{ MotorControl::stop(); }}"
     ));
     let none = exceeded(&format!(
-        "{own} machine go() reaches none crashes none {{ MotorControl::stop(); }}"
+        "{own} machine go() reaches none {{ MotorControl::stop(); }}"
     ));
     assert!(
         none.starts_with("machine `go` reaches `none` but its call of"),
@@ -115,16 +115,16 @@ fn a_requirement_reaches_the_service_it_declares() {
     );
     let other = exceeded(
         "boundary trait Other {} \
-         boundary trait MotorControl { machine stop() reaches Other crashes none; } \
-         machine go() reaches MotorControl crashes none { MotorControl::stop(); }",
+         boundary trait MotorControl { machine stop() reaches Other; } \
+         machine go() reaches MotorControl { MotorControl::stop(); }",
     );
     assert!(other.contains("main.omg::Other"), "{other}");
 }
 
-const DRIVER: &str = "data Fn = machine() reaches none crashes none;
+const DRIVER: &str = "data Fn = machine() reaches none;
 boundary trait Driver {
-    machine first(a: Fn, b: Fn) reaches none crashes none invokes a;
-    machine second(a: Fn, b: Fn) reaches none crashes none invokes b;
+    machine first(a: Fn, b: Fn) reaches none invokes a;
+    machine second(a: Fn, b: Fn) reaches none invokes b;
 }";
 
 /// `Driver::first` invokes its first formal and `Driver::second` its
@@ -135,7 +135,7 @@ boundary trait Driver {
 fn an_entry_ceiling_names_the_formal_it_invokes() {
     let caller = |entry: &str, member: &str| {
         format!(
-            "{DRIVER} machine c(f: Fn, g: Fn) reaches Driver crashes none invokes {entry} \
+            "{DRIVER} machine c(f: Fn, g: Fn) reaches Driver invokes {entry} \
              {{ Driver::{member}(f, g); }}"
         )
     };
@@ -148,10 +148,10 @@ fn an_entry_ceiling_names_the_formal_it_invokes() {
     );
 }
 
-const HANDLER: &str = "boundary trait Handler<T> { machine run() reaches none crashes none; }
+const HANDLER: &str = "boundary trait Handler<T> { machine run() reaches none; }
 boundary trait Driver {
-    machine read() reaches none crashes none invokes Handler<u8>;
-    machine idle() reaches none crashes none;
+    machine read() reaches none invokes Handler<u8>;
+    machine idle() reaches none;
 }";
 
 /// `Driver::read` enters `Handler<u8>`, the application it names, and
@@ -162,7 +162,7 @@ boundary trait Driver {
 fn an_entry_ceiling_keeps_its_applied_target() {
     let caller = |entry: &str, member: &str| {
         format!(
-            "{HANDLER} machine caller() reaches Driver crashes none invokes Handler<{entry}> \
+            "{HANDLER} machine caller() reaches Driver invokes Handler<{entry}> \
              {{ Driver::{member}(); }}"
         )
     };
@@ -175,7 +175,7 @@ fn an_entry_ceiling_keeps_its_applied_target() {
 const PARENTED: &str = "boundary trait Parent<const N: u64> {}
 boundary trait Handler<const N: u64>: Parent<0u64> {}
 boundary trait Driver {
-    machine dispatch() reaches none invokes Handler<17u64> invokes Handler<29u64> crashes none;
+    machine dispatch() reaches none invokes Handler<17u64> invokes Handler<29u64>;
 }";
 
 /// `dispatch` enters `Handler<17>` and `Handler<29>`, two entries that keep
@@ -186,7 +186,7 @@ boundary trait Driver {
 fn each_entry_argument_is_its_own_entry_and_brings_no_parent() {
     let caller = |entries: &str| {
         format!(
-            "{PARENTED} machine caller() reaches Driver crashes none {entries} \
+            "{PARENTED} machine caller() reaches Driver {entries} \
              {{ Driver::dispatch(); }}"
         )
     };

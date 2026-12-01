@@ -18,13 +18,13 @@ public machine consume(parcel: ByteParcel) -> i32 {
     }
 }
 data Envelope [copy] { parcel: ByteParcel; marker: u64; }
-public machine probe(byte: u8) -> i32 crashes Trap {
+public machine probe(byte: u8) -> i32 crashes? Trap {
     let envelope: Envelope = Envelope { parcel: make(byte), marker: 17 };
     transition envelope.marker == 17 { true -> good(envelope.parcel), false -> bad() }
     machine good(parcel: ByteParcel) -> i32 { consume(parcel) }
-    machine bad() -> i32 crashes Trap { crash Trap; }
+    machine bad() -> i32 crashes? Trap { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: i32 = probe(128u8);
     let second: i32 = probe(255u8);
     transition first == 127 && second == 0 && consume(ByteParcel::Empty) == -1 {
@@ -32,5 +32,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

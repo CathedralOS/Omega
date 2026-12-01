@@ -2,7 +2,7 @@
 // Place: another state. A state transition forwards the slice literal to a successor state.
 // Expected exit: 0
 
-machine inspect_bytes(bytes: @[u8]) -> u64 crashes Trap
+machine inspect_bytes(bytes: @[u8]) -> u64 crashes? Trap
 requires bytes.length >= 5u64 && bytes.length <= 5u64
 ensures result == 0u64
 {
@@ -20,7 +20,7 @@ ensures result == 0u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: @[u8] = "omega";
     transition {
         _ -> step(bytes)

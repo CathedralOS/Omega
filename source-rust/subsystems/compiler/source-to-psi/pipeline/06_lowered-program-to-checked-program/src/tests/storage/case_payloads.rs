@@ -115,11 +115,11 @@ data Frame [copy] {
 }
 machine entry(frames: @mutable [Frame; 2], depth: u64, restart: u8) -> i64
 requires depth > 0 && depth <= 2 && restart <= 1 {
-    transition { _ -> block next(frames, depth, restart) }
+    transition { _ -> blocks? next(frames, depth, restart) }
     machine next(frames: @mutable [Frame; 2], depth: u64, restart: u8) -> i64
     requires depth > 0 && depth <= 2 && restart <= 1 {
         transition frames[depth - 1] {
-            Frame::Directory { handle } -> block directory(frames, depth, restart, handle),
+            Frame::Directory { handle } -> blocks? directory(frames, depth, restart, handle),
             Frame::Empty -> 0i64
         }
     }
@@ -127,7 +127,7 @@ requires depth > 0 && depth <= 2 && restart <= 1 {
         handle: i64 in FileHandle) -> i64
     requires depth > 0 && depth <= 2 && restart <= 1 {
         transition restart == 1 {
-            true -> block next(frames, depth, 0u8),
+            true -> blocks? next(frames, depth, 0u8),
             false -> (handle as -FileHandle)
         }
     }
@@ -267,11 +267,11 @@ data Frame [copy] {
 }
 machine entry(frames: @mutable [Frame; 2], count: u64, original: u32) -> u32
 requires count <= 2 {
-    transition { _ -> block next(frames, count, original) }
+    transition { _ -> blocks? next(frames, count, original) }
     machine next(frames: @mutable [Frame; 2], count: u64, original: u32) -> u32
     requires count <= 2 {
         transition count > 0 {
-            true -> block pop(frames, count, original),
+            true -> blocks? pop(frames, count, original),
             false -> (original)
         }
     }
@@ -280,22 +280,22 @@ requires count <= 2 {
         let frame: Frame = frames[count - 1];
         frames[count - 1] = Frame::Empty;
         transition frame {
-            Frame::Empty -> block next(frames, count - 1, original),
-            Frame::Directory { handle } -> block close(frames, count - 1, original, handle)
+            Frame::Empty -> blocks? next(frames, count - 1, original),
+            Frame::Directory { handle } -> blocks? close(frames, count - 1, original, handle)
         }
     }
     machine close(frames: @mutable [Frame; 2], count: u64, original: u32,
         handle: i64 in FileHandle) -> u32
     requires count < 2 {
         transition (handle as -FileHandle) != 0 {
-            true -> block release(frames, count, original, handle),
-            false -> block next(frames, count, original)
+            true -> blocks? release(frames, count, original, handle),
+            false -> blocks? next(frames, count, original)
         }
     }
     machine release(frames: @mutable [Frame; 2], count: u64, original: u32,
         handle: i64 in FileHandle) -> u32
     requires count < 2 && (handle as -FileHandle) != 0 {
-        transition { _ -> block next(frames, count, original) }
+        transition { _ -> blocks? next(frames, count, original) }
     }
 }
 "#;
@@ -692,7 +692,7 @@ machine refill(held: @mutable Slot) -> u32 {{
     held = Slot::Full {{ n: 9 }};
     0
 }}
-machine build_entry() crashes Trap {{
+machine build_entry() crashes? Trap {{
     let mutable s: Slot = Slot::Full {{ n: 1 }};
     let got: u32 = match s {{
         Slot::Full {{ .. }} -> {arm},
@@ -703,7 +703,7 @@ machine build_entry() crashes Trap {{
         false -> bad()
     }}
     machine done() {{ }}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}
 "#
     )
@@ -738,7 +738,7 @@ fn a_scalar_payload_loan_preserves_the_enclosing_case() {
             Slot::Full {n}->last(bump(@mutable held.n), n),
             Slot::Empty->0
         } }
-        machine build_entry() crashes Trap {
+        machine build_entry() crashes? Trap {
             let mutable held:Slot=Slot::Full {n:1};
             transition read(@mutable held)==9 { true->done(), _->bad() }
             machine done() {}

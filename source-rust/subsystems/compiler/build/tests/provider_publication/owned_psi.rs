@@ -30,7 +30,7 @@ machine build(b: @mutable BuildPlan) {{
         format!(
             r#"use {{omega}}/language/core/sandbox/streams.omg as streams;
 public Input satisfies |streams|::SandboxInput {{
-    machine read_byte() -> i32 reaches none crashes none {{ {value}i32 }}
+    machine read_byte() -> i32 reaches none {{ {value}i32 }}
 }}"#
         ),
     )
@@ -181,7 +181,7 @@ machine build(b: @mutable BuildPlan) {{
             r#"use {{omega}}/language/core/static_interrupt.omg as interrupt;
 {dormant}
 public Impl satisfies |interrupt|::X86StaticInterruptArrival {{
-    machine enter() reaches none crashes Trap {{ {body} }}
+    machine enter() reaches none crashes? Trap {{ {body} }}
 }}"#
         ),
     )
@@ -507,18 +507,18 @@ machine build(b: @mutable BuildPlan) {
         r#"use {omega}/language/core/sandbox/streams.omg as streams;
 
 public boundary trait Console {
-    machine status() -> i32 reaches none crashes none;
+    machine status() -> i32 reaches none;
 }
 
 public FixedConsole satisfies Console {
-    machine status() -> i32 reaches none crashes none { 101i32 }
+    machine status() -> i32 reaches none { 101i32 }
 }
 
 public FallbackPreview satisfies |streams|::SandboxInput {
-    machine read_byte() -> i32 reaches none crashes none { 7i32 }
+    machine read_byte() -> i32 reaches none { 7i32 }
 }
 
-machine main() reaches none crashes Trap {
+machine main() reaches none crashes? Trap {
     let status: i32 = Console::status();
     transition status == 101i32 {
         true -> {},

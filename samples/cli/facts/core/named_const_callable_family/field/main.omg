@@ -20,7 +20,7 @@ requires second == 2
 
 data Bytes { four: [u8; 4]; two: [u8; 2]; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: Bytes = Bytes { four: [1u8, 2u8, 3u8, 4u8], two: [5u8, 6u8] };
     let first: u64 = apply::<FOUR, measure>(@bytes.four);
     let second: u64 = apply::<TWO, measure>(@bytes.two);

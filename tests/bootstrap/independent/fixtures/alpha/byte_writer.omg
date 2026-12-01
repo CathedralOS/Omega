@@ -1,4 +1,4 @@
-machine main() -> u8 crashes Trap {
+machine main() -> u8 crashes? Trap {
     let mutable emitter: AlphaEmitter;
     emitter.length = 0;
     emitter.layout = false;

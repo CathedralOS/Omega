@@ -110,6 +110,7 @@ pub enum CapabilityContractKind {
     Requires,
     Crashes {
         cause: CrashCause,
+        modality: language_core::OperationalModality,
     },
 }
 

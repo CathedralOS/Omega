@@ -11,12 +11,12 @@ public LinuxArm64Clock satisfies |clock|::Clock {
     machine sleep(milliseconds: u32)
     reaches |clock|::Clock
     invokes |wait|::LinuxArmClockWait
-    blocks
+    blocks?
     {
         let request: LinuxArmClockSleepRequest = LinuxArmClockSleepRequest {
             seconds: |numeric|::widen_u32_to_i64(milliseconds / 1000),
             nanoseconds: |numeric|::widen_u32_to_i64(milliseconds % 1000) * 1000000
         };
-        block |wait|::LinuxArmClockWait::nanosleep(@request, 0);
+        blocks? |wait|::LinuxArmClockWait::nanosleep(@request, 0);
     }
 }

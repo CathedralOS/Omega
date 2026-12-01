@@ -89,7 +89,7 @@ fn a_boundary_array_extent_does_not_index_its_plain_record_element() {
         "data Plain [copy] { value: u64; }
         boundary trait Elements {
             machine last<const Count: u64>(items: @[Plain; Count]) -> Plain
-                reaches none requires Count > 0 crashes none;
+                reaches none requires Count > 0;
         }
         Selected satisfies Elements {
             machine last<const Count: u64>(items: @[Plain; Count]) -> Plain

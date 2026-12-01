@@ -117,7 +117,7 @@ machine build(plan: @mutable BuildPlan) {
     fs::write(
         library.join("main.omg"),
         r#"boundary trait Probe {
-    machine read<const Size: u64>(bytes: @[u8; Size]) -> u32 reaches none crashes none;
+    machine read<const Size: u64>(bytes: @[u8; Size]) -> u32 reaches none;
 }"#,
     )
     .unwrap();
@@ -411,12 +411,12 @@ use {system}/posix_filesystem_host.omg as raw_fs;
 
 public machine main()
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |clock|::Clock
-blocks
+blocks?
 {
     let path: [u8; 4] = [47, 116, 109, 112];
     let fd: i32 = |raw_fs|::PosixFilesystemHost::open_at(-100, @path[..], 0);
     let _closed: i32 = |raw_fs|::PosixFilesystemHost::close(fd);
-    block |clock|::Clock::sleep(0);
+    blocks? |clock|::Clock::sleep(0);
 }
 "#,
     )
@@ -474,16 +474,16 @@ machine build(plan: @mutable BuildPlan) {
 use {system}/posix_byte_view_calling.omg as byte_views;
 
 boundary trait LinuxX86OpenAt: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
-    machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none crashes none;
+    machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none;
 }
 
 boundary trait LinuxArm64OpenAt: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
-    machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none crashes none;
+    machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none;
 }
 
 // Ordinary unannotated boundary backed by an Omega provider.
 boundary trait OrdinaryBoundary {
-    machine compute(value: i32) -> i32 reaches none crashes none;
+    machine compute(value: i32) -> i32 reaches none;
 }
 OrdinaryImpl satisfies OrdinaryBoundary {
     machine compute(value: i32) -> i32 { value }
@@ -491,7 +491,7 @@ OrdinaryImpl satisfies OrdinaryBoundary {
 
 // Explicit foreign import with an authored System V calling policy.
 boundary trait ForeignImportBoundary: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
-    machine c_probe(value: i32) -> i32 reaches none crashes none;
+    machine c_probe(value: i32) -> i32 reaches none;
 }
 
 public machine main_x86() {
@@ -548,7 +548,7 @@ machine build(plan: @mutable BuildPlan) {
     fs::write(
         missing_policy.path().join("main.omg"),
         r#"boundary trait UnannotatedOpenAt {
-    machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none crashes none;
+    machine openat(dirfd: i32, path: @[u8; 8], flags: i32, mode: i32) -> i32 reaches none;
 }
 
 public machine main() {
@@ -597,14 +597,14 @@ public R10StackPolicy satisfies |abi|::CallingPolicy {{
 }}
 
 boundary trait CustomSub: |abi|::Calling<R10StackPolicy> {{
-    machine sub_r10_stack(lhs: i64, rhs: i64) -> i64 reaches none crashes none;
+    machine sub_r10_stack(lhs: i64, rhs: i64) -> i64 reaches none;
 }}
 
-public machine main() crashes Trap {{
+public machine main() crashes? Trap {{
     let result: i64 = CustomSub::sub_r10_stack(37, 5);
     transition result == 32 {{ true -> done(), false -> bad() }}
     machine done() {{}}
-    machine bad() crashes Trap {{ crash Trap; }}
+    machine bad() crashes? Trap {{ crash Trap; }}
 }}
 "#
         )
@@ -955,15 +955,15 @@ uint32_t register_timer(timer_callback handler, uint32_t seed) {
     fs::write(
         provider.join("main.omg"),
         r#"public boundary trait TimerCallback {
-    machine call(tick: u32) -> u32 reaches none crashes none;
+    machine call(tick: u32) -> u32 reaches none;
 }
 public TimerHandler satisfies TimerCallback {
-    machine call(tick: u32) -> u32 reaches none crashes none {
+    machine call(tick: u32) -> u32 reaches none {
         match tick <= 1000 { true -> tick + 17, false -> tick }
     }
 }
 public OtherHandler satisfies TimerCallback {
-    machine call(tick: u32) -> u32 reaches none crashes none {
+    machine call(tick: u32) -> u32 reaches none {
         match tick <= 1000 { true -> tick + 99, false -> tick }
     }
 }
@@ -971,14 +971,14 @@ public boundary trait Registrar {
     machine register<const Selected: TimerCallback::call>(
         native callback handler from Selected,
         seed: u32
-    ) -> u32 reaches none crashes none;
+    ) -> u32 reaches none;
 }
 public machine invoke_timer(seed: u32) -> u32
-reaches none invokes Registrar crashes none {
+reaches none invokes Registrar {
     Registrar::register::<TimerHandler::call>(seed)
 }
 public machine invoke_other(seed: u32) -> u32
-reaches none invokes Registrar crashes none {
+reaches none invokes Registrar {
     Registrar::register::<OtherHandler::call>(seed)
 }
 "#,
@@ -1003,11 +1003,11 @@ machine build(plan: @mutable BuildPlan) {{
         consumer.join("main.omg"),
         r#"use {timer}/main.omg as timer;
 public machine main()
-reaches none invokes |timer|::Registrar crashes Trap {
+reaches none invokes |timer|::Registrar crashes? Trap {
     let observed: u32 = |timer|::invoke_timer(20);
     transition observed == 42 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#,
     )
@@ -1096,11 +1096,11 @@ machine build(plan: @mutable BuildPlan) {{
         consumer.join("main.omg"),
         r#"use {timer}/main.omg as timer;
 public machine main()
-reaches none invokes |timer|::Registrar crashes Trap {
+reaches none invokes |timer|::Registrar crashes? Trap {
     let observed: u32 = |timer|::invoke_other(20);
     transition observed == 124 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#,
     )

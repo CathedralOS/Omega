@@ -13,7 +13,7 @@ machine construct<const Base: u64>() -> u64
 requires Base <= 100
 ensures result >= Base + 4
 { selected::<Base + 4, Selected<Base + 3>>() }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition { _ -> consume(construct::<3>()) }
     machine consume(value: u64)
     requires value >= 7

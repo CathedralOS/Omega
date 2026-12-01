@@ -46,7 +46,7 @@ fn program(relay_reach: &str, entry_reach: &str) -> String {
         r#"
 boundary trait Output {{}}
 boundary trait Console {{
-    machine write(value: u32) reaches Output crashes none;
+    machine write(value: u32) reaches Output;
 }}
 machine relay(value: u32) {relay_reach} {{ Console::write(value); }}
 machine entry() {entry_reach} {{ relay(1); }}
@@ -168,13 +168,13 @@ fn a_call_outside_the_callers_written_ceiling_is_rejected_at_that_call() {
 fn a_local_records_invoked_field_contributes_its_own_permissions() {
     const SOURCE: &str = r#"
         boundary trait Output {}
-        data Quiet = machine() -> u32 reaches none crashes none;
-        data Loud = machine() -> u32 reaches Output crashes none;
+        data Quiet = machine() -> u32 reaches none;
+        data Loud = machine() -> u32 reaches Output;
         data Pair { left: Loud; right: Quiet; }
-        machine loud() -> u32 reaches Output crashes none { 3u32 }
-        machine quiet() -> u32 reaches none crashes none { 7u32 }
+        machine loud() -> u32 reaches Output { 3u32 }
+        machine quiet() -> u32 reaches none { 7u32 }
         machine forward(pair: @Pair) -> u32 { (pair.right)() }
-        machine entry() -> u32 reaches none crashes none {
+        machine entry() -> u32 reaches none {
             let pair: Pair = Pair { left: loud, right: quiet };
             forward(@pair)
         }
@@ -193,16 +193,16 @@ fn a_local_records_invoked_field_contributes_its_own_permissions() {
 fn a_local_borrow_of_an_array_element_retains_the_invoked_field() {
     const SOURCE: &str = r#"
         boundary trait Output {}
-        data Quiet = machine() -> u32 reaches none crashes none;
-        data Loud = machine() -> u32 reaches Output crashes none;
+        data Quiet = machine() -> u32 reaches none;
+        data Loud = machine() -> u32 reaches Output;
         data Pair { left: Loud; right: Quiet; }
-        machine loud() -> u32 reaches Output crashes none { 3u32 }
-        machine quiet() -> u32 reaches none crashes none { 7u32 }
+        machine loud() -> u32 reaches Output { 3u32 }
+        machine quiet() -> u32 reaches none { 7u32 }
         machine forward(pairs: @[Pair; 2]) -> u32 {
             let selected: @Pair = @pairs[1u64];
             (selected.right)()
         }
-        machine entry() -> u32 reaches none crashes none {
+        machine entry() -> u32 reaches none {
             let pairs: [Pair; 2] = [Pair { left: loud, right: quiet }, Pair { left: loud, right: quiet }];
             forward(@pairs)
         }
@@ -263,7 +263,7 @@ fn a_ceiling_wider_than_the_body_is_what_callers_are_charged() {
         format!(
             r#"
 boundary trait Requests {{
-    machine application(value: u32) reaches none crashes none;
+    machine application(value: u32) reaches none;
 }}
 machine application(value: u32) reaches Requests {{ Requests::application(value); }}
 machine entry() {entry_reach} {{ application(1); }}
@@ -312,8 +312,8 @@ fn entering(relay_invokes: &str, entry_invokes: &str) -> String {
 boundary trait Handler {{}}
 boundary trait Other {{}}
 boundary trait Registrar {{
-    machine execute(value: u32) reaches none crashes none invokes Handler;
-    machine register(value: u32) reaches none crashes none;
+    machine execute(value: u32) reaches none invokes Handler;
+    machine register(value: u32) reaches none;
 }}
 machine relay(value: u32) {relay_invokes} {{ Registrar::execute(value); }}
 machine entry() {entry_invokes} {{ relay(1); }}
@@ -392,8 +392,8 @@ fn a_requirement_that_omits_invokes_enters_nothing_and_reach_covers_no_entry() {
             r#"
 boundary trait Handler {{}}
 boundary trait Registrar {{
-    machine execute(value: u32) reaches none crashes none invokes Handler;
-    machine register(value: u32) reaches none crashes none;
+    machine execute(value: u32) reaches none invokes Handler;
+    machine register(value: u32) reaches none;
 }}
 machine entry() {clause} {{ Registrar::{body}(1); }}
 "#
@@ -419,7 +419,7 @@ fn an_invokes_ceiling_wider_than_the_body_is_what_callers_are_charged() {
             r#"
 boundary trait Other {{}}
 boundary trait Requests {{
-    machine application(value: u32) reaches none crashes none;
+    machine application(value: u32) reaches none;
 }}
 machine application(value: u32) reaches Requests invokes Requests {{
     Requests::application(value);
@@ -443,11 +443,11 @@ machine entry() {entry_invokes} {{ application(1); }}
 fn authored_invocation_projection_keeps_ordinary_callback_targets() {
     let text = r#"
 trait Handler {
-    machine read() -> u32 reaches none crashes none;
+    machine read() -> u32 reaches none;
 }
 boundary trait Registrar {
     machine execute<const Callback: Handler::read>() -> u32
-        reaches none crashes none invokes Handler;
+        reaches none invokes Handler;
 }
 machine entry() invokes Handler {}
 "#;
@@ -499,7 +499,7 @@ machine entry() invokes Handler {}
 fn authored_invocation_projection_refuses_unresolved_targets() {
     let text = r#"
 boundary trait Registrar {
-    machine execute() reaches none crashes none invokes Missing;
+    machine execute() reaches none invokes Missing;
 }
 machine entry() invokes Missing {}
 "#;
@@ -576,7 +576,7 @@ fn callable_witness(
 boundary trait Output {{}}
 boundary trait Handler {{}}
 boundary trait Console {{
-    machine write(value: u32) reaches Output crashes none invokes Handler;
+    machine write(value: u32) reaches Output invokes Handler;
 }}
 trait Sink {{
     machine put(value: u32) {required};
@@ -611,14 +611,14 @@ fn a_supplied_callable_outside_the_required_ceiling_is_refused() {
         let witness = callable_witness(required, supplied)?;
         crate::prove_callable_refinement(witness, &mut crate::ProofSearchActivity::default())
     };
-    let inside = "reaches Output crashes none invokes Handler";
+    let inside = "reaches Output invokes Handler";
     refine(inside, inside).unwrap();
-    let refused = refine("reaches none crashes none invokes Handler", inside).unwrap_err();
+    let refused = refine("reaches none invokes Handler", inside).unwrap_err();
     assert_eq!(
         refused.detail,
         "supplied callable reaches a service outside the required ceiling"
     );
-    let refused = refine("reaches Output crashes none", inside).unwrap_err();
+    let refused = refine("reaches Output", inside).unwrap_err();
     assert_eq!(
         refused.detail,
         "supplied callable enters a callback outside the required invokes ceiling"
@@ -627,7 +627,7 @@ fn a_supplied_callable_outside_the_required_ceiling_is_refused() {
 
 #[test]
 fn a_callable_witness_keeps_exact_service_declarations_for_its_abstract_ceilings() {
-    let inside = "reaches Output crashes none invokes Handler";
+    let inside = "reaches Output invokes Handler";
     let mut witness = callable_witness(inside, inside).unwrap();
     assert_eq!(witness.module.interfaces.services.len(), 2);
     assert!(
@@ -658,22 +658,20 @@ boundary trait Output {}
 trait Operations {
     machine wait() -> u32
     reaches Output
-    blocks
-    crashes none
-    terminates;
+    blocks?
+;
 }
 machine entry<const Selected: Operations>() -> u32
 reaches Output
-blocks
-crashes none
-terminates
+blocks?
+
 {
-    block helper()
+    blocks? helper()
     machine helper() -> u32 {
-        transition true { true -> block sibling(), false -> 0u32 }
+        transition true { true -> blocks? sibling(), false -> 0u32 }
     }
     machine sibling() -> u32 {
-        block Selected::wait()
+        blocks? Selected::wait()
     }
 }
 "#;
@@ -907,7 +905,7 @@ public machine entry<machine Callback>() -> u32
 requires machine Callback();
 {
     Callback();
-    suspend helper()
+    suspends? helper()
 }
 machine helper() -> u32 { 7u32 }
 "#;
@@ -957,7 +955,7 @@ machine helper() -> u32 { 7u32 }
     // The call keeps its acknowledgement, so only that bound is violated.
     let denied = SOURCE.replace(
         "machine helper() -> u32 {",
-        "machine helper() -> u32 suspends {",
+        "machine helper() -> u32 suspends? {",
     );
     assert_ne!(denied, SOURCE);
     let source = typed(&denied);
@@ -1029,10 +1027,10 @@ machine entry<const Left: Operations, const Right: Operations>(counter: @mutable
 #[test]
 fn a_bodyless_requirement_keeps_its_own_envelope_when_a_parameter_is_callable() {
     let source = typed(
-        "public data Recognize = machine(value: u64) -> bool reaches none crashes none;
+        "public data Recognize = machine(value: u64) -> bool reaches none;
          public trait Hooks {
              machine attach<'region>(storage: @'region u64, callback: Recognize)
-             reaches none crashes none;
+             reaches none;
          }",
     );
     let hooks = source
@@ -1076,12 +1074,12 @@ fn a_bodyless_requirement_keeps_its_own_envelope_when_a_parameter_is_callable() 
 #[test]
 fn selecting_another_machine_preserves_a_stored_callback() {
     let source = r#"
-        data Read = machine() -> u32 reaches none crashes none;
+        data Read = machine() -> u32 reaches none;
         data Reader { read: Read; }
-        machine first() -> u32 reaches none crashes none { 17u32 }
-        machine second() -> u32 reaches none crashes none { 42u32 }
+        machine first() -> u32 reaches none { 17u32 }
+        machine second() -> u32 reaches none { 42u32 }
         machine run(reader: @Reader) -> u32 { (reader.read)() }
-        machine entry() -> bool reaches none crashes none {
+        machine entry() -> bool reaches none {
             let left: Reader = Reader { read: first };
             let right: Reader = Reader { read: second };
             run(@left) == 17u32 && run(@right) == 42u32
@@ -1145,13 +1143,13 @@ fn callable_calling_ordinary_service_without_callbacks_fits_empty_invokes_contra
     let source = r#"
 boundary trait Output {}
 boundary trait Console {
-    machine write_line(value: u32) reaches Output crashes none;
+    machine write_line(value: u32) reaches Output;
 }
-data Runner = machine(value: u32) reaches Output crashes none;
-machine log_value(value: u32) reaches Output crashes none {
+data Runner = machine(value: u32) reaches Output;
+machine log_value(value: u32) reaches Output {
     Console::write_line(value);
 }
-machine entry() reaches Output crashes none {
+machine entry() reaches Output {
     let runner: Runner = log_value;
     runner(7u32);
 }
@@ -1162,13 +1160,13 @@ machine entry() reaches Output crashes none {
 boundary trait Output {}
 boundary trait Handler {}
 boundary trait Console {
-    machine write_line(value: u32) reaches Output crashes none invokes Handler;
+    machine write_line(value: u32) reaches Output invokes Handler;
 }
-data Runner = machine(value: u32) reaches Output crashes none;
-machine log_value(value: u32) reaches Output crashes none invokes Handler {
+data Runner = machine(value: u32) reaches Output;
+machine log_value(value: u32) reaches Output invokes Handler {
     Console::write_line(value);
 }
-machine entry() reaches Output crashes none invokes Handler {
+machine entry() reaches Output invokes Handler {
     let runner: Runner = log_value;
     runner(7u32);
 }
@@ -1187,13 +1185,13 @@ machine entry() reaches Output crashes none invokes Handler {
 #[test]
 fn callable_calling_supplied_callback_is_rejected_against_empty_invokes_contract() {
     let direct_rejected = r#"
-data Callback = machine() -> u32 reaches none crashes none;
-data Runner = machine(cb: Callback) -> u32 reaches none crashes none;
-machine invoke_cb(cb: Callback) -> u32 reaches none crashes none {
+data Callback = machine() -> u32 reaches none;
+data Runner = machine(cb: Callback) -> u32 reaches none;
+machine invoke_cb(cb: Callback) -> u32 reaches none {
     cb()
 }
-machine leaf() -> u32 reaches none crashes none { 1u32 }
-machine entry() -> u32 reaches none crashes none {
+machine leaf() -> u32 reaches none { 1u32 }
+machine entry() -> u32 reaches none {
     let cb: Callback = leaf;
     let runner: Runner = invoke_cb;
     runner(cb)
@@ -1206,17 +1204,17 @@ machine entry() -> u32 reaches none crashes none {
     );
 
     let direct_accepted = direct_rejected.replace(
-        "data Runner = machine(cb: Callback) -> u32 reaches none crashes none;",
-        "data Runner = machine(cb: Callback) -> u32 reaches none crashes none invokes cb;",
+        "data Runner = machine(cb: Callback) -> u32 reaches none;",
+        "data Runner = machine(cb: Callback) -> u32 reaches none invokes cb;",
     );
     accepted(&direct_accepted);
 
     let non_calling_accepted = r#"
-data Callback = machine() -> u32 reaches none crashes none;
-data Runner = machine(cb: Callback) -> u32 reaches none crashes none;
-machine ignore_cb(cb: Callback) -> u32 reaches none crashes none { 42u32 }
-machine leaf() -> u32 reaches none crashes none { 1u32 }
-machine entry() -> u32 reaches none crashes none {
+data Callback = machine() -> u32 reaches none;
+data Runner = machine(cb: Callback) -> u32 reaches none;
+machine ignore_cb(cb: Callback) -> u32 reaches none { 42u32 }
+machine leaf() -> u32 reaches none { 1u32 }
+machine entry() -> u32 reaches none {
     let cb: Callback = leaf;
     let runner: Runner = ignore_cb;
     runner(cb)
@@ -1225,14 +1223,14 @@ machine entry() -> u32 reaches none crashes none {
     accepted(non_calling_accepted);
 
     let stored_rejected = r#"
-data Callback = machine() -> u32 reaches none crashes none;
+data Callback = machine() -> u32 reaches none;
 data Holder { cb: Callback; }
-data HolderRunner = machine(holder: @Holder) -> u32 reaches none crashes none;
-machine call_stored(holder: @Holder) -> u32 reaches none crashes none {
+data HolderRunner = machine(holder: @Holder) -> u32 reaches none;
+machine call_stored(holder: @Holder) -> u32 reaches none {
     (holder.cb)()
 }
-machine leaf() -> u32 reaches none crashes none { 2u32 }
-machine entry() -> u32 reaches none crashes none {
+machine leaf() -> u32 reaches none { 2u32 }
+machine entry() -> u32 reaches none {
     let holder: Holder = Holder { cb: leaf };
     let runner: HolderRunner = call_stored;
     runner(@holder)
@@ -1253,13 +1251,13 @@ fn downstream_service_entering_registered_handler_requires_outer_coverage() {
     let closed_contract_rejected = r#"
 boundary trait RegisteredHandler {}
 boundary trait EventBus {
-    machine pump() reaches none crashes none invokes RegisteredHandler;
+    machine pump() reaches none invokes RegisteredHandler;
 }
-data Pumper = machine() reaches none crashes none;
-machine relay() reaches none crashes none {
+data Pumper = machine() reaches none;
+machine relay() reaches none {
     EventBus::pump();
 }
-machine entry() reaches none crashes none {
+machine entry() reaches none {
     let pumper: Pumper = relay;
     pumper();
 }
@@ -1274,12 +1272,12 @@ machine entry() reaches none crashes none {
 boundary trait RegisteredHandler {}
 boundary trait OtherHandler {}
 boundary trait EventBus {
-    machine pump() reaches none crashes none invokes RegisteredHandler;
+    machine pump() reaches none invokes RegisteredHandler;
 }
-machine relay() reaches none crashes none invokes OtherHandler {
+machine relay() reaches none invokes OtherHandler {
     EventBus::pump();
 }
-machine entry() reaches none crashes none {
+machine entry() reaches none {
     relay();
 }
 "#;
@@ -1294,13 +1292,13 @@ machine entry() reaches none crashes none {
     let covered = r#"
 boundary trait RegisteredHandler {}
 boundary trait EventBus {
-    machine pump() reaches none crashes none invokes RegisteredHandler;
+    machine pump() reaches none invokes RegisteredHandler;
 }
-data Pumper = machine() reaches none crashes none invokes RegisteredHandler;
-machine relay() reaches none crashes none invokes RegisteredHandler {
+data Pumper = machine() reaches none invokes RegisteredHandler;
+machine relay() reaches none invokes RegisteredHandler {
     EventBus::pump();
 }
-machine entry() reaches none crashes none invokes RegisteredHandler {
+machine entry() reaches none invokes RegisteredHandler {
     let pumper: Pumper = relay;
     pumper();
 }
@@ -1316,22 +1314,22 @@ fn application_authored_provider_calling_ordinary_slot_adds_no_invokes_demand() 
     let source = r#"
 boundary trait Output {}
 boundary trait HostConsole {
-    machine emit(value: u32) reaches Output crashes none;
+    machine emit(value: u32) reaches Output;
 }
 boundary trait Logger {
-    machine log(value: u32) -> u32 reaches Output crashes none;
+    machine log(value: u32) -> u32 reaches Output;
 }
 AppLogger satisfies Logger {
-    machine log(value: u32) -> u32 reaches Output crashes none {
+    machine log(value: u32) -> u32 reaches Output {
         HostConsole::emit(value);
         value
     }
 }
-data Step = machine(value: u32) -> u32 reaches Output crashes none;
-machine run_step(value: u32) -> u32 reaches Output crashes none {
+data Step = machine(value: u32) -> u32 reaches Output;
+machine run_step(value: u32) -> u32 reaches Output {
     Logger::log(value)
 }
-machine entry() -> u32 reaches Output crashes none {
+machine entry() -> u32 reaches Output {
     let step: Step = run_step;
     step(5u32)
 }

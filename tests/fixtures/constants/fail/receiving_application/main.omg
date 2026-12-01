@@ -14,8 +14,8 @@ machine close<Shape>() requires Shape == Indexed<Sizes::SIZE> {}
 machine instantiate() { close::<Indexed<Sizes::SIZE>>(); }
 
 machine complete() {}
-machine fail() crashes Trap { crash Trap; }
-machine main() crashes Trap {
+machine fail() crashes? Trap { crash Trap; }
+machine main() crashes? Trap {
     let mutable item: Indexed<Sizes::SIZE>;
     item.value = 9;
     transition keep(item).value == 9 && before_local(item).value == 9 {

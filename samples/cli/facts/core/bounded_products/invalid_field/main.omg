@@ -13,7 +13,7 @@ ensures result <= 2500
     factors.left * factors.right
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let upper: Factors = Factors { left: 50, right: 50 };
     let sample: Factors = Factors { left: 30, right: 40 };
     transition mul(sample) == 1200 && mul(upper) == 2500 {

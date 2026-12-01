@@ -25,7 +25,7 @@ requires window.length >= 2 {
     window[1] = 1.0;
 }
 
-machine exercise(which: i64) crashes Trap {
+machine exercise(which: i64) crashes? Trap {
     let mutable holder: Holder = Holder { which: which, samples: [9.0, 9.0, 9.0, 9.0] };
     let view: @mutable [f64] = window(@mutable holder);
     let leading: Held = hold(view);
@@ -42,7 +42,7 @@ machine exercise(which: i64) crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     exercise(0);
     exercise(1);
 }

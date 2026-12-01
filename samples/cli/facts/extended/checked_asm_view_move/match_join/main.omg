@@ -1,11 +1,11 @@
 // An x86 mov through a typed view index copies the indexed element by the place's ordinary assignment.
 // Expected exit: 0.
 data Cells { values: [u32; 2]; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     copy(true);
     copy(false);
 }
-machine copy(branch: bool) crashes Trap {
+machine copy(branch: bool) crashes? Trap {
     let left: Cells = Cells { values: [7, 9] };
     let right: Cells = Cells { values: [7, 9] };
     let mutable cells: Cells = match branch { true -> left, false -> right };

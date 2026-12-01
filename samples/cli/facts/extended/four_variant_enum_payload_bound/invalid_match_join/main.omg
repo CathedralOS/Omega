@@ -42,7 +42,7 @@ machine probe(flag: bool, packet: Packet) -> u64 {
     verify_payload(joined)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let p: Packet = Packet::Gamma { v: 60u64 };
     let combined: u64 = probe(true, p);
     transition combined == 40u64 {

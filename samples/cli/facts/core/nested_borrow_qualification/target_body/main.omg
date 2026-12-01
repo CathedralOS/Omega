@@ -21,11 +21,11 @@ machine consume_with_neighbor_checks<'scope>(attributes: @Attributes<'scope>) ->
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -33,7 +33,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -42,12 +42,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedTargetConsume {
     machine target_consume<'scope>(attributes: @Attributes<'scope>) -> u16
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86TargetConsume satisfies SelectedTargetConsume {
     machine target_consume<'scope>(attributes: @Attributes<'scope>) -> u16
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
      consume_with_neighbor_checks(attributes)
@@ -56,7 +56,7 @@ X86TargetConsume satisfies SelectedTargetConsume {
 
 ArmTargetConsume satisfies SelectedTargetConsume {
     machine target_consume<'scope>(attributes: @Attributes<'scope>) -> u16
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
      consume_with_neighbor_checks(attributes)
@@ -65,7 +65,7 @@ ArmTargetConsume satisfies SelectedTargetConsume {
 
 
 data Main {}
-machine exercise(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes? Trap {
     let mutable words: [u16; 4];
     words[0] = 11;
     words[1] = 23;
@@ -80,15 +80,15 @@ machine exercise(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     entry_start();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     entry_start();
 }

@@ -187,10 +187,9 @@ pub(crate) fn parse_cast_suffix<'tokens, 'source>(
         }
         let after_in = input.take_contextual("in")?;
         let (domain_name, rest) = crate::types::references::parse_static_name(after_in)?;
-        syntax_trees.expressions.append_identifier_path_member_to_span(
-            &mut semantic_domain,
-            domain_name,
-        );
+        syntax_trees
+            .expressions
+            .append_identifier_path_member_to_span(&mut semantic_domain, domain_name);
         (semantic_domain_arguments, input) = parse_domain_argument_handles(syntax_trees, rest)?;
     }
     expression = syntax_trees

@@ -11,7 +11,7 @@ machine through_stamped_join(choice: bool, incoming: @Ticket in Stamped) -> i32 
     let joined: @Ticket in Stamped = match choice { true -> incoming, _ -> incoming };
     verify_stamped(joined)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let issued: Ticket = Ticket { number: 4 };
     let stamped: Ticket in Stamped = stamp(Ticket { number: 6 });
     let observed: i32 = through_join(true, @issued);

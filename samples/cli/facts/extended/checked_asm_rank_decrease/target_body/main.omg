@@ -1,12 +1,12 @@
 // Expected exit: 0.
 // sub records the decreased register, and the backedge reads that record.
-machine main() crashes Trap { SelectedCountdown::countdown(2); }
+machine main() crashes? Trap { SelectedCountdown::countdown(2); }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -14,7 +14,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -23,12 +23,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedCountdown {
     machine countdown(seed: u32)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires seed == 2 terminates;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 2;
 }
 
 X86Countdown satisfies SelectedCountdown {
     machine countdown(seed: u32)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires seed == 2 terminates by eax -> Nat::Descending
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 2 terminates by eax -> Nat::Descending
     {
         SelectedBodyCheck::require_tag(17u64);
      let mutable output: u32 = 99;
@@ -52,7 +52,7 @@ X86Countdown satisfies SelectedCountdown {
 
 ArmCountdown satisfies SelectedCountdown {
     machine countdown(seed: u32)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires seed == 2 terminates by eax -> Nat::Descending
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires seed == 2 terminates by eax -> Nat::Descending
     {
         SelectedBodyCheck::require_tag(29u64);
      let mutable output: u32 = 99;
@@ -73,11 +73,11 @@ ArmCountdown satisfies SelectedCountdown {
      machine bad() { crash Trap; }
     }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

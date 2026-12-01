@@ -26,7 +26,7 @@ machine verify(values: @[Reading]) -> bool {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable readings: [Reading; 5] = [
         Reading { address: 999, value: 99 },
         Reading { address: 10, value: 11 },

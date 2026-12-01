@@ -6,7 +6,6 @@ requires ticks >= 0 && ticks < |configuration|::ANIMATION_PERIOD {
 }
 
 public machine advance_clock(clock: FrameClock) -> FrameClock
-terminates
 {
     FrameClock { ticks: (clock.ticks + 1) % |configuration|::ANIMATION_PERIOD }
 }

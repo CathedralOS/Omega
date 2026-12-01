@@ -3,19 +3,19 @@ use {omega}/language/core/nat.omg;
 use {omega}/language/core/process_exit.omg;
 // Expected exit: 70
 machine selected_identity<machine Modulus>(value: |nat|::Nat) -> |nat|::Nat
-requires machine Modulus(value: |nat|::Nat) -> |nat|::Nat terminates;
+requires machine Modulus(value: |nat|::Nat) -> |nat|::Nat;
 requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(value), value), |nat|::Nat::Zero)
 {
     value
 }
 machine identity<machine Modulus>(value: |nat|::Nat)
-requires machine Modulus(value: |nat|::Nat) -> |nat|::Nat terminates;
+requires machine Modulus(value: |nat|::Nat) -> |nat|::Nat;
 requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(value), value), |nat|::Nat::Zero)
 ensures |proof|::Identity::<|nat|::Nat>(selected_identity::<Modulus>(value), value)
 {
 }
 
-machine zero_modulus(value: |nat|::Nat) -> |nat|::Nat terminates { |nat|::Nat::Zero }
+machine zero_modulus(value: |nat|::Nat) -> |nat|::Nat { |nat|::Nat::Zero }
 data Main { }
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit {
     identity::<zero_modulus>(|nat|::Nat::Zero);

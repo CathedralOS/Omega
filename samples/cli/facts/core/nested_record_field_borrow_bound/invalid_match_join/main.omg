@@ -27,7 +27,7 @@ requires seed <= 73
     diff
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = evaluate(30, true);
     transition diff == 42 {
         true -> done(),

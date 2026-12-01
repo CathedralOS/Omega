@@ -16,12 +16,12 @@ requires replacement <= 60
 
 data Holder { counter: Counter; }
 machine compute(holder: @Holder) -> i32 { 70 + holder.counter.value }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let counter: Counter = produce(60);
     let holder: Holder = Holder { counter: counter };
     let low: Counter = produce(-2147483648);
     let low_holder: Holder = Holder { counter: low };
     transition compute(@holder) == 130 && compute(@low_holder) == -2147483578 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

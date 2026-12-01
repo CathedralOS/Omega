@@ -30,7 +30,7 @@ public boundary trait Filesystem {
     ensures
         result in File::Writable
     reaches
-        Filesystem crashes none;
+        Filesystem;
 }
 
 public domain Folder::Writable
@@ -41,7 +41,7 @@ public boundary trait Desktop {
     ensures
         result in Folder::Writable
     reaches
-        Desktop crashes none;
+        Desktop;
 }
 
 data DesktopProvider {

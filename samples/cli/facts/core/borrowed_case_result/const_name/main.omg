@@ -43,7 +43,7 @@ machine observed() -> u64 {
     inspect(@bytes[..])
 }
 const OBSERVED: u64 = observed();
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition OBSERVED == 3u64 {
         true -> done(),
         false -> bad()

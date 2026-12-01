@@ -1,7 +1,7 @@
 public data Signal { word: AtomicU32; }
 
 public boundary trait Clear {
-    machine selected(first: @Signal, second: @Signal, choose: u32) reaches none crashes none;
+    machine selected(first: @Signal, second: @Signal, choose: u32) reaches none;
 }
 
 public machine clear_selected(first: @Signal, second: @Signal, choose: u32) {

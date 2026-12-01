@@ -8,7 +8,7 @@ machine exercise<'a>(item: @'a Item) -> bool {
     let p: Packet<'a>::Payload<Item> = Packet::Payload { value: item };
     check(@p)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let item: Item = Item { flag: true };
     transition exercise(@item) { true -> done(), false -> wrong() }
     machine done() {}

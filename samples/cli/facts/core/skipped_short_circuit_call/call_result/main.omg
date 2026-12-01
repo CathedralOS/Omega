@@ -21,7 +21,7 @@ ensures result == false
     false
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable counter: u64 = 0u64;
     let ready: bool = gate();
     let first: bool = ready && bump(@mutable counter);
@@ -30,7 +30,7 @@ machine main() crashes Trap {
         true -> bad(),
         false -> check(kept, counter)
     }
-    machine check(kept: u64, counter: u64) crashes Trap {
+    machine check(kept: u64, counter: u64) crashes? Trap {
         transition kept == 0u64 && counter == 0u64 {
             true -> done(),
             false -> bad()

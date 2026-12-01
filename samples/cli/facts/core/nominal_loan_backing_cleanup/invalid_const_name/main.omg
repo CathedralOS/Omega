@@ -6,20 +6,20 @@
 public boundary trait Console {
     machine write_byte(byte: i32)
     reaches Console
-    terminates crashes none;
+;
 }
 
 boundary trait PosixConsoleIo {
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     reaches Console
-    terminates crashes none;
+;
 }
 
 // All bound targets are little-endian: the low byte is the first byte.
 boundary trait WindowsConsoleIo {
     machine write(descriptor: i32, buffer: @mutable i32, count: u32) -> i32
     reaches Console
-    terminates crashes none;
+;
 }
 
 data Transcript { first: i32; second: i32; length: u32 in Saturating; }
@@ -31,14 +31,13 @@ machine append(log: @mutable Transcript, byte: i32) {
 data Room<'log> dropped by drop_room { count: u32 in Wrapping; output: @'log mutable Transcript; }
 machine drop_room<'log>(mutable room: Room<'log>)
 requires room.count == 10
-crashes none
 {
  append(room.output, 68);
  room.count = 99u32 as +Wrapping;
  let Room { count, output } = move room;
 }
 const COUNT: u32 = 11;
-machine scope<'log>(log: @'log mutable Transcript) reaches Console crashes Trap {
+machine scope<'log>(log: @'log mutable Transcript) reaches Console crashes? Trap {
  let mutable room: Room<'log> = Room { count: COUNT as +Wrapping, output: log };
  transition { _ -> observe(@mutable room) }
  machine observe(room: @mutable Room<'log>)
@@ -51,7 +50,7 @@ machine scope<'log>(log: @'log mutable Transcript) reaches Console crashes Trap 
 
 }
 data Main {}
-machine exercise(main: @mutable Main) reaches Console crashes Trap {
+machine exercise(main: @mutable Main) reaches Console crashes? Trap {
  let mutable log: Transcript = Transcript { first: 0, second: 0, length: 0u32 as +Saturating };
  scope(@mutable log);
  transition log.length == 2 {
@@ -82,7 +81,7 @@ reaches Console
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches Console crashes Trap {
+machine entry_start() reaches Console crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

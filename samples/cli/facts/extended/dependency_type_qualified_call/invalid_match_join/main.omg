@@ -11,7 +11,7 @@ requires total == 260
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let flag: bool = true;
     let left: |ops|::Wrapped = match flag { true -> |ops|::Wrapped { value: 0u16 }, false -> |ops|::Wrapped { value: 0u16 } };
     let right: |ops|::Wrapped = match flag { true -> |ops|::Wrapped { value: 260u16 }, false -> |ops|::Wrapped { value: 260u16 } };

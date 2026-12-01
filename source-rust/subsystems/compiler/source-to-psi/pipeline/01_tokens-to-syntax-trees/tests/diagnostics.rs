@@ -167,7 +167,7 @@ fn structured_parse_refusal_kinds_distinguish_grammar_families() {
         "=",
     );
     assert_parse_refusal(
-        "machine f() suspends false suspends false { }",
+        "machine f() suspends suspends { }",
         ParseRefusalKind::InvalidClause,
         "suspends",
     );

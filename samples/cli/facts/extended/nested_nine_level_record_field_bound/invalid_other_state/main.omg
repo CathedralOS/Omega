@@ -77,7 +77,7 @@ machine probe() -> u64 {
     check_state(root)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 40 {
         true -> done(),
         _ -> bad()

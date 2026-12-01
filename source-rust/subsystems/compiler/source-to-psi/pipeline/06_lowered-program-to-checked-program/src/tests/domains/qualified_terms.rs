@@ -263,7 +263,7 @@ boundary trait Probe {{
     machine consume(handle: i64 in Classified) -> i64
     requires handle in Classified
     requires (handle as -Classified) != 0
-    reaches none crashes none;
+    reaches none;
 }}
 machine entry() -> i64 {{ Probe::consume(issue({actual})) }}
 "#
@@ -327,7 +327,7 @@ fn a_borrowed_domain_postcondition_belongs_to_its_declared_place() {
 public domain [u16; 2]::Terminated requires self[1] == 0u16;
 public boundary trait Probe {
     machine read(other: @[u16; 2], path: @[u16; 2] in Terminated) -> i32
-    ensures result >= 0i32 reaches none crashes none;
+    ensures result >= 0i32 reaches none;
 }
 machine entry() -> i32 {
     let other: [u16; 2] = [1u16, 1u16];
@@ -475,7 +475,7 @@ fn membership_of_another_formal_is_not_implied_by_a_qualified_formal() {
 boundary trait Probe {{
     machine consume(handle: i64 in Classified, other: i64) -> i64
     requires other in Classified
-    reaches none crashes none;
+    reaches none;
 }}
 machine forward(first: i64 in Classified, other: i64) -> i64
 requires other in Classified
@@ -1268,13 +1268,13 @@ domain [u8; 8]::Terminated requires self[7] == 0;
 data Packet { bytes: [u8; 8] in Terminated; }
 machine observe(bytes: @[u8]) requires bytes.length == 8u64 {}
 machine entry(packet: @mutable Packet, again: bool) {
-    transition { _ -> block cycle(packet, again) }
+    transition { _ -> blocks? cycle(packet, again) }
     machine cycle(packet: @mutable Packet, again: bool) {
         (@mutable packet.bytes as -Terminated)[7] = 0;
         observe((@packet.bytes as -Terminated)[..]);
         transition again {
-            true -> block cycle(packet, false),
-            _ -> block done(packet)
+            true -> blocks? cycle(packet, false),
+            _ -> blocks? done(packet)
         }
     }
     machine done(packet: @mutable Packet) {}
@@ -1289,19 +1289,19 @@ domain [u8; 8]::Terminated requires self[7] == 0;
 data Packet { bytes: [u8; 8] in Terminated; index: i32 in Wrapping; }
 machine observe(bytes: @[u8]) requires bytes.length == 8u64 {}
 machine entry(packet: @mutable Packet, again: bool) {
-    transition { _ -> block cycle(packet, again) }
+    transition { _ -> blocks? cycle(packet, again) }
     machine cycle(packet: @mutable Packet, again: bool) {
         transition (packet.index as -Wrapping) == 7i32 {
-            true -> block write(packet, again),
-            _ -> block done(packet)
+            true -> blocks? write(packet, again),
+            _ -> blocks? done(packet)
         }
     }
     machine write(packet: @mutable Packet, again: bool) {
         (@mutable packet.bytes as -Terminated)[packet.index as -Wrapping] = 0;
         observe((@packet.bytes as -Terminated)[..]);
         transition again {
-            true -> block cycle(packet, false),
-            _ -> block done(packet)
+            true -> blocks? cycle(packet, false),
+            _ -> blocks? done(packet)
         }
     }
     machine done(packet: @mutable Packet) {}

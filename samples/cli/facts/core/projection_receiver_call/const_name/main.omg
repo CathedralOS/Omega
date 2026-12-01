@@ -16,7 +16,7 @@ requires direct == true
 
 const KEPT: bool = true;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let direct: bool in Held = KEPT;
     transition hold(direct) {
         true -> done(),

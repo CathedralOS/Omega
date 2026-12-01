@@ -13,7 +13,7 @@ machine pick(tag: bool) -> u64 in Nested::Inherited {
 machine consume(held: u64 in Nested::Inherited) -> u64 {
     5 - (held as -Nested::Inherited -Nested)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let held: u64 in Nested::Inherited = pick(true);
     let other: u64 in Nested::Inherited = pick(false);
     transition consume(held) == 2 && consume(other) == 4 {

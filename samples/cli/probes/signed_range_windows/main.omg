@@ -17,7 +17,7 @@ requires 0 <= start && 0 <= end && (start as u64) <= (end as u64) && (end as u64
     view.length
 }
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let slots: [u8; 5] = [10, 20, 30, 40, 50];
     let all: @[u8] = @slots[..];
     let count: u64 = window_len(all, 1, 4);
@@ -33,5 +33,5 @@ machine entry_start() crashes Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

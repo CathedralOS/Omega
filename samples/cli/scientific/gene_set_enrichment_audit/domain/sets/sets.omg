@@ -48,8 +48,8 @@ public machine intersection(left: u64 in Wrapping, right: u64 in Wrapping) -> u6
 // Newline terminates each row; at most 63 IDs precede it. EOF and any other byte reject.
 public machine read_set() -> Parsed reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
     transition { _ -> scan(0, 0, 0) }
     machine scan(mask: u64 in Wrapping, duplicates: u64 in Wrapping, count: u64 in Wrapping) -> Parsed {
@@ -57,8 +57,8 @@ crashes Trap
  false -> invalid()
  }
     }
-    machine read(mask: u64 in Wrapping, duplicates: u64 in Wrapping, count: u64 in Wrapping) -> Parsed {
-        let byte: |console|::ByteRead = block |console|::Console::read_byte();
+    machine read(mask: u64 in Wrapping, duplicates: u64 in Wrapping, count: u64 in Wrapping) -> Parsed blocks? {
+        let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition byte {
             |console|::ByteRead::Error -> invalid(),
             |console|::ByteRead::Eof -> invalid(),
@@ -89,10 +89,10 @@ crashes Trap
 
 public machine end_input() -> bool reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition observed { |console|::ByteRead::Error -> false, |console|::ByteRead::Eof -> true,
  |console|::ByteRead::Byte { value } -> false
  }

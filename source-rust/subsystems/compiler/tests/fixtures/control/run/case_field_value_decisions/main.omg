@@ -70,7 +70,7 @@ machine temporary_subject() -> u32 {
         _ -> 3
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let seven: Token = Token::Keyword { keyword: 7, item: Item { value: 31 } };
     let eight: Token = Token::Keyword { keyword: 8, item: Item { value: 32 } };
     let nine: Token = Token::Keyword { keyword: 9, item: Item { value: 33 } };

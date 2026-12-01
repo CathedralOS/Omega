@@ -21,7 +21,7 @@ ensures result == 7
     seven(first)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable source: u64 = START;
     let observed: u64 = receive(source, overwrite(@mutable source));
     let difference: u64 = observed - 7;

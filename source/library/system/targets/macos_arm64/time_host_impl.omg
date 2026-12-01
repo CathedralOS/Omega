@@ -11,26 +11,26 @@ use time_host.omg as time_host;
 boundary trait DarwinTimeRead {
     machine clock_nanoseconds(clock_id: u32) -> u64
     reaches |time_host|::TimeHost
-    crashes none;
+;
     machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32) -> i32
     reaches |time_host|::TimeHost
-    blocks
-    crashes none;
+    blocks?
+;
 }
 
 // With no descriptors, zero reports a completed timeout. Retry failed waits
 // instead of reporting sleep complete early; retrying may oversleep.
 machine darwin_time_host_wait_part(timeout_milliseconds: i32)
 reaches |time_host|::TimeHost
-blocks
+blocks?
 {
-    transition { _ -> block wait(timeout_milliseconds) }
+    transition { _ -> blocks? wait(timeout_milliseconds) }
 
-    machine wait(timeout_milliseconds: i32) {
-        let outcome: i32 = block DarwinTimeRead::poll(0, 0, timeout_milliseconds);
+    machine wait(timeout_milliseconds: i32) blocks? {
+        let outcome: i32 = blocks? DarwinTimeRead::poll(0, 0, timeout_milliseconds);
         transition outcome == 0 {
             true -> done(),
-            _ -> block wait(timeout_milliseconds)
+            _ -> blocks? wait(timeout_milliseconds)
         }
     }
 

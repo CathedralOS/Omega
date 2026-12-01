@@ -19,10 +19,10 @@ use std::process::Output;
 const PRINT: &str = "use {omega}/language/core/process_authority.omg;
 
 boundary trait Streams {
-    machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput crashes none;
+    machine write(fd: i32, byte: @u8, count: u64) -> i64 reaches |process_authority|::StandardOutput;
 }
 
-machine main() reaches |process_authority|::StandardOutput crashes Trap {
+machine main() reaches |process_authority|::StandardOutput crashes? Trap {
     let letter: u8 = 72;
     let written: i64 = Streams::write(1, @letter, 1);
     transition written == 1 {
@@ -30,7 +30,7 @@ machine main() reaches |process_authority|::StandardOutput crashes Trap {
         _ -> failed()
     }
     machine passed() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 ";
 
@@ -51,20 +51,20 @@ use {omega}/language/core/process_authority.omg;
 
 public boundary trait Files {
     machine openat(dir: i32, path: @[u8; 4096], flags: i32, mode: i32) -> i32
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation crashes none;
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
     machine read(descriptor: i32, bytes: @mutable [u8; 1], count: u64) -> i64
     requires count <= 1u64
-    reaches |authority|::FilesystemContentRead crashes none;
+    reaches |authority|::FilesystemContentRead;
     machine write(descriptor: i32, bytes: @[u8; 1], count: u64) -> i64
     requires count <= 1u64
-    reaches |authority|::FilesystemContentWrite crashes none;
-    machine close(fd: i32) -> i32 reaches none crashes none;
+    reaches |authority|::FilesystemContentWrite;
+    machine close(fd: i32) -> i32 reaches none;
 }
 
 public boundary trait Streams {
     machine write(fd: i32, byte: @[u8; 1], count: u64) -> i64
     requires count <= 1u64
-    reaches |process_authority|::StandardOutput crashes none;
+    reaches |process_authority|::StandardOutput;
 }
 
 public machine main() reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |process_authority|::StandardOutput {
@@ -120,7 +120,7 @@ machine build(plan: @mutable BuildPlan) {
 const SOCKET: &str = "use {omega}/language/core/network_authority.omg as network;
 
 boundary trait Net {
-    machine socket(domain: i32, kind: i32, protocol: i32) -> i32 reaches |network|::NetworkInitiateContact crashes none;
+    machine socket(domain: i32, kind: i32, protocol: i32) -> i32 reaches |network|::NetworkInitiateContact;
 }
 
 machine main() reaches |network|::NetworkInitiateContact {
@@ -142,7 +142,7 @@ machine build(builder: @mutable BuildPlan) {
 const LAUNCH: &str = "use {omega}/language/core/program_launch.omg as launch;
 
 boundary trait Process {
-    machine fork() -> i32 reaches |launch|::ProgramLaunch crashes none;
+    machine fork() -> i32 reaches |launch|::ProgramLaunch;
 }
 
 machine main() reaches |launch|::ProgramLaunch {

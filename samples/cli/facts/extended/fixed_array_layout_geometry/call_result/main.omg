@@ -10,7 +10,7 @@ machine query_align() -> u64 {
     align_of::<[u64; 4]>()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = query_size();
     let a: u64 = query_align();
     let diff: u64 = s - (a * 4u64);

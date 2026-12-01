@@ -54,8 +54,7 @@ public data LaunchTable {
 public boundary trait ProgramLauncher {
     machine launch_program(logical_path: @[u8], arguments: @[@[u8]], timeout_ms: u64) -> RunResult
     reaches |authority|::ProgramLaunch
-    blocks
-    crashes none
+    blocks?
     ensures !(result in RunResult::NotRun);
 
     machine launch_captured(
@@ -66,8 +65,7 @@ public boundary trait ProgramLauncher {
         stderr_buf: @mutable [u8]
     ) -> CapturedRunResult
     reaches |authority|::ProgramLaunch
-    blocks
-    crashes none
+    blocks?
     ensures !(result.outcome in RunResult::NotRun);
 }
 

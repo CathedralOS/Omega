@@ -20,7 +20,7 @@ machine apply(chosen: @mutable [i64; 2], other: @mutable [i64; 2], visits: @muta
     $selected
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: [i64; 2] = [17, 5];
     let mutable other: [i64; 2] = [0, 8];
     let mutable visits: u64 = 0;

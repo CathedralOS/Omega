@@ -28,7 +28,7 @@ machine probe() -> i64 {
     sat_field(packet)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 150 {
         true -> done(),
         _ -> bad()

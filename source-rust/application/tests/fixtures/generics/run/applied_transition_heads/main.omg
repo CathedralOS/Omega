@@ -11,7 +11,7 @@ machine matched(f: @Flag<u32>) -> bool {
         Bits::<u32>::Clear -> false,
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let f: Flag<u32> = Flag::<u32>::Set { value: true };
     let clear: Flag<u32> = Bits::<u32>::Clear;
     transition set(@f) && !set(@clear) && matched(@f) && !matched(@clear) { true -> done(), false -> wrong() }

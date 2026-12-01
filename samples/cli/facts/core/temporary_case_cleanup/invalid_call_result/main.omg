@@ -9,7 +9,7 @@ requires value.value == 2 {
 }
 machine produced() -> Bonus
 ensures result.value == 2 { Bonus { value: 1 } }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let accepted: bool = consume(produced());
     transition accepted { true -> done(), false -> bad() }
     machine done() {}

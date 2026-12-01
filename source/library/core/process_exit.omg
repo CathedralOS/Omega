@@ -17,6 +17,5 @@ public boundary trait ProcessExit {
     machine exit_process(return_code: i32) -> |never|::Never
     reaches
         ProcessExit
-    crashes none
-    terminates;
+;
 }

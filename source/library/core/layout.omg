@@ -166,7 +166,7 @@ public trait PrivateCallbackSlot<T, Layout satisfies FixedLayout<T>, machine Req
 // machine: typed lowering records the exact conformance separately and build-
 // time evaluation emits a private-placement receipt while returning `plan`
 // unchanged. Runtime code receives no slot identity or callback address.
-public machine layout_plan_place_private(plan: LayoutPlan, offset: u64) -> LayoutPlan reaches none terminates {
+public machine layout_plan_place_private(plan: LayoutPlan, offset: u64) -> LayoutPlan reaches none {
     plan
 }
 
@@ -174,7 +174,7 @@ public machine layout_plan_place_private(plan: LayoutPlan, offset: u64) -> Layou
 // The complete set must cover its source exactly and preserve every other
 // field in the layout. It has its own name because a free machine name selects
 // one declaration; the offset form above keeps `layout_plan_place_private`.
-public machine layout_plan_place_private_field(plan: LayoutPlan, representation: FieldPlan) -> LayoutPlan reaches none terminates {
+public machine layout_plan_place_private_field(plan: LayoutPlan, representation: FieldPlan) -> LayoutPlan reaches none {
     plan
 }
 
@@ -327,13 +327,13 @@ requires field_count <= 32, reader_count <= 32, writer_count <= 32
 }
 
 public IssuedBy<const R: |reflect|::CallableInfo> satisfies AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> AccessPlan reaches none {
         |access|::new_plan(@schema, Issuance::Only { routes: [R] })
     }
 }
 
 public IssuedByAny<const N: u64, const Routes: [|reflect|::CallableInfo; N]> satisfies AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> AccessPlan reaches none {
         |access|::new_plan(@schema, Issuance::Only { routes: Routes })
     }
 }
@@ -417,7 +417,7 @@ public data ResourceProfile requires region_count <= 32 {
 // distinguishes independently selected backing policies in one artifact. It is
 // a static selector, not evidence of that backing or permission to access it.
 public boundary trait ResourceProfileSupply<Role> {
-    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> ResourceProfile reaches none crashes none;
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> ResourceProfile reaches none;
 }
 
 public data AccessOutcome<View, Returned, Reason> {
@@ -465,12 +465,12 @@ public boundary trait AccessLifecycle<P, T> {
         AccessInitializationFailure
     >
     reaches none
-    crashes none;
+;
 
     machine move_out(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>)
         -> AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
     reaches none
-    crashes none;
+;
 }
 
 // Storage is the independent LayoutStorage<T, Layout> application, not an
@@ -577,7 +577,7 @@ public data LayoutTargetFacts<'target> [copy] {
 public boundary machine layout_target_facts<'target>(target: @'target LayoutTarget)
     -> LayoutTargetFacts<'target>
 reaches none
-terminates;
+;
 
 // The compiler retains and validates the exact semantic type, policy,
 // target and returned geometry; this adds no wrapper or independent T header.
@@ -586,7 +586,7 @@ public boundary data LayoutStorage<T, Policy satisfies FixedLayout<T>>;
 public trait FixedLayout<T> {
     machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan
     reaches none
-    terminates;
+;
 }
 
 // An access policy evaluates one complete `AccessPlan` from the reflected

@@ -5,16 +5,16 @@ use {omega}/language/core/layout.omg;
 data First { lock: AtomicU32; }
 data Second { lock: AtomicU32; }
 
-boundary trait Timer { machine tick() reaches none crashes none; }
+boundary trait Timer { machine tick() reaches none; }
 machine tick() satisfies Timer::tick {}
 boundary trait Registrar<Context> {
-    machine register<const Enter: Timer::tick>(table: @mutable InterruptTable) reaches none crashes none;
+    machine register<const Enter: Timer::tick>(table: @mutable InterruptTable) reaches none;
 }
 
 data InterruptTable { value: u64; }
 TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none terminates
+    reaches none
     {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -34,7 +34,7 @@ machine install_first<
 >(table: @mutable InterruptTable, gdt: @mutable [u64; 2], task_state: @[u8; 104],
   stacks: @mutable [|static_interrupt|::StaticInterruptStack],
   arrivals: @[|static_interrupt|::StaticInterruptArrival], context: @First) -> bool
-requires machine Valid(accepted: bool, table: @InterruptTable) -> bool reaches none terminates;
+requires machine Valid(accepted: bool, table: @InterruptTable) -> bool reaches none;
 {
     |static_interrupt|::X86StaticInterruptScope::run::<
         Registrar::<First>::register::<tick>, TimerSlot, InterruptTable, First,
@@ -50,7 +50,7 @@ machine install_second<
 >(table: @mutable InterruptTable, gdt: @mutable [u64; 2], task_state: @[u8; 104],
   stacks: @mutable [|static_interrupt|::StaticInterruptStack],
   arrivals: @[|static_interrupt|::StaticInterruptArrival], context: @Second) -> bool
-requires machine Valid(accepted: bool, table: @InterruptTable) -> bool reaches none terminates;
+requires machine Valid(accepted: bool, table: @InterruptTable) -> bool reaches none;
 {
     |static_interrupt|::X86StaticInterruptScope::run::<
         Registrar::<Second>::register::<tick>, TimerSlot, InterruptTable, Second,

@@ -43,7 +43,7 @@ requires width == 16 || width == 32
     let item: Indexed<saved> = Family::row::<width>(selected, input(@mutable limit, observations), limit, observations);
     item
 }
-machine check(item: Indexed<16>) crashes Trap {
+machine check(item: Indexed<16>) crashes? Trap {
     transition item.value == 7 {
         true -> done(),
         false -> bad()
@@ -52,7 +52,7 @@ machine check(item: Indexed<16>) crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine check_observations(observed: @[u32; 5], expected_marker: u32, expected_width: u32, expected_branch: u32) crashes Trap {
+machine check_observations(observed: @[u32; 5], expected_marker: u32, expected_width: u32, expected_branch: u32) crashes? Trap {
     transition observed[0] == expected_marker && observed[1] == expected_width
         && observed[2] == 16 && observed[3] == expected_branch && observed[4] == 1 {
         true -> done(),
@@ -61,7 +61,7 @@ machine check_observations(observed: @[u32; 5], expected_marker: u32, expected_w
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine transport(selected: dyn Family, width: u32, expected_marker: u32, expected_branch: u32) crashes Trap
+machine transport(selected: dyn Family, width: u32, expected_marker: u32, expected_branch: u32) crashes? Trap
 requires width == 16 || width == 32
 {
     let mutable observed: [u32; 5] = [0, 0, 0, 0, 0];
@@ -70,7 +70,7 @@ requires width == 16 || width == 32
     check_observations(@observed, expected_marker, width, expected_branch);
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transport(Selected as dyn Family, 16, 31, 0);
     transport(Other as dyn Family, 16, 47, 0);
     transport(Selected as dyn Family, 32, 31, 0);

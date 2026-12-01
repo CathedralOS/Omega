@@ -50,7 +50,7 @@ machine syntax_trees_field(syntax: @SyntaxTrees, handle: u64 in Trapping) -> Dat
 machine reference_type(typing: @Typing, reference: u64 in Trapping) -> u64 in Trapping { reference }
 machine type_table_argument(table: @TypeTable, handle: u64 in Trapping) -> u64 in Trapping { handle }
 
-machine main() -> u8 crashes Trap {
+machine main() -> u8 crashes? Trap {
     let syntax: SyntaxTrees;
     let typing: Typing;
     let contains_reference: bool = holds_references(@syntax, @typing, 1 as +Trapping);

@@ -15,7 +15,7 @@ machine shift_right(val: i64, shift: u32) -> i64
     consume(diff)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: i64 = 400i64;
     let shift: u32 = 2u32;
     let res: i64 = shift_right(val, shift);

@@ -49,7 +49,7 @@ machine probe() -> u64 {
     payload_join()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 40 {
         true -> done(),
         _ -> bad()

@@ -70,8 +70,8 @@ fn a_boolean_call_argument_closes_to_its_value() {
     let flags = |value: &str| {
         read("run")
             .replace(
-                "machine width(n: u8) -> u8 crashes none { n +% 1u8 }",
-                &format!("machine width() -> bool crashes none {{ {value} }}"),
+                "machine width(n: u8) -> u8 { n +% 1u8 }",
+                &format!("machine width() -> bool {{ {value} }}"),
             )
             .replace("Buffer<const N: u8>", "Buffer<const N: bool>")
             .replace("Buffer<8>", "Buffer<true>")

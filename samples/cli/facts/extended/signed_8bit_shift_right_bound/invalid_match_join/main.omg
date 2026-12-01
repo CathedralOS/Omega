@@ -29,7 +29,7 @@ machine probe() -> i32 {
     compute_join(104i8, 2u32)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 0 {
         true -> done(),
         _ -> bad()

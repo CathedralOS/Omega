@@ -8,10 +8,10 @@ public boundary trait ForeignCodeExecution: Unsafe {}
 
 // The caller vouches for the address throughout the lifetime chosen for the result.
 public machine borrow_at<T>(address: address) -> @T
-reaches RawMemoryRead crashes none;
+reaches RawMemoryRead;
 public machine borrow_mutable_at<T>(address: address) -> @mutable T
-reaches RawMemoryRead + RawMemoryWrite crashes none;
+reaches RawMemoryRead + RawMemoryWrite;
 
 // The exclusive reborrow ends no later than the shared borrow supplied by the caller.
 public machine upgrade_mutability<T>(value: @T) -> @mutable T
-reaches BorrowMutabilityUpgrade crashes none;
+reaches BorrowMutabilityUpgrade;

@@ -2,18 +2,18 @@
 data Helper { seed: i32; }
 
 boundary trait Picker {
-    machine pick(helper: @Helper) -> i32 reaches none crashes none;
+    machine pick(helper: @Helper) -> i32 reaches none;
 }
 
 boundary trait Delta {
-    machine delta(helper: @Helper) -> i32 reaches none crashes none;
+    machine delta(helper: @Helper) -> i32 reaches none;
 }
 
 SharedPick satisfies Picker { machine pick(helper: @Helper) -> i32 { 63 } }
 SharedDelta satisfies Delta { machine delta(helper: @Helper) -> i32 { 7 } }
 
 data Main { helper: Helper; }
-machine run(main: @mutable Main) crashes Trap {
+machine run(main: @mutable Main) crashes? Trap {
     main.helper = Helper { seed: 1 };
     let picked: i32 = Picker::pick(@main.helper);
     let delta: i32 = Delta::delta(@main.helper);
@@ -26,7 +26,7 @@ machine run(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     run(@mutable entry_storage);
 }

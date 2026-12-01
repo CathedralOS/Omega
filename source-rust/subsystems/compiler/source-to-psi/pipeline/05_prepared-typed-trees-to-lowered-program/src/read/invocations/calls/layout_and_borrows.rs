@@ -266,7 +266,9 @@ impl<'t> Program<'t> {
             || signature.service_reach_row != crate::source_tables::ServiceReachRowTable::EMPTY_ROW
             || signature.contract_axes != language_core::CallableContractAxes::CLOSED_NONE
             || signature.termination_guarantee
-                != source_declarations::TerminationGuarantee::NoGuarantee
+                != (source_declarations::TerminationGuarantee::Terminates {
+                    premises: Vec::new(),
+                })
             || !typed
                 .service_reach_rows
                 .services(signature.service_reach_row)

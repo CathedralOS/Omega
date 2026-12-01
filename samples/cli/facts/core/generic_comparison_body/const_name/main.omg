@@ -19,7 +19,7 @@ requires direct == false
 const LEFT: u64 = 1u64;
 const RIGHT: u64 = 1u64;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let direct: bool = compare::<u64>(LEFT, RIGHT);
     transition hold(direct) {
         true -> done(),

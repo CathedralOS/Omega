@@ -272,188 +272,188 @@ public data MetadataResult {
 // cannot remove the caller's acknowledgement of the portable requirement.
 public boundary trait Filesystem {
     machine create(path: @[u8] in |paths|::Path) -> OpenResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine create_new(path: @[u8] in |paths|::Path) -> OpenResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine open(path: @[u8] in |paths|::Path) -> OpenResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine append(path: @[u8] in |paths|::Path) -> OpenResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine read(file: File, buffer: @mutable [u8], count: u64) -> IoResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead
-    crashes none;
+;
     machine write(file: File, bytes: @[u8]) -> IoResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentWrite
-    crashes none;
+;
     machine close(file: File) -> UnitResult
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
     machine write_all(path: @[u8] in |paths|::Path, bytes: @[u8]) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine read_all(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> IoResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine copy(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> IoResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine exists(path: @[u8] in |paths|::Path) -> bool
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine try_exists(path: @[u8] in |paths|::Path) -> ExistsResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine metadata_path(path: @[u8] in |paths|::Path) -> MetadataResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine symlink_metadata(path: @[u8] in |paths|::Path) -> MetadataResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine remove(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine create_dir(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine remove_dir(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine create_dir_all(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine read_dir_is_empty(path: @[u8] in |paths|::Path) -> EmptyResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine set_permissions(path: @[u8] in |paths|::Path, perms: Permissions) -> UnitResult
-    blocks
+    blocks?
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    crashes none;
+;
     machine symlink(target: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine read_link(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> IoResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine set_file_permissions(file: File, perms: Permissions) -> UnitResult
-    blocks
+    blocks?
         reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
-    crashes none;
+;
     machine rename(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine set_len(file: File, length: i64) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
-    crashes none;
+;
     machine sync(file: File) -> UnitResult
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
     machine sync_data(file: File) -> UnitResult
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
     machine try_clone(file: File) -> OpenResult
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
     machine set_owner(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataMutation
-    crashes none;
+;
     machine set_owner_no_follow(path: @[u8] in |paths|::Path, uid: i32, gid: i32) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataMutation
-    crashes none;
+;
     machine set_file_owner(file: File, uid: i32, gid: i32) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataMutation
-    crashes none;
+;
     machine metadata(file: File) -> MetadataResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine open_with(path: @[u8] in |paths|::Path, options: OpenOptions) -> OpenResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine read_dir_count(path: @[u8] in |paths|::Path) -> IoResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
-    crashes none;
+;
     machine read_dir_nth(path: @[u8] in |paths|::Path, n: u64) -> DirEntryResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine remove_dir_all(path: @[u8] in |paths|::Path) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine read_at(file: File, buffer: @mutable [u8], count: u64, offset: i64) -> IoResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentRead
-    crashes none;
+;
     machine write_at(file: File, bytes: @[u8], offset: i64) -> IoResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemContentWrite
-    crashes none;
+;
     machine hard_link(original: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemNamespaceMutation
-    crashes none;
+;
     machine set_times(file: File, accessed: i64, modified: i64) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataMutation
-    crashes none;
+;
     machine canonicalize(path: @[u8] in |paths|::Path, buffer: @mutable [u8]) -> UnitResult
-    blocks
+    blocks?
     reaches |authority|::FilesystemMetadataQuery
-    crashes none;
+;
     machine lock(file: File) -> UnitResult
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
     machine lock_shared(file: File) -> UnitResult
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
     machine try_lock(file: File) -> TryLockResult
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
     machine try_lock_shared(file: File) -> TryLockResult
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
     machine unlock(file: File) -> UnitResult
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
 }
 

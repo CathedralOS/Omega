@@ -4,21 +4,21 @@
 // Place: local.
 // Expected exit: 0
 trait Kept {
-    machine holds(value: bool) -> bool terminates;
+    machine holds(value: bool) -> bool;
 }
 
 data Yes {}
-machine Yes::holds(value: bool) -> bool terminates { true }
+machine Yes::holds(value: bool) -> bool { true }
 
 YesKept satisfies Kept {
-    machine holds(value: bool) -> bool terminates { Yes::holds(value) }
+    machine holds(value: bool) -> bool { Yes::holds(value) }
 }
 
 data No {}
-machine No::holds(value: bool) -> bool terminates { false }
+machine No::holds(value: bool) -> bool { false }
 
 NoKept satisfies Kept {
-    machine holds(value: bool) -> bool terminates { No::holds(value) }
+    machine holds(value: bool) -> bool { No::holds(value) }
 }
 
 machine project<Proof satisfies Kept>(kept: bool) -> bool
@@ -34,7 +34,7 @@ requires direct == true
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let kept: bool = true;
     let direct: bool = project::<NoKept>(kept);
     transition hold(direct) {

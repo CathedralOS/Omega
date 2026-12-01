@@ -9,13 +9,13 @@ use crate::program;
 fn instantiated_trait_defaults_unify_equal_implementations_and_reject_divergent_ones() {
     let positive = r#"
 trait Metric {
-    machine base() -> u32 reaches none crashes none terminates;
-    machine doubled() -> u32 reaches none crashes none terminates {
+    machine base() -> u32 reaches none;
+    machine doubled() -> u32 reaches none {
         base() +% base()
     }
 }
 
-machine seven() -> u32 reaches none crashes none terminates { 7u32 }
+machine seven() -> u32 reaches none { 7u32 }
 
 First satisfies Metric {
     Metric::base = seven;
@@ -29,15 +29,15 @@ data Box<const M: Metric> {
     value: u32;
 }
 
-machine take_second(b: Box<Second>) -> u32 reaches none crashes none terminates {
+machine take_second(b: Box<Second>) -> u32 reaches none {
     b.value
 }
 
-machine run_metric<const M: Metric>() -> u32 reaches none crashes none terminates {
+machine run_metric<const M: Metric>() -> u32 reaches none {
     M::doubled()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Box<First> = Box { value: First::doubled() };
     let from_second: u32 = take_second(first);
     let from_call: u32 = run_metric::<Second>();
@@ -46,7 +46,7 @@ machine main() crashes Trap {
         false -> wrong(),
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(positive);
@@ -55,20 +55,20 @@ machine main() crashes Trap {
     // even though both implementations instantiate the same trait default.
     let different_base = r#"
 trait Metric {
-    machine base() -> u32 reaches none crashes none terminates;
-    machine doubled() -> u32 reaches none crashes none terminates {
+    machine base() -> u32 reaches none;
+    machine doubled() -> u32 reaches none {
         base() +% base()
     }
 }
 
-machine seven() -> u32 reaches none crashes none terminates { 7u32 }
-machine eight() -> u32 reaches none crashes none terminates { 8u32 }
+machine seven() -> u32 reaches none { 7u32 }
+machine eight() -> u32 reaches none { 8u32 }
 
 First satisfies Metric { Metric::base = seven; }
 Third satisfies Metric { Metric::base = eight; }
 
 data Box<const M: Metric> { value: u32; }
-machine take_third(b: Box<Third>) -> u32 reaches none crashes none terminates { b.value }
+machine take_third(b: Box<Third>) -> u32 reaches none { b.value }
 
 machine main() {
     let b: Box<First> = Box { value: 14u32 };
@@ -82,22 +82,22 @@ machine main() {
     // computes the same result as the trait default.
     let inline_override = r#"
 trait Metric {
-    machine base() -> u32 reaches none crashes none terminates;
-    machine doubled() -> u32 reaches none crashes none terminates {
+    machine base() -> u32 reaches none;
+    machine doubled() -> u32 reaches none {
         base() +% base()
     }
 }
 
-machine seven() -> u32 reaches none crashes none terminates { 7u32 }
+machine seven() -> u32 reaches none { 7u32 }
 
 First satisfies Metric { Metric::base = seven; }
 Override satisfies Metric {
     Metric::base = seven;
-    machine doubled() -> u32 reaches none crashes none terminates { 14u32 }
+    machine doubled() -> u32 reaches none { 14u32 }
 }
 
 data Box<const M: Metric> { value: u32; }
-machine take_override(b: Box<Override>) -> u32 reaches none crashes none terminates { b.value }
+machine take_override(b: Box<Override>) -> u32 reaches none { b.value }
 
 machine main() {
     let b: Box<First> = Box { value: 14u32 };
@@ -124,25 +124,25 @@ PaddedPair<const Unused: u32, B, A> satisfies Pair<A, B> {}
 data Holder<T, const B: Boxed<T>> { value: u32; }
 data PairHolder<A, B, const P: Pair<A, B>> { value: u32; }
 
-machine take_second(h: Holder<u32, Second<u32>>) -> u32 reaches none crashes none terminates {
+machine take_second(h: Holder<u32, Second<u32>>) -> u32 reaches none {
     h.value
 }
 
-machine take_padded(h: Holder<u32, Padded<99u32, u32>>) -> u32 reaches none crashes none terminates {
+machine take_padded(h: Holder<u32, Padded<99u32, u32>>) -> u32 reaches none {
     h.value
 }
 
-machine take_swapped(p: PairHolder<u32, u64, Swapped<u64, u32>>) -> u32 reaches none crashes none terminates {
+machine take_swapped(p: PairHolder<u32, u64, Swapped<u64, u32>>) -> u32 reaches none {
     p.value
 }
 
 machine take_padded_pair(
     p: PairHolder<u32, u64, PaddedPair<7u32, u64, u32>>
-) -> u32 reaches none crashes none terminates {
+) -> u32 reaches none {
     p.value
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let h1: Holder<u32, First<u32>> = Holder { value: 11u32 };
     let h2: Holder<u32, Second<u32>> = Holder { value: 13u32 };
     let p1: PairHolder<u32, u64, Forward<u32, u64>> = PairHolder { value: 17u32 };
@@ -153,7 +153,7 @@ machine main() crashes Trap {
         false -> wrong(),
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(positive);
@@ -164,7 +164,7 @@ trait Tag<const N: u32> {}
 Choice<const N: u32> satisfies Tag<N> {}
 
 data Box<const N: u32, const T: Tag<N>> { value: u32; }
-machine take_eight(b: Box<8u32, Choice<8u32>>) -> u32 reaches none crashes none terminates { b.value }
+machine take_eight(b: Box<8u32, Choice<8u32>>) -> u32 reaches none { b.value }
 
 machine main() {
     let b: Box<0u32, Choice<0u32>> = Box { value: 1u32 };
@@ -201,19 +201,19 @@ data Box<const T: Tag> {
     value: u32;
 }
 
-machine wrap<const T: Tag>(v: u32) -> Box<T> reaches none crashes none terminates {
+machine wrap<const T: Tag>(v: u32) -> Box<T> reaches none {
     Box { value: v }
 }
 
-machine take_first(b: Box<First>) -> u32 reaches none crashes none terminates {
+machine take_first(b: Box<First>) -> u32 reaches none {
     b.value
 }
 
-machine take_choice_zero(b: Box<Choice<0u32>>) -> u32 reaches none crashes none terminates {
+machine take_choice_zero(b: Box<Choice<0u32>>) -> u32 reaches none {
     b.value
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let from_choice: Box<Choice<0u32>> = wrap::<Choice<8u32>>(23u32);
     let from_first: Box<Choice<4u32>> = wrap::<First>(19u32);
     let sum: u32 = take_first(from_choice) +% take_choice_zero(from_first);
@@ -222,7 +222,7 @@ machine main() crashes Trap {
         false -> wrong(),
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(positive);
@@ -235,22 +235,22 @@ Choice<const N: u32> satisfies Tag {}
 
 data Box<const T: Tag> { value: u32; }
 
-machine wrap<const T: Tag>(v: u32) -> Box<T> reaches none crashes none terminates {
+machine wrap<const T: Tag>(v: u32) -> Box<T> reaches none {
     Box { value: v }
 }
 
-machine take_zero(b: Box<Choice<0u32>>) -> u32 reaches none crashes none terminates {
+machine take_zero(b: Box<Choice<0u32>>) -> u32 reaches none {
     b.value
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let boxed: Box<Choice<8u32>> = wrap::<Choice<3u32>>(9u32);
     transition take_zero(boxed) == 9u32 {
         true -> done(),
         false -> wrong(),
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(without_non_generic_peer);
@@ -262,7 +262,7 @@ trait Other {}
 Wrong satisfies Other {}
 
 data Box<const T: Tag> { value: u32; }
-machine wrap<const T: Tag>(v: u32) -> Box<T> reaches none crashes none terminates {
+machine wrap<const T: Tag>(v: u32) -> Box<T> reaches none {
     Box { value: v }
 }
 

@@ -1,7 +1,7 @@
 // The selected provider makes limit() equal to 7; requires value <= limit() preserves the bound needed to prove 7 - value.
 // Expected: reject an unhandled Trap route before constant execution
 public boundary trait Endpoint {
-    machine upper() -> u64 reaches none terminates crashes none;
+    machine upper() -> u64 reaches none;
 }
 public Actual satisfies Endpoint {
     machine upper() -> u64 { 7 }
@@ -9,17 +9,17 @@ public Actual satisfies Endpoint {
 const DIVISOR: u64 = 0u64;
 
 machine divide(numerator: u64, denominator: u64) -> u64
-crashes Trap denominator == 0u64
+crashes? Trap denominator == 0u64
 {
     transition denominator == 0u64 {
         true -> bad(),
         false -> (numerator / denominator)
     }
-    machine bad() -> u64 crashes Trap { crash Trap; }
+    machine bad() -> u64 crashes? Trap { crash Trap; }
 }
 
 machine limit() -> u64
-crashes Trap DIVISOR == 0u64
+crashes? Trap DIVISOR == 0u64
 {
     divide(Endpoint::upper(), DIVISOR)
 }
@@ -28,11 +28,11 @@ requires value <= limit()
 ensures result <= limit()
 { value }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -40,7 +40,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -49,12 +49,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedTransfer {
     machine transfer(input: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires input <= limit() ensures result <= limit();
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires input <= limit() ensures result <= limit();
 }
 
 X86Transfer satisfies SelectedTransfer {
     machine transfer(input: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires input <= limit() ensures result <= limit()
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires input <= limit() ensures result <= limit()
     {
         SelectedBodyCheck::require_tag(17u64);
      input
@@ -63,7 +63,7 @@ X86Transfer satisfies SelectedTransfer {
 
 ArmTransfer satisfies SelectedTransfer {
     machine transfer(input: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires input <= limit() ensures result <= limit()
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires input <= limit() ensures result <= limit()
     {
         SelectedBodyCheck::require_tag(29u64);
      input
@@ -71,7 +71,7 @@ ArmTransfer satisfies SelectedTransfer {
 }
 
 
-public machine main() invokes Endpoint invokes SelectedTransfer crashes Trap {
+public machine main() invokes Endpoint invokes SelectedTransfer crashes? Trap {
     let produced: u64 = bounded(7);
     let value: u64 = SelectedTransfer::transfer(produced);
     let difference: u64 = 7u64 - value;
@@ -80,13 +80,13 @@ public machine main() invokes Endpoint invokes SelectedTransfer crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

@@ -169,7 +169,7 @@ machine inspect_malformed<'buffer>(failure: Failure<'buffer>) -> bool {
     }
 }
 
-machine exercise(saved: Pair, edge: Pair) crashes Trap {
+machine exercise(saved: Pair, edge: Pair) crashes? Trap {
     let mutable storage: [u8; 5] = [81u8, 1u8, 2u8, 3u8, 82u8];
     let ordinary: bool = observe(@mutable storage[1u64..4u64], saved);
     let first_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 90u8
@@ -195,7 +195,7 @@ machine exercise(saved: Pair, edge: Pair) crashes Trap {
 
 data Delivered [copy] { value: Pair; marker: u64; }
 boundary trait PairDelivery {
-    machine semantic(edge: bool) -> Delivered reaches none terminates crashes none;
+    machine semantic(edge: bool) -> Delivered reaches none;
 }
 FirstDelivery satisfies PairDelivery {
     machine semantic(edge: bool) -> Delivered {
@@ -213,7 +213,7 @@ SecondDelivery satisfies PairDelivery {
         }
     }
 }
-machine verify(expected_marker: u64) reaches PairDelivery crashes Trap {
+machine verify(expected_marker: u64) reaches PairDelivery crashes? Trap {
     let saved: Delivered = PairDelivery::semantic(false);
     let edge: Delivered = PairDelivery::semantic(true);
     exercise(saved.value, edge.value);
@@ -224,5 +224,5 @@ machine verify(expected_marker: u64) reaches PairDelivery crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main_arm() reaches PairDelivery crashes Trap { verify(17u64); }
-machine main_other() reaches PairDelivery crashes Trap { verify(29u64); }
+machine main_arm() reaches PairDelivery crashes? Trap { verify(17u64); }
+machine main_other() reaches PairDelivery crashes? Trap { verify(29u64); }

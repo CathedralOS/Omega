@@ -16,7 +16,7 @@ machine evaluate() -> i32 {
     h as i32
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i32 = evaluate();
     transition res == 25 {
         true -> done(),

@@ -3,11 +3,11 @@
 // Expected exit: 0
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -15,7 +15,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -24,12 +24,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedFromTarget {
     machine from_target<'row>(items: @'row mutable [u8; 4], which: i64) -> @'row mutable [u8]
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap ensures result.length == 2;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result.length == 2;
 }
 
 X86FromTarget satisfies SelectedFromTarget {
     machine from_target<'row>(items: @'row mutable [u8; 4], which: i64) -> @'row mutable [u8]
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap ensures result.length == 2
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result.length == 2
     {
         SelectedBodyCheck::require_tag(17u64);
         match which {
@@ -41,7 +41,7 @@ X86FromTarget satisfies SelectedFromTarget {
 
 ArmFromTarget satisfies SelectedFromTarget {
     machine from_target<'row>(items: @'row mutable [u8; 4], which: i64) -> @'row mutable [u8]
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap ensures result.length == 2
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result.length == 2
     {
         SelectedBodyCheck::require_tag(29u64);
         match which {
@@ -58,7 +58,7 @@ machine write_pair(window: @mutable [u8])
     window[1] = 8;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 4] = [1, 2, 3, 4];
     let window: @mutable [u8] = SelectedFromTarget::from_target(@mutable bytes, 0);
     write_pair(window);
@@ -69,11 +69,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

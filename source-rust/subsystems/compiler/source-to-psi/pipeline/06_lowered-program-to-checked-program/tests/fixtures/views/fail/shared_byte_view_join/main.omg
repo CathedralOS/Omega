@@ -15,9 +15,9 @@ requires 1 <= bytes.length, 1 <= other.length
     (qualified as -Ascii)[0]
 }
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let a: u8 = read_prefix("A1" as +Ascii, "Z2" as +Ascii, true);
     let z: u8 = read_prefix("A1" as +Ascii, "Z2" as +Ascii, false);
     transition a == 65u8 && z == 90u8 { true -> {}, false -> fail() }
-    machine fail() crashes Trap { crash Trap; }
+    machine fail() crashes? Trap { crash Trap; }
 }

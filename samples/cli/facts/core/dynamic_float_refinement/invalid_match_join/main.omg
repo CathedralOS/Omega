@@ -24,7 +24,7 @@ machine probe(choice: bool) -> f64 {
         false -> 0.125
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: f64 = probe(true);
     let second: f64 = probe(false);
     transition first == 0.25 && second == 0.25 { true -> done(), _ -> bad() }

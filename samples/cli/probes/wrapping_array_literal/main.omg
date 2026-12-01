@@ -4,7 +4,7 @@
 
 data Holder { values: [u32 in Wrapping; 1]; }
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let values: [u32 in Wrapping; 1] = [(4294967295u32 as u32 +Wrapping)];
     let nested: [[u32 in Wrapping; 1]; 1] = [[(1u32 as u32 +Wrapping)]];
     let holder: Holder = Holder { values: [(2u32 as u32 +Wrapping)] };
@@ -16,5 +16,5 @@ machine entry_start() crashes Trap {
         _ -> fail()
     }
     machine pass() {}
-    machine fail() crashes Trap { crash Trap; }
+    machine fail() crashes? Trap { crash Trap; }
 }

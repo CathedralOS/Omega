@@ -27,7 +27,7 @@ ensures result <= 100
     Implementation::limit(value)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let zero: u32 = selected_limit::<Conservative>(0);
     let middle: u32 = selected_limit::<Conservative>(42);
     let upper: u32 = selected_limit::<Conservative>(100);

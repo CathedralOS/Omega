@@ -30,7 +30,7 @@ machine exercise(position: u64) -> bool requires position < 2 {
         || (position != 0 && left == 7 && left_count == 1 && right == 42 && right_count == 2)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: bool = exercise(0);
     let right: bool = exercise(1);
     transition left && right {

@@ -7,7 +7,7 @@ OtherEquality satisfies |equality|::Equatable<Point<2>> {
 }
 data Player [copy] { point: Point<1>; }
 PlayerEquality satisfies |equality|::Equatable<Player> { }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Point<1> = Point { x: 17 };
     let other: Point<1> = Point { x: 19 };
     let a: Player = Player { point: first };

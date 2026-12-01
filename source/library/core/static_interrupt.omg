@@ -28,11 +28,11 @@ public StaticInterruptAcknowledgementRepresentation satisfies
 // The caller chooses whether refusal is fatal; validation permits no crash route
 // and makes no termination promise.
 public boundary trait StaticInterruptTableValidation<Table, machine Valid>
-requires machine Valid(accepted: bool, table: @Table) -> bool reaches none terminates;
+requires machine Valid(accepted: bool, table: @Table) -> bool reaches none;
 {
     machine validate(table: @Table) -> bool
     reaches none
-    crashes none
+    terminates?
     ensures Valid(result, table);
 }
 
@@ -43,7 +43,8 @@ requires machine Valid(accepted: bool, table: @Table) -> bool reaches none termi
 public boundary trait StaticInterruptWork<Context> {
     machine run(context: @Context) -> |never|::Never
     reaches <= |assembly|::MachineControl + |assembly|::PortIo + |assembly|::InterruptControl
-    crashes Trap;
+    crashes? Trap
+    terminates?;
 }
 
 // A stack view includes only usable words. Guards stay outside this exclusive
@@ -73,7 +74,7 @@ public data StaticInterruptArrival {
 // requirement supplies no second Calling policy: installation consumes the
 // exact slot's selected plan for its adapter and semantic continuation.
 public boundary trait X86StaticInterruptArrival {
-    machine enter() reaches <= |assembly|::MachineControl + |assembly|::PortIo crashes Trap;
+    machine enter() reaches <= |assembly|::MachineControl + |assembly|::PortIo crashes? Trap;
 }
 
 // This namespace names the x86-64 implementation, not an owned context value.
@@ -103,10 +104,11 @@ public boundary machine X86StaticInterruptScope::run<
     context: @Context
 ) -> bool
 requires GdtEntries >= 2 && GdtEntries <= 8192
-requires machine Valid(accepted: bool, table: @Table) -> bool reaches none terminates;
+requires machine Valid(accepted: bool, table: @Table) -> bool reaches none;
 reaches |assembly|::MachineControl + |assembly|::PortIo
 invokes StaticInterruptTableValidation<Table, Valid> invokes StaticInterruptWork<Context>
-crashes Trap
+crashes? Trap
+terminates?
 ensures result == false;
 
 // This explicit provider view borrows the context kept by the acknowledgement's
@@ -118,7 +120,7 @@ ensures result == false;
 public boundary machine view_static_interrupt_context<'arrival, Context>(
     acknowledgement: @'arrival |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 ) -> @'arrival Context
-reaches none crashes none;
+reaches none;
 
 // This private permit keeps completion tied to one active invocation across the
 // ordinary controller body. Neither it nor its opaque acknowledgement is a
@@ -137,11 +139,11 @@ boundary machine begin_static_interrupt_completion<
 >(
     acknowledgement: @|interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 ) -> StaticInterruptCompletionPermit
-reaches none crashes none;
+reaches none;
 
 boundary machine finish_static_interrupt_completion(
     permit: StaticInterruptCompletionPermit
-) reaches none crashes none;
+) reaches none;
 
 // Authenticate the selected controller operation, run it, then commit this debt
 // as complete. A failed or nonreturning controller body cannot authorize IRET.
@@ -151,7 +153,7 @@ public machine complete_installed_interrupt<
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 )
 reaches |assembly|::MachineControl + |assembly|::PortIo
-crashes Trap
+crashes? Trap
 {
     let permit: StaticInterruptCompletionPermit =
         begin_static_interrupt_completion::<Completion>(@acknowledgement);

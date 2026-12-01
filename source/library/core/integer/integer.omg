@@ -131,32 +131,28 @@ public machine carrier<T>() -> Carrier {
 // merely returns `true` establishes no carrier family.
 public machine is_integer<T>() -> bool
 ensures result == carrier::<T>().integer
-crashes none
-terminates
+
 {
     carrier::<T>().integer
 }
 
 public machine is_signed_integer<T>() -> bool
 ensures result == (carrier::<T>().integer && carrier::<T>().signed)
-crashes none
-terminates
+
 {
     carrier::<T>().integer && carrier::<T>().signed
 }
 
 public machine is_unsigned_integer<T>() -> bool
 ensures result == (carrier::<T>().integer && !carrier::<T>().signed)
-crashes none
-terminates
+
 {
     carrier::<T>().integer && !carrier::<T>().signed
 }
 
 public machine is_fixed_width_integer<T>() -> bool
 ensures result == (carrier::<T>().integer && carrier::<T>().fixed_width)
-crashes none
-terminates
+
 {
     carrier::<T>().integer && carrier::<T>().fixed_width
 }

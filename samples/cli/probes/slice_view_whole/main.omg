@@ -6,7 +6,6 @@ machine cells_valid(cells: @[i32]) -> bool {
 
 machine check_cells(cells: @[i32], remaining: u64) -> bool
 requires remaining <= cells.length
-terminates
 terminates by remaining in 0..=cells.length
 {
     transition remaining > 0 { true -> inspect(cells, remaining), false -> (true) }
@@ -71,7 +70,7 @@ machine exercise(main: @mutable Main) -> i32 {
     transition { _ -> observed }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable context: Main;
     let observed: i32 = exercise(@mutable context);
     transition observed == 31 { true -> done(), false -> bad() }

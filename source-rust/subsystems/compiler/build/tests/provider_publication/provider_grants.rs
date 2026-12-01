@@ -126,7 +126,7 @@ fn package_review_recovers_a_native_bindings_caller_chosen_result() {
     std::fs::copy(fixture.join("build.omg"), root.join("build.omg")).unwrap();
     let mut main = std::fs::read_to_string(fixture.join("main.omg")).unwrap();
     // The private import and this public signature must retain the same checked result.
-    main.push_str("\npublic boundary trait PublicErrno { machine slot() -> @i32 reaches none crashes none; }\n");
+    main.push_str("\npublic boundary trait PublicErrno { machine slot() -> @i32 reaches none; }\n");
     std::fs::write(root.join("main.omg"), main).unwrap();
 
     let target = TargetProfile::LinuxX64;
@@ -212,7 +212,7 @@ fn selected_provider_preserves_the_domains_of_each_record_field() {
         public data Envelope [copy] { left: Ticket in Stamped; right: Ticket in Other; }
         public data Swapped [copy] { left: Ticket in Other; right: Ticket in Stamped; }
         public boundary trait Reading {
-            machine read(first: Envelope, second: Swapped) -> Envelope reaches none crashes none;
+            machine read(first: Envelope, second: Swapped) -> Envelope reaches none;
         }
         public machine run(first: Envelope, second: Swapped) -> Envelope reaches Reading {
             Reading::read(first, second)

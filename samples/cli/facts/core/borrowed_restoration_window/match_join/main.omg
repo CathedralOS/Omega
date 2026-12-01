@@ -17,7 +17,7 @@ machine select_val(cell: @Cell, cond: bool) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cell: Cell = Cell { value: 0u64 };
     write_cell(@mutable cell);
     let val: u64 = select_val(@cell, true);

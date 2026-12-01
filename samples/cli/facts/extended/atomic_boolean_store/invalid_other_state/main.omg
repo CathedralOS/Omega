@@ -8,7 +8,7 @@ machine observe(cell: @Cell) -> bool {
     transition { _ -> read(cell) }
     machine read(cell: @Cell) -> bool { cell.value.load(Receive) }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     publish(@cell, true);
     |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);

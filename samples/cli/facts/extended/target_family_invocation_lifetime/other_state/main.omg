@@ -37,14 +37,14 @@ machine relay<'call>(context: Holder<'call>, item: @'call u64) -> @'call u64 {
     SelectedApply::apply::<Holder<'call>, pick<Holder<'call>>>(context, item)
 }
 machine done() {}
-machine wrong() crashes Trap { crash Trap; }
-machine main() crashes Trap {
+machine wrong() crashes? Trap { crash Trap; }
+machine main() crashes? Trap {
     let left: u64 = 17;
     let right: u64 = 42;
     let context: Holder = Holder { reference: @left };
     let result: @u64 = relay(context, @right);
     verify(result);
-    machine verify(value: @u64) crashes Trap {
+    machine verify(value: @u64) crashes? Trap {
         transition $value == 42 { true -> done(), false -> wrong() }
     }
 }

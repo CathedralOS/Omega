@@ -17,7 +17,7 @@ machine open(identity: u64) -> Acquisition requires identity != 0 {
 machine observe(resource: @Resource in Open) -> u64 { resource.identity }
 machine close(resource: Resource in Open) {}
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let resource: Resource in Open = acquire(41);
     transition { _ -> received(resource) }
 

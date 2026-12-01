@@ -20,7 +20,7 @@ machine receive(first: |producer|::InternetAddress) -> bool reaches |producer|::
 }
 machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressBridge { receive(|producer|::AddressBridge::make(10, 66051)) }
 
-machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes Trap {
+machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

@@ -177,12 +177,14 @@ fn first_machine_statements(parsed: &syntax_trees::SyntaxTrees) -> &[StatementHa
 #[test]
 fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
     for (target, named, suspend_marker, block_marker) in [
-        ("block next(input; proof)", true, false, true),
-        ("suspend block next(input; proof)", true, true, true),
-        ("(block next(input; proof))", false, false, true),
-        // `block(...)` is an ordinary call of the contextual name.
-        ("block (next)(input; proof)", false, false, false),
-        ("block pick().next(input; proof)", false, false, true),
+        ("blocks next(input; proof)", true, false, true),
+        ("suspends blocks next(input; proof)", true, true, true),
+        ("(blocks next(input; proof))", false, false, true),
+        // `blocks (callee)(args)` acknowledges a parenthesized runtime call,
+        // while `blocks(args)` is an ordinary call of the contextual name.
+        ("blocks (next)(input; proof)", false, false, true),
+        ("blocks(input; proof)", true, false, false),
+        ("blocks pick().next(input; proof)", false, false, true),
     ] {
         let source = format!("machine run(input: u32) -> u32 {{ transition {{ _ -> {target} }} }}");
         let parsed = crate::tests::parse_source(&source);
@@ -222,9 +224,9 @@ fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
                 if !block_marker {
                     let ExpressionNode::Call(callee) = parsed.expressions.expression(call.callee)
                     else {
-                        panic!("computed result of the ordinary block call: {target}")
+                        panic!("computed result of the ordinary blocks call: {target}")
                     };
-                    assert_eq!(callee.target.as_str(&parsed), "block");
+                    assert_eq!(callee.target.as_str(&parsed), "blocks");
                     assert!(!callee.operational_acknowledgement.acknowledges_block);
                     assert!(!callee.operational_acknowledgement.acknowledges_suspend);
                 }
@@ -500,7 +502,7 @@ fn atomic_spellings_are_ordinary_member_calls_through_parsing() {
         "compare_exchange_once",
     ] {
         let input = format!(
-            "data Operation = machine(key: u64, value: u64) -> u64 reaches none crashes none terminates; data Registry {{ {member}: Operation; }} machine call(registry: Registry) -> u64 {{ (registry.{member})(1u64, 42u64) }}"
+            "data Operation = machine(key: u64, value: u64) -> u64 reaches none; data Registry {{ {member}: Operation; }} machine call(registry: Registry) -> u64 {{ (registry.{member})(1u64, 42u64) }}"
         );
         let trees = crate::tests::parse_source(&input);
         assert!(trees.expressions.iter_expressions().any(|(_, node)| matches!(node, ExpressionNode::Call(call) if call.target.as_str(&trees) == member && call.arguments.count() == 2)));

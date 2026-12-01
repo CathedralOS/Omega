@@ -48,7 +48,7 @@ ensures result <= 80
     vector_bound::<NextLength, NextTotal>(next);
     NextTotal
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let nil [erased]: Vector<0, 0> = Vector::Nil;
     transition { _ -> consume(open_total::<0, 0, 1, 7>(nil)) }
     machine consume(total: u64) requires total <= 80 {

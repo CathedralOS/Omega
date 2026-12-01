@@ -10,7 +10,7 @@ use {system}/console.omg;
 // One bounded record: level, policy, nine row-major elevations, optional LF.
 // Examples: 10000020000 is a closed hill; 10000000000 is flat.
 machine main(context: @mutable |report|::Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let observed: |console|::LineReadResult = block |console|::Console::read_line(@mutable context.input[..]);
+    let observed: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable context.input[..]);
     transition observed {
         |console|::LineReadResult::LineComplete { count } -> line(context, count),
         |console|::LineReadResult::EndOfInput { count } -> eof(context, count),
@@ -70,5 +70,5 @@ machine main(context: @mutable |report|::Main) reaches |process_exit|::ProcessEx
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: |report|::Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

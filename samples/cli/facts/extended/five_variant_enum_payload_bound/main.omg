@@ -38,7 +38,7 @@ machine probe() -> u64 {
     verify_payload(res)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 40 {
         true -> done(),
         _ -> bad()

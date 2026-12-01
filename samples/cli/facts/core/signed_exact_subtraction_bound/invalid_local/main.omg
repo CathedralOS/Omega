@@ -22,7 +22,7 @@ machine evaluate() -> i32 {
     subtract_signed(79, 25)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i32 = evaluate();
     transition res == 15 {
         true -> done(),

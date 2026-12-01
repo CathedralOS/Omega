@@ -32,7 +32,7 @@ machine eval(packet: Packet) -> u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bounded: Packet = Packet::Bounded { payload: 24u64 };
     let empty: Packet = Packet::Empty {};
     let joined_bounded: Packet = choose(true, bounded, empty);

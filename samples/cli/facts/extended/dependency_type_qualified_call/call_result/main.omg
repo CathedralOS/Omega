@@ -17,7 +17,7 @@ ensures result.value == value
     |ops|::Wrapped { value: value }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: |ops|::Wrapped = produced(250u16);
     let right: |ops|::Wrapped = produced(10u16);
     let total: u64 = |ops|::describe(@left, @right);

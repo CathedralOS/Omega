@@ -16,7 +16,7 @@ data Collection {
 }
 
 machine main(collection: @mutable Collection) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let read: |console|::LineReadResult = block |console|::Console::read_line(@mutable collection.input[..]);
+    let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable collection.input[..]);
     transition read {
         |console|::LineReadResult::LineComplete { count } -> newline(collection, count),
         |console|::LineReadResult::EndOfInput { count } -> eof(collection, count),
@@ -54,5 +54,5 @@ machine main(collection: @mutable Collection) reaches |process_exit|::ProcessExi
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Collection;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

@@ -4,7 +4,7 @@ use {omega}/language/core/c_layout.omg;
 use {omega}/language/core/layout.omg;
 data Payload [copy] { first: u8; second: u64; last: u16; }
 Spread satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
@@ -15,7 +15,7 @@ Spread satisfies |layout|::FixedLayout<Payload> {
 data Record [copy] { first: u8; child: Payload; last: u16; }
 data Holder [copy] { value: |c_layout|::CLayout<Record>; }
 machine explicit(value: |c_layout|::CLayout<Record>) -> |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> { value }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable record: |c_layout|::CLayout<Record>;
     record.first = 17u8;
     record.child.first = 23u8;

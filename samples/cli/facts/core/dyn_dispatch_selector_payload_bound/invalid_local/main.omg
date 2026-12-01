@@ -25,7 +25,7 @@ AlternateEvaluator satisfies PayloadEvaluator {
     { alternate_value(base) }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: dyn PayloadEvaluator = ActualEvaluator as dyn PayloadEvaluator;
     let second: dyn PayloadEvaluator = AlternateEvaluator as dyn PayloadEvaluator;
     let first_at_ten: u64 = 88u64 - PayloadEvaluator::compute(first, 10u64);

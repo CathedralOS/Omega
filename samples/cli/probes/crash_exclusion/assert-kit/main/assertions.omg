@@ -1,8 +1,8 @@
 public boundary trait Assert {
-    machine check(ok: bool) reaches none crashes Trap;
+    machine check(ok: bool) reaches none crashes? Trap;
 }
 machine verify(ok: bool) -> bool
-crashes Trap
+crashes? Trap
 {
     transition ok { true -> pass(), false -> fail() }
     machine pass() -> bool { true }
@@ -11,7 +11,7 @@ crashes Trap
 public data CheckingAssert { }
 machine CheckingAssert::check(ok: bool)
 satisfies Assert::check
-crashes Trap
+crashes? Trap
 {
     let verdict: bool = verify(ok);
 }

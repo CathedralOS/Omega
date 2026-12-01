@@ -15,7 +15,7 @@ machine choose(value: f64 in Marked, pattern: f64 in Marked) -> u64 {
     transition { value == pattern -> 7, _ -> 11 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: f64 in Marked = 1.0;
     let direct: bool = compare(value, value);
     let matched: u64 = choose(value, value);

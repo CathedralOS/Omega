@@ -312,7 +312,7 @@ fn data_containing_itself_through_a_callable_is_refused_at_its_declaration() {
     // `BRANCHING`, which reaches itself through a callable's result.
     let source = program(
         "
-data Test = machine(value: Loop) -> bool reaches none crashes none terminates;
+data Test = machine(value: Loop) -> bool reaches none;
 
 data Loop {
     case End;
@@ -358,7 +358,7 @@ ensures
 /// Data with a child for every argument: a field holding a callable whose
 /// result is the data, a strictly positive occurrence.
 const BRANCHING: &str = "
-data Branch = machine(index: u64) -> Tree reaches none crashes none terminates;
+data Branch = machine(index: u64) -> Tree reaches none;
 
 data Tree {
     case Leaf;

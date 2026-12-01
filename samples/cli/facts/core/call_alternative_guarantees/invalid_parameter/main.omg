@@ -17,7 +17,7 @@ machine make(choice: Choice) -> Counter requires true {
     let selected: u8 = select(choice.left, choice.right);
     Counter { value: selected }
 }
-machine verify(left: Choice, right: Choice) crashes Trap {
+machine verify(left: Choice, right: Choice) crashes? Trap {
     let first: Counter = make(left);
     let second: Counter = make(right);
     transition total(first) == 212 && total(second) == 238 {
@@ -27,4 +27,4 @@ machine verify(left: Choice, right: Choice) crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() crashes Trap { verify(Choice { left: 17, right: 200 }, Choice { left: 200, right: 43 }); }
+machine main() crashes? Trap { verify(Choice { left: 17, right: 200 }, Choice { left: 200, right: 43 }); }

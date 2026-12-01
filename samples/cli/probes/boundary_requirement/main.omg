@@ -14,23 +14,23 @@ data ReceiptState {
 
 boundary trait ReceiptSettlement {
     machine settle(receipt: Receipt) -> i32
-    reaches none crashes none;
+    reaches none;
 }
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let empty: ReceiptState = ReceiptState::Empty;
     let live: ReceiptState = ReceiptState::Live { receipt: Receipt { code: -4 } };
     transition empty {
         ReceiptState::Empty -> settle_live(live),
         _ -> bad()
     }
-    machine settle_live(state: ReceiptState) crashes Trap {
+    machine settle_live(state: ReceiptState) crashes? Trap {
         transition state {
             ReceiptState::Live { receipt } -> finish(receipt),
             _ -> bad()
         }
     }
-    machine finish(receipt: Receipt) crashes Trap {
+    machine finish(receipt: Receipt) crashes? Trap {
         let code: i32 = ReceiptSettlement::settle(receipt);
         transition code == 4 { true -> done(), _ -> bad() }
     }

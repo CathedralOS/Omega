@@ -31,7 +31,7 @@ ensures
     95u64 - (joined as -WrittenBound)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = probe(true);
     transition diff == 60u64 {
         true -> done(),

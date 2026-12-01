@@ -17,7 +17,7 @@ machine walk<const Step: StepContract::step>(value: u64) -> u64
     Step(value)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: u64 = walk::<bump>(35);
     transition observed == 42u64 {
         true -> done(),

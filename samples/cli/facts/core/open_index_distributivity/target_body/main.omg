@@ -6,8 +6,8 @@
 domain<T, const I: u64> T::Indexed<I>;
 
 trait IndexSemiring {
-    machine + add(a: u64, b: u64) -> u64 terminates;
-    machine * multiply(a: u64, b: u64) -> u64 terminates;
+    machine + add(a: u64, b: u64) -> u64;
+    machine * multiply(a: u64, b: u64) -> u64;
     machine distribute(a: u64, b: u64, c: u64)
     ensures multiply(a, add(b, c)) == add(multiply(a, b), multiply(a, c));
 }
@@ -38,11 +38,11 @@ ensures times_index(a, plus_index(b, c)) == plus_index(times_index(a, b), times_
 Canonical satisfies IndexSemiring
 {
     machine add(a: u64, b: u64) -> u64
-    terminates {
+     {
         plus_index(a, b)
     }
     machine multiply(a: u64, b: u64) -> u64
-    terminates {
+     {
         times_index(a, b)
     }
     machine distribute(a: u64, b: u64, c: u64)
@@ -62,11 +62,11 @@ machine rearrange<const A: u64, const B: u64, const C: u64, Algebra satisfies In
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -74,7 +74,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -83,12 +83,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedObserve {
     machine observe() -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Observe satisfies SelectedObserve {
     machine observe() -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let raw: i64 = 41;
@@ -98,7 +98,7 @@ X86Observe satisfies SelectedObserve {
 
 ArmObserve satisfies SelectedObserve {
     machine observe() -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let raw: i64 = 41;
@@ -106,7 +106,7 @@ ArmObserve satisfies SelectedObserve {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let moved: i64 = SelectedObserve::observe();
     transition moved == 41 {
         true -> done(),
@@ -115,11 +115,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

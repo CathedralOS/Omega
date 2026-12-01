@@ -1,6 +1,6 @@
 use {depkit}/main.omg as kit;
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition |kit|::value() == 9 {
         true -> done(),
         false -> failed()

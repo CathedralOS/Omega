@@ -13,7 +13,7 @@ ensures |float|::to_bits(result) == 0xFF80_0123u32
 { |float|::from_bits(0xFF80_0123u32) }
 machine probe() -> u32 { consume(produce()) }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
 
     let presented: f32 = |float|::from_bits(0xFF80_0123u32);
     let quieted: u32 = |float|::to_bits(|float|::quiet::<f32>(presented));

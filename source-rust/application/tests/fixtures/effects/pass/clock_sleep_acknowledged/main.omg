@@ -5,6 +5,6 @@ use {system}/clock.omg;
 // it `blocks` and the call writes `block`. Its twin under
 // `fail/effects/clock_sleep_unacknowledged` omits only that marker.
 machine entry_start() reaches |process_exit|::ProcessExit + |clock|::Clock {
-    block |clock|::Clock::sleep(200);
+    blocks? |clock|::Clock::sleep(200);
     |process_exit|::ProcessExit::exit_process(70);
 }

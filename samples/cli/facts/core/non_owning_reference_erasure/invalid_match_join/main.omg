@@ -9,7 +9,7 @@ machine write(first: @write Storage in Issued, second: @write Storage in Issued,
     let view: @write Storage in Reissued = match choose { true -> first as @write Storage in Reissued, false -> second as @write Storage in Reissued };
     view.value = 73;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable storage: Storage in Issued = issue(0);
     let mutable spare: Storage in Issued = issue(0);
     write(@write storage, @write spare, true);

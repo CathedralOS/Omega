@@ -47,7 +47,7 @@ public data RegisterStorage = |layout|::LayoutStorage<Registers, RegisterLayout>
 
 public RegisterLayout satisfies |layout|::FixedLayout<Registers> {{
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {{
+    reaches none {{
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
         entries[1] = |layout|::FieldEntry {{ key: schema.fields[1].key, representation: |layout|::FieldPlan::At {{ offset: 4 }} }};
@@ -57,7 +57,7 @@ public RegisterLayout satisfies |layout|::FixedLayout<Registers> {{
 
 public RegisterAccess satisfies |layout|::AccessPolicy {{
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {{
+    reaches none {{
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only {{ routes: [|reflect|::callable(run_registers)] }});
         |access|::allow_writers(@mutable plan, |reflect|::field(Registers::status), []);
         |access|::allow_readers(@mutable plan, |reflect|::field(Registers::transmit), []);
@@ -72,7 +72,7 @@ machine run_registers(view: @mutable RegisterStorage in Registers::Placed) -> u3
 }}
 
 public boundary trait RegisterEntry {{
-    machine start(view: @mutable RegisterStorage in Registers::Placed) -> u32 reaches none crashes none;
+    machine start(view: @mutable RegisterStorage in Registers::Placed) -> u32 reaches none;
 }}
 
 public RegisterEntryImpl satisfies RegisterEntry {{

@@ -12,7 +12,7 @@ requires $counter == 0
 
 data Pair { chosen: Slot; other: Slot; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pair: Pair = Pair {
         chosen: Slot::Present { value: [17, 0, 5, 6] },
         other: Slot::Present { value: [0, 0, 8, 9] }

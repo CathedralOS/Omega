@@ -2,7 +2,7 @@
 // Expected diagnostic: owned storage is used after its value was transferred or consumed in machine `receive`
 public data Division { quotient: i64; remainder: i64; }
 public boundary trait IntegerDivision {
- machine divide(numerator: i64, denominator: i64) -> Division reaches none crashes none;
+ machine divide(numerator: i64, denominator: i64) -> Division reaches none;
 }
 
 machine consume(first: Division, copied: Division) -> bool reaches IntegerDivision {
@@ -16,7 +16,7 @@ const NUMERATOR: i64 = -70000000000;
 const DENOMINATOR: i64 = 3;
 machine observe() -> bool reaches IntegerDivision { receive(IntegerDivision::divide(NUMERATOR, DENOMINATOR)) }
 
-machine main() reaches IntegerDivision crashes Trap {
+machine main() reaches IntegerDivision crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

@@ -19,12 +19,12 @@ machine valid(value: @Subject) -> bool {
     }
 }
 machine forward<'a, 'items>(value: @'a mutable Subject<'items>) -> @'a mutable Subject<'items> { value }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: [u8; 2] = [11u8, 29u8];
     let second: [u8; 2] = [31u8, 47u8];
     exercise(@first, @second);
 }
-machine exercise<'source>(first: @'source [u8; 2], second: @'source [u8; 2]) crashes Trap {
+machine exercise<'source>(first: @'source [u8; 2], second: @'source [u8; 2]) crashes? Trap {
     let mutable subject: Subject<'source> = Subject { items: @first[..] };
     update(forward(@mutable subject), second);
     transition valid(@subject) && first[0u64] == 11u8 && second[1u64] == 47u8 { true -> done(), false -> bad() }

@@ -5,7 +5,7 @@ requires words.length <= 0xffff_ffff_ffff_ffffu64
     let bytes: @[u8] = words as @[u8];
     bytes
 }
-machine inspect(bytes: @[u8]) crashes Trap {
+machine inspect(bytes: @[u8]) crashes? Trap {
     transition bytes.length == 8 {
         true -> check(bytes),
         _ -> bad()
@@ -19,7 +19,7 @@ machine inspect(bytes: @[u8]) crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let words: [u32; 2] = [0x01020304u32, 0x05060708u32];
     let bytes: @[u8] = as_bytes(@words[..]);
     inspect(bytes);
@@ -27,7 +27,7 @@ machine main() crashes Trap {
     let tail_bytes: @[u8] = as_bytes(tail);
     inspect_tail(tail_bytes);
 }
-machine inspect_tail(bytes: @[u8]) crashes Trap {
+machine inspect_tail(bytes: @[u8]) crashes? Trap {
     transition bytes.length == 4 {
         true -> check(bytes),
         _ -> bad()

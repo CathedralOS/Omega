@@ -13,7 +13,7 @@ machine verify_shifted(shifted: i64) -> i64
     shifted - 75
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: i64 = 296;
     let shifted: i64 = compute_shift(val);
     let joined: i64 = match true {

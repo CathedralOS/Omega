@@ -32,7 +32,7 @@ machine repair(holder: @mutable Holder, succeed: bool) {
     let second: Outcome = attempt(detached, succeed, observe(@mutable holder.sibling));
     holder.tokens[first_slot()] = recover(second);
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { tokens: [Token { value: 42 }, Token { value: 7 }], sibling: 7 };
     repair(@mutable holder, false);
     repair(@mutable holder, true);

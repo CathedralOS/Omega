@@ -147,7 +147,7 @@ fn importing_a_constrained_trait_only_needs_the_clients_dependency_edge() {
         client,
         "
         public boundary trait Leaf: |policy|::Planned<Simple> {
-            machine ping() reaches none crashes none;
+            machine ping() reaches none;
         }
         public Simple satisfies |policy|::Policy { machine description() -> u32 { 0 } }",
     );
@@ -196,8 +196,8 @@ fn an_entryless_checked_product_publishes_reopenable_psi() {
     let (files, root) = captured(
         package,
         "const VALUE: u32 = value();
-        machine value() -> u32 crashes none { 17 }
-        machine main() -> u32 crashes none { VALUE }",
+        machine value() -> u32 { 17 }
+        machine main() -> u32 { VALUE }",
     );
     let program = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
     let bytes = program.to_bytes();
@@ -313,7 +313,7 @@ fn a_copied_record_does_not_keep_its_slice_cursor_live() {
                 transition { _ -> total(@rows[1..], sum +% row.value) }
             }
         }
-        public machine main() crashes Trap {
+        public machine main() crashes? Trap {
             let rows: [Row; 3] = [Row { value: 4 }, Row { value: 5 }, Row { value: 6 }];
             let sum: u64 = total(@rows[..], 0u64);
             transition sum == 15 { true -> done(), _ -> wrong() }
@@ -335,11 +335,11 @@ fn a_copied_record_does_not_keep_its_slice_cursor_live() {
 fn loop_specializations_publish_the_reach_of_their_emitted_calls() {
     let package = PackageKeyIdentity::from_digest([0xa6; 32]).unwrap();
     let source = r#"
-        boundary trait Signal { machine touch() reaches Signal crashes none; }
-        trait Step { machine apply() terminates; }
+        boundary trait Signal { machine touch() reaches Signal; }
+        trait Step { machine apply(); }
         machine selected() satisfies Step::apply reaches Signal {}
         machine ordinary() reaches Signal {}
-        machine walk<const F: Step::apply>(items: @[u8]) terminates
+        machine walk<const F: Step::apply>(items: @[u8])
         terminates by items -> Slice::Length {
             transition items.length > 0 { true -> head(items), _ -> done() }
             machine head(items: @[u8]) requires items.length > 0 {
@@ -507,7 +507,7 @@ fn a_nested_machine_inherits_its_enclosing_nominal_callback_contract() {
     let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
     let client = r#"
         public trait Step<Element> {
-            machine apply(item: @mutable Element) terminates;
+            machine apply(item: @mutable Element);
         }
         public machine visit<Element, const Run: Step<Element>::apply>(items: @mutable [Element]) {
             transition items.length > 0 { true -> done(), _ -> done() }
@@ -554,7 +554,7 @@ fn a_nominal_callback_uses_the_values_of_its_closed_trait_indices() {
         let (files, root) = captured(package, &source);
         compile(product(files, root, package, &[]).unwrap(), None)
     };
-    let seven = "reaches none crashes none terminates { 7u64 }";
+    let seven = "reaches none terminates { 7u64 }";
     for (supplied, required) in [("size()", "7u64"), ("7u64", "size()"), ("size()", "size()")] {
         check("const N: u64", supplied, required, seven)
             .expect("equal closed arguments select the same requirement");
@@ -645,9 +645,9 @@ fn a_nested_generic_callback_can_update_a_plain_record() {
     let package = PackageKeyIdentity::from_digest([0x76; 32]).unwrap();
     let source = r#"
         data Item { value: i32; }
-        trait Modify<T> { machine apply(value: @mutable T) terminates; }
+        trait Modify<T> { machine apply(value: @mutable T); }
         machine mark(item: @mutable Item) satisfies Modify<Item>::apply { item.value = 42; }
-        machine invoke<T, const F: Modify<T>::apply>(item: @mutable T) terminates {
+        machine invoke<T, const F: Modify<T>::apply>(item: @mutable T) {
             child(item)
             machine child(item: @mutable T) { F(item); }
         }
@@ -685,9 +685,9 @@ fn a_nested_machine_uses_the_applied_callback_from_its_lexical_scope() {
     let source = r#"
         data Item { value: i32; }
         data OtherItem { value: i32; }
-        trait Get<T> { machine receive(value: i32) -> i32 terminates; }
+        trait Get<T> { machine receive(value: i32) -> i32; }
         machine get(value: i32) -> i32 satisfies Get<Item>::receive { value }
-        machine read<T, const F: Get<T>::receive>(value: i32) -> i32 terminates {
+        machine read<T, const F: Get<T>::receive>(value: i32) -> i32 {
             child(value)
             machine child(value: i32) -> i32 { F(value) }
         }
@@ -735,7 +735,7 @@ fn a_requirement_reads_nested_nominal_arguments_in_its_own_type_scope() {
         data Writing {}
         data Stamp<T> { value: u32; }
         boundary trait Echo<T> {
-            machine carry(input: Stamp<Stamp<T>>) -> Stamp<Stamp<T>> reaches none crashes none;
+            machine carry(input: Stamp<Stamp<T>>) -> Stamp<Stamp<T>> reaches none;
         }
         First satisfies Echo<Reading> {
             machine carry(input: Stamp<Stamp<Reading>>) -> Stamp<Stamp<Reading>> { input }
@@ -777,7 +777,7 @@ fn a_requirement_keeps_its_domain_index_inside_a_record_result() {
         data Receipt<T> { value: T; }
         boundary trait Forward<P> {
             machine pass(input: Receipt<Token in Issued<P>>) -> Receipt<Token in Issued<P>>
-                reaches none crashes none;
+                reaches none;
         }
         Reader satisfies Forward<Read> {
             machine pass(input: Receipt<Token in Issued<Read>>) -> Receipt<Token in Issued<Read>> { input }
@@ -812,15 +812,15 @@ fn a_requirement_keeps_its_domain_index_inside_a_record_result() {
 fn inherited_provider_methods_keep_the_declaring_application_and_result() {
     let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
     let source = "public boundary trait Reading<T> {
-            machine read() -> T reaches none crashes none;
+            machine read() -> T reaches none;
         }
         public boundary trait OpenChild<T>: Reading<T> {}
         public boundary trait Narrow: Reading<u32> {}
         public NarrowSupply satisfies Narrow {
-            machine read() -> u32 reaches none crashes none { 17u32 }
+            machine read() -> u32 reaches none { 17u32 }
         }
         public WideSupply satisfies Reading<u64> {
-            machine read() -> u64 reaches none crashes none { 29u64 }
+            machine read() -> u64 reaches none { 29u64 }
         }";
     let (files, root) = captured(package, source);
     let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
@@ -852,8 +852,8 @@ fn inherited_provider_methods_keep_the_declaring_application_and_result() {
     }
 
     let wrong = source.replace(
-        "-> u32 reaches none crashes none { 17u32 }",
-        "-> u64 reaches none crashes none { 17u64 }",
+        "-> u32 reaches none { 17u32 }",
+        "-> u64 reaches none { 17u64 }",
     );
     let (files, root) = captured(package, &wrong);
     assert!(compile(product(files, root, package, &[]).unwrap(), None).is_err());
@@ -863,13 +863,13 @@ fn inherited_provider_methods_keep_the_declaring_application_and_result() {
 fn selected_requirement_reach_keeps_its_receiver_arguments() {
     let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
     let source = "public boundary trait Reading<T> {
-            machine read() -> u64 reaches Reading<T> crashes none;
+            machine read() -> u64 reaches Reading<T>;
         }
         public Narrow satisfies Reading<u32> {
-            machine read() -> u64 reaches none crashes none { 17u64 }
+            machine read() -> u64 reaches none { 17u64 }
         }
         public Wide satisfies Reading<u64> {
-            machine read() -> u64 reaches none crashes none { 29u64 }
+            machine read() -> u64 reaches none { 29u64 }
         }";
     let (files, root) = captured(package, source);
     let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
@@ -893,12 +893,12 @@ fn selected_requirement_reach_keeps_its_receiver_arguments() {
 fn const_service_terms_are_values_in_the_callers_scope() {
     let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
     let source = "public boundary trait Sensor<const Id: u64> {
-            machine read() -> u64 reaches none crashes none;
+            machine read() -> u64 reaches none;
         }
         public boundary trait Reader {
-            machine poll() reaches Sensor<17u64> + Sensor<29u64> invokes Sensor<17u64> crashes none;
+            machine poll() reaches Sensor<17u64> + Sensor<29u64> invokes Sensor<17u64>;
         }
-        public machine published() reaches Sensor<17u64> + Sensor<29u64> invokes Sensor<17u64> crashes none {}";
+        public machine published() reaches Sensor<17u64> + Sensor<29u64> invokes Sensor<17u64> {}";
     let (files, root) = captured(package, source);
     let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
     let module = artifact.semantic_module();
@@ -925,11 +925,11 @@ fn const_service_terms_are_values_in_the_callers_scope() {
 fn a_generic_call_forwards_the_callers_const_service_argument() {
     let package = PackageKeyIdentity::from_digest([0x72; 32]).unwrap();
     let source = "public boundary trait Sensor<const Id: u64> {
-            machine read() -> u64 reaches Sensor<Id> crashes none;
+            machine read() -> u64 reaches Sensor<Id>;
         }
-        public machine poll<const K: u64>() -> u64 reaches Sensor<K> crashes none { Sensor::<K>::read() }
-        public machine first() -> u64 reaches Sensor<17u64> crashes none { poll::<17u64>() }
-        public machine second() -> u64 reaches Sensor<29u64> crashes none { poll::<29u64>() }";
+        public machine poll<const K: u64>() -> u64 reaches Sensor<K> { Sensor::<K>::read() }
+        public machine first() -> u64 reaches Sensor<17u64> { poll::<17u64>() }
+        public machine second() -> u64 reaches Sensor<29u64> { poll::<29u64>() }";
     let (files, root) = captured(package, source);
     compile(product(files, root, package, &[]).unwrap(), None).unwrap();
 
@@ -947,17 +947,17 @@ fn applied_service_reaches_none_and_transitive_parent_closure() {
     let source = r#"
         public trait Ordinary<const Id: u64> {}
         public boundary trait Parent<const Id: u64> {
-            machine ping() reaches Parent<Id> crashes none;
+            machine ping() reaches Parent<Id>;
         }
         public boundary trait Child<const Id: u64>: Parent<0u64> + Ordinary<Id> {}
         public boundary trait GrandChild<const Id: u64>: Child<Id> + Ordinary<Id> {}
         public boundary trait Silent<const Id: u64> {
-            machine total() -> u64 reaches none crashes none;
+            machine total() -> u64 reaches none;
         }
-        public machine quiet_caller() -> u64 reaches none crashes none {
+        public machine quiet_caller() -> u64 reaches none {
             Silent::<17u64>::total()
         }
-        public machine closed_parent_caller() reaches GrandChild<17u64> crashes none {
+        public machine closed_parent_caller() reaches GrandChild<17u64> {
             Parent::<0u64>::ping();
         }
     "#;
@@ -989,8 +989,7 @@ fn applied_service_reaches_none_and_transitive_parent_closure() {
 #[test]
 fn recursion_substitutes_a_forwarded_callbacks_published_reach() {
     let package = PackageKeyIdentity::from_digest([0x7a; 32]).unwrap();
-    let source =
-        "boundary trait Feed { machine load() -> u32 reaches Feed crashes none terminates; }
+    let source = "boundary trait Feed { machine load() -> u32 reaches Feed terminates; }
         trait Number { machine answer() -> u32 terminates; }
         machine seven() -> u32 satisfies Number::answer reaches none { 7u32 }
         machine repeat<const F: Number::answer>(count: u32) -> u32 {
@@ -1047,7 +1046,7 @@ fn invocation_ceiling_follows_callable_parameter_aliases() {
     let package = PackageKeyIdentity::from_digest([0x61; 32]).unwrap();
     let check = |ceiling: &str, body: &str| {
         let source = format!(
-            "data Callback = machine() -> u64 reaches none crashes none;
+            "data Callback = machine() -> u64 reaches none;
              machine forward(selected: Callback) -> u64 invokes selected {{ selected() }}
              machine probe(other: Callback, selected: Callback) -> u64 {ceiling} {{ {body} }}"
         );
@@ -1102,7 +1101,7 @@ fn a_transition_calls_the_lexical_value_with_its_declared_arguments() {
     let package = PackageKeyIdentity::from_digest([0x61; 32]).unwrap();
     let check = |kind: &str, body: &str| {
         let source = format!(
-            "data Read = machine(value: u8) -> u8 reaches none crashes none;
+            "data Read = machine(value: u8) -> u8 reaches none;
              machine read(value: bool) -> u8 {{ 0u8 }}
              machine probe(read: {kind}) -> u8 {{ {body} }}"
         );
@@ -1539,7 +1538,7 @@ fn an_erased_array_argument_still_requires_an_integer_extent() {
     for (declarations, formals, extent) in [
         ("", "", "3"),
         ("const N: u8 = 3u8;", "", "N"),
-        ("machine size() -> u8 crashes none { 3u8 }", "", "size()"),
+        ("machine size() -> u8 { 3u8 }", "", "size()"),
         ("", "<const N: u8>", "N"),
         ("data Width = u8;", "<const N: Width>", "N"),
     ] {
@@ -1547,11 +1546,7 @@ fn an_erased_array_argument_still_requires_an_integer_extent() {
     }
     for (declarations, formals, extent) in [
         ("", "", "false"),
-        (
-            "machine size() -> bool crashes none { false }",
-            "",
-            "size()",
-        ),
+        ("machine size() -> bool { false }", "", "size()"),
         ("", "<const N: bool>", "N"),
         ("data Flag = bool;", "<const N: Flag>", "N"),
     ] {
@@ -1593,7 +1588,7 @@ machine other(values: @[u8; |west|::N]) -> u8 { triple(values) }";
         ] {
             let text = format!(
                 "public const N: u64 = extent();
-                machine extent() -> u64 crashes none {{ {value}u64 }}"
+                machine extent() -> u64 {{ {value}u64 }}"
             );
             modules.push(
                 files
@@ -1650,11 +1645,11 @@ machine other(values: @[u8; |west|::N]) -> u8 { triple(values) }";
 #[test]
 fn parser_output_must_cover_the_exact_captured_files() {
     let package = PackageKeyIdentity::from_digest([0x73; 32]).unwrap();
-    let original = "machine main() -> u32 crashes none { 3 }";
+    let original = "machine main() -> u32 { 3 }";
     let (files, root) = captured(package, original);
 
     let mut edited = product(files.clone(), root, package, &[]).unwrap();
-    let (replacement, _) = captured(package, "machine main() -> u32 crashes none { 4 }");
+    let (replacement, _) = captured(package, "machine main() -> u32 { 4 }");
     edited.parsed.files = Arc::new(replacement);
     let errors = compile(edited, None).unwrap_err();
     assert!(
@@ -1693,7 +1688,7 @@ fn a_published_machine_address_follows_its_logical_file_across_checkouts() {
             checkout,
             package,
             filename,
-            "public machine read() -> u8 reaches none crashes none { 7u8 }",
+            "public machine read() -> u8 reaches none { 7u8 }",
         );
         let artifact = compile(product(files, root, package, &[]).unwrap(), None).unwrap();
         let reopened =
@@ -2497,14 +2492,14 @@ fn a_file_qualified_domain_still_requires_its_declared_carrier() {
 #[test]
 fn the_order_files_are_met_in_does_not_change_the_published_psi() {
     let package = PackageKeyIdentity::from_digest([0x63; 32]).unwrap();
-    let main = "machine main() -> u16 crashes none {
+    let main = "machine main() -> u16 {
             let low: u8 = |a|::alpha(|a|::Alpha { v: 3u8 });
             |b|::beta(|b|::Beta { w: 4u16 })
         }";
     let a = "public data Alpha { v: u8; }
-        public machine alpha(x: Alpha) -> u8 crashes none { x.v }";
+        public machine alpha(x: Alpha) -> u8 { x.v }";
     let b = "public data Beta { w: u16; }
-        public machine beta(y: Beta) -> u16 crashes none { y.w }";
+        public machine beta(y: Beta) -> u16 { y.w }";
     let publish = |order: [(&str, &str, &str); 2]| {
         let (mut files, root) = captured(package, main);
         let mut imported = Vec::new();

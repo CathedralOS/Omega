@@ -52,7 +52,7 @@ machine exercise(select: bool) -> u64 {
     machine checked(amount: u64) -> u64 { amount }
     machine wrong_arm() -> u64 { 0 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u64 = exercise(true);
     let second: u64 = exercise(false);
     transition first == 29 && second == 29 { true -> done(), _ -> bad() }

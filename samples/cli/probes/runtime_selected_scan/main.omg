@@ -59,7 +59,7 @@ machine observed(found: |option|::Optional<@i32>) -> i32 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let values: [i32; 5] = [-3, 7, 0, -1, 9];
     let mutable selected: dyn Scan<i32> = AtLeast as dyn Scan<i32>;
     let high: |option|::Optional<@i32> = scan(selected, @values, 6);

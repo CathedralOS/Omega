@@ -27,7 +27,7 @@ machine forward(chosen: @i64, spare: @i64) -> i64 {
     apply(chosen, spare)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let chosen: i64 = 17;
     let spare: i64 = 5;
     let observed: i64 = forward(@chosen, @spare);

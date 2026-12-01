@@ -11,7 +11,7 @@ MarkEquality satisfies |equality|::Equatable<Mark> {
 }
 data Marked [copy] { mark: Mark; }
 MarkedEquality satisfies |equality|::Equatable<Marked> { }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: LocalPoint = Point { nested: |points|::Point { x: 17 } };
     let b: LocalPoint = Point { nested: |points|::Point { x: 17 } };
     let c: LocalPoint = Point { nested: |points|::Point { x: 19 } };

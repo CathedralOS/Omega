@@ -10,7 +10,7 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 machine windows_filesystem_read_dir_count(path: @[u8] in |paths|::Path) -> |filesystem|::IoResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
 {
-    let result: |win_fs|::WindowsDirectoryCountResult = block |win_fs|::WindowsFilesystemHost::directory_count(path);
+    let result: |win_fs|::WindowsDirectoryCountResult = blocks? |win_fs|::WindowsFilesystemHost::directory_count(path);
     transition result {
         |win_fs|::WindowsDirectoryCountResult::Count { count } -> (|filesystem|::IoResult::Ok { count: count }),
         |win_fs|::WindowsDirectoryCountResult::Error { code } -> (|filesystem|::IoResult::Error { kind: |errors|::windows_filesystem_error(code) })
@@ -20,7 +20,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 machine windows_filesystem_read_dir_is_empty(path: @[u8] in |paths|::Path) -> |filesystem|::EmptyResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
 {
-    let result: |win_fs|::WindowsDirectoryCountResult = block |win_fs|::WindowsFilesystemHost::directory_has_entry(path);
+    let result: |win_fs|::WindowsDirectoryCountResult = blocks? |win_fs|::WindowsFilesystemHost::directory_has_entry(path);
     transition result {
         |win_fs|::WindowsDirectoryCountResult::Error { code } -> (|filesystem|::EmptyResult::Error { kind: |errors|::windows_filesystem_error(code) }),
         |win_fs|::WindowsDirectoryCountResult::Count { count } -> from_count(count)
@@ -40,7 +40,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 machine windows_filesystem_read_dir_nth(path: @[u8] in |paths|::Path, ordinal: u64) -> |filesystem|::DirEntryResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
-    let result: |win_fs|::WindowsDirectoryEntryResult = block |win_fs|::WindowsFilesystemHost::directory_nth(path, ordinal);
+    let result: |win_fs|::WindowsDirectoryEntryResult = blocks? |win_fs|::WindowsFilesystemHost::directory_nth(path, ordinal);
     transition result {
         |win_fs|::WindowsDirectoryEntryResult::Error { code } -> (|filesystem|::DirEntryResult::Error { kind: |errors|::windows_filesystem_error(code) }),
         |win_fs|::WindowsDirectoryEntryResult::End -> |filesystem|::DirEntryResult::End,

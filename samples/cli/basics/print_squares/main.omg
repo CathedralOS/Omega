@@ -31,60 +31,60 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     |console|::Console::write_line("print_squares: the squares 1..9 printed as 3-digit decimal text");
     main.out = "XXX" as +Ascii;
     main.k = 1 as +Wrapping;
-    transition { _ -> block outer(main) }
+    transition { _ -> blocks? outer(main) }
 
-    machine outer(main: @mutable Main) {
-        transition main.k <= 9 { true -> block compute_sq(main), _ -> block finish(main) }
+    machine outer(main: @mutable Main) blocks? {
+        transition main.k <= 9 { true -> blocks? compute_sq(main), _ -> blocks? finish(main) }
     }
-    machine compute_sq(main: @mutable Main) {
+    machine compute_sq(main: @mutable Main) blocks? {
         main.sq = main.k * main.k;
         main.place = 100 as +Wrapping;
         main.p = 0;
-        transition { _ -> block itoa_loop(main) }
+        transition { _ -> blocks? itoa_loop(main) }
     }
     // `place` reaches 0 only after the third digit; the guard states that
     // nonzero divisor for `digit_div`'s Wrapping division.
-    machine itoa_loop(main: @mutable Main) {
-        transition main.p < 3 && main.place != 0 { true -> block digit_div(main), _ -> block print_row(main) }
+    machine itoa_loop(main: @mutable Main) blocks? {
+        transition main.p < 3 && main.place != 0 { true -> blocks? digit_div(main), _ -> blocks? print_row(main) }
     }
-    machine digit_div(main: @mutable Main) {
+    machine digit_div(main: @mutable Main) blocks? {
         main.d = main.sq / main.place;
-        transition { _ -> block digit_mod(main) }
+        transition { _ -> blocks? digit_mod(main) }
     }
-    machine digit_mod(main: @mutable Main) {
+    machine digit_mod(main: @mutable Main) blocks? {
         main.d = main.d % 10;
-        transition { _ -> block digit_write(main) }
+        transition { _ -> blocks? digit_write(main) }
     }
-    machine digit_write(main: @mutable Main) {
+    machine digit_write(main: @mutable Main) blocks? {
         main.ch = main.d + 48;
         main.byte = |numeric_conversion|::narrow_u32_to_u8_wrapping(main.ch as -Wrapping);
         transition main.byte < 0x80 && main.p < 3 {
-            true -> block digit_store(main),
-            _ -> block bad(main)
+            true -> blocks? digit_store(main),
+            _ -> blocks? bad(main)
         }
     }
-    machine digit_store(main: @mutable Main) {
+    machine digit_store(main: @mutable Main) blocks? {
         (@mutable main.out as -Ascii)[main.p] = main.byte;
         main.place = main.place / 10;
         main.p = main.p + 1;
-        transition { _ -> block itoa_loop(main) }
+        transition { _ -> blocks? itoa_loop(main) }
     }
-    machine print_row(main: @mutable Main) {
+    machine print_row(main: @mutable Main) blocks? {
         |console|::Console::write_line((@main.out as -Ascii)[..]);
         main.k = main.k + 1;
-        transition { _ -> block outer(main) }
+        transition { _ -> blocks? outer(main) }
     }
 
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: 9 squares printed, ending at 081 (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) {
+    machine bad(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: a computed digit char left ASCII (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(1);
     }
 }
@@ -92,5 +92,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

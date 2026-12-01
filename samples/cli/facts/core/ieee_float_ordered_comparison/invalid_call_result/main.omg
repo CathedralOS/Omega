@@ -22,7 +22,7 @@ machine probe(reading: Reading) -> i32 {
     verify_window(source(reading))
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let reading: Reading = Reading { value: 2.0 };
     transition probe(reading) == 0 {
         true -> done(),

@@ -16,7 +16,7 @@ ensures result >= Base + 4
     selected::<([Base, Base + 4]), Selected<([Base, Base + 3])>>()
 }
 data Envelope { before: u64; value: u64; after: u64; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let envelope: Envelope = Envelope { before: 13, value: construct::<3>(), after: 17 };
     let value: u64 = envelope.value;
     let difference: u64 = value - 7;
