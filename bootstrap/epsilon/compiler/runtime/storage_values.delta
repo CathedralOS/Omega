@@ -16,3 +16,7 @@
 (data EpsilonCompiledEffectStep
   (EpsilonContinueEffect EpsilonRuntimeStore Bytes)
   (EpsilonStopEffect EpsilonEvaluatorOutcome))
+
+(data EpsilonCompiledSumMatch
+  (EpsilonCompiledSumMatched EpsilonRuntimePayloads)
+  (EpsilonCompiledSumMissed))

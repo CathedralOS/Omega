@@ -159,23 +159,73 @@
     ((EpsilonNegateExpression start end operand) (EpsilonDeltaInternal start))
     ((EpsilonBinaryExpression start end operator operatorStart operatorEnd left right) (EpsilonDeltaInternal start))))
 
+(def epsilon_delta_stored_case_payloads ((arguments EpsilonExpressionList)) Bytes
+  (match arguments
+    (NoEpsilonExpressions "NoEpsilonRuntimePayloads")
+    ((MoreEpsilonExpressions expression rest)
+      (epsilon_emit_call "MoreEpsilonRuntimePayloads"
+        (epsilon_emit_spaced (epsilon_emit_generated "value" (epsilon_expression_start expression))
+          (epsilon_delta_stored_case_payloads rest))))))
+
+; Evaluate each payload argument left to right and check its storage obligation
+; before the next argument runs so ByteRange traps retain preceding output.
+(def epsilon_delta_stored_case_arguments ((context EpsilonDeltaContext)
+  (caseValue Bytes) (allArguments EpsilonExpressionList)
+  (parameters EpsilonParameterList) (arguments EpsilonExpressionList)
+  (coordinate Int) (store Bytes) (output Bytes)) EpsilonDeltaCompilation
+  (match parameters
+    (NoEpsilonParameters
+      (match arguments
+        (NoEpsilonExpressions
+          (let value Bytes (epsilon_emit_call "EpsilonRuntimeSumValue"
+            (epsilon_emit_spaced caseValue (epsilon_delta_stored_case_payloads allArguments)))
+            (EpsilonDeltaCompiled (epsilon_emit_call "EpsilonEvaluatorValue"
+              (epsilon_emit_stored_fields value "NoEpsilonRuntimePlace" store output)))))
+        ((MoreEpsilonExpressions expression rest)
+          (EpsilonDeltaInternal (epsilon_expression_start expression)))))
+    ((MoreEpsilonParameters parameter remainingParameters)
+      (match arguments
+        (NoEpsilonExpressions (EpsilonDeltaInternal coordinate))
+        ((MoreEpsilonExpressions expression rest)
+          (match parameter
+            ((EpsilonParameterSyntax paramStart paramEnd paramName paramType)
+              (let argStart Int (epsilon_expression_start expression)
+                (match (epsilon_delta_stored_expression context expression store output)
+                  ((EpsilonDeltaCompiled text)
+                    (match (epsilon_delta_stored_case_arguments context caseValue allArguments
+                      remainingParameters rest coordinate
+                      (epsilon_emit_generated "store" argStart)
+                      (epsilon_emit_generated "output" argStart))
+                      ((EpsilonDeltaCompiled continuation)
+                        (match context
+                          ((EpsilonDeltaContextAt source catalog references declaration)
+                            (EpsilonDeltaCompiled (epsilon_emit_stored_checked_value_then
+                              (epsilon_delta_type_descriptor source catalog paramType)
+                              argStart text continuation)))))
+                      ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                      ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                      ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                  ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))))
+
 ; A resolved case span identifies one member of one checked sum. Construct
-; nullary values directly; a payload needs its individual storage checks.
-(def epsilon_delta_stored_case ((member EpsilonDataMember) (coordinate Int)
+; nullary and payload values with the same checked storage order as the evaluator.
+(def epsilon_delta_stored_case ((context EpsilonDeltaContext) (member EpsilonDataMember)
+  (arguments EpsilonExpressionList) (coordinate Int)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
-  (match member
-    ((EpsilonFieldMember start end name fieldType) (EpsilonDeltaInternal coordinate))
-    ((EpsilonCaseMember start end name payload)
-      (match (epsilon_optional_payload_parameters payload)
-        ((MoreEpsilonParameters parameter rest) (EpsilonDeltaUnsupported coordinate))
-        (NoEpsilonParameters
-          (let resolved Bytes (epsilon_emit_call "EpsilonResolvedSumCaseSyntax"
-            (epsilon_emit_spaced (epsilon_delta_span start end)
-              (epsilon_emit_spaced (epsilon_delta_name_descriptor name) "NoEpsilonParameters")))
-            (let value Bytes (epsilon_emit_call "EpsilonRuntimeSumValue"
-              (epsilon_emit_spaced resolved "NoEpsilonRuntimePayloads"))
-              (EpsilonDeltaCompiled (epsilon_emit_call "EpsilonEvaluatorValue"
-                (epsilon_emit_stored_fields value "NoEpsilonRuntimePlace" store output))))))))))
+  (match context
+    ((EpsilonDeltaContextAt source catalog references declaration)
+      (match member
+        ((EpsilonFieldMember start end name fieldType) (EpsilonDeltaInternal coordinate))
+        ((EpsilonCaseMember start end name payload)
+          (let parameters EpsilonParameterList (epsilon_optional_payload_parameters payload)
+            (let resolved Bytes (epsilon_emit_call "EpsilonResolvedSumCaseSyntax"
+              (epsilon_emit_spaced (epsilon_delta_span start end)
+                (epsilon_emit_spaced (epsilon_delta_name_descriptor name)
+                  (epsilon_delta_parameters_descriptor source catalog parameters))))
+              (epsilon_delta_stored_case_arguments context resolved arguments
+                parameters arguments coordinate store output))))))))
 
 (def epsilon_delta_stored_resolved_call ((context EpsilonDeltaContext)
   (expression EpsilonExpression) (base EpsilonExpression) (arguments EpsilonExpressionList)
@@ -199,7 +249,7 @@
             ((EpsilonResolvedBoundaryMachineCallable owner member)
               (epsilon_delta_stored_boundary_call context member base arguments store output))
             ((EpsilonResolvedConstructorCallable owner member)
-              (epsilon_delta_stored_case member (epsilon_expression_start expression) store output))))))))
+              (epsilon_delta_stored_case context member arguments (epsilon_expression_start expression) store output))))))))
 
 (def epsilon_delta_stored_call ((context EpsilonDeltaContext)
   (expression EpsilonExpression) (base EpsilonExpression) (arguments EpsilonExpressionList)

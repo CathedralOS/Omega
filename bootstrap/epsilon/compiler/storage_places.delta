@@ -47,6 +47,56 @@
       (epsilon_emit_call "EpsilonViewType" (epsilon_emit_spaced
         (epsilon_delta_span start end) (epsilon_delta_type_descriptor source catalog element))))))
 
+(def epsilon_delta_parameters_descriptor ((source EpsilonSourceView)
+  (catalog EpsilonResolutionCatalog) (parameters EpsilonParameterList)) Bytes
+  (match parameters
+    (NoEpsilonParameters "NoEpsilonParameters")
+    ((MoreEpsilonParameters parameter rest)
+      (match parameter
+        ((EpsilonParameterSyntax start end name typeValue)
+          (epsilon_emit_call "MoreEpsilonParameters"
+            (epsilon_emit_spaced
+              (epsilon_emit_call "EpsilonParameterSyntax"
+                (epsilon_emit_spaced (epsilon_delta_span start end)
+                  (epsilon_emit_spaced (epsilon_delta_name_descriptor name)
+                    (epsilon_delta_type_descriptor source catalog typeValue))))
+              (epsilon_delta_parameters_descriptor source catalog rest))))))))
+
+(def epsilon_delta_binder_home_name ((source EpsilonSourceView)
+  (patternStart Int) (name EpsilonName)) Bytes
+  (bytes_concat "binder_" (bytes_concat (epsilon_emit_decimal patternStart)
+    (bytes_concat "_" (epsilon_compiled_parameter_name source name)))))
+
+(def epsilon_delta_stored_binder_place ((source EpsilonSourceView)
+  (catalog EpsilonResolutionCatalog) (references EpsilonRuntimeReferences)
+  (pattern EpsilonPattern) (name EpsilonName) (coordinate Int)) EpsilonDeltaPlaceCompilation
+  (match (epsilon_runtime_find_complete_transition_pattern pattern references)
+    (NoEpsilonTransitionPatternKind (EpsilonDeltaPlaceInternal coordinate))
+    ((OneEpsilonTransitionPatternKind kind)
+      (match kind
+        ((EpsilonScalarPatternSelector selector) (EpsilonDeltaPlaceInternal coordinate))
+        (EpsilonTransitionWildcard (EpsilonDeltaPlaceInternal coordinate))
+        ((EpsilonSumCasePattern owner caseValue)
+          (match pattern
+            ((EpsilonCasePattern patStart patEnd patOwner patName binder)
+              (match binder
+                (NoEpsilonBinder (EpsilonDeltaPlaceInternal coordinate))
+                ((SomeEpsilonBinder binderStart binderEnd names)
+                  (match (epsilon_binder_parameter_type source name names
+                    (epsilon_resolved_sum_case_parameters caseValue))
+                    (NoEpsilonLocalBindingType (EpsilonDeltaPlaceInternal coordinate))
+                    ((OneEpsilonLocalBindingType typeValue)
+                      (EpsilonDeltaPlaceCompiled typeValue
+                        (epsilon_emit_call "EpsilonRuntimePlaceAt"
+                          (epsilon_emit_spaced
+                            (epsilon_delta_binder_home_name source patStart name)
+                            (epsilon_emit_spaced "NoEpsilonRuntimePath"
+                              (epsilon_delta_type_descriptor source catalog typeValue))))))))))
+            ((EpsilonIntegerPattern start end literal) (EpsilonDeltaPlaceInternal coordinate))
+            ((EpsilonTruePattern start end) (EpsilonDeltaPlaceInternal coordinate))
+            ((EpsilonFalsePattern start end) (EpsilonDeltaPlaceInternal coordinate))
+            ((EpsilonWildcardPattern start end) (EpsilonDeltaPlaceInternal coordinate))))))))
+
 (def epsilon_delta_stored_local_place ((context EpsilonDeltaContext)
   (expression EpsilonExpression)) EpsilonDeltaPlaceCompilation
   (match context
@@ -64,7 +114,8 @@
             ((EpsilonLetLocal name typeValue statement)
               (EpsilonDeltaPlaceCompiled typeValue (epsilon_delta_home_place source catalog name typeValue)))
             ((EpsilonTransitionBinderLocal pattern name)
-              (EpsilonDeltaPlaceUnsupported (epsilon_expression_start expression)))))))))
+              (epsilon_delta_stored_binder_place source catalog references pattern name
+                (epsilon_expression_start expression)))))))))
 
 (def epsilon_delta_home_name ((source EpsilonSourceView) (name EpsilonName)) Bytes
   (bytes_concat "home_" (epsilon_compiled_parameter_name source name)))

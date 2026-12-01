@@ -74,6 +74,150 @@
                       (epsilon_emit_spaced key checked)))))))))
             (EpsilonDeltaUnsupported coordinate)))))))
 
+(def epsilon_delta_is_first_case ((members EpsilonDataMemberList) (caseStart Int)) Bytes
+  (match members
+    (NoEpsilonDataMembers "0")
+    ((MoreEpsilonDataMembers item rest)
+      (match item
+        ((EpsilonFieldMember start end name typeValue) "0")
+        ((EpsilonCaseMember start end name payload)
+          (if (eq start caseStart) "1" "0"))))))
+
+(def epsilon_delta_stored_sum_valid ((source EpsilonSourceView)
+  (catalog EpsilonResolutionCatalog) (owner EpsilonName) (members EpsilonDataMemberList)
+  (subject Bytes) (first Bytes)) Bytes
+  (match members
+    (NoEpsilonDataMembers "0")
+    ((MoreEpsilonDataMembers item rest)
+      (match item
+        ((EpsilonFieldMember start end name typeValue) "0")
+        ((EpsilonCaseMember start end name payload)
+          (let params Bytes (epsilon_delta_parameters_descriptor source catalog
+            (epsilon_optional_payload_parameters payload))
+            (let check Bytes (epsilon_emit_call "epsilon_compiled_sum_case_matches"
+              (epsilon_emit_spaced subject (epsilon_emit_spaced
+                (epsilon_delta_span (epsilon_name_start owner) (epsilon_name_end owner))
+                (epsilon_emit_spaced (epsilon_delta_span start end)
+                  (epsilon_emit_spaced first params)))))
+              (epsilon_emit_match check
+                (bytes_concat
+                  (epsilon_emit_case "(EpsilonCompiledSumMatched ep_valid_payloads)" "1")
+                  (epsilon_emit_case "EpsilonCompiledSumMissed"
+                    (epsilon_delta_stored_sum_valid source catalog owner rest subject "0")))))))))))
+
+(def epsilon_delta_stored_bind_payloads ((source EpsilonSourceView)
+  (patStart Int) (names EpsilonNameList) (payloads Bytes)
+  (store Bytes) (finalStore Bytes) (continuation Bytes)) Bytes
+  (match names
+    (NoEpsilonNames
+      (epsilon_emit_match payloads
+        (bytes_concat
+          (epsilon_emit_case "NoEpsilonRuntimePayloads"
+            (epsilon_emit_call "let" (epsilon_emit_spaced finalStore
+              (epsilon_emit_spaced "EpsilonRuntimeStore" (epsilon_emit_spaced store continuation)))))
+          (epsilon_emit_case "(MoreEpsilonRuntimePayloads ep_extra ep_extra_rest)"
+            (epsilon_emit_stored_internal patStart)))))
+    ((MoreEpsilonNames name rest)
+      (let valName Bytes (epsilon_emit_generated "payload_val" (epsilon_name_start name))
+        (let restPayloads Bytes (epsilon_emit_generated "payload_rest" (epsilon_name_start name))
+          (let nextStore Bytes (epsilon_emit_generated "binder_store" (epsilon_name_start name))
+            (let binderHome Bytes (epsilon_delta_binder_home_name source patStart name)
+              (epsilon_emit_match payloads
+                (bytes_concat
+                  (epsilon_emit_case "NoEpsilonRuntimePayloads"
+                    (epsilon_emit_stored_internal patStart))
+                  (epsilon_emit_case
+                    (epsilon_emit_call "MoreEpsilonRuntimePayloads"
+                      (epsilon_emit_spaced valName restPayloads))
+                    (epsilon_emit_match
+                      (epsilon_emit_call "epsilon_runtime_allocate"
+                        (epsilon_emit_spaced valName store))
+                      (epsilon_emit_case
+                        (epsilon_emit_call "EpsilonRuntimeAllocated"
+                          (epsilon_emit_spaced binderHome nextStore))
+                        (epsilon_delta_stored_bind_payloads source patStart rest
+                          restPayloads nextStore finalStore continuation)))))))))))))
+
+(def epsilon_delta_stored_sum_arm_case ((context EpsilonDeltaContext)
+  (ownerName EpsilonName) (members EpsilonDataMemberList) (armStart Int)
+  (pattern EpsilonPattern) (caseValue EpsilonResolvedSumCase)
+  (continuation EpsilonContinuation) (otherwise Bytes) (coordinate Int)) EpsilonDeltaCompilation
+  (match context
+    ((EpsilonDeltaContextAt source catalog references declaration)
+      (match caseValue
+        ((EpsilonResolvedSumCaseSyntax caseStart caseEnd caseName caseParams)
+          (match pattern
+            ((EpsilonCasePattern patStart patEnd patOwner patName binder)
+              (let finalStore Bytes (epsilon_emit_generated "arm_store" armStart)
+                (match (epsilon_delta_stored_continuation context continuation
+                  finalStore (epsilon_emit_generated "output" coordinate))
+                  ((EpsilonDeltaCompiled selected)
+                    (let armPayloads Bytes (epsilon_emit_generated "arm_payloads" armStart)
+                      (let names EpsilonNameList (match binder
+                        (NoEpsilonBinder NoEpsilonNames)
+                        ((SomeEpsilonBinder bStart bEnd binderNames) binderNames))
+                        (let bound Bytes (epsilon_delta_stored_bind_payloads source patStart names
+                          armPayloads (epsilon_emit_generated "store" coordinate) finalStore selected)
+                          (let params Bytes (epsilon_delta_parameters_descriptor source catalog caseParams)
+                            (let test Bytes (epsilon_emit_call "epsilon_compiled_sum_case_matches"
+                              (epsilon_emit_spaced (epsilon_emit_generated "value" coordinate)
+                                (epsilon_emit_spaced (epsilon_delta_span (epsilon_name_start ownerName) (epsilon_name_end ownerName))
+                                  (epsilon_emit_spaced (epsilon_delta_span caseStart caseEnd)
+                                    (epsilon_emit_spaced (epsilon_delta_is_first_case members caseStart) params)))))
+                              (EpsilonDeltaCompiled (epsilon_emit_match test
+                                (bytes_concat
+                                  (epsilon_emit_case (epsilon_emit_call "EpsilonCompiledSumMatched" armPayloads) bound)
+                                  (epsilon_emit_case "EpsilonCompiledSumMissed" otherwise))))))))))
+                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                  ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))
+            ((EpsilonIntegerPattern start end literal) (EpsilonDeltaInternal start))
+            ((EpsilonTruePattern start end) (EpsilonDeltaInternal start))
+            ((EpsilonFalsePattern start end) (EpsilonDeltaInternal start))
+            ((EpsilonWildcardPattern start end) (EpsilonDeltaInternal start))))))))
+
+(def epsilon_delta_stored_sum_arms ((context EpsilonDeltaContext)
+  (ownerName EpsilonName) (ownerEnd Int) (members EpsilonDataMemberList)
+  (arms EpsilonArmList) (coordinate Int)) EpsilonDeltaCompilation
+  (match arms
+    (NoEpsilonArms (EpsilonDeltaCompiled (epsilon_emit_stored_internal ownerEnd)))
+    ((MoreEpsilonArms arm rest)
+      (match arm
+        ((EpsilonArmSyntax armStart armEnd pattern continuation)
+          (match context
+            ((EpsilonDeltaContextAt source catalog references declaration)
+              (match (epsilon_runtime_find_complete_transition_pattern pattern references)
+                (NoEpsilonTransitionPatternKind (EpsilonDeltaInternal armStart))
+                ((OneEpsilonTransitionPatternKind kind)
+                  (match kind
+                    ((EpsilonScalarPatternSelector selector) (EpsilonDeltaInternal armStart))
+                    (EpsilonTransitionWildcard
+                      (epsilon_delta_stored_continuation context continuation
+                        (epsilon_emit_generated "store" coordinate) (epsilon_emit_generated "output" coordinate)))
+                    ((EpsilonSumCasePattern patternOwner caseValue)
+                      (match (epsilon_delta_stored_sum_arms context ownerName ownerEnd members rest coordinate)
+                        ((EpsilonDeltaCompiled otherwise)
+                          (epsilon_delta_stored_sum_arm_case context ownerName members armStart
+                            pattern caseValue continuation otherwise coordinate))
+                        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))))))))))
+
+(def epsilon_delta_stored_sum_transition ((context EpsilonDeltaContext)
+  (ownerName EpsilonName) (ownerEnd Int) (members EpsilonDataMemberList)
+  (arms EpsilonArmList) (coordinate Int) (subjectText Bytes)) EpsilonDeltaCompilation
+  (match context
+    ((EpsilonDeltaContextAt source catalog references declaration)
+      (match (epsilon_delta_stored_sum_arms context ownerName ownerEnd members arms coordinate)
+        ((EpsilonDeltaCompiled armText)
+          (let valid Bytes (epsilon_delta_stored_sum_valid source catalog ownerName members
+            (epsilon_emit_generated "value" coordinate) "1")
+            (EpsilonDeltaCompiled (epsilon_emit_stored_value_then coordinate subjectText
+              (epsilon_emit_if valid armText (epsilon_emit_stored_internal ownerEnd))))))
+        ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+        ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+        ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
+
 (def epsilon_delta_stored_transition ((context EpsilonDeltaContext)
   (terminal EpsilonTerminal) (subject EpsilonExpression) (arms EpsilonArmList)
   (store Bytes) (output Bytes)) EpsilonDeltaCompilation
@@ -85,12 +229,27 @@
           ((OneEpsilonTransitionSubjectReference kind)
             (match (epsilon_delta_stored_expression context subject store output)
               ((EpsilonDeltaCompiled subjectText)
-                (match (epsilon_delta_stored_arms context arms coordinate)
-                  ((EpsilonDeltaCompiled armText)
-                    (epsilon_delta_stored_subject kind coordinate subjectText armText))
-                  ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
-                  ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
-                  ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))
+                (match kind
+                  ((EpsilonSumTransitionSubject owner)
+                    (match owner
+                      ((EpsilonBoundaryDeclaration start end name members) (EpsilonDeltaInternal coordinate))
+                      ((EpsilonMachineDeclaration start end name inputs returnType body) (EpsilonDeltaInternal coordinate))
+                      ((EpsilonDataDeclaration start end name members)
+                        (if (epsilon_delta_is_closed_enum members)
+                          (match (epsilon_delta_stored_arms context arms coordinate)
+                            ((EpsilonDeltaCompiled armText)
+                              (epsilon_delta_stored_subject kind coordinate subjectText armText))
+                            ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                            ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                            ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))
+                          (epsilon_delta_stored_sum_transition context name end members arms coordinate subjectText)))))
+                  (EpsilonScalarTransitionSubject
+                    (match (epsilon_delta_stored_arms context arms coordinate)
+                      ((EpsilonDeltaCompiled armText)
+                        (epsilon_delta_stored_subject kind coordinate subjectText armText))
+                      ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
+                      ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
+                      ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset))))))
               ((EpsilonDeltaRejected reason offset) (EpsilonDeltaRejected reason offset))
               ((EpsilonDeltaUnsupported offset) (EpsilonDeltaUnsupported offset))
               ((EpsilonDeltaInternal offset) (EpsilonDeltaInternal offset)))))))))

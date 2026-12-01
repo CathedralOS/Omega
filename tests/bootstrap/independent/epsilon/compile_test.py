@@ -302,11 +302,25 @@ def stored_customers(work, observe, compile_delta, reference, compiler, pack):
     assert observe(compiler, invalid) == b'rejected 18 ' + str(offset).encode()
     assert reference(invalid, b'', 'stored-case-wrong-owner') == b'\x02\x12' + struct.pack('<I', offset)
 
-    payload = source + (b'\ndata Number { case Box(value: i32); }\n'
-                        b'machine Main::save_number(&mut self) { let number: Number = Number::Box(7); }\n')
-    offset = payload.index(b'Number::Box(7)')
-    assert observe(compiler, payload) == b'unsupported ' + str(offset).encode()
-    assert reference(payload, b'', 'stored-case-payload') == expected_exit
+    payload_source = boundary + (FIXTURES / 'payload_sums_main.epsilon').read_bytes()
+    payload_exec, _ = program(payload_source, 'payload-sums-target')
+    for name, payload_in, expected in [
+        ('all', b'\0', b'\0' + struct.pack('<i', 42) + b'O'),
+        ('trap-second-arg', b'\1', b'\1\5AB'),
+        ('trap-middle-arg', b'\2', b'\1\5AB'),
+    ]:
+        actual = observe(payload_exec, payload_in)
+        assert actual == expected == reference(payload_source, payload_in, f'payload-sums-ref-{name}'), (
+            name, actual, expected
+        )
+    bad_arg = payload_source.replace(b'Entry::Pair(12, 7)', b'Entry::Pair(self.default_entry, 7)', 1)
+    bad_arg_offset = bad_arg.index(b'Entry::Pair(self.default_entry, 7)')
+    assert observe(compiler, bad_arg) == b'rejected 18 ' + str(bad_arg_offset).encode()
+    assert reference(bad_arg, b'', 'payload-sums-wrong-arg') == b'\x02\x12' + struct.pack('<I', bad_arg_offset)
+    bad_pat = payload_source.replace(b'Entry::Pair{x, tag} -> return x * 10 + tag', b'Entry::Pair{x} -> return x', 1)
+    bad_pat_offset = bad_pat.index(b'Entry::Pair{x}')
+    assert observe(compiler, bad_pat) == b'rejected 19 ' + str(bad_pat_offset).encode()
+    assert reference(bad_pat, b'', 'payload-sums-wrong-binder') == b'\x02\x13' + struct.pack('<I', bad_pat_offset)
 
     source = boundary + (FIXTURES / 'storage_main.epsilon').read_bytes()
     executable, storage_report = program(source, 'storage-target')
