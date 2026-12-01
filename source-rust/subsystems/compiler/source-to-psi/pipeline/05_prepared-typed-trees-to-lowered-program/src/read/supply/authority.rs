@@ -311,12 +311,14 @@ impl Program<'_> {
                 StorageShape::FixedArray {
                     element,
                     qualification,
-                    ..
+                    length,
                 } => {
-                    pending.push((
-                        self.storage_value_type(id, *element, *qualification)?,
-                        false,
-                    ));
+                    if *length != terminal_psi::ArrayExtent::Literal(0) {
+                        pending.push((
+                            self.storage_value_type(id, *element, *qualification)?,
+                            false,
+                        ));
+                    }
                 }
                 // The canonical zero producer establishes an actual empty
                 // immutable sequence; no element is constructed or borrowed.
@@ -339,6 +341,78 @@ impl Program<'_> {
             }
         }
         Ok(())
+    }
+
+    /// Whether zero-initializing `value_type` must construct fields/elements
+    /// explicitly so each qualified value carries checked issuer evidence and
+    /// domain predicate arrival obligations instead of using an opaque
+    /// `EstablishZeroedStructural` operation.
+    pub(in crate::read) fn zero_needs_field_construction(
+        &self,
+        id: MachineId,
+        value_type: ValueType,
+    ) -> Checked<bool> {
+        use crate::source_state::domain::DomainIssuance;
+        let mut pending = vec![(value_type, false)];
+        let mut visited: Vec<(StructuralTypeId, bool)> = Vec::new();
+        while let Some((value_type, contained)) = pending.pop() {
+            let plain = value_type
+                .qualified(Qualification::NONE)
+                .unwrap_or(value_type);
+            for domain in value_type.qualification().domains.members() {
+                let definition = self.domain_theory(id, domain)?;
+                let restricted_issuance =
+                    !matches!(definition.issuance(), DomainIssuance::Unrestricted);
+                let has_prerequisites = self.declared_domains.iter().any(|row| {
+                    row.instance == domain
+                        && row.carrier.erased() == plain.erased()
+                        && !row.required_memberships.is_empty()
+                });
+                if restricted_issuance || has_prerequisites {
+                    return Ok(true);
+                }
+                if !contained && (has_predicates(definition) || value_type.scalar().is_some()) {
+                    return Ok(true);
+                }
+            }
+            let ValueType::Record(record, _, _) = value_type else {
+                continue;
+            };
+            if visited.contains(&(record, contained)) {
+                continue;
+            }
+            visited.push((record, contained));
+            let data = self.data_type(id, record)?;
+            match &data.shape {
+                StorageShape::Record(fields) => {
+                    pending.extend(fields.iter().map(|field| (field.value_type, true)));
+                }
+                StorageShape::Sum(cases) => pending.extend(
+                    cases
+                        .iter()
+                        .flat_map(|case| case.fields.iter().map(|field| (field.value_type, true))),
+                ),
+                StorageShape::FixedArray {
+                    element,
+                    qualification,
+                    ..
+                } => {
+                    pending.push((
+                        self.storage_value_type(id, *element, *qualification)?,
+                        false,
+                    ));
+                }
+                StorageShape::TypeParameter(_)
+                | StorageShape::Opaque
+                | StorageShape::BorrowingOpaque { .. }
+                | StorageShape::ElementView { .. }
+                | StorageShape::Reference { .. }
+                | StorageShape::AtomicCell(_)
+                | StorageShape::ByteSequence(_)
+                | StorageShape::PrimitiveScalar { .. } => {}
+            }
+        }
+        Ok(false)
     }
 }
 

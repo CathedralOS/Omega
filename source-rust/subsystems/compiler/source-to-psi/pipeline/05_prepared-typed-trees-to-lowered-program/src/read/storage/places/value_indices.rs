@@ -495,18 +495,49 @@ impl Program<'_> {
             .qualified(crate::body::Qualification::NONE)
             .ok_or_else(|| refuse_at(id, Unserved::Expression("zero of a rigid type")))?;
         // Ordinary field construction retains each field's qualification
-        // evidence. An opaque zero operation cannot establish issuer permissions.
+        // evidence. An opaque zero operation cannot establish issuer permissions
+        // or per-element domain predicates; plain sub-trees stay opaque zero.
         let kind = match plain {
-            ValueType::Record(record, _, regions) => {
-                let selected = match &self.data_type(id, record)?.shape {
-                    StorageShape::Record(fields) => Some((None, fields.clone())),
-                    StorageShape::Sum(cases) => {
-                        cases.first().map(|case| (Some(0), case.fields.clone()))
-                    }
-                    _ => None,
+            ValueType::Record(record, _, regions)
+                if self.zero_needs_field_construction(id, plain)? =>
+            {
+                let data = self.data_type(id, record)?;
+                let zero_case = (!data.cases().is_empty()).then_some(0);
+                if data.erased.iter().any(|erased| erased.case == zero_case) {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Statement("zero value of data with an erased field"),
+                    ));
+                }
+                enum ZeroExpansion {
+                    Record(Vec<crate::body::RecordField>),
+                    Sum(Vec<crate::body::RecordField>),
+                    FixedArray {
+                        element: semantic_vocabulary::StructuralTypeId,
+                        qualification: crate::body::Qualification,
+                        length: terminal_psi::ArrayExtent,
+                    },
+                    Opaque,
+                }
+                let expansion = match &data.shape {
+                    StorageShape::Record(fields) => ZeroExpansion::Record(fields.clone()),
+                    StorageShape::Sum(cases) => match cases.first() {
+                        Some(case) => ZeroExpansion::Sum(case.fields.clone()),
+                        None => ZeroExpansion::Opaque,
+                    },
+                    StorageShape::FixedArray {
+                        element,
+                        qualification,
+                        length,
+                    } => ZeroExpansion::FixedArray {
+                        element: *element,
+                        qualification: *qualification,
+                        length: *length,
+                    },
+                    _ => ZeroExpansion::Opaque,
                 };
-                match selected {
-                    Some((case, declared)) => {
+                match expansion {
+                    ZeroExpansion::Record(declared) => {
                         let substitution = self.field_regions(id, record, regions)?;
                         let mut fields = Vec::with_capacity(declared.len());
                         for (position, field) in declared.into_iter().enumerate() {
@@ -516,20 +547,63 @@ impl Program<'_> {
                                 self.zero_value(id, field_type, omitted, source)?,
                             ));
                         }
-                        match case {
-                            None => ExpressionKind::Record {
-                                package_witnesses: Vec::new(),
-                                fields,
-                                erased: Vec::new(),
-                            },
-                            Some(case) => ExpressionKind::Case {
-                                case,
-                                fields,
-                                erased: Vec::new(),
-                            },
+                        ExpressionKind::Record {
+                            package_witnesses: Vec::new(),
+                            fields,
+                            erased: Vec::new(),
                         }
                     }
-                    None => {
+                    ZeroExpansion::Sum(declared) => {
+                        let substitution = self.field_regions(id, record, regions)?;
+                        let mut fields = Vec::with_capacity(declared.len());
+                        for (position, field) in declared.into_iter().enumerate() {
+                            let field_type = self.substitute(field.value_type, &substitution);
+                            fields.push((
+                                position,
+                                self.zero_value(id, field_type, omitted, source)?,
+                            ));
+                        }
+                        ExpressionKind::Case {
+                            case: 0,
+                            fields,
+                            erased: Vec::new(),
+                        }
+                    }
+                    ZeroExpansion::FixedArray {
+                        element,
+                        qualification,
+                        length,
+                    } => match length {
+                        terminal_psi::ArrayExtent::Literal(count) => {
+                            let count = usize::try_from(count).map_err(|_| {
+                                refuse_at(id, Unserved::Statement("zero array extent exceeds host"))
+                            })?;
+                            let element_type = crate::read::places::with_regions(
+                                self.storage_value_type(id, element, qualification)?,
+                                regions,
+                            );
+                            let mut elements = Vec::with_capacity(count);
+                            for _ in 0..count {
+                                elements.push(self.zero_value(
+                                    id,
+                                    element_type,
+                                    omitted,
+                                    source,
+                                )?);
+                            }
+                            ExpressionKind::Array { elements }
+                        }
+                        terminal_psi::ArrayExtent::Parameter { .. }
+                        | terminal_psi::ArrayExtent::Application(_) => {
+                            return Err(refuse_at(
+                                id,
+                                Unserved::Statement(
+                                    "zero-established dynamic-extent array with domain establishment",
+                                ),
+                            ));
+                        }
+                    },
+                    ZeroExpansion::Opaque => {
                         self.zero_established(id, plain, omitted, source)?;
                         ExpressionKind::Zero
                     }
@@ -546,18 +620,18 @@ impl Program<'_> {
             result: Some(plain),
             source,
         };
-        let mut qualification = crate::body::Qualification::NONE;
-        for domain in result.qualification().domains.members() {
-            qualification.domains = qualification.domains.with(domain).ok_or_else(|| {
-                refuse_at(
-                    id,
-                    Unserved::Expression("zero qualification set is too large"),
-                )
-            })?;
+        let domains = result.qualification().domains;
+        if !domains.is_empty() {
+            for domain in domains.members() {
+                self.issue(id, domain, source)?;
+            }
             let qualified = plain
-                .qualified(qualification)
+                .qualified(crate::body::Qualification {
+                    policy: None,
+                    domains,
+                })
                 .expect("plain value has a carrier");
-            operand = self.add_domain(id, operand, qualified, domain, source)?;
+            operand = self.establish_domains(id, operand, qualified, domains, source)?;
         }
         if operand.result != Some(result) {
             operand = Expression {

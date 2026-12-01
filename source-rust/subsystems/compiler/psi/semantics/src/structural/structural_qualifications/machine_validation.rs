@@ -647,6 +647,24 @@ pub(super) fn validate_machine(
                         );
                     }
                 }
+                OperationKind::EstablishScalarCase { result_case, .. } => {
+                    if !produced.whole.is_empty() {
+                        return malformed(id, "a structural literal cannot establish a domain");
+                    }
+                    // A scalar or unit case carries no structural fields; only
+                    // inactive cases may retain conditional structural domains.
+                    if produced.projected.iter().any(|row| {
+                        !matches!(
+                            row.path.first(),
+                            Some(StructuralPathSegment::Case(declared)) if *declared != *result_case
+                        )
+                    }) {
+                        return malformed(
+                            id,
+                            "a structural literal declares a domain no field initializer supplies",
+                        );
+                    }
+                }
                 OperationKind::EstablishStructuralArray { elements } => {
                     if !produced.whole.is_empty()
                         || produced.projected.iter().any(|row| {
