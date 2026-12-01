@@ -607,8 +607,7 @@ impl<'a> Lowering<'a> {
                 {
                     return Err(self.internal("an indexed byte changed its actual scalar carrier"));
                 }
-                let step =
-                    continuing!(self.index_step(owner, *element, parent, index, contract));
+                let step = continuing!(self.index_step(owner, *element, parent, index, contract));
                 let exact = self.step(parent, step)?;
                 steps.push(step);
                 (root, steps, exact, value_type)
@@ -625,8 +624,7 @@ impl<'a> Lowering<'a> {
                 };
                 let (element, qualification, _) = self.array_element(owner)?;
                 let value_type = self.storage_value_type(element, qualification)?;
-                let step =
-                    continuing!(self.index_step(owner, element, parent, index, contract));
+                let step = continuing!(self.index_step(owner, element, parent, index, contract));
                 let exact = self.step(parent, step)?;
                 steps.push(step);
                 (root, steps, exact, value_type)

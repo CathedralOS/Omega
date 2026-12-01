@@ -590,57 +590,10 @@ impl<'t> Program<'t> {
             }
         }
         found.ok_or_else(|| {
-            unavailable("core indexing operation has no authenticated declaration in core::indexing")
+            unavailable(
+                "core indexing operation has no authenticated declaration in core::indexing",
+            )
         })
-    }
-
-    /// Convert one closed or symbolic collection extent into its `u64` scalar
-    /// term for substituting `const Extent: u64` in core collection contracts.
-    pub(in crate::read) fn collection_extent_term(
-        &self,
-        id: MachineId,
-        extent: terminal_semantics::CollectionExtent,
-    ) -> Checked<Option<semantic_vocabulary::ScalarTerm>> {
-        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType};
-        use terminal_semantics::CollectionExtent;
-        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64)
-            .map_err(|_| refuse_at(id, Unserved::Type("u64 extent carrier")))?;
-        let u64_scalar = ScalarType::Integer(u64_type);
-        match extent {
-            CollectionExtent::Fixed(length) => {
-                let term = ScalarTerm::integer(u64_type, IntegerValue::Unsigned(u128::from(length)))
-                    .map_err(|_| refuse_at(id, Unserved::Type("fixed array extent literal")))?;
-                Ok(Some(term))
-            }
-            CollectionExtent::Parameter { owner, value } => {
-                if owner != id {
-                    return Err(refuse_at(
-                        id,
-                        Unserved::Type("array extent parameter belongs to another machine"),
-                    ));
-                }
-                let scalar_type = self
-                    .const_scope
-                    .iter()
-                    .find(|input| input.owner == owner && input.value == value)
-                    .map(|input| input.scalar_type)
-                    .unwrap_or(u64_scalar);
-                Ok(Some(ScalarTerm::value(value, scalar_type)))
-            }
-            CollectionExtent::Application(application) => {
-                let scalar_type = self
-                    .scalar_applications
-                    .scalar_type(application)
-                    .ok_or_else(|| {
-                        refuse_at(id, Unserved::Type("array extent application has no scalar type"))
-                    })?;
-                Ok(Some(ScalarTerm::Application {
-                    application,
-                    scalar_type,
-                }))
-            }
-            CollectionExtent::StoredLength | CollectionExtent::LiveLength { .. } => Ok(None),
-        }
     }
 
     /// Read the exact `requires` and `ensures` contract clauses from the
@@ -656,28 +609,72 @@ impl<'t> Program<'t> {
         index_type: Option<semantic_vocabulary::ScalarType>,
         element_type: Option<ValueType>,
         result_type: Option<ValueType>,
-        extent: Option<semantic_vocabulary::ScalarTerm>,
+        extent: Option<terminal_semantics::CollectionExtent>,
     ) -> Checked<crate::body::CollectionContract> {
         use language_core::ReferenceAccess;
         use language_core::sealed_intrinsics::{CollectionPrimitive, CompilerPrimitive};
         use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType};
+        use terminal_semantics::CollectionExtent;
 
         let unavailable = |detail| refuse_at(id, Unserved::Call(detail));
-        let Some((CompilerPrimitive::Collection(checked), _)) = self
-            .typed
-            .compiler_primitive_schema(target)
-            .map_err(|_| unavailable("core indexing declaration has no complete authenticated schema"))?
+        let Some((CompilerPrimitive::Collection(checked), _)) =
+            self.typed.compiler_primitive_schema(target).map_err(|_| {
+                unavailable("core indexing declaration has no complete authenticated schema")
+            })?
         else {
-            return Err(unavailable("core indexing declaration has no exact catalog custody"));
+            return Err(unavailable(
+                "core indexing declaration has no exact catalog custody",
+            ));
         };
         if checked != primitive {
-            return Err(unavailable("core indexing declaration changed its primitive"));
+            return Err(unavailable(
+                "core indexing declaration changed its primitive",
+            ));
         }
         let (machine, state) = self.declaration(id, target)?;
         let formals = self.typed.state_parameters(state);
         let u64_type = IntegerType::new(IntegerSign::Unsigned, 64)
             .map_err(|_| unavailable("u64 count carrier"))?;
         let u64_scalar = ScalarType::Integer(u64_type);
+        let extent = match extent {
+            Some(CollectionExtent::Fixed(length)) => Some(
+                ScalarTerm::integer(u64_type, IntegerValue::Unsigned(u128::from(length)))
+                    .map_err(|_| refuse_at(id, Unserved::Type("fixed array extent literal")))?,
+            ),
+            Some(CollectionExtent::Parameter { owner, value }) => {
+                if owner != id {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Type("array extent parameter belongs to another machine"),
+                    ));
+                }
+                let scalar_type = self
+                    .const_scope
+                    .iter()
+                    .find(|input| input.owner == owner && input.value == value)
+                    .map(|input| input.scalar_type)
+                    .unwrap_or(u64_scalar);
+                Some(ScalarTerm::value(value, scalar_type))
+            }
+            Some(CollectionExtent::Application(application)) => {
+                let scalar_type = self
+                    .scalar_applications
+                    .scalar_type(application)
+                    .ok_or_else(|| {
+                        refuse_at(
+                            id,
+                            Unserved::Type("array extent application has no scalar type"),
+                        )
+                    })?;
+                Some(ScalarTerm::Application {
+                    application,
+                    scalar_type,
+                })
+            }
+            Some(CollectionExtent::StoredLength | CollectionExtent::LiveLength { .. }) | None => {
+                None
+            }
+        };
         let collection_access = match primitive {
             CollectionPrimitive::Read
             | CollectionPrimitive::Borrow
@@ -712,8 +709,9 @@ impl<'t> Program<'t> {
                     | CollectionPrimitive::BorrowArrayMut
                     | CollectionPrimitive::WriteArray,
                 ) => {
-                    let index = index_type
-                        .ok_or_else(|| unavailable("fixed-array indexing requires an index type"))?;
+                    let index = index_type.ok_or_else(|| {
+                        unavailable("fixed-array indexing requires an index type")
+                    })?;
                     (ValueType::plain(index), None)
                 }
                 (2, CollectionPrimitive::Range | CollectionPrimitive::RangeMut) => {
@@ -753,9 +751,9 @@ impl<'t> Program<'t> {
                 parameter.kind,
                 crate::source_state::data::TypeParameterKind::Const { .. }
             ) {
-                let extent_term = extent
-                    .clone()
-                    .ok_or_else(|| unavailable("fixed-array core operation lost its extent term"))?;
+                let extent_term = extent.clone().ok_or_else(|| {
+                    unavailable("fixed-array core operation lost its extent term")
+                })?;
                 // Represent non-literal `Extent` (const parameters and computed
                 // applications) as `collection.length` (`Extent(PlaceId(1))`)
                 // so caller `ValueId`s never collide with formal scalar
@@ -775,7 +773,9 @@ impl<'t> Program<'t> {
                         Some(ScalarType::Integer(index_int)),
                     ) if !index_int.is_address() => {
                         let narrowed = match index_int.sign() {
-                            IntegerSign::Signed => i128::try_from(*raw).ok().map(IntegerValue::Signed),
+                            IntegerSign::Signed => {
+                                i128::try_from(*raw).ok().map(IntegerValue::Signed)
+                            }
                             IntegerSign::Unsigned => Some(IntegerValue::Unsigned(*raw)),
                         };
                         match narrowed.filter(|value| index_int.admits(*value)) {

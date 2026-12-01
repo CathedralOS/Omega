@@ -717,15 +717,12 @@ machine set_ref(r: @mutable u32, v: u32) { $r = v; }
 
 machine main() -> u32 {
     let mutable nums: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
-    let i1: i32 = 1i32;
-    let i2: i32 = 2i32;
-    let i3: i32 = 3i32;
-    nums[i1] = 25u32;
-    let a: u32 = nums[i1];
-    let b: u32 = take_ref(@nums[i2]);
-    set_ref(@mutable nums[i3], 45u32);
+    nums[1u64] = 25u32;
+    let a: u32 = nums[1u64];
+    let b: u32 = take_ref(@nums[2u64]);
+    set_ref(@mutable nums[3u64], 45u32);
 
-    let mv: @mutable [u32] = @mutable nums[..];
+    let mutable mv: @mutable [u32] = @mutable nums[..];
     let sub_mut: @mutable [u32] = @mutable mv[1u64..4u64];
     sub_mut[0u64] = 27u32;
     set_ref(@mutable sub_mut[2u64], 50u32);
@@ -874,10 +871,10 @@ requires i < 2u64 {extra_req}
         .unwrap();
         assert!(
             matches!(&bounds_only, RouteVerdict::Rejected { unproved, .. }
-                if unproved.iter().any(|row| {
-                    matches!(row.kind, ObligationKind::CallRequirement { .. })
-                        && row.statement.contains("pair.armed == 1")
-                })),
+            if unproved.iter().any(|row| {
+                matches!(row.kind, ObligationKind::CallRequirement { .. })
+                    && row.statement.contains("pair.armed == 1")
+            })),
             "{label} with only bounds proved must reject on extra requirement: {bounds_only:?}"
         );
     }
@@ -924,11 +921,10 @@ requires i < 2u64 {extra_req}
         elab
     };
 
-    let positive_index =
-        Proposition::LessThan(
-            ScalarTerm::integer(u64_int, semantic_vocabulary::IntegerValue::Unsigned(0)).unwrap(),
-            ScalarTerm::value(id::<ValueId>(1), u64_scalar),
-        );
+    let positive_index = Proposition::LessThan(
+        ScalarTerm::integer(u64_int, semantic_vocabulary::IntegerValue::Unsigned(0)).unwrap(),
+        ScalarTerm::value(id::<ValueId>(1), u64_scalar),
+    );
     for (label, source_ok, source_bounds_only) in [
         (
             "slice read",
@@ -1093,8 +1089,12 @@ fn bracket_indexing_and_ranging_refuse_without_authentic_toolchain_indexing_cata
             };
             if forged {
                 assert!(
-                    refusal.detail.contains("neither a boundary signature nor a compiler-catalog primitive")
-                        || refusal.detail.contains("core indexing operation has no authenticated declaration"),
+                    refusal
+                        .detail
+                        .contains("neither a boundary signature nor a compiler-catalog primitive")
+                        || refusal
+                            .detail
+                            .contains("core indexing operation has no authenticated declaration"),
                     "{label} ({mode}) unexpected refusal: {refusal:?}"
                 );
             } else {
@@ -1129,7 +1129,11 @@ fn stage_06_retires_independent_bounds_admission_and_rejects_forged_collection_c
     //    CollectionOperationContract must refuse (no independent bounds-only admission).
     {
         let mut bypassed = base_slice.clone();
-        let tables = bypassed.tables.machines.get_mut(id::<MachineId>(1)).unwrap();
+        let tables = bypassed
+            .tables
+            .machines
+            .get_mut(id::<MachineId>(1))
+            .unwrap();
         let (contract_id, site, term_ob) = {
             let (cid, row) = tables.collection_contracts.iter().next().unwrap();
             (cid, row.site, row.terminal_obligation.unwrap())
@@ -1145,7 +1149,11 @@ fn stage_06_retires_independent_bounds_admission_and_rejects_forged_collection_c
     // 2. Weakening the contract's `requires[0]` clause to `Truth` must refuse.
     {
         let mut weakened = base_slice.clone();
-        let tables = weakened.tables.machines.get_mut(id::<MachineId>(1)).unwrap();
+        let tables = weakened
+            .tables
+            .machines
+            .get_mut(id::<MachineId>(1))
+            .unwrap();
         let cid = tables.collection_contracts.iter().next().unwrap().0;
         tables.collection_contracts.get_mut(cid).unwrap().requires[0] = Proposition::Truth;
         let err = crate::judge(Ok(weakened)).unwrap_err();
@@ -1201,12 +1209,11 @@ fn stage_06_retires_independent_bounds_admission_and_rejects_forged_collection_c
 
     // 5. Altering `extent` on a fixed-array `RuntimeIndex` contract must refuse.
     {
-        let base_array = crate::tests::boundary_calls::invocation(
-            crate::tests::boundary_calls::typed(
+        let base_array =
+            crate::tests::boundary_calls::invocation(crate::tests::boundary_calls::typed(
                 "machine entry(arr: @[u32; 4], i: u64) -> u32 requires i < 4u64 { arr[i] }",
-            ),
-        )
-        .unwrap();
+            ))
+            .unwrap();
         assert!(matches!(
             crate::judge(Ok(base_array.clone())).unwrap(),
             RouteVerdict::Accepted(_)
@@ -1285,14 +1292,19 @@ requires i < left.length && j < right.length && i < 4u64 && a <= b && b <= left.
         let mut lengths = Vec::new();
         for block in &tampered.machines[0].blocks {
             for op in &block.operations {
-                if matches!(op.kind, terminal_psi::OperationKind::ByteSequenceLength { .. })
-                    && let Some(res) = op.result.scalar_ref()
+                if matches!(
+                    op.kind,
+                    terminal_psi::OperationKind::ByteSequenceLength { .. }
+                ) && let Some(res) = op.result.scalar_ref()
                 {
                     lengths.push(res.id);
                 }
             }
         }
-        assert!(lengths.len() >= 2, "expected measurements for both left and right");
+        assert!(
+            lengths.len() >= 2,
+            "expected measurements for both left and right"
+        );
         let sibling_len = lengths[0];
         let mut changed = false;
         for block in &mut tampered.machines[0].blocks {

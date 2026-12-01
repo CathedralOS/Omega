@@ -771,10 +771,9 @@ impl<'a> Storage<'a> {
         } = &operation.kind
         {
             if *owned != obligation {
-                return Err(self.foreign(
-                    concerns,
-                    "a fixed-array reference owns another obligation",
-                ));
+                return Err(
+                    self.foreign(concerns, "a fixed-array reference owns another obligation")
+                );
             }
             return self.fixed_array_goal(operation, types);
         }
@@ -830,10 +829,9 @@ impl<'a> Storage<'a> {
                     CollectionExtent::Application(expected),
                     Some(ScalarTerm::Application { application, .. }),
                 ) => *application == expected,
-                (
-                    CollectionExtent::StoredLength | CollectionExtent::LiveLength { .. },
-                    None,
-                ) => true,
+                (CollectionExtent::StoredLength | CollectionExtent::LiveLength { .. }, None) => {
+                    true
+                }
                 _ => false,
             }
         };
@@ -937,11 +935,8 @@ impl<'a> Storage<'a> {
 
         let mut found = None;
         for projection in projections {
-            let Some((step_position, (selector, _))) = projection
-                .path
-                .iter()
-                .enumerate()
-                .find_map(|(pos, step)| {
+            let Some((step_position, (selector, _))) =
+                projection.path.iter().enumerate().find_map(|(pos, step)| {
                     step.runtime_index()
                         .filter(|&(_, owned)| owned == obligation)
                         .map(|pair| (pos, pair))
@@ -1020,12 +1015,8 @@ impl<'a> Storage<'a> {
                         preceding,
                         projection.root,
                         prefix,
-                        terminal_semantics::runtime_structural_field(
-                            self.type_index,
-                            root,
-                            prefix,
-                        )
-                        .map(|field| field.id),
+                        terminal_semantics::runtime_structural_field(self.type_index, root, prefix)
+                            .map(|field| field.id),
                     );
                     if measured.is_none() || contract.collection_length != measured {
                         return Err(self.foreign(
@@ -1060,12 +1051,8 @@ impl<'a> Storage<'a> {
                         preceding,
                         projection.root,
                         prefix,
-                        terminal_semantics::runtime_structural_field(
-                            self.type_index,
-                            root,
-                            prefix,
-                        )
-                        .map(|field| field.id),
+                        terminal_semantics::runtime_structural_field(self.type_index, root, prefix)
+                            .map(|field| field.id),
                     )
                 },
                 |owned, goal| {
@@ -1080,10 +1067,8 @@ impl<'a> Storage<'a> {
                     RuntimeIndexGoalError::InvalidPath => {
                         self.foreign(concerns, "an indexed path lost its actual array type")
                     }
-                    RuntimeIndexGoalError::OpenExtent => self.unsupported(
-                        concerns,
-                        "index into storage without a closed array extent",
-                    ),
+                    RuntimeIndexGoalError::OpenExtent => self
+                        .unsupported(concerns, "index into storage without a closed array extent"),
                     RuntimeIndexGoalError::MissingExtent => self.unsupported(
                         concerns,
                         "index into a view without its current descriptor length",
@@ -1091,17 +1076,15 @@ impl<'a> Storage<'a> {
                     RuntimeIndexGoalError::MissingSelector => {
                         self.foreign(concerns, "an array selector has no scalar type")
                     }
-                    RuntimeIndexGoalError::UnsupportedSelector => self.unsupported(
-                        concerns,
-                        "array selector without integer bound semantics",
-                    ),
+                    RuntimeIndexGoalError::UnsupportedSelector => {
+                        self.unsupported(concerns, "array selector without integer bound semantics")
+                    }
                 }
             })?;
             if duplicate {
-                return Err(self.foreign(
-                    concerns,
-                    "two array projections own one index obligation",
-                ));
+                return Err(
+                    self.foreign(concerns, "two array projections own one index obligation")
+                );
             }
         }
         found.map(Some).ok_or_else(|| {

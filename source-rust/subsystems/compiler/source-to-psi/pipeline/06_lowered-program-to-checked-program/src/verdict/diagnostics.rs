@@ -34,8 +34,7 @@ fn obligation_refusal_kind(kind: ObligationKind) -> CheckingRefusalKind {
         ObligationKind::TheoremRequirement { .. } => {
             CheckingRefusalKind::UnprovedTheoremRequirement
         }
-        ObligationKind::CallRequirement { .. }
-        | ObligationKind::CollectionRequirement { .. } => {
+        ObligationKind::CallRequirement { .. } | ObligationKind::CollectionRequirement { .. } => {
             CheckingRefusalKind::UnprovedCallRequirement
         }
         ObligationKind::NormalGuarantee { .. } | ObligationKind::PublishedGuarantee { .. } => {

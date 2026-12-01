@@ -459,7 +459,6 @@ impl Program<'_> {
                 machine,
                 crate::read::authority::Opened::constructing(backing),
             )?;
-            let extent_term = self.collection_extent_term(machine, extent)?;
             let target_symbol = self.sealed_collection_declaration(machine, primitive)?;
             Some(Box::new(self.read_collection_contract(
                 machine,
@@ -469,7 +468,7 @@ impl Program<'_> {
                 None,
                 None,
                 Some(result_vt),
-                extent_term,
+                Some(extent),
             )?))
         } else {
             None
@@ -991,7 +990,10 @@ impl Program<'_> {
             ));
         }
         let index_scalar = index.result.and_then(ValueType::scalar).ok_or_else(|| {
-            refuse_at(machine, Unserved::Typing("array index is not a fixed integer"))
+            refuse_at(
+                machine,
+                Unserved::Typing("array index is not a fixed integer"),
+            )
         })?;
         let primitive = {
             use language_core::sealed_intrinsics::CollectionPrimitive;
@@ -1013,7 +1015,6 @@ impl Program<'_> {
         let collection_type = base
             .result
             .ok_or_else(|| refuse_at(machine, Unserved::Typing("indexed base has no type")))?;
-        let extent_term = self.collection_extent_term(machine, extent)?;
         let contract = self.read_collection_contract(
             machine,
             target_symbol,
@@ -1026,7 +1027,7 @@ impl Program<'_> {
             } else {
                 Some(result)
             },
-            extent_term,
+            Some(extent),
         )?;
         Ok(Expression {
             call_context: None,

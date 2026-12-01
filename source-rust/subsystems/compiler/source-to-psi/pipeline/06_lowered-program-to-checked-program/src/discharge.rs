@@ -500,10 +500,7 @@ fn canonical_collection_bound(
             let Some(block) = lowered.blocks.iter().find(|block| block.id == id) else {
                 return Err(foreign("collection requirement names no block"));
             };
-            (
-                block.terminator.storage_uses(),
-                block.operations.as_slice(),
-            )
+            (block.terminator.storage_uses(), block.operations.as_slice())
         }
     };
     let mut found = None;

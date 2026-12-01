@@ -186,11 +186,12 @@ impl Program<'_> {
         self.check_lent_actuals(id, slots, &[lent0_expr])?;
 
         let Some(base_type @ ValueType::Record(backing_row, _, _)) = base.result else {
-            return Err(unavailable("core indexing operand has no collection storage"));
+            return Err(unavailable(
+                "core indexing operand has no collection storage",
+            ));
         };
-        let u64_scalar = ScalarType::Integer(
-            IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
-        );
+        let u64_scalar =
+            ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"));
 
         match primitive {
             CollectionPrimitive::ArrayView | CollectionPrimitive::ArrayViewMut => {
@@ -201,7 +202,6 @@ impl Program<'_> {
                     id,
                     crate::read::authority::Opened::constructing(backing_row),
                 )?;
-                let extent_term = self.collection_extent_term(id, extent)?;
                 let mut regions = self.formed_loan_regions(id, slots, &base)?;
                 if matches!(
                     self.data_type(id, result_row)?.shape,
@@ -227,7 +227,7 @@ impl Program<'_> {
                     None,
                     None,
                     Some(result_vt),
-                    extent_term,
+                    Some(extent),
                 )?;
                 Ok(Some(Expression {
                     call_context: None,
@@ -243,12 +243,22 @@ impl Program<'_> {
             }
             CollectionPrimitive::Range | CollectionPrimitive::RangeMut => {
                 let Some(ValueType::Record(result_row, _, _)) = declared_result else {
-                    return Err(unavailable("core range operation lost its view result type"));
+                    return Err(unavailable(
+                        "core range operation lost its view result type",
+                    ));
                 };
-                let start =
-                    self.expression(id, slots, call.arguments[1], Some(ValueType::plain(u64_scalar)))?;
-                let end =
-                    self.expression(id, slots, call.arguments[2], Some(ValueType::plain(u64_scalar)))?;
+                let start = self.expression(
+                    id,
+                    slots,
+                    call.arguments[1],
+                    Some(ValueType::plain(u64_scalar)),
+                )?;
+                let end = self.expression(
+                    id,
+                    slots,
+                    call.arguments[2],
+                    Some(ValueType::plain(u64_scalar)),
+                )?;
                 if start.result != Some(ValueType::plain(u64_scalar))
                     || end.result != Some(ValueType::plain(u64_scalar))
                 {
@@ -270,7 +280,9 @@ impl Program<'_> {
                     // descriptor of the result's exact access before subslicing.
                     let element = match self.data_type(id, backing_row)?.shape {
                         StorageShape::ElementView { element, .. } => element,
-                        StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView { .. }) => {
+                        StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                            ..
+                        }) => {
                             let elem_ref = self.byte_view_element_type(id, backing_row)?;
                             let val = self.value_type(id, elem_ref)?;
                             self.storage_type(id, elem_ref, val)?
@@ -384,8 +396,7 @@ impl Program<'_> {
                         self.storage_value_type(id, element, qualification)?,
                         element_regions,
                     );
-                    let extent_term = self.collection_extent_term(id, extent)?;
-                    (element_vt, element, extent_term)
+                    (element_vt, element, Some(extent))
                 };
 
                 let contract = self.read_collection_contract(

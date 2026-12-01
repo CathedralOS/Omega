@@ -737,10 +737,8 @@ fn zeroed_array_after(length: u64, dynamic: bool, bound: u128, preceding: &[u128
                 base: Box::new(place(home, data(2))),
                 index: Box::new(selector),
                 contract: Box::new({
-                    let u32_int =
-                        IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
-                    let u64_int =
-                        IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+                    let u32_int = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+                    let u64_int = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
                     let index_term =
                         ScalarTerm::value(ValueId::new(1).unwrap(), ScalarType::Integer(u32_int));
                     crate::lowering::CollectionContract {
@@ -752,14 +750,20 @@ fn zeroed_array_after(length: u64, dynamic: bool, bound: u128, preceding: &[u128
                             ),
                             Proposition::LessThan(
                                 index_term,
-                                ScalarTerm::integer(u32_int, IntegerValue::Unsigned(u128::from(length)))
-                                    .unwrap(),
+                                ScalarTerm::integer(
+                                    u32_int,
+                                    IntegerValue::Unsigned(u128::from(length)),
+                                )
+                                .unwrap(),
                             ),
                         ])],
                         ensures: Vec::new(),
                         extent: Some(
-                            ScalarTerm::integer(u64_int, IntegerValue::Unsigned(u128::from(length)))
-                                .unwrap(),
+                            ScalarTerm::integer(
+                                u64_int,
+                                IntegerValue::Unsigned(u128::from(length)),
+                            )
+                            .unwrap(),
                         ),
                     }
                 }),

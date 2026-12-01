@@ -338,9 +338,9 @@ impl Program<'_> {
             }
         };
         let target_symbol = self.sealed_collection_declaration(machine, primitive)?;
-        let collection_type = base.result.ok_or_else(|| {
-            refuse_at(machine, Unserved::Typing("byte view base has no type"))
-        })?;
+        let collection_type = base
+            .result
+            .ok_or_else(|| refuse_at(machine, Unserved::Typing("byte view base has no type")))?;
         let byte_value = ValueType::plain(scalar(8));
         let contract = self.read_collection_contract(
             machine,

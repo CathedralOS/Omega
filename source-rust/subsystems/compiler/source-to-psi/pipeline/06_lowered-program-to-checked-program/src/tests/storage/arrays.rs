@@ -75,7 +75,9 @@ fn index(base: Expression, selector: Expression, result: ValueType) -> Expressio
             Proposition::LessThan(idx_term, upper),
         ])],
         ensures: Vec::new(),
-        extent: Some(ScalarTerm::integer(u64_int, IntegerValue::Unsigned(u128::from(extent))).unwrap()),
+        extent: Some(
+            ScalarTerm::integer(u64_int, IntegerValue::Unsigned(u128::from(extent))).unwrap(),
+        ),
     };
     of_type(
         ExpressionKind::Index {

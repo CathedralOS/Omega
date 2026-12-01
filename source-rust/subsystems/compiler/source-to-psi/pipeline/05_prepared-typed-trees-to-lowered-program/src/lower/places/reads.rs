@@ -147,7 +147,14 @@ impl<'a> Lowering<'a> {
             let Step::Index { contract, .. } = steps[position] else {
                 return Err(self.internal("an element view read lost its collection contract"));
             };
-            return self.read_element_view(&view, index, contract, suffix, scalar, expression.source);
+            return self.read_element_view(
+                &view,
+                index,
+                contract,
+                suffix,
+                scalar,
+                expression.source,
+            );
         }
         self.name_passed_clauses(root, steps)?;
         self.read_primitive_leaf(root, leaf, steps, expression)

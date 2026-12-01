@@ -1281,7 +1281,8 @@ pub(crate) fn follow_the_lowered_form(
             {
                 minted.claim(semantics.obligation(), safety, before)?;
             }
-            let op_site = terminal_check_tables::obligations::ExecutionSite::Operation(operation.id);
+            let op_site =
+                terminal_check_tables::obligations::ExecutionSite::Operation(operation.id);
             for projection in operation.kind.structural_projections() {
                 for segment in projection.path {
                     if let terminal_psi::StructuralPathSegment::RuntimeIndex {
@@ -1301,7 +1302,8 @@ pub(crate) fn follow_the_lowered_form(
             | terminal_psi::OperationKind::ByteSequenceWrite { obligation, .. }
             | terminal_psi::OperationKind::ElementViewRead { obligation, .. }
             | terminal_psi::OperationKind::ByteSequenceSubslice { obligation, .. }
-            | terminal_psi::OperationKind::ElementViewSubslice { obligation, .. } = &operation.kind
+            | terminal_psi::OperationKind::ElementViewSubslice { obligation, .. } =
+                &operation.kind
             {
                 minted.collection_obligation(*obligation, op_site, before)?;
             }

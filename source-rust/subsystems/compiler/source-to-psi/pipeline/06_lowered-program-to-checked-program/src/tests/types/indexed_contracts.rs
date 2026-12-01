@@ -88,12 +88,10 @@ requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && 
     assert!(!unproved.is_empty());
     assert!(
         unproved.iter().all(|failure| {
-            matches!(
-                failure.kind,
-                ObligationKind::CollectionRequirement { .. }
-            ) && failure
-                .statement
-                .ends_with("cannot prove index is within length 8184")
+            matches!(failure.kind, ObligationKind::CollectionRequirement { .. })
+                && failure
+                    .statement
+                    .ends_with("cannot prove index is within length 8184")
         }),
         "only the actual field's index bound may fail: {unproved:#?}"
     );

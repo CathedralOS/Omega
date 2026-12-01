@@ -448,7 +448,8 @@ pub struct MachineTables {
     pub obligations: CheckingRows<ObligationId, obligations::ObligationRow>,
     pub edges: CheckingRows<EdgeId, edges::EdgeRow>,
     pub invocations: CheckingRows<InvocationId, edges::InvocationRow>,
-    pub collection_contracts: CheckingRows<CollectionContractId, contracts::CollectionOperationContract>,
+    pub collection_contracts:
+        CheckingRows<CollectionContractId, contracts::CollectionOperationContract>,
     pub erased_field_terms: Vec<ErasedFieldTerm>,
     /// Each Identity of two classes this machine's contracts state over a
     /// quotient of data that has storage, with what relates them.

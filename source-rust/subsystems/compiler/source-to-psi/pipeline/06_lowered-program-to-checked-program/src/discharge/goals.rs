@@ -110,9 +110,7 @@ pub(crate) fn contract_covers_goal(clause: &Proposition, target: &Proposition) -
         return true;
     }
     if let Proposition::Conjunction(needed) = target {
-        return needed
-            .iter()
-            .all(|part| contract_covers_goal(clause, part));
+        return needed.iter().all(|part| contract_covers_goal(clause, part));
     }
     false
 }
@@ -170,12 +168,8 @@ pub(crate) fn stated_goal<'a>(
         }
         ObligationKind::OperationSafety { site } => storage.safety_goal(site, obligation, types),
         ObligationKind::CollectionRequirement { contract, clause } => {
-            let row = terminal_check_tables::row(
-                &tables.collection_contracts,
-                contract,
-                id,
-                concerns,
-            )?;
+            let row =
+                terminal_check_tables::row(&tables.collection_contracts, contract, id, concerns)?;
             let canonical_bound =
                 storage.collection_contract_canonical_goal(row, types, concerns)?;
             let raw_clause = usize::try_from(clause)

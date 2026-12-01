@@ -94,15 +94,13 @@ impl<'t> Program<'t> {
                             terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
                         ) => (
                             CollectionPrimitive::BorrowArray,
-                            self.collection_extent_term(
-                                id,
-                                terminal_semantics::CollectionExtent::Fixed(capacity),
-                            )?,
+                            Some(terminal_semantics::CollectionExtent::Fixed(capacity)),
                         ),
                         _ => (CollectionPrimitive::Borrow, None),
                     };
                     let target_symbol = self.sealed_collection_declaration(id, primitive)?;
-                    let elem_vt = self.storage_value_type(id, elem, crate::body::Qualification::NONE)?;
+                    let elem_vt =
+                        self.storage_value_type(id, elem, crate::body::Qualification::NONE)?;
                     first_element_contract = Some(Box::new(self.read_collection_contract(
                         id,
                         target_symbol,
