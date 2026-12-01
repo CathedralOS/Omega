@@ -5,7 +5,7 @@ from a generic caller applies the caller's open `T` to the requirement's
 formals, so the provider's write of `label` into `hits` is observed after the
 call.
 
-Owning task: **TOP-LEVEL-BOUNDARY-REQUIREMENTS**. The requirement is call
+The requirement is call
 validation of a generic requirement that belongs to a boundary trait. A
 carrier-owned `boundary requirement Task::request_cancel<T>(...)` inferred its
 type operand. A boundary-trait requirement states its complete static

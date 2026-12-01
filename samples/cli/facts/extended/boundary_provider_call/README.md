@@ -46,7 +46,6 @@ subtraction `result - 100u64`. Discriminating that class measured:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `PROVIDER-SELECTION` / `TOP-LEVEL-BOUNDARY-REQUIREMENTS` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** End-to-end nine-place provider settlement and boundary contract enforcement, verifying that boundary calls `Provider::get()` resolve to concrete provider implementations via `Build::select_provider`, and their postcondition contracts statically discharge exact arithmetic proof obligations across all nine language places.
 
 Full 8-layer specification and lowering evidence:

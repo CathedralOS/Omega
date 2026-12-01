@@ -292,8 +292,7 @@ beside that test.
    first. Otherwise repair any unclaimed active `main` regression, then take:
    - First, unassigned items in `TASKS.md`'s `## Priority (human-set only)` section.
    - Second, wide-blast-radius ratified surface migrations (`NESTED-MACHINE-UNIFICATION`,
-     `CANONICALIZE-SCALAR-RANGE-CONTRACTS`, `STATIC-MACHINE-MIGRATION`,
-     `TOP-LEVEL-BOUNDARY-REQUIREMENTS`).
+     `CANONICALIZE-SCALAR-RANGE-CONTRACTS`, `STATIC-MACHINE-MIGRATION`).
    - Third, remaining `TASKS.md` items and failing `samples/` programs.
 2. **Keep the assigned outcome on the warm worktree:** Reproduce the failure,
    repair its cause, and test and review the change before merge. After merge,
