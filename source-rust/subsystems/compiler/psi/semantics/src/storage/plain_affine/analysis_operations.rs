@@ -684,6 +684,15 @@ impl<'a> Analysis<'a> {
         {
             return Ok(true);
         }
+        if !region.contains_partition(&[])
+            && !region.whole
+            && !declaration.owns_linear_claim
+            && declaration.nominal_cleanup.is_none()
+            && !matches!(info.decomposition, Decomposition::QualifiedRoot)
+            && self.vacant_region(place, region, &[])?
+        {
+            return Ok(false);
+        }
         if region.contains_partition(&[])
             || region.whole
             || info.can_dispose_remaining_fields(declaration)
@@ -911,6 +920,15 @@ impl<'a> Analysis<'a> {
             return Err(Error::unsupported(
                 "normal edge cannot implicitly dispose storage without an authorized disposition",
             ));
+        }
+        if !region.contains_partition(&[])
+            && !region.whole
+            && !declaration.owns_linear_claim
+            && declaration.nominal_cleanup.is_none()
+            && !matches!(info.decomposition, Decomposition::QualifiedRoot)
+            && self.vacant_region(place, region, &[])?
+        {
+            return Ok(vec![TerminalAffineCleanupAction::RetireHome(place)]);
         }
         if !region.contains_partition(&[])
             && !region.whole

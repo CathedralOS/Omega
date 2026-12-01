@@ -12,8 +12,8 @@ query to the check changes. The root keeps its original nongeneric
 `code_layout<selected>()` query. A query retains the selected function in the
 image; it does not invoke that function.
 
-This row advances Build-owned target selection and **ADDRESS-EXPOSURE**
-(which also owns `NATIVE-CODE-LAYOUT-QUERIES`) in [TASKS.md](../../../../../TASKS.md).
+This row exercises Build-owned target selection and native code-layout queries
+([counts_and_addresses.md](../../../../../wiki/spec/language/counts_and_addresses.md#address-exposure)).
 The target place uses one ordinary checked implementation of
 `SelectedLayoutCheck`, selected by four explicit target-keyed Build rows.
 The public requirement promises termination and an empty service reach; callers

@@ -92,9 +92,9 @@ This row discharges the `address_of` storage-operand requirement that
 that location remains in place" for a runtime-indexed referent: the selected
 element of a live `[u64; 2]` is addressed through `@items[index]`, repeated
 exposure of the same live location agrees, the address is nonzero (zero stays
-the absence encoding), and distinct live elements do not collide — matching
-the ADDRESS-EXPOSURE board acceptance clause "repeated exposure agrees and
-distinct live locations differ" for readable primitive storage referents.
+the absence encoding), and distinct live elements do not collide — repeated
+exposure agrees and distinct live locations differ for readable primitive
+storage referents.
 Establishment is covered by the strict `index < 2` contract carried through
 every place; composition by the parameter, call result and other-machine
 places, which substitute the exact actual storage into the callee; and
@@ -102,10 +102,7 @@ soundness of the borrow boundary by the `held_element` twins, which show the
 query cannot establish a loan to storage an exclusive borrow still holds —
 "the query cannot establish a loan to otherwise inaccessible storage."
 
-Still open under ADDRESS-EXPOSURE: `address_of<Selected<Arguments>>()`
-selected machine applications, aggregate (record/array-typed) referents,
-write-only `@write` storage operands, proof-only entity refusal, and
-exhausted-encoding refusal. `controls/raw_address_to_borrow` pins the "no
+`controls/raw_address_to_borrow` pins the "no
 inverse address-to-borrow conversion" boundary only for this carrier shape.
 Native execution rows for `windows_x86_64` and `linux_arm64` record on their
 own hosts' goldens; the bindings are declared for all four.
