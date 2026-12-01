@@ -84,9 +84,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Preserve carrier predicates through borrowed formals, case payloads, array elements, exclusive reference formation and a cast lent directly to a formal.
   - Establish the incoming parameter's default domain and support child domains, aliases and indexed families. Migrate `established by` declarations and delete that clause.
 
-- **TERMINATION-RANKING-CHECKS.** (covers **GENERAL-CYCLIC-EXECUTION**, **CRASH-CONTRACT**, **OUTCOME-SPECIFIC-CALL-EVIDENCE**, **UNREACHABLE-BRANCH-DIAGNOSTICS**) Complete [termination](wiki/spec/language/termination.md), evidence for crashes and other call outcomes, and [unreachable warnings](wiki/spec/language/state_contracts.md#unreachable-branches).
-  - Check loop result contracts (`ensures`), erased bindings, and the remaining storage cases. Check ranked non-tail recursion during proof or compile-time evaluation; runtime recursion remains tail-only.
-
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
 
 ## P2 - Materialization and access policies

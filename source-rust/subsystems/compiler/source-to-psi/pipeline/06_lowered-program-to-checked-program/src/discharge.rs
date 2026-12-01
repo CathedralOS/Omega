@@ -36,10 +36,10 @@ pub(crate) use preparation::{
 #[cfg(test)]
 pub(crate) use substitution::published;
 pub(crate) use substitution::{
-    Bindings, CaseAnswer, Unbound, at_call_actuals, bound, entry_goal, entry_snapshot_conjuncts,
-    erased_actuals, operation_result, position, push_knowledge, result_equation,
-    returned_for_result, scalar_actual, scalar_actuals, semantics_refusal, storage_conjuncts,
-    substitute, substitute_goal, substitute_observed_premise,
+    Bindings, CaseAnswer, ErasedTerms, Unbound, at_call_actuals, bound, entry_goal,
+    entry_snapshot_conjuncts, erased_actuals, operation_result, position, push_knowledge,
+    result_equation, returned_for_result, scalar_actual, scalar_actuals, semantics_refusal,
+    storage_conjuncts, substitute, substitute_goal, substitute_observed_premise,
 };
 pub use verification::derive_contract_obligation;
 pub(crate) use verification::{

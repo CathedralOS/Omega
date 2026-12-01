@@ -290,6 +290,12 @@ fn established_predicate_arrival(
                 owner(names, site)
             ));
         }
+        EstablishedCondition::RankDecrease => {
+            return Some(format!(
+                "cannot prove the `terminates by` measure decreases at this call in {}",
+                owner(names, site)
+            ));
+        }
         EstablishedCondition::DomainMembership(stated) => {
             ("the value of this cast is in the domain it adds", stated)
         }

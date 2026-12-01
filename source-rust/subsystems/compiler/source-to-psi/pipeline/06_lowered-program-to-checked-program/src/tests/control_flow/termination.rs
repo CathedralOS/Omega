@@ -953,3 +953,221 @@ terminates by remaining {
         "{obligations:?}"
     );
 }
+
+fn judged_with_publication(
+    text: &str,
+    publication: terminal_codec::TerminalPublication,
+) -> Result<RouteVerdict, crate::CompilationRefusal> {
+    let typed = crate::tests::rankings::typed_with_ranking_catalog(text);
+    let prepared = crate::prepare_fixture(typed);
+    let compilation = crate::lowering::prepare_compilation(
+        &prepared,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[],
+            subjects: &[None],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        publication,
+    )
+    .expect("fixture must prepare for checking");
+    crate::tests::entryless::whole_subject_result(crate::judge_compilation(compilation.program))
+}
+
+#[test]
+fn ranked_loop_result_contracts_check_scalar_and_record_ensures() {
+    let scalar_ensures = r#"
+machine clamp_down(remaining: u64, acc: u64, limit: u64) -> u64
+requires remaining <= 1000u64 && acc <= limit && limit <= 1000u64
+ensures result <= limit
+terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> clamp_down(remaining - 1u64, acc, limit),
+        false -> acc
+    }
+}
+"#;
+    accepted(scalar_ensures);
+    let bad_scalar = scalar_ensures.replace("ensures result <= limit", "ensures result < limit");
+    let obligations = unproved(&bad_scalar);
+    assert!(
+        obligations
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. })),
+        "{obligations:?}"
+    );
+
+    let record_ensures = r#"
+data Tally { total: u64; }
+machine count_record(remaining: u64, total: u64, limit: u64) -> Tally
+requires remaining <= 100u64 && total <= limit && limit <= 1000u64
+ensures result.total <= limit
+terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> count_record(remaining - 1u64, total, limit),
+        false -> Tally { total: total }
+    }
+}
+"#;
+    accepted(record_ensures);
+    let bad_record = record_ensures.replace(
+        "ensures result.total <= limit",
+        "ensures result.total < limit",
+    );
+    let obligations = unproved(&bad_record);
+    assert!(
+        obligations
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::NormalGuarantee { .. })),
+        "{obligations:?}"
+    );
+}
+
+#[test]
+fn erased_formals_and_locals_are_checked_across_call_cycles() {
+    let erased_formal = r#"
+machine bounded_loop(remaining: u64, cap [erased]: u64) -> u64
+requires remaining <= cap
+terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> bounded_loop(remaining - 1u64, cap),
+        false -> 0u64
+    }
+}
+"#;
+    accepted(erased_formal);
+
+    // Passing a smaller erased cap breaks `requires remaining <= cap` on the backedge.
+    let bad_erased_formal = erased_formal.replace(
+        "bounded_loop(remaining - 1u64, cap)",
+        "bounded_loop(remaining - 1u64, 0u64)",
+    );
+    let obligations = unproved(&bad_erased_formal);
+    assert!(
+        obligations
+            .iter()
+            .any(|row| matches!(row.kind, ObligationKind::ArrivalInvariant { .. })),
+        "{obligations:?}"
+    );
+
+    let erased_local = r#"
+machine witnessed_loop(remaining: u64) -> u64
+terminates by remaining
+{
+    let snapshot [erased]: u64 = remaining;
+    transition remaining > 0u64 {
+        true -> witnessed_loop(remaining - 1u64),
+        false -> 0u64
+    }
+}
+"#;
+    accepted(erased_local);
+}
+
+#[test]
+fn ranked_loops_check_borrowed_scalar_and_mutable_record_storage() {
+    let borrowed_scalar = r#"
+machine step_borrowed(remaining: @u64) -> u64
+terminates by $remaining -> |nat|::Nat::Descending
+{
+    transition $remaining > 0u64 {
+        true -> {
+            let next: u64 = $remaining - 1u64;
+            step_borrowed(@next)
+        },
+        false -> 0u64
+    }
+}
+"#;
+    accepted(borrowed_scalar);
+    let stalled_borrowed = borrowed_scalar.replace(
+        "let next: u64 = $remaining - 1u64;",
+        "let next: u64 = $remaining;",
+    );
+    assert_unchanged_measure_refuses(&stalled_borrowed);
+
+    let mutable_record = r#"
+data Counter { hits: u64; }
+machine bump_loop(remaining: u64, counter: @mutable Counter) -> u64
+requires remaining <= 100u64 && counter.hits <= 1000u64
+terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> {
+            counter.hits = counter.hits;
+            bump_loop(remaining - 1u64, counter)
+        },
+        false -> counter.hits
+    }
+}
+"#;
+    accepted(mutable_record);
+    let stalled_record = mutable_record.replace(
+        "bump_loop(remaining - 1u64, counter)",
+        "bump_loop(remaining, counter)",
+    );
+    assert_unchanged_measure_refuses(&stalled_record);
+}
+
+#[test]
+fn ranked_non_tail_recursion_is_checked_for_compile_time_and_refused_for_runtime() {
+    let factorial = r#"
+machine fact(n: u64) -> u64
+requires n <= 12u64
+terminates by n
+{
+    transition n == 0u64 {
+        true -> 1u64,
+        false -> {
+            let sub: u64 = fact(n - 1u64);
+            n *% sub
+        }
+    }
+}
+"#;
+    // Compile-time evaluation admits ranked non-tail recursion.
+    let comptime =
+        judged_with_publication(factorial, terminal_codec::TerminalPublication::Invocation);
+    assert!(
+        matches!(comptime, Ok(RouteVerdict::Accepted(_))),
+        "ranked non-tail recursion must be accepted for compile-time evaluation: {comptime:?}"
+    );
+
+    // Non-decreasing non-tail recursion is rejected even during compile-time evaluation.
+    let non_decreasing = factorial.replace("fact(n - 1u64)", "fact(n)");
+    let rejected = judged_with_publication(
+        &non_decreasing,
+        terminal_codec::TerminalPublication::Invocation,
+    );
+    assert!(
+        matches!(rejected, Ok(RouteVerdict::Rejected { ref unproved, .. })
+            if unproved.iter().any(|row| row.statement.contains("cannot prove the `terminates by` measure decreases at this call"))),
+        "non-decreasing non-tail recursion must reject: {rejected:?}"
+    );
+
+    // Unranked non-tail recursion is refused even during compile-time evaluation.
+    let unranked = factorial.replace("terminates by n", "terminates?");
+    let refused_unranked =
+        judged_with_publication(&unranked, terminal_codec::TerminalPublication::Invocation);
+    assert!(
+        matches!(refused_unranked, Ok(RouteVerdict::FallBack(ref refusal))
+            if refusal.detail.contains("unranked recursion outside a terminal position")),
+        "unranked non-tail recursion must refuse: {refused_unranked:?}"
+    );
+
+    // Runtime lowering remains strictly tail-only.
+    let runtime = judged_with_publication(factorial, terminal_codec::TerminalPublication::Portable);
+    assert!(
+        matches!(runtime, Ok(RouteVerdict::FallBack(ref refusal))
+            if refusal.detail.contains("recursion outside a terminal position")),
+        "runtime lowering must refuse non-tail recursion: {runtime:?}"
+    );
+}

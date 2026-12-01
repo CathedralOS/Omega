@@ -91,6 +91,8 @@ fn lower_generic_for<'source>(
         &mut machine_signatures,
         signatures.theorems,
         std::iter::empty(),
+        publication,
+        entry,
     )?;
     let signatures = body::Signatures {
         machines: &machine_signatures,
@@ -121,11 +123,20 @@ pub(crate) fn prepare_call_components<'a>(
     signatures: &mut IdTable<MachineId, Signature>,
     theorems: &[terminal_psi::TheoremParameter],
     const_scopes: impl Iterator<Item = (MachineId, &'a [read::ConstBinding])>,
+    publication: terminal_codec::TerminalPublication,
+    runtime_entry: Option<MachineId>,
 ) -> Checked<components::Components> {
     for (machine, body) in bodies.iter() {
         lower::operational::positions(machine, body)?;
     }
-    components::components(bodies, signatures, theorems, const_scopes)
+    components::components(
+        bodies,
+        signatures,
+        theorems,
+        const_scopes,
+        publication != terminal_codec::TerminalPublication::Portable,
+        runtime_entry,
+    )
 }
 
 pub(crate) fn lower_program<'source>(
@@ -550,6 +561,7 @@ pub(super) fn lower_program_with_parallel<'source>(
             )
         })?;
         let component = components.invocation_members(id)?;
+        let non_tail_component = components.non_tail_members(id)?;
         let contract = u64::try_from(decl_contracts_len)
             .ok()
             .and_then(|count| count.checked_add(id.get()))
@@ -567,6 +579,7 @@ pub(super) fn lower_program_with_parallel<'source>(
                 contract,
                 bodies,
                 component,
+                non_tail_component,
                 components.has_separate_entry(id),
                 &components.forwarded_consts,
                 &components.frame_types,
@@ -1092,8 +1105,15 @@ mod publication_scope_tests {
         });
         let lower = |publication| {
             let mut signatures = signatures.clone();
-            let components =
-                prepare_call_components(&bodies, &mut signatures, &[], std::iter::empty()).unwrap();
+            let components = prepare_call_components(
+                &bodies,
+                &mut signatures,
+                &[],
+                std::iter::empty(),
+                publication,
+                Some(entry),
+            )
+            .unwrap();
             lower_program(
                 Some(entry),
                 &bodies,

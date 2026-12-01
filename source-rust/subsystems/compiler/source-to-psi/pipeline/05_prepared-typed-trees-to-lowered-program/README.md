@@ -1157,7 +1157,7 @@ name until the slice that serves it:
 
 | Construct | Refusal detail |
 | --- | --- |
-| a call of a member whose result the caller goes on to use, `1 + f(n)` | `call recursion outside a terminal position` |
+| a call of a member whose result the caller goes on to use, `1 + f(n)` (runtime lowering; ranked non-tail recursion is admitted during compile-time evaluation) | `call recursion outside a terminal position` |
 | a view with no admitted resolved selection, including an authored lookalike | `contract ranking view has no admitted resolved selection`, `contract selected ranking view is not an admitted compiler ranking declaration` |
 | view arguments | `contract ranking view arguments` |
 | several subjects under a single-subject view | `contract selected ranking view requires exactly one subject` |
@@ -1169,7 +1169,6 @@ name until the slice that serves it:
 | a termination promise that reaches a cycle with a member lacking a measure | `contract termination promise over a call cycle` |
 | `terminates` under a progress premise | `contract termination under a progress premise` |
 | a `crashes Cause` clause with a route guard on a member | `contract guarded crash route on a call cycle` |
-| an `[erased]` formal or local in a member | `machine erased binding on a call cycle` |
 | a formal, result or local of a type parameter in a member | `machine value of a type parameter on a call cycle` |
 
 A bare `terminates` on a machine that reaches no cycle is served: every

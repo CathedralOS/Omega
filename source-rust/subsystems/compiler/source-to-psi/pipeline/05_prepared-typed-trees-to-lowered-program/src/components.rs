@@ -137,6 +137,8 @@ pub(crate) fn components<'a>(
     signatures: &mut IdTable<MachineId, Signature>,
     theorems: &[terminal_psi::TheoremParameter],
     const_scopes: impl Iterator<Item = (MachineId, &'a [crate::read::ConstBinding])>,
+    allow_nontail_ranked: bool,
+    runtime_entry: Option<MachineId>,
 ) -> Checked<Components> {
     let (calls, mut table) = call_graph(bodies)?;
     rankings::carry(&calls, &table, signatures)?;
@@ -148,6 +150,27 @@ pub(crate) fn components<'a>(
         })
         .collect::<Checked<Vec<_>>>()?;
     table.rank(&calls, &ranked);
+    // When compiling a runtime product with an explicit entry, machines not
+    // reachable from that entry (e.g. compile-time-only helpers) may still use
+    // ranked non-tail recursion; runtime-reachable recursion remains tail-only.
+    let mut runtime_reachable = vec![!allow_nontail_ranked; bodies.len()];
+    if !allow_nontail_ranked
+        && let Some(entry_id) = runtime_entry
+        && index(entry_id) < bodies.len()
+    {
+        runtime_reachable.fill(false);
+        let mut stack = vec![index(entry_id)];
+        runtime_reachable[index(entry_id)] = true;
+        while let Some(current) = stack.pop() {
+            for site in calls.calls(current) {
+                let callee = index(site.callee);
+                if !std::mem::replace(&mut runtime_reachable[callee], true) {
+                    stack.push(callee);
+                }
+            }
+        }
+    }
+    let mut non_tail_ranked = Vec::new();
     for (machine, body) in bodies.iter() {
         let this = index(machine);
         let signature =
@@ -161,19 +184,30 @@ pub(crate) fn components<'a>(
             return unserved(Unserved::Contract("termination promise over a call cycle"));
         }
         if !members.is_empty() {
+            let has_non_tail = calls
+                .calls(this)
+                .iter()
+                .any(|site| !site.terminal && table.same_component(this, index(site.callee)));
+            if has_non_tail {
+                if runtime_reachable[this] {
+                    return unserved(Unserved::Call("recursion outside a terminal position"));
+                }
+                if signature.termination != Termination::Promised
+                    || table.reaches_unranked_cycle(this)
+                {
+                    return unserved(Unserved::Call(
+                        "unranked recursion outside a terminal position",
+                    ));
+                }
+                non_tail_ranked.extend_from_slice(members);
+                continue;
+            }
             // A frame-reusing jump cannot yet retain the public call's exact
             // invocation association. Keep that contract instead of erasing it.
             if calls.calls(this).iter().any(|site| {
                 site.required_contract.is_some() && table.same_component(this, index(site.callee))
             }) {
                 return unserved(Unserved::Call("selected public contract on a call cycle"));
-            }
-            if calls
-                .calls(this)
-                .iter()
-                .any(|site| !site.terminal && table.same_component(this, index(site.callee)))
-            {
-                return unserved(Unserved::Call("recursion outside a terminal position"));
             }
             // Every member's body is lowered beneath every member's heads, and
             // a jump to a head carries no proof argument. So a theorem formal
@@ -184,18 +218,6 @@ pub(crate) fn components<'a>(
             // head and its descent, like any other call around the cycle.
             if let Some(reason) = cyclic_theorems(&calls, &table, this, members, theorems) {
                 return unserved(Unserved::Call(reason));
-            }
-            // A head's parameters carry the member's runtime formals.
-            // An erased binding has no runtime lane to carry around the
-            // loop, and a value of a type parameter is not one the heads
-            // declare yet; each needs its own slice.
-            if !signature.erased.is_empty()
-                || body
-                    .statements
-                    .iter()
-                    .any(|statement| matches!(statement, Statement::Witness { .. }))
-            {
-                return unserved(Unserved::Machine("erased binding on a call cycle"));
             }
             let rigid = |value_type: &ValueType| matches!(value_type, ValueType::Rigid(_));
             if signature.parameters.iter().any(rigid)
@@ -218,8 +240,14 @@ pub(crate) fn components<'a>(
             }
         }
     }
+    for member in non_tail_ranked {
+        table.mark_non_tail_ranked(member);
+    }
     let mut forwarding = Vec::new();
     for (machine, body) in bodies.iter() {
+        if table.is_non_tail_ranked(machine) {
+            continue;
+        }
         if needs_separate_entry(machine, body, bodies, signatures, &calls, &table)? {
             table.separate_entry(machine);
         }
@@ -685,6 +713,7 @@ fn can_forward_loop_entry(body: &Body, signature: &Signature) -> bool {
                     ValueType::Scalar(..) | ValueType::Record(_, _, Regions::NONE)
                 ) || signature.borrowed(slot).is_some()
             })
+        && signature.erased.is_empty()
         && signature.ensures.is_empty()
         && signature.membership_requires.is_empty()
         && !signature.has_structural_guarantees()
@@ -694,6 +723,7 @@ fn can_forward_loop_entry(body: &Body, signature: &Signature) -> bool {
 
 fn can_forward_result(body: &Body, signature: &Signature) -> bool {
     has_no_owned_structural_slots(body, signature)
+        && signature.erased.is_empty()
         && signature.ensures.is_empty()
         && signature.membership_requires.is_empty()
         && !signature.has_structural_guarantees()

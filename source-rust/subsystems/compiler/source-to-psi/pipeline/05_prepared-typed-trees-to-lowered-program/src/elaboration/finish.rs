@@ -158,7 +158,7 @@ pub(super) fn finish_reading_into<'source>(
                 program.application_binders(next)?
             });
         }
-        let components = program.prepare_call_components(&bodies)?;
+        let components = program.prepare_call_components(&bodies, entry)?;
         program.finish_operational_envelopes(&bodies, &components)?;
         program.prepare_service_bindings(diagnostic)?;
         let more = program.prepare_calling_policies(diagnostic, calling, &mut policies)?;

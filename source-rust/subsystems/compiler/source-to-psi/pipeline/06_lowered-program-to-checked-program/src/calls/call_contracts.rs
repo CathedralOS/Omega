@@ -321,9 +321,14 @@ pub(crate) fn tail_call<'a>(
     }
     // A head may use different value/place IDs, while retaining the exact
     // scalar types and structural access, multiplicity and qualifications.
-    if !erased.is_empty()
-        || !proofs.is_empty()
-        || !callee.erased_scalar_formals.is_empty()
+    if !proofs.is_empty()
+        || head.erased_scalar_formals.len() != erased.len()
+        || head.erased_scalar_formals.len() != callee.erased_scalar_formals.len()
+        || head
+            .erased_scalar_formals
+            .iter()
+            .zip(&callee.erased_scalar_formals)
+            .any(|(actual, formal)| actual.value_type() != formal.value_type())
         || head.parameters.len() != arguments.len()
         || head.parameters.len() != callee.parameters.len()
         || head

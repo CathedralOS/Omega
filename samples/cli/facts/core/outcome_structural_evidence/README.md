@@ -84,7 +84,7 @@ omega --check samples/cli/facts/outcome_structural_evidence/invalid_target_body/
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `OUTCOME-SPECIFIC-CALL-EVIDENCE` (`TASKS.md`) / [contracts](../../../../../wiki/spec/proofs/contracts.md).
+- **Specification:** [contracts](../../../../../wiki/spec/proofs/contracts.md) (outcome-specific call evidence).
 - **Pinned fixtures:**
 - **Measured run record** (producer revision `3d4cd69c2bc1`, `macos_arm64`, library root `source/library`):
   - Discrimination probes recorded under [The oracle discriminates](#the-oracle-discriminates). This row was **coverage**, not a repair: all nine places already ran green on both engines, so no compiler source changed. Only the golden rows were missing.
