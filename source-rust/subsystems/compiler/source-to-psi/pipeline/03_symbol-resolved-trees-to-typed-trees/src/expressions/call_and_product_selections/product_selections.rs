@@ -126,6 +126,7 @@ pub(crate) fn request(
                 return Err(Diagnostic::error(
                     "behavior exclusion requires its mutable Build and one evaluated enum value",
                 )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(span));
             }
             return Ok(Some(Request {
@@ -186,6 +187,7 @@ pub(crate) fn request(
             "its explicit mutable Build argument"
         },
     ))
+    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
     .with_source_span(span));
     }
     let requirement = if matches!(
@@ -197,7 +199,11 @@ pub(crate) fn request(
         let operand = lower_static_machine_argument(Some(source), typed, exposure, &operands[0])?;
         let reference = typed
             .static_operand_type_reference(&operand)
-            .map_err(|reason| Diagnostic::error(reason).with_source_span(span))?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+                    .with_source_span(span)
+            })?;
         let requirement = typed.type_reference_table.type_symbol(reference);
         if !source
             .traits
@@ -207,6 +213,7 @@ pub(crate) fn request(
             return Err(Diagnostic::error(
                 "Build selection requires an exact boundary service in the supplied Build sources",
             )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             .with_source_span(span));
         }
         Some(reference)
@@ -220,6 +227,7 @@ pub(crate) fn request(
                 return Err(Diagnostic::error(
                     "Build static input belongs to another original call",
                 )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(span));
             }
             let selection = typed
@@ -227,18 +235,22 @@ pub(crate) fn request(
                 .get(occurrence)
                 .ok_or_else(|| {
                     Diagnostic::error("Build input retains an unknown authored selection")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                         .with_source_span(span)
                 })?;
             if selection.top_level_static_argument_position() != Some(position) {
                 return Err(Diagnostic::error(
                     "Build input selection has another original argument position",
                 )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(span));
             }
             inputs.push(crate::source_state::expression::BuildSelectionInput {
                 occurrence,
-                argument_ordinal: u32::try_from(position)
-                    .map_err(|_| Diagnostic::error("Build static argument position exceeds u32"))?,
+                argument_ordinal: u32::try_from(position).map_err(|_| {
+                    Diagnostic::error("Build static argument position exceeds u32")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+                })?,
                 resolved_target: operand.authored_selection_target,
                 target: selection.target(),
             });
@@ -258,6 +270,7 @@ pub(crate) fn request(
             return Err(Diagnostic::error(
                 "Build declaration input has no exact authored argument attachment",
             )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             .with_source_span(span));
         }
     }
@@ -269,18 +282,23 @@ pub(crate) fn request(
         || operand.const_literal.is_some() || operand.evidence_projection.is_some()
         || operand.path.is_empty() {
         return Err(Diagnostic::error("Build selection operands must name bare declarations, not applied types, conformance applications, values or projections")
+            .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             .with_source_span(span));
     }
     let first = operand.path.first().expect("nonempty path checked").source_span();
     let last = operand.path.last().expect("nonempty path checked").source_span();
     if first.source_id != last.source_id || first.span.start >= last.span.end {
         return Err(Diagnostic::error("Product operand has no single authored source coordinate")
+            .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             .with_source_span(span));
     }
     let application = if nominal_application {
         let captured = crate::expressions::capture_product_operands::capture(
             source, typed, exposure, occurrences, operand,
-            u32::try_from(original_position).map_err(|_| Diagnostic::error("Build static argument position exceeds u32"))?,
+            u32::try_from(original_position).map_err(|_| {
+                Diagnostic::error("Build static argument position exceeds u32")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+            })?,
         )?;
         inputs.extend(captured.inputs);
         Some(std::sync::Arc::new(captured.graph))
@@ -297,17 +315,20 @@ pub(crate) fn request(
         let member = graph.applications.get(root.application).member;
         if !graph.operands.is_valid(member) {
             return Err(Diagnostic::error("an applied test group must name a member of its concrete trait application")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source_span));
         }
         let member = graph.operands.get(member);
         let [name] = graph.names.span_or_empty(member.path) else {
             return Err(Diagnostic::error("a test group application must select one trait machine requirement")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source_span));
         };
         if member.application.is_valid() || member.structural_type.is_valid()
             || member.integer.is_some() || member.projection.is_some()
         {
             return Err(Diagnostic::error("an applied test group must name a concrete trait machine requirement")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source_span));
         }
         path.push_str("::");
@@ -324,6 +345,7 @@ pub(crate) fn request(
             return Err(Diagnostic::error(
                 "Build input occurrence changes its exact ledger target",
             )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             .with_source_span(span));
         }
     }
@@ -342,6 +364,7 @@ pub(crate) fn request(
                 return Err(Diagnostic::error(
                     "Build::enable_unsafe requires a specific Unsafe atom declared by core",
                 )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(span));
             };
             BuildServiceOperation::EnableUnsafe(atom)

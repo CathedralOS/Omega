@@ -149,11 +149,13 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
             return Err(Diagnostic::error(
                 "a block value is a dispatch arm of an executable body; it cannot appear in this position",
             )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::BlockValuePositionInvalid)
             .with_source_span(span));
         }
         if block.statement_nodes.len() != block.statements.len() {
             return Err(
                 Diagnostic::error("a block value lost its published statements")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BlockValuePositionInvalid)
                     .with_source_span(span),
             );
         }
@@ -190,6 +192,7 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         };
         let symbol = program.symbols.builtin_atom_symbol(atom).ok_or_else(|| {
             Diagnostic::error("typed expression lost its compiler-installed builtin type")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
         })?;
         Ok(self
             .target_trees
@@ -262,7 +265,8 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
             return Err(Diagnostic::error(format!(
                 "rewritten call retains {} call selections; expected one",
                 occurrences.len()
-            )));
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid));
         };
 
         crate::expressions::call_and_product_selections::bind_generated_call_selection(
@@ -319,6 +323,9 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                     .get(occurrence)
                     .ok_or_else(|| {
                         Diagnostic::error("typing call lost its source selection occurrence")
+                            .with_refusal_kind(
+                                diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
+                            )
                     })?;
                 if selection.kind()
                     != crate::declaration_selection::AuthoredDeclarationSelectionKind::Call
@@ -329,6 +336,9 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
                 if own.is_some_and(|previous| previous != occurrence) {
                     return Err(Diagnostic::error(
                         "typing call has conflicting source-owned Call occurrences",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid,
                     )
                     .with_source_span(source_call.target.source_span()));
                 }
@@ -451,6 +461,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 binary.operator.display_name(),
                 binary.policy.operator_suffix(),
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::PolicyOperatorPositionUnsupported)
             .with_source_span(self.source.source_span(expression)));
         }
         self.lower_binary_node(binary)
@@ -528,7 +539,8 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 {
                     return Err(Diagnostic::error(
                         "atomic expression result custody does not match its operation axis",
-                    ));
+                    )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOperationInvalid));
                 }
                 let value = self.lower_value(atomic.value)?;
                 let result = if atomic.result.is_valid() {
@@ -560,6 +572,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     Diagnostic::error(
                         "cast target type lowering requires the enclosing resolved program",
                     )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
                 })?;
                 let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
         crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
@@ -709,11 +722,17 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     if !self.proof_context {
                         return Err(Diagnostic::error(
                             "a callback result relation `F::ensures(...)` is proof-only and cannot appear in a runtime value expression",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::ProofOnlyInRuntimePosition,
                         ));
                     }
                     if !call.machine_arguments.is_empty() || !call.evidence_arguments.is_empty() {
                         return Err(Diagnostic::error(
                             "a callback result relation `F::ensures(...)` accepts only value arguments and its result subject",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::ProofOnlyInRuntimePosition,
                         ));
                     }
                 }
@@ -723,6 +742,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 {
                     return Err(Diagnostic::error(
                         "a proposition application is proof-only and cannot appear in a runtime value expression",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::TypingRefusalKind::ProofOnlyInRuntimePosition,
                     ));
                 }
                 if let Some(program) = self.program {
@@ -795,6 +817,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                         {
                             return Err(Diagnostic::error(
                                 "Product queries accept only their ordinary value arguments",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::TypingRefusalKind::BuildSelectionInvalid,
                             ));
                         }
                         let arguments = self
@@ -921,8 +946,12 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     })
                 {
                     return Err(Diagnostic::error(
-            "late-selected receiver method retains an undischarged structural type equation; use a closed explicitly selected receiver",
-        ).with_source_span(call.target.source_span()));
+                        "late-selected receiver method retains an undischarged structural type equation; use a closed explicitly selected receiver",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::TypingRefusalKind::LateSelectedMethodEquationUnsolved,
+                    )
+                    .with_source_span(call.target.source_span()));
                 }
                 let machine_arguments = if private_layout_operation.is_some()
                     || quotient_operation.is_some()
@@ -953,6 +982,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                         Diagnostic::error(
                             "an applied requirement call requires its resolved program",
                         )
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
                     })?;
                     lower_type_reference_into_trees_with_exposure(
                         program,
@@ -1041,6 +1071,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                              this value",
                             value.canonical_spelling().as_str(),
                         ))
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::IntegerLiteralOutOfRange)
                         .with_source_span(self.source.source_span(expression)));
                     }
                     self.retain_builtin_type_reference(typed::types::builtin_type_atom(
@@ -1140,6 +1171,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                         .static_member(path.static_application)
                         .ok_or_else(|| {
                             Diagnostic::error("declaration path lost its owned static application")
+                                .with_refusal_kind(
+                                    diagnostics::TypingRefusalKind::TypingStateDefect,
+                                )
                         })?;
                     let selected = lower_static_machine_argument_with_occurrences(
                         self.program,
@@ -1261,6 +1295,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
             resolved::expression::ExpressionNode::TypeExpression(type_reference) => {
                 let program = self.program.ok_or_else(|| {
                     Diagnostic::error("static type operand requires its resolved program")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
                 })?;
                 let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
         crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
@@ -1280,6 +1315,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                     Diagnostic::error(
                         "zero-value type lowering requires the enclosing resolved program",
                     )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
                 })?;
                 if let Some(quotient) = quotient_zero_value_target(
                     program,
@@ -1287,7 +1323,8 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 ) {
                     return Err(Diagnostic::error(format!(
                         "`zero_value::<{quotient}>()` cannot observe or choose a retained quotient representative: quotient values are opaque and have no compiler-verified canonical representative; use a named lifted operation with its role-correctness contract"
-                    )));
+                    ))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
                 }
                 let exposure = self.source.authored_expression_exposure(expression).unwrap_or(
         crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
@@ -1330,15 +1367,19 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
         if call.receiver.is_valid() {
             return Err(Diagnostic::error(
                 "a quotient operation selects a static declaration, not a runtime receiver",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
         }
         let operation_name = function.name();
         let (representative_operation, selected_theorems) = call
-.machine_arguments
-.split_first()
-.ok_or_else(|| Diagnostic::error(format!(
-    "`{operation_name}` requires a representative operation and its canonical theorem evidence",
-)))?;
+            .machine_arguments
+            .split_first()
+            .ok_or_else(|| {
+                Diagnostic::error(format!(
+                    "`{operation_name}` requires a representative operation and its canonical theorem evidence",
+                ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid)
+            })?;
         let expected_theorem_count = match kind {
             typed::expression::QuotientOperationKind::Define => 1,
             typed::expression::QuotientOperationKind::Lift => {
@@ -1347,14 +1388,16 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 } else {
                     return Err(Diagnostic::error(
                         "`Quotient::lift` requires `F, Congruence` or `F, Congruence, Transport` in canonical role order",
-                    ));
+                    )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
                 }
             }
         };
         if selected_theorems.len() != expected_theorem_count {
             return Err(Diagnostic::error(
                 "`Quotient::define` requires exactly `F, Congruence`; forward transport is not a `define` role",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
         }
         if representative_operation.const_literal.is_some()
             || representative_operation.evidence_projection.is_some()
@@ -1364,7 +1407,8 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
         {
             return Err(Diagnostic::error(format!(
                 "the first static argument to `{operation_name}` must resolve exactly to a representative machine entry",
-            )));
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
         }
         for (position, selected_theorem) in selected_theorems.iter().enumerate() {
             if selected_theorem.const_literal.is_some()
@@ -1375,7 +1419,8 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 return Err(Diagnostic::error(format!(
                     "static theorem argument {} to `{operation_name}` must resolve exactly to one resultless theorem machine entry; conformance or structural proof discovery is not permitted",
                     position + 2,
-                )));
+                ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientOperationInvalid));
             }
         }
 
@@ -1433,7 +1478,8 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
         let [selected_slot] = call.machine_arguments.as_ref() else {
             return Err(Diagnostic::error(
                 "`layout_plan_place_private` requires exactly one static argument naming one exact conformance",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::LayoutQueryInvalid));
         };
         if selected_slot.const_literal.is_some()
             || selected_slot.evidence_projection.is_some()
@@ -1442,7 +1488,8 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
         {
             return Err(Diagnostic::error(
                 "the static argument to `layout_plan_place_private` must resolve exactly to one named conformance; slot discovery is not permitted",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::LayoutQueryInvalid));
         }
         Ok(Some(typed::expression::PrivateLayoutOperationRequest {
             selected_slot: lower_static_machine_argument(
@@ -1478,20 +1525,23 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
         }
         if !call.arguments.is_empty() {
             return Err(Diagnostic::error(format!(
-    "`{spelling}` takes no value arguments; the queried type is its single `<T>` operand"
-))
-.with_source_span(call.target.source_span()));
+                "`{spelling}` takes no value arguments; the queried type is its single `<T>` operand"
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::LayoutQueryInvalid)
+            .with_source_span(call.target.source_span()));
         }
         let [operand] = call.machine_arguments.as_ref() else {
             return Err(Diagnostic::error(format!(
                 "`{spelling}` requires exactly one static type argument, `{spelling}<T>()`"
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::LayoutQueryInvalid)
             .with_source_span(call.target.source_span()));
         };
         if operand.const_literal.is_some() || operand.evidence_projection.is_some() {
             return Err(Diagnostic::error(format!(
                 "the static argument to `{spelling}` must be a type, not a value or evidence term"
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::LayoutQueryInvalid)
             .with_source_span(call.target.source_span()));
         }
         let mut lowered = lower_static_machine_argument(
@@ -1520,29 +1570,31 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                         Diagnostic::error(format!(
                             "`{spelling}` cannot form its type operand: {reason}"
                         ))
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::LayoutQueryInvalid)
                         .with_source_span(call.target.source_span())
                     })?;
             } else {
                 return Err(Diagnostic::error(match operand_kind {
-            Some(symbols::SymbolKind::Machine | symbols::SymbolKind::State) => {
-                format!(
-                    "`{spelling}` takes a data type; a machine declaration is not a data carrier"
-                )
-            }
-            Some(
-                symbols::SymbolKind::Proposition
-                | symbols::SymbolKind::PropositionParameter
-                | symbols::SymbolKind::MathematicalDefinition
-                | symbols::SymbolKind::Trait
-                | symbols::SymbolKind::Conformance,
-            ) => {
-                format!(
-                    "`{spelling}` takes a data carrier; a proof-only declaration owns no layout"
-                )
-            }
-            _ => format!("`{spelling}` requires a resolved data type operand"),
-        })
-        .with_source_span(call.target.source_span()));
+                    Some(symbols::SymbolKind::Machine | symbols::SymbolKind::State) => {
+                        format!(
+                            "`{spelling}` takes a data type; a machine declaration is not a data carrier"
+                        )
+                    }
+                    Some(
+                        symbols::SymbolKind::Proposition
+                        | symbols::SymbolKind::PropositionParameter
+                        | symbols::SymbolKind::MathematicalDefinition
+                        | symbols::SymbolKind::Trait
+                        | symbols::SymbolKind::Conformance,
+                    ) => {
+                        format!(
+                            "`{spelling}` takes a data carrier; a proof-only declaration owns no layout"
+                        )
+                    }
+                    _ => format!("`{spelling}` requires a resolved data type operand"),
+                })
+                .with_refusal_kind(diagnostics::TypingRefusalKind::LayoutQueryInvalid)
+                .with_source_span(call.target.source_span()));
             }
         }
         Ok(Some(typed::expression::DataLayoutQueryRequest::Type {
@@ -1707,6 +1759,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
         }
         let program = self.program.ok_or_else(|| {
             Diagnostic::error("constructor application has no declaration context")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
         })?;
         crate::types::type_reference::lower_declared_operand(
             program,
@@ -1732,7 +1785,8 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
         let Some(program) = self.program else {
             return Err(Diagnostic::error(
                 "cannot lower executable domain membership without a resolved program context",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
         };
         let value = self.lower_value(membership.value)?;
         if !membership.domain_symbol.is_valid()
@@ -1750,6 +1804,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 return Err(Diagnostic::error(
                     "a sum case membership test takes no domain index arguments",
                 )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainIndexArityMismatch)
                 .with_source_span(self.source.source_span(expression)));
             }
             return Ok(lowered);
@@ -1816,6 +1871,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 Diagnostic::error(format!(
                     "unknown domain `{domain_name}` in executable membership expression",
                 ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
                 .with_source_span(self.source.source_span(expression))
             })?;
         let written = crate::types::type_reference::carrier_qualifications::DomainUse {
@@ -1833,10 +1889,14 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 "ambiguous domain `{domain_name}` in executable membership: `{}` and `{}` both classify this carrier",
                 program.symbols.display_path(first.symbol, "::"),
                 program.symbols.display_path(second.symbol, "::"),
-            )).with_source_span(at)),
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainAmbiguous)
+            .with_source_span(at)),
             [] => return Err(Diagnostic::error(format!(
                 "no visible domain `{domain_name}` qualifies the operand of this executable membership test",
-            )).with_source_span(at)),
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
+            .with_source_span(at)),
         };
         self.target_trees
             .finalize_late_bound_authored_declaration_selection(
@@ -1848,6 +1908,7 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                 Diagnostic::error(format!(
                     "cannot retain the selected executable domain: {error:?}",
                 ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
                 .with_source_span(at)
             })?;
         self.domain_test(program, value, symbol, carrier, &arguments)

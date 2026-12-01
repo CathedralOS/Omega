@@ -120,6 +120,7 @@ fn domain_definition(
                 "cannot lower executable membership for unknown domain symbol {}",
                 domain_symbol.arena_index()
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
         })
 }
 
@@ -166,13 +167,16 @@ pub(crate) fn lower_domain_membership_expression(
     let domain_definition = domain_definition(program, domain_symbol)?;
     if is_pending_data_subject(program, target, value) {
         return Err(Diagnostic::error(
-    "cannot form named-domain membership: the logical data subject's own default domain is still pending admission",
-).with_source_span(target.expression_table.source_span(value)));
+            "cannot form named-domain membership: the logical data subject's own default domain is still pending admission",
+        )
+        .with_refusal_kind(diagnostics::TypingRefusalKind::DomainCarrierIncompatible)
+        .with_source_span(target.expression_table.source_span(value)));
     }
     if domain_definition.alias.is_some() && !arguments.is_empty() {
-        return Err(Diagnostic::error(
-            "a fixed domain alias takes no index arguments",
-        ));
+        return Err(
+            Diagnostic::error("a fixed domain alias takes no index arguments")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainIndexArityMismatch),
+        );
     }
     let expanded = expand_domain_reference(
         program,
@@ -222,8 +226,10 @@ fn lower_atomic_domain_membership_expression(
     let mut instance = semantic_vocabulary::SemanticDomainId::default();
     let mut substitution = None;
     if family.is_some_and(|family| !family.type_parameters.is_empty()) || !arguments.is_empty() {
-        let family = family
-            .ok_or_else(|| Diagnostic::error("indexed membership lost its domain declaration"))?;
+        let family = family.ok_or_else(|| {
+            Diagnostic::error("indexed membership lost its domain declaration")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
+        })?;
         let carrier = carrier
             .or_else(|| {
                 (!typed::domain::has_carrier_parameter(target, family))
@@ -231,6 +237,7 @@ fn lower_atomic_domain_membership_expression(
             })
             .ok_or_else(|| {
                 Diagnostic::error("indexed membership needs the operand's resolved carrier")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
             })?;
         let indices = target
             .type_reference_table
@@ -246,7 +253,10 @@ fn lower_atomic_domain_membership_expression(
             .expect("retained domain declaration");
         let complete = target
             .domain_arguments_for_instance(domain_symbol, instance)
-            .ok_or_else(|| Diagnostic::error("indexed membership lost its complete application"))?;
+            .ok_or_else(|| {
+                Diagnostic::error("indexed membership lost its complete application")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
+            })?;
         let parameters = target.domain_type_parameters(family);
         substitution = Some(typed::CallableApplication::for_type_parameters(
             domain_symbol,
@@ -292,6 +302,9 @@ fn lower_atomic_domain_membership_expression(
                         .ok_or_else(|| {
                             Diagnostic::error(
                                 "replayed domain case membership lost its selected owner or case",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::TypingRefusalKind::DomainMembershipInvalid,
                             )
                         })?;
                         expression_table_mut(target)
@@ -354,7 +367,10 @@ fn lower_atomic_domain_membership_expression(
     let predicate = match substitution {
         Some(mut application) => application
             .expression(target, predicate)
-            .map_err(Diagnostic::error)?,
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
+            })?,
         None => predicate,
     };
     // A predicate consisting only of `self` would otherwise ask the
@@ -395,7 +411,10 @@ fn predicate_subject(
     let carrier = match substitution {
         Some(substitution) => substitution
             .type_reference(program, declared)
-            .map_err(Diagnostic::error)?,
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
+            })?,
         None => declared,
     };
     if !program

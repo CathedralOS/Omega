@@ -306,8 +306,10 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
         if steps.is_empty() {
             return Ok(Some(root_type));
         }
-        typed_trees::data_applications::prepare(self.typed_trees, root_type)
-            .map_err(Diagnostic::error)?;
+        typed_trees::data_applications::prepare(self.typed_trees, root_type).map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DataApplicationInvalid)
+        })?;
         let mut current = root_type;
         for step in steps.into_iter().rev() {
             let projected = match step {
@@ -492,7 +494,10 @@ impl<'program, 'target> ExpressionTypes<'program, 'target> {
             let concrete = self
                 .typed_trees
                 .static_operand_type_reference(&selected)
-                .map_err(Diagnostic::error)?;
+                .map_err(|reason| {
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                })?;
             substitutions.push((parameter.symbol, concrete));
         }
         let formal_parameters = declared_call_parameters(self.source_trees, target).to_vec();
@@ -626,9 +631,15 @@ fn substitute_call_type_arguments(
     // and alias obligations, without mutating shared child rows.
     let applied = program
         .apply_callable_type_in_scope(reference, substitutions, &[], declaration, supplier, &[])
-        .map_err(Diagnostic::error)?;
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+        })?;
     program
         .type_reference_table
         .substitute_applied_from(reference, applied)
-        .map_err(Diagnostic::error)
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+        })
 }

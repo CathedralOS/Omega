@@ -99,8 +99,11 @@ fn ordinary_named_call_arguments_need_no_constructor_signature() {
         &[],
     )
     .unwrap_err();
-    assert!(
-        error.message.contains("selected call parameter types"),
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::NoProductRoute,
+        )),
         "{error:?}"
     );
 }
@@ -1064,16 +1067,22 @@ fn deferred_destinations_do_not_complete_or_hide_expression_identity() {
     let error = receiving
         .land_one(&mut program, stale, exact, owner)
         .unwrap_err();
-    assert!(
-        error.message.contains("missing expression occurrence"),
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::TypingStateDefect,
+        )),
         "{error:?}"
     );
     let stale_type = TypeReferenceHandle::from_parts(exact.arena_index(), exact.generation() + 1);
     let error = receiving
         .land_one(&mut program, value, stale_type, owner)
         .unwrap_err();
-    assert!(
-        error.message.contains("missing receiving type occurrence"),
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::TypingStateDefect,
+        )),
         "{error:?}"
     );
 }

@@ -5,7 +5,7 @@ use crate::source_state::expression::{
     BuildSelectionCall, BuildSelectionInput, BuildSelectionInputs, BuildSelectionPhase,
     ExpressionHandle, ExpressionNode, TableCallExpression, TableNamePath,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 pub(crate) fn lower(
     source: &crate::source_resolved::SymbolResolvedTrees,
@@ -22,6 +22,7 @@ pub(crate) fn lower(
     {
         return Err(
             Diagnostic::error("Build selection has no exact lexical machine owner")
+                .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source_span),
         );
     }
@@ -29,10 +30,14 @@ pub(crate) fn lower(
         let selection = target
             .authored_declaration_selections()
             .get(input.occurrence)
-            .ok_or_else(|| Diagnostic::error("Build input lost its exact ledger occurrence"))?;
+            .ok_or_else(|| {
+                Diagnostic::error("Build input lost its exact ledger occurrence")
+                    .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
+            })?;
         if selection.target() != input.target {
             return Err(
                 Diagnostic::error("Build input changes its captured ledger target")
+                    .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
                     .with_source_span(selection.source_span()),
             );
         }
@@ -80,11 +85,13 @@ pub(crate) fn lower(
             .map(|(operation, _)| operation)
             .ok_or_else(|| {
                 Diagnostic::error("Build selection has unexpected ordinary operands")
+                    .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
                     .with_source_span(source_span)
             })?,
         _ => {
             return Err(
                 Diagnostic::error("Build selection has unexpected ordinary operands")
+                    .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
                     .with_source_span(source_span),
             );
         }
@@ -102,6 +109,7 @@ pub(crate) fn lower(
         })
         .ok_or_else(|| {
             Diagnostic::error("Build selection requires its exact toolchain protocol")
+                .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source_span)
         })?;
     // The one place an operation meets its declared requirement: the
@@ -117,6 +125,7 @@ pub(crate) fn lower(
                 Diagnostic::error(format!(
                     "Build selection protocol has no `{name}` operation"
                 ))
+                .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source_span)
             })
     };
@@ -218,6 +227,7 @@ pub(crate) fn lower(
                 Diagnostic::error(format!(
                     "Build selection has no checked value helper `{helper_name}`"
                 ))
+                .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source_span)
             })?;
         arguments[position] = emit(
@@ -260,7 +270,11 @@ pub(crate) fn lower(
                     inputs: Vec::new(),
                 },
             )
-            .map_err(|reason| Diagnostic::error(reason).with_source_span(source_span))?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
+                    .with_source_span(source_span)
+            })?;
     }
     table
         .retain_build_selection_inputs(
@@ -272,7 +286,11 @@ pub(crate) fn lower(
                 inputs,
             },
         )
-        .map_err(|reason| Diagnostic::error(reason).with_source_span(source_span))?;
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(TypingRefusalKind::BuildSelectionInvalid)
+                .with_source_span(source_span)
+        })?;
     table.attach_authored_selection_occurrences(committed, operand_selections);
     Ok(committed)
 }

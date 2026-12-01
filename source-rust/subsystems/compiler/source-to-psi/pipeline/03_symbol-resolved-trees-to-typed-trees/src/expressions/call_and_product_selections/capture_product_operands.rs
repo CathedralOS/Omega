@@ -69,6 +69,7 @@ impl Capture<'_> {
         };
         let selection = ledger.get(occurrence).ok_or_else(|| {
             Diagnostic::error("original static input retains an unknown selection")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
         })?;
         let retained = self
             .typed
@@ -76,6 +77,7 @@ impl Capture<'_> {
             .get(occurrence)
             .ok_or_else(|| {
                 Diagnostic::error("captured static operand lost its typed selection occurrence")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             })?;
         self.inputs
             .push(crate::source_state::expression::BuildSelectionInput {
@@ -146,11 +148,13 @@ impl Capture<'_> {
         }
         let occurrence = argument.authored_selection.ok_or_else(|| {
             Diagnostic::error("original static input has no exact argument selection attachment")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
         })?;
         if !occurrences.contains(&occurrence) {
             return Err(Diagnostic::error(
                 "static input attachment belongs to another original call",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid));
         }
         let selection = self
             .source
@@ -158,11 +162,13 @@ impl Capture<'_> {
             .get(occurrence)
             .ok_or_else(|| {
                 Diagnostic::error("static input attachment has no current ledger row")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             })?;
         if !matches!(selection.kind(), Kind::StaticArgument | Kind::Conformance) {
-            return Err(Diagnostic::error(
-                "static input attachment has another selection kind",
-            ));
+            return Err(
+                Diagnostic::error("static input attachment has another selection kind")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid),
+            );
         }
         let selection = self.retain_coordinate(occurrence, false)?;
         self.inputs
@@ -244,6 +250,9 @@ impl Capture<'_> {
                     .static_member(application.member)
                     .ok_or_else(|| {
                         Diagnostic::error("designated operand has a foreign member handle")
+                            .with_refusal_kind(
+                                diagnostics::TypingRefusalKind::BuildSelectionInvalid,
+                            )
                     })?;
                 self.operand(member, occurrences, false)?
             } else {
@@ -351,13 +360,21 @@ impl Capture<'_> {
             ProductOperandType::ConstExpression(self.expression(value.expression)?)
         }
         Source::Callable { .. } => {
-            return Err(Diagnostic::error("captured Product static type cannot yet retain a complete scoped callable contract"));
+            return Err(Diagnostic::error(
+                "captured Product static type cannot yet retain a complete scoped callable contract",
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid));
         }
         Source::AliasUse { application, declaration_source, .. } => {
             let (declaration, name) = match application.as_ref() {
                 Source::Named { symbol, name, .. } => (*symbol, name),
                 Source::Generic(generic) => (generic.base_symbol, &generic.base_name),
-                _ => return Err(Diagnostic::error("captured Product alias lost its written type application")),
+                _ => {
+                    return Err(Diagnostic::error(
+                        "captured Product alias lost its written type application",
+                    )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypeAliasApplicationInvalid));
+                }
             };
             crate::types::type_reference::alias_uses::check_declaration(
                 source, declaration, *declaration_source, name.source_span(),
@@ -436,6 +453,7 @@ impl Capture<'_> {
                 Diagnostic::error(
                     "designated source expression retains an unknown authored selection",
                 )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 .with_source_span(source.tables.bodies.expressions.source_span(expression))
             })?;
             let retained = self
@@ -444,6 +462,7 @@ impl Capture<'_> {
                 .get(occurrence)
                 .ok_or_else(|| {
                     Diagnostic::error("captured expression lost its typed selection occurrence")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                 })?;
             self.inputs
                 .push(crate::source_state::expression::BuildSelectionInput {
@@ -484,6 +503,7 @@ impl Capture<'_> {
             return Err(Diagnostic::error(
                 "designated static operand has a cyclic source expression",
             )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
             .with_source_span(span));
         }
         self.active.push(expression);
@@ -634,6 +654,7 @@ impl Capture<'_> {
                 return Err(Diagnostic::error(
                     "a block value cannot be a designated static operand",
                 )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BlockValuePositionInvalid)
                 .with_source_span(span));
             }
             Source::Match(value) => {
@@ -642,6 +663,7 @@ impl Capture<'_> {
                     return Err(Diagnostic::error(
                         "a match without a subject cannot be a designated static operand",
                     )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
                     .with_source_span(span));
                 }
                 let captures = table

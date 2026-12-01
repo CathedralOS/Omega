@@ -6,7 +6,7 @@
 
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 pub(crate) fn lower_contracts(lowerer: &mut crate::lowerer::Lowerer<'_>) -> Result<(), Diagnostic> {
     let mut pending = Vec::new();
@@ -14,7 +14,9 @@ pub(crate) fn lower_contracts(lowerer: &mut crate::lowerer::Lowerer<'_>) -> Resu
     tables
         .runtime_callable_lowering
         .rebuild_source_rows(&tables.runtime_callable_contracts)
-        .map_err(Diagnostic::error)?;
+        .map_err(|reason| {
+            Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+        })?;
     for (source, row) in lowerer
         .source_trees
         .tables
@@ -37,7 +39,8 @@ pub(crate) fn lower_contracts(lowerer: &mut crate::lowerer::Lowerer<'_>) -> Resu
             {
                 return Err(Diagnostic::error(
                     "runtime callable contract has stale source ownership",
-                ));
+                )
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
             }
             continue;
         }
@@ -55,7 +58,9 @@ pub(crate) fn lower_contracts(lowerer: &mut crate::lowerer::Lowerer<'_>) -> Resu
             .typed_trees
             .runtime_callable_lowering
             .retain(source.arena_index(), handle)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+            })?;
         pending.push((handle, &row.signature, row.lexical_owner));
     }
     for (handle, signature, lexical_owner) in pending {
@@ -87,6 +92,7 @@ pub(crate) fn finish_requirement_types(program: &mut typed::TypedTrees) -> Resul
             .filter(|(owner, _)| owner.symbol == retained.lexical_owner)
             .ok_or_else(|| {
                 Diagnostic::error("a named callable type has no retained trait requirement")
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
             })?;
         let const_only_trait = program
             .trait_type_parameters(owner)
@@ -104,6 +110,7 @@ pub(crate) fn finish_requirement_types(program: &mut typed::TypedTrees) -> Resul
             return Err(Diagnostic::error(
                 "a runtime requirement type needs a closed trait application",
             )
+            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
             .with_source_span(
                 program
                     .symbols
@@ -174,7 +181,9 @@ fn bind_invocation_lifetimes(
     for (reference, regions) in bound {
         table
             .retain_operand_lifetimes(reference, regions)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+            })?;
     }
     Ok(())
 }
@@ -189,6 +198,7 @@ pub(crate) fn lower_contract_reference(
         .get(source.arena_index())
         .ok_or_else(|| {
             Diagnostic::error("runtime callable type lost its declaration-owned contract")
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
         })?;
     if !program.runtime_callable_contracts.is_valid(handle)
         || program
@@ -197,9 +207,10 @@ pub(crate) fn lower_contract_reference(
             .resolved_source
             != Some(coordinate)
     {
-        return Err(Diagnostic::error(
-            "runtime callable type has stale declaration ownership",
-        ));
+        return Err(
+            Diagnostic::error("runtime callable type has stale declaration ownership")
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect),
+        );
     }
     Ok(handle)
 }
@@ -390,6 +401,7 @@ pub(crate) fn reject_runtime_boundary_slot_view(
             "cannot materialize boundary-slot view `{}` at run time; write an authored local proxy machine that calls the boundary operation instead",
             program.symbols.name(slot),
         ))
+        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
     Ok(())
@@ -424,6 +436,7 @@ pub(crate) fn prepare_named_value(
         Diagnostic::error(format!(
             "named machine value has no exact implementation requirement: {reason}"
         ))
+        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value))
     })?;
     let (selected, conformance, requirement) = match source {
@@ -437,12 +450,14 @@ pub(crate) fn prepare_named_value(
                     Diagnostic::error(
                         "named machine value lost its exact implementation requirement row",
                     )
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                     .with_source_span(program.expression_table.source_span(value))
                 })?;
                 if rows.next().is_some() {
                     return Err(Diagnostic::error(
                         "named machine value has ambiguous implementation requirement rows",
                     )
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                     .with_source_span(program.expression_table.source_span(value)));
                 }
                 row
@@ -458,10 +473,12 @@ pub(crate) fn prepare_named_value(
                         Diagnostic::error(format!(
                             "named machine value has no exact implementation requirement: {reason}"
                         ))
+                        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                         .with_source_span(program.expression_table.source_span(value))
                     })?
                     .ok_or_else(|| {
                         Diagnostic::error("named machine value lost its selected implementation")
+                            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                             .with_source_span(program.expression_table.source_span(value))
                     })?
                     .1
@@ -479,20 +496,24 @@ pub(crate) fn prepare_named_value(
         .machine_by_own_or_state_symbol(selected)
         .ok_or_else(|| {
             Diagnostic::error("named machine value has no selected executable declaration")
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                 .with_source_span(program.expression_table.source_span(value))
         })?;
     let entry = program.machine_states(machine).first().ok_or_else(|| {
         Diagnostic::error("named machine value has no selected entry state")
+            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
             .with_source_span(program.expression_table.source_span(value))
     })?;
     if machine.supply_mode.is_boundary_declaration() {
         return Err(Diagnostic::error("a local machine value requires a local machine; use a proxy for a boundary requirement")
+            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
             .with_source_span(program.expression_table.source_span(value)));
     }
     if !program.machine_callable_parameters(machine).is_empty() {
         return Err(Diagnostic::error(
             "runtime machine value requires every static argument closed before construction",
         )
+        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
     let (conformance, requirement) = if !conformance.is_valid() {
@@ -509,6 +530,7 @@ pub(crate) fn prepare_named_value(
         return Err(Diagnostic::error(
             "a named callable type requires a selection bound to that exact requirement",
         )
+        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
     let selected = StaticMachineArgument {
@@ -589,6 +611,7 @@ impl CallOwner {
             Self::State { state, .. } => {
                 let state = program.state_by_symbol(state).ok_or_else(|| {
                     Diagnostic::error("callable source scope lost its exact state")
+                        .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
                 })?;
                 (
                     program.state_parameters(state),
@@ -601,6 +624,7 @@ impl CallOwner {
             } => (
                 program.state_parameters.span(parameters).ok_or_else(|| {
                     Diagnostic::error("callable source scope lost its formal telescope")
+                        .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
                 })?,
                 result,
                 None,
@@ -757,6 +781,7 @@ impl CallScopes {
         }
         let scopes = self.declarations.get_mut(owner.symbol()).ok_or_else(|| {
             Diagnostic::error("runtime callable scope has a stale declaration owner")
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
         })?;
         let coordinate = owner.coordinate();
         let position = match scopes.binary_search_by_key(&coordinate, |(key, _)| *key) {
@@ -768,7 +793,8 @@ impl CallScopes {
                 if self.owners[scope] != owner {
                     return Err(Diagnostic::error(
                         "runtime callable scope changed its retained supplying application",
-                    ));
+                    )
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
                 }
                 return Ok(scope);
             }
@@ -863,7 +889,8 @@ impl CallIndexes {
                     if !program.statement_table.statement_is_valid(handle) {
                         return Err(Diagnostic::error(
                             "runtime callable inventory encountered a stale statement",
-                        ));
+                        )
+                        .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
                     }
                     expressions.indexes.statements.retain(
                         handle,
@@ -903,6 +930,7 @@ impl typed::references::TypedReferences for StateExpressions<'_> {
                 Diagnostic::error(
                     "runtime callable state inventory encountered a stale type reference",
                 )
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             });
             return false;
         };
@@ -923,6 +951,7 @@ impl typed::references::TypedReferences for StateExpressions<'_> {
         let Some(row) = self.indexes.expressions.get_mut(expression) else {
             self.error.get_or_insert_with(|| {
                 Diagnostic::error("runtime callable state inventory encountered a stale expression")
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             });
             return false;
         };
@@ -1072,12 +1101,14 @@ impl typed::references::TypedReferences for CallInventory<'_> {
         if !self.program.runtime_callable_contracts.is_valid(contract) {
             self.error.get_or_insert_with(|| {
                 Diagnostic::error("callable type lost its exact retained contract row")
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             });
             return false;
         }
         let Some(entered) = self.indexes.contracts.get_mut(contract) else {
             self.error.get_or_insert_with(|| {
                 Diagnostic::error("callable type lost its exact retained contract index")
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             });
             return false;
         };
@@ -1102,6 +1133,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
         {
             self.error.get_or_insert_with(|| {
                 Diagnostic::error("runtime callable inventory encountered a stale type reference")
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             });
             return false;
         }
@@ -1110,6 +1142,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
                 Diagnostic::error(
                     "runtime callable inventory encountered an unindexed type reference",
                 )
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             });
             return false;
         };
@@ -1148,6 +1181,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
         {
             self.error.get_or_insert_with(|| {
                 Diagnostic::error("runtime callable inventory encountered a stale expression")
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             });
             return false;
         }
@@ -1155,6 +1189,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
         let Some(row) = self.indexes.expressions.get_mut(expression) else {
             self.error.get_or_insert_with(|| {
                 Diagnostic::error("runtime callable inventory encountered an unindexed expression")
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
             });
             return false;
         };
@@ -1191,6 +1226,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
             let Some(handle) = self.statement else {
                 self.error.get_or_insert_with(|| {
                     Diagnostic::error("runtime statement call lost its retained statement owner")
+                        .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
                 });
                 return true;
             };
@@ -1202,6 +1238,7 @@ impl typed::references::TypedReferences for CallInventory<'_> {
             else {
                 self.error.get_or_insert_with(|| {
                     Diagnostic::error("runtime statement call has no enclosing state")
+                        .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
                 });
                 return true;
             };
@@ -1291,7 +1328,10 @@ pub(crate) fn bind_calls_in_cohort(
                 .as_call()
                 .and_then(|call| call.runtime_call),
         }
-        .ok_or_else(|| Diagnostic::error("runtime call lost its evaluated callee operand"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("runtime call lost its evaluated callee operand")
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+        })?;
         let new_use = match site {
             CallUse::Expression(expression) => {
                 expression.arena_index() as usize > expression_frontier
@@ -1307,8 +1347,10 @@ pub(crate) fn bind_calls_in_cohort(
         }
         let type_reference = owner.result_type(program, binding.callee)?.ok_or_else(|| {
             Diagnostic::error(
-            "runtime call callee has no complete declared value type in its exact lexical scope",
-        ).with_source_span(program.expression_table.source_span(binding.callee))
+                "runtime call callee has no complete declared value type in its exact lexical scope",
+            )
+            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+            .with_source_span(program.expression_table.source_span(binding.callee))
         })?;
         let mut carrier = type_reference;
         let mut seen = Vec::new();
@@ -1320,7 +1362,8 @@ pub(crate) fn bind_calls_in_cohort(
             {
                 return Err(Diagnostic::error(
                     "runtime call callee has an unresolved or cyclic value type",
-                ));
+                )
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid));
             }
             seen.push(carrier);
             match program.type_reference_table.type_reference(carrier) {
@@ -1332,6 +1375,7 @@ pub(crate) fn bind_calls_in_cohort(
                     return Err(Diagnostic::error(
                         "the evaluated call operand is not a runtime callable",
                     )
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
                     .with_source_span(program.expression_table.source_span(binding.callee)));
                 }
             }
@@ -1339,7 +1383,8 @@ pub(crate) fn bind_calls_in_cohort(
         if !program.runtime_callable_contracts.is_valid(contract) {
             return Err(Diagnostic::error(
                 "runtime call callee lost its retained structural signature",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
         }
         let assigned = match site {
             CallUse::Expression(expression) => indexes
@@ -1353,6 +1398,7 @@ pub(crate) fn bind_calls_in_cohort(
         }
         .ok_or_else(|| {
             Diagnostic::error("runtime call lost its exact retained invocation index")
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
         })?;
         if assigned
             .replace(contract)
@@ -1360,21 +1406,24 @@ pub(crate) fn bind_calls_in_cohort(
         {
             return Err(Diagnostic::error(
                 "one runtime call expression is shared by incompatible lexical contract scopes",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid));
         }
         match site {
             CallUse::Expression(expression) => {
                 let typed::expression::ExpressionNode::Call(call) =
                     program.expression_table.expression_mut(expression)
                 else {
-                    return Err(Diagnostic::error(
-                        "runtime expression call changed while binding",
-                    ));
+                    return Err(
+                        Diagnostic::error("runtime expression call changed while binding")
+                            .with_refusal_kind(TypingRefusalKind::TypingStateDefect),
+                    );
                 };
                 let Some(binding) = &mut call.runtime_call else {
                     return Err(Diagnostic::error(
                         "runtime expression call lost its callee while binding",
-                    ));
+                    )
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
                 };
                 binding.contract = contract;
                 if let Some(owners) = owners.as_deref_mut() {
@@ -1385,14 +1434,16 @@ pub(crate) fn bind_calls_in_cohort(
                 let typed::statement::StatementNode::Call(call) =
                     program.statement_table.statement_mut(statement)
                 else {
-                    return Err(Diagnostic::error(
-                        "runtime statement call changed while binding",
-                    ));
+                    return Err(
+                        Diagnostic::error("runtime statement call changed while binding")
+                            .with_refusal_kind(TypingRefusalKind::TypingStateDefect),
+                    );
                 };
                 let Some(binding) = &mut call.runtime_call else {
                     return Err(Diagnostic::error(
                         "runtime statement call lost its callee while binding",
-                    ));
+                    )
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
                 };
                 binding.contract = contract;
                 if let Some(owners) = owners.as_deref_mut() {
@@ -1502,12 +1553,14 @@ pub(crate) fn admit_types(
         else {
             return Err(Diagnostic::error(
                 "callable type changed its structural carrier before admission",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
         };
         if !program.runtime_callable_contracts.is_valid(*contract) {
             return Err(Diagnostic::error(
                 "callable type has no retained contract for identity admission",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
         }
         let row = program.runtime_callable_contracts.get(*contract);
         let mut owner = row.lexical_owner;
@@ -1515,9 +1568,10 @@ pub(crate) fn admit_types(
         let mut binders = Vec::new();
         while owner.is_valid() {
             if seen.contains(&owner) {
-                return Err(Diagnostic::error(
-                    "callable type has a cyclic lexical scope",
-                ));
+                return Err(
+                    Diagnostic::error("callable type has a cyclic lexical scope")
+                        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid),
+                );
             }
             seen.push(owner);
             let exact_signature = scopes.iter().rev().find_map(|scope| match scope {
@@ -1574,7 +1628,8 @@ pub(crate) fn admit_types(
             .map_err(|error| {
                 let diagnostic = Diagnostic::error(format!(
                     "runtime callable has no complete structural type identity: {error}"
-                ));
+                ))
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid);
                 match program.symbols.symbol_source_span(row.signature.symbol) {
                     Some(span) => diagnostic.with_source_span(span),
                     None => diagnostic,
@@ -1603,12 +1658,14 @@ pub(crate) fn validate_pending_token_shapes(
         let Some(view) = views.next() else {
             return Err(Diagnostic::error(
                 "pending operator operand comparison lost its exact typed declaration",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict));
         };
         if views.next().is_some() {
             return Err(Diagnostic::error(
                 "pending operator operand comparison has ambiguous typed declarations",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict));
         }
         Ok(view)
     }
@@ -1619,12 +1676,14 @@ pub(crate) fn validate_pending_token_shapes(
         let Some(spelling) = later.spelling else {
             return Err(Diagnostic::error(
                 "pending operator operand comparison lost its fixed token",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict));
         };
         if earlier.spelling != Some(spelling) {
             return Err(Diagnostic::error(
                 "pending operator operand comparison changed its fixed token",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict));
         }
         let key = |declaration: &typed::operator::OperatorDefinition| {
             typed::operator::operator_operand_signature(program, declaration).map_err(|error| {
@@ -1632,6 +1691,7 @@ pub(crate) fn validate_pending_token_shapes(
                     "operator `{}` has no resolved operand identity: {error}",
                     program.operator_path_string(declaration.name),
                 ))
+                .with_refusal_kind(TypingRefusalKind::OperatorApplicationInvalid)
             })
         };
         let earlier_key = key(earlier)?;
@@ -1653,7 +1713,8 @@ pub(crate) fn validate_pending_token_shapes(
                 program.operator_path_string(later.name),
                 spelling.symbol(),
                 program.operator_path_string(earlier.name),
-            ));
+            ))
+            .with_refusal_kind(TypingRefusalKind::DuplicateOperatorBinding);
             return Err(match program.symbols.symbol_source_span(later.symbol) {
                 Some(span) => diagnostic.with_source_span(span),
                 None => diagnostic,
@@ -1941,8 +2002,11 @@ machine entry(scale: @Scale) -> u64 {
                 lexical_owner,
             )
             .unwrap_err();
-            assert!(
-                error.message.contains("exact implementation requirement"),
+            assert_eq!(
+                error.refusal_kind,
+                Some(diagnostics::RefusalKind::Typing(
+                    TypingRefusalKind::RuntimeCallableInvalid,
+                )),
                 "{error:?}"
             );
             assert!(matches!(
