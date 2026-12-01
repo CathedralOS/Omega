@@ -16,7 +16,7 @@ Other satisfies Loose {
     machine floor() -> u64 ensures result >= 6 { 6 }
 }
 
-trait Carrier<Mark, Reader satisfies Reading, Tag> {
+trait Carrier<Mark, const Reader: Reading, Tag> {
     machine floor() -> u64 ensures result >= 7 {
         Reading::floor::<Reader>()
     }

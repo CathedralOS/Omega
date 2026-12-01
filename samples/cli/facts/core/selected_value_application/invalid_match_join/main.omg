@@ -15,7 +15,7 @@ Second<Value> satisfies Choose<Value> {
     { Selection { item: second, left: Left, right: Right } }
 }
 boundary trait SelectedValue {
-    machine selected<Index: u32, Implementation satisfies Choose<Cell>>(
+    machine selected<Index: u32, const Implementation: Choose<Cell>>(
         first: Cell, second: Cell
     ) -> Selection<Cell>
     reaches none
@@ -23,7 +23,7 @@ boundary trait SelectedValue {
     ensures result.right == Index;
 }
 SelectionAdapter satisfies SelectedValue {
-    machine selected<Index: u32, Implementation satisfies Choose<Cell>>(
+    machine selected<Index: u32, const Implementation: Choose<Cell>>(
         first: Cell, second: Cell
     ) -> Selection<Cell>
     requires Index <= 10

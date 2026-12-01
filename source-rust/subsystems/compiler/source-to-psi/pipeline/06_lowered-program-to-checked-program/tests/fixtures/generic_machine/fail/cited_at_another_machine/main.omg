@@ -9,15 +9,14 @@ data Peano {
     case Succ(pred: Peano);
 }
 
-machine twice<machine Step>(a: Peano) -> Peano
-requires machine Step(a: Peano) -> Peano;
+data PeanoStep = machine(a: Peano) -> Peano;
+machine twice<const Step: PeanoStep>(a: Peano) -> Peano
 {
     let once: Peano = Step(a);
     transition { _ -> (Step(once)) }
 }
 
-machine twice_keeps_a_fixed_point<machine Step>(a: Peano)
-requires machine Step(a: Peano) -> Peano;
+machine twice_keeps_a_fixed_point<const Step: PeanoStep>(a: Peano)
 requires
     |proof|::Identity::<Peano>(Step(a), a)
 ensures
@@ -25,9 +24,7 @@ ensures
 {
 }
 
-machine twice_keeps_one_fixed_point<machine Step, machine Other>(a: Peano)
-requires machine Step(a: Peano) -> Peano;
-requires machine Other(a: Peano) -> Peano;
+machine twice_keeps_one_fixed_point<const Step: PeanoStep, const Other: PeanoStep>(a: Peano)
 requires
     |proof|::Identity::<Peano>(Step(a), a)
 ensures

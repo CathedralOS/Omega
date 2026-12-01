@@ -9,8 +9,8 @@ data Peano {
     case Succ(pred: Peano);
 }
 
-machine iterate<machine Step>(n: Peano, a: Peano) -> Peano
-requires machine Step(a: Peano) -> Peano;
+data PeanoStep = machine(a: Peano) -> Peano;
+machine iterate<const Step: PeanoStep>(n: Peano, a: Peano) -> Peano
 terminates by n
 {
     transition n {
@@ -19,8 +19,7 @@ terminates by n
     }
 }
 
-machine iterate_keeps_a_fixed_point<machine Step>(n: Peano, a: Peano)
-requires machine Step(a: Peano) -> Peano;
+machine iterate_keeps_a_fixed_point<const Step: PeanoStep>(n: Peano, a: Peano)
 terminates by n
 ensures
     |proof|::Identity::<Peano>(iterate::<Step>(n, a), a)

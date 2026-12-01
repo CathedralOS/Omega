@@ -3,32 +3,29 @@
 data Holder<'held> { reference: @'held u64; }
 machine pick<'call, Context>(context: Context, item: @'call u64) -> @'call u64 { item }
 
+data ContextItemApplyWrong<'item, Context> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'item u64;
+data ContextItemApply<Context> = machine<'fresh>(environment: Context, value: @'fresh u64) -> @'fresh u64;
 boundary trait SelectedApply {
- machine apply<'item, Context, machine Selected>(context: Context, item: @'item u64) -> @'item u64
-requires machine Selected<'fresh>(environment: Context, value: @'fresh u64) -> @'fresh u64;
+ machine apply<'item, Context, const Selected: ContextItemApply<Context>>(context: Context, item: @'item u64) -> @'item u64
  reaches none crashes none;
 }
 LinuxArm64Apply satisfies SelectedApply {
- machine apply<'item, Context, machine Selected>(context: Context, item: @'item u64) -> @'item u64
-requires machine Selected<'fresh>(environment: Context, value: @'fresh u64) -> @'item u64;
+ machine apply<'item, Context, const Selected: ContextItemApplyWrong<'item, Context>>(context: Context, item: @'item u64) -> @'item u64
 { Selected(context, item) }
 }
 
 LinuxX8664Apply satisfies SelectedApply {
- machine apply<'borrow, Environment, machine Callback>(environment: Environment, value: @'borrow u64) -> @'borrow u64
-requires machine Callback<'call>(captured: Environment, item: @'call u64) -> @'call u64;
+ machine apply<'borrow, Environment, const Callback: ContextItemApply<Environment>>(environment: Environment, value: @'borrow u64) -> @'borrow u64
 { Callback(environment, value) }
 }
 
 MacosArm64Apply satisfies SelectedApply {
- machine apply<'scope, Capture, machine Operation>(capture: Capture, input: @'scope u64) -> @'scope u64
-requires machine Operation<'invocation>(context: Capture, value: @'invocation u64) -> @'invocation u64;
+ machine apply<'scope, Capture, const Operation: ContextItemApply<Capture>>(capture: Capture, input: @'scope u64) -> @'scope u64
 { Operation(capture, input) }
 }
 
 WindowsX8664Apply satisfies SelectedApply {
- machine apply<'storage, Captured, machine Action>(captured: Captured, input: @'storage u64) -> @'storage u64
-requires machine Action<'use>(context: Captured, value: @'use u64) -> @'use u64;
+ machine apply<'storage, Captured, const Action: ContextItemApply<Captured>>(captured: Captured, input: @'storage u64) -> @'storage u64
 { Action(captured, input) }
 }
 

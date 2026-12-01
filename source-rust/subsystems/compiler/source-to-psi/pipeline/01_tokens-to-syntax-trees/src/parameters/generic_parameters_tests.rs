@@ -6,7 +6,7 @@ use crate::parameters::generics::{
 use crate::token_input::cursor::Input;
 use source_text::SourceId;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::item::{Item, MachineParameterContract, TypeParameterKind};
+use syntax_trees::item::{Item, TypeParameterKind};
 
 const SYNTAX_CHOICES: [GenericParameterSyntax; 6] = [
     GenericParameterSyntax::TypeAndConst,
@@ -153,33 +153,18 @@ fn relation_family_binders_remain_trait_only() {
 #[test]
 fn conformance_and_value_binders_keep_distinct_admission() {
     for syntax in SYNTAX_CHOICES {
-        let conformance = parse_parameters("<Evidence satisfies Trait<Value>>", syntax);
+        let conformance = parse_parameters("<Evidence satisfies Trait<Value>>", syntax)
+            .err()
+            .expect("retired satisfies binder must reject");
         assert_eq!(
-            conformance.is_ok(),
-            matches!(
-                syntax,
-                GenericParameterSyntax::TraitRequirements
-                    | GenericParameterSyntax::RequirementSignature
-                    | GenericParameterSyntax::MachineDeclaration
-                    | GenericParameterSyntax::DataDeclaration
-            )
+            conformance.kind,
+            diagnostics::ParseRefusalKind::RetiredSyntax
         );
-        if let Ok((trees, parameters)) = conformance {
-            assert_eq!(parameters.conformance_bounds.len(), 1);
-            if matches!(
-                syntax,
-                GenericParameterSyntax::TraitRequirements
-                    | GenericParameterSyntax::RequirementSignature
-                    | GenericParameterSyntax::DataDeclaration
-            ) {
-                assert!(matches!(
-                    trees.items.type_parameters(parameters.type_parameters)[0].kind,
-                    TypeParameterKind::Implementation
-                ));
-            } else {
-                assert!(parameters.type_parameters.is_empty());
-            }
-        }
+        assert!(
+            conformance.message.contains("const Evidence: Trait"),
+            "diagnostic must print the replacement: {}",
+            conformance.message
+        );
         assert!(parse_parameters("<Evidence: Value satisfies Trait>", syntax).is_err());
         let value = parse_parameters("<Count: usize>", syntax);
         assert_eq!(
@@ -201,95 +186,73 @@ fn conformance_and_value_binders_keep_distinct_admission() {
 }
 
 #[test]
-fn callable_binders_distinguish_identity_defaults_from_authored_contracts() {
-    for syntax in [
-        GenericParameterSyntax::DataDeclaration,
-        GenericParameterSyntax::TraitRequirements,
-    ] {
-        let (trees, parameters) = parse_parameters("<machine Selected>", syntax).unwrap();
-        let TypeParameterKind::Machine { contract } =
-            &trees.items.type_parameters(parameters.type_parameters)[0].kind
-        else {
-            panic!("machine binder");
-        };
-        assert_eq!(
-            matches!(
-                contract,
-                Some(MachineParameterContract::RequirementIdentity)
-            ),
-            matches!(syntax, GenericParameterSyntax::TraitRequirements)
+fn retired_static_parameter_spellings_report_replacements_and_propositions_keep_machine_binders() {
+    for syntax in SYNTAX_CHOICES {
+        let error = parse_parameters("<machine Selected>", syntax)
+            .err()
+            .expect("retired <machine Selected> binder must reject");
+        assert_eq!(error.kind, diagnostics::ParseRefusalKind::RetiredSyntax);
+        assert!(
+            error.message.contains("const Selected: Callback")
+                && error.message.contains("const Selected: Trait::member")
+                && error
+                    .message
+                    .contains("const Selected: |reflect|::CallableInfo"),
+            "diagnostic must print replacements: {}",
+            error.message
         );
-        if matches!(syntax, GenericParameterSyntax::DataDeclaration) {
-            assert!(contract.is_none());
-        }
     }
-    for (declaration, ending) in [
-        ("data", "{ value: u64; }"),
-        ("data", "= u64;"),
-        ("trait", "{}"),
+
+    let (trees, parameters) = parse_parameters(
+        "<machine Generator>",
+        GenericParameterSyntax::PropositionDeclaration,
+    )
+    .expect("proposition declarations keep <machine Generator>");
+    assert!(matches!(
+        trees.items.type_parameters(parameters.type_parameters)[0].kind,
+        TypeParameterKind::Machine { contract: None }
+    ));
+
+    for (source, expected) in [
+        (
+            "machine apply<const F: machine>(x: u32) -> u32 requires machine F(x: u32) -> u32; { F(x) }",
+            "const F: Callback",
+        ),
+        (
+            "machine apply<const F: machine>(x: u32) -> u32 requires machine F satisfies Trait::step; { F(x) }",
+            "const F: Trait::requirement",
+        ),
+        (
+            "machine clear(item: @mutable u32) satisfies A::clear, B::clear { $item = 0; }",
+            "at most one requirement",
+        ),
     ] {
-        let source = format!(
-            "{declaration} Carrier<machine Selected> requires machine Selected(value: u64) -> u64; {ending}"
+        let error = crate::tests::parse_error(source);
+        assert_eq!(error.kind, diagnostics::ParseRefusalKind::RetiredSyntax);
+        assert!(
+            error.message.contains(expected),
+            "expected `{expected}` in: {}",
+            error.message
         );
-        let trees = crate::tests::parse_source(&source);
-        let parameters = match trees.root_items().next().unwrap() {
-            Item::Data(data) => data.type_parameters,
-            Item::TypeAlias(alias) => alias.type_parameters,
-            Item::Trait(trait_definition) => trait_definition.type_parameters,
-            _ => panic!("data, transparent alias or trait"),
-        };
-        assert!(matches!(
-            trees.items.type_parameters(parameters)[0].kind,
-            TypeParameterKind::Machine {
-                contract: Some(MachineParameterContract::Structural(_))
-            }
-        ));
-        for clauses in [
-            "",
-            "requires machine Selected(value: u64) -> u64; requires machine Selected(value: u64) -> u64;",
-        ] {
-            if declaration == "trait" && clauses.is_empty() {
-                continue;
-            }
-            let source = format!("{declaration} Carrier<machine Selected> {clauses} {ending}");
-            let tokens = Lexer::new(&source).tokenize().unwrap();
-            assert!(
-                crate::parse_syntax_trees(&tokens).is_err(),
-                "missing or duplicated contracts must refuse"
-            );
-        }
     }
 }
 
 #[test]
-fn evidence_bounds_retain_explicit_trait_lifetimes_separately_from_static_slots() {
+fn typed_static_parameters_parse_across_declarations() {
     for syntax in [
         GenericParameterSyntax::MachineDeclaration,
         GenericParameterSyntax::DataDeclaration,
         GenericParameterSyntax::TraitRequirements,
     ] {
         let (trees, parameters) = parse_parameters(
-            "<'held, Value, Selected satisfies Buffered<'held, Value, 3u64>>",
+            "<'held, Value, const Selected: Buffered<'held, Value, 3u64>>",
             syntax,
         )
         .unwrap();
         assert_eq!(parameters.lifetime_parameters.len(), 1);
-        let [bound] = parameters.conformance_bounds.as_slice() else {
-            panic!("one bound");
-        };
-        assert_eq!(bound.trait_name.as_str(&trees), "Buffered");
-        assert_eq!(bound.lifetime_arguments.len(), 1);
-        assert_eq!(bound.lifetime_arguments[0].as_str(&trees), "held");
-        assert_eq!(
-            trees
-                .type_references
-                .type_reference_handles(bound.arguments)
-                .len(),
-            2
-        );
-        assert!(
-            parse_parameters("<'held, Selected satisfies Buffered<Value, 'held>>", syntax,)
-                .is_err()
-        );
+        let params = trees.items.type_parameters(parameters.type_parameters);
+        assert_eq!(params.len(), 2);
+        assert_eq!(params[1].name.as_str(&trees), "Selected");
+        assert!(matches!(params[1].kind, TypeParameterKind::Const { .. }));
     }
 }

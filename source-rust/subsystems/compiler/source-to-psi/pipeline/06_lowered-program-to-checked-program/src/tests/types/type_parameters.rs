@@ -103,8 +103,8 @@ fn generic_borrowed_callbacks_keep_their_carrier_and_access() {
     ] {
         let form = parameter_form(&format!(
             r#"
-            machine entry<T, machine Next>(value: {reference}){result}
-            requires machine Next(value: {reference}){result} reaches none;
+            data NextFn<T> = machine(value: {reference}){result} reaches none;
+            machine entry<T, const Next: NextFn<T>>(value: {reference}){result}
             reaches none
             {{ {body} }}
         "#
@@ -122,8 +122,8 @@ fn an_unknown_payload_write_preserves_unexposed_local_storage() {
     let form = parameter_form(
         r#"
         data Local [copy] { value: u32; }
-        machine entry<T, machine Next>(value: @mutable T) -> u32
-        requires machine Next(value: @mutable T) reaches none;
+        data NextFn<T> = machine(value: @mutable T) reaches none;
+        machine entry<T, const Next: NextFn<T>>(value: @mutable T) -> u32
         ensures result == 9u32
         reaches none
         {
@@ -204,8 +204,8 @@ fn unknown_contents_keep_their_exact_declared_binder() {
 fn an_unknown_carrier_cannot_upgrade_a_shared_argument() {
     let source = crate::tests::boundary_calls::typed(
         r#"
-        machine entry<T, machine Next>(value: @T)
-        requires machine Next(value: @mutable T) reaches none;
+        data NextFn<T> = machine(value: @mutable T) reaches none;
+        machine entry<T, const Next: NextFn<T>>(value: @T)
         reaches none
         { Next(@value); }
     "#,
@@ -1575,11 +1575,11 @@ fn a_nested_generic_callback_uses_its_selected_reach_for_refinement() {
     let text = r#"
         boundary trait Output {}
         machine measure<Element>(items: @[Element]) -> u64 { 41u64 }
-        machine layer<machine Pick, Element>(items: @[Element]) -> u64
-        requires machine Pick(items: @[Element]) -> u64;
+        data PickFn<Element> = machine(items: @[Element]) -> u64;
+        machine layer<const Pick: PickFn<Element>, Element>(items: @[Element]) -> u64
         { Pick(items) }
-        machine invoke<machine Read, Payload>(value: @Payload) -> u64
-        requires machine Read(value: @Payload) -> u64 reaches none;
+        data ReadFn<Payload> = machine(value: @Payload) -> u64 reaches none;
+        machine invoke<const Read: ReadFn<Payload>, Payload>(value: @Payload) -> u64
         { Read(value) }
         public machine entry<Element>(items: @[Element]) -> u64 {
             invoke::<layer<measure<Element>,Element>>(items)
@@ -1771,8 +1771,8 @@ fn static_callback_dependencies_cannot_change_their_source_or_selection() {
 fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
     let text = r#"
         data Observe = machine(value: u64) -> u64 reaches none;
-        machine entry<machine Prepare>(f: Observe) -> u64
-        requires machine Prepare();
+        data PrepareFn = machine();
+        machine entry<const Prepare: PrepareFn>(f: Observe) -> u64
         { Prepare(); f(47u64) }
     "#;
     let form = callback_form(text).expect("the runtime callback has an explicit finite contract");
@@ -2372,8 +2372,8 @@ fn nested_helpers_keep_mixed_inherited_static_parameters() {
     for result in ["value", "8u32"] {
         let source = crate::tests::boundary_calls::typed(&format!(
             r#"
-            machine entry<T, machine Next>(value: u32) -> u32
-            requires machine Next() reaches none;
+            data NextFn = machine() reaches none;
+            machine entry<T, const Next: NextFn>(value: u32) -> u32
             requires value == 7u32
             ensures result == 7u32
             {{
@@ -3512,8 +3512,8 @@ fn full_package_checks_generic_data_with_lifetimes_bounds_cleanup_and_computed_e
         trait Tag {}
         Alpha satisfies Tag {}
         data Borrowed<'a, T> { item: @'a T; }
-        data Tagged<Impl satisfies Tag> { value: u32; }
-        data TaggedAlias<Impl satisfies Tag> = Tagged<Impl>;
+        data Tagged<const Impl: Tag> { value: u32; }
+        data TaggedAlias<const Impl: Tag> = Tagged<Impl>;
         data Padded<const N: u64> { bytes: [u8; N + 1]; }
         data Handle<T> dropped by close<T> { mark: u8; }
         machine close<T>(h: Handle<T>) { let { mark as _ } = move h; }
@@ -3538,7 +3538,7 @@ fn full_package_generic_data_rejects_invalid_bounds_and_computed_extents() {
         trait Tag {}
         trait Other {}
         Beta satisfies Other {}
-        data Tagged<Impl satisfies Tag> { value: u32; }
+        data Tagged<const Impl: Tag> { value: u32; }
         machine main() -> u32 {
             let tagged: Tagged<Beta> = Tagged::<Beta> { value: 7u32 };
             tagged.value
@@ -3634,5 +3634,123 @@ fn unsupported_generic_data_preserves_owning_declaration_in_diagnostic() {
     assert!(
         refusal.source_span.is_some(),
         "unsupported refusal must retain its owning declaration source span: {refusal:?}"
+    );
+}
+
+#[test]
+fn typed_static_parameters_behavior_changes_and_authority_boundaries() {
+    // 1. Record literal and local assignment given an unbound machine where a requirement type
+    //    is expected must reject, while explicit `(clear satisfies A::clear)` is accepted.
+    let record_literal_accepted = r#"
+        trait A { machine clear(x: @mutable u64) reaches none; }
+        data Ops { op: A::clear; }
+        machine clear(x: @mutable u64) reaches none { $x = 0u64; }
+        machine main() -> u64 {
+            let ops: Ops = Ops { op: (clear satisfies A::clear) };
+            let mutable v: u64 = 7u64;
+            let f: A::clear = (clear satisfies A::clear);
+            f(@mutable v);
+            (ops.op)(@mutable v);
+            v
+        }
+    "#;
+    let verdicts = judge_prepared_source(record_literal_accepted);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "explicitly bound selection in record literal and local binding must accept: {verdicts:?}"
+    );
+
+    let record_literal_unbound = r#"
+        trait A { machine clear(x: @mutable u64) reaches none; }
+        data Ops { op: A::clear; }
+        machine clear(x: @mutable u64) reaches none { $x = 0u64; }
+        machine main() {
+            let _ops: Ops = Ops { op: clear };
+        }
+    "#;
+    assert!(
+        source_rejects(record_literal_unbound),
+        "record literal given an unbound machine for a requirement-typed field must reject"
+    );
+
+    let local_assignment_unbound = r#"
+        trait A { machine clear(x: @mutable u64) reaches none; }
+        machine clear(x: @mutable u64) reaches none { $x = 0u64; }
+        machine main() {
+            let _f: A::clear = clear;
+        }
+    "#;
+    assert!(
+        source_rejects(local_assignment_unbound),
+        "local binding given an unbound machine for a requirement type must reject"
+    );
+
+    // 2. A declared conformer more visible than its requirement must reject.
+    let more_visible_conformer = r#"
+        trait PrivateReq { machine step(x: u64) -> u64 reaches none; }
+        public machine exposed(x: u64) -> u64 satisfies PrivateReq::step reaches none { x }
+        machine main() -> u64 { exposed(1u64) }
+    "#;
+    let vis_verdicts = judge_prepared_source(more_visible_conformer);
+    assert!(
+        vis_verdicts.iter().any(|v| matches!(
+            v,
+            Ok(RouteVerdict::FallBack(refusal))
+                if refusal.detail.contains("conformer is more visible than its requirement")
+        )),
+        "declared conformer more visible than its requirement must reject with visibility refusal: {vis_verdicts:?}"
+    );
+
+    // 3. A declared conformer named as an exact-machine authority route must reject.
+    let conformer_as_exact_route = r#"
+        trait Issuer { machine make(x: u64) -> u64 in u64::Tagged reaches none; }
+        domain u64::Tagged established by Issuer::make, mint;
+        machine mint(x: u64) -> u64 in u64::Tagged satisfies Issuer::make reaches none {
+            x as +u64::Tagged
+        }
+        machine main() -> u64 { mint(1u64) as -u64::Tagged }
+    "#;
+    let route_err = try_typed_or_message(conformer_as_exact_route)
+        .expect_err("declared conformer named as an exact-machine authority route must reject");
+    assert!(
+        route_err.contains("declared conformer") && route_err.contains("exact-machine route"),
+        "expected declared-conformer exact-route refusal, got: {route_err}"
+    );
+
+    // 4. A row or binding expression applied to a plain machine whose body needs the
+    //    requirement's authority must reject at the machine.
+    let plain_machine_needs_authority_expr = r#"
+        trait Issuer { machine make(x: u64) -> u64 in u64::Tagged reaches none; }
+        domain u64::Tagged established by Issuer::make;
+        machine plain_make(x: u64) -> u64 in u64::Tagged reaches none {
+            x as +u64::Tagged
+        }
+        machine run<const F: Issuer::make>(x: u64) -> u64 reaches none {
+            F(x) as -u64::Tagged
+        }
+        machine main() -> u64 { run::<(plain_make satisfies Issuer::make)>(1u64) }
+    "#;
+    assert!(
+        source_rejects(plain_machine_needs_authority_expr),
+        "binding expression cannot grant requirement establishment authority to a plain machine"
+    );
+
+    let plain_machine_needs_authority_row = r#"
+        trait Issuer { machine make(x: u64) -> u64 in u64::Tagged reaches none; }
+        domain u64::Tagged established by Issuer::make;
+        machine plain_make(x: u64) -> u64 in u64::Tagged reaches none {
+            x as +u64::Tagged
+        }
+        Selected satisfies Issuer {
+            Issuer::make = plain_make;
+        }
+        machine main() -> u64 { Selected::make(1u64) as -u64::Tagged }
+    "#;
+    assert!(
+        source_rejects(plain_machine_needs_authority_row),
+        "selection row cannot grant requirement establishment authority to a plain machine"
     );
 }

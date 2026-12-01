@@ -127,7 +127,7 @@ FirstAgreement<'buffer> satisfies BufferedRoundTrip<'buffer> {
 
 // The caller receives only the public selected promise. It can require the
 // returned pair to equal its saved input without inspecting the implementation.
-machine selected_round_trip<'buffer, Selected satisfies BufferedRoundTrip<'buffer>>(
+machine selected_round_trip<'buffer, const Selected: BufferedRoundTrip<'buffer>>(
     request: Request<'buffer>
 ) -> |conversion|::Result<Request<'buffer>, Failure<'buffer>>
 requires request.output.length >= 3u64

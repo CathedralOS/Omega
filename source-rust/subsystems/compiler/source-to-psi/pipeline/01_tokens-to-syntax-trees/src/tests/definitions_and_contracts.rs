@@ -879,28 +879,30 @@ fn parses_machine_parameter_with_mandatory_contract() {
     let source = r#"
         data Card {}
         data Deck {}
+        data KeyFn = machine(value: @Card) -> u64
+            reaches Console
+            requires value in Card::Scorable;
 
-        machine Deck::best<machine Key>(deck: @Deck, card: @Card) -> u64
-        requires machine Key(value: @Card) -> u64
-        reaches Console
-        requires value in Card::Scorable;
+        machine Deck::best<const Key: KeyFn>(deck: @Deck, card: @Card) -> u64
         {
             0
         }
         "#;
 
     let parsed = crate::tests::parse_source(source);
-    let machine = crate::tests::root_machine(&parsed, "generic machine");
-    let parameters = parsed.items.type_parameters(machine.type_parameters);
-    assert_eq!(parameters.len(), 1);
-    assert_eq!(parameters[0].name.as_str(&parsed), "Key");
-    let syntax_trees::item::TypeParameterKind::Machine {
-        contract: Some(syntax_trees::item::MachineParameterContract::Structural(contract)),
-    } = &parameters[0].kind
+    let alias = parsed
+        .root_items()
+        .find_map(|item| match item {
+            Item::TypeAlias(alias) if alias.name.as_str(&parsed) == "KeyFn" => Some(alias),
+            _ => None,
+        })
+        .expect("KeyFn callable alias");
+    let syntax_trees::types::TypeReferenceNode::Callable { signature } =
+        parsed.type_references.type_reference(alias.expansion)
     else {
-        panic!("Key should carry its authored machine contract");
+        panic!("KeyFn should be a callable type alias");
     };
-    assert_eq!(contract.name.as_str(&parsed), "Key");
+    let contract = parsed.items.state_signature(*signature);
     assert_eq!(parsed.items.state_parameters(contract.parameters).len(), 1);
     assert!(contract.return_type.is_valid());
     assert_eq!(
@@ -914,22 +916,28 @@ fn parses_machine_parameter_with_mandatory_contract() {
         parsed.items.capability_contracts(contract.contracts).len(),
         1
     );
+    let machine = crate::tests::root_machine(&parsed, "generic machine");
+    let parameters = parsed.items.type_parameters(machine.type_parameters);
+    assert_eq!(parameters.len(), 1);
+    assert_eq!(parameters[0].name.as_str(&parsed), "Key");
+    assert!(matches!(
+        parameters[0].kind,
+        syntax_trees::item::TypeParameterKind::Const { .. }
+    ));
 }
 
 #[test]
 fn parses_nested_callback_requirement_oracle_and_interleaved_clauses() {
     let source = r#"
+        data BoundedStep = machine(input: u64) -> u64
+            reaches none requires input <= 64 ensures result <= 64 && result >= input;
         boundary trait CallbackApply {
-            machine apply<machine Selected>(value: u64) -> u64
-                requires machine Selected(input: u64) -> u64
-                    reaches none requires input <= 64 ensures result <= 64 && result >= input;
+            machine apply<const Selected: BoundedStep>(value: u64) -> u64
                 reaches none requires value <= 64 ensures result <= 64;
         }
         SharedApply satisfies CallbackApply {
-            machine apply<machine Action>(value: u64) -> u64
+            machine apply<const Action: BoundedStep>(value: u64) -> u64
                 requires value <= 64
-                requires machine Action(input: u64) -> u64
-                    reaches none requires input <= 64 ensures result <= 64 && result >= input;
                 ensures result <= 64
             { Action(value) }
         }
@@ -946,23 +954,18 @@ fn parses_nested_callback_requirement_oracle_and_interleaved_clauses() {
         .items
         .state_signature(parsed.items.state_signatures(requirement.machines)[0]);
     let [selected] = parsed.items.type_parameters(apply.type_parameters) else {
-        panic!("expected one Selected machine parameter");
+        panic!("expected one Selected static parameter");
     };
-    let syntax_trees::item::TypeParameterKind::Machine {
-        contract: Some(syntax_trees::item::MachineParameterContract::Structural(nested)),
-    } = &selected.kind
-    else {
-        panic!("Selected must retain its nested structural contract");
-    };
-    // Nested clauses stay on Selected; outer clauses stay on apply.
-    assert_eq!(parsed.items.capability_contracts(nested.contracts).len(), 2);
+    assert!(matches!(
+        selected.kind,
+        syntax_trees::item::TypeParameterKind::Const { .. }
+    ));
     assert_eq!(parsed.items.capability_contracts(apply.contracts).len(), 2);
 
     // An extra same-level terminator before the body is refused under machine header delimiters.
     let extra_semicolon = r#"
-        machine apply<machine Action>(value: u64) -> u64
-            requires machine Action(input: u64) -> u64
-                reaches none requires input <= 64 ensures result <= 64 crashes none;
+        data BoundedStep = machine(input: u64) -> u64 reaches none requires input <= 64 ensures result <= 64;
+        machine apply<const Action: BoundedStep>(value: u64) -> u64
             requires value <= 64;
         { Action(value) }
     "#;
@@ -1024,8 +1027,8 @@ fn rejects_retired_target_prefixed_machine_declarations() {
 #[test]
 fn parses_structural_and_nominal_machine_parameter_contracts_together() {
     let source = r#"
-        machine apply<machine Schema, const Selected: WindowProcedure::call>()
-        requires machine Schema(value: u64) -> u64;
+        data SchemaFn = machine(value: u64) -> u64;
+        machine apply<const Schema: SchemaFn, const Selected: WindowProcedure::call>()
         {
         }
         "#;
@@ -1035,9 +1038,7 @@ fn parses_structural_and_nominal_machine_parameter_contracts_together() {
     let parameters = parsed.items.type_parameters(machine.type_parameters);
     assert!(matches!(
         parameters[0].kind,
-        syntax_trees::item::TypeParameterKind::Machine {
-            contract: Some(syntax_trees::item::MachineParameterContract::Structural(_))
-        }
+        syntax_trees::item::TypeParameterKind::Const { .. }
     ));
     assert!(matches!(
         parameters[1].kind,
@@ -1090,21 +1091,26 @@ fn retains_nominal_machine_parameter_trait_application() {
 
 #[test]
 fn rejects_detached_nominal_callable_contracts() {
-    let source =
-        "machine register<machine Selected>() requires machine Selected satisfies Hook::step; {}";
+    let source = "machine register<const Selected: machine>() requires machine Selected satisfies Hook::step; {}";
     let error = crate::tests::parse_error(source);
     crate::tests::expect_error(&error, "const Selected: Trait::requirement");
 }
 
 #[test]
 fn machine_requirements_cannot_reclassify_type_parameters() {
-    for contract in [
-        "requires machine F(value: u32) -> u32;",
-        "requires machine F satisfies Visitor::visit;",
+    for (contract, expected) in [
+        (
+            "requires machine F(value: u32) -> u32;",
+            "const F: Callback",
+        ),
+        (
+            "requires machine F satisfies Visitor::visit;",
+            "const F: Trait::requirement",
+        ),
     ] {
         let source = format!("machine apply<F>(value: F) {contract} {{}}");
         let error = crate::tests::parse_error(&source);
-        crate::tests::expect_error(&error, "`F` is not a machine parameter");
+        crate::tests::expect_error(&error, expected);
     }
 }
 
@@ -1132,11 +1138,9 @@ fn rejects_one_off_machine_member_requirements_instead_of_discarding_them() {
 #[test]
 fn parses_higher_order_machine_parameter_contract() {
     let source = r#"
-        machine apply<machine Schema, machine Sample>(value: u64) -> u64
-        requires machine Schema<machine Inner>(value: u64) -> u64
-        requires machine Inner(value: u64) -> u64;
-        ;
-        requires machine Sample(value: u64) -> u64;
+        data InnerFn = machine(value: u64) -> u64;
+        data SchemaFn = machine<const Inner: InnerFn>(value: u64) -> u64;
+        machine apply<const Schema: SchemaFn, const Sample: InnerFn>(value: u64) -> u64
         {
             Schema::<Sample>(value)
         }
@@ -1146,55 +1150,33 @@ fn parses_higher_order_machine_parameter_contract() {
     let machine = crate::tests::root_machine(&parsed, "generic machine");
     let parameters = parsed.items.type_parameters(machine.type_parameters);
     assert_eq!(parameters.len(), 2);
-    let syntax_trees::item::TypeParameterKind::Machine {
-        contract: Some(syntax_trees::item::MachineParameterContract::Structural(schema)),
-    } = &parameters[0].kind
-    else {
-        panic!("Schema should carry its authored machine contract");
-    };
-    let nested = parsed.items.type_parameters(schema.type_parameters);
-    assert_eq!(nested.len(), 1);
-    assert_eq!(nested[0].name.as_str(&parsed), "Inner");
-    let syntax_trees::item::TypeParameterKind::Machine {
-        contract: Some(syntax_trees::item::MachineParameterContract::Structural(inner)),
-    } = &nested[0].kind
-    else {
-        panic!("Inner should carry its authored nested contract");
-    };
-    assert_eq!(parsed.items.state_parameters(inner.parameters).len(), 1);
+    assert!(matches!(
+        parameters[0].kind,
+        syntax_trees::item::TypeParameterKind::Const { .. }
+    ));
+    assert!(matches!(
+        parameters[1].kind,
+        syntax_trees::item::TypeParameterKind::Const { .. }
+    ));
 }
 
 #[test]
-fn rejects_higher_order_parameter_without_nested_contract() {
-    let source = r#"
-        machine apply<machine Schema>()
-        requires machine Schema<machine Inner>()
-        {
-        }
-        "#;
-    let error = crate::tests::parse_error(source);
-    crate::tests::expect_error(
-        &error,
-        "machine parameter `Inner` requires an authored declaration-site contract",
-    );
-}
-
-#[test]
-fn rejects_machine_parameter_without_authored_contract() {
+fn rejects_retired_machine_parameter_binder() {
     let source = r#"
         machine map<machine F>() -> u64 {
             0
         }
         "#;
     let error = crate::tests::parse_error(source);
-    crate::tests::expect_error(&error, "requires an authored declaration-site contract");
+    assert_eq!(error.kind, diagnostics::ParseRefusalKind::RetiredSyntax);
+    crate::tests::expect_error(&error, "const F: Callback");
 }
 
 #[test]
 fn parses_machine_parameter_on_proof_data_declaration() {
     let source = r#"
-        data Stream<machine S>
-        requires machine S(index: u64) -> u64;
+        data StreamStep = machine(index: u64) -> u64;
+        data Stream<const S: StreamStep>
         {
             case More(tail: Stream<S>);
         }
@@ -1203,14 +1185,10 @@ fn parses_machine_parameter_on_proof_data_declaration() {
     let data = crate::tests::root_data(&parsed, "Stream declaration");
     let parameters = parsed.items.type_parameters(data.type_parameters);
     assert_eq!(parameters.len(), 1);
-    let syntax_trees::item::TypeParameterKind::Machine {
-        contract: Some(syntax_trees::item::MachineParameterContract::Structural(contract)),
-    } = &parameters[0].kind
-    else {
-        panic!("S should retain its authored callable contract");
-    };
-    assert_eq!(parsed.items.state_parameters(contract.parameters).len(), 1);
-    assert!(contract.return_type.is_valid());
+    assert!(matches!(
+        parameters[0].kind,
+        syntax_trees::item::TypeParameterKind::Const { .. }
+    ));
 }
 
 #[test]
@@ -1333,9 +1311,9 @@ fn parses_generic_quotient_relation_and_conformance_arguments() {
 fn parses_static_machine_symbol_call_argument() {
     let source = r#"
         data Card {}
+        data Mapper<T> = machine(value: @T);
 
-        machine map<T, machine F>(value: @T)
-        requires machine F(value: @T);
+        machine map<T, const F: Mapper<T>>(value: @T)
         {
         }
 
@@ -1391,7 +1369,7 @@ fn parses_nested_static_conformance_application() {
 
         SequenceEncoding<Element, Output> satisfies Encodes<Output> {}
 
-        machine send<T, Encoding satisfies Encodes<T>>() {}
+        machine send<T, const Encoding: Encodes<T>>() {}
         machine caller() {
             send::<Message, SequenceEncoding<'scope, Bytes, Message>>();
         }
@@ -1426,8 +1404,8 @@ fn parses_nested_static_conformance_application() {
 #[test]
 fn parses_evidence_term_member_as_a_distinct_proof_static_argument() {
     let source = r#"
-        machine consume<machine Witness>()
-        requires machine Witness();
+        data WitnessFn = machine();
+        machine consume<const Witness: WitnessFn>()
         {}
 
         machine caller() {
@@ -1972,9 +1950,9 @@ fn boundary_requirement_publishes_explicit_empty_reach_without_repeating_it_on_r
     );
 
     let nested = r#"
+        data StepFn = machine() -> u64 reaches Mark;
         boundary trait Mark {
-            machine relay<machine Step>() -> u64
-            requires machine Step() -> u64 reaches Mark;
+            machine relay<const Step: StepFn>() -> u64
             ensures true;
         }
     "#;

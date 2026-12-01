@@ -806,8 +806,8 @@ blocks?
 fn an_open_callback_does_not_hide_independent_helper_bounds() {
     let source = typed(
         r#"
-machine entry<machine Callback>() -> u32
-requires machine Callback();
+data CallbackFn = machine();
+machine entry<const Callback: CallbackFn>() -> u32
 {
     relay();
     helper()
@@ -901,8 +901,8 @@ requires machine Callback();
 #[test]
 fn an_open_callback_does_not_hide_module_helper_bounds() {
     const SOURCE: &str = r#"
-public machine entry<machine Callback>() -> u32
-requires machine Callback();
+public data CallbackFn = machine();
+public machine entry<const Callback: CallbackFn>() -> u32
 {
     Callback();
     suspends? helper()

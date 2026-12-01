@@ -442,11 +442,11 @@ fn parses_generic_standalone_conformance_arguments() {
 #[test]
 fn parses_name_owned_generic_conformance_telescope() {
     let source = r#"
+        data ConvertFn<Source> = machine(value: Source) -> u64;
         trait Converter<'view, Source, Target> {}
 
-        GenericConversion<'scope, Source, const Width: u64, machine Convert>
+        GenericConversion<'scope, Source, const Width: u64, const Convert: ConvertFn<Source>>
             satisfies Converter<'scope, Source, u64>
-        requires machine Convert(value: Source) -> u64;
         {}
     "#;
 
@@ -469,14 +469,11 @@ fn parses_name_owned_generic_conformance_telescope() {
         parameters[1].kind,
         TypeParameterKind::Const { .. }
     ));
-    let TypeParameterKind::Machine {
-        contract: Some(syntax_trees::item::MachineParameterContract::Structural(contract)),
-    } = &parameters[2].kind
-    else {
-        panic!("Convert should retain its authored machine contract");
-    };
-    assert_eq!(contract.name.as_str(&parsed), "Convert");
-    assert_eq!(parsed.items.state_parameters(contract.parameters).len(), 1);
+    assert_eq!(parameters[2].name.as_str(&parsed), "Convert");
+    assert!(matches!(
+        parameters[2].kind,
+        TypeParameterKind::Const { .. }
+    ));
 }
 
 #[test]
@@ -670,7 +667,7 @@ fn parses_evidence_binder_in_machine_telescope() {
     let source = r#"
         trait Ranked<Element> {}
 
-        machine sort<Element, Order satisfies Ranked<Element>>(
+        machine sort<Element, const Order: Ranked<Element>>(
             values: @mutable [Element]
         ) {}
     "#;
@@ -678,14 +675,13 @@ fn parses_evidence_binder_in_machine_telescope() {
     let machine = crate::tests::root_machine(&parsed, "machine");
 
     let parameters = parsed.items.type_parameters(machine.type_parameters);
-    assert_eq!(parameters.len(), 1, "Order is not a runtime type parameter");
+    assert_eq!(parameters.len(), 2);
     assert_eq!(parameters[0].name.as_str(&parsed), "Element");
-    let [bound] = machine.conformance_bounds.as_slice() else {
-        panic!("one evidence binder");
-    };
-    assert_eq!(bound.binder.as_str(&parsed), "Order");
-    assert_eq!(bound.trait_name.as_str(&parsed), "Ranked");
-    assert_eq!(bound.arguments.len(), 1);
+    assert_eq!(parameters[1].name.as_str(&parsed), "Order");
+    assert!(matches!(
+        parameters[1].kind,
+        TypeParameterKind::Const { .. }
+    ));
 }
 
 #[test]
@@ -758,7 +754,7 @@ fn distinguishes_shared_mutable_and_write_only_reference_access() {
 fn parses_trait_header_evidence_binder() {
     let source = r#"
         trait CallingPolicy { }
-        trait Calling<Policy satisfies CallingPolicy>
+        trait Calling<const Policy: CallingPolicy>
         { }
     "#;
 
@@ -772,11 +768,15 @@ fn parses_trait_header_evidence_binder() {
             _ => None,
         })
         .expect("generic trait");
-    let [bound] = trait_definition.conformance_bounds.as_slice() else {
-        panic!("one evidence binder");
-    };
-    assert_eq!(bound.binder.as_str(&parsed), "Policy");
-    assert_eq!(bound.trait_name.as_str(&parsed), "CallingPolicy");
+    let parameters = parsed
+        .items
+        .type_parameters(trait_definition.type_parameters);
+    assert_eq!(parameters.len(), 1);
+    assert_eq!(parameters[0].name.as_str(&parsed), "Policy");
+    assert!(matches!(
+        parameters[0].kind,
+        TypeParameterKind::Const { .. }
+    ));
 }
 
 #[test]

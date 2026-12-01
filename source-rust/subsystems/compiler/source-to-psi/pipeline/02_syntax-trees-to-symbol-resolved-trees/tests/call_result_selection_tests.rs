@@ -683,7 +683,7 @@ fn role_separated_builtin_type_names_keep_carrier_and_callable_roles_distinct() 
         machine u32(v: u32) -> u32 { v }
         machine apply<const F: Transform>(v: u32) -> u32 { F(v) }
         machine with_callable<const u32: Transform>(v: u32 in u32::Small) -> u32 { u32(v as -u32::Small) }
-        machine with_impl<u32 satisfies Player>(v: u32 in u32::Small) -> u32 { u32::play(v as -u32::Small) }
+        machine with_impl<const u32: Player>(v: u32 in u32::Small) -> u32 { u32::play(v as -u32::Small) }
         machine caller() -> u32 { apply::<u32>(5u32) }";
     let (resolved, _) = compare(callable);
     let apply_arg = body_expressions(&resolved)

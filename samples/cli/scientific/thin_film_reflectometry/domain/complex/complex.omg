@@ -13,12 +13,12 @@ public Double satisfies Arithmetic<f64> {
     machine times(left: f64, right: f64) -> f64 { left * right }
     machine divide(left: f64, right: f64) -> f64 { left / right }
 }
-public machine norm<Scalar [copy], Operations satisfies Arithmetic<Scalar>>(value: |complex|::Complex<Scalar>) -> Scalar {
+public machine norm<Scalar [copy], const Operations: Arithmetic<Scalar>>(value: |complex|::Complex<Scalar>) -> Scalar {
     Arithmetic::plus::<Scalar, Operations>(
         Arithmetic::times::<Scalar, Operations>(value.real, value.real),
         Arithmetic::times::<Scalar, Operations>(value.imaginary, value.imaginary))
 }
-public machine quotient<Scalar [copy], Operations satisfies Arithmetic<Scalar>>(
+public machine quotient<Scalar [copy], const Operations: Arithmetic<Scalar>>(
     numerator: |complex|::Complex<Scalar>, denominator: |complex|::Complex<Scalar>) -> |complex|::Complex<Scalar> {
     |complex|::Complex {
         real: Arithmetic::divide::<Scalar, Operations>(

@@ -20,7 +20,7 @@ Conservative satisfies Threshold {
     machine limit(value: u32) -> u32 requires value <= 100 ensures result <= 100 { clamp_low(value) }
 }
 
-machine selected_limit<Implementation satisfies Threshold>(value: u32) -> u32
+machine selected_limit<const Implementation: Threshold>(value: u32) -> u32
 requires value <= 100
 ensures result <= 100
 {

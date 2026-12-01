@@ -245,10 +245,10 @@ AddOne satisfies Step {
     machine next(x: u64) -> u64 reaches none crashes none { x }
 }
 boundary trait Runner {
-    machine twice<S satisfies Step>(x: u64) -> u64 reaches none crashes none;
+    machine twice<const S: Step>(x: u64) -> u64 reaches none crashes none;
 }
 TwiceRunner satisfies Runner {
-    machine twice<S satisfies Step>(x: u64) -> u64 reaches none crashes none {
+    machine twice<const S: Step>(x: u64) -> u64 reaches none crashes none {
         S::next(S::next(x))
     }
 }

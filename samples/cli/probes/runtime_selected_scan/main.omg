@@ -12,9 +12,10 @@ trait ScanI32 {
 machine at_least(value: @i32, threshold: i32) -> bool { $value >= threshold }
 machine below(value: @i32, threshold: i32) -> bool { $value < threshold }
 
-machine search<'input, machine Compare>(values: @'input [i32], threshold: i32)
+data ThresholdCompare = machine(value: @i32, threshold: i32) -> bool;
+
+machine search<'input, const Compare: ThresholdCompare>(values: @'input [i32], threshold: i32)
     -> |option|::Optional<@'input i32>
-requires machine Compare(value: @i32, threshold: i32) -> bool;
 {
     transition { _ -> next(values, threshold, 0, values.length) }
 

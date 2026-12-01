@@ -158,7 +158,7 @@ fn importing_a_constrained_trait_only_needs_the_clients_dependency_edge() {
         "policy.omg",
         "
         public trait Policy { machine description() -> u32; }
-        public trait Planned<P satisfies Policy> {}",
+        public trait Planned<const P: Policy> {}",
     );
     for direct in [true, false] {
         let mut stage = product(files.clone(), root, client, &[]).unwrap();

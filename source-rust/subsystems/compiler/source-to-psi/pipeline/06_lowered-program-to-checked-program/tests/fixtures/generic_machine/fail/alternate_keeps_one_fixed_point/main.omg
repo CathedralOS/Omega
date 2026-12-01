@@ -9,9 +9,8 @@ data Peano {
     case Succ(pred: Peano);
 }
 
-machine alternate<machine Step, machine Other>(n: Peano, a: Peano) -> Peano
-requires machine Step(a: Peano) -> Peano;
-requires machine Other(a: Peano) -> Peano;
+data PeanoStep = machine(a: Peano) -> Peano;
+machine alternate<const Step: PeanoStep, const Other: PeanoStep>(n: Peano, a: Peano) -> Peano
 terminates by n
 {
     transition n {
@@ -20,9 +19,7 @@ terminates by n
     }
 }
 
-machine alternate_keeps<machine Step, machine Other>(n: Peano, a: Peano)
-requires machine Step(a: Peano) -> Peano;
-requires machine Other(a: Peano) -> Peano;
+machine alternate_keeps<const Step: PeanoStep, const Other: PeanoStep>(n: Peano, a: Peano)
 terminates by n
 requires
     |proof|::Identity::<Peano>(Step(a), a)

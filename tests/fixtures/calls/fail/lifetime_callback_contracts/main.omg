@@ -5,8 +5,8 @@ machine plan<'input>(context: @mutable Context<'input>) {
     context.count = 3u64;
     context.valid = true;
 }
-public machine forward<'input, machine Plan>(storage: @'input mutable [u8], steps: u64, next: @mutable u64) -> u64
-requires machine Plan(context: @mutable Context<'input>);
+public data PlanCallback<'input> = machine(context: @mutable Context<'input>);
+public machine forward<'input, const Plan: PlanCallback<'input>>(storage: @'input mutable [u8], steps: u64, next: @mutable u64) -> u64
 requires steps >= 0u64
 {
     let mutable context: Context<'input> = Context { storage: storage, count: 0u64, valid: false };

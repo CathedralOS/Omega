@@ -357,11 +357,11 @@ MulScale<const Factor: u64> satisfies Scale<Factor> {
 }
 
 boundary trait Runner {
-    machine twice<S satisfies Step>(x: u64) -> u64 reaches none crashes none;
+    machine twice<const S: Step>(x: u64) -> u64 reaches none crashes none;
 }
 
 TwiceRunner satisfies Runner {
-    machine twice<S satisfies Step>(x: u64) -> u64 reaches none crashes none {
+    machine twice<const S: Step>(x: u64) -> u64 reaches none crashes none {
         S::next(S::next(x))
     }
 }
@@ -431,8 +431,8 @@ machine entry()
     // Negative twin C: selected provider declaring a different evidence bound
     // on its generic method (`S satisfies Other` vs `S satisfies Step`) rejects.
     let bad_bound_main = main_ok.replace(
-        "TwiceRunner satisfies Runner {\n    machine twice<S satisfies Step>",
-        "trait Other { machine next(x: u64) -> u64 reaches none crashes none; }\nTwiceRunner satisfies Runner {\n    machine twice<S satisfies Other>",
+        "TwiceRunner satisfies Runner {\n    machine twice<const S: Step>",
+        "trait Other { machine next(x: u64) -> u64 reaches none crashes none; }\nTwiceRunner satisfies Runner {\n    machine twice<const S: Other>",
     );
     let dir_bad_bound = program::project::stage(
         "transport-telescope-bad-bound",

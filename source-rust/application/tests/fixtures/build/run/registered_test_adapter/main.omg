@@ -19,8 +19,8 @@ machine second(view: @mutable Registers) satisfies Checks::modify {
     machine fail() crashes? Trap { crash Trap; }
 }
 
-machine registers_fixture<machine Test>()
-requires machine Test(view: @mutable Registers) crashes? Trap;
+data RegisterTest = machine(view: @mutable Registers) crashes? Trap;
+machine registers_fixture<const Test: RegisterTest>()
 crashes Trap
 {
     let mutable fixture: Registers = Registers { status: 41u32, transmit: 3u8 };

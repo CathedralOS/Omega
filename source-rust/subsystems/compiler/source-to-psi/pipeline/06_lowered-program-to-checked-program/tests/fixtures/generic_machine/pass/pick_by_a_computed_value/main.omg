@@ -10,8 +10,8 @@ data Peano {
     case Succ(pred: Peano);
 }
 
-machine pick_by<machine Step>(n: Peano, a: Peano) -> Peano
-requires machine Step(a: Peano) -> Peano;
+data PeanoStep = machine(a: Peano) -> Peano;
+machine pick_by<const Step: PeanoStep>(n: Peano, a: Peano) -> Peano
 {
     transition (Step(n)) {
         Peano::Zero -> (a),

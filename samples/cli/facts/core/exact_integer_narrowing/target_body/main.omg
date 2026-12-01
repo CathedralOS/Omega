@@ -42,7 +42,7 @@ MacComputer satisfies Computer {
         }
     }
 }
-machine journey<Operations satisfies Computer>() crashes? Trap {
+machine journey<const Operations: Computer>() crashes? Trap {
     let first: Note = Operations::compute(7, true);
     let second: Note = Operations::compute(231, false);
     let zero: Note = Operations::compute(0, true);

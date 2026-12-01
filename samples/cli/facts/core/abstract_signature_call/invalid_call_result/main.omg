@@ -18,9 +18,8 @@ requires premise(kept)
     premise(kept)
 }
 
-machine apply<machine Observe>(kept: bool) -> bool
-requires machine Observe(kept: bool) -> bool
-requires premise(kept);
+data ObserveFn = machine(kept: bool) -> bool requires premise(kept);
+machine apply<const Observe: ObserveFn>(kept: bool) -> bool
 requires premise(kept)
 {
     Observe(kept)

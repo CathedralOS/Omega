@@ -14,7 +14,7 @@ Selected satisfies Bounded {
     ensures result <= Units
     { input }
 }
-machine selected<Implementation satisfies Bounded>() -> u64
+machine selected<const Implementation: Bounded>() -> u64
 ensures result <= 7
 { Implementation::value::<7>(7) }
 machine subtract(value: u64 in AtMostSeven) -> u64 { 7u64 - (value as -AtMostSeven) }

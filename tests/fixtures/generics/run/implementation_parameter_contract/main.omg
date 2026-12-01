@@ -28,7 +28,7 @@ Shift satisfies Step {
         value + 5
     }
 }
-machine advance<Selected satisfies Step>(start: u32) -> u32
+machine advance<const Selected: Step>(start: u32) -> u32
 requires start <= 10
 ensures result <= 21
 {

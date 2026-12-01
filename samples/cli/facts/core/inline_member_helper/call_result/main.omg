@@ -26,7 +26,7 @@ Selected satisfies Sum<i32> {
     }
 }
 
-machine apply<Operations satisfies Sum<i32>>(left: i32, right: i32) -> i32
+machine apply<const Operations: Sum<i32>>(left: i32, right: i32) -> i32
 blocks?
 requires 0 <= left && left <= 50
 requires 0 <= right && right <= 50

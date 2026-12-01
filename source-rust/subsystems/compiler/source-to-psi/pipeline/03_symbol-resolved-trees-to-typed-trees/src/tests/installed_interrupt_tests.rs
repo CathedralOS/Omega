@@ -45,7 +45,7 @@ fn a_requirement_keeps_its_declaration_in_a_machine_slot_and_its_contract_in_a_t
 
     let source = "
         boundary trait Timer { machine tick() reaches none; }
-        trait Slot<machine Requirement> {}
+        trait Slot<const Requirement: |reflect|::CallableInfo> {}
         TimerSlot satisfies Slot<Timer::tick> {}
         machine receive(callback: Timer::tick) {}
         machine main() {}
@@ -93,10 +93,10 @@ fn a_record_and_a_bound_read_the_requirement_declared_by_their_trait() {
 
     let source = "
         boundary trait Timer { machine tick() reaches none; }
-        trait Slot<machine Requirement> {}
+        trait Slot<const Requirement: |reflect|::CallableInfo> {}
         TimerSlot satisfies Slot<Timer::tick> {}
         machine record<const C: Slot<Timer::tick>>() {}
-        machine bounded<C satisfies Slot<Timer::tick>>() {}
+        machine bounded<const C: Slot<Timer::tick>>() {}
         machine main() { record::<TimerSlot>(); bounded::<TimerSlot>(); }
     ";
     let trees = packages(&[(31, "main.omg", source)], &[]).unwrap();

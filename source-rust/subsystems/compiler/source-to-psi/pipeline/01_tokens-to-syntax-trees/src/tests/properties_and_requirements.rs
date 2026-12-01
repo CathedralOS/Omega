@@ -301,9 +301,8 @@ fn parses_independent_operational_clauses_on_machines_and_requirements() {
             machine wait() reaches Clock suspends blocks ensures true;
         }
 
-        machine schedule<machine Callback>()
-        requires machine Callback() suspends blocks;
-        {
+        data CallbackFn = machine() suspends blocks;
+        machine schedule<const Callback: CallbackFn>() {
         }
         "#;
 
@@ -336,25 +335,19 @@ fn parses_independent_operational_clauses_on_machines_and_requirements() {
         matches!(parsed.type_references.type_reference(service_reaches[0]), syntax_trees::types::TypeReferenceNode::Named(name) if name.as_str(&parsed) == "Clock")
     );
 
-    let structural_machine = parsed
+    let alias = parsed
         .root_items()
         .find_map(|item| match item {
-            Item::Machine(machine) if machine.name.as_str(&parsed) == "schedule" => Some(machine),
+            Item::TypeAlias(alias) if alias.name.as_str(&parsed) == "CallbackFn" => Some(alias),
             _ => None,
         })
-        .expect("structural machine-parameter owner");
-    let [parameter] = parsed
-        .items
-        .type_parameters(structural_machine.type_parameters)
+        .expect("structural callable alias");
+    let syntax_trees::types::TypeReferenceNode::Callable { signature: handle } =
+        parsed.type_references.type_reference(alias.expansion)
     else {
-        panic!("one structural machine parameter");
+        panic!("CallbackFn should be a callable type alias");
     };
-    let syntax_trees::item::TypeParameterKind::Machine {
-        contract: Some(syntax_trees::item::MachineParameterContract::Structural(contract)),
-    } = &parameter.kind
-    else {
-        panic!("Callback should retain its structural signature");
-    };
+    let contract = parsed.items.state_signature(*handle);
     assert!(contract.suspends);
     assert!(contract.blocks);
     assert_eq!(contract.suspends_keyword_source_spans.len(), 1);
@@ -875,7 +868,7 @@ fn rejects_installation_bound_reach_outside_bodyless_boundary_requirement() {
     for source in [
         "trait Completion { machine complete() reaches <= MachineControl; }",
         "boundary trait Completion { machine complete() reaches <= MachineControl {} }",
-        "machine run<machine Op>() requires machine Op() reaches <= MachineControl; {}",
+        "data Op = machine() reaches <= MachineControl;",
     ] {
         let error = crate::tests::parse_error(source);
         crate::tests::expect_error(&error, "`reaches <= Bound`");

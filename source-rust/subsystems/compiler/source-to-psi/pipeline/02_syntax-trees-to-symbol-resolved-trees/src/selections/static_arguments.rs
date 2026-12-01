@@ -545,8 +545,8 @@ mod requirement_handoff_tests {
         let program = resolve(
             r#"
                 trait Source { machine get() -> u64; }
-                machine apply<machine Callback>() -> u64
-                requires machine Callback() -> u64;
+                data CallbackFn = machine() -> u64;
+                machine apply<const Callback: CallbackFn>() -> u64
                 { Callback() }
                 machine main() -> u64 { apply::<Source::get>() }
             "#,

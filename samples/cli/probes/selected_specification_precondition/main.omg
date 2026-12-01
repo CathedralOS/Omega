@@ -2,14 +2,14 @@ use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
 use {omega}/language/core/process_exit.omg;
 // Expected exit: 70
-machine selected_identity<machine Modulus>(value: |nat|::Nat) -> |nat|::Nat
-requires machine Modulus(value: |nat|::Nat) -> |nat|::Nat;
+data NatModulus = machine(value: |nat|::Nat) -> |nat|::Nat;
+
+machine selected_identity<const Modulus: NatModulus>(value: |nat|::Nat) -> |nat|::Nat
 requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(value), value), |nat|::Nat::Zero)
 {
     value
 }
-machine identity<machine Modulus>(value: |nat|::Nat)
-requires machine Modulus(value: |nat|::Nat) -> |nat|::Nat;
+machine identity<const Modulus: NatModulus>(value: |nat|::Nat)
 requires |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(value), value), |nat|::Nat::Zero)
 ensures |proof|::Identity::<|nat|::Nat>(selected_identity::<Modulus>(value), value)
 {

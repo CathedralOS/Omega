@@ -21,6 +21,9 @@ pub(crate) struct ParsedGenericParameters {
 pub(crate) enum GenericParameterSyntax {
     TypeAndConst,
     StaticBinders,
+    /// Proof-family `proposition` declarations, which keep `<machine F>` binders
+    /// pending the separate theorem parameter migration.
+    PropositionDeclaration,
     /// A structural callable signature's own binders. A proof binder such as
     /// `Inner: NonzeroIsPositive` belongs to that signature's header.
     CallableSignature,
@@ -53,24 +56,11 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
     mut input: Input<'tokens, 'source>,
     syntax: GenericParameterSyntax,
 ) -> ParseResult<'tokens, 'source, ParsedGenericParameters> {
-    let allow_machine_parameters = !matches!(
+    let allow_inferred_machine_parameters = !matches!(
         syntax,
         GenericParameterSyntax::TypeAndConst | GenericParameterSyntax::MathematicalDefinition
     );
     let allow_proposition_parameters = matches!(syntax, GenericParameterSyntax::TraitRequirements);
-    let allow_conformance_binders = matches!(
-        syntax,
-        GenericParameterSyntax::TraitRequirements
-            | GenericParameterSyntax::RequirementSignature
-            | GenericParameterSyntax::MachineDeclaration
-            | GenericParameterSyntax::DataDeclaration
-    );
-    let trait_requirement_parameters = matches!(
-        syntax,
-        GenericParameterSyntax::TraitRequirements
-            | GenericParameterSyntax::RequirementSignature
-            | GenericParameterSyntax::DataDeclaration
-    );
     let allow_value_parameters = matches!(
         syntax,
         GenericParameterSyntax::RequirementSignature
@@ -86,7 +76,7 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
     input = input.take_punctuation(PunctuationKind::Less, "<")?;
     let mut type_parameters = arena::HandleSpan::empty();
     let mut lifetime_parameters = Vec::new();
-    let mut conformance_bounds = Vec::new();
+    let conformance_bounds = Vec::new();
     let mut declared_names = Vec::<String>::new();
     let mut saw_runtime_parameter = false;
 
@@ -137,7 +127,7 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             let (name, input) = input.take_identifier()?;
             let input = input.take_punctuation(PunctuationKind::Colon, ":")?;
             if input.at_keyword(tokens::KeywordKind::Machine) {
-                if !allow_machine_parameters {
+                if !allow_inferred_machine_parameters {
                     return Err(input.error_here(
                         "a static callable parameter is not admitted in this parameter list",
                     ));
@@ -162,16 +152,28 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
                 (name, TypeParameterKind::Const { type_reference }, input)
             }
         } else if input.at_keyword(tokens::KeywordKind::Machine) {
-            if !allow_machine_parameters {
-                return Err(input.error_here(
-                    "`<machine M>` is a static machine parameter and is only legal on a machine or conformance declaration",
+            let machine_span = input.current_source_span();
+            let after_machine = input.take_keyword(tokens::KeywordKind::Machine, "machine")?;
+            let (name, rest) = after_machine.take_identifier()?;
+            if matches!(syntax, GenericParameterSyntax::PropositionDeclaration) {
+                (name, TypeParameterKind::Machine { contract: None }, rest)
+            } else {
+                let rendered = name.as_str(syntax_trees);
+                let message = if matches!(syntax, GenericParameterSyntax::TraitRequirements) {
+                    format!(
+                        "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, or `const {rendered}: |reflect|::CallableInfo`"
+                    )
+                } else {
+                    format!(
+                        "`<machine {rendered}>` is retired; write a typed static parameter instead: `const {rendered}: Callback`, `const {rendered}: Trait::member`, `const {rendered}: |reflect|::CallableInfo`, or `const {rendered}: machine`"
+                    )
+                };
+                return Err(crate::errors::parse_error::ParseError::with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    message,
+                    machine_span,
                 ));
             }
-            let input = input.take_keyword(tokens::KeywordKind::Machine, "machine")?;
-            let (name, input) = input.take_identifier()?;
-            let contract = matches!(syntax, GenericParameterSyntax::TraitRequirements)
-                .then_some(MachineParameterContract::RequirementIdentity);
-            (name, TypeParameterKind::Machine { contract }, input)
         } else if input.at_contextual("proposition") {
             return Err(input.error_here(
                 "`<proposition Relation>` is retired; declare a relation family with its \
@@ -195,36 +197,20 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
         declared_names.push(name.as_str(syntax_trees).to_owned());
 
         if matches!(kind, TypeParameterKind::Type) && input.at_contextual("satisfies") {
-            if !allow_conformance_binders {
-                return Err(input.error_here(format!(
-                    "an evidence binder `{} satisfies Trait<...>` is not admitted in this parameter list",
-                    name.as_str(syntax_trees)
-                )));
-            }
+            let satisfies_span = input.current_source_span();
             let rest = input.take_contextual("satisfies")?;
-            let ((trait_name, lifetime_arguments, arguments), rest) =
-                parse_conformance_trait_application(syntax_trees, rest)?;
-            conformance_bounds.push(syntax_trees::item::GenericConformanceBound {
-                binder: name.clone(),
-                trait_name,
-                lifetime_arguments,
-                arguments,
-            });
-            if trait_requirement_parameters {
-                let handle = syntax_trees.items.append_type_parameter(TypeParameter {
-                    name,
-                    kind: TypeParameterKind::Implementation,
-                    bounds: DataProperties::default(),
-                });
-                type_parameters.push_contiguous(handle);
-            }
-            input = rest;
-
-            if input.at_punctuation(PunctuationKind::Comma) {
-                input = input.take_punctuation(PunctuationKind::Comma, ",")?;
-                continue;
-            }
-            break;
+            let rendered_trait = parse_conformance_trait_application(syntax_trees, rest)
+                .ok()
+                .map(|((trait_name, _, _), _)| trait_name.as_str(syntax_trees).to_owned())
+                .unwrap_or_else(|| "Trait<...>".to_owned());
+            let rendered_name = name.as_str(syntax_trees);
+            return Err(crate::errors::parse_error::ParseError::with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                format!(
+                    "`<{rendered_name} satisfies {rendered_trait}>` is retired; write a typed static parameter instead: `const {rendered_name}: {rendered_trait}`"
+                ),
+                satisfies_span,
+            ));
         }
         if matches!(kind, TypeParameterKind::Type)
             && input.at_punctuation(PunctuationKind::Colon)
@@ -234,7 +220,7 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
                 .is_ok_and(|rest| rest.at_contextual("satisfies"))
         {
             return Err(input.error_here(format!(
-                "a conformance has no data subject; write the evidence binder as `{} satisfies Trait<Data>`",
+                "a conformance has no data subject; write the evidence binder as `const {}: Trait<Data>`",
                 name.as_str(syntax_trees)
             )));
         }
@@ -270,14 +256,16 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             input = rest;
         }
 
-        if matches!(kind, TypeParameterKind::Value { .. })
-            && !allow_conformance_binders
-            && input.at_contextual("satisfies")
-        {
-            return Err(input.error_here(format!(
-                "a `satisfies` conformance binder is not admitted in this parameter list; `{}: <type>` already declares a runtime value binder",
-                name.as_str(syntax_trees)
-            )));
+        if matches!(kind, TypeParameterKind::Value { .. }) && input.at_contextual("satisfies") {
+            let satisfies_span = input.current_source_span();
+            let rendered_name = name.as_str(syntax_trees);
+            return Err(crate::errors::parse_error::ParseError::with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                format!(
+                    "`satisfies` is retired in generic parameter lists; write `const {rendered_name}: Trait<...>` for an implementation parameter"
+                ),
+                satisfies_span,
+            ));
         }
 
         if matches!(kind, TypeParameterKind::Type) && input.at_punctuation(PunctuationKind::Colon) {
@@ -296,7 +284,7 @@ pub(crate) fn parse_generic_parameters<'tokens, 'source>(
             && input.at_punctuation(PunctuationKind::LeftBracket)
         {
             return Err(input.error_here(
-                "a machine parameter takes its callable contract in a mandatory `requires machine M(...) -> Result` clause, not property brackets",
+                "a static callable parameter takes its contract as its type, not property brackets",
             ));
         }
         if matches!(kind, TypeParameterKind::Proposition { .. })

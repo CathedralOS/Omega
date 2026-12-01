@@ -15,7 +15,7 @@ Selected satisfies Bounded {
     ensures result <= Units
     { input }
 }
-machine selected<Implementation satisfies Bounded>() -> u64
+machine selected<const Implementation: Bounded>() -> u64
 ensures result <= 7
 { Implementation::value::<Counts::SEVEN>(7) }
 machine main() crashes? Trap {

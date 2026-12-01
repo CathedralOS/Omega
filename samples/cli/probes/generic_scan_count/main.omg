@@ -4,8 +4,10 @@
 
 use {omega}/language/core/option.omg;
 
-machine find<'input, T, Context, machine Predicate>(values: @'input [T], context: @Context) -> |option|::Optional<@'input T>
-requires machine Predicate(value: @T, context: @Context) -> bool;
+data ContextPredicate<T, Context> = machine(value: @T, context: @Context) -> bool;
+data ItemPredicate<T> = machine(value: @T) -> bool;
+
+machine find<'input, T, Context, const Predicate: ContextPredicate<T, Context>>(values: @'input [T], context: @Context) -> |option|::Optional<@'input T>
 {
     transition { _ -> next(values, context, 0) }
     machine next(values: @'input [T], context: @Context, position: u64) -> |option|::Optional<@'input T>
@@ -26,8 +28,7 @@ requires machine Predicate(value: @T, context: @Context) -> bool;
     }
 }
 
-machine count<T, machine Predicate>(values: @[T]) -> u64
-requires machine Predicate(value: @T) -> bool;
+machine count<T, const Predicate: ItemPredicate<T>>(values: @[T]) -> u64
 {
     transition { _ -> next(values, 0, 0) }
     machine next(values: @[T], position: u64, matched: u64) -> u64
@@ -56,14 +57,12 @@ machine selected(value: @Record) -> bool { value.selected }
 
 data Batch<T, const Capacity: u64> { values: [T; Capacity]; }
 
-machine count_batch<T, const Capacity: u64, machine Predicate>(batch: @Batch<T, Capacity>) -> u64
-requires machine Predicate(value: @T) -> bool;
+machine count_batch<T, const Capacity: u64, const Predicate: ItemPredicate<T>>(batch: @Batch<T, Capacity>) -> u64
 {
     count::<Predicate>(@batch.values)
 }
 
-machine count_with_context<T, Context, machine Predicate>(values: @[T], context: @Context) -> u64
-requires machine Predicate(value: @T, context: @Context) -> bool;
+machine count_with_context<T, Context, const Predicate: ContextPredicate<T, Context>>(values: @[T], context: @Context) -> u64
 {
     transition { _ -> next(values, context, 0, 0) }
     machine next(values: @[T], context: @Context, position: u64, matched: u64) -> u64

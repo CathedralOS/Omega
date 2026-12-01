@@ -9,8 +9,8 @@ reaches none
     value
 }
 
-machine UnusedObserveRead<'a, T, machine Read>(value: @'a T) -> u32
-requires machine Read(value: @T) -> u32 reaches none;
+data ReadFn<T> = machine(value: @T) -> u32 reaches none;
+machine UnusedObserveRead<'a, T, const Read: ReadFn<T>>(value: @'a T) -> u32
 reaches none
 {
     Read(value)
@@ -22,8 +22,7 @@ reaches none
     value
 }
 
-machine ObserveRead<'a, T, machine Read>(value: @'a T) -> u32
-requires machine Read(value: @T) -> u32 reaches none;
+machine ObserveRead<'a, T, const Read: ReadFn<T>>(value: @'a T) -> u32
 reaches none
 {
     Read(value)

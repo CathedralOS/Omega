@@ -9,8 +9,8 @@ data Peano {
     case Succ(pred: Peano);
 }
 
-machine apply_fixed<machine Step>(a: Peano) -> Peano
-requires machine Step(a: Peano) -> Peano;
+data PeanoStep = machine(a: Peano) -> Peano;
+machine apply_fixed<const Step: PeanoStep>(a: Peano) -> Peano
 requires
     |proof|::Identity::<Peano>(Step(a), a)
 {

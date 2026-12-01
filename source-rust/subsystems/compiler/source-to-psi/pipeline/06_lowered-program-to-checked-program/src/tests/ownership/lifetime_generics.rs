@@ -338,8 +338,8 @@ fn selected_generic_helpers_keep_their_ordinary_lifetime_obligations() {
     let source = r#"
 data Action = machine() reaches none;
 machine make<'storage>(action: Action, bytes: @'storage [u8]) -> u64 { bytes.length }
-machine relay<'storage, Kind, machine Make>(action: Action, bytes: @'storage [u8], other: @'storage [u8], count: @mutable u64) -> u64
-requires machine Make(action: Action, bytes: @'storage [u8]) -> u64 reaches none;
+data MakeFn<'storage> = machine(action: Action, bytes: @'storage [u8]) -> u64 reaches none;
+machine relay<'storage, Kind, const Make: MakeFn<'storage>>(action: Action, bytes: @'storage [u8], other: @'storage [u8], count: @mutable u64) -> u64
 { let length: u64 = Make(action, bytes); count = length; length }
 machine entry(action: Action, left: @[u8], right: @[u8], count: @mutable u64) {
     let selected: u64 = relay::<u32, make>(action, left, left, count);

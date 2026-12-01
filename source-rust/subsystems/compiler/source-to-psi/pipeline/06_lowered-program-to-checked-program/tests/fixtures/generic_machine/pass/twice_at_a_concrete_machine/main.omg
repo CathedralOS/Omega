@@ -9,8 +9,8 @@ data Peano {
     case Succ(pred: Peano);
 }
 
-machine twice<machine Step>(a: Peano) -> Peano
-requires machine Step(a: Peano) -> Peano;
+data PeanoStep = machine(a: Peano) -> Peano;
+machine twice<const Step: PeanoStep>(a: Peano) -> Peano
 {
     let once: Peano = Step(a);
     transition { _ -> (Step(once)) }

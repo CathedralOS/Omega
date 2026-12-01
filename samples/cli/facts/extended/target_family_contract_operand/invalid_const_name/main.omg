@@ -1,33 +1,33 @@
 // Fact: Generic callback operands retain exact declaration identities through explicit requirements and selected implementations; a call with 42 satisfies the common <=64 contract and preserves Item callback behavior.
 // Expected exit: 0
 
+data ChoiceCallback512<Value> = machine(argument: @Value, count: u64) -> bool requires count <= 512;
+data ChoiceCallback256<Value> = machine(argument: @Value, count: u64) -> bool requires count <= 256;
+data ChoiceCallback128<Value> = machine(argument: @Value, count: u64) -> bool requires count <= 128;
+data ChoiceCallback64<Value> = machine(argument: @Value, count: u64) -> bool requires count <= 64;
+data ChoiceCallbackOpen<Value> = machine(argument: @Value, count: u64) -> bool;
 boundary trait Choosing {
-    machine choose<Value, machine Callback>(value: @Value, number: u64) -> bool reaches none
-    requires machine Callback(argument: @Value, count: u64) -> bool requires count <= 512;
+    machine choose<Value, const Callback: ChoiceCallback512<Value>>(value: @Value, number: u64) -> bool reaches none
     requires number <= 64 crashes none;
 }
 
 ArmChoice satisfies Choosing {
-    machine choose<Value, machine Selected>(value: @Value, number: u64) -> bool
-requires machine Selected(argument: @Value, count: u64) -> bool requires count <= 64;
+    machine choose<Value, const Selected: ChoiceCallback64<Value>>(value: @Value, number: u64) -> bool
 requires number <= 64
 { Selected(value, number) }
 }
 X64Choice satisfies Choosing {
-    machine choose<Element, machine Callback>(element: @Element, amount: u64) -> bool
-requires machine Callback(argument: @Element, count: u64) -> bool requires count <= 128;
+    machine choose<Element, const Callback: ChoiceCallback128<Element>>(element: @Element, amount: u64) -> bool
 requires amount <= 128
 { Callback(element, amount) }
 }
 DarwinChoice satisfies Choosing {
-    machine choose<Payload, machine Operation>(payload: @Payload, quantity: u64) -> bool
-requires machine Operation(argument: @Payload, count: u64) -> bool requires count <= 256;
+    machine choose<Payload, const Operation: ChoiceCallback256<Payload>>(payload: @Payload, quantity: u64) -> bool
 requires quantity <= 256
 { Operation(payload, quantity) }
 }
 WindowsChoice satisfies Choosing {
-    machine choose<Datum, machine Action>(datum: @Datum, input: u64) -> bool
-requires machine Action(argument: @Datum, count: u64) -> bool requires count <= 512;
+    machine choose<Datum, const Action: ChoiceCallback512<Datum>>(datum: @Datum, input: u64) -> bool
 requires input <= 41
 { Action(datum, input) }
 }
@@ -39,9 +39,8 @@ machine matches(item: @Item, number: u64) -> bool {
 
 // The forwarded contract is total. Every member checks it using its own
 // generic symbols, not the first declaration's spelling or inference row.
-machine forward<Value, machine Callback>(value: @Value) -> bool
+machine forward<Value, const Callback: ChoiceCallbackOpen<Value>>(value: @Value) -> bool
 reaches Choosing
-requires machine Callback(argument: @Value, count: u64) -> bool;
 { Choosing::choose::<Value, Callback>(value, 42) }
 
 const NUMBER: u64 = 42;

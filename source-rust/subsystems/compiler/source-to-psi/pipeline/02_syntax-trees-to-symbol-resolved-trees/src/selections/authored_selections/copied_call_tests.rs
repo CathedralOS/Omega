@@ -12,13 +12,13 @@ fn copied_calls_authenticate_evidence_methods_without_erasing_their_bindings() {
                 machine valid(value: u64) -> bool;
                 machine other(value: u64) -> bool;
             }
-            machine first<Model satisfies Predicate>(value: u64) -> bool {
+            machine first<const Model: Predicate>(value: u64) -> bool {
                 Model::valid(value)
             }
-            machine second<Model satisfies Predicate>(value: u64) -> bool {
+            machine second<const Model: Predicate>(value: u64) -> bool {
                 Model::valid(value)
             }
-            machine different<Model satisfies Predicate>(value: u64) -> bool {
+            machine different<const Model: Predicate>(value: u64) -> bool {
                 Model::other(value)
             }
         "#;
@@ -131,7 +131,7 @@ fn projected_evidence_metadata_survives_reactivation_without_restoring_lookup() 
             trait Parent<Value> { machine valid(value: Value) -> bool; }
             trait Model<Value>: Parent<Value> {}
             trait Base<Value> { machine check(value: Value) -> Value; }
-            trait Refined<Value, Policy satisfies Model<Value>> = Base<Value> {
+            trait Refined<Value, const Policy: Model<Value>> = Base<Value> {
                 machine Base::check
                 ensures Policy::valid(result);
             }
@@ -331,8 +331,8 @@ fn projected_evidence_metadata_survives_reactivation_without_restoring_lookup() 
 fn copied_static_callable_entries_keep_their_selected_applications() {
     let text = r#"
             machine identity<Value>(value: Value) -> Value { value }
-            machine invoke<Value, machine Function>(value: Value) -> Value
-            requires machine Function(value: Value) -> Value;
+            data FunctionFn<Value> = machine(value: Value) -> Value;
+            machine invoke<Value, const Function: FunctionFn<Value>>(value: Value) -> Value
             { Function(value) }
             machine relay<Value>(value: Value) -> Value {
                 invoke::<Value, identity<Value>>(value)

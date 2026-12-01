@@ -5,8 +5,8 @@ public data Ctx<'view> { slots: @'view mutable [u64]; count: u64; valid: bool; }
 public data Observation [copy] { remaining: u64; remaining_steps: u64; }
 public data Other {}
 machine forward(value: u64) -> u64 ensures result == value { value }
-public machine read_record<machine Plan>(slots: @mutable [u64], remaining_steps: u64, choose: bool) -> Observation
-requires machine Plan(context: @mutable Ctx);
+public data PlanFn = machine(context: @mutable Ctx);
+public machine read_record<const Plan: PlanFn>(slots: @mutable [u64], remaining_steps: u64, choose: bool) -> Observation
 requires remaining_steps >= 0u64
 {
     let mutable context: Ctx = Ctx { slots: slots, count: 0u64, valid: true };

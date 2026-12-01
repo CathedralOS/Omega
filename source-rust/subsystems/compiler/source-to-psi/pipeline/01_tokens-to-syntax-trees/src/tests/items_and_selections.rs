@@ -560,7 +560,9 @@ fn entry_remains_an_ordinary_machine_name_with_a_generated_internal_entry() {
 
 #[test]
 fn trait_machine_parameter_is_requirement_identity() {
-    let parsed = crate::tests::parse_source("trait PrivateCallbackSlot<machine Requirement> {}");
+    let parsed = crate::tests::parse_source(
+        "trait PrivateCallbackSlot<const Requirement: |reflect|::CallableInfo> {}",
+    );
     let trait_definition = crate::tests::root_trait(&parsed, "PrivateCallbackSlot trait");
     let [parameter] = parsed
         .items
@@ -571,10 +573,15 @@ fn trait_machine_parameter_is_requirement_identity() {
     assert_eq!(parameter.name.as_str(&parsed), "Requirement");
     assert!(matches!(
         parameter.kind,
-        syntax_trees::item::TypeParameterKind::Machine {
-            contract: Some(syntax_trees::item::MachineParameterContract::RequirementIdentity)
-        }
+        syntax_trees::item::TypeParameterKind::Const { .. }
     ));
+    let error = crate::tests::parse_error("trait PrivateCallbackSlot<machine Requirement> {}");
+    assert_eq!(error.kind, diagnostics::ParseRefusalKind::RetiredSyntax);
+    assert!(
+        error
+            .message
+            .contains("const Requirement: |reflect|::CallableInfo")
+    );
 }
 
 #[test]
