@@ -4,11 +4,11 @@ use super::super::structural_layout::{
 };
 use crate::target_lowering::LoweringError;
 use crate::target_lowering::control_flow::scalar_sources::{ScalarSources, runtime_indices};
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::AbstractFunction;
 use calling_conventions::{ValuePlacement, ValueShape};
 use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralTypeId};
-use std::collections::BTreeMap;
 use target_operations::{
     TargetStructuralArgument, TargetStructuralArgumentSource, TargetStructuralHomeRequirement,
     TargetStructuralParameter, TargetUnitOperation,
@@ -28,9 +28,9 @@ pub(crate) fn lower_structural_argument(
     callee: MachineId,
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
-    parameters_by_place: &BTreeMap<PlaceId, &TargetStructuralParameter>,
-    local_homes: &BTreeMap<PlaceId, TargetStructuralHomeRequirement>,
-    established_views: &BTreeMap<PlaceId, (OperationId, StructuralTypeId)>,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
+    local_homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
+    established_views: &DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
     operations: &[TargetUnitOperation],
     scalar_sources: &ScalarSources<'_>,
 ) -> Result<TargetStructuralArgument, LoweringError> {
@@ -329,7 +329,7 @@ fn owned_owner_home(
     argument: &terminal_psi::StructuralArgument,
     callee_parameter: &terminal_psi::StructuralParameterDeclaration,
     function: &AbstractFunction,
-    local_homes: &BTreeMap<PlaceId, TargetStructuralHomeRequirement>,
+    local_homes: &DenseIdMap<PlaceId, TargetStructuralHomeRequirement>,
     structural_types: &StructuralTypeLookup<'_>,
 ) -> Option<OperationId> {
     if !argument.path.is_empty()

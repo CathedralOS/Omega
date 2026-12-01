@@ -1,6 +1,7 @@
 use super::LiveDefinitions;
 use super::structural_case;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{
     AbstractFunction, AbstractFunctionResult, AbstractOperation, AbstractParameter,
@@ -8,7 +9,6 @@ use abstract_operations::{
 use calling_conventions::{CallingPolicy, evaluate_call_plan};
 use semantic_vocabulary::BoundaryMachineId;
 use semantic_vocabulary::{PlaceId, ScalarType, StructuralTypeId};
-use std::collections::BTreeMap;
 use target_operations::{BoundarySettlementBinding, TargetStructuralReturnSource};
 use target_operations::{TargetBooleanExpression, TargetScalarExpression, TerminalPsiProvenance};
 use target_operations::{TargetControlSuccessor, TargetControlTerminator};
@@ -291,8 +291,8 @@ pub(crate) fn lower_terminator(
     live: &mut LiveDefinitions,
     structural_types: &StructuralTypeLookup<'_>,
     target: target::NativeTarget,
-    boundary_machines: &BTreeMap<BoundaryMachineId, &BoundaryMachineDeclaration>,
-    settlements: &BTreeMap<BoundaryMachineId, BoundarySettlementBinding>,
+    boundary_machines: &DenseIdMap<BoundaryMachineId, &BoundaryMachineDeclaration>,
+    settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
     provenance: &mut TerminalPsiProvenance,
 ) -> Result<TargetControlTerminator, LoweringError> {

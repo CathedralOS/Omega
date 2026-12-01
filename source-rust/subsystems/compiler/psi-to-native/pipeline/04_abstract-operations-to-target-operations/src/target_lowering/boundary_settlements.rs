@@ -1,6 +1,7 @@
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::{AbstractFunction, CompletionClaimSource};
 use semantic_vocabulary::{PlaceId, ValueId};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use target_operations::TargetStructuralParameter;
 
 pub(super) fn claim_completion_only_boundary_is_exact(
@@ -10,7 +11,7 @@ pub(super) fn claim_completion_only_boundary_is_exact(
     structural_arguments: &[terminal_psi::StructuralArgument],
     completion_claim_sources: &[CompletionClaimSource],
     completion_receipts: &[terminal_psi::CompletionReceipt],
-    parameters_by_place: &BTreeMap<PlaceId, &TargetStructuralParameter>,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
 ) -> bool {
     if !scalar_arguments.is_empty()
         || !declaration.scalar_parameters.is_empty()

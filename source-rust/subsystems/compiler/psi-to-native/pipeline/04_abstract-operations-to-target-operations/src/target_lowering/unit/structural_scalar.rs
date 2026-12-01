@@ -1,8 +1,8 @@
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use semantic_vocabulary::PlaceId;
-use std::collections::BTreeMap;
 use target_operations::{
     TargetStructuralParameter, TargetUnitOperation, TargetUnitScalarArgumentSource,
     TerminalPsiProvenance,
@@ -22,8 +22,8 @@ pub(crate) fn lower_field_store(
     operation: &AbstractOperation,
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
-    parameters_by_place: &BTreeMap<PlaceId, &TargetStructuralParameter>,
-    structural_homes: &BTreeMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
+    structural_homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
     reference_destination: Option<
         crate::target_lowering::control_flow::references::ReferentProjection,
     >,

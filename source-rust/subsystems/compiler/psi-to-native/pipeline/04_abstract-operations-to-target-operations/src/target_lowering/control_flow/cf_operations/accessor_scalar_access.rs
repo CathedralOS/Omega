@@ -1,9 +1,9 @@
 use super::RowSite;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::unit::known_integers::insert_scalar_home;
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation};
 use semantic_vocabulary::BoundaryMachineId;
-use std::collections::BTreeMap;
 use target_operations::{
     BoundaryRealization, BoundarySettlementBinding, BoundarySettlementRealization,
     TargetUnitOperation, TargetUnitScalarHomeRequirement,
@@ -13,7 +13,7 @@ use terminal_psi::TerminalAccessorKind;
 pub(crate) fn lower(
     operation: &AbstractOperation,
     site: &mut RowSite<'_>,
-    settlements: &BTreeMap<BoundaryMachineId, BoundarySettlementBinding>,
+    settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
 ) -> Result<(), LoweringError> {
     let (function, types, live, operations, provenance) = site.parts();
     macro_rules! invalid {

@@ -1,3 +1,5 @@
+use crate::target_lowering::dense_id_map::DenseIdMap;
+use crate::target_lowering::dense_id_map::DenseIdSet;
 /*
   Common target control-flow graph construction (`lower_control_flow`,
   `LiveDefinitions`, `ReferenceEdgeStorage`), block dominance (`dominance`),
@@ -24,7 +26,7 @@ use references::{merge_arrivals, merge_borrowed_arrivals};
 use semantic_vocabulary::{
     BoundaryMachineId, MachineId, OperationId, PlaceId, StructuralTypeId, ValueId,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use target::NativeTarget;
 use target_operations::{
     BoundarySettlementBinding, ScalarFunctionAbi, TargetControlTerminator, TargetFunction,
@@ -97,12 +99,12 @@ pub(crate) struct ReferenceEdgeStorage {
     target: semantic_vocabulary::BlockId,
     borrowed_sources: references::BorrowedSources,
     references: BTreeMap<(PlaceId, Vec<StructuralPathSegment>), references::ReferenceStorage>,
-    retired_reference_roots: BTreeSet<PlaceId>,
+    retired_reference_roots: DenseIdSet<PlaceId>,
 }
 
 // Saved block states share unchanged homes. An insertion copies the map only
 // when another state still needs its previous contents.
-pub(crate) type ScalarHomes = std::sync::Arc<BTreeMap<ValueId, TargetUnitScalarHomeRequirement>>;
+pub(crate) type ScalarHomes = std::sync::Arc<DenseIdMap<ValueId, TargetUnitScalarHomeRequirement>>;
 
 #[derive(Clone)]
 pub(crate) struct LiveDefinitions {
@@ -111,20 +113,20 @@ pub(crate) struct LiveDefinitions {
     reference_position: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
     access_formals: Vec<(PlaceId, terminal_psi::TerminalAccessViewInput)>,
     pub(super) structural_homes:
-        BTreeMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
-    pub(super) integers: BTreeMap<ValueId, KnownUnitInteger>,
-    booleans: BTreeMap<ValueId, (OperationId, bool)>,
+        DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    pub(super) integers: DenseIdMap<ValueId, KnownUnitInteger>,
+    booleans: DenseIdMap<ValueId, (OperationId, bool)>,
     pub(super) scalar_homes: ScalarHomes,
-    ieee_float_constants: BTreeMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
-    scalar_block_parameters: BTreeMap<ValueId, target_operations::TargetScalarBlockValue>,
-    views: BTreeMap<PlaceId, (OperationId, StructuralTypeId)>,
+    ieee_float_constants: DenseIdMap<ValueId, (OperationId, semantic_vocabulary::IeeeFloatValue)>,
+    scalar_block_parameters: DenseIdMap<ValueId, target_operations::TargetScalarBlockValue>,
+    views: DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
     pub(super) block_views: IdSet<PlaceId>,
     pub(super) address_joins: IdSet<PlaceId>,
     owned_arrivals: IdSet<PlaceId>,
-    lengths: BTreeMap<ValueId, terminal_psi::StructuralArgument>,
-    trivial_affine_locals: BTreeMap<PlaceId, (OperationId, StructuralTypeId)>,
+    lengths: DenseIdMap<ValueId, terminal_psi::StructuralArgument>,
+    trivial_affine_locals: DenseIdMap<PlaceId, (OperationId, StructuralTypeId)>,
     references: BTreeMap<(PlaceId, Vec<StructuralPathSegment>), references::ReferenceStorage>,
-    retired_reference_roots: BTreeSet<PlaceId>,
+    retired_reference_roots: DenseIdSet<PlaceId>,
     reference_edge_exits: Vec<ReferenceEdgeStorage>,
 }
 
@@ -189,7 +191,7 @@ impl LiveDefinitions {
             references::merge_arrivals(function, &mut arrival.references, &other.references)?;
             arrival
                 .retired_reference_roots
-                .retain(|root| other.retired_reference_roots.contains(root));
+                .intersect_with(&other.retired_reference_roots);
         }
         Ok(arrival)
     }
@@ -234,16 +236,16 @@ pub(crate) fn lower(
     optimized: &optimization_unit::PsiOptimizationFunction,
     target: NativeTarget,
     profile: Option<target::TargetProfile>,
-    functions: &BTreeMap<MachineId, &AbstractFunction>,
+    functions: &DenseIdMap<MachineId, &AbstractFunction>,
     dynamic_dispatch: &terminal_psi::TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     borrowed_reference_sources: references::BorrowedSources,
     stored_reference_effects: references::StoredEffectCatalog,
     structural_types: &StructuralTypeLookup<'_>,
-    boundary_machines: &BTreeMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
-    settlements: &BTreeMap<BoundaryMachineId, BoundarySettlementBinding>,
+    boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
+    settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
-    scalar_abis: &BTreeMap<MachineId, ScalarFunctionAbi>,
+    scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
     native_callbacks: &BTreeMap<
         (semantic_vocabulary::MachineId, OperationId),
         Vec<target_operations::TargetNativeCallbackArgument>,
@@ -502,13 +504,13 @@ pub(crate) fn lower(
         stored_reference_effects,
         reference_position: (entries[entry_position].block, 0),
         access_formals: references::access_formals(function, structural_types)?,
-        structural_homes: BTreeMap::new(),
+        structural_homes: DenseIdMap::new(),
         integers: integer_parameters(function.machine, &prepared.scalar_parameters)?,
-        booleans: BTreeMap::new(),
+        booleans: DenseIdMap::new(),
         scalar_homes: ScalarHomes::default(),
-        ieee_float_constants: BTreeMap::new(),
-        scalar_block_parameters: BTreeMap::new(),
-        views: BTreeMap::new(),
+        ieee_float_constants: DenseIdMap::new(),
+        scalar_block_parameters: DenseIdMap::new(),
+        views: DenseIdMap::new(),
         block_views: IdSet::new(),
         address_joins: IdSet::new(),
         owned_arrivals: {
@@ -522,10 +524,10 @@ pub(crate) fn lower(
             }
             owned
         },
-        lengths: BTreeMap::new(),
-        trivial_affine_locals: BTreeMap::new(),
+        lengths: DenseIdMap::new(),
+        trivial_affine_locals: DenseIdMap::new(),
         references: entry_references.clone(),
-        retired_reference_roots: BTreeSet::new(),
+        retired_reference_roots: DenseIdSet::new(),
         reference_edge_exits: Vec::new(),
     };
     loop {
@@ -584,7 +586,7 @@ pub(crate) fn lower(
                     );
                     arrival
                         .retired_reference_roots
-                        .retain(|root| other.retired_reference_roots.contains(root));
+                        .intersect_with(&other.retired_reference_roots);
                 }
                 live.references = arrival.references;
                 live.borrowed_reference_sources = arrival.borrowed_sources;

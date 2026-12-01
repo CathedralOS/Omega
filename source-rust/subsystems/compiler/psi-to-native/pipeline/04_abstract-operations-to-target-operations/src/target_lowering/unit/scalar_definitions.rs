@@ -1,8 +1,8 @@
 use super::known_integers::{KnownUnitInteger, insert_known_unit_integer};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::{AbstractOperation, AbstractParameter};
 use semantic_vocabulary::{IntegerType, IntegerValue, MachineId, OperationId, ScalarType, ValueId};
-use std::collections::BTreeMap;
 use target_operations::{
     ScalarAbiValue, TargetIntegerExpression, TargetScalarExpression, TargetUnitOperation,
     TargetUnitScalarHomeRequirement, TerminalPsiProvenance,
@@ -13,7 +13,7 @@ pub(crate) fn lower_integer_widen(
     machine: MachineId,
     parameters: &[ScalarAbiValue],
     nonreturning_boundary: bool,
-    values: &mut BTreeMap<ValueId, KnownUnitInteger>,
+    values: &mut DenseIdMap<ValueId, KnownUnitInteger>,
     operations: &mut Vec<TargetUnitOperation>,
     provenance: &mut TerminalPsiProvenance,
     types: &crate::target_lowering::structural_type_lookup::StructuralTypeLookup<'_>,
@@ -137,8 +137,8 @@ pub(crate) fn lower_integer_constant(
     scalar_type: IntegerType,
     value: IntegerValue,
     nonreturning_boundary: bool,
-    integer_constants: &mut BTreeMap<ValueId, (OperationId, IntegerType, IntegerValue)>,
-    scalar_values: &mut BTreeMap<ValueId, KnownUnitInteger>,
+    integer_constants: &mut DenseIdMap<ValueId, (OperationId, IntegerType, IntegerValue)>,
+    scalar_values: &mut DenseIdMap<ValueId, KnownUnitInteger>,
     operations: &mut Vec<TargetUnitOperation>,
     provenance: &mut TerminalPsiProvenance,
 ) -> Result<(), LoweringError> {
@@ -179,7 +179,7 @@ pub(crate) fn lower_boolean_constant(
     result: ValueId,
     value: bool,
     nonreturning_boundary: bool,
-    boolean_constants: &mut BTreeMap<ValueId, (OperationId, bool)>,
+    boolean_constants: &mut DenseIdMap<ValueId, (OperationId, bool)>,
     operations: &mut Vec<TargetUnitOperation>,
     provenance: &mut TerminalPsiProvenance,
 ) -> Result<(), LoweringError> {
@@ -205,7 +205,7 @@ pub(crate) fn lower_ieee_float_constant(
     result: ValueId,
     value: semantic_vocabulary::IeeeFloatValue,
     nonreturning_boundary: bool,
-    ieee_float_constants: &mut BTreeMap<
+    ieee_float_constants: &mut DenseIdMap<
         ValueId,
         (OperationId, semantic_vocabulary::IeeeFloatValue),
     >,

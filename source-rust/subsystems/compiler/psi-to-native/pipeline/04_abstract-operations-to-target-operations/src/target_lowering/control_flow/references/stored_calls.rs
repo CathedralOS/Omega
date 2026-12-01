@@ -1,4 +1,5 @@
 use super::*;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::call_source;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use std::borrow::Cow;
@@ -29,11 +30,11 @@ pub(crate) struct StoredEffects {
         (MachineId, semantic_vocabulary::OperationId),
         Vec<target_operations::TargetReferenceOrigin>,
     >,
-    machines: BTreeMap<MachineId, Result<Vec<Effect>, &'static str>>,
+    machines: DenseIdMap<MachineId, Result<Vec<Effect>, &'static str>>,
     provider_outputs: BTreeMap<(BoundaryMachineId, u32), (StructuralTypeId, StructuralAccess)>,
     pub(crate) observations:
-        BTreeMap<MachineId, terminal_semantics::descriptor_results::DescriptorSourceObservations>,
-    pub(crate) access_results: BTreeMap<
+        DenseIdMap<MachineId, terminal_semantics::descriptor_results::DescriptorSourceObservations>,
+    pub(crate) access_results: DenseIdMap<
         MachineId,
         Option<Vec<optimization_unit_semantics::descriptor_results::access_results::ResultSlot>>,
     >,
@@ -242,13 +243,13 @@ fn trace_origin(machine: MachineId, origin: &DescriptorStoredOrigin) {
 }
 
 pub(crate) fn catalog(
-    functions: &BTreeMap<MachineId, &AbstractFunction>,
+    functions: &DenseIdMap<MachineId, &AbstractFunction>,
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
     types: &StructuralTypeLookup<'_>,
     dynamic_dispatch: &terminal_psi::TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
-    settlements: &BTreeMap<BoundaryMachineId, target_operations::BoundarySettlementBinding>,
+    settlements: &DenseIdMap<BoundaryMachineId, target_operations::BoundarySettlementBinding>,
 ) -> StoredEffectCatalog {
     let candidates = functions
         .values()
@@ -258,8 +259,8 @@ pub(crate) fn catalog(
     let mut effects = StoredEffects {
         native_roots: BTreeMap::new(),
         provider_outputs: BTreeMap::new(),
-        observations: BTreeMap::new(),
-        access_results: BTreeMap::new(),
+        observations: DenseIdMap::new(),
+        access_results: DenseIdMap::new(),
         machines: candidates
             .iter()
             .map(|function| {

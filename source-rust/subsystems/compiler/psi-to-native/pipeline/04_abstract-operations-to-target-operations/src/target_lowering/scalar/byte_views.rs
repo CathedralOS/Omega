@@ -2,6 +2,7 @@ use super::descriptor_operands::observes_measured_length;
 use super::descriptor_operands::refusal;
 use super::{KnownInteger, KnownScalar};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::scalar::expressions::{insert_value, unsigned_u64_endpoint};
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractOperation, AbstractStructuralCallResult};
@@ -10,7 +11,6 @@ use semantic_vocabulary::IntegerValue;
 use semantic_vocabulary::{
     IntegerSign, OperationId, PlaceId, ScalarType, StructuralTypeId, ValueId,
 };
-use std::collections::BTreeMap;
 use target_operations::TargetByteView;
 use target_operations::{
     TargetBooleanExpression, TargetIntegerExpression, TargetStructuralParameter,
@@ -113,8 +113,8 @@ pub(crate) fn lower_byte_observation_with_lengths(
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: super::element_views::ElementViewBackings<'_>,
-    values: &mut BTreeMap<ValueId, KnownScalar>,
-    lengths: &BTreeMap<ValueId, StructuralArgument>,
+    values: &mut DenseIdMap<ValueId, KnownScalar>,
+    lengths: &DenseIdMap<ValueId, StructuralArgument>,
     provenance: &mut Vec<OperationId>,
 ) -> Result<bool, LoweringError> {
     if let AbstractOperation::ByteSequenceSubslice {
@@ -355,8 +355,8 @@ pub(crate) fn resolve_byte_view(
     structural_types: &StructuralTypeLookup<'_>,
     parameters: &[TargetStructuralParameter],
     backings: super::element_views::ElementViewBackings<'_>,
-    values: &BTreeMap<ValueId, KnownScalar>,
-    lengths: &BTreeMap<ValueId, StructuralArgument>,
+    values: &DenseIdMap<ValueId, KnownScalar>,
+    lengths: &DenseIdMap<ValueId, StructuralArgument>,
     place: PlaceId,
     active: &mut [PlaceId],
 ) -> Result<(TargetByteView, StructuralAccess), LoweringError> {
@@ -638,7 +638,7 @@ pub(crate) fn completed_descriptor<'function>(
     function: &'function AbstractFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
-    homes: &BTreeMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
 ) -> Option<(
     OperationId,
     &'function terminal_psi::StructuralOperationResult,
@@ -671,7 +671,7 @@ pub(crate) fn descriptor_result<'function>(
     function: &'function AbstractFunction,
     place: PlaceId,
     types: &StructuralTypeLookup<'_>,
-    homes: &BTreeMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
+    homes: &DenseIdMap<PlaceId, target_operations::TargetStructuralHomeRequirement>,
 ) -> Option<(
     OperationId,
     &'function terminal_psi::StructuralOperationResult,
@@ -688,7 +688,7 @@ fn validate_whole_operand(
     function: &AbstractFunction,
     structural_types: &StructuralTypeLookup<'_>,
     backings: super::element_views::ElementViewBackings<'_>,
-    values: &BTreeMap<ValueId, KnownScalar>,
+    values: &DenseIdMap<ValueId, KnownScalar>,
     operand: &terminal_psi::control_flow::ByteSequenceOperand,
     invalid: &dyn Fn() -> LoweringError,
 ) -> Result<(), LoweringError> {

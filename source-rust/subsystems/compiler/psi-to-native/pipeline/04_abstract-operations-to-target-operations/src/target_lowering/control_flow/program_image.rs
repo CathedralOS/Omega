@@ -1,8 +1,8 @@
 use super::RowSite;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::{AbstractBoundaryResult, AbstractOperation};
 use semantic_vocabulary::{BoundaryMachineId, IntegerType, ScalarType};
-use std::collections::BTreeMap;
 use target_operations::{
     BoundaryExecutionBinding, BoundaryRealization, BoundarySettlementBinding,
     BoundarySettlementRealization, CompilerBuiltinExecution, TargetUnitOperation,
@@ -12,8 +12,8 @@ use target_operations::{
 pub(crate) fn lower(
     operation: &AbstractOperation,
     profile: Option<target::TargetProfile>,
-    declarations: &BTreeMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
-    settlements: &BTreeMap<BoundaryMachineId, BoundarySettlementBinding>,
+    declarations: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
+    settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     site: &mut RowSite<'_>,
 ) -> Result<(), LoweringError> {
     let (_, _, live, operations, provenance) = site.parts();

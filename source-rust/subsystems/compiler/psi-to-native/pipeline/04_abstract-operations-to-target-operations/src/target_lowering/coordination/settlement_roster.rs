@@ -1,12 +1,13 @@
 use super::installed_provider_calls::BoundaryCallsByKey;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::selected_boundary_calls::SelectedCallsByCall;
 use abstract_operations::AbstractOperationPlan;
 use semantic_vocabulary::BoundaryMachineId;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use target_operations::BoundarySettlementBinding;
 
-pub(crate) type SettlementsByBoundary = BTreeMap<BoundaryMachineId, BoundarySettlementBinding>;
+pub(crate) type SettlementsByBoundary = DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>;
 
 pub(crate) fn index_settlement_bindings(
     plan: &AbstractOperationPlan,
@@ -45,7 +46,7 @@ pub(crate) fn validate_settlement_roster(
         .find(|boundary| installed_boundaries.contains(boundary))
     {
         return Err(LoweringError::BoundarySettlementOverlapsInstalledProvider(
-            *boundary,
+            boundary,
         ));
     }
     if let Some((machine, operation, boundary)) = boundary_calls
@@ -72,7 +73,7 @@ pub(crate) fn validate_settlement_roster(
         .keys()
         .find(|boundary| !required_settlements.contains(boundary))
     {
-        return Err(LoweringError::UnusedBoundarySettlement(*extra));
+        return Err(LoweringError::UnusedBoundarySettlement(extra));
     }
     Ok(())
 }

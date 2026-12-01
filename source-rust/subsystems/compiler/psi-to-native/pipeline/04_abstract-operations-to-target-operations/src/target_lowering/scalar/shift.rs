@@ -1,13 +1,13 @@
 use super::{KnownInteger, KnownScalar};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use abstract_operations::{IntegerShiftDirection, IntegerShiftPolicy};
 use semantic_vocabulary::{IntegerType, ValueId};
-use std::collections::BTreeMap;
 use target_operations::TargetIntegerExpression;
 
 #[allow(clippy::too_many_arguments)]
 pub(in crate::target_lowering::scalar) fn lower_shift(
-    values: &BTreeMap<ValueId, KnownScalar>,
+    values: &DenseIdMap<ValueId, KnownScalar>,
     result: ValueId,
     value_type: IntegerType,
     count_type: IntegerType,

@@ -2,6 +2,7 @@ use super::RowSite;
 use super::observations;
 use super::selected_boundary_calls::retain_origin;
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::unit::known_integers::insert_scalar_home;
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use calling_conventions::ValueShape;
@@ -23,20 +24,20 @@ pub(crate) fn lower_operation(
     site: &mut RowSite<'_>,
     target: NativeTarget,
     profile: Option<target::TargetProfile>,
-    functions: &BTreeMap<MachineId, &AbstractFunction>,
+    functions: &DenseIdMap<MachineId, &AbstractFunction>,
     dynamic_dispatch: &terminal_psi::TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
-    boundary_machines: &BTreeMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
-    settlements: &BTreeMap<BoundaryMachineId, BoundarySettlementBinding>,
+    boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
+    settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     selected_calls: &crate::target_lowering::selected_boundary_calls::SelectedCallsByCall,
-    scalar_abis: &BTreeMap<MachineId, ScalarFunctionAbi>,
+    scalar_abis: &DenseIdMap<MachineId, ScalarFunctionAbi>,
     native_callbacks: &BTreeMap<
         (semantic_vocabulary::MachineId, OperationId),
         Vec<target_operations::TargetNativeCallbackArgument>,
     >,
     installed_interrupts: Option<&provider_admission::AdmittedInstalledInterruptCohort>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
-    parameters_by_place: &BTreeMap<PlaceId, &TargetStructuralParameter>,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
 ) -> Result<(), LoweringError> {
     let (function, structural_types) = (site.function, site.types);
     let selected = if let AbstractOperation::BoundaryCall {
@@ -1065,7 +1066,7 @@ pub(crate) fn lower_operation(
                         parameters_by_place,
                         prepared,
                         site.live,
-                        &BTreeMap::new(),
+                        &DenseIdMap::new(),
                         site.operations,
                         site.provenance,
                     )?;
@@ -1132,7 +1133,7 @@ pub(crate) fn lower_operation(
             *scalar_type,
             *value,
             false,
-            &mut BTreeMap::new(),
+            &mut DenseIdMap::new(),
             &mut site.live.integers,
             site.operations,
             site.provenance,

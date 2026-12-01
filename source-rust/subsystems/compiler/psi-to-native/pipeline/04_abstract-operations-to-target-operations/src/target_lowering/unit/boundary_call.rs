@@ -4,6 +4,7 @@ use super::super::scalar_abi::fixed_native_integer_shape;
 use super::super::structural_layout::structural_sum_layout;
 use super::known_integers::{KnownUnitInteger, insert_known_unit_integer, insert_scalar_home};
 use crate::target_lowering::LoweringError;
+use crate::target_lowering::dense_id_map::DenseIdMap;
 use crate::target_lowering::structural_type_lookup::StructuralTypeLookup;
 use abstract_operations::{AbstractFunction, AbstractOperation};
 use calling_conventions::{
@@ -34,16 +35,16 @@ pub(crate) fn lower_boundary_call(
     function: &AbstractFunction,
     target: NativeTarget,
     structural_types: &StructuralTypeLookup<'_>,
-    boundary_machines: &BTreeMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
-    settlements: &BTreeMap<BoundaryMachineId, BoundarySettlementBinding>,
+    boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
+    settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
     native_callbacks: &BTreeMap<
         (semantic_vocabulary::MachineId, OperationId),
         Vec<target_operations::TargetNativeCallbackArgument>,
     >,
-    parameters_by_place: &BTreeMap<PlaceId, &TargetStructuralParameter>,
+    parameters_by_place: &DenseIdMap<PlaceId, &TargetStructuralParameter>,
     prepared: &crate::target_lowering::function_signature::PreparedFunctionSignature,
     live: &mut crate::target_lowering::control_flow::LiveDefinitions,
-    established_byte_sequences: &BTreeMap<
+    established_byte_sequences: &DenseIdMap<
         PlaceId,
         (OperationId, StructuralTypeDeclaration, Vec<u8>),
     >,
