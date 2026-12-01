@@ -39,6 +39,34 @@ public data ForeignBinding<
     case Syscall(number: u64);
 }
 
+// Build::export_native takes a foreign export locator for one declaration on one target.
+// An export keeps the exact object-format bytes and their lengths; an empty section
+// keeps the target's default read-only/relro or code section placement.
+public data ForeignExport<
+    const SymbolLength: u64,
+    const VersionLength: u64,
+    const SectionLength: u64
+> {
+    case PeByName(
+        export: [u8; SymbolLength],
+        section: [u8; SectionLength]
+    );
+    case PeByOrdinal(
+        ordinal: u16,
+        export: [u8; SymbolLength],
+        section: [u8; SectionLength]
+    );
+    case ElfVersioned(
+        symbol: [u8; SymbolLength],
+        version: [u8; VersionLength],
+        section: [u8; SectionLength]
+    );
+    case MachOSymbol(
+        symbol: [u8; SymbolLength],
+        section: [u8; SectionLength]
+    );
+}
+
 // Select a function from the table borrowed by one formal of the requirement.
 // These declarations describe the call. Reading a live table and entering its
 // function still require the selected provider's authority and calling plan.

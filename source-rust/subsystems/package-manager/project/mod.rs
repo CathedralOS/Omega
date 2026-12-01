@@ -857,6 +857,9 @@ fn open_products_with(
             Some(build_declarations::BuildDeclaration::Application(application)) => {
                 Some(application.name.clone())
             }
+            Some(build_declarations::BuildDeclaration::SharedLibrary(library)) => {
+                Some(library.name.clone())
+            }
             None if matches!(purpose, OpenPurpose::Member(..)) => {
                 return Err(
                     "a workspace member must declare a package or application name"

@@ -123,6 +123,7 @@ pub(super) fn infer(
                         Some(language_core::core_vocabulary::CoreVocabulary::ExternalBinding(
                             language_core::core_vocabulary::ExternalBindingVocabulary::ForeignBinding
                             | language_core::core_vocabulary::ExternalBindingVocabulary::DllImport
+                            | language_core::core_vocabulary::ExternalBindingVocabulary::ForeignExport
                         ))
                     ) {
                         let used: Vec<_> = program

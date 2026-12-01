@@ -764,6 +764,7 @@ impl AcquiredBuildSource {
         let name = match declaration {
             build_declarations::BuildDeclaration::Package(package) => &package.name,
             build_declarations::BuildDeclaration::Application(application) => &application.name,
+            build_declarations::BuildDeclaration::SharedLibrary(library) => &library.name,
             build_declarations::BuildDeclaration::Workspace(_) => {
                 return Err("a workspace declaration does not name a Product source owner".into());
             }

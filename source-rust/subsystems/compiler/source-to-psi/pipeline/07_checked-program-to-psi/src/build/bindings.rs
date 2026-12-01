@@ -21,6 +21,7 @@ mod native_locator {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum TerminalBuildNativeLocatorKind {
         ForeignBinding { widths: [u64; 3] },
+        ForeignExport { widths: [u64; 3] },
         FunctionFieldBinding,
     }
     #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,6 +85,7 @@ pub enum TerminalBuildBindingOperation {
     PrepareTests, // A group selection prepared on the original tests facet.
     Bind,
     BindNative,
+    ExportNative,
     Select,
     SelectProvider,
     SelectProviderOption,

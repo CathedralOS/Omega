@@ -630,6 +630,7 @@ impl PlanningSource {
         let name = match &declaration {
             build_declarations::BuildDeclaration::Package(package) => &package.name,
             build_declarations::BuildDeclaration::Application(application) => &application.name,
+            build_declarations::BuildDeclaration::SharedLibrary(library) => &library.name,
             build_declarations::BuildDeclaration::Workspace(_) => {
                 return Err(refusal("workspace has no named Product root".into()));
             }

@@ -21,6 +21,7 @@ pub enum SelectionProtocolOperation {
     /// `Build::bind(builder, slot, description)` with an entry value.
     BindDescription,
     BindNative,
+    ExportNative,
     Select,
     SelectProvider,
     SelectProviderOption,
@@ -44,6 +45,7 @@ impl SelectionProtocolOperation {
             Self::Bind => "bind",
             Self::BindDescription => "bind_description",
             Self::BindNative => "bind_native",
+            Self::ExportNative => "export_native",
             Self::DescribeParameter => "describe_parameter",
             Self::DescribeField => "describe_field",
             Self::DescribeService => "describe_service",

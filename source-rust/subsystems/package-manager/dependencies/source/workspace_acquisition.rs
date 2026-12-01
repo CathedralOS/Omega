@@ -377,6 +377,7 @@ impl BuildSourceAcquisitions<'_> {
         let name = match declaration.declaration().declaration() {
             BuildDeclaration::Package(package) => &package.name,
             BuildDeclaration::Application(application) => &application.name,
+            BuildDeclaration::SharedLibrary(library) => &library.name,
             BuildDeclaration::Workspace(_) => {
                 return Err("a workspace member cannot itself be a catalog".into());
             }

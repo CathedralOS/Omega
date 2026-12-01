@@ -149,7 +149,7 @@ pub(crate) fn lower(
         (BuildSelectionRequest::Exclusion(request), _) => {
             vec![(1, request.vocabulary.helper())]
         }
-        (_, Protocol::BindNative | Protocol::SelectProvider) => {
+        (_, Protocol::BindNative | Protocol::ExportNative | Protocol::SelectProvider) => {
             vec![(1, "build_selection_target")]
         }
         _ => Vec::new(),

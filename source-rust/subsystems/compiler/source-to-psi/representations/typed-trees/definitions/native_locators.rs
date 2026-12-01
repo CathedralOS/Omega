@@ -111,6 +111,129 @@ pub fn application_widths(
     binding_widths(typed, binding.symbol, reference).map_err(locator_error)
 }
 
+pub fn export_application_widths(
+    typed: &TypedTrees,
+    reference: TypeReferenceHandle,
+) -> Result<[u64; 3], Vec<Diagnostic>> {
+    let application = binding_application(typed, reference).map_err(locator_error)?;
+    let TypeReferenceNode::Generic { base_symbol, .. } =
+        typed.type_reference_table.type_reference(application)
+    else {
+        return Err(locator_error(
+            "foreign export locator lost its exact generic origin",
+        ));
+    };
+    let export = exact_vocabulary(
+        typed,
+        *base_symbol,
+        language_core::core_vocabulary::ExternalBindingVocabulary::ForeignExport,
+    )?;
+    let parameters = exact_export_width_parameters(typed, export)?;
+    validate_foreign_export_shape(typed, export, parameters)?;
+    binding_widths(typed, export.symbol, reference).map_err(locator_error)
+}
+
+fn exact_export_width_parameters(
+    typed: &TypedTrees,
+    definition: &DataDefinition,
+) -> Result<[SymbolHandle; 3], Vec<Diagnostic>> {
+    let parameters = typed.data_type_parameters(definition);
+    if parameters.len() != 3 {
+        return Err(locator_error(format!(
+            "compiler-owned `{}` must retain exactly three width parameters",
+            definition.name
+        )));
+    }
+    let names = ["SymbolLength", "VersionLength", "SectionLength"];
+    let mut symbols = [SymbolHandle::invalid(); 3];
+    for (index, (parameter, expected_name)) in parameters.iter().zip(names).enumerate() {
+        let TypeParameterKind::Const { type_reference } = parameter.kind else {
+            return Err(locator_error(format!(
+                "compiler-owned `{}` parameter `{expected_name}` must remain const u64",
+                definition.name
+            )));
+        };
+        if parameter.name.as_str() != expected_name
+            || typed.primitive_type_reference(type_reference) != Some(PrimitiveType::U64)
+        {
+            return Err(locator_error(format!(
+                "compiler-owned `{}` parameter `{expected_name}` drifted from const u64",
+                definition.name
+            )));
+        }
+        symbols[index] = parameter.symbol;
+    }
+    Ok(symbols)
+}
+
+fn validate_foreign_export_shape(
+    typed: &TypedTrees,
+    definition: &DataDefinition,
+    widths: [SymbolHandle; 3],
+) -> Result<(), Vec<Diagnostic>> {
+    let members = typed.data_members(definition);
+    let expected = [
+        ("PeByName", &["export", "section"][..]),
+        ("PeByOrdinal", &["ordinal", "export", "section"][..]),
+        ("ElfVersioned", &["symbol", "version", "section"][..]),
+        ("MachOSymbol", &["symbol", "section"][..]),
+    ];
+    if members.len() != expected.len() {
+        return Err(locator_error(
+            "compiler-owned ForeignExport case set drifted",
+        ));
+    }
+    for (index, (member, (variant_name, field_names))) in members.iter().zip(expected).enumerate() {
+        let Some(variant) = member.as_variant() else {
+            return Err(locator_error(
+                "compiler-owned ForeignExport must remain a closed case sum",
+            ));
+        };
+        let fields = typed.data_payload_fields(variant);
+        if variant.name.as_str() != variant_name
+            || fields.len() != field_names.len()
+            || fields
+                .iter()
+                .zip(field_names)
+                .any(|(field, name)| field.name.as_str() != *name)
+        {
+            return Err(locator_error(format!(
+                "compiler-owned ForeignExport::{variant_name} shape drifted"
+            )));
+        }
+        match index {
+            0 => {
+                require_fixed_bytes(typed, fields[0].type_reference, widths[0])?;
+                require_fixed_bytes(typed, fields[1].type_reference, widths[2])?;
+            }
+            1 => {
+                if typed.primitive_type_reference(fields[0].type_reference)
+                    != Some(PrimitiveType::Integer(
+                        numerics::integer_carrier::FixedInteger::unsigned(16),
+                    ))
+                {
+                    return Err(locator_error(
+                        "compiler-owned PeByOrdinal ordinal must remain u16",
+                    ));
+                }
+                require_fixed_bytes(typed, fields[1].type_reference, widths[0])?;
+                require_fixed_bytes(typed, fields[2].type_reference, widths[2])?;
+            }
+            2 => {
+                require_fixed_bytes(typed, fields[0].type_reference, widths[0])?;
+                require_fixed_bytes(typed, fields[1].type_reference, widths[1])?;
+                require_fixed_bytes(typed, fields[2].type_reference, widths[2])?;
+            }
+            3 => {
+                require_fixed_bytes(typed, fields[0].type_reference, widths[0])?;
+                require_fixed_bytes(typed, fields[1].type_reference, widths[2])?;
+            }
+            _ => unreachable!(),
+        }
+    }
+    Ok(())
+}
+
 fn exact_vocabulary(
     typed: &TypedTrees,
     symbol: SymbolHandle,
@@ -124,6 +247,7 @@ fn exact_vocabulary(
             "ForeignBinding"
         }
         language_core::core_vocabulary::ExternalBindingVocabulary::DllImport => "DllImport",
+        language_core::core_vocabulary::ExternalBindingVocabulary::ForeignExport => "ForeignExport",
     };
     let definition = typed
         .unique_data_definition_by_symbol(symbol)

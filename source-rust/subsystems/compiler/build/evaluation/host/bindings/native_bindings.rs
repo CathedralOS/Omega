@@ -10,7 +10,9 @@ storage and decoding the `NativeLocatorValue` tree.
 
 mod function_field;
 mod locator;
-use locator::{NativeLocatorCase, NativeLocatorValue, decode_native_locator};
+use locator::{
+    NativeLocatorCase, NativeLocatorValue, decode_foreign_export_locator, decode_native_locator,
+};
 
 use super::{TerminalBuildBindingAdapter, activation_ticket, lock_state};
 use semantic_vocabulary::source_selections::ProductTarget;
@@ -22,6 +24,7 @@ use source_compiler::representations::declaration_selection::BuildOperation;
 use source_compiler::representations::declaration_selection::BuildSelectionRequest;
 use source_compiler::representations::declaration_selection::ExecutedBuildSelection;
 use source_compiler::representations::declaration_selection::ExecutedNativeBinding;
+use source_compiler::representations::declaration_selection::ExecutedNativeExport;
 use terminal_interpreter::{
     TerminalBoundaryStorageBuffer, TerminalBoundaryStorageValue, TerminalEffect,
     TerminalEffectRejection, TerminalEffectResult, TerminalScalarValue, TerminalStorageContents,
@@ -49,13 +52,23 @@ impl TerminalBuildBindingAdapter {
             .iter()
             .find(|call| {
                 crate::host::is_call_at(effect, call.site)
-                    && call.action == TerminalBuildBindingOperation::BindNative
+                    && matches!(
+                        call.action,
+                        TerminalBuildBindingOperation::BindNative
+                            | TerminalBuildBindingOperation::ExportNative
+                    )
             })
             .ok_or_else(|| refuse("native Build call has no exact source-issued context"))?;
         let BuildSelectionRequest::Declaration(request) = &call.request else {
             return Err(refuse("native Build call has no designated requirement"));
         };
-        if request.operation != BuildOperation::NativeBinding {
+        let is_export = call.action == TerminalBuildBindingOperation::ExportNative;
+        let expected_operation = if is_export {
+            BuildOperation::NativeExport
+        } else {
+            BuildOperation::NativeBinding
+        };
+        if request.operation != expected_operation {
             return Err(refuse(
                 "native Build call disagrees with its designated operation",
             ));
@@ -91,7 +104,8 @@ impl TerminalBuildBindingAdapter {
             .selecting_machine
             .ok_or_else(|| refuse("native Build call lost its selecting machine"))?;
         let bytes = match schema.kind {
-            TerminalBuildNativeLocatorKind::ForeignBinding { widths } => widths
+            TerminalBuildNativeLocatorKind::ForeignBinding { widths }
+            | TerminalBuildNativeLocatorKind::ForeignExport { widths } => widths
                 .into_iter()
                 .try_fold(0u64, |total, width| total.checked_add(width)),
             TerminalBuildNativeLocatorKind::FunctionFieldBinding => {
@@ -120,13 +134,43 @@ impl TerminalBuildBindingAdapter {
             values: snapshot,
             path: Vec::new(),
         };
-        let locator = match schema.kind {
-            TerminalBuildNativeLocatorKind::ForeignBinding { widths } => {
-                decode_native_locator(value, widths)
+        let executed = match (is_export, &schema.kind) {
+            (false, TerminalBuildNativeLocatorKind::ForeignBinding { widths }) => {
+                let locator =
+                    decode_native_locator(value, *widths).map_err(TerminalEffectRejection::new)?;
+                ExecutedBuildSelection::Native(ExecutedNativeBinding {
+                    request: request.clone(),
+                    target,
+                    locator,
+                    selecting_machine,
+                })
             }
-            TerminalBuildNativeLocatorKind::FunctionFieldBinding => function_field::decode(&value),
-        }
-        .map_err(TerminalEffectRejection::new)?;
+            (false, TerminalBuildNativeLocatorKind::FunctionFieldBinding) => {
+                let locator =
+                    function_field::decode(&value).map_err(TerminalEffectRejection::new)?;
+                ExecutedBuildSelection::Native(ExecutedNativeBinding {
+                    request: request.clone(),
+                    target,
+                    locator,
+                    selecting_machine,
+                })
+            }
+            (true, TerminalBuildNativeLocatorKind::ForeignExport { widths }) => {
+                let locator = decode_foreign_export_locator(value, *widths)
+                    .map_err(TerminalEffectRejection::new)?;
+                ExecutedBuildSelection::NativeExport(ExecutedNativeExport {
+                    request: request.clone(),
+                    target,
+                    locator,
+                    selecting_machine,
+                })
+            }
+            _ => {
+                return Err(refuse(
+                    "native Build locator kind disagrees with its binding or export operation",
+                ));
+            }
+        };
         state
             .executed
             .try_reserve(1)
@@ -142,14 +186,9 @@ impl TerminalBuildBindingAdapter {
                 TerminalEffectRejection::new(format!("native Build result custody: {error}"))
             })?;
         }
-        state.executed.push(super::ActivationSelection::Final(
-            ExecutedBuildSelection::Native(ExecutedNativeBinding {
-                request: request.clone(),
-                target,
-                locator,
-                selecting_machine,
-            }),
-        ));
+        state
+            .executed
+            .push(super::ActivationSelection::Final(executed));
         if let Some(storage) = storage {
             state.native_storage.push(storage);
         }

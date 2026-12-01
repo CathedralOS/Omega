@@ -942,3 +942,157 @@ fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected()
         }
     }
 }
+
+#[test]
+fn shared_library_product_records_typed_foreign_exports_and_rejects_invalid_locators() {
+    use semantic_vocabulary::ForeignExportCandidate;
+
+    configure_library();
+    let evaluate_single_build = |source: &str| {
+        let temp = platform_custody::temporary_directory::TemporaryDirectory::create(
+            "shared-library-build-eval",
+            false,
+        )
+        .unwrap();
+        let root = temp.path().join("build.omg");
+        std::fs::write(&root, source).unwrap();
+        let project = begin_local_project_preparation(&root, &[TargetProfile::WindowsX64], true)
+            .map_err(|e| format!("{e:?}"))?;
+        let acquired = project.acquire_root().map_err(|e| format!("{e:?}"))?;
+        let prepared = prepare(
+            PlanningRequest {
+                root: &acquired.entry_path(),
+                sources: PlanningSources::Captured(acquired.source_capture()),
+                execution: BuildExecutionInputs::default(),
+                artifact_only: false,
+            },
+            Default::default(),
+            Default::default(),
+        )
+        .map_err(|e| format!("{e:?}"))?;
+        interpret(prepared, &mut ())
+            .map_err(|e| format!("{e:?}"))?
+            .complete(None)
+            .map_err(|e| format!("{e:?}"))
+    };
+
+    let build_source = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
+    Build::export_native::<Plugin::clap_entry>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "clap_entry",
+            section: "",
+        },
+    );
+    Build::export_native::<Plugin::get_factory>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByOrdinal {
+            ordinal: 7u16,
+            export: "GetPluginFactory",
+            section: ".text",
+        },
+    );
+    Build::export_native::<Plugin::clap_entry>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignExport::ElfVersioned {
+            symbol: "clap_entry",
+            version: "",
+            section: ".data.rel.ro",
+        },
+    );
+    Build::export_native::<Plugin::clap_entry>(
+        builder,
+        macos_arm64,
+        |native|::ForeignExport::MachOSymbol {
+            symbol: "_clap_entry",
+            section: "",
+        },
+    );
+}
+"#;
+    let evaluated =
+        evaluate_single_build(build_source).expect("valid SharedLibrary Build evaluates");
+    let Some(BuildDeclaration::SharedLibrary(library)) =
+        evaluated.configuration.project_declaration.as_ref()
+    else {
+        panic!("expected SharedLibrary declaration");
+    };
+    assert_eq!(library.name.as_str(), "audio_plugin");
+
+    let exports = &evaluated.configuration.native_export_requests;
+    assert_eq!(exports.len(), 4);
+    assert_eq!(
+        exports[0].locator,
+        ForeignExportCandidate::PeByName {
+            export: b"clap_entry".to_vec(),
+            section: Vec::new(),
+        }
+    );
+    assert_eq!(
+        exports[1].locator,
+        ForeignExportCandidate::PeByOrdinal {
+            ordinal: 7,
+            export: b"GetPluginFactory".to_vec(),
+            section: b".text".to_vec(),
+        }
+    );
+    assert_eq!(
+        exports[2].locator,
+        ForeignExportCandidate::ElfVersioned {
+            symbol: b"clap_entry".to_vec(),
+            version: Vec::new(),
+            section: b".data.rel.ro".to_vec(),
+        }
+    );
+    assert_eq!(
+        exports[3].locator,
+        ForeignExportCandidate::MachOSymbol {
+            symbol: b"_clap_entry".to_vec(),
+            section: Vec::new(),
+        }
+    );
+
+    // Negative twin 1: empty PeByName export name rejects.
+    let bad_empty_name = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
+    Build::export_native::<Plugin::clap_entry>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByName {
+            export: "",
+            section: "",
+        },
+    );
+}
+"#;
+    assert!(evaluate_single_build(bad_empty_name).is_err());
+
+    // Negative twin 2: zero PeByOrdinal ordinal rejects.
+    let bad_zero_ordinal = r#"
+use {omega}/language/core/external_binding.omg as native;
+
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::SharedLibrary { name: "audio_plugin" };
+    Build::export_native::<Plugin::get_factory>(
+        builder,
+        windows_x86_64,
+        |native|::ForeignExport::PeByOrdinal {
+            ordinal: 0u16,
+            export: "",
+            section: "",
+        },
+    );
+}
+"#;
+    assert!(evaluate_single_build(bad_zero_ordinal).is_err());
+}

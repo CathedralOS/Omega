@@ -158,7 +158,10 @@ pub(crate) fn request(
     };
     if !operand_count_valid
         || evidence_count != 0
-        || if operation == BuildOperation::NativeBinding {
+        || if matches!(
+            operation,
+            BuildOperation::NativeBinding | BuildOperation::NativeExport
+        ) {
             ordinary_count != 3
         } else if operation == BuildOperation::ProviderSelection {
             !(1..=3).contains(&ordinary_count)
@@ -171,6 +174,7 @@ pub(crate) fn request(
         operation.authored_spelling(),
         match operation {
             BuildOperation::NativeBinding => "one exact requirement operand",
+            BuildOperation::NativeExport => "one exact declaration operand",
             BuildOperation::EnableUnsafe | BuildOperation::ServiceExclusion
             | BuildOperation::ServiceAudit
             | BuildOperation::BoundaryAcceptance => "one bare declaration operand",
@@ -179,7 +183,10 @@ pub(crate) fn request(
                 "four schema declaration operands and compatibility facts",
             _ => "two bare declaration operands",
         },
-        if operation == BuildOperation::NativeBinding {
+        if matches!(
+            operation,
+            BuildOperation::NativeBinding | BuildOperation::NativeExport
+        ) {
             "its explicit mutable Build, catalog target and owned native locator arguments"
         } else if operation == BuildOperation::ProviderSelection {
             "its mutable Build, optionally followed by a target or composition mode, or a target and an issued group or composition mode"
@@ -277,7 +284,19 @@ pub(crate) fn request(
     let first_designated = usize::from(requirement.is_some());
     let operands = operands.iter().enumerate().skip(first_designated).map(|(original_position, operand)| {
     let position = original_position - first_designated;
-    let nominal_application = operand.application.is_some() && (matches!(operation.product_operand_role(position), Some(ProductOperandRole::BoundarySubject | ProductOperandRole::Provider | ProductOperandRole::RootGrantSubject | ProductOperandRole::TestRequirement)) || operation == BuildOperation::NativeBinding);
+    let nominal_application = operand.application.is_some()
+        && (matches!(
+            operation.product_operand_role(position),
+            Some(
+                ProductOperandRole::BoundarySubject
+                    | ProductOperandRole::Provider
+                    | ProductOperandRole::RootGrantSubject
+                    | ProductOperandRole::TestRequirement
+            )
+        ) || matches!(
+            operation,
+            BuildOperation::NativeBinding | BuildOperation::NativeExport
+        ));
     if operand.type_reference.is_valid() || (operand.application.is_some() && !nominal_application)
         || operand.const_literal.is_some() || operand.evidence_projection.is_some()
         || operand.path.is_empty() {

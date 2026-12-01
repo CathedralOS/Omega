@@ -72,6 +72,8 @@ pub struct ComputedBuildConfig {
     pub native_formations: Vec<source_declarations::declaration_selection::NativeBindingFormation>,
     pub native_binding_requests:
         Vec<source_declarations::declaration_selection::ExecutedNativeBinding>,
+    pub native_export_requests:
+        Vec<source_declarations::declaration_selection::ExecutedNativeExport>,
     pub behavior_exclusion_requests:
         Vec<source_declarations::declaration_selection::ExecutedEnumExclusion>,
     pub project_declaration: Option<build_declarations::BuildDeclaration>,
@@ -100,6 +102,7 @@ impl ComputedBuildConfig {
             product_selection_requests,
             native_formations,
             native_binding_requests,
+            native_export_requests,
             behavior_exclusion_requests,
             project_declaration,
             optimization_report_request,
@@ -116,6 +119,7 @@ impl ComputedBuildConfig {
             && product_selection_requests == &other.product_selection_requests
             && native_formations == &other.native_formations
             && native_binding_requests == &other.native_binding_requests
+            && native_export_requests == &other.native_export_requests
             && behavior_exclusion_requests == &other.behavior_exclusion_requests
             && project_declaration == &other.project_declaration
             && optimization_report_request == &other.optimization_report_request
@@ -154,6 +158,7 @@ impl std::fmt::Debug for ComputedBuildConfig {
             )
             .field("native_formations", &self.native_formations)
             .field("native_binding_requests", &self.native_binding_requests)
+            .field("native_export_requests", &self.native_export_requests)
             .field(
                 "behavior_exclusion_requests",
                 &self.behavior_exclusion_requests,

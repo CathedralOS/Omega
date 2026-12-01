@@ -21,6 +21,7 @@ pub(super) fn write_root(
         match root.role() {
             BuildDeclarationKind::Package => "role package",
             BuildDeclarationKind::Application => "role application",
+            BuildDeclarationKind::SharedLibrary => "role shared_library",
             BuildDeclarationKind::Workspace => "role workspace",
         },
         &[],

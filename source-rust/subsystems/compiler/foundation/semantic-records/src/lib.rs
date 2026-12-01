@@ -212,7 +212,9 @@ pub use synchronous_invocation::{
     InvocationPathSegment, SynchronousInvocation, display_invocation_path,
 };
 
-pub use boundary::foreign_locator::{ForeignLocatorCandidate, NativeBindingLocator};
+pub use boundary::foreign_locator::{
+    ForeignExportCandidate, ForeignLocatorCandidate, NativeBindingLocator,
+};
 
 /// The termination promise a callable publishes. A local body proof is kept
 /// separately; absence of a promise never asserts that execution will finish.

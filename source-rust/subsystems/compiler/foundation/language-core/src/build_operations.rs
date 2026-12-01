@@ -13,6 +13,9 @@ pub enum BuildOperation {
     WireCompatibilityRequest,
     LogWriteLine,
     NativeBinding,
+    /// Export a Product function or immutable `CLayout`/`LayoutStorage` data declaration
+    /// under a typed foreign shared-library locator (`Build::export_native`).
+    NativeExport,
     // `builder.tests.group<Requirement>()` (wiki/spec/build/testing.md): one
     // exact trait machine requirement registered as a test group.
     TestGroupRegistration,
@@ -41,6 +44,7 @@ impl BuildOperation {
             Self::ProviderSelection
                 | Self::ProviderExport
                 | Self::NativeBinding
+                | Self::NativeExport
                 | Self::ServiceExclusion
                 | Self::ServiceAudit
                 | Self::BoundaryAcceptance
@@ -50,7 +54,7 @@ impl BuildOperation {
         )
     }
 
-    pub const ALL: [Self; 15] = [
+    pub const ALL: [Self; 16] = [
         Self::ProviderReadiness,
         Self::ServiceDescription,
         Self::EnableUnsafe,
@@ -65,6 +69,7 @@ impl BuildOperation {
         Self::WireCompatibilityRequest,
         Self::LogWriteLine,
         Self::NativeBinding,
+        Self::NativeExport,
         Self::TestGroupRegistration,
     ];
 
@@ -75,6 +80,7 @@ impl BuildOperation {
             Self::ParameterDescription => "reflect::parameter",
             Self::FieldDescription => "reflect::field",
             Self::NativeBinding => "bind_native",
+            Self::NativeExport => "export_native",
             Self::ProviderReadiness => "await_provider",
             Self::ProviderSelection => "select_provider",
             Self::ProviderExport => "export_provider",
@@ -131,7 +137,7 @@ impl BuildOperation {
             (Self::BoundaryAcceptance, 0) => Some(Role::RootGrantSubject),
             (Self::ParameterDescription, 0) => Some(Role::Formal),
             (Self::FieldDescription, 0) => Some(Role::Field),
-            (Self::NativeBinding, 0) => Some(Role::Requirement),
+            (Self::NativeBinding | Self::NativeExport, 0) => Some(Role::Requirement),
             (Self::TestGroupRegistration, 0) => Some(Role::TestRequirement),
             (Self::TestGroupRegistration, 1) => Some(Role::CheckedMachine),
             (Self::RepresentationSelection, 0) | (Self::WireCompatibilityRequest, 0..=3) => {
@@ -148,6 +154,7 @@ impl BuildOperation {
             Self::ServiceDescription
             | Self::EnableUnsafe
             | Self::NativeBinding
+            | Self::NativeExport
             | Self::ParameterDescription
             | Self::FieldDescription => count == 1,
             Self::ProviderSelection | Self::ProviderExport | Self::RepresentationSelection => {
@@ -170,6 +177,7 @@ impl BuildOperation {
         match self {
             Self::TestGroupRegistration => Some((Protocol::RegisterTestGroup, 1)),
             Self::NativeBinding => Some((Protocol::BindNative, 3)),
+            Self::NativeExport => Some((Protocol::ExportNative, 3)),
             Self::ParameterDescription => Some((Protocol::DescribeParameter, 0)),
             Self::FieldDescription => Some((Protocol::DescribeField, 0)),
             Self::ProviderSelection => Some((Protocol::SelectProvider, 3)),
