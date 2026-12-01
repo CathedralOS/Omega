@@ -16,7 +16,7 @@ public machine linux_arm64_time_host_ticks(seconds: i64, nanoseconds: i64) -> u6
     let nanoseconds_unsigned: u64 = |numeric|::narrow_i64_to_u64_saturating(nanoseconds);
     let scaled: u64 in Wrapping = (seconds_unsigned as +Wrapping) * 1000000000;
     let total: u64 in Wrapping = scaled + (nanoseconds_unsigned as +Wrapping);
-    total as u64
+    total as -Wrapping
 }
 public LinuxArm64TimeHost satisfies |time_host|::TimeHost {
     // Failed reads return zero; the system clock reads own degraded-clock handling.
