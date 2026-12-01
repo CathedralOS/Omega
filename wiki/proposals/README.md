@@ -6,11 +6,10 @@ Acceptance updates the specification; this directory does not define current rul
 
 ## Naming and lifecycle
 
-Use `NNNN_short_descriptive_name.md`, beginning with `0000`. The number is a stable
-proposal ID, not priority or acceptance order. Do not routinely renumber or reuse
-IDs; an explicit owner-directed reassignment updates every reference in the same sweep.
-The next available ID is **0010**; advance this counter when adding a proposal,
-including after accepted or withdrawn files have been removed.
+Use `NNNN_short_descriptive_name.md`, beginning with `0000`. The number is a
+proposal ID, not priority or acceptance order. Pre-release cleanup may compact
+IDs when every repository reference is updated in the same sweep.
+The next available ID is **0003**; advance this counter when adding a proposal.
 
 Each proposal names its status, affected spec owners, concrete problem, proposed
 behavior, viable and rejected alternatives, unresolved questions, and acceptance
@@ -29,15 +28,13 @@ separate review system or historical decision ledger.
 
 ## Open proposals
 
-- [0000: Anonymous machines](0000_anonymous_machines.md): all forms are proposed,
-  including simple lambdas; compare ordinary named machines with restricted sugar
-  and full anonymous contracts before accepting a scope.
-- [0001: Named proof-formula syntax](0001_proof_formula_syntax.md): unproven ergonomic
-  alternatives to ordinary contracts and named witness/law bundles.
-- [0006: Initializer-based local type inference](0006_initializer_local_type_inference.md):
+- [0000: Anonymous machines and captured environments](0000_anonymous_machines.md):
+  compare simple capture-free/explicit-capture lambdas against full generic,
+  stateful, contract-bearing anonymous machines; draft, not accepted.
+- [0001: Initializer-based local type inference](0001_initializer_local_type_inference.md):
   infer a local's already-determined initializer type without numeric defaults,
   later-use inference or implicit mutable borrowing; draft, not accepted.
-- [0009: Checked process-lifetime mutable static storage](0009_checked_static_mutable_storage.md):
+- [0002: Checked process-lifetime mutable static storage](0002_checked_static_mutable_storage.md):
   compare keeping mutable globals forbidden against `reaches`-gated static
   service providers and strictly checked `static mutable` declarations; draft,
   not accepted.
