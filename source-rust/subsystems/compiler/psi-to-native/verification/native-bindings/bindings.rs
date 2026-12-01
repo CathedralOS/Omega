@@ -662,19 +662,38 @@ fn validate_native_geometry(
         }
         Ok(())
     };
-    let owned = |kind: semantic_vocabulary::StructuralTypeId, root: u16| -> Result<(), String> {
+    let mut matched_opaques = Vec::<layout::BoundaryOpaqueOccurrence>::new();
+    let mut owned = |kind: semantic_vocabulary::StructuralTypeId,
+                     root: u16|
+     -> Result<(), String> {
         let shape = module
             .structural_type(kind)
             .ok_or("native owned value has no canonical type")?;
+        let has_opaque_selection = module
+            .types
+            .opaque_representations
+            .iter()
+            .any(|row| row.opaque == kind);
+        if has_opaque_selection
+            || matches!(
+                shape.shape,
+                terminal_psi::StructuralTypeShape::Record { .. }
+                    | terminal_psi::StructuralTypeShape::FixedArray { .. }
+                    | terminal_psi::StructuralTypeShape::Opaque
+                    | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+            )
+        {
+            return validate_owned_aggregate(
+                module,
+                profile,
+                application,
+                kind,
+                root,
+                &mut matched_opaques,
+            );
+        }
         if let terminal_psi::StructuralTypeShape::PrimitiveScalar(kind) = shape.shape {
             return scalar(kind, root);
-        }
-        if matches!(
-            shape.shape,
-            terminal_psi::StructuralTypeShape::Record { .. }
-                | terminal_psi::StructuralTypeShape::FixedArray { .. }
-        ) {
-            return validate_owned_aggregate(module, profile, application, kind, root);
         }
         if !shape.shape.is_view_descriptor()
             && !matches!(
@@ -739,26 +758,27 @@ fn validate_native_geometry(
         }
     }
     match (&boundary.result, application.signature.result) {
-        (terminal_psi::BoundaryMachineResult::Unit, None) => Ok(()),
+        (terminal_psi::BoundaryMachineResult::Unit, None) => {}
         (terminal_psi::BoundaryMachineResult::Scalar(kind), Some(root)) => {
-            scalar(kind.scalar_type, root)
+            scalar(kind.scalar_type, root)?;
         }
         (terminal_psi::BoundaryMachineResult::Structural(kind), Some(root)) => {
-            owned(kind.structural_type, root)
+            owned(kind.structural_type, root)?;
         }
         (terminal_psi::BoundaryMachineResult::Structural(kind), None) => {
-            if terminal_semantics::inhabitation::external_result_is_erased(
+            if !terminal_semantics::inhabitation::external_result_is_erased(
                 boundary.completion,
                 Some(kind.structural_type),
                 &module.types.structural_types,
             )? {
-                Ok(())
-            } else {
-                Err("native calling result erased a type without external completion".into())
+                return Err(
+                    "native calling result erased a type without external completion".into(),
+                );
             }
         }
-        _ => Err("native calling result differs from its canonical requirement".into()),
+        _ => return Err("native calling result differs from its canonical requirement".into()),
     }
+    validate_opaque_applications(module, application, &matched_opaques)
 }
 
 /// Whether a foreign reference value has the calling shape its canonical
@@ -796,6 +816,7 @@ fn validate_owned_aggregate(
     application: &calling_conventions::BoundaryCallingApplication,
     kind: semantic_vocabulary::StructuralTypeId,
     root: u16,
+    matched_opaques: &mut Vec<layout::BoundaryOpaqueOccurrence>,
 ) -> Result<(), String> {
     // Use the same public storage projection as the calling-plan producer.
     // A retained ABI length cannot establish an unresolved semantic extent.
@@ -813,12 +834,59 @@ fn validate_owned_aggregate(
         shapes: &application.signature.shapes,
         fields: &application.signature.fields,
     };
-    if !expected.matches_value(canonical, &actual, root) {
+    if !expected.matches_value_with_opaque_occurrences(canonical, &actual, root, matched_opaques) {
         return Err("native owned aggregate differs from its canonical field layout".into());
     }
-    let (_, _, opaque_occurrences) = expected.into_parts();
-    if !opaque_occurrences.is_empty() {
-        return Err("native owned aggregate needs admitted opaque representation custody".into());
+    Ok(())
+}
+
+fn validate_opaque_applications(
+    module: &terminal_psi::TerminalModule,
+    application: &calling_conventions::BoundaryCallingApplication,
+    matched_opaques: &[layout::BoundaryOpaqueOccurrence],
+) -> Result<(), String> {
+    use application_identity::opaque_representations::OpaqueRepresentationCopyDisposition;
+    let mut expected = Vec::with_capacity(matched_opaques.len());
+    for occurrence in matched_opaques {
+        let selection = module
+            .types
+            .opaque_representations
+            .get(occurrence.selection_ordinal)
+            .ok_or("native owned opaque lost its exact canonical representation selection")?;
+        expected.push(calling_conventions::BoundaryOpaqueApplication {
+            shape_root: occurrence.shape_root,
+            application_report_fingerprint: selection.application.application_report_fingerprint,
+            selected_application_commitment: selection.application.selected_application_commitment,
+            conformance_application_commitment: selection
+                .application
+                .conformance_application_commitment,
+            representation_schema_version: selection.application.schema_version,
+            checked_semantic_copy: matches!(
+                selection.application.copy_disposition,
+                OpaqueRepresentationCopyDisposition::CheckedSemanticCopy
+            ),
+        });
+    }
+    if application.opaque_applications.len() != expected.len() {
+        return Err(
+            "native calling application opaque representation roster differs from its canonical boundary occurrences"
+                .into(),
+        );
+    }
+    for row in &expected {
+        if !application.opaque_applications.contains(row) {
+            return Err(
+                "native owned aggregate needs admitted opaque representation custody".into(),
+            );
+        }
+    }
+    for (index, row) in application.opaque_applications.iter().enumerate() {
+        if application.opaque_applications[index + 1..].contains(row) || !expected.contains(row) {
+            return Err(
+                "native calling application has duplicate or unmatched opaque representation custody"
+                    .into(),
+            );
+        }
     }
     Ok(())
 }
@@ -1240,5 +1308,270 @@ mod tests {
             .unwrap_err()
             .contains("parameter roster")
         );
+    }
+
+    #[test]
+    fn native_geometry_admits_selected_opaque_by_value_and_rejects_drift() {
+        use application_identity::opaque_representations::{
+            OpaqueRepresentationApplicationOrigin, OpaqueRepresentationCopyDisposition,
+            OpaqueRepresentationLifecycleDisposition, SelectedOpaqueApplication,
+        };
+        use calling_conventions::{
+            BoundaryCallingApplication, BoundaryOpaqueApplication, BoundarySignatureGeometry,
+            CallSignature, CallingPolicy, ValueShape,
+        };
+        use semantic_vocabulary::{
+            BoundaryCompletion, BoundaryMachineId, BoundaryRequirementKind, IntegerSign,
+            IntegerType, PlaceId, ScalarType, StructuralFieldId, StructuralTypeId,
+        };
+        use terminal_psi::{
+            BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+            BoundaryParameterKind, BoundaryStructuralResultDeclaration, NominalDeclarationIdentity,
+            StructuralAccess, StructuralFieldDeclaration, StructuralFieldType,
+            StructuralMultiplicity, StructuralParameterDeclaration, StructuralRecordStorage,
+            StructuralTypeDeclaration, StructuralTypeShape, TerminalIdentityIndex,
+            TerminalIdentityTableBuilder, TerminalModule, TerminalOpaqueRepresentation,
+        };
+
+        let u32_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let word_id = StructuralTypeId::new(1).unwrap();
+        let opaque_id = StructuralTypeId::new(2).unwrap();
+        let box_id = StructuralTypeId::new(3).unwrap();
+        let field_id = StructuralFieldId::new(1).unwrap();
+
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let word_name = identities.intern("pkg::AddressWord");
+        let opaque_name = identities.intern("pkg::InternetAddress");
+        let box_name = identities.intern("pkg::AddressBox");
+        let field_name = identities.intern("address");
+        let box_field_name = identities.intern("value");
+        let boundary_name = identities.intern("pkg::AddressParts::round_trip");
+
+        let selected_app = SelectedOpaqueApplication {
+            opaque_identity: "pkg::InternetAddress".into(),
+            carrier_identity: "pkg::AddressWord".into(),
+            conformance_identity: "pkg::AddressRepresentation".into(),
+            application_report_fingerprint: 0x1234_5678,
+            conformance_application_commitment: [0x11; 32],
+            identity_encoding: vec![1, 2, 3],
+            schema_version: 1,
+            origin: OpaqueRepresentationApplicationOrigin::NamedConformance,
+            lifecycle: OpaqueRepresentationLifecycleDisposition::Inert,
+            copy_disposition: OpaqueRepresentationCopyDisposition::PlacementOnly,
+            selected_application_commitment: [0x22; 32],
+        };
+
+        let make_field = |identity, field_type| StructuralFieldDeclaration {
+            declaration_identity: TerminalIdentityIndex::default(),
+            inline_carrier: None,
+            id: field_id,
+            identity,
+            relevance: Default::default(),
+            field_type,
+            storage: None,
+        };
+        let make_type = |id, identity, multiplicity, shape| StructuralTypeDeclaration {
+            declaration_identity: TerminalIdentityIndex::default(),
+            quotient_carrier: None,
+            id,
+            identity,
+            owns_linear_claim: false,
+            multiplicity,
+            no_code_affine_cleanup: false,
+            descriptor_cleanup: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction: None,
+            requires: Vec::new(),
+        };
+
+        let mut module = TerminalModule::declarations();
+        module.identities = identities.build();
+        module.types.structural_types = vec![
+            make_type(
+                word_id,
+                word_name,
+                StructuralMultiplicity::Unrestricted,
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(
+                        field_name,
+                        StructuralFieldType::Scalar(u32_scalar),
+                    )],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+            make_type(
+                opaque_id,
+                opaque_name,
+                StructuralMultiplicity::Affine,
+                StructuralTypeShape::Opaque,
+            ),
+            make_type(
+                box_id,
+                box_name,
+                StructuralMultiplicity::Affine,
+                StructuralTypeShape::Record {
+                    fields: vec![make_field(
+                        box_field_name,
+                        StructuralFieldType::Structural(opaque_id),
+                    )],
+                    storage: StructuralRecordStorage::Packed,
+                },
+            ),
+        ];
+        module.types.opaque_representations = vec![TerminalOpaqueRepresentation {
+            opaque: opaque_id,
+            carrier: word_id,
+            opaque_storage_identity: opaque_name,
+            carrier_storage_identity: word_name,
+            application: selected_app.clone(),
+        }];
+
+        let profile = target::TargetProfile::WindowsX64;
+        let extents = |id| {
+            Err(terminal_semantics::StorageGeometryError::UnresolvedExtent(
+                id,
+            ))
+        };
+        let mut recipes =
+            layout::TerminalBoundaryRecipes::new(&module, profile.target_name(), &extents);
+        let param_recipe = recipes.value(box_id).unwrap();
+        let result_recipe = recipes.value(opaque_id).unwrap();
+        let mut values =
+            layout::BoundaryValueLayout::new(layout::LayoutTarget::for_profile(profile).unwrap());
+        let (_, param_root) = values.value_type(recipes.recipes(), param_recipe).unwrap();
+        let (_, result_root) = values.value_type(recipes.recipes(), result_recipe).unwrap();
+        let (shapes, fields, occurrences) = values.into_parts();
+        assert_eq!(occurrences.len(), 2);
+
+        let plan = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+            CallingPolicy::MicrosoftX64,
+            &CallSignature {
+                parameters: vec![ValueShape::integer(4, 4)],
+                result: Some(ValueShape::integer(4, 4)),
+            },
+        )
+        .unwrap();
+        let opaque_applications = occurrences
+            .iter()
+            .map(|occ| BoundaryOpaqueApplication {
+                shape_root: occ.shape_root,
+                application_report_fingerprint: selected_app.application_report_fingerprint,
+                selected_application_commitment: selected_app.selected_application_commitment,
+                conformance_application_commitment: selected_app.conformance_application_commitment,
+                representation_schema_version: selected_app.schema_version,
+                checked_semantic_copy: false,
+            })
+            .collect::<Vec<_>>();
+
+        let application = BoundaryCallingApplication {
+            abi: semantic_vocabulary::CallingAbiIdentity {
+                requirement_identity: "pkg::AddressParts::round_trip".into(),
+                declaring_application: "pkg::AddressParts".into(),
+                operands: Vec::new(),
+            },
+            calling_owner_application: None,
+            requirement_identity: "pkg::AddressParts::round_trip".into(),
+            target: profile.native_target(),
+            report_fingerprint: 1,
+            commitment: [0; 32],
+            plan,
+            dispatch_only_formal: None,
+            signature: BoundarySignatureGeometry {
+                shapes,
+                fields,
+                parameters: vec![param_root],
+                result: Some(result_root),
+                native_parameters: Default::default(),
+                native_parameter_rows: Default::default(),
+                callback_layouts: Default::default(),
+                callback_layout_rows: Default::default(),
+                callback_bindings: Default::default(),
+                callback_binding_rows: Default::default(),
+            },
+            opaque_applications,
+            callback_context: Default::default(),
+            callback_context_closed: false,
+        };
+
+        let boundary = BoundaryMachineDeclaration {
+            id: BoundaryMachineId::new(1).unwrap(),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Trait,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: true,
+            identity: boundary_name,
+            owner: NominalDeclarationIdentity::new(boundary_name),
+            attachment: None,
+            parameter_order: vec![BoundaryParameterKind::Structural],
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: vec![StructuralParameterDeclaration {
+                place: PlaceId::new(1).unwrap(),
+                position: 0,
+                structural_type: box_id,
+                multiplicity: StructuralMultiplicity::Affine,
+                access: StructuralAccess::Owned,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+                additional_input_qualifications: Vec::new(),
+            }],
+            result: BoundaryMachineResult::Structural(BoundaryStructuralResultDeclaration {
+                structural_type: opaque_id,
+                multiplicity: StructuralMultiplicity::Affine,
+                qualifications: Vec::new(),
+                projected_qualifications: Vec::new(),
+            }),
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: false,
+            owning_service: None,
+            published_service_ceiling: Vec::new(),
+            published_synchronous_entries: Vec::new(),
+        };
+
+        // Positive: both the nested opaque parameter (AddressBox) and direct
+        // opaque result (InternetAddress) pass geometry and custody checks.
+        validate_native_geometry(&module, profile, &boundary, &application).unwrap();
+
+        // Negative twin 1: missing opaque application row rejects.
+        let mut missing = application.clone();
+        missing.opaque_applications.pop();
+        assert!(validate_native_geometry(&module, profile, &boundary, &missing).is_err());
+
+        // Negative twin 2: drifted selected_application_commitment rejects.
+        let mut drifted = application.clone();
+        drifted.opaque_applications[0].selected_application_commitment[0] ^= 1;
+        assert!(validate_native_geometry(&module, profile, &boundary, &drifted).is_err());
+
+        // Negative twin 3: drifted copy disposition rejects.
+        let mut copy_drift = application.clone();
+        copy_drift.opaque_applications[1].checked_semantic_copy = true;
+        assert!(validate_native_geometry(&module, profile, &boundary, &copy_drift).is_err());
+
+        // Negative twin 4: duplicate opaque row masking the second occurrence rejects.
+        let mut duplicate = application.clone();
+        duplicate.opaque_applications[1] = duplicate.opaque_applications[0].clone();
+        assert!(validate_native_geometry(&module, profile, &boundary, &duplicate).is_err());
+
+        // Negative twin 5: unclosed opaque (missing representation selection) rejects.
+        let mut unclosed = module.clone();
+        unclosed.types.opaque_representations.clear();
+        let error =
+            validate_native_geometry(&unclosed, profile, &boundary, &application).unwrap_err();
+        assert!(error.contains("selected representation"), "{error}");
     }
 }

@@ -35,6 +35,26 @@ pub struct CanonicalOpaqueUse {
 }
 
 impl CanonicalCallingSignature {
+    pub fn validate_opaque_movements(
+        &self,
+        validated: &ValidatedBoundaryEntryPlan,
+        dispatch_only_formal: Option<u32>,
+    ) -> Result<(), String> {
+        let geometry = &self.policy.geometry;
+        let movement =
+            crate::calling_policy_plans::boundary_signatures::BoundaryOpaqueMovementGeometry {
+                shapes: &geometry.shapes,
+                fields: &geometry.fields,
+                parameters: &geometry.parameters,
+                result: geometry.result,
+                native_parameters: self.policy.native_parameters()?,
+            };
+        for representation in &self.opaque_uses {
+            movement.movement(representation.shape_root, validated, dispatch_only_formal)?;
+        }
+        Ok(())
+    }
+
     pub fn native_application(
         self,
         validated: &ValidatedBoundaryEntryPlan,
