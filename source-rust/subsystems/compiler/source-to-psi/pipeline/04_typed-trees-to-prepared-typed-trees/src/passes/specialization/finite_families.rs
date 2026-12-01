@@ -502,6 +502,8 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     continue;
                 };
                 call.runtime_call = None;
+                call.authored_call_selection = None;
+                call.authored_call_binding = None;
                 call.target_symbol = dispatch_symbol;
                 call.target = dispatch_name;
                 call.authored_machine_application = Default::default();
@@ -566,6 +568,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     continue;
                 };
                 call.runtime_call = None;
+                call.authored_call_selection = None;
                 call.target_symbol = dispatch_symbol;
                 call.target = dispatch_name;
                 call.authored_machine_application = Default::default();
@@ -844,7 +847,6 @@ fn ensure_dispatch_machine(
         symbol: entry_symbol,
         name: Identifier::generated("entry"),
         return_type: substituted.return_type,
-        contracts: substituted.contracts,
         statement_nodes,
         ..Default::default()
     };
