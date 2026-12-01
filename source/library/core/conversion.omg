@@ -33,3 +33,25 @@ public machine compose<Source, Intermediate, Destination, Error,
         Result::Ok { value as value } -> Second::try_from(value)
     }
 }
+
+// A proved-total fallible conversion always returns Ok for every admitted input.
+// Totality must be established by the selected implementation's contract, never
+// assumed by a caller or by discarding an unproved Err branch.
+public trait TotalTryFrom<Source, Destination, Error> = TryFrom<Source, Destination, Error> {
+    machine try_from
+    ensures result in Result::Ok;
+}
+
+// Infallible conversion convenience for conversions whose totality is established.
+// Implementations delegate to the same checked TryFrom implementation when its
+// contract proves Result::Ok for every admitted input.
+public trait From<Source, Destination> {
+    machine from(source: Source) -> Destination;
+}
+
+public machine into<Source, Destination,
+    Selected satisfies From<Source, Destination>>
+    (source: Source) -> Destination
+{
+    Selected::from(source)
+}
