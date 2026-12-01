@@ -29,6 +29,7 @@ fn replacing_an_owned_root_requires_its_prior_contents_to_be_discardable() {
             multiplicity: StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: true,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
             requires: Vec::new(),

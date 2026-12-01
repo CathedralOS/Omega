@@ -502,6 +502,7 @@ mod closed_geometry_tests {
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 no_code_affine_cleanup: false,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 shape: StructuralTypeShape::Record {
                     fields,
@@ -523,6 +524,7 @@ mod closed_geometry_tests {
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 no_code_affine_cleanup: false,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 shape: StructuralTypeShape::PrimitiveScalar(unserved),
                 scalar_restriction: None,

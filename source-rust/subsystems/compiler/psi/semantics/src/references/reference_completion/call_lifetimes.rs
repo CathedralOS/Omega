@@ -178,8 +178,9 @@ fn retain_provider_inputs(
                     &slot.path,
                 )
                 .and_then(|ty| module.structural_type(ty));
-                if !declared.is_some_and(|row| row.shape.is_borrowed_descriptor())
-                    && borrowed_descriptor_shape(module, containing_type, &slot.path).is_none()
+                if !declared.is_some_and(|row| {
+                    row.shape.is_borrowed_descriptor() || row.has_erased_lifetimes
+                }) && borrowed_descriptor_shape(module, containing_type, &slot.path).is_none()
                 {
                     return Ok(());
                 }

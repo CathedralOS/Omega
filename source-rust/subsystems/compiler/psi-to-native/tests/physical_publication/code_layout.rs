@@ -49,6 +49,7 @@ fn query_artifact(selected: MachineId) -> Arc<CanonicalTerminalArtifact> {
                 owns_linear_claim: false,
                 no_code_affine_cleanup: multiplicity == StructuralMultiplicity::Affine,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 requires: Vec::new(),

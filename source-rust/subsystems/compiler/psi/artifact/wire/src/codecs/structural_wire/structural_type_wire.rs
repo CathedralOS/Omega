@@ -83,6 +83,7 @@ pub(crate) fn encode_structural_type(
     Flag::write(writer, &declaration.owns_linear_claim)?;
     Flag::write(writer, &declaration.no_code_affine_cleanup)?;
     Flag::write(writer, &declaration.descriptor_cleanup)?;
+    Flag::write(writer, &declaration.has_erased_lifetimes)?;
     Multiplicity::write(writer, &declaration.multiplicity)?;
     Optional::<NominalCleanup>::write(writer, &declaration.nominal_cleanup)?;
     match &declaration.shape {
@@ -229,6 +230,7 @@ pub(crate) fn decode_structural_type(
     let owns_linear_claim = Flag::read(reader)?;
     let no_code_affine_cleanup = Flag::read(reader)?;
     let descriptor_cleanup = Flag::read(reader)?;
+    let has_erased_lifetimes = Flag::read(reader)?;
     let multiplicity = Multiplicity::read(reader)?;
     let nominal_cleanup = Optional::<NominalCleanup>::read(reader)?;
     let mut scalar_restriction = None;
@@ -332,6 +334,7 @@ pub(crate) fn decode_structural_type(
         no_code_affine_cleanup,
         multiplicity,
         descriptor_cleanup,
+        has_erased_lifetimes,
         nominal_cleanup,
         scalar_restriction,
         id,
@@ -444,6 +447,7 @@ mod tests {
             no_code_affine_cleanup: true,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
             id: StructuralTypeId::new(1).unwrap(),
@@ -607,6 +611,7 @@ mod tests {
                 owns_linear_claim: false,
                 no_code_affine_cleanup: false,
                 descriptor_cleanup: true,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 multiplicity,
                 scalar_restriction: None,
@@ -653,6 +658,7 @@ mod tests {
                 no_code_affine_cleanup: false,
                 multiplicity: terminal_psi::StructuralMultiplicity::Linear,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 id: semantic_vocabulary::StructuralTypeId::new(1).unwrap(),
@@ -695,6 +701,7 @@ mod tests {
             no_code_affine_cleanup: true,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
             id: StructuralTypeId::new(1).expect("record identity"),

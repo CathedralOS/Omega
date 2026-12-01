@@ -9,6 +9,7 @@ fn zero_eligibility_checks_only_the_constructed_storage_shape() {
     let mut add = |name: &str, shape| {
         types.push(RecordType {
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             cleanup: None,
@@ -84,6 +85,7 @@ fn declared_multiplicity_keeps_intrinsic_and_active_component_claims_independent
             shape,
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         }
     }
@@ -255,6 +257,7 @@ fn scalar_homes_keep_their_identity_beside_qualified_array_elements() {
         },
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     types.push(RecordType {
@@ -268,6 +271,7 @@ fn scalar_homes_keep_their_identity_beside_qualified_array_elements() {
         },
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     let source = SourceOrigin::Unpositioned(Unpositioned::SpanAbsent);

@@ -119,6 +119,7 @@ fn types() -> Vec<StructuralTypeDeclaration> {
         no_code_affine_cleanup: true,
         multiplicity: StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),

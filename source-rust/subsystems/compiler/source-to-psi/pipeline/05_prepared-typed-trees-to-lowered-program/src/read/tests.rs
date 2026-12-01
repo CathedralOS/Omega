@@ -133,6 +133,7 @@ fn plain_record() -> RecordType {
         shape: crate::StorageShape::Record(Vec::new()),
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     }
 }

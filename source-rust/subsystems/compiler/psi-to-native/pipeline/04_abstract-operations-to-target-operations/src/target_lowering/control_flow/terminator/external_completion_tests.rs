@@ -21,6 +21,7 @@ fn external_completion_retains_its_exact_empty_logical_result() {
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::Record {
             fields: Vec::new(),

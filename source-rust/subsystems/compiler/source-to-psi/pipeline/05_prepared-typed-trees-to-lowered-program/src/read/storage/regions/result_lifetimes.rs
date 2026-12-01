@@ -49,42 +49,36 @@ impl Program<'_> {
         let Some(inputs) = reader.inputs(signature)? else {
             return Ok(None);
         };
-        let mut groups: Vec<(Region, DeclaredResultLifetime)> = Vec::new();
-        results.sort_unstable_by_key(|(region, _, _)| region_key(*region));
+        let mut by_path: Vec<(Vec<StructuralPathSegment>, Vec<BoundaryLifetimeDependency>)> =
+            Vec::new();
         for (region, path, _) in results {
-            if groups.last().is_none_or(|(known, _)| *known != region) {
-                let key = region_key(region);
-                let start = inputs.partition_point(|(known, _)| region_key(*known) < key);
-                let end = inputs.partition_point(|(known, _)| region_key(*known) <= key);
-                let mut sources: Vec<_> = inputs[start..end]
-                    .iter()
-                    .map(|(_, source)| source.clone())
-                    .collect();
-                sources.sort_unstable();
-                sources.dedup();
-                groups.push((
-                    region,
-                    DeclaredResultLifetime {
-                        inputs: sources,
-                        results: Vec::new(),
-                    },
-                ));
+            let key = region_key(region);
+            let start = inputs.partition_point(|(known, _)| region_key(*known) < key);
+            let end = inputs.partition_point(|(known, _)| region_key(*known) <= key);
+            let sources = inputs[start..end].iter().map(|(_, source)| source.clone());
+            if let Some((_, existing)) = by_path.iter_mut().find(|(known, _)| *known == path) {
+                existing.extend(sources);
+            } else {
+                by_path.push((path, sources.collect()));
             }
-            groups
-                .last_mut()
-                .expect("result group was just installed")
-                .1
-                .results
-                .push(path);
         }
-        let mut groups: Vec<_> = groups
-            .into_iter()
-            .map(|(_, mut group)| {
-                group.results.sort_unstable();
-                group.results.dedup();
-                group
-            })
-            .collect();
+        let mut groups: Vec<DeclaredResultLifetime> = Vec::new();
+        for (path, mut sources) in by_path {
+            sources.sort_unstable();
+            sources.dedup();
+            if let Some(group) = groups.iter_mut().find(|group| group.inputs == sources) {
+                group.results.push(path);
+            } else {
+                groups.push(DeclaredResultLifetime {
+                    inputs: sources,
+                    results: vec![path],
+                });
+            }
+        }
+        for group in &mut groups {
+            group.results.sort_unstable();
+            group.results.dedup();
+        }
         groups.sort_unstable();
         Ok(Some(groups))
     }
@@ -452,11 +446,16 @@ impl Frontier<'_, '_> {
             | StorageShape::Sum(_) => {}
         }
         self.active.push(record);
-        let mut bound = substitution.to_vec();
         let declaration = self
             .program
             .source_declaration(self.machine, record)
             .map_err(|_| "declared reference frontier has no source declaration")?;
+        let own_declared_count = if declaration.is_valid() {
+            self.program.own_regions(declaration).len()
+        } else {
+            0
+        };
+        let mut bound = substitution.to_vec();
         if declaration.is_valid() {
             let own = self
                 .program
@@ -467,6 +466,7 @@ impl Frontier<'_, '_> {
                     .record_field_lifetime_bindings(record, &own, regions)?,
             );
         }
+        let members_before = members.len();
         let known = match &source.shape {
             StorageShape::FixedArray {
                 element, length, ..
@@ -526,6 +526,16 @@ impl Frontier<'_, '_> {
             }
             _ => unreachable!("leaf shapes returned above"),
         };
+        if known && canonical.has_erased_lifetimes {
+            for &region in regions.iter().take(own_declared_count) {
+                let already_carried = members[members_before..]
+                    .iter()
+                    .any(|(carried, _, _)| *carried == region);
+                if !already_carried {
+                    members.push((region, path.clone(), StructuralAccess::SharedBorrow));
+                }
+            }
+        }
         self.active.pop();
         Ok(known)
     }

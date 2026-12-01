@@ -17,6 +17,7 @@ pub(super) fn array_types(access: StructuralAccess) -> IdTable<StructuralTypeId,
             shape,
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         });
     };

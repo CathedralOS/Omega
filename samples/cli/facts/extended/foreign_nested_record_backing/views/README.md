@@ -1,7 +1,7 @@
 # Retained borrowed fixed-array views
 
 Parents: Build-owned target selection, **BUILD-OWNED-NATIVE-BINDINGS**, and
-[NORMALIZED-ABI-LOWERING](../../../../../../TASKS.md). This extends
+normalized ABI lowering (completed). This extends
 [retained nested backing](../README.md) to an explicitly borrowed array.
 
 A mutable foreign registration retains the original fixed-array view in Buffer until Pending completes; completion restores the original Cell::Issued memberships and ResidentValue for observed_gap, writes 73, and preserves both neighbors, marker 91 and the earlier copy 37.

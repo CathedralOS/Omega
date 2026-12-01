@@ -92,6 +92,7 @@ fn echo_record() -> terminal_codec::CanonicalTerminalArtifact {
             multiplicity: StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: true,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
             requires: Vec::new(),

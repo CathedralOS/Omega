@@ -534,6 +534,7 @@ impl Program<'_> {
                     shape: StorageShape::Record(Vec::new()),
                     requires: Vec::new(),
                     authored_layout: false,
+                    has_erased_lifetimes: false,
                     erased: Vec::new(),
                 },
                 super::places::RecordSource {
@@ -565,6 +566,7 @@ impl Program<'_> {
                         },
                         requires: Vec::new(),
                         authored_layout: false,
+                        has_erased_lifetimes: false,
                         erased: Vec::new(),
                     },
                     super::places::RecordSource {
@@ -647,6 +649,7 @@ impl Program<'_> {
                 shape: StorageShape::Record(view_record_fields),
                 requires: Vec::new(),
                 authored_layout: false,
+                has_erased_lifetimes: false,
                 erased: Vec::new(),
             },
             super::places::RecordSource {

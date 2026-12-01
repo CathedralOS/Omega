@@ -126,6 +126,7 @@ fn sum_inside_record() -> String {
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::Record {
             storage: StructuralRecordStorage::Packed,

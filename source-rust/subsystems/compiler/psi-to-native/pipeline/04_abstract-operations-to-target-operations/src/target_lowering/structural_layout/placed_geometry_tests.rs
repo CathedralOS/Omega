@@ -50,6 +50,7 @@ fn runtime_selector_geometry_retains_each_bound_and_proof_key() {
         no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
     })
@@ -160,6 +161,7 @@ fn forwarding_an_opaque_referent_requires_no_backing_layout() {
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
     });
@@ -209,6 +211,7 @@ fn typed_byte_element_loan_retains_exact_expected_carrier() {
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         quotient_carrier: None,
         scalar_restriction: None,
@@ -257,6 +260,7 @@ fn placed_container_geometry_preserves_offset_without_scalar_authority() {
         no_code_affine_cleanup: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape: StructuralTypeShape::Record {
@@ -277,6 +281,7 @@ fn placed_container_geometry_preserves_offset_without_scalar_authority() {
         no_code_affine_cleanup: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape: StructuralTypeShape::Record {

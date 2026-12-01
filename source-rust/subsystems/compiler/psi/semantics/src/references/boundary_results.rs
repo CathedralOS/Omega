@@ -402,6 +402,7 @@ pub fn boundary_descriptor_access(
     let stored = !path.is_empty() || crate::borrowed_storage_parameter(parameter, types.iter());
     let declared = match selected.shape {
         StructuralTypeShape::Reference { access, .. } => Some(access),
+        _ if selected.has_erased_lifetimes => Some(StructuralAccess::SharedBorrow),
         _ if stored => crate::stored_reference_access(&selected.shape),
         _ => crate::descriptor_results::descriptor_value_access(
             types.iter(),

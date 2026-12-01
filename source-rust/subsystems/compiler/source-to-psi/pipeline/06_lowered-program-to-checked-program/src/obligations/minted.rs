@@ -1763,6 +1763,7 @@ mod opaque_extent_tests {
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 no_code_affine_cleanup: false,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 shape: terminal_psi::StructuralTypeShape::FixedArray {
                     element: StructuralTypeId::new(2).unwrap(),

@@ -115,6 +115,7 @@ fn program() -> AdmittedTerminalProgram<'static> {
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,
@@ -1049,6 +1050,7 @@ fn opaque_inputs_retain_write_only_authority_through_stored_descriptors() {
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,
@@ -1584,6 +1586,7 @@ fn import_cleanup_program() -> (
             multiplicity: StructuralMultiplicity::Affine,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: Some(terminal_psi::NominalCleanupSelection {
                 declaration: NominalDeclarationIdentity::new(identity),
                 cleanup_machine,

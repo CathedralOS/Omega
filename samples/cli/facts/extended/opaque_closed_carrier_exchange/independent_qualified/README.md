@@ -1,6 +1,6 @@
 # Qualified owned opaque input across an independent component
 
-Parent: `NORMALIZED-ABI-LOWERING` in TASKS.md. This continues the existing closed-carrier exchange with one exact membership on the actual opaque input occurrence.
+Parent: normalized ABI lowering (completed) in TASKS.md. This continues the existing closed-carrier exchange with one exact membership on the actual opaque input occurrence.
 
 Routed opaque input membership survives transport and an independent installed call, preserving libc host numbers 66051 and 513 and replacement 1027 while retaining the disjoint sibling.
 

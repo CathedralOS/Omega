@@ -1,6 +1,6 @@
 # Linear opaque transport across an independent component
 
-Parent: **NORMALIZED-ABI-LOWERING**.
+Parent: normalized ABI lowering (completed).
 
 A linear closed Inert opaque moves exactly once through independent consuming calls, preserving libc host numbers 66051 and 513 and replacement 1027 while retaining each disjoint sibling until its own consumption.
 

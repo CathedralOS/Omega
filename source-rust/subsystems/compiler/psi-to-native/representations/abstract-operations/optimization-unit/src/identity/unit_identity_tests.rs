@@ -204,6 +204,7 @@ fn unit_identity_binds_schedule_entry_scope_geometry_providers_and_facts() {
             owns_linear_claim: false,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             nominal_cleanup: None,
             shape: terminal_psi::StructuralTypeShape::Record {

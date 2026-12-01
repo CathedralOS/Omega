@@ -34,6 +34,7 @@ fn bodyless_contract_observations_resolve_against_the_input_and_result_declarati
             multiplicity: StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::PrimitiveScalar(carrier),
             scalar_restriction: None,

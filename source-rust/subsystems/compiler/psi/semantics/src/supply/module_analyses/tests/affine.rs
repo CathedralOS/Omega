@@ -32,6 +32,7 @@ fn declared_type(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclarat
         multiplicity: StructuralMultiplicity::Affine,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         quotient_carrier: None,
         scalar_restriction: None,

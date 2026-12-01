@@ -19,6 +19,7 @@ fn ty(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration {
         multiplicity: StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,

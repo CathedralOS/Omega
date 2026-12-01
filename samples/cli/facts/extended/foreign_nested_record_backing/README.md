@@ -1,6 +1,6 @@
 # Retained original nested record backing
 
-Parent: **NORMALIZED-ABI-LOWERING** in `TASKS.md`.
+Parent: normalized ABI lowering (completed) in `TASKS.md`.
 
 A mutable foreign registration retains the exact original nested Buffer backing until completion consumes Pending; completion writes its nested cell to 73 while marker 91 and an earlier copy 37 remain unchanged.
 

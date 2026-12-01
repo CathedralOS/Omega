@@ -1,6 +1,6 @@
 # Retained shared foreign backing
 
-Parents: **FOREIGN-RETAINED-ARGUMENT-BACKING**,
+Parents: retained foreign argument backing (completed),
 Build-owned target selection, and Build-owned native bindings in
 `TASKS.md`.
 

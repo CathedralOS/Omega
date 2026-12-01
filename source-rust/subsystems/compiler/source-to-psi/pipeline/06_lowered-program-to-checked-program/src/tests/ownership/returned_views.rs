@@ -1651,3 +1651,56 @@ requires index < 4u64 {
         verdict(&conflict_write)
     );
 }
+
+#[test]
+fn erased_lifetime_boundary_token_retains_loan_until_consumed() {
+    let shared = r#"
+data Buffer [linear] dropped by drop_buffer { value: u64; }
+machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
+data Pending<'source> [linear] { slot: u64; }
+data Capacity [linear] { token: u64; }
+boundary trait Reader {
+    machine acquire() -> Capacity reaches none;
+    machine register<'source>(capacity: Capacity, buffer: @'source Buffer) -> Pending<'source> reaches none;
+    machine complete<'source>(pending: Pending<'source>, observed: @mutable u64) -> Capacity reaches none;
+    machine release(capacity: Capacity) reaches none;
+}
+machine entry() -> u64 reaches Reader {
+    let capacity: Capacity = Reader::acquire();
+    let mutable buffer: Buffer = Buffer { value: 37u64 };
+    let pending: Pending = Reader::register(capacity, @buffer);
+    let mutable observed: u64 = 0u64;
+    let returned: Capacity = Reader::complete(pending, @mutable observed);
+    Reader::release(returned);
+    let value: u64 = buffer.value;
+    drop_buffer(buffer);
+    value
+}
+"#;
+    assert_eq!(verdict(shared), "accepted");
+    let write_while_live = shared.replace(
+        "    let mutable observed: u64 = 0u64;",
+        "    buffer.value = 99u64;\n    let mutable observed: u64 = 0u64;",
+    );
+    assert!(
+        verdict(&write_while_live).starts_with("rejected:"),
+        "writing buffer while shared Pending<'source> is live must reject: {}",
+        verdict(&write_while_live)
+    );
+    let mutable = shared
+        .replace("buffer: @'source Buffer", "buffer: @'source mutable Buffer")
+        .replace(
+            "Reader::register(capacity, @buffer)",
+            "Reader::register(capacity, @mutable buffer)",
+        );
+    assert_eq!(verdict(&mutable), "accepted");
+    let read_while_live = mutable.replace(
+        "    let mutable observed: u64 = 0u64;",
+        "    let _peek: u64 = buffer.value;\n    let mutable observed: u64 = 0u64;",
+    );
+    assert!(
+        verdict(&read_while_live).starts_with("rejected:"),
+        "reading buffer while mutable Pending<'source> is live must reject: {}",
+        verdict(&read_while_live)
+    );
+}

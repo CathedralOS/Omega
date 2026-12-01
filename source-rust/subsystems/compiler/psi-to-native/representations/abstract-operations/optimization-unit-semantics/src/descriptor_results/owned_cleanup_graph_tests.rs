@@ -95,6 +95,7 @@ fn types() -> Vec<StructuralTypeDeclaration> {
         },
         no_code_affine_cleanup: value == 1,
         descriptor_cleanup: value == 2,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,

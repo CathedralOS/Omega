@@ -29,6 +29,7 @@ fn descriptor_module(operation: GlobalDescriptorTableOperation) -> TerminalModul
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             no_code_affine_cleanup: true,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
             shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedView {

@@ -23,6 +23,7 @@ fn extent_predicates_keep_the_exact_subject_carrier_and_storage_dependency() {
         no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
             access: Some(terminal_psi::StructuralAccess::SharedBorrow),
@@ -95,6 +96,7 @@ fn case_tests_and_payload_reads_close_over_the_subjects_declared_case() {
         no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,

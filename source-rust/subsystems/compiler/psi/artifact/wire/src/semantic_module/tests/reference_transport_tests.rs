@@ -32,6 +32,7 @@ fn reference_module(foreign_descriptor: bool) -> TerminalModule {
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: false,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
             shape: StructuralTypeShape::Reference {
@@ -198,6 +199,7 @@ fn reference_transport_cannot_supply_owned_field_storage() {
                 multiplicity: terminal_psi::StructuralMultiplicity::Affine,
                 no_code_affine_cleanup: false,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 shape: StructuralTypeShape::Record {
@@ -259,6 +261,7 @@ fn inline_carrier_module(byte_field: bool) -> TerminalModule {
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape,

@@ -1,6 +1,6 @@
 # Aggregate Struct Return ABI Realization
 
-Parent task: `NORMALIZED-ABI-LOWERING` / `conservation contract` (`TASKS.md`).
+Parent task: normalized ABI lowering (completed) / `conservation contract` (`TASKS.md`).
 Ticket: `268c1b7311ca4420ac912427369c41dc`.
 
 ## Governing requirement
@@ -50,7 +50,7 @@ The oracle was shown to discriminate at the native boundary rather than merely a
 
 ## Requirements and Evidence
 
-Owning tasks: **NORMALIZED-ABI-LOWERING** and **conservation contract** (`TASKS.md`).
+Owning tasks: normalized ABI lowering (completed) and **conservation contract** (`TASKS.md`).
 Ticket: `268c1b7311ca4420ac912427369c41dc`.
 This row establishes that end-to-end nine-place fact preservation and ABI calling plan realization for large structural aggregate returns exceeding register-return limits (`sret`) preserves field refinement bounds summing to `100u64` across indirect return homes when subtracting `100u64`.
 

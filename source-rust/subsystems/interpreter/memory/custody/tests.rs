@@ -88,6 +88,7 @@ fn decomposition_partitions_custody_without_moving_its_home() {
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         no_code_affine_cleanup: true,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape,
@@ -283,6 +284,7 @@ fn entry_content_follows_the_active_argument_claim() {
         multiplicity: StructuralMultiplicity::Linear,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape: StructuralTypeShape::Sum {
@@ -593,6 +595,7 @@ fn mutable_lender_pair(
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: true,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: root_shape,
             scalar_restriction: None,
@@ -607,6 +610,7 @@ fn mutable_lender_pair(
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: true,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: terminal_psi::StructuralTypeShape::PrimitiveScalar(
                 semantic_vocabulary::ScalarType::Boolean,

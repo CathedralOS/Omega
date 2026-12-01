@@ -26,6 +26,7 @@ fn opaque_values_round_trip_without_granting_construction_or_contents() {
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             no_code_affine_cleanup: true,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
             shape: StructuralTypeShape::Opaque,

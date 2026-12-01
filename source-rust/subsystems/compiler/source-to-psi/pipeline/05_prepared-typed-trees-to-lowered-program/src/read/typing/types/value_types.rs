@@ -316,6 +316,7 @@ impl Program<'_> {
                     shape: crate::StorageShape::Opaque,
                     requires: Vec::new(),
                     authored_layout: false,
+                    has_erased_lifetimes: false,
                     erased: Vec::new(),
                 },
                 crate::read::places::RecordSource {

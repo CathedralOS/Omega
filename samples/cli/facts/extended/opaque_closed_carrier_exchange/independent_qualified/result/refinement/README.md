@@ -1,6 +1,6 @@
 # Inherited routed qualification across the result edge
 
-Parent: NORMALIZED-ABI-LOWERING. Another production of the
+Parent: normalized ABI lowering (completed). Another production of the
 [qualified-input row](../../README.md), through the
 [checked-result production](../README.md); it copies the row's sentence.
 

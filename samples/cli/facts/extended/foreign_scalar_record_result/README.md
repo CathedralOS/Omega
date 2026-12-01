@@ -1,6 +1,6 @@
 # Materialized C scalar-record results
 
-Parent: [NORMALIZED-ABI-LOWERING](../../../../../TASKS.md).
+Parent: normalized ABI lowering (completed).
 
 **A copyable C quotient/remainder record preserves both signed fields and
 independent earlier-call contents through transport and copying into the

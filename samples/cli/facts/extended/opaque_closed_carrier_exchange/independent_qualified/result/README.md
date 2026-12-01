@@ -1,6 +1,6 @@
 # Qualified membership produced by a checked independent result
 
-Parent: [NORMALIZED-ABI-LOWERING](../../../../../../../TASKS.md#normalized-abi-lowering).
+Parent: normalized ABI lowering (completed).
 This is another production of the [qualified-input row](../README.md), not a
 separate row, and copies its sentence.
 
