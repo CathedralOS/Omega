@@ -690,6 +690,21 @@ impl<'a> Storage<'a> {
                         return Ok(None);
                     };
                     backing
+                } else if matches!(
+                    operation_kind,
+                    OperationKind::EstablishReference {
+                        storage: Some(_),
+                        ..
+                    }
+                ) && !row.destination.segments.is_empty()
+                {
+                    storage.backing(
+                        references,
+                        &row.destination,
+                        row.block,
+                        row.position,
+                        concerns,
+                    )?
                 } else {
                     storage.backing(references, &row.destination, row.block, before, concerns)?
                 };

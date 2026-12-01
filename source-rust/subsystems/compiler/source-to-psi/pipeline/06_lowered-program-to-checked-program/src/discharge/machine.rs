@@ -741,7 +741,7 @@ fn check_prepared_machine(
         };
         let concerns = Construct::Obligation(obligation);
         let stores = storage.store(operation)?;
-        let zeroes = storage.zero_establishment(operation)?;
+        let initial = storage.initial_establishment(operation)?;
         settled.push(match verdict {
             // data_and_literals.md: "Construction and every restoring write
             // prove the owning default-domain clauses."
@@ -756,7 +756,7 @@ fn check_prepared_machine(
                 Ok(Discharged::Certificate(evidence))
             }
             Err(unproved)
-                if matches!(unproved.reason, RefusalReason::Unproved(_)) && (stores || zeroes) =>
+                if matches!(unproved.reason, RefusalReason::Unproved(_)) && (stores || initial) =>
             {
                 let owner = storage.owner(operation, clause, concerns)?;
                 if stores && storage.untouched(references, operation, &owner, concerns)? {
@@ -768,7 +768,7 @@ fn check_prepared_machine(
                         opened_by: operation,
                         owner: captured.owner,
                         backing: captured.backing,
-                        initial: zeroes,
+                        initial,
                         restored: Vec::new(),
                     });
                     Ok(Discharged::Window(Box::new(unproved)))

@@ -97,6 +97,42 @@ pub fn is_proof_gated_boolean_view(
     .then_some(stored)
 }
 
+/// Whether an exclusive storage recast (`@mutable` or `@write`) targets a
+/// representation whose leaf carriers are all bit-pattern-total while its
+/// `requires` clauses are deferred into an establishment window
+/// (`wiki/spec/layouts/recasts.md#deferred-establishment-on-exclusive-storage-casts`).
+pub fn is_deferred_establishment_view(
+    module: &TerminalModule,
+    reference: StructuralTypeId,
+    has_storage: bool,
+) -> Result<bool, &'static str> {
+    if !has_storage {
+        return Ok(false);
+    }
+    let Some(StructuralTypeShape::Reference {
+        referent,
+        access:
+            terminal_psi::StructuralAccess::MutableBorrow
+            | terminal_psi::StructuralAccess::WriteOnlyBorrow,
+    }) = module.structural_type(reference).map(|row| &row.shape)
+    else {
+        return Ok(false);
+    };
+    if all_bit_patterns_are_valid(
+        &module.types.structural_types,
+        &module.types.scalar_qualifications,
+        *referent,
+    )? {
+        return Ok(false);
+    }
+    bit_pattern_validity(
+        &module.types.structural_types,
+        &module.types.scalar_qualifications,
+        *referent,
+        true,
+    )
+}
+
 pub fn reference_view_compatible(
     module: &TerminalModule,
     source: StructuralTypeId,
@@ -132,7 +168,8 @@ pub fn reference_view_compatible(
         )
     };
     let proof_gated_boolean = is_proof_gated_boolean_view(module, reference, stored).is_some();
-    if !proof_gated_boolean && !total(*referent)? {
+    let deferred_establishment = is_deferred_establishment_view(module, reference, true)?;
+    if !proof_gated_boolean && !deferred_establishment && !total(*referent)? {
         return Err("reference view requires target validity not established by its source bits");
     }
     if *access != terminal_psi::StructuralAccess::SharedBorrow && !total(source)? {
@@ -295,6 +332,15 @@ pub fn all_bit_patterns_are_valid(
     qualifications: &terminal_psi::ScalarQualificationCatalog,
     root: StructuralTypeId,
 ) -> Result<bool, &'static str> {
+    bit_pattern_validity(declarations, qualifications, root, false)
+}
+
+fn bit_pattern_validity(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    qualifications: &terminal_psi::ScalarQualificationCatalog,
+    root: StructuralTypeId,
+    allow_requires: bool,
+) -> Result<bool, &'static str> {
     let mut pending = vec![root];
     let mut visited = Vec::new();
     let mut fields = Vec::new();
@@ -312,7 +358,7 @@ pub fn all_bit_patterns_are_valid(
             .ok_or("representation validity lost its declaration")?;
         if declaration.owns_linear_claim
             || declaration.scalar_restriction.is_some()
-            || !declaration.requires.is_empty()
+            || (!allow_requires && !declaration.requires.is_empty())
         {
             return Ok(false);
         }
@@ -822,5 +868,139 @@ mod tests {
         };
         fields.insert(1, field(8, StructuralFieldType::Scalar(scalar(8))));
         assert_eq!(compatible(&module), Ok(false));
+    }
+
+    #[test]
+    fn deferred_establishment_admits_only_exclusive_total_carrier_requires_targets() {
+        let mut module = two_target_record_module();
+        let u32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 32).unwrap());
+        let i32_ty = ScalarType::Integer(IntegerType::new(IntegerSign::Signed, 32).unwrap());
+        let field = |raw, field_type| StructuralFieldDeclaration {
+            declaration_identity: Default::default(),
+            id: StructuralFieldId::new(raw).unwrap(),
+            identity: TerminalIdentityIndex(raw as u32),
+            field_type,
+            storage: None,
+            inline_carrier: None,
+            relevance: BindingRelevance::Relevant,
+        };
+        // ty(6): Raw { value: u32 }
+        module.types.structural_types.push(declaration(
+            6,
+            StructuralTypeShape::Record {
+                fields: vec![field(10, StructuralFieldType::Scalar(u32_ty))],
+                storage: StructuralRecordStorage::Packed,
+            },
+        ));
+        // ty(7): NonNeg { value: i32 } with a `requires` clause.
+        let mut non_neg = declaration(
+            7,
+            StructuralTypeShape::Record {
+                fields: vec![field(11, StructuralFieldType::Scalar(i32_ty))],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        non_neg
+            .requires
+            .push(semantic_vocabulary::Proposition::Truth);
+        module.types.structural_types.push(non_neg);
+        // ty(8): @mutable NonNeg
+        module.types.structural_types.push(declaration(
+            8,
+            StructuralTypeShape::Reference {
+                referent: ty(7),
+                access: StructuralAccess::MutableBorrow,
+            },
+        ));
+        // ty(9): @write NonNeg
+        module.types.structural_types.push(declaration(
+            9,
+            StructuralTypeShape::Reference {
+                referent: ty(7),
+                access: StructuralAccess::WriteOnlyBorrow,
+            },
+        ));
+        // ty(10): @NonNeg (shared)
+        module.types.structural_types.push(declaration(
+            10,
+            StructuralTypeShape::Reference {
+                referent: ty(7),
+                access: StructuralAccess::SharedBorrow,
+            },
+        ));
+        // ty(11): @mutable Raw
+        module.types.structural_types.push(declaration(
+            11,
+            StructuralTypeShape::Reference {
+                referent: ty(6),
+                access: StructuralAccess::MutableBorrow,
+            },
+        ));
+        // ty(12): Flagged { ok: bool } with a `requires` clause (non-total carrier).
+        let mut flagged = declaration(
+            12,
+            StructuralTypeShape::Record {
+                fields: vec![field(12, StructuralFieldType::Scalar(ScalarType::Boolean))],
+                storage: StructuralRecordStorage::Packed,
+            },
+        );
+        flagged
+            .requires
+            .push(semantic_vocabulary::Proposition::Truth);
+        module.types.structural_types.push(flagged);
+        // ty(13): @mutable Flagged
+        module.types.structural_types.push(declaration(
+            13,
+            StructuralTypeShape::Reference {
+                referent: ty(12),
+                access: StructuralAccess::MutableBorrow,
+            },
+        ));
+
+        assert_eq!(
+            is_deferred_establishment_view(&module, ty(8), true),
+            Ok(true)
+        );
+        assert_eq!(
+            is_deferred_establishment_view(&module, ty(9), true),
+            Ok(true)
+        );
+        assert_eq!(
+            is_deferred_establishment_view(&module, ty(8), false),
+            Ok(false)
+        );
+        assert_eq!(
+            is_deferred_establishment_view(&module, ty(10), true),
+            Ok(false)
+        );
+        assert_eq!(
+            is_deferred_establishment_view(&module, ty(11), true),
+            Ok(false)
+        );
+        assert_eq!(
+            is_deferred_establishment_view(&module, ty(13), true),
+            Ok(false)
+        );
+
+        assert_eq!(
+            reference_view_compatible(&module, ty(6), &[], ty(8), None),
+            Ok(true)
+        );
+        assert_eq!(
+            reference_view_compatible(&module, ty(6), &[], ty(9), None),
+            Ok(true)
+        );
+        assert_eq!(
+            reference_view_compatible(&module, ty(6), &[], ty(10), None),
+            Err("reference view requires target validity not established by its source bits")
+        );
+        assert_eq!(
+            reference_view_compatible(&module, ty(7), &[], ty(11), None),
+            Err("writable reference view cannot preserve the source's validity")
+        );
+        assert_eq!(
+            reference_view_compatible(&module, ty(1), &[], ty(13), None),
+            Err("reference view requires target validity not established by its source bits")
+        );
     }
 }

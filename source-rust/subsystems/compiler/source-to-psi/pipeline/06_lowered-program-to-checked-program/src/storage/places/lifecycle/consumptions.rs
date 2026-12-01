@@ -812,6 +812,67 @@ impl<'a> Storage<'a> {
         Ok(true)
     }
 
+    /// Reborrowing a pending deferred-establishment view into an exclusive local
+    /// descriptor does not demand a valid `T` yet (`recasts.md`, "The cast's own
+    /// pending-view formation is not an immediate demand for a valid `T`").
+    /// Shared borrows, reads, calls, and returns still consume the window.
+    fn deferred_reborrow_preserves_open_window(
+        &self,
+        touch: &Touch<'_>,
+        window: &Window,
+    ) -> Checked<bool> {
+        if !window.initial || touch.releases || touch.cleanup.is_some() {
+            return Ok(false);
+        }
+        let Construct::Operation(op_id) = touch.at else {
+            return Ok(false);
+        };
+        let operation = self.operation(op_id, touch.at)?;
+        let OperationKind::EstablishReference { storage: None, .. } = operation.kind else {
+            return Ok(false);
+        };
+        let Some(produced) = operation.result.as_structural() else {
+            return Ok(false);
+        };
+        Ok(matches!(
+            self.declaration(produced.structural_type, touch.at)?.shape,
+            terminal_psi::StructuralTypeShape::Reference {
+                access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
+                ..
+            }
+        ))
+    }
+
+    /// Returning a reference whose referent still has an open initial
+    /// establishment window escapes an unfinished `T` and must be refused.
+    fn returns_unfinished_reference(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        touch: &Touch<'_>,
+        watched: &Backing,
+    ) -> Checked<bool> {
+        if !touch.releases || touch.cleanup.is_some() {
+            return Ok(false);
+        }
+        let Terminator::ReturnStructural { source, .. } = &self.block(touch.block)?.terminator
+        else {
+            return Ok(false);
+        };
+        if !matches!(
+            self.declaration(self.root_type(*source, touch.at)?, touch.at)?
+                .shape,
+            terminal_psi::StructuralTypeShape::Reference { .. }
+        ) {
+            return Ok(false);
+        }
+        let referent = Lineage {
+            root: *source,
+            segments: vec![Segment::Referent],
+        };
+        let backing = self.backing_for_touch(references, &referent, touch)?;
+        Ok(overlap(&backing, watched))
+    }
+
     pub(in crate::storage::places) fn consumes(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -823,11 +884,15 @@ impl<'a> Storage<'a> {
         let watched = &window.backing;
         if self.call_preserves_open_window(touch, backings, window)?
             || self.weakening_cast_preserves_open_window(touch, backings, window)?
+            || self.deferred_reborrow_preserves_open_window(touch, window)?
         {
             return Ok(false);
         }
         let released = touch.releases && !window.initial;
+        let returns_pending =
+            window.initial && self.returns_unfinished_reference(references, touch, watched)?;
         let aimed = released
+            || returns_pending
             || backings.used.iter().any(|used| {
                 overlap(used, watched)
                     && (window.initial
@@ -846,7 +911,7 @@ impl<'a> Storage<'a> {
         {
             return Ok(false);
         }
-        if !window.initial {
+        if !window.initial || returns_pending {
             return Ok(true);
         }
         for (raw, used) in touch.used.iter().zip(&backings.used) {

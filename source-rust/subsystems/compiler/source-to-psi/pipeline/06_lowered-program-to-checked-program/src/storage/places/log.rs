@@ -595,10 +595,25 @@ impl<'a> Storage<'a> {
                 self.fixed_array_view(references, operation)?;
                 rows.push((fresh()?, Stored::Established));
             }
+            OperationKind::EstablishReference { storage, .. } => {
+                let descriptor = fresh()?;
+                rows.push((descriptor.clone(), Stored::Established));
+                if let Some(result) = produced
+                    && terminal_semantics::is_deferred_establishment_view(
+                        self.module,
+                        result.structural_type,
+                        storage.is_some(),
+                    )
+                    .map_err(|reason| self.unsupported(concerns, reason))?
+                {
+                    let mut referent = descriptor;
+                    referent.segments.push(Segment::Referent);
+                    rows.push((referent, Stored::Established));
+                }
+            }
             OperationKind::BorrowAt { .. }
             | OperationKind::UpgradeMutability { .. }
             | OperationKind::EstablishNativeCodeLayout { .. }
-            | OperationKind::EstablishReference { .. }
             | OperationKind::EstablishAccessReference { .. }
             | OperationKind::EstablishElementView { .. }
             | OperationKind::EstablishMutableElementView { .. } => {

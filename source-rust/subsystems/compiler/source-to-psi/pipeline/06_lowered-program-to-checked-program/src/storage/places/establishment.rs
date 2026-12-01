@@ -114,12 +114,26 @@ impl<'a> Storage<'a> {
         Ok(terminal_semantics::structural_qualifications::operation_writes_default_storage(kind))
     }
 
-    pub(crate) fn zero_establishment(&self, operation: OperationId) -> Checked<bool> {
-        Ok(matches!(
-            self.operation(operation, Construct::Operation(operation))?
-                .kind,
-            OperationKind::EstablishZeroedStructural {}
-        ))
+    pub(crate) fn initial_establishment(&self, operation: OperationId) -> Checked<bool> {
+        let concerns = Construct::Operation(operation);
+        let op = self.operation(operation, concerns)?;
+        match &op.kind {
+            OperationKind::EstablishZeroedStructural {} => Ok(true),
+            OperationKind::EstablishReference {
+                storage: Some(_), ..
+            } => {
+                let Some(produced) = op.result.as_structural() else {
+                    return Ok(false);
+                };
+                terminal_semantics::is_deferred_establishment_view(
+                    self.module,
+                    produced.structural_type,
+                    true,
+                )
+                .map_err(|reason| self.unsupported(concerns, reason))
+            }
+            _ => Ok(false),
+        }
     }
 
     /// The `requires` clauses a structural type's declaration states, in
