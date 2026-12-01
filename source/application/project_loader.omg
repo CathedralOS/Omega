@@ -1682,8 +1682,13 @@ reaches |fsauth|::FilesystemContentRead
         let p1: u64 = match p0 <= 512 { true -> pathbuf_append(@mutable dbuf, p0, "source/library/"), _ -> 513 };
         let p2: u64 = match p1 <= 512 { true -> pathbuf_append(@mutable dbuf, p1, @pool.buf[ns .. ns + nl]), _ -> 513 };
         let ds: u64 = match p2 <= 512 { true -> pool_append(pool, @dbuf[0..p2]), _ -> POOL_CAP };
+        let e_al_s: u64 = deps.entries[i].alias_start;
+        let e_al_l: u64 = deps.entries[i].alias_len;
+        let use_al: bool = e_al_l > 0 && e_al_s < POOL_CAP;
+        let reg_ns: u64 = match use_al { true -> e_al_s, _ -> ns };
+        let reg_nl: u64 = match use_al { true -> e_al_l, _ -> nl };
         transition p2 <= 512 && ds < POOL_CAP {
-            true -> blocks? commit_pkg(pool, rds, rdl, deps, i, ns, nl, ds, p2, 1, ts, prog),
+            true -> blocks? commit_pkg(pool, rds, rdl, deps, i, reg_ns, reg_nl, ds, p2, 1, ts, prog),
             _ -> pool_fail(pool, LOAD_ERR_INVALID_PATH)
         }
     }
@@ -1778,14 +1783,23 @@ reaches |fsauth|::FilesystemContentRead
             },
             _ -> {}
         };
+        let e_al_s: u64 = deps.entries[i].alias_start;
+        let e_al_l: u64 = deps.entries[i].alias_len;
+        let use_al: bool = e_al_l > 0 && e_al_s < POOL_CAP;
         let fallback_base: u64 = path_dir_len(@pool.buf[ds .. ds + dl]);
-        let ns: u64 = match pinfo.has_pkg_name {
-            true -> pinfo.pkg_name_s,
-            _ -> match fallback_base <= dl { true -> ds + fallback_base, _ -> POOL_CAP }
+        let ns: u64 = match use_al {
+            true -> e_al_s,
+            _ -> match pinfo.has_pkg_name {
+                true -> pinfo.pkg_name_s,
+                _ -> match fallback_base <= dl { true -> ds + fallback_base, _ -> POOL_CAP }
+            }
         };
-        let nl: u64 = match pinfo.has_pkg_name {
-            true -> pinfo.pkg_name_l,
-            _ -> match fallback_base <= dl { true -> dl - fallback_base, _ -> 0 }
+        let nl: u64 = match use_al {
+            true -> e_al_l,
+            _ -> match pinfo.has_pkg_name {
+                true -> pinfo.pkg_name_l,
+                _ -> match fallback_base <= dl { true -> dl - fallback_base, _ -> 0 }
+            }
         };
         transition ns < POOL_CAP && nl > 0 {
             true -> blocks? commit_pkg(pool, rds, rdl, deps, i, ns, nl, ds, dl, 0, ts, prog),
@@ -2098,6 +2112,7 @@ reaches |fsauth|::FilesystemContentRead
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         pool.bound_targets = info.bound_targets;
         let bad_build: bool = (info.is_artifact_only && info.has_prod_only_op)
+            || (info.is_artifact_only && info.is_package)
             || (info.is_package && info.has_bind)
             || (chain_depth == 0 && info.has_bad_build_pkg_use)
             || info.has_await_provider
