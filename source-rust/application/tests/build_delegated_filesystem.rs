@@ -100,7 +100,11 @@ machine build(plan: @mutable BuildPlan) blocks? {
 }"#,
     )
     .unwrap();
-    fs::write(firmware.join("main.omg"), "public machine ok() -> u32 { 1u32 }").unwrap();
+    fs::write(
+        firmware.join("main.omg"),
+        "public machine ok() -> u32 { 1u32 }",
+    )
+    .unwrap();
 
     fs::write(sibling.join("sibling.cfg"), b"S").unwrap();
     fs::write(
@@ -141,7 +145,11 @@ machine build(plan: @mutable BuildPlan) blocks? {
 }"#,
     )
     .unwrap();
-    fs::write(sibling.join("main.omg"), "public machine ok() -> u32 { 2u32 }").unwrap();
+    fs::write(
+        sibling.join("main.omg"),
+        "public machine ok() -> u32 { 2u32 }",
+    )
+    .unwrap();
 
     fs::write(
         app.join("build.omg"),
@@ -204,7 +212,11 @@ machine build(plan: @mutable BuildPlan) blocks? {
 }"#,
     )
     .unwrap();
-    fs::write(child.join("main.omg"), "public machine ok() -> u32 { 1u32 }").unwrap();
+    fs::write(
+        child.join("main.omg"),
+        "public machine ok() -> u32 { 1u32 }",
+    )
+    .unwrap();
 
     // Positive twin: a parent creates `tree` in `build`, borrows it for a child
     // via `Build::dependency_borrowed`, joins the child with `Build::finish_borrowed`,
@@ -264,7 +276,10 @@ machine build(plan: @mutable BuildPlan) {
     )
     .unwrap();
     let (ok, report) = run_check(&bad_helper, &[]);
-    assert!(!ok, "lending a helper local to a child must be rejected: {report}");
+    assert!(
+        !ok,
+        "lending a helper local to a child must be rejected: {report}"
+    );
 
     // Negative twin 2: mutating a parent-owned MemoryFilesystem while a child's
     // borrowed view is still live must be rejected.
@@ -427,7 +442,12 @@ machine build(plan: @mutable BuildPlan) blocks? {
     let mount = format!("{}::/out", out.display());
     let output = Command::new(env!("CARGO_BIN_EXE_omega"))
         .env("OMEGA_LIBRARY_ROOT", &library)
-        .args(["build", "--build-directories-readwrite", &mount, "build.omg"])
+        .args([
+            "build",
+            "--build-directories-readwrite",
+            &mount,
+            "build.omg",
+        ])
         .current_dir(&app)
         .stdin(Stdio::null())
         .output()

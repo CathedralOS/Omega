@@ -249,10 +249,7 @@ fn a_consumer_runs_its_nested_dependency_from_the_returned_directory() {
     assert!(source.contains(selected));
     fs::write(
         generator,
-        source.replace(
-            selected,
-            "Build::output_path(builder, \"../outside.omg\")",
-        ),
+        source.replace(selected, "Build::output_path(builder, \"../outside.omg\")"),
     )
     .unwrap();
     let result = run(root, "run", &["build.omg", "main.omg"]);

@@ -962,9 +962,11 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                     .host
                     .filesystem
                     .resolve_delegated_filesystem(
-                        structural_arguments.get(len.wrapping_sub(1)).ok_or_else(|| {
-                            refuse("Build dependency lost its delegated filesystem")
-                        })?,
+                        structural_arguments
+                            .get(len.wrapping_sub(1))
+                            .ok_or_else(|| {
+                                refuse("Build dependency lost its delegated filesystem")
+                            })?,
                     )
                     .map_err(TerminalEffectRejection::new)?;
                 (opts, fs)

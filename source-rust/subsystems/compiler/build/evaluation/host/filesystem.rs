@@ -154,15 +154,15 @@ impl TerminalBuildFilesystemHost {
                     | Operation::DirectoryView
             )
         });
-        let activation = if needs_facets || !file_results.is_empty() || has_memory_ops || program_files
-        {
-            Some(FilesystemActivation {
-                runtime: scope.begin_filesystem_runtime(account.clone())?,
-                markers: Vec::new(),
-            })
-        } else {
-            None
-        };
+        let activation =
+            if needs_facets || !file_results.is_empty() || has_memory_ops || program_files {
+                Some(FilesystemActivation {
+                    runtime: scope.begin_filesystem_runtime(account.clone())?,
+                    markers: Vec::new(),
+                })
+            } else {
+                None
+            };
         Ok(Arc::new(Self {
             file_results,
             artifact: artifact.custody_identity(),
