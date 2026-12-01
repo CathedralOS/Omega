@@ -526,6 +526,93 @@ fn nested_expressions_parse_on_a_small_thread_stack() {
     }
 }
 
+/// Nested slices, fixed arrays, borrows, generics, and domain-constrained types
+/// are parsed by the type-reference frame loop, so nesting uses heap frames
+/// rather than host stack: 1000 levels parse on a 256 KiB thread stack, and
+/// exceeding `MAX_NESTING_DEPTH` produces the depth diagnostic cleanly.
+#[test]
+fn nested_types_parse_and_diagnose_depth_on_a_small_thread_stack() {
+    const ACCEPTED_LEVELS: usize = 1000;
+    const REJECTED_LEVELS: usize = 1030;
+    let accepted_shapes = [
+        format!(
+            "{}u8{}",
+            "[".repeat(ACCEPTED_LEVELS),
+            "]".repeat(ACCEPTED_LEVELS)
+        ),
+        format!(
+            "{}u8{}",
+            "[".repeat(ACCEPTED_LEVELS),
+            "; 1]".repeat(ACCEPTED_LEVELS)
+        ),
+        format!("{}u8", "@".repeat(ACCEPTED_LEVELS)),
+        format!(
+            "{}u8{}",
+            "Wrapper<".repeat(ACCEPTED_LEVELS),
+            ">".repeat(ACCEPTED_LEVELS)
+        ),
+        format!(
+            "{}u8{}",
+            "u8 in Bound<".repeat(ACCEPTED_LEVELS),
+            ">".repeat(ACCEPTED_LEVELS)
+        ),
+    ];
+    for (shape, source) in accepted_shapes.into_iter().enumerate() {
+        std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let tokens = Lexer::new(&source)
+                    .tokenize()
+                    .expect("tokenize nested type");
+                let source_id = source_text::SourceId::default();
+                let mut parsed = SyntaxTrees::new(source_id);
+                let input = crate::token_input::cursor::Input::new(source_id, &tokens, &mut parsed);
+                let (_, rest) =
+                    crate::types::references::parse_type_reference_handle(&mut parsed, input)
+                        .unwrap_or_else(|error| panic!("shape {shape} failed: {error:?}"));
+                assert!(rest.tokens.is_empty(), "shape {shape} left trailing tokens");
+            })
+            .expect("spawn small-stack type parser thread")
+            .join()
+            .expect("parse nested type on a small stack");
+    }
+
+    let rejected_shapes = [
+        format!(
+            "{}u8{}",
+            "[".repeat(REJECTED_LEVELS),
+            "]".repeat(REJECTED_LEVELS)
+        ),
+        format!("{}u8", "@".repeat(REJECTED_LEVELS)),
+        format!(
+            "{}u8{}",
+            "Wrapper<".repeat(REJECTED_LEVELS),
+            ">".repeat(REJECTED_LEVELS)
+        ),
+    ];
+    for (shape, source) in rejected_shapes.into_iter().enumerate() {
+        let message = std::thread::Builder::new()
+            .stack_size(256 * 1024)
+            .spawn(move || {
+                let tokens = Lexer::new(&source).tokenize().expect("tokenize deep type");
+                let source_id = source_text::SourceId::default();
+                let mut parsed = SyntaxTrees::new(source_id);
+                let input = crate::token_input::cursor::Input::new(source_id, &tokens, &mut parsed);
+                match crate::types::references::parse_type_reference_handle(&mut parsed, input) {
+                    Ok(_) => panic!("over-deep type must be rejected"),
+                    Err(error) => error.message,
+                }
+            })
+            .expect("spawn small-stack type rejection thread")
+            .join()
+            .expect("reject over-deep type on a small stack");
+        assert!(
+            message.contains("nesting is too deep"),
+            "shape {shape}: unexpected diagnostic {message:?}"
+        );
+    }
+}
+
 #[test]
 fn a_numeric_prefix_finishes_before_a_following_cast() {
     let (outside, expression) = parse_expression("-1u8 as i32");
