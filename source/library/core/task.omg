@@ -75,7 +75,7 @@ public data ActivationStorage [copy] {
 
 // The selected worker accepts the job and returns its outcome. Its caller
 // acknowledges the suspension and blocking permitted by this contract.
-public data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends? blocks?;
+public data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends? blocks? crashes? Trap crashes? Abort terminates?;
 
 // Provider selection chooses the implementation. Activation admission must
 // still establish caller authority, backing and execution custody.

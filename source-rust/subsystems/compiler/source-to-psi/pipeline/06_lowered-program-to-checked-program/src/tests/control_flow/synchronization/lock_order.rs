@@ -149,12 +149,12 @@ fn polynomial_branching_detects_held_lock_reacquisition_without_path_explosion()
     let mut helpers = String::new();
     for i in 0..16 {
         helpers.push_str(&format!(
-            "machine branch_{i}(bit: bool, aux: @Lock) {{
+            "machine branch_{i}(bit: bool, aux: @Lock) terminates? {{
                 transition bit {{
                     true -> take_{i}(aux),
                     false -> skip_{i}()
                 }}
-                machine take_{i}(aux: @Lock) {{ acquire(aux); release(aux); }}
+                machine take_{i}(aux: @Lock) terminates? {{ acquire(aux); release(aux); }}
                 machine skip_{i}() {{}}
             }}\n"
         ));
@@ -2162,7 +2162,7 @@ use {omega}/language/core/task.omg;
 data Lock { word: AtomicU32; }
 data Pair { first: Lock; second: Lock; }
 data PairRef<'s> { pair: @'s Pair; }
-data PairOp = machine(pair: @Pair) -> u8 reaches none;
+data PairOp = machine(pair: @Pair) -> u8 reaches none terminates?;
 
 machine acquire(lock: @Lock) reaches none terminates? {
     let prev: u32 = lock.word.swap(1, ReceivePublish);
@@ -2338,7 +2338,7 @@ use {omega}/language/core/task.omg;
 
 data Lock { word: AtomicU32; }
 data Pair { first: Lock; second: Lock; }
-data PairOp = machine(pair: @Pair) -> u8 reaches none;
+data PairOp = machine(pair: @Pair) -> u8 reaches none terminates?;
 data PairRef<'s> { pair: @'s Pair; op: PairOp; }
 
 machine acquire(lock: @Lock) reaches none terminates? {
@@ -2787,7 +2787,7 @@ machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap terminates?
     // Attack 31: Single-worker self-deadlock (L < L) through a runtime callback.
     let attack_31 = r#"
 data Lock { word: AtomicU32; }
-data LockOp = machine(lock: @Lock) reaches none;
+data LockOp = machine(lock: @Lock) reaches none terminates?;
 
 machine acquire(lock: @Lock) reaches none terminates? {
     let prev: u32 = lock.word.swap(1, ReceivePublish);

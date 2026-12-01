@@ -52,7 +52,7 @@ fn entry_with_branches(
         }
         write!(source, "flag{index}:bool").unwrap();
     }
-    source.push_str(") {");
+    source.push_str(") terminates? {");
     source.push_str(before);
     for index in 0..count {
         write!(source, "let mutable cell{index}:Cell;").unwrap();

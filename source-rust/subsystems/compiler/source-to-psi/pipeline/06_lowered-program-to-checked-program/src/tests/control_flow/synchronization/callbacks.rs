@@ -5,7 +5,7 @@ use super::{execute_unit, reject_deadlock};
 const SYNCHRONOUS_HANDLER: &str = r"
 data Lock { word: AtomicU32; }
 data Locks { primary: Lock; auxiliary: Lock; }
-data Handler = machine(locks: @Locks) reaches none;
+data Handler = machine(locks: @Locks) reaches none terminates?;
 
 machine acquire(lock: @Lock) terminates? {
     let previous: u32 = lock.word.swap(1, ReceivePublish);

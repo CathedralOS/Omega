@@ -8,7 +8,7 @@ fn suspending_call(body: &str) -> String {
         "{AWAIT_CHANGE}
         machine reset(signal: @Signal) suspends? {{ signal.word.store(1, Publish); }}
         machine change(signal: @Signal) suspends? {{ {body} }}
-        machine build_entry() suspends? {{
+        machine build_entry() suspends? terminates? {{
             let mutable signal: Signal;
             signal.word.store(1, Publish);
             suspends? change(@signal);

@@ -138,12 +138,20 @@ fn a_helper_with_a_write_cannot_certify_a_deadlock_from_its_return_value() {
 fn a_possible_trap_in_a_helper_may_prevent_the_next_retry() {
     let source = |initial| {
         format!(
-            "{} machine blocked(value:u32, mask:u32) -> bool terminates? {{
+            "{} machine blocked(value:u32, mask:u32) -> bool crashes? Trap terminates? {{
             let limit:u32=4294967295;
             let result:u32=limit +! value;
             (value | mask) == 3
         }}",
             one_cell("blocked(observed,key)", initial)
+                .replace(
+                    "machine await_change(flag:@Flag, key:u32)",
+                    "machine await_change(flag:@Flag, key:u32) crashes? Trap"
+                )
+                .replace(
+                    "machine build_entry()",
+                    "machine build_entry() crashes? Trap"
+                )
         )
     };
     expect_unproved_progress(&source("1"));

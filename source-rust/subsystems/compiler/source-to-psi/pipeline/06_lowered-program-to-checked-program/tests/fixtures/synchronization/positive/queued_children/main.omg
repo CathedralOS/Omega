@@ -21,7 +21,7 @@ machine run_child(slot: @Slot, job: @Job) {
     slot.held.store(0, Publish);
 }
 
-machine run_queued(pool: @Pool, job: @Job) {
+machine run_queued(pool: @Pool, job: @Job) terminates? {
     let first: u32 = pool.first.held.load(Receive);
     let second: u32 = pool.second.held.load(Receive);
     let queued: u32 = job.queued.load(Receive);
@@ -40,20 +40,20 @@ machine run_queued(pool: @Pool, job: @Job) {
     }
 }
 
-machine resume_parent(slot: @Slot, job: @Job) {
+machine resume_parent(slot: @Slot, job: @Job) terminates? {
     let complete: u32 = job.complete.load(Receive);
     transition complete == 0 { true -> resume_parent(slot, job), false -> release(slot) }
     machine release(slot: @Slot) { slot.held.store(0, Publish); }
 }
 
-machine collect(pool: @Pool, first: @Slot, next: @Job, second: @Slot, later: @Job) {
+machine collect(pool: @Pool, first: @Slot, next: @Job, second: @Slot, later: @Job) terminates? {
     run_queued(pool, next);
     resume_parent(first, next);
     run_queued(pool, later);
     resume_parent(second, later);
 }
 
-machine build_entry(reverse: u32) {
+machine build_entry(reverse: u32) terminates? {
     let mutable pool: Pool;
     let mutable a: Job;
     let mutable b: Job;

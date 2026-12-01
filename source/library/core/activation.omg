@@ -100,7 +100,7 @@ public boundary machine step_fixed<'storage, Arguments, R,
     owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>
 ) -> ActivationStep<'storage, R,
     SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>
-blocks? crashes? Trap crashes? Abort;
+blocks? crashes? Trap crashes? Abort terminates?;
 
 public data ResumeAttempt<'slot, Reply, ReadyOwner, ParkedOwner> {
     case Ready(owner: ReadyOwner);

@@ -432,7 +432,7 @@ fn wait_after_unresolved_provider(
 ) -> String {
     format!(
         "{AWAIT_CHANGE}
-        boundary trait Gate {{ machine receive({parameter}) reaches none terminates? {termination}; }}
+        boundary trait Gate {{ machine receive({parameter}) reaches none {termination}; }}
         machine build_entry() reaches Gate terminates? {{
             let mutable signal: Signal;
             signal.word.store({value}, Publish);
