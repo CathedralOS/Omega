@@ -116,8 +116,6 @@ fn reachable_machines(
                     }
                 } else if let OperationKind::CallMachine { contract, .. } = op.kind {
                     queue.extend(callable_targets(module, contract)?);
-                } else if matches!(op.kind, OperationKind::CallDynamic { .. }) {
-                    return Err("prepared worker has a dynamic call with no static progress bound");
                 }
             }
             if let Terminator::InvokeNoNormal { callee, .. } = &block.terminator {
