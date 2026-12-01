@@ -12,6 +12,7 @@ pub(crate) fn macho_isa_for(target: target::NativeTarget) -> Result<MachoIsa, Di
             "Mach-O emission and validation require a macOS ARM64 or x86-64 target, not {:?}",
             target,
         ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
     })
 }
 

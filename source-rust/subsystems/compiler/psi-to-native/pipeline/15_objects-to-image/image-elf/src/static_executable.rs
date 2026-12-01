@@ -36,7 +36,8 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
             return Err(Diagnostic::error(format!(
                 "ELF64 executable emission cannot supply an image whose target is {:?}",
                 image.target,
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
         }
     };
     let imports = canonical_referenced_imports(&image)?;
@@ -61,7 +62,8 @@ pub fn emit_elf_executable(mut image: FinalImage) -> Result<ExecutableImageOutpu
                 import.relocations.len(),
             ),
         };
-        return Err(Diagnostic::error(message));
+        return Err(Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
     }
     let sections = plan_elf_sections(&image);
     let layout = sections.final_image_layout();

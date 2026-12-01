@@ -148,7 +148,8 @@ pub(crate) fn build_dynamic_import_tables(
     if imports.is_empty() {
         return Err(Diagnostic::error(
             "ELF dynamic-section planning requires at least one referenced import",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
     }
     let ordered = ordered_import_requests(imports);
     let mut interpreter = interpreter_path.to_vec();
@@ -242,7 +243,10 @@ fn encode_import_tables(
     let hash_word_count = 2usize
         .checked_add(contents.sysv_hash.buckets.len())
         .and_then(|count| count.checked_add(contents.sysv_hash.chains.len()))
-        .ok_or_else(|| Diagnostic::error("System V hash payload word count overflow"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("System V hash payload word count overflow")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?;
     let mut sysv_hash = Vec::with_capacity(checked_product(
         hash_word_count,
         4,
@@ -306,7 +310,10 @@ fn encode_import_tables(
         )?;
         size.checked_add(ELF64_VERSION_NEED_SIZE)
             .and_then(|size| size.checked_add(auxiliaries))
-            .ok_or_else(|| Diagnostic::error("GNU version requirement payload size overflow"))
+            .ok_or_else(|| {
+                Diagnostic::error("GNU version requirement payload size overflow")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+            })
     })?;
     let mut verneed = Vec::with_capacity(verneed_size);
     for need in &contents.verneed {
@@ -523,7 +530,10 @@ fn string_offset(offsets: &[(Vec<u8>, u32)], string: &[u8]) -> Result<u32, Diagn
     offsets
         .binary_search_by(|(candidate, _)| candidate.as_slice().cmp(string))
         .map(|index| offsets[index].1)
-        .map_err(|_| Diagnostic::error("ELF dynamic string is absent from the canonical table"))
+        .map_err(|_| {
+            Diagnostic::error("ELF dynamic string is absent from the canonical table")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })
 }
 
 fn assign_version_indexes(
@@ -541,6 +551,7 @@ fn assign_version_indexes(
                     Diagnostic::error(
                         "ELF required-version count exceeds the unhidden version-index domain",
                     )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
                 })?;
             Ok((pair.clone(), index))
         })
@@ -560,7 +571,10 @@ fn version_index(
             (candidate_object.as_slice(), candidate_version.as_slice()).cmp(&(object, version))
         })
         .map(|index| indexes[index].1)
-        .map_err(|_| Diagnostic::error("ELF import lacks a canonical required-version index"))
+        .map_err(|_| {
+            Diagnostic::error("ELF import lacks a canonical required-version index")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })
 }
 
 /// Build the System V ELF `.hash` table over ordered symbol names.
@@ -637,6 +651,7 @@ fn build_version_needs(
             .collect::<Vec<_>>();
         let count = u16::try_from(versions.len()).map_err(|_| {
             Diagnostic::error("ELF object version requirement count exceeds Elf64_Half")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
         })?;
         let mut auxiliaries = Vec::with_capacity(versions.len());
         for (version_index_in_object, version) in versions.iter().enumerate() {
@@ -655,8 +670,12 @@ fn build_version_needs(
         let group_size = 16usize
             .checked_add(16usize.checked_mul(auxiliaries.len()).ok_or_else(|| {
                 Diagnostic::error("ELF version-need auxiliary byte count overflow")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
             })?)
-            .ok_or_else(|| Diagnostic::error("ELF version-need group byte count overflow"))?;
+            .ok_or_else(|| {
+                Diagnostic::error("ELF version-need group byte count overflow")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+            })?;
         needs.push(ElfVersionNeed {
             version: VER_NEED_CURRENT,
             count,

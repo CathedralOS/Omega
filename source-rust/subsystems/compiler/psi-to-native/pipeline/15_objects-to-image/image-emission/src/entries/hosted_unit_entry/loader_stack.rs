@@ -3,6 +3,7 @@ use diagnostics::Diagnostic;
 
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("hosted loader-stack entry: {reason}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
 }
 
 fn require_hosted_entry(artifact: &crate::ObjectArtifact) -> Result<(), Diagnostic> {

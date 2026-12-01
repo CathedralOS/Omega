@@ -1250,6 +1250,16 @@ pub enum NativeRefusalKind {
     NativeProposalInvalid,
     /// Physical entry planning, stack switching, encoding, or entry layout failed.
     EntryPlanningFailed,
+    /// ELF executable or shared component image emission failed.
+    ElfImageEmissionFailed,
+    /// Mach-O executable or shared component image emission failed.
+    MachoImageEmissionFailed,
+    /// PE/COFF executable or shared component image emission failed.
+    PeImageEmissionFailed,
+    /// Image relocation, symbol patching, region extent, or slot thunk layout failed.
+    ImageRelocationOrLayoutFailed,
+    /// Final native image validation, entry assembly, or object composition failed.
+    ImageEmissionFailed,
 }
 
 impl NativeRefusalKind {
@@ -1286,6 +1296,11 @@ impl NativeRefusalKind {
             Self::TargetSequenceEncodingFailed => "native:target_sequence_encoding_failed",
             Self::NativeProposalInvalid => "native:native_proposal_invalid",
             Self::EntryPlanningFailed => "native:entry_planning_failed",
+            Self::ElfImageEmissionFailed => "native:elf_image_emission_failed",
+            Self::MachoImageEmissionFailed => "native:macho_image_emission_failed",
+            Self::PeImageEmissionFailed => "native:pe_image_emission_failed",
+            Self::ImageRelocationOrLayoutFailed => "native:image_relocation_or_layout_failed",
+            Self::ImageEmissionFailed => "native:image_emission_failed",
         }
     }
 }

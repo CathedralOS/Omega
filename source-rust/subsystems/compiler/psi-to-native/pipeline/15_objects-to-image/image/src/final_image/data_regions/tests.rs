@@ -429,6 +429,7 @@ fn placed_data_inventory_error(field: PlacedDataInventoryFieldForTest) -> Diagno
             region("table", "is out of order or overlaps a preceding region")
         }
     }
+    .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
 }
 
 custody_fields! {

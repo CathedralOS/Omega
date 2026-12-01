@@ -37,7 +37,7 @@ impl ObjectArtifact {
                         "ELF interpreter selected for target `{}` cannot load an object emitted for {:?}",
                         interpreter.target().target_name(),
                         self.target(),
-                    )),
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
                 },
             )),
             None => Err(Box::new(
@@ -46,7 +46,7 @@ impl ObjectArtifact {
                     subsystem,
                     diagnostic: Diagnostic::error(
                         "missing output configuration: dynamically linked ELF output requires an interpreter pathname; select `Build.elf_interpreter` for the target, whose environment declares no default",
-                    ),
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
                 },
             )),
         }
@@ -115,9 +115,11 @@ pub fn emit_executable_image(
 ) -> Result<RequestedExecutableImage, Box<RequestedExecutableImageError>> {
     crate::object::private_object_composition::require_definitions(&artifact.object).map_err(
         |error| {
-            Box::new(RequestedExecutableImageError::Direct(Diagnostic::error(
-                error.to_string(),
-            )))
+            Box::new(RequestedExecutableImageError::Direct(
+                Diagnostic::error(error.to_string()).with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                ),
+            ))
         },
     )?;
     match (requires_dynamic_elf(artifact), request) {
@@ -137,7 +139,7 @@ pub fn emit_executable_image(
                 subsystem,
                 diagnostic: Diagnostic::error(
                     "import-bearing ELF image emission requires an exact normalized interpreter input",
-                ),
+                ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
             },
         )),
         (false, ExecutableImageEmissionRequest::DynamicElf { interpreter }) => Err(Box::new(
@@ -145,7 +147,7 @@ pub fn emit_executable_image(
                 interpreter,
                 diagnostic: Diagnostic::error(
                     "a normalized ELF interpreter cannot select the dynamic writer without normalized ELF imports",
-                ),
+                ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed),
             },
         )),
         (
@@ -187,7 +189,8 @@ pub(crate) fn emit_direct_executable_image_signed(
         return Err(Diagnostic::error(format!(
             "cannot emit terminal-Psi executable image for {:?}",
             artifact.target
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     super::require_ordinary_image_root(artifact)?;
     let prepared_entry = crate::entries::hosted_unit_entry::prepare(artifact)?;
@@ -240,7 +243,10 @@ fn pe_stack_reserve(artifact: &ObjectArtifact) -> Result<u64, Diagnostic> {
     artifact
         .target
         .loader_stack_supply_bytes(context.demand.known_stack_bytes())
-        .ok_or_else(|| Diagnostic::error("hosted loader-stack entry: stack reserve overflows"))
+        .ok_or_else(|| {
+            Diagnostic::error("hosted loader-stack entry: stack reserve overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })
 }
 
 pub fn validate_direct_executable_image(
@@ -271,7 +277,8 @@ pub fn validate_direct_executable_image_output(
     {
         return Err(Diagnostic::error(
             "terminal object and executable image have different semantic or evidence identity",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     let prepared_entry = crate::entries::hosted_unit_entry::prepare(artifact)?;
     let prepared =
@@ -280,7 +287,7 @@ pub fn validate_direct_executable_image_output(
     if image.final_image_symbol_digest != image::final_image_symbol_digest(&replayed_final_image) {
         return Err(Diagnostic::error(
             "terminal executable image symbol evidence does not match its exact object entry/data-symbol table",
-        ));
+        ).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     validate_terminal_image(artifact, &prepared, output)
 }

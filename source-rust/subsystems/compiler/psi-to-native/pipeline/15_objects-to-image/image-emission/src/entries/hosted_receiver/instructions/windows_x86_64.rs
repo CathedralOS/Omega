@@ -12,6 +12,7 @@ struct Reader<'bytes> {
 impl Reader<'_> {
     fn reject(reason: &str) -> Diagnostic {
         Diagnostic::error(format!("Windows installed-entry replay: {reason}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
     }
     fn bytes(&mut self, expected: &[u8], reason: &str) -> Result<(), Diagnostic> {
         let end = self

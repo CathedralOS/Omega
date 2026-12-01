@@ -11,6 +11,7 @@ pub(crate) struct HostedUnitStackPlan {
 
 fn invalid() -> Diagnostic {
     Diagnostic::error("free Unit entry lost exact stack, call, or loader-continuation custody")
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
 }
 
 fn call_overhead(target: target::NativeTarget) -> u64 {
@@ -53,7 +54,8 @@ pub(super) fn validate(
         .get(offset..offset + byte_count)
         .ok_or_else(invalid)?;
     if !(form.header_check)(output, offset, bytes) {
-        return Err(Diagnostic::error(form.header_error));
+        return Err(Diagnostic::error(form.header_error)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed));
     }
     let demand = &plan.demand;
     let original_bss = artifact.original_bss_bytes()?;

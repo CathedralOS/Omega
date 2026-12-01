@@ -21,7 +21,8 @@ pub fn validate_final_initialized_data_relocation_envelope(
             "relocated initialized data has {} byte(s), expected exactly {}",
             final_data_bytes.len(),
             encoded_data_bytes.len()
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
 
     let mut mutable_bytes = vec![false; encoded_data_bytes.len()];
@@ -33,13 +34,15 @@ pub fn validate_final_initialized_data_relocation_envelope(
             return Err(Diagnostic::error(format!(
                 "initialized-data relocation at byte {} must be an Absolute64 width-8 slot",
                 relocation.offset
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         if relocation.offset % 8 != 0 {
             return Err(Diagnostic::error(format!(
                 "initialized-data Absolute64 relocation at byte {} is not eight-byte aligned",
                 relocation.offset
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         let end = relocation
             .offset
@@ -50,6 +53,7 @@ pub fn validate_final_initialized_data_relocation_envelope(
                     "initialized-data relocation at byte {} exceeds encoded data",
                     relocation.offset
                 ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
         if mutable_bytes[relocation.offset..end]
             .iter()
@@ -58,7 +62,8 @@ pub fn validate_final_initialized_data_relocation_envelope(
             return Err(Diagnostic::error(format!(
                 "initialized-data relocation at byte {} overlaps another relocation slot",
                 relocation.offset
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         mutable_bytes[relocation.offset..end].fill(true);
     }
@@ -72,7 +77,7 @@ pub fn validate_final_initialized_data_relocation_envelope(
         if !mutable && encoded != final_byte {
             return Err(Diagnostic::error(format!(
                 "final initialized-data byte {offset} changed outside a declared Absolute64 relocation slot"
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
     }
     Ok(())
@@ -88,7 +93,8 @@ pub fn validate_final_text_relocation_envelope(
             "relocated .text truncated compiler code from {} to {} byte(s)",
             encoded_text_bytes.len(),
             final_text_bytes.len()
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     let final_compiler_text = &final_text_bytes[..encoded_text_bytes.len()];
     let mut mutable_bits = vec![0u8; encoded_text_bytes.len()];
@@ -101,7 +107,8 @@ pub fn validate_final_text_relocation_envelope(
             return Err(Diagnostic::error(format!(
                 "text relocation at byte {} has width {}, expected {} for {:?}",
                 relocation.offset, relocation.byte_width, geometry.byte_width, relocation.kind
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         let mask_bytes = geometry.mask.to_le_bytes();
         let masks = &mask_bytes[..geometry.byte_width];
@@ -114,6 +121,7 @@ pub fn validate_final_text_relocation_envelope(
                     "text relocation at byte {} exceeds encoded .text",
                     relocation.offset
                 ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
         if mutable_bits[relocation.offset..end]
             .iter()
@@ -122,7 +130,8 @@ pub fn validate_final_text_relocation_envelope(
             return Err(Diagnostic::error(format!(
                 "text relocation at byte {} overlaps another relocation field",
                 relocation.offset
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         mutable_bits[relocation.offset..end].copy_from_slice(masks);
     }
@@ -137,7 +146,8 @@ pub fn validate_final_text_relocation_envelope(
         if changed_bits & !mutable_mask != 0 {
             return Err(Diagnostic::error(format!(
                 "final compiler .text byte {offset} changed outside its declared relocation field"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
     }
 

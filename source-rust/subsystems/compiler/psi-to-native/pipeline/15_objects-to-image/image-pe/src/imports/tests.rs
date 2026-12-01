@@ -360,6 +360,12 @@ fn locator_mutation_changes_pe_import_bytes_and_target_drift_rejects_before_inst
     );
     let diagnostic = install_import_thunks(&mut uefi, 10)
         .expect_err("Windows imports must not leak into a UEFI PE image");
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::PeImageEmissionFailed
+        ))
+    );
     assert!(diagnostic.message.contains("not applicable"));
     assert!(
         uefi.memory.text.is_empty(),
@@ -369,6 +375,12 @@ fn locator_mutation_changes_pe_import_bytes_and_target_drift_rejects_before_inst
     let mut missing = image_with_import("missing-plan", FinalImageImportPlan::None);
     let diagnostic = install_import_thunks(&mut missing, 3)
         .expect_err("an import symbol without retained coordinates must reject");
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::PeImageEmissionFailed
+        ))
+    );
     assert!(
         diagnostic
             .message

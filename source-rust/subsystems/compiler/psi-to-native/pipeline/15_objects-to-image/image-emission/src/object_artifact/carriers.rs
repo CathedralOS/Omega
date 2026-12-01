@@ -91,8 +91,10 @@ impl ObjectArtifact {
         ),
         diagnostics::Diagnostic,
     > {
-        let absent =
-            || diagnostics::Diagnostic::error("entry has no current function or calling contract");
+        let absent = || {
+            diagnostics::Diagnostic::error("entry has no current function or calling contract")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+        };
         let function = self
             .emission_facts()
             .program
