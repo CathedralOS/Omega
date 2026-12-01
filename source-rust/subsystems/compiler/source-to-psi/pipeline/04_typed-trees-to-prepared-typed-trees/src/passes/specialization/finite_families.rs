@@ -185,6 +185,51 @@ struct LoweredFamily {
     family: FiniteCallableFamily,
 }
 
+struct ContractTable<T> {
+    slots: Vec<Option<T>>,
+    count: usize,
+}
+
+impl<T> Default for ContractTable<T> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            count: 0,
+        }
+    }
+}
+
+impl<T> ContractTable<T> {
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    fn len(&self) -> usize {
+        self.count
+    }
+
+    fn contains(&self, handle: RuntimeCallableContractHandle) -> bool {
+        self.get(handle).is_some()
+    }
+
+    fn get(&self, handle: RuntimeCallableContractHandle) -> Option<&T> {
+        self.slots
+            .get(handle.arena_index() as usize)
+            .and_then(Option::as_ref)
+    }
+
+    fn insert(&mut self, handle: RuntimeCallableContractHandle, value: T) {
+        let index = handle.arena_index() as usize;
+        if index >= self.slots.len() {
+            self.slots.resize_with(index + 1, || None);
+        }
+        if self.slots[index].is_none() {
+            self.count += 1;
+        }
+        self.slots[index] = Some(value);
+    }
+}
+
 /// Lower every finite-family callable contract, `MachineValue`, and call site
 /// in `program` into ordinary closed callable descriptor records and dispatch
 /// machines. Runs after specialization finishes so generic bodies have already
@@ -204,7 +249,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             Vec<RuntimeCallableContractHandle>,
         ),
     > = HashMap::new();
-    let mut lowered: HashMap<RuntimeCallableContractHandle, LoweredFamily> = HashMap::new();
+    let mut lowered: ContractTable<LoweredFamily> = ContractTable::default();
     let mut family_counter = 0usize;
     let mut visited = 0usize;
 
@@ -333,7 +378,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         let Some(contract) = callable_contract_of(program, value.type_reference) else {
             continue;
         };
-        let Some(info) = lowered.get(&contract) else {
+        let Some(info) = lowered.get(contract) else {
             continue;
         };
         let mut fields = Vec::with_capacity(entry.rows.len());
@@ -394,7 +439,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             let TypeReferenceNode::Callable { contract } = node else {
                 return None;
             };
-            let info = lowered.get(contract)?;
+            let info = lowered.get(*contract)?;
             Some((
                 handle,
                 TypeReferenceNode::Named {
@@ -414,8 +459,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     // non-deferred machines (including generic templates checked under their
     // binders, where enclosing generic value/const parameters remain valid
     // arguments for `const` family parameters).
-    let mut dispatch_machines: HashMap<RuntimeCallableContractHandle, (SymbolHandle, Identifier)> =
-        HashMap::new();
+    let mut dispatch_machines: ContractTable<(SymbolHandle, Identifier)> = ContractTable::default();
     let machine_count = program.machines().len();
     let mut expr_calls: Vec<(ExpressionHandle, RuntimeCallBinding, Vec<SymbolHandle>)> = Vec::new();
     let mut stmt_calls: Vec<(
@@ -445,7 +489,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             for stmt_handle in state.statement_nodes.handles() {
                 if let StatementNode::Call(call) = program.statement_table.statement(stmt_handle)
                     && let Some(binding) = call.runtime_call
-                    && lowered.contains_key(&binding.contract)
+                    && lowered.contains(binding.contract)
                 {
                     stmt_calls.push((stmt_handle, binding, enclosing_static_params.clone()));
                 }
@@ -457,7 +501,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     program.subtree_for_each(root, SubtreeEdges::default(), |expr_handle, node| {
                         if let ExpressionNode::Call(call) = node
                             && let Some(binding) = call.runtime_call
-                            && lowered.contains_key(&binding.contract)
+                            && lowered.contains(binding.contract)
                         {
                             expr_calls.push((
                                 expr_handle,
@@ -472,7 +516,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     }
 
     for (expr_handle, binding, enclosing_static_params) in expr_calls {
-        let Some(info) = lowered.get(&binding.contract).cloned() else {
+        let Some(info) = lowered.get(binding.contract).cloned() else {
             continue;
         };
         let (machine_arguments, orig_arguments) = {
@@ -554,7 +598,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     }
 
     for (stmt_handle, binding, enclosing_static_params) in stmt_calls {
-        let Some(info) = lowered.get(&binding.contract).cloned() else {
+        let Some(info) = lowered.get(binding.contract).cloned() else {
             continue;
         };
         let (machine_arguments, orig_arguments) = {
@@ -739,9 +783,9 @@ fn ensure_dispatch_machine(
     program: &mut TypedTrees,
     contract: RuntimeCallableContractHandle,
     info: &LoweredFamily,
-    cache: &mut HashMap<RuntimeCallableContractHandle, (SymbolHandle, Identifier)>,
+    cache: &mut ContractTable<(SymbolHandle, Identifier)>,
 ) -> Served<(SymbolHandle, Identifier)> {
-    if let Some(existing) = cache.get(&contract) {
+    if let Some(existing) = cache.get(contract) {
         return Ok(existing.clone());
     }
     let declared = program.runtime_callable_contracts.get(contract).clone();
