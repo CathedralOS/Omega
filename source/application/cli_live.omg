@@ -25,6 +25,7 @@ use {omega_interpreter}/psi_wire.omg as psi;
 use cli.omg as cli;
 use cli_spec.omg as cli_spec;
 use diagnostics.omg as diag;
+use project_loader.omg as loader;
 use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 use {omega}/language/core/filesystem_authority.omg as fsauth;
 use {omega}/language/core/process_authority.omg;
@@ -729,24 +730,24 @@ machine report_err_compiler_fail(
     |stderr_svc|::ErrorConsole::write(" (err=");
     write_err_u64(code as u64);
     |stderr_svc|::ErrorConsole::write(", stage=");
-    write_stage(ts, prog, ir, cs, fallback_stage);
+    write_stage(cs.err_kind != 0 || !cs.ok, ir.err_kind != 0 || !ir.ok, prog.err_kind != 0 || !prog.ok, !ts.ok, fallback_stage);
     |stderr_svc|::ErrorConsole::write(", pos=");
     write_err_u64(pos);
     |stderr_svc|::ErrorConsole::write("): ");
     write_msg(code, fallback_stage);
 
     machine write_stage(
-        ts: @|lex|::TokenStream,
-        prog: @|arena|::ProgramArena,
-        ir: @|fir|::FlatIR,
-        cs: @|chk|::CheckState,
+        is_chk: bool,
+        is_low: bool,
+        is_idx: bool,
+        is_lex: bool,
         fallback_stage: @[u8]
     ) reaches |process_authority|::StandardError terminates? {
         transition {
-            cs.err_kind != 0 || !cs.ok -> |stderr_svc|::ErrorConsole::write("check"),
-            ir.err_kind != 0 || !ir.ok -> |stderr_svc|::ErrorConsole::write("lower"),
-            prog.err_kind != 0 || !prog.ok -> |stderr_svc|::ErrorConsole::write("index"),
-            !ts.ok -> |stderr_svc|::ErrorConsole::write("lex"),
+            is_chk -> |stderr_svc|::ErrorConsole::write("check"),
+            is_low -> |stderr_svc|::ErrorConsole::write("lower"),
+            is_idx -> |stderr_svc|::ErrorConsole::write("index"),
+            is_lex -> |stderr_svc|::ErrorConsole::write("lex"),
             _ -> |stderr_svc|::ErrorConsole::write(fallback_stage)
         }
     }
@@ -892,61 +893,99 @@ public machine is_self_test_arg(av: @|cli_spec|::CliArgv) -> bool terminates? {
     }
 }
 
-// --- Direct OS Argv Leaf Command Handlers ---
+// --- Direct OS Argv Leaf Command Handlers (Multi-File Project Loader) ---
 
-machine os_handle_check(
+machine report_load_fail(path: @[u8], stage: u8, ts: @|lex|::TokenStream, prog: @|arena|::ProgramArena)
+reaches |process_authority|::StandardError terminates? {
+    let mutable ir_z: |fir|::FlatIR;
+    let mutable cs_z: |chk|::CheckState;
+    ir_z.ok = true;
+    ir_z.err_kind = 0;
+    ir_z.err_pos = 0;
+    cs_z.ok = true;
+    cs_z.err_kind = 0;
+    cs_z.err_pos = 0;
+    transition {
+        stage == |loader|::LOAD_ERR_INDEX -> report_err_compiler_fail("load", path, "index", ts, prog, @ir_z, @cs_z),
+        stage == |loader|::LOAD_ERR_IO_READ -> report_err_simple("io", path, "cannot read source file"),
+        stage == |loader|::LOAD_ERR_BUILD_PARSE -> report_err_simple("build", path, "cannot parse build.omg"),
+        stage == |loader|::LOAD_ERR_MISSING_DEP -> report_err_simple("dep", path, "unresolved package dependency"),
+        stage == |loader|::LOAD_ERR_POOL_CAP -> report_err_simple("pool", path, "project source pool capacity exceeded"),
+        stage == |loader|::LOAD_ERR_INVALID_PATH -> report_err_simple("path", path, "invalid source path"),
+        _ -> report_err_simple("load", path, "project load failed")
+    }
+}
+
+machine os_handle_check_loaded(
     path: @[u8],
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    prog: @mutable |arena|::ProgramArena
 ) -> i32 reaches |process_authority|::StandardError terminates? {
-    let mutable diag_buf: |diag|::DiagBuffer;
-    reset_err_state(ts, prog, ir, cs);
-    let ok: bool = |cli|::cli_check_source_diag(path, src, ts, prog, ir, cs, @mutable diag_buf);
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let ok: bool = |cli|::cli_check_loaded_prog(src, ts, prog, @mutable ir, @mutable cs);
     transition ok {
         true -> 0,
         _ -> {
-            report_err_compiler_fail("--check", path, "check", ts, prog, ir, cs);
+            report_err_compiler_fail("--check", path, "check", ts, prog, @ir, @cs);
             1
         }
     }
 }
 
-machine os_handle_source_parse(
+machine os_handle_source_parse_leaf(
     path: @[u8],
     src: @[u8],
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    prog: @mutable |arena|::ProgramArena
 ) -> i32 reaches |process_authority|::StandardError terminates? {
-    reset_err_state(ts, prog, ir, cs);
+    ts.ok = true;
+    ts.err_pos = 0;
+    prog.ok = true;
+    prog.err_kind = 0;
+    prog.err_pos = 0;
     let rc: u8 = |cli_spec|::cli_source_parse(src, true, ts, prog);
     transition rc == |cli_spec|::EXIT_COMPLETE {
         true -> 0,
         _ -> {
-            report_err_compiler_fail("source parse", path, "parse", ts, prog, ir, cs);
+            report_load_fail(path, |loader|::LOAD_ERR_INDEX, ts, prog);
             1
         }
     }
 }
 
-machine os_handle_run(
+machine os_handle_run_loaded(
     path: @[u8],
     src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
     budget: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    prog: @mutable |arena|::ProgramArena
 ) -> i32 reaches |process_authority|::StandardError terminates? {
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
     let mutable pm: |psi|::PsiModule;
     let mutable psi_buf: |psi|::PsiBuffer;
     let mutable exec_st: |psi|::PsiExecState;
-    reset_err_state(ts, prog, ir, cs);
-    let res: |psi|::PsiExecResult = |cli|::cli_run_source_psi(src, budget, ts, prog, ir, cs, @mutable pm, @mutable psi_buf, @mutable exec_st);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let res: |psi|::PsiExecResult = |cli|::cli_run_loaded_prog_psi(
+        src, entry_fid, entry_name_s, entry_name_l, budget,
+        ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable psi_buf, @mutable exec_st
+    );
     transition res.outcome {
         1 -> (res.exit_code & 255) as i32,
         2 -> {
@@ -954,20 +993,21 @@ machine os_handle_run(
             1
         },
         _ -> {
-            report_err_compiler_fail("run", path, "psi", ts, prog, ir, cs);
+            report_err_compiler_fail("run", path, "psi", ts, prog, @ir, @cs);
             1
         }
     }
 }
 
-machine os_handle_build(
+machine os_handle_build_loaded(
     path: @[u8],
     out_path: @[u8],
     src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
     ts: @mutable |lex|::TokenStream,
-    prog: @mutable |arena|::ProgramArena,
-    ir: @mutable |fir|::FlatIR,
-    cs: @mutable |chk|::CheckState
+    prog: @mutable |arena|::ProgramArena
 ) -> i32
 blocks?
 reaches |process_authority|::StandardError
@@ -975,14 +1015,24 @@ reaches |process_authority|::StandardError
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let mutable ir: |fir|::FlatIR;
+    let mutable cs: |chk|::CheckState;
     let mutable out: |emit|::OutputBuffer;
     let mutable img: |pe64|::Pe64Image;
-    reset_err_state(ts, prog, ir, cs);
-    let main_id: u64 = |cli|::cli_build_emit_code(src, |cli|::TGT_WINDOWS_X86_64, ts, prog, ir, cs, @mutable out);
+    ir.ok = true;
+    ir.err_kind = 0;
+    ir.err_pos = 0;
+    cs.ok = true;
+    cs.err_kind = 0;
+    cs.err_pos = 0;
+    let main_id: u64 = |cli|::cli_build_loaded_prog_emit(
+        src, entry_fid, entry_name_s, entry_name_l,
+        |cli|::TGT_WINDOWS_X86_64, ts, prog, @mutable ir, @mutable cs, @mutable out
+    );
     transition main_id > 0 {
         true -> blocks? emit_img(path, out_path, main_id, @out, @mutable img),
         _ -> {
-            report_err_compiler_fail("build", path, "emit", ts, prog, ir, cs);
+            report_err_compiler_fail("build", path, "emit", ts, prog, @ir, @cs);
             1
         }
     }
@@ -1063,28 +1113,23 @@ reaches |process_authority|::StandardError
       + |fsauth|::FilesystemContentWrite
       + |fsauth|::FilesystemMetadataMutation
       + |fsauth|::FilesystemNamespaceMutation terminates? {
+    let mutable pool: |loader|::ProjectPool;
     let mutable ts: |lex|::TokenStream;
     let mutable prog: |arena|::ProgramArena;
-    let mutable ir: |fir|::FlatIR;
-    let mutable cs: |chk|::CheckState;
-    let mutable src_buf: [u8; 65536];
-    transition |bytes|::no_nul(path) {
-        true -> blocks? do_read(cmd, path, out_path, budget, @mutable src_buf, @mutable ts, @mutable prog, @mutable ir, @mutable cs),
-        _ -> {
+    transition {
+        !|bytes|::no_nul(path) -> {
             report_err_simple("cli", path, "path contains NUL");
             1
-        }
+        },
+        cmd == |cli_spec|::SCMD_SOURCE_PARSE -> blocks? do_source_parse(path, @mutable pool, @mutable ts, @mutable prog),
+        _ -> blocks? do_project_cmd(cmd, path, out_path, budget, @mutable pool, @mutable ts, @mutable prog)
     }
-    machine do_read(
-        cmd: u8,
+
+    machine do_source_parse(
         path: @[u8],
-        out_path: @[u8],
-        budget: u64,
-        src_buf: @mutable [u8; 65536],
+        pool: @mutable |loader|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
-        cs: @mutable |chk|::CheckState
+        prog: @mutable |arena|::ProgramArena
     ) -> i32
     requires |bytes|::no_nul(path)
     blocks?
@@ -1093,51 +1138,41 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
-        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable src_buf[..], CLI_SRC_CAP);
+        let io_res: |fs|::IoResult = blocks? |cli|::cli_host_read_file(path as + |fshost|::Path, @mutable pool.buf[0..65536], CLI_SRC_CAP);
         transition io_res {
-            |fs|::IoResult::Ok { count } -> blocks? dispatch_len(cmd, path, out_path, budget, src_buf, count, ts, prog, ir, cs),
+            |fs|::IoResult::Ok { count } -> parse_len(path, pool, count, ts, prog),
             _ -> {
                 report_err_simple("io", path, "cannot read source file");
                 1
             }
         }
     }
-    machine dispatch_len(
-        cmd: u8,
+
+    machine parse_len(
         path: @[u8],
-        out_path: @[u8],
-        budget: u64,
-        src_buf: @[u8; 65536],
+        pool: @|loader|::ProjectPool,
         count: u64,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
-        cs: @mutable |chk|::CheckState
+        prog: @mutable |arena|::ProgramArena
     ) -> i32
-    blocks?
-    reaches |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation terminates? {
+    reaches |process_authority|::StandardError terminates? {
         transition count <= 65536 {
-            true -> blocks? dispatch_cmd(cmd, path, out_path, budget, @src_buf[0..count], ts, prog, ir, cs),
+            true -> os_handle_source_parse_leaf(path, @pool.buf[0..count], ts, prog),
             _ -> {
                 report_err_simple("io", path, "source exceeds 64 KiB buffer");
                 1
             }
         }
     }
-    machine dispatch_cmd(
+
+    machine do_project_cmd(
         cmd: u8,
         path: @[u8],
         out_path: @[u8],
         budget: u64,
-        src: @[u8],
+        pool: @mutable |loader|::ProjectPool,
         ts: @mutable |lex|::TokenStream,
-        prog: @mutable |arena|::ProgramArena,
-        ir: @mutable |fir|::FlatIR,
-        cs: @mutable |chk|::CheckState
+        prog: @mutable |arena|::ProgramArena
     ) -> i32
     blocks?
     reaches |process_authority|::StandardError
@@ -1145,11 +1180,39 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemContentWrite
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let loaded: bool = blocks? |loader|::load_project_from_disk(path, pool, ts, prog);
+        let rc: i32 = match loaded && pool.len <= |loader|::POOL_CAP {
+            true -> blocks? dispatch_loaded(cmd, path, out_path, budget, pool, ts, prog),
+            _ -> {
+                report_load_fail(path, pool.err_stage, ts, prog);
+                1
+            }
+        };
+        let _cons_ok: bool = |loader|::project_pool_release(pool);
+        rc
+    }
+
+    machine dispatch_loaded(
+        cmd: u8,
+        path: @[u8],
+        out_path: @[u8],
+        budget: u64,
+        pool: @|loader|::ProjectPool,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> i32
+    requires pool.len <= |loader|::POOL_CAP
+    blocks?
+    reaches |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation terminates? {
+        let src: @[u8] = @pool.buf[0..pool.len];
         transition {
-            cmd == |cli_spec|::SCMD_CHECK -> os_handle_check(path, src, ts, prog, ir, cs),
-            cmd == |cli_spec|::SCMD_SOURCE_PARSE -> os_handle_source_parse(path, src, ts, prog, ir, cs),
-            cmd == |cli_spec|::SCMD_RUN -> os_handle_run(path, src, budget, ts, prog, ir, cs),
-            cmd == |cli_spec|::SCMD_BUILD -> blocks? os_handle_build(path, out_path, src, ts, prog, ir, cs),
+            cmd == |cli_spec|::SCMD_CHECK -> os_handle_check_loaded(path, src, ts, prog),
+            cmd == |cli_spec|::SCMD_RUN -> os_handle_run_loaded(path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, budget, ts, prog),
+            cmd == |cli_spec|::SCMD_BUILD -> blocks? os_handle_build_loaded(path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, ts, prog),
             _ -> 64
         }
     }
@@ -1194,9 +1257,27 @@ reaches |process_exit|::ProcessExit
         transition {
             !is_file_cmd -> fail_usage(64, "error: unsupported or retired command"),
             in_l == 0 && plan.cmd == |cli_spec|::SCMD_SOURCE_PARSE -> fail_usage(2, "usage: omega source parse [--] <file.omg>"),
+            in_l == 0 && plan.cmd == |cli_spec|::SCMD_CHECK -> blocks? check_enclosing_build(budget),
             in_l == 0 -> fail_usage(64, "error: missing input <file.omg>"),
             in_s <= 2048 && in_l <= 2048 -> blocks? check_in_end(av, plan.cmd, in_s, in_s + in_l, out_s, out_l, budget),
             _ -> fail_usage(64, "error: invalid input path span")
+        }
+    }
+
+    machine check_enclosing_build(budget: u64)
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit
+          + |process_authority|::StandardError
+          + |fsauth|::FilesystemContentRead
+          + |fsauth|::FilesystemContentWrite
+          + |fsauth|::FilesystemMetadataMutation
+          + |fsauth|::FilesystemNamespaceMutation {
+        let mutable found: [u8; 512];
+        let flen: u64 = blocks? |loader|::find_enclosing_build(@mutable found);
+        transition flen > 0 && flen <= 512 {
+            true -> blocks? finish(blocks? os_exec_with_file(|cli_spec|::SCMD_CHECK, @found[0..flen], "omega-out.exe", budget)),
+            _ -> fail_usage(1, "error: no enclosing build.omg found")
         }
     }
 

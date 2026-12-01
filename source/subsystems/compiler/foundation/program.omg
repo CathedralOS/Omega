@@ -804,8 +804,8 @@ public data StructPredTable {
 public data ModuleTable {
     dirty: u8;
     active_fid: u64;            // Owning SourceFile id during Pass 1/1.5/2 resolution (0 = single-file default)
-    file_pkg_id: [u16; 32];     // Owning package id per SourceFile (1..=file_count; 0 = PKG_ROOT, 16 = PKG_OMEGA)
-    file_is_gen: [u8; 32];      // 1 if admitted generated file in package frozen source view
+    file_pkg_id: [u16; 64];     // Owning package id per SourceFile (1..=file_count; 0 = PKG_ROOT, 16 = PKG_OMEGA)
+    file_is_gen: [u8; 64];      // 1 if admitted generated file in package frozen source view
     imp_root_start: [u64; 128]; // `{ROOT}` span in `use {ROOT}/path.omg` (0 = local package)
     imp_root_len: [u64; 128];
     imp_rel_start: [u64; 128];  // Package-relative logical filename span (e.g. `m/value-cell.omg`)
@@ -993,7 +993,7 @@ public data SatisfiesRow [copy] {
 
 // --- Scaled arena capacities (slot 0 = ZII sentinel) ---
 
-public const MAX_FILES: u64 = 32;
+public const MAX_FILES: u64 = 64;
 public const MAX_IMPORTS: u64 = 128;
 public const MAX_DECLS: u64 = 512;
 public const MAX_PARAMS: u64 = 1024;
@@ -1042,8 +1042,8 @@ public data EffectTable {
 
 public data ProgramArena {
     // Populated by Pass 1, read-only afterward:
-    files: [SourceFile; 32];   // :ProgramSentinelZero — live entries 1..=file_count.
-    file_count: u64;           // Always <= 31.
+    files: [SourceFile; 64];   // :ProgramSentinelZero — live entries 1..=file_count.
+    file_count: u64;           // Always <= 63.
     imports: [Import; 128];    // :ProgramSentinelZero — live entries 1..=import_count.
     import_count: u64;         // Always <= 127.
     decls: [Decl; 512];        // :ProgramSentinelZero — live entries 1..=decl_count.
@@ -2631,10 +2631,10 @@ machine reset_modules(m: @mutable ModuleTable, prev_files: u64, prev_imps: u64) 
         clear_d(m, 1, pd);
     }
     machine clear_f(m: @mutable ModuleTable, i: u64, lim: u64) terminates? {
-        transition i <= lim && i < 32 { true -> step_f(m, i, lim), _ -> {} }
+        transition i <= lim && i < 64 { true -> step_f(m, i, lim), _ -> {} }
     }
     machine step_f(m: @mutable ModuleTable, i: u64, lim: u64)
-    requires i < 32 terminates? {
+    requires i < 64 terminates? {
         m.file_pkg_id[i] = 0; m.file_is_gen[i] = 0;
         transition { _ -> clear_f(m, i + 1, lim) }
     }
@@ -2749,12 +2749,12 @@ public machine is_builtin_type_name(src: @[u8], start: u64, len: u64) -> bool te
 }
 
 public machine set_file_meta(prog: @mutable ProgramArena, fid: u64, pkg_id: u16, is_gen: u8) terminates? {
-    match fid > 0 && fid < 32 {
+    match fid > 0 && fid < 64 {
         true -> wr(prog, fid, pkg_id, is_gen),
         _ -> {}
     };
     machine wr(prog: @mutable ProgramArena, fid: u64, pkg_id: u16, is_gen: u8)
-    requires fid < 32 terminates? {
+    requires fid < 64 terminates? {
         prog.mods.dirty = 1;
         prog.mods.file_pkg_id[fid] = pkg_id;
         prog.mods.file_is_gen[fid] = is_gen;
@@ -2830,13 +2830,13 @@ public machine resolve_pkg_dep(src: @[u8], prog: @ProgramArena, from_pkg: u16, r
 public machine lookup_file_in_pkg(src: @[u8], prog: @ProgramArena, pkg_id: u16, rel_s: u64, rel_l: u64) -> u64 terminates? {
     walk(src, prog, pkg_id, rel_s, rel_l, 1)
     machine walk(src: @[u8], prog: @ProgramArena, pkg_id: u16, rs: u64, rl: u64, i: u64) -> u64 terminates? {
-        transition i <= prog.file_count && i < 32 {
+        transition i <= prog.file_count && i < 64 {
             true -> step(src, prog, pkg_id, rs, rl, i),
             _ -> 0
         }
     }
     machine step(src: @[u8], prog: @ProgramArena, pkg_id: u16, rs: u64, rl: u64, i: u64) -> u64
-    requires i < 32 terminates? {
+    requires i < 64 terminates? {
         let f: SourceFile = prog.files[i];
         transition prog.mods.file_pkg_id[i] == pkg_id && spans_equal_arena(src, f.path_start, f.path_len, rs, rl) {
             true -> i,
@@ -2846,7 +2846,7 @@ public machine lookup_file_in_pkg(src: @[u8], prog: @ProgramArena, pkg_id: u16, 
 }
 
 public machine resolve_file_alias(src: @[u8], prog: @ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64) -> u64 terminates? {
-    transition cur_fid > 0 && cur_fid < 32 {
+    transition cur_fid > 0 && cur_fid < 64 {
         true -> walk(src, prog, cur_fid, prog.mods.file_pkg_id[cur_fid], alias_s, alias_l, 1),
         _ -> 0
     }
@@ -2882,12 +2882,12 @@ public machine resolve_file_alias(src: @[u8], prog: @ProgramArena, cur_fid: u64,
 
 public machine lookup_qualified_decl_in_file(src: @[u8], prog: @ProgramArena, cur_fid: u64, alias_s: u64, alias_l: u64, name_s: u64, name_l: u64, want_kind: u8) -> u64 terminates? {
     let target_fid: u64 = resolve_file_alias(src, prog, cur_fid, alias_s, alias_l);
-    transition cur_fid > 0 && cur_fid < 32 && target_fid > 0 && target_fid < 32 {
+    transition cur_fid > 0 && cur_fid < 64 && target_fid > 0 && target_fid < 64 {
         true -> lookup_vis(src, prog, cur_fid, target_fid, name_s, name_l, want_kind),
         _ -> 0
     }
     machine lookup_vis(src: @[u8], prog: @ProgramArena, cur_fid: u64, target_fid: u64, name_s: u64, name_l: u64, want_kind: u8) -> u64
-    requires cur_fid < 32, target_fid < 32 terminates? {
+    requires cur_fid < 64, target_fid < 64 terminates? {
         // Package-private declarations are accessible within their owning package;
         // cross-package callers require a direct dependency and a `public` declaration.
         let same_pkg: bool = prog.mods.file_pkg_id[cur_fid] == prog.mods.file_pkg_id[target_fid];
@@ -2906,13 +2906,13 @@ public machine public_decl_address(src: @[u8], prog: @ProgramArena, did: u64) ->
     requires did < 512 terminates? {
         let d: Decl = prog.decls[did];
         let is_pub: bool = (d.flags & FLAG_PUBLIC) != 0;
-        transition is_pub && d.file_id > 0 && d.file_id < 32 {
+        transition is_pub && d.file_id > 0 && d.file_id < 64 {
             true -> hash_pub(src, prog, d, d.file_id),
             _ -> 0
         }
     }
     machine hash_pub(src: @[u8], prog: @ProgramArena, d: Decl, fid: u64) -> u64
-    requires fid < 32 terminates? {
+    requires fid < 64 terminates? {
         let f: SourceFile = prog.files[fid];
         let pkg_h: u64 = fnv1a_mix_u64(14695981039346656037u64, prog.mods.file_pkg_id[fid] as u64);
         let path_h: u64 = fnv1a_mix_u64(pkg_h, fnv1a_span(src, f.path_start, f.path_len));
@@ -3148,12 +3148,12 @@ public machine fail_program(prog: @mutable ProgramArena, pos: u64) -> bool termi
 }
 
 public machine push_file(prog: @mutable ProgramArena, f: SourceFile, err_pos: u64) -> u64 terminates? {
-    transition prog.file_count < 31 {
+    transition prog.file_count < 63 {
         true -> write_f(prog, f),
         _ -> fail_f(prog, err_pos)
     }
     machine write_f(prog: @mutable ProgramArena, f: SourceFile) -> u64
-    requires prog.file_count < 31 terminates? {
+    requires prog.file_count < 63 terminates? {
         let next: u64 = prog.file_count + 1;
         prog.files[next] = f;
         prog.file_count = next;
