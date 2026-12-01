@@ -82,12 +82,21 @@
   },
   {
     "area": "Core Language",
-    "name": "Multiword (`>64-bit`) & unbounded (`i`/`u`) integers",
+    "name": "Multiword fixed integers (`65`–`4096`-bit)",
+    "rust_status": "implemented",
+    "omega_status": "planned",
+    "spec": "wiki/spec/language/numeric_values.md",
+    "task": null,
+    "summary": "Fixed-width integers from 65 to 4096 bits lower natively as stack-backed N-limb values with zero hidden allocation across all five hosted targets."
+  },
+  {
+    "area": "Core Language",
+    "name": "Unbounded mathematical integers (`i`/`u`)",
     "rust_status": "in_progress",
     "omega_status": "planned",
     "spec": "wiki/spec/language/numeric_values.md",
-    "task": "WIDTH-INDEXED-INTEGERS",
-    "summary": "Adding multiword native arithmetic without hidden allocation, unbounded mathematical `i`/`u`, and width-indexed domain families."
+    "task": "OPERATOR-MACHINE-SUPPLY",
+    "summary": "Implementing unbounded mathematical `i`/`u`, exact math `/`, quotient/remainder, and checked bridges."
   },
   {
     "area": "Proofs & Safety",
@@ -146,29 +155,29 @@
   {
     "area": "Proofs & Safety",
     "name": "Nested structural borrow views",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/language/ownership.md",
-    "task": "STRUCTURAL-BORROW-IDENTITY",
-    "summary": "Extending structural loans to nested slice views whose elements retain borrowed views through return and cleanup."
+    "task": null,
+    "summary": "Structural loans extend to owned-sequence `@[T]` views and nested borrowed element views through return, copy, and cleanup."
   },
   {
     "area": "Proofs & Safety",
     "name": "Multi-participant deadlock & atomic memory model",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/language/concurrency.md",
-    "task": "DEFAULT-SYNCHRONIZATION-CHECKING",
-    "summary": "Single-writer private atomic lock deadlock checks work; extending protocol proofs to multi-participant composition and timeouts."
+    "task": null,
+    "summary": "Default synchronization checking, cross-package deadlock/lock-order proofs, builtin atomic types, `AtomicBool` CAS, and generic-machine fences work across Psi and native."
   },
   {
     "area": "Proofs & Safety",
     "name": "Parameterized boundary services (`Sensor<Id>`)",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/language/effects.md",
-    "task": "APPLIED-BOUNDARY-SERVICE-REACH",
-    "summary": "Carrying parameterized boundary trait applications and callback result relations through package review."
+    "task": null,
+    "summary": "Parameterized boundary trait applications carry through resolution, specialization, package review, and native/Psi execution."
   },
   {
     "area": "Proofs & Safety",
@@ -209,11 +218,11 @@
   {
     "area": "Memory & Layouts",
     "name": "Checked assembly control flow & labels",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/language/assembly.md",
-    "task": "CHECKED-ASM-LABEL-CONTRACTS",
-    "summary": "Extending checked inline assembly to explicit conditional branches, backedges, and full Psi interpreter modeling."
+    "task": null,
+    "summary": "Explicit `asm machine` blocks with `transition ->` control flow and modeled Psi interpreter execution for system/control registers and descriptor tables."
   },
   {
     "area": "Memory & Layouts",
@@ -245,20 +254,20 @@
   {
     "area": "Build & Packages",
     "name": "Staged builds, delegated I/O & bundled packages",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/packages/staged_inputs.md",
-    "task": "STAGED-PACKAGE-INPUTS",
-    "summary": "Finishing successor Build directory handoff, `Source::Bundled` toolchain selection, and restricted build acceptance."
+    "task": null,
+    "summary": "Successor Build directory handoff, `Source::Bundled` toolchain selection, configurable diagnostic sink grants, nested builds, and UEFI designated contracts."
   },
   {
     "area": "Build & Packages",
     "name": "Host embedding & live provider replacement",
-    "rust_status": "in_progress",
+    "rust_status": "implemented",
     "omega_status": "planned",
     "spec": "wiki/spec/build/embedding.md",
-    "task": "EMBEDDING-SOURCE-TO-HOST",
-    "summary": "Finishing embedded entries, independent supplier exports, and runtime provider hot-swap."
+    "task": null,
+    "summary": "Embedded entries, independent supplier exports, core `Provider<R>`/`Provider::get`, and owner-loan retention across projected callables and runtime replacement."
   },
   {
     "area": "Targets & Self-Hosting",
@@ -284,7 +293,7 @@
     "rust_status": "implemented",
     "omega_status": "in_progress",
     "spec": "wiki/spec/build/compiler_request.md",
-    "task": "OMEGA-PRODUCT-COMPILER-SOURCE",
-    "summary": "Rust compiler serves as the reference compiler; Omega-written compiler under `source/` is closing frontend parity and self-rebuild."
+    "task": null,
+    "summary": "Rust compiler serves as the reference compiler; `source/application/construction` achieved bit-for-bit Gen1→Gen2→Gen3 Alpha self-rebuild, while peer bootstrap routes continue in `TASKS_BOOTSTRAP.md`."
   }
 ]
