@@ -353,10 +353,12 @@ impl OwedBuildRecheck {
     /// Build's charges, so the charges this recheck spent are validated here.
     pub fn settle(self) -> Result<CompileTimings, CompileFailure> {
         let checked = CheckedBuildRecheck::owed_to(&self.token, self.pending.join())?;
-        checked
-            .result?
-            .validate_charges()
-            .map_err(|reason| CompileFailure::from(vec![Diagnostic::error(reason)]))?;
+        checked.result?.validate_charges().map_err(|reason| {
+            CompileFailure::from(vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ])
+        })?;
         Ok(checked.timings)
     }
 }

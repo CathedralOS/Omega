@@ -117,10 +117,13 @@ impl LogicalSourceInventory {
         catalogue: &mut CompilationSources,
     ) -> Result<Self, Vec<Diagnostic>> {
         let inventory = filesystem.captured_files(root).map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "cannot discover logical modules in {}: {error}",
-                root.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot discover logical modules in {}: {error}",
+                    root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
         // Nested package owners come from the admitted graph, never from a
         // filename convention or a second package-discovery authority.
@@ -157,6 +160,7 @@ impl LogicalSourceInventory {
                             "cannot read captured logical source {}: {error}",
                             path.display()
                         ))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
                     })
             })
             .collect::<Result<Vec<_>, _>>()
@@ -181,10 +185,13 @@ impl LogicalSourceInventory {
             });
         }
         let count = u32::try_from(result.units.len()).map_err(|_| {
-            vec![Diagnostic::error(format!(
-                "{} holds more logical sources than discovery can index",
-                root.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "{} holds more logical sources than discovery can index",
+                    root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
         result.by_path = (0..count).collect();
         result.by_path.sort_by(|left, right| {

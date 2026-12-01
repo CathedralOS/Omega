@@ -67,16 +67,25 @@ impl PolicySource<'_> {
         let mut native_atoms = BTreeSet::new();
         let mut cited_services = Vec::new();
         for (machine, symbol) in elaboration.machines.iter() {
-            let body = module
-                .machine(machine)
-                .ok_or_else(|| vec![Diagnostic::error("package review lost a checked machine")])?;
+            let body = module.machine(machine).ok_or_else(|| {
+                vec![
+                    Diagnostic::error("package review lost a checked machine")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                ]
+            })?;
             let mut origins = Vec::new();
             for operation in body.operations() {
                 let Some((name, atoms)) =
                     terminal_semantics::storage::native_borrows::required_authority(
                         module, operation,
                     )
-                    .map_err(|detail| vec![Diagnostic::error(detail)])?
+                    .map_err(|detail| {
+                        vec![
+                            Diagnostic::error(detail).with_refusal_kind(
+                                diagnostics::BuildRefusalKind::PackageReviewInvalid,
+                            ),
+                        ]
+                    })?
                 else {
                     continue;
                 };
@@ -100,9 +109,12 @@ impl PolicySource<'_> {
         }
         let services = accepted.unsafe_services()?;
         for (boundary, symbol) in elaboration.boundaries.iter() {
-            let declaration = module
-                .boundary_machine(boundary)
-                .ok_or_else(|| vec![Diagnostic::error("package review lost a checked boundary")])?;
+            let declaration = module.boundary_machine(boundary).ok_or_else(|| {
+                vec![
+                    Diagnostic::error("package review lost a checked boundary")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                ]
+            })?;
             let atoms: Vec<_> = declaration
                 .published_service_ceiling
                 .iter()
@@ -124,18 +136,22 @@ impl PolicySource<'_> {
             }
         }
         for atom in native_atoms {
-            let service = module
-                .core_unsafe_service(atom)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            let service = module.core_unsafe_service(atom).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                ]
+            })?;
             cited_services.push(service.id);
         }
         cited_services.sort_unstable();
         cited_services.dedup();
         for index in 0..cited_services.len() {
             let service = module.service(cited_services[index]).ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "package review lost a checked Unsafe service",
-                )]
+                vec![
+                    Diagnostic::error("package review lost a checked Unsafe service")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                ]
             })?;
             cited_services.extend_from_slice(&service.parents);
         }
@@ -147,9 +163,10 @@ impl PolicySource<'_> {
             let ceiling = inputs
                 .dependency_max_reach(package, purpose, alias)
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "package audit lost an authored dependency ceiling",
-                    )]
+                    vec![
+                        Diagnostic::error("package audit lost an authored dependency ceiling")
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                    ]
                 })?;
             let mut admits = Vec::new();
             for (service, atom) in services.iter() {
@@ -158,9 +175,12 @@ impl PolicySource<'_> {
                     .service(service)
                     .and_then(|decl| module.identities.text(decl.identity))
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "package audit lost an authenticated Unsafe service",
-                        )]
+                        vec![
+                            Diagnostic::error("package audit lost an authenticated Unsafe service")
+                                .with_refusal_kind(
+                                    diagnostics::BuildRefusalKind::PackageReviewInvalid,
+                                ),
+                        ]
                     })?;
                 if ceiling.admits(canonical) {
                     admits.push(*atom);

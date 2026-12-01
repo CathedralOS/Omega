@@ -16,6 +16,7 @@ pub enum RefusalKind {
     Publication(PublicationRefusalKind),
     Driver(DriverRefusalKind),
     Native(NativeRefusalKind),
+    Build(BuildRefusalKind),
 }
 
 impl RefusalKind {
@@ -32,6 +33,7 @@ impl RefusalKind {
             Self::Publication(kind) => kind.identity(),
             Self::Driver(kind) => kind.identity(),
             Self::Native(kind) => kind.identity(),
+            Self::Build(kind) => kind.identity(),
         }
     }
 }
@@ -93,6 +95,12 @@ impl From<DriverRefusalKind> for RefusalKind {
 impl From<NativeRefusalKind> for RefusalKind {
     fn from(kind: NativeRefusalKind) -> Self {
         Self::Native(kind)
+    }
+}
+
+impl From<BuildRefusalKind> for RefusalKind {
+    fn from(kind: BuildRefusalKind) -> Self {
+        Self::Build(kind)
     }
 }
 
@@ -1305,6 +1313,50 @@ impl NativeRefusalKind {
     }
 }
 
+/// Structured Build evaluation, input assembly, package review, and product planning refusals
+/// produced under `source-rust/subsystems/compiler/build/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum BuildRefusalKind {
+    /// Evaluating a Build program, activating its value, or decoding its result failed.
+    BuildEvaluationInvalid,
+    /// Admitting a Build program, host tool, or provider execution failed.
+    BuildAdmissionInvalid,
+    /// Executing a Build action or activating a Build-produced value failed.
+    BuildExecutionInvalid,
+    /// Preparing or validating a Build filesystem scope or authority boundary failed.
+    FilesystemScopeInvalid,
+    /// Validating Build output custody, snapshot requests, or staged/captured trees failed.
+    OutputCustodyInvalid,
+    /// Constructing a package input, provider default, or provider selection failed.
+    PackageConstructionInvalid,
+    /// Loading, importing, binding, or consuming Build source inputs failed.
+    SourceImportInvalid,
+    /// Assembling Build source checkpoints, scoped sources, or toolchain inputs failed.
+    SourceAssemblyInvalid,
+    /// Reviewing package boundaries, exports, or dependency compatibility failed.
+    PackageReviewInvalid,
+    /// Planning a Product, Build source recheck, or project build target failed.
+    ProductPlanningInvalid,
+}
+
+impl BuildRefusalKind {
+    /// Stable machine-readable identifier for this Build refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::BuildEvaluationInvalid => "build:evaluation_invalid",
+            Self::BuildAdmissionInvalid => "build:admission_invalid",
+            Self::BuildExecutionInvalid => "build:execution_invalid",
+            Self::FilesystemScopeInvalid => "build:filesystem_scope_invalid",
+            Self::OutputCustodyInvalid => "build:output_custody_invalid",
+            Self::PackageConstructionInvalid => "build:package_construction_invalid",
+            Self::SourceImportInvalid => "build:source_import_invalid",
+            Self::SourceAssemblyInvalid => "build:source_assembly_invalid",
+            Self::PackageReviewInvalid => "build:package_review_invalid",
+            Self::ProductPlanningInvalid => "build:product_planning_invalid",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1528,6 +1580,27 @@ mod tests {
         assert_eq!(
             structured.refusal_kind.unwrap().identity(),
             "native:entry_root_missing"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn build_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("Build filesystem scope escapes the workspace root");
+        let structured = Diagnostic::error("Build filesystem scope escapes the workspace root")
+            .with_refusal_kind(BuildRefusalKind::FilesystemScopeInvalid);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Build(BuildRefusalKind::FilesystemScopeInvalid))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "build:filesystem_scope_invalid"
         );
 
         let mut plain_text = String::new();

@@ -16,17 +16,19 @@ pub(super) fn append_default_build(
     catalogue: &mut source_compiler::CompilationSources,
 ) -> Result<BuildSourceSelection, Vec<Diagnostic>> {
     let core = storage.core_capture().ok_or_else(|| {
-        vec![Diagnostic::error(
-            "default Build requires the captured core library",
-        )]
+        vec![
+            Diagnostic::error("default Build requires the captured core library")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+        ]
     })?;
     let source = core
         .tree()
         .read_to_string(Path::new("defaults/build.omg"))
         .map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "cannot read core's default Build: {error}"
-            ))]
+            vec![
+                Diagnostic::error(format!("cannot read core's default Build: {error}"))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+            ]
         })?;
     let admitted = storage.admit_source(
         SourceContents {
@@ -50,14 +52,16 @@ pub(super) fn append_default_build(
     let parsed =
         SourceInput([admitted].into_iter().collect()).append(&mut storage.syntax_trees, timings)?;
     let [unit] = parsed.sources.span_or_empty(parsed.batch) else {
-        return Err(vec![Diagnostic::error(
-            "parser lost the core default Build source",
-        )]);
+        return Err(vec![
+            Diagnostic::error("parser lost the core default Build source")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+        ]);
     };
     let [name] = unit.root_items.build_machines() else {
-        return Err(vec![Diagnostic::error(
-            "core's default Build must declare one free build machine",
-        )]);
+        return Err(vec![
+            Diagnostic::error("core's default Build must declare one free build machine")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+        ]);
     };
     let entry = source_text::SourceSpan::new(source_id, *name);
     storage.attach_parsed(parsed);
@@ -142,7 +146,7 @@ pub(super) fn append_build_prelude(
     if !package_requests.is_empty() {
         return Err(vec![Diagnostic::error(
             "the toolchain Build prelude imports only core, and one of its imports selects a package",
-        )]);
+        ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid)]);
     }
     // Build's directly available vocabulary includes real code namespaces.
     // Bind their admitted source identities directly to the Build stage.

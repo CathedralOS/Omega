@@ -13,10 +13,13 @@ pub(crate) struct GeneratedFile<'source> {
 impl<'source> GeneratedFile<'source> {
     pub fn source_text(&self) -> Result<&'source str, Vec<Diagnostic>> {
         std::str::from_utf8(self.source.bytes()).map_err(|_| {
-            vec![Diagnostic::error(format!(
-                "included generated source `{}` is not UTF-8 Omega source",
-                self.logical_path.display(),
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "included generated source `{}` is not UTF-8 Omega source",
+                    self.logical_path.display(),
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })
     }
 }
@@ -37,9 +40,10 @@ impl<'source> GeneratedFiles<'source> {
         sources: &'source [build_output::PackageGeneratedSource],
     ) -> Result<(), Vec<Diagnostic>> {
         let root = inputs.package_root(package).ok_or_else(|| {
-            vec![Diagnostic::error(
-                "generated files have no admitted package root",
-            )]
+            vec![
+                Diagnostic::error("generated files have no admitted package root")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
         let filesystem = inputs.source_filesystem();
         for source in sources {
@@ -51,10 +55,13 @@ impl<'source> GeneratedFiles<'source> {
                 || filesystem.exists(&logical_path)
                 || !self.occupied.insert((logical_path.clone(), scope))
             {
-                return Err(vec![Diagnostic::error(format!(
-                    "generated logical file `{}` collides with an existing source",
-                    filename.display(),
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "generated logical file `{}` collides with an existing source",
+                        filename.display(),
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
             }
             self.entries.push(GeneratedFile {
                 logical_path,
@@ -130,9 +137,10 @@ pub(crate) fn generated_file_path(
     source: &build_output::PackageGeneratedSource,
 ) -> Result<std::path::PathBuf, Vec<Diagnostic>> {
     let filename = std::str::from_utf8(source.relative_path()).map_err(|_| {
-        vec![Diagnostic::error(
-            "generated source path is not canonical UTF-8",
-        )]
+        vec![
+            Diagnostic::error("generated source path is not canonical UTF-8")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]
     })?;
     Ok(package_root
         .join(source_admission::GENERATED_SOURCE_DIRECTORY)

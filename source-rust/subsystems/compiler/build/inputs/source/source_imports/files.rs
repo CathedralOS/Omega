@@ -59,10 +59,12 @@ impl<'a> FileImport<'a> {
 
     fn error(&self, message: String) -> Vec<Diagnostic> {
         vec![
-            Diagnostic::error(message).with_source_span(source_text::SourceSpan::new(
-                self.source.source_id,
-                self.import.span,
-            )),
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
+                .with_source_span(source_text::SourceSpan::new(
+                    self.source.source_id,
+                    self.import.span,
+                )),
         ]
     }
 
@@ -282,15 +284,19 @@ pub(super) fn captured_file(
         .all(|component| matches!(component, std::path::Component::Normal(_)))
         || relative.extension().and_then(|value| value.to_str()) != Some("omg")
     {
-        return Err(vec![Diagnostic::error(
-            "a logical file must be a package-relative .omg filename",
-        )]);
+        return Err(vec![
+            Diagnostic::error("a logical file must be a package-relative .omg filename")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
     if !filesystem.has_captured_namespace(root) {
-        return Err(vec![Diagnostic::error(format!(
-            "logical file import requires an admitted capture for {}",
-            root.display()
-        ))]);
+        return Err(vec![
+            Diagnostic::error(format!(
+                "logical file import requires an admitted capture for {}",
+                root.display()
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
     let path = root.join(relative);
     let resolved = match filesystem.canonicalize(&path) {
@@ -304,17 +310,23 @@ pub(super) fn captured_file(
             return Ok(None);
         }
         Err(error) => {
-            return Err(vec![Diagnostic::error(format!(
-                "cannot resolve captured source {}: {error}",
-                path.display()
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "cannot resolve captured source {}: {error}",
+                    path.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
     };
     if !resolved.starts_with(root) {
-        return Err(vec![Diagnostic::error(format!(
-            "captured source {} resolves outside its package root",
-            path.display()
-        ))]);
+        return Err(vec![
+            Diagnostic::error(format!(
+                "captured source {} resolves outside its package root",
+                path.display()
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
     Ok(
         (resolved.extension().is_some_and(|ext| ext == "omg") && filesystem.is_file(&resolved))

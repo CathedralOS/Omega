@@ -56,7 +56,11 @@ impl PolicySource<'_> {
                         foreign_identities.insert(identity);
                     } else if let Some(service) = module
                         .retained_core_unsafe_service(UnsafeAtom::ForeignCodeExecution)
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?
+                        .map_err(|reason| {
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::BuildRefusalKind::PackageReviewInvalid,
+                            )]
+                        })?
                         && let Some(identity) = module.identities.text(service.identity)
                     {
                         foreign_identities.insert(identity.to_owned());
@@ -92,9 +96,12 @@ impl PolicySource<'_> {
         let mut matched: Vec<(BoundaryMachineId, symbols::SymbolHandle, bool, bool)> = Vec::new();
         let mut cited_services = Vec::new();
         for (boundary, symbol) in elaboration.boundaries.iter() {
-            let declaration = module
-                .boundary_machine(boundary)
-                .ok_or_else(|| vec![Diagnostic::error("package review lost a checked boundary")])?;
+            let declaration = module.boundary_machine(boundary).ok_or_else(|| {
+                vec![
+                    Diagnostic::error("package review lost a checked boundary")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                ]
+            })?;
             let mut loads = false;
             let mut foreign = false;
             for &service in &declaration.published_service_ceiling {
@@ -189,13 +196,27 @@ fn collect_boundary_call_paths(
         return Ok(vec![Vec::new(); targets.len()]);
     }
 
-    let analyses = terminal_semantics::ModuleAnalyses::new(module)
-        .map_err(|reason| vec![Diagnostic::error(reason.to_string())])?;
+    let analyses = terminal_semantics::ModuleAnalyses::new(module).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason.to_string())
+                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+        ]
+    })?;
     let program = analyses
         .bound_callable_values(&implementations)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-    let reached = reachable_callable_invocations(&program, roots.iter().copied())
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+            ]
+        })?;
+    let reached =
+        reachable_callable_invocations(&program, roots.iter().copied()).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+            ]
+        })?;
 
     let mut edges: BTreeMap<Callable, BTreeSet<Callable>> = BTreeMap::new();
     for row in &reached.invocations {
@@ -247,9 +268,12 @@ fn collect_boundary_call_paths(
                         Callable::Boundary(id) => elaboration.boundaries.get(id),
                     }
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "package review lost a callable on a native execution path",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "package review lost a callable on a native execution path",
+                            )
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                        ]
                     })?;
                     named.push(input.nominal(*symbol)?);
                 }

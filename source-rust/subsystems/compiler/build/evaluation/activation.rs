@@ -188,9 +188,12 @@ impl ReturnedBuild {
         for request in &self.validation_requests {
             let mut subject = resolve(&self.requests, request)?;
             if subject.purpose != request.purpose() {
-                return Err(vec![diagnostics::Diagnostic::error(
-                    "validation subject changed its registration purpose",
-                )]
+                return Err(vec![
+                    diagnostics::Diagnostic::error(
+                        "validation subject changed its registration purpose",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                ]
                 .into());
             }
             // A preparation's immediate consumer is the interpreter for the successor.
@@ -410,7 +413,8 @@ impl TerminalBuildHost {
         >,
     ) -> Result<TerminalBuildActivation, crate::CompileFailure> {
         let refuse = |reason: String| {
-            let mut error = diagnostics::Diagnostic::error(reason);
+            let mut error = diagnostics::Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid);
             error.source_span = self
                 .accepted
                 .source()
@@ -730,7 +734,10 @@ impl TerminalBuildActivation {
         additional_work: u64,
     ) -> Result<TerminalBuildStep, Box<diagnostics::Diagnostic>> {
         fn refusal(reason: impl Into<String>) -> Box<diagnostics::Diagnostic> {
-            Box::new(diagnostics::Diagnostic::error(reason))
+            Box::new(
+                diagnostics::Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+            )
         }
 
         match self.state {
@@ -813,7 +820,8 @@ impl TerminalBuildActivation {
             _ => None,
         };
         if let Some((machine, operation, message)) = site {
-            let mut diagnostic = diagnostics::Diagnostic::error(message);
+            let mut diagnostic = diagnostics::Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid);
             let accepted = &self.host.accepted;
             if let Some(files) = accepted.source().symbols.source_map() {
                 // Build services run in toolchain helpers. Walk the actual callers
@@ -840,6 +848,7 @@ impl TerminalBuildActivation {
             return diagnostic;
         }
         diagnostics::Diagnostic::error(describe(error))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)
     }
 
     pub fn complete(mut self) -> Result<ReturnedBuild, String> {

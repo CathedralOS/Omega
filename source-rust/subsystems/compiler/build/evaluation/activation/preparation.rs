@@ -309,5 +309,8 @@ fn executable_selection_in_artifact_only(completed: &crate::ReturnedBuild) -> Op
 
 fn failed(name: &str, reason: &str) -> Vec<Diagnostic> {
     let message = format!("Terminal Build `{name}` failed: {reason}");
-    vec![Diagnostic::error(message)]
+    vec![
+        Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+    ]
 }

@@ -38,6 +38,7 @@ impl AdmittedFileAlias<'_> {
     fn error(&self, message: String) -> Vec<Diagnostic> {
         vec![
             Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
                 .with_source_span(source_text::SourceSpan::new(self.source, self.span)),
         ]
     }
@@ -104,9 +105,12 @@ fn bind_admitted(
         if !owners.contains(&owner) {
             continue;
         }
-        let logical = file
-            .logical_filename()
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let logical = file.logical_filename().map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
+        })?;
         let files = selected.entry(owner).or_insert_with(|| SelectedFiles {
             root: &file.package_root,
             by_filename: BTreeMap::new(),
@@ -116,9 +120,12 @@ fn bind_admitted(
             .insert(PathBuf::from(&logical), file)
             .is_some()
         {
-            return Err(vec![Diagnostic::error(format!(
-                "more than one source was admitted as logical file `{logical}`"
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "more than one source was admitted as logical file `{logical}`"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
     }
     let mut bindings = Vec::new();
@@ -186,6 +193,9 @@ pub(crate) fn build_product_file_imports(
                     core_relative_path(path).map_err(|reason| {
                         vec![
                             Diagnostic::error(reason)
+                                .with_refusal_kind(
+                                    diagnostics::BuildRefusalKind::SourceImportInvalid,
+                                )
                                 .with_source_span(source.source_span(import.span)),
                         ]
                     })?,

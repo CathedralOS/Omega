@@ -87,9 +87,10 @@ pub(crate) fn admit_build_program(
         .symbol_source_span(machine_symbol)
         .filter(|span| span.source_id == source.source_id())
         .ok_or_else(|| {
-            vec![Diagnostic::error(
-                "Build entry differs from its source-owned selection",
-            )]
+            vec![
+                Diagnostic::error("Build entry differs from its source-owned selection")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+            ]
         })?;
     let _ = entry_span;
     let mut filesystem_scope = filesystem_scope.clone();
@@ -99,9 +100,12 @@ pub(crate) fn admit_build_program(
     let build_authority = providers.selection_scope(DependencyPurpose::Build);
     let product_authority = providers.selection_scope(DependencyPurpose::Product);
     let selections = produced.source_selections().ok_or_else(|| {
-        vec![Diagnostic::error(
-            "Build invocation has no source-owned declaration-selection companion",
-        )]
+        vec![
+            Diagnostic::error(
+                "Build invocation has no source-owned declaration-selection companion",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+        ]
     })?;
     selections
         .admit(
@@ -116,9 +120,10 @@ pub(crate) fn admit_build_program(
             },
         )
         .map_err(|reason| {
-            vec![Diagnostic::error(format!(
-                "Build declaration-selection admission: {reason}"
-            ))]
+            vec![
+                Diagnostic::error(format!("Build declaration-selection admission: {reason}"))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+            ]
         })?;
     let providers = providers
         .admit(

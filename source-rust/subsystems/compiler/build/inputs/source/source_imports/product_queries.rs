@@ -400,7 +400,7 @@ impl ProductQueryInputs {
                 vec![Diagnostic::error(format!(
                     "dependency `{}` has no immutable resolution for the anonymous Build product",
                     edge.alias,
-                ))]
+                )).with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)]
             })?;
             Ok(ResolvedEdge {
                 purpose,
@@ -428,9 +428,10 @@ impl ProductQueryInputs {
                 .filesystem
                 .join_captures(graph.source_filesystem())
                 .map_err(|error| {
-                    vec![Diagnostic::error(format!(
-                        "cannot join query source snapshots: {error}"
-                    ))]
+                    vec![
+                        Diagnostic::error(format!("cannot join query source snapshots: {error}"))
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]
                 })?;
             storage.register_package_graph(graph);
             storage
@@ -446,7 +447,12 @@ impl ProductQueryInputs {
                         .iter()
                         .map(|dependency| (dependency.alias.clone(), dependency.inputs.root())),
                 )
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]
+                })?;
         }
         Ok(())
     }
@@ -543,10 +549,13 @@ impl ProductQueryInputs {
         let mut validated = Vec::with_capacity(frontier.len());
         for (path, scope) in frontier {
             let canonical = storage.filesystem.canonicalize(&path).map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "cannot load Product query source {}: {error}",
-                    path.display()
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "cannot load Product query source {}: {error}",
+                        path.display()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
             })?;
             let local = canonical.starts_with(storage.default_package_root());
             let package = self
@@ -557,9 +566,10 @@ impl ProductQueryInputs {
                 && !canonical.starts_with(&core)
                 && !storage.is_installed_source(&canonical)
             {
-                return Err(vec![Diagnostic::error(
-                    "Product query source escapes its admitted source frontier",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("Product query source escapes its admitted source frontier")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
             }
             if self.graphs().any(|inputs| {
                 inputs.package_for_source(&canonical).is_some_and(|owner| {
@@ -567,10 +577,13 @@ impl ProductQueryInputs {
                         && inputs.dependency_build_file(owner, &canonical)
                 })
             }) {
-                return Err(vec![Diagnostic::error(format!(
-                    "Product query cannot import dependency Build entry {}",
-                    canonical.display()
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "Product query cannot import dependency Build entry {}",
+                        canonical.display()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
             }
             validated.push((canonical, scope));
         }

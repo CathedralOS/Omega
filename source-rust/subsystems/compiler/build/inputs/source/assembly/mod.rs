@@ -106,14 +106,20 @@ impl AssembledSyntax {
         owner
             .check_only_stage(self.build_stage_source()?)
             .map(Some)
-            .map_err(|reason| vec![Diagnostic::error(reason)])
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+                ]
+            })
     }
 
     pub fn build_stage_source(&self) -> Result<source_compiler::BuildStageSource, Vec<Diagnostic>> {
         let selection = self.build_source.ok_or_else(|| {
-            vec![Diagnostic::error(
-                "Build stage requires a selected declaration",
-            )]
+            vec![
+                Diagnostic::error("Build stage requires a selected declaration")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+            ]
         })?;
         Ok(source_compiler::BuildStageSource {
             parsed: self.parsed.clone(),
@@ -127,9 +133,10 @@ impl AssembledSyntax {
     /// stage so a Build recheck never parses or types `Product` files.
     pub fn build_scope_stage_inputs(&self) -> Result<BuildScopeStageInputs, Vec<Diagnostic>> {
         let selection = self.build_source.ok_or_else(|| {
-            vec![Diagnostic::error(
-                "Build stage requires a selected declaration",
-            )]
+            vec![
+                Diagnostic::error("Build stage requires a selected declaration")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+            ]
         })?;
         let mut files = (*self.parsed.files).clone();
         files.retain_selected_sources(|file| {
@@ -259,25 +266,26 @@ impl ImmutableSourceParseCheckpoint {
         let own_files = product
             .as_ref()
             .map_or(&[][..], |product| product.generated);
-        let generated_source_custody = match package_inputs {
-            Some(package_inputs) => admit_generated_files(
-                &mut source_storage,
-                &mut imports,
-                GeneratedFiles::for_package(package_inputs, own_files, source_scope)?,
-                SourceRouting::Compilation {
-                    package_inputs: Some(package_inputs),
-                    phase: PackageImportPhase::FrozenView,
-                },
-                timings,
-                catalogue,
-            )?,
-            None if !own_files.is_empty() => {
-                return Err(vec![Diagnostic::error(
+        let generated_source_custody =
+            match package_inputs {
+                Some(package_inputs) => admit_generated_files(
+                    &mut source_storage,
+                    &mut imports,
+                    GeneratedFiles::for_package(package_inputs, own_files, source_scope)?,
+                    SourceRouting::Compilation {
+                        package_inputs: Some(package_inputs),
+                        phase: PackageImportPhase::FrozenView,
+                    },
+                    timings,
+                    catalogue,
+                )?,
+                None if !own_files.is_empty() => {
+                    return Err(vec![Diagnostic::error(
                     "generated-source final compilation requires package-aware source custody",
-                )]);
-            }
-            None => Vec::new(),
-        };
+                ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid)]);
+                }
+                None => Vec::new(),
+            };
         let seed_product_subject = deferred_product.is_none()
             && package_inputs.is_some()
             && product
@@ -441,9 +449,12 @@ impl ImmutableSourceParseCheckpoint {
                 .sources
                 .get(original.source_id())
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "source preparation lost its authored Build source",
-                    )]
+                    vec![
+                        Diagnostic::error("source preparation lost its authored Build source")
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::SourceAssemblyInvalid,
+                            ),
+                    ]
                 })?;
             self.build_source = Some(
                 source_storage
@@ -451,9 +462,14 @@ impl ImmutableSourceParseCheckpoint {
                     .rejoined_source_id(file)
                     .map(|source_id| original.rejoined(source_id))
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "selected Build source has no admitted consumer correspondence",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "selected Build source has no admitted consumer correspondence",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::SourceAssemblyInvalid,
+                            ),
+                        ]
                     })?,
             );
         }

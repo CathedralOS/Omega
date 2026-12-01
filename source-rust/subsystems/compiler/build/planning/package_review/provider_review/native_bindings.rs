@@ -128,7 +128,13 @@ pub(in crate::planning::package_review) fn prepare(
             if supply.selection.subject == declaration.slot
                 && supply
                     .materialization_for(source, declaration.requirement)
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?
+                    .map_err(|reason| {
+                        vec![
+                            Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::BuildRefusalKind::PackageReviewInvalid,
+                            ),
+                        ]
+                    })?
                     .as_ref()
                     == Some(origin)
             {
@@ -306,6 +312,7 @@ pub(in crate::planning::package_review) fn prepare(
             Diagnostic::error(format!(
                 "package review omitted the Build binding for native requirement `{name}`"
             ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid)
             .with_source_span(missing.selection.source_span),
         ]);
     }

@@ -17,7 +17,7 @@ pub(super) fn settle_build_output_obligations(
         if obligation.root() != BUILD_OUTPUT_ROOT_IDENTITY {
             return Err(vec![Diagnostic::error(format!(
                 "build-time evaluation of `{machine_name}` issued required output `{name}` outside the compiler-issued Output root"
-            ))]);
+            )).with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid)]);
         }
         let filesystem_authority::BuildOutputObligationState::Completed {
             receipt: receipt_index,
@@ -38,34 +38,36 @@ pub(super) fn settle_build_output_obligations(
                     unreachable!("completed obligations settle")
                 }
             };
-            return Err(vec![Diagnostic::error(message)]);
+            return Err(vec![Diagnostic::error(message).with_refusal_kind(
+                diagnostics::BuildRefusalKind::OutputCustodyInvalid,
+            )]);
         };
         let Some(receipt) = receipts.get(*receipt_index) else {
             return Err(vec![Diagnostic::error(format!(
                 "build-time evaluation of `{machine_name}` issued no completion receipt for required output `{name}`"
-            ))]);
+            )).with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid)]);
         };
         if receipt.obligation() != index || receipt.root() != obligation.root() {
             return Err(vec![Diagnostic::error(format!(
                 "build-time evaluation of `{machine_name}` completed required output `{name}` against a different output than it declared"
-            ))]);
+            )).with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid)]);
         }
         if !obligation.post_completion_mutations().is_empty() {
             return Err(vec![Diagnostic::error(format!(
                 "required output `{name}` of `{machine_name}` was mutated after its completion was accepted"
-            ))]);
+            )).with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid)]);
         }
         match staged_output_tree.and_then(|tree| tree.sealed_entry(receipt.relative_path())) {
             Some(entry) if matches!(entry.kind(), BuildStagedOutputEntryKind::File { .. }) => {}
             Some(_) => {
                 return Err(vec![Diagnostic::error(format!(
                     "required output `{name}` of `{machine_name}` is not a sealed regular file in staged-output custody"
-                ))]);
+                )).with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid)]);
             }
             None => {
                 return Err(vec![Diagnostic::error(format!(
                     "required output `{name}` of `{machine_name}` was completed without sealed staged-output custody"
-                ))]);
+                )).with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid)]);
             }
         }
         settlements.push(BuildRequiredOutputSettlement {
@@ -74,7 +76,7 @@ pub(super) fn settle_build_output_obligations(
             sealed_attempt_ordinal: u64::try_from(receipt.sealed_at()).map_err(|_| {
                 vec![Diagnostic::error(format!(
                     "build-time evaluation of `{machine_name}` produced a sealed-output ordinal outside canonical u64"
-                ))]
+                )).with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid)]
             })?,
         });
     }

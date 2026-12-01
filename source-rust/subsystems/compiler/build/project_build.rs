@@ -42,9 +42,12 @@ pub trait PlanningServices {
         _activation: &TerminalBuildActivation,
         _request: &BuildProductQuery,
     ) -> Result<Vec<ProductQueryDependency>, CompileFailure> {
-        Err(vec![Diagnostic::error(
-            "Build requested a Product description without a granted query service",
-        )]
+        Err(vec![
+            Diagnostic::error(
+                "Build requested a Product description without a granted query service",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+        ]
         .into())
     }
 
@@ -53,9 +56,12 @@ pub trait PlanningServices {
         _activation: &TerminalBuildActivation,
         _request: &BuildDependencyPreparation,
     ) -> Result<ProductQueryDependency, CompileFailure> {
-        Err(vec![Diagnostic::error(
-            "Build requested dependency preparation without a granted dependency service",
-        )]
+        Err(vec![
+            Diagnostic::error(
+                "Build requested dependency preparation without a granted dependency service",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+        ]
         .into())
     }
 
@@ -395,7 +401,10 @@ impl ReturnedPlanningStage {
         };
         verify().map_err(|reason| {
             CompileFailure::source_completion(
-                vec![Diagnostic::error(reason)],
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ],
                 self.evaluation.source_completion_accounting().clone(),
             )
         })?;
@@ -578,8 +587,9 @@ fn run(
 }
 
 fn refusal(reason: String) -> CompileFailure {
-    vec![Diagnostic::error(format!(
-        "Build activation failed: {reason}"
-    ))]
+    vec![
+        Diagnostic::error(format!("Build activation failed: {reason}"))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+    ]
     .into()
 }

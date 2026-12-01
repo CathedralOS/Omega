@@ -321,8 +321,12 @@ impl BuildProviderScope {
                 (Some(targets), Some(layouts))
             };
 
-        let program = terminal_interpreter::TerminalProgram::borrow(artifact)
-            .map_err(|error| vec![diagnostics::Diagnostic::error(error.to_string())])?;
+        let program = terminal_interpreter::TerminalProgram::borrow(artifact).map_err(|error| {
+            vec![
+                diagnostics::Diagnostic::error(error.to_string())
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+            ]
+        })?;
         let mut supplies = program
             .admit_runtime_supplies(terminal_interpreter::TerminalRuntimeSupplyRequest {
                 installation: Some(&checked),
@@ -429,7 +433,7 @@ impl BuildProviderScope {
             Diagnostic::error(format!(
                 "Build requires `{}` before entry; no interpreter provider or host binding was supplied",
                 requirement.unwrap_or("<unknown boundary>"),
-            ))
+            )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
         }).collect();
         if !errors.is_empty() {
             return Err(errors);
@@ -457,5 +461,8 @@ impl BuildProviderScope {
 }
 
 fn failure(reason: impl Into<String>) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(reason)]
+    vec![
+        Diagnostic::error(reason)
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+    ]
 }

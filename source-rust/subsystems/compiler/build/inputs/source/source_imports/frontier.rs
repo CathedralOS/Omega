@@ -94,7 +94,12 @@ impl SourceStorage {
     fn bind_product_owner(&mut self, owner: PackageKeyIdentity) -> Result<(), Vec<Diagnostic>> {
         self.sources
             .bind_anonymous_owner(&self.default_package_root, owner)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?;
         self.default_package_identity = Some(owner);
         for root in &mut self.package_roots {
             if root.root == self.default_package_root && root.identity.is_none() {
@@ -112,52 +117,63 @@ impl SourceStorage {
     ) -> Result<(), Vec<Diagnostic>> {
         let root = super::bundled_core_root()?;
         if capture.canonical_live_root() != root {
-            return Err(vec![Diagnostic::error(
-                "toolchain capture is not the admitted core root",
-            )]);
+            return Err(vec![
+                Diagnostic::error("toolchain capture is not the admitted core root")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
         if self
             .core_capture
             .as_ref()
             .is_some_and(|original| original != capture)
         {
-            return Err(vec![Diagnostic::error(
-                "toolchain capture differs from the receiving captured core",
-            )]);
+            return Err(vec![
+                Diagnostic::error("toolchain capture differs from the receiving captured core")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
         for file in self
             .sources
             .selected_files()
             .filter(|file| file.path.starts_with(&root))
         {
-            let relative = file
-                .path
-                .strip_prefix(&root)
-                .map_err(|_| vec![Diagnostic::error("core source escaped its admitted root")])?;
+            let relative = file.path.strip_prefix(&root).map_err(|_| {
+                vec![
+                    Diagnostic::error("core source escaped its admitted root")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?;
             if file.origin != core_source_origin(&root, &file.path)
                 || file.package_identity.is_some()
                 || capture.tree().read_to_string(relative).ok().as_deref()
                     != Some(file.source.as_ref())
             {
-                return Err(vec![Diagnostic::error(
-                    "already parsed core source differs from its admitted toolchain capture",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "already parsed core source differs from its admitted toolchain capture",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
             }
         }
         let mut supplier_filesystem = source_acquisition::capture::SourceFileSystem::new();
         supplier_filesystem
             .add_capture(root.clone(), capture.tree().clone())
             .map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "cannot retain toolchain source capture: {error}"
-                ))]
+                vec![
+                    Diagnostic::error(format!("cannot retain toolchain source capture: {error}"))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
             })?;
         self.filesystem
             .join_captures(&supplier_filesystem)
             .map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "toolchain capture conflicts with the receiving source capture: {error}"
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "toolchain capture conflicts with the receiving source capture: {error}"
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
             })?;
         self.core_capture = Some(capture.clone());
         Ok(())
@@ -265,10 +281,13 @@ impl SourceStorage {
             )
             .collect::<std::collections::HashSet<_>>();
         let mut paths = self.filesystem.captured_files(root).map_err(|reason| {
-            vec![Diagnostic::error(format!(
-                "cannot enumerate Product subject {}: {reason}",
-                root.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot enumerate Product subject {}: {reason}",
+                    root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
         paths.retain(|path| {
             path.extension().is_some_and(|extension| extension == "omg")
@@ -315,7 +334,7 @@ impl SourceStorage {
         if package_inputs.is_some() && source_capture.is_some() {
             return Err(vec![Diagnostic::error(
                 "source preparation cannot combine an unbound capture with a supplied package graph",
-            )]);
+            ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)]);
         }
         let core_root = super::bundled_core_root()?;
         let mut storage = match package_inputs {
@@ -349,17 +368,23 @@ impl SourceStorage {
                     .filesystem
                     .add_capture(root, captured.tree().clone())
                     .map_err(|error| {
-                        vec![Diagnostic::error(format!(
-                            "cannot mount anonymous source capture: {error}"
-                        ))]
+                        vec![
+                            Diagnostic::error(format!(
+                                "cannot mount anonymous source capture: {error}"
+                            ))
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                        ]
                     })?;
                 // Ask the mounted view rather than compare path prefixes: the
                 // requested root may name the canonical capture through a host
                 // link or the other Windows prefix spelling.
                 if source_capture.is_some() && !storage.filesystem.routes_into_capture(root_path) {
-                    return Err(vec![Diagnostic::error(
-                        "compilation root is outside its acquired source capture",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error(
+                            "compilation root is outside its acquired source capture",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]);
                 }
                 storage.sources = catalogue.begin_selection();
                 storage.anonymous_capture = Some(captured.tree().clone());
@@ -388,7 +413,12 @@ impl SourceStorage {
         &mut self,
         inputs: &crate::PackageCompilationInputs,
     ) -> Result<(), Vec<Diagnostic>> {
-        let refuse = |reason| vec![Diagnostic::error(reason)];
+        let refuse = |reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
+        };
         if self
             .default_package_identity
             .is_some_and(|owner| owner != inputs.root())
@@ -474,9 +504,14 @@ impl SourceStorage {
                 && file.package_root == self.default_package_root
                 && file.package_identity == self.default_package_identity
             {
-                let current = catalogue
-                    .admit_source_occurrence(&mut self.sources, file)
-                    .map_err(|message| vec![Diagnostic::error(message)])?;
+                let current =
+                    catalogue
+                        .admit_source_occurrence(&mut self.sources, file)
+                        .map_err(|message| {
+                            vec![Diagnostic::error(message).with_refusal_kind(
+                                diagnostics::BuildRefusalKind::SourceImportInvalid,
+                            )]
+                        })?;
                 source_admission::LoadedSource {
                     source_id: current.source_id,
                     path: current.path.clone(),
@@ -498,7 +533,12 @@ impl SourceStorage {
             };
             self.sources
                 .retain_source_rejoin(file.source_id, current.source_id)
-                .map_err(|message| vec![Diagnostic::error(message)])?;
+                .map_err(|message| {
+                    vec![
+                        Diagnostic::error(message)
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]
+                })?;
             correspondence.push((file.source_id, current.source_id));
             admitted.push(current);
         }
@@ -507,13 +547,21 @@ impl SourceStorage {
                 .iter()
                 .find_map(|(old, current)| (*old == preceding).then_some(*current))
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "consumer source cohort lost an admitted source correspondence",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "consumer source cohort lost an admitted source correspondence",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]
                 })?;
             self.sources
                 .retain_source_rejoin(original, selected)
-                .map_err(|message| vec![Diagnostic::error(message)])?;
+                .map_err(|message| {
+                    vec![
+                        Diagnostic::error(message)
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]
+                })?;
         }
         self.syntax_trees = if admitted.is_empty() {
             SourceSyntax::default()
@@ -522,9 +570,12 @@ impl SourceStorage {
                 .iter()
                 .find_map(|(original, current)| (*original == primary_source).then_some(*current))
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "consumer cohort lost its parser's primary source coordinate",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "consumer cohort lost its parser's primary source coordinate",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]
                 })?;
             SourceSyntax::new(primary)
         };
@@ -555,25 +606,37 @@ impl SourceStorage {
                 continue;
             }
             let path = self.filesystem.canonicalize(&file.path).map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "cannot resolve anonymous source {}: {error}",
-                    file.path.display()
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "cannot resolve anonymous source {}: {error}",
+                        file.path.display()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
             })?;
             if !path.starts_with(&self.default_package_root) {
-                return Err(vec![Diagnostic::error(format!(
-                    "source {} has no supplied owner outside the anonymous capture",
-                    file.path.display()
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "source {} has no supplied owner outside the anonymous capture",
+                        file.path.display()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
             }
         }
         let core = self.core_capture.as_ref().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "anonymous source capture lost its core dependency",
-            )]
+            vec![
+                Diagnostic::error("anonymous source capture lost its core dependency")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
         let core_identity = crate::source::anonymous_owner::core_snapshot_identity(core.tree())
-            .map_err(|message| vec![Diagnostic::error(message)])?;
+            .map_err(|message| {
+                vec![
+                    Diagnostic::error(message)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?;
         let contracts = crate::toolchain_source_identities(
             self.sources
                 .selected_files()
@@ -626,10 +689,13 @@ impl SourceStorage {
         kind: InstalledSourceKind,
     ) -> Result<PathBuf, Vec<Diagnostic>> {
         let refuse = |error| {
-            vec![Diagnostic::error(format!(
-                "cannot capture installed source root {}: {error}",
-                root.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot capture installed source root {}: {error}",
+                    root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         };
         if let Some(existing) = self.check_installed_root_slot(root, kind, &refuse)? {
             return Ok(existing);
@@ -646,10 +712,13 @@ impl SourceStorage {
         kind: InstalledSourceKind,
     ) -> Result<PathBuf, Vec<Diagnostic>> {
         let refuse = |error| {
-            vec![Diagnostic::error(format!(
-                "cannot capture installed source root {}: {error}",
-                root.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot capture installed source root {}: {error}",
+                    root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         };
         if let Some(existing) = self.check_installed_root_slot(root, kind, &refuse)? {
             return Ok(existing);
@@ -696,10 +765,13 @@ impl SourceStorage {
         root: &Path,
     ) -> Result<PathBuf, Vec<Diagnostic>> {
         let refuse = |error: String| {
-            vec![Diagnostic::error(format!(
-                "cannot authenticate installed source tree {}: {error}",
-                root.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot authenticate installed source tree {}: {error}",
+                    root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         };
         let capture = source_acquisition::local::operations::capture_local_source_input(
             root,
@@ -723,11 +795,14 @@ impl SourceStorage {
         for (_, package) in inputs.packages() {
             for (contract, _) in &self.installed_roots.dirs {
                 if package.starts_with(contract) || contract.starts_with(package) {
-                    return Err(vec![Diagnostic::error(format!(
-                        "package source {} overlaps already-issued installed root {}",
-                        package.display(),
-                        contract.display()
-                    ))]);
+                    return Err(vec![
+                        Diagnostic::error(format!(
+                            "package source {} overlaps already-issued installed root {}",
+                            package.display(),
+                            contract.display()
+                        ))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]);
                 }
             }
         }
@@ -799,7 +874,12 @@ impl SourceStorage {
                 resolution_stratum,
                 contents.scope,
             )
-            .map_err(|message| vec![Diagnostic::error(message)])?;
+            .map_err(|message| {
+                vec![
+                    Diagnostic::error(message)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?;
         Ok(source_admission::LoadedSource {
             source_id: admitted.source_id,
             path: admitted.path.clone(),
@@ -950,10 +1030,13 @@ pub(crate) fn validate_package_source_frontier(
         let canonical = match source_storage.filesystem.canonicalize(&source) {
             Ok(canonical) => canonical,
             Err(error) => {
-                diagnostics.push(Diagnostic::error(format!(
-                    "failed to canonicalize package source {} before loading: {error}",
-                    source.display()
-                )));
+                diagnostics.push(
+                    Diagnostic::error(format!(
+                        "failed to canonicalize package source {} before loading: {error}",
+                        source.display()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                );
                 continue;
             }
         };
@@ -964,18 +1047,24 @@ pub(crate) fn validate_package_source_frontier(
         }
 
         let Some(owner) = package_inputs.package_for_source(&canonical) else {
-            diagnostics.push(Diagnostic::error(format!(
-                "package source {} escapes every reconciled source root",
-                canonical.display()
-            )));
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "package source {} escapes every reconciled source root",
+                    canonical.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            );
             continue;
         };
         if owner != package_inputs.root() && package_inputs.dependency_build_file(owner, &canonical)
         {
-            diagnostics.push(Diagnostic::error(format!(
-                "dependency build file {} may not join the compiled program",
-                canonical.display()
-            )));
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "dependency build file {} may not join the compiled program",
+                    canonical.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            );
             continue;
         }
         validated.push((canonical, scope));

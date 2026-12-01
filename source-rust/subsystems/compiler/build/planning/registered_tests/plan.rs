@@ -122,9 +122,12 @@ impl PlannedTest {
             if !root.inputs.private_filesystem
                 && (!root.inputs.files.is_empty() || !root.expected.files.is_empty())
             {
-                return Err(vec![Diagnostic::error(
-                    "declared test files need a filesystem backing for this invocation",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "declared test files need a filesystem backing for this invocation",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]);
             }
             let mut native_target = stage.native_target(target, assumptions.to_vec())?;
             native_target.isolated_execution_grant =
@@ -154,13 +157,19 @@ impl PlannedTest {
             let report = match (compile_native, result.artifact) {
                 (true, Artifact::Native(product)) | (false, Artifact::Runtime(product)) => product,
                 _ => {
-                    return Err(vec![Diagnostic::error(
+                    return Err(
+                        vec![Diagnostic::error(
                         "compiler returned a product that does not match the registered test plan",
-                    )]);
+                    ).with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)],
+                    );
                 }
             };
-            let bindings =
-                bindings::describe(&report).map_err(|reason| vec![Diagnostic::error(reason)])?;
+            let bindings = bindings::describe(&report).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
+            })?;
             Ok(PreparedProduct { report, bindings })
         };
         let product = prepare();
@@ -231,7 +240,8 @@ impl PlannedTest {
             Err(reason) => Diagnostic::error(format!(
                 "{name} {reason} (target `{}`)",
                 self.target.target_name()
-            )),
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
         }]
     }
 }

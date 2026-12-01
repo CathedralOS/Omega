@@ -161,7 +161,7 @@ impl PolicySource<'_> {
                         "package review expected one checked body for public callable `{}`, found {}",
                         identity.path,
                         end - first,
-                    ));
+                    )).with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid);
                     diagnostic.source_span = self
                         .typed()
                         .symbols

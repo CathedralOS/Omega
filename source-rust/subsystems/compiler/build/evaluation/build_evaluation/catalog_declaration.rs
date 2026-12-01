@@ -33,7 +33,7 @@ impl PreparedBuildEvaluation {
             CompileFailure::source_completion(
                 vec![Diagnostic::error(
                     "workspace catalog requires the Build's original unbound source acquisition",
-                )],
+                ).with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)],
                 self.source_completion_accounting.clone(),
             )
         })
@@ -47,9 +47,10 @@ impl PreparedBuildEvaluation {
         let capture = self.require_catalog_acquisition(returned)?;
         let declaration = returned.declaration().cloned().ok_or_else(|| {
             CompileFailure::source_completion(
-                vec![Diagnostic::error(
-                    "source Build returned no named declaration",
-                )],
+                vec![
+                    Diagnostic::error("source Build returned no named declaration")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                ],
                 self.source_completion_accounting.clone(),
             )
         })?;
@@ -71,9 +72,10 @@ impl PreparedBuildEvaluation {
             evaluated.configuration.project_declaration.as_ref()
         else {
             return Err(CompileFailure::source_completion(
-                vec![Diagnostic::error(
-                    "source catalog requires a completed workspace declaration",
-                )],
+                vec![
+                    Diagnostic::error("source catalog requires a completed workspace declaration")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                ],
                 evaluated.source_completion_accounting,
             ));
         };
