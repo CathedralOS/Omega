@@ -64,9 +64,12 @@ pub(crate) fn prepare<'input>(
             .iter()
             .find(|row| row.machine == entry && row.position == initializer.position)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "private entry RAM initializer answers no declared entry position",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "private entry RAM initializer answers no declared entry position",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PrivateEntryRamInvalid),
+                ]
             })?;
         let recipe = psi_entry_memory::admit_private_entry_ram(
             artifact.view(),
@@ -77,7 +80,12 @@ pub(crate) fn prepare<'input>(
                 contents: initializer.contents.clone(),
             },
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PrivateEntryRamInvalid),
+            ]
+        })?;
         recipes.push(recipe);
     }
     Ok(PreparedNativeCompilation {
@@ -95,9 +103,10 @@ fn validate_installation_environment_inputs(
     assumptions: &[InstallationEnvironmentAssumption],
 ) -> Result<(), Vec<Diagnostic>> {
     let fail = |reason: &str| {
-        vec![Diagnostic::error(format!(
-            "installation environment assumption: {reason}"
-        ))]
+        vec![
+            Diagnostic::error(format!("installation environment assumption: {reason}"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::InstallationAssumptionInvalid),
+        ]
     };
     let module = artifact.semantic_module();
     let mut bootstrap = std::collections::BTreeSet::new();

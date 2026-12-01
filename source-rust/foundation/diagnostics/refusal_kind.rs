@@ -15,6 +15,7 @@ pub enum RefusalKind {
     Checking(CheckingRefusalKind),
     Publication(PublicationRefusalKind),
     Driver(DriverRefusalKind),
+    Native(NativeRefusalKind),
 }
 
 impl RefusalKind {
@@ -30,6 +31,7 @@ impl RefusalKind {
             Self::Checking(kind) => kind.identity(),
             Self::Publication(kind) => kind.identity(),
             Self::Driver(kind) => kind.identity(),
+            Self::Native(kind) => kind.identity(),
         }
     }
 }
@@ -85,6 +87,12 @@ impl From<PublicationRefusalKind> for RefusalKind {
 impl From<DriverRefusalKind> for RefusalKind {
     fn from(kind: DriverRefusalKind) -> Self {
         Self::Driver(kind)
+    }
+}
+
+impl From<NativeRefusalKind> for RefusalKind {
+    fn from(kind: NativeRefusalKind) -> Self {
+        Self::Native(kind)
     }
 }
 
@@ -1179,6 +1187,61 @@ impl DriverRefusalKind {
     }
 }
 
+/// Structured reasons the native compiler (`psi-to-native`) refused a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum NativeRefusalKind {
+    /// A program admitted for contained interpretation tried to call components or emit native code.
+    ContainedEmissionForbidden,
+    /// Native emission or runtime admission required producer authorization that was absent.
+    ProducerAuthorizationRequired,
+    /// Saved Psi lacked a source Build policy for a reachable unsafe/native-borrow operation.
+    SavedPsiPolicyMissing,
+    /// Executable or runtime admission lacked a required checked program entry root.
+    EntryRootMissing,
+    /// Runtime host/entry provision planning or finalization failed.
+    RuntimeProvisionFailed,
+    /// A private entry RAM initializer was missing a declared position or failed admission.
+    PrivateEntryRamInvalid,
+    /// An installation environment assumption did not match the reviewed program, target, or entry.
+    InstallationAssumptionInvalid,
+    /// Native constant / scalar application checking failed.
+    ScalarApplicationFailed,
+    /// Component supplier discovery, cycle checking, verification, binding, or settlement failed.
+    ComponentSupplyInvalid,
+    /// Native provider demand admission or portable component description failed.
+    NativeInputAdmissionFailed,
+    /// A selected native optimization is not implemented for the target architecture.
+    UnimplementedOptimization,
+    /// A selected native optimization failed validation in the verified physical pipeline.
+    SelectedOptimizationFailed,
+    /// Physical body planning, encoding, layout, or replay custody failed.
+    PhysicalBodyPipelineFailed,
+    /// Fragment object publication or placement failed.
+    ObjectPublicationFailed,
+}
+
+impl NativeRefusalKind {
+    /// Stable machine-readable identifier for this native compiler refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::ContainedEmissionForbidden => "native:contained_emission_forbidden",
+            Self::ProducerAuthorizationRequired => "native:producer_authorization_required",
+            Self::SavedPsiPolicyMissing => "native:saved_psi_policy_missing",
+            Self::EntryRootMissing => "native:entry_root_missing",
+            Self::RuntimeProvisionFailed => "native:runtime_provision_failed",
+            Self::PrivateEntryRamInvalid => "native:private_entry_ram_invalid",
+            Self::InstallationAssumptionInvalid => "native:installation_assumption_invalid",
+            Self::ScalarApplicationFailed => "native:scalar_application_failed",
+            Self::ComponentSupplyInvalid => "native:component_supply_invalid",
+            Self::NativeInputAdmissionFailed => "native:native_input_admission_failed",
+            Self::UnimplementedOptimization => "native:unimplemented_optimization",
+            Self::SelectedOptimizationFailed => "native:selected_optimization_failed",
+            Self::PhysicalBodyPipelineFailed => "native:physical_body_pipeline_failed",
+            Self::ObjectPublicationFailed => "native:object_publication_failed",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1381,6 +1444,27 @@ mod tests {
         assert_eq!(
             structured.refusal_kind.unwrap().identity(),
             "driver:missing_root_source"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn native_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("executable admission requires a ProgramEntry root");
+        let structured = Diagnostic::error("executable admission requires a ProgramEntry root")
+            .with_refusal_kind(NativeRefusalKind::EntryRootMissing);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Native(NativeRefusalKind::EntryRootMissing))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "native:entry_root_missing"
         );
 
         let mut plain_text = String::new();
