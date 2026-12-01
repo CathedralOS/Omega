@@ -7,7 +7,7 @@ use checked_program_to_psi::{
     DeclaredBoundaryRequirement as ReachedBoundaryRequirement, PreparedTargetSupply, SupplyPurpose,
     SupplySelection, TargetSupplyRequest,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_source_publication::source_roster;
 use prepared_typed_trees_to_lowered_program::LoweredRosterClosure;
 
@@ -160,9 +160,12 @@ impl<'a> ModuleDemand<'a> {
                     .iter()
                     .find_map(|(machine, symbol)| (*symbol == *entry).then_some(machine))
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "no product route yet: the accepted module does not hold a program entry the Build binds",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "no product route yet: the accepted module does not hold a program entry the Build binds",
+                            )
+                            .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+                        ]
                     })
             })
             .collect::<Result<_, _>>()?;

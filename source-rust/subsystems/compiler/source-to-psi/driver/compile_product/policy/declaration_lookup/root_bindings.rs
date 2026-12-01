@@ -4,7 +4,7 @@
 use crate::declaration_selection::ProductEntryBinding;
 use crate::declaration_selection::RootBindingSelection;
 use crate::source_state::TypedTrees;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 
 pub use source_declarations::source_selections::RootBinding;
 
@@ -23,8 +23,11 @@ pub fn collect_root_bindings(
                         "root binding slot `{slot}` does not match the product description's slot `{}`",
                         described.slot
                     );
-                    diagnostics
-                        .push(Diagnostic::error(message).with_source_span(binding.source_span));
+                    diagnostics.push(
+                        Diagnostic::error(message)
+                            .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid)
+                            .with_source_span(binding.source_span),
+                    );
                     continue;
                 }
                 let selected = crate::source_symbols::rejoin_declaration(
@@ -38,7 +41,11 @@ pub fn collect_root_bindings(
                     }),
                 )
                 .map_err(|reason| {
-                    vec![Diagnostic::error(reason).with_source_span(binding.source_span)]
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::RootBindingTargetNotFound)
+                            .with_source_span(binding.source_span),
+                    ]
                 })?;
                 (described.machine_name.clone(), selected)
             }
@@ -51,9 +58,13 @@ pub fn collect_root_bindings(
                         .source_map()
                         .is_some_and(|sources| !sources.source_is_selected(occurrence.source_id))
                 {
-                    diagnostics.push(Diagnostic::error(
-                        "root binding's build source is absent from the selected source context",
-                    ).with_source_span(binding.source_span));
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "root binding's build source is absent from the selected source context",
+                        )
+                        .with_refusal_kind(DriverRefusalKind::RootBindingSourceUnselected)
+                        .with_source_span(binding.source_span),
+                    );
                     continue;
                 }
                 let scope = super::ProductScope::new(typed, occurrence, &implementation);
@@ -87,8 +98,11 @@ pub fn collect_root_bindings(
                                 "root binding names unknown entry machine `{implementation}` in this build source's package"
                             )
                         };
-                        diagnostics
-                            .push(Diagnostic::error(message).with_source_span(binding.source_span));
+                        diagnostics.push(
+                            Diagnostic::error(message)
+                                .with_refusal_kind(DriverRefusalKind::RootBindingTargetNotFound)
+                                .with_source_span(binding.source_span),
+                        );
                         continue;
                     }
                     _ => {
@@ -96,6 +110,7 @@ pub fn collect_root_bindings(
                             Diagnostic::error(format!(
                                 "root binding `{implementation}` is ambiguous within its package"
                             ))
+                            .with_refusal_kind(DriverRefusalKind::RootBindingTargetAmbiguous)
                             .with_source_span(binding.source_span),
                         );
                         continue;
@@ -108,7 +123,11 @@ pub fn collect_root_bindings(
                 "root slot `{slot}` is already bound to `{}`; it cannot also bind `{implementation}`",
                 existing.implementation
             );
-            diagnostics.push(Diagnostic::error(message).with_source_span(binding.source_span));
+            diagnostics.push(
+                Diagnostic::error(message)
+                    .with_refusal_kind(DriverRefusalKind::RootBindingDuplicateSlot)
+                    .with_source_span(binding.source_span),
+            );
             continue;
         }
         bindings.push(RootBinding {
@@ -197,8 +216,11 @@ mod tests {
             &[binding(&typed, "linux_x86_64::ProgramEntry", "absent")],
         )
         .unwrap_err();
-        assert!(
-            error[0].message.contains("unknown entry machine `absent`"),
+        assert_eq!(
+            error[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::RootBindingTargetNotFound
+            )),
             "{error:?}"
         );
     }
@@ -241,8 +263,11 @@ mod tests {
             ],
         )
         .unwrap_err();
-        assert!(
-            error[0].message.contains("is already bound to `main`"),
+        assert_eq!(
+            error[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::RootBindingDuplicateSlot
+            )),
             "{error:?}"
         );
         // The twin binds two slots, one machine each.
@@ -315,13 +340,25 @@ mod tests {
     fn selected_declarations_do_not_authorize_an_unjoined_build_occurrence() {
         let (typed, original_binding, _) = source_generations(true, false);
         let errors = collect_root_bindings(&typed, &[original_binding]).unwrap_err();
-        assert!(errors[0].message.contains("build source is absent"));
+        assert_eq!(
+            errors[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::RootBindingSourceUnselected
+            )),
+            "{errors:?}"
+        );
     }
 
     #[test]
     fn distinct_selected_declarations_remain_ambiguous() {
         let (typed, original_binding, _) = source_generations(false, false);
         let errors = collect_root_bindings(&typed, &[original_binding]).unwrap_err();
-        assert!(errors[0].message.contains("ambiguous within its package"));
+        assert_eq!(
+            errors[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Driver(
+                DriverRefusalKind::RootBindingTargetAmbiguous
+            )),
+            "{errors:?}"
+        );
     }
 }

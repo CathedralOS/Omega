@@ -10,7 +10,7 @@ mod tests;
 pub use crate::compile_product::provider_choices::retain_provider_defaults;
 use crate::declaration_selection::BuildSelectionOrigin;
 pub use crate::source_state::provider_declarations::ProviderPlanningContext;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::application_id;
 pub use provider_choice_inputs::{
     ProviderApplicationId, ProviderOperatorFamilyCoordinate, ProviderOperatorFamilySelection,
@@ -56,13 +56,15 @@ pub(crate) fn form(
         return Err(Diagnostic::error(format!(
             "provider selection `{}` for `{}` does not resolve to declarations",
             provider.authored_path, slot.authored_path
-        )));
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
     }
     if !context.contains(slot.symbol) || !context.contains(provider.symbol) {
         return Err(Diagnostic::error(format!(
             "provider selection subject or provider is outside the {:?} planning context",
             context.scope
-        )));
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
     }
     let (provider, record_constants) = record::for_slot(context, &slot, provider)?;
     let slot_kind = typed.symbols.get(slot.symbol).kind;
@@ -76,7 +78,8 @@ pub(crate) fn form(
         return Err(Diagnostic::error(format!(
             "no product route yet: provider slot `{}` requires its complete static application",
             slot.authored_path,
-        )));
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderApplicationMismatch));
     }
     let subject = if slot_kind == SymbolKind::Trait
         && typed
@@ -105,7 +108,8 @@ pub(crate) fn form(
         return Err(Diagnostic::error(format!(
             "provider selection subject `{}` does not resolve to an exact boundary trait, top-level boundary requirement, or boundary-operator family",
             slot.authored_path
-        )));
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
     };
     let implementation = typed
         .conformances()
@@ -115,7 +119,8 @@ pub(crate) fn form(
         return Err(Diagnostic::error(format!(
             "provider selection `{}` is not a static operation record from a named implementation; a data type is not a provider value",
             provider.authored_path
-        )));
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderNotNamedImplementation));
     }
     if provider.application_identity.is_none()
         && implementation.is_some_and(|implementation| !implementation.type_parameters.is_empty())
@@ -123,7 +128,8 @@ pub(crate) fn form(
         return Err(Diagnostic::error(format!(
             "no product route yet: provider `{}` requires its complete static application",
             provider.authored_path,
-        )));
+        ))
+        .with_refusal_kind(DriverRefusalKind::ProviderApplicationMismatch));
     }
     // A named implementation with lifetime parameters provides a
     // requirement its parent trait declares only when the parent's
@@ -149,7 +155,8 @@ pub(crate) fn form(
                 return Err(Diagnostic::error(format!(
                     "named provider `{}` requires an unsupported inherited declaring-trait lifetime application for `{}`; the exact parent substitution is not retained",
                     provider.authored_path, row.requirement_name,
-                )));
+                ))
+                .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
             }
         }
     }
@@ -171,9 +178,11 @@ fn operator_family(
 ) -> Result<ProviderOperatorFamilySelection, Diagnostic> {
     let typed = context.typed;
     let symbols = &typed.symbols;
-    let representative =
-        crate::source_state::operator::declaration_by_symbol(typed, slot.symbol)
-            .ok_or_else(|| Diagnostic::error("selected operator has no authored declaration"))?;
+    let representative = crate::source_state::operator::declaration_by_symbol(typed, slot.symbol)
+        .ok_or_else(|| {
+        Diagnostic::error("selected operator has no authored declaration")
+            .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid)
+    })?;
     let path = typed.operator_path_string(representative.name);
     let mut coordinates = Vec::new();
     for operator in typed.all_operators().chain(typed.machine_token_bindings()) {
@@ -191,13 +200,15 @@ fn operator_family(
         }) {
             return Err(Diagnostic::error(format!(
                 "boundary-operator family `{path}` contains a token machine without requirement supply",
-            )));
+            ))
+            .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
         }
         let coordinate = typed.boundary_operator_requirement_callable_identity(operator);
         if !coordinate.is_valid() {
             return Err(Diagnostic::error(format!(
                 "boundary-operator family `{path}` has a coordinate without a complete callable identity",
-            )));
+            ))
+            .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
         }
         coordinates.push(ProviderOperatorFamilyCoordinate {
             symbol: member,
@@ -207,5 +218,7 @@ fn operator_family(
         });
     }
     ProviderOperatorFamilySelection::new(slot.package, path, slot.authored_path, coordinates)
-        .map_err(Diagnostic::error)
+        .map_err(|reason| {
+            Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid)
+        })
 }

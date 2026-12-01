@@ -1,7 +1,7 @@
 //! Invocation-local syntax retained by source settlement. Package discovery
 //! receives authored import/name summaries and opaque reusable parses.
 use arena::{Arena, HandleSpan};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::{DependencyScope, SourceOrigin};
 use source_text::{SourceId, SourceSpan};
 use std::{path::PathBuf, sync::Arc};
@@ -92,17 +92,21 @@ impl SourceSyntax {
                     && Some(file.origin) == unit.origin
             });
             if selected.is_none() || !seen.insert(unit.id) {
-                return Err(vec![Diagnostic::error(format!(
-                    "parsed file {} does not match its selected source occurrence",
-                    unit.path.display()
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "parsed file {} does not match its selected source occurrence",
+                        unit.path.display()
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
+                ]);
             }
             items.push((unit.id, unit.items));
         }
         if seen.len() != files.selected_files().count() {
-            return Err(vec![Diagnostic::error(
-                "selected source is missing from the parsed stage",
-            )]);
+            return Err(vec![
+                Diagnostic::error("selected source is missing from the parsed stage")
+                    .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
+            ]);
         }
         self.canonicalize_file_order(files, &mut items)?;
         Ok(items)
@@ -124,9 +128,10 @@ impl SourceSyntax {
         let mut keyed = Vec::with_capacity(items.len());
         for (position, (id, _)) in items.iter().enumerate() {
             let file = files.get(*id).ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "parsed file has no selected source occurrence",
-                )]
+                vec![
+                    Diagnostic::error("parsed file has no selected source occurrence")
+                        .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
+                ]
             })?;
             // A source with no logical filename, such as the default Build,
             // is ordered by its path, which also separates two packages'

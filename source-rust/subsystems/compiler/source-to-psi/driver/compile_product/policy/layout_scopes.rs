@@ -3,7 +3,7 @@ use super::super::entries::source_targets::{SourceTarget, target_named, target_o
 use super::super::providers::provider_settlement::ChosenDefaultLayout;
 use crate::RootBinding;
 use crate::compile_time_invocations::FixedLayoutTargetScope;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use provider_choice_inputs::ProviderSelection;
 use typed_trees::source_state::TypedTrees;
 
@@ -30,9 +30,10 @@ pub fn layout_target_scopes(
     let mut profiles = Vec::new();
     for binding in root_bindings {
         let (owner, _) = binding.slot.rsplit_once("::").ok_or_else(|| {
-            vec![Diagnostic::error(
-                "fixed representation scope has an invalid Build root slot",
-            )]
+            vec![
+                Diagnostic::error("fixed representation scope has an invalid Build root slot")
+                    .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
+            ]
         })?;
         let profile = target_owner(targets, owner).map_err(|error| vec![error])?;
         include_profile(&mut profiles, profile);

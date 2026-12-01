@@ -4,7 +4,7 @@
 use crate::compile_product::source_targets::SourceTarget;
 use crate::source_state::trait_definition::{AppliedTraitScope, TraitApplicationEnvironment};
 use crate::source_state::{FrozenTypedTrees, ProductSourceIdentity};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use std::sync::Arc;
 
 #[derive(Debug, Clone)]
@@ -18,7 +18,8 @@ impl SelectedProgramEntryContractSource {
         if !self.owner.is_for(source) {
             return Err(Diagnostic::error(
                 "entry contract selection belongs to another frozen source owner",
-            ));
+            )
+            .with_refusal_kind(DriverRefusalKind::EntryContractInvalid));
         }
         Ok(())
     }
@@ -31,7 +32,9 @@ pub fn select_program_entry_contract(
     typed: &Arc<FrozenTypedTrees>,
     profile: &SourceTarget,
 ) -> Result<SelectedProgramEntryContractSource, Vec<Diagnostic>> {
-    let refuse = |reason: String| vec![Diagnostic::error(reason)];
+    let refuse = |reason: String| {
+        vec![Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
+    };
     let contract = profile.entry_contract.as_ref().ok_or_else(|| {
         refuse(format!(
             "target `{}` has no physical entry contract",
@@ -87,10 +90,13 @@ fn physical_entry_contract(
     profile: &SourceTarget,
 ) -> Result<&super::source_targets::SourceEntryContract, Vec<Diagnostic>> {
     profile.entry_contract.as_ref().ok_or_else(|| {
-        vec![Diagnostic::error(format!(
-            "selected target `{}` has no source physical entry contract",
-            profile.name
-        ))]
+        vec![
+            Diagnostic::error(format!(
+                "selected target `{}` has no source physical entry contract",
+                profile.name
+            ))
+            .with_refusal_kind(DriverRefusalKind::EntryContractInvalid),
+        ]
     })
 }
 
@@ -120,8 +126,9 @@ pub fn selected_program_entry_boundary(
     profile: &SourceTarget,
 ) -> Result<symbols::SymbolHandle, Vec<diagnostics::Diagnostic>> {
     use crate::source_state::service_declarations::ProviderSchemaDeclaration;
-    use diagnostics::Diagnostic;
-    let failure = |message| vec![Diagnostic::error(message)];
+    let failure = |message| {
+        vec![Diagnostic::error(message).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
+    };
     let context = catalog.context();
     if context.scope != source_provenance::DependencyScope::Product {
         return Err(failure(
@@ -210,28 +217,37 @@ fn selected_entry_slot<'a>(
     let mut selected_ordinals = Vec::new();
     for (ordinal, binding) in slots.enumerate() {
         let Some((profile, slot_name)) = binding.rsplit_once("::") else {
-            diagnostics.push(Diagnostic::error(format!(
-                "root slot `{}` is not target-qualified; expected `target::ProgramEntry`",
-                binding
-            )));
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "root slot `{}` is not target-qualified; expected `target::ProgramEntry`",
+                    binding
+                ))
+                .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
+            );
             continue;
         };
         let profile = match crate::compile_product::source_targets::target_owner(targets, profile) {
             Ok(profile) => profile,
             Err(_) => {
-                diagnostics.push(Diagnostic::error(format!(
-                    "root slot `{}` belongs to unknown target profile `{profile}`",
-                    binding
-                )));
+                diagnostics.push(
+                    Diagnostic::error(format!(
+                        "root slot `{}` belongs to unknown target profile `{profile}`",
+                        binding
+                    ))
+                    .with_refusal_kind(DriverRefusalKind::UnknownTargetProfile),
+                );
                 continue;
             }
         };
         let required_slot = &profile.entry;
         if required_slot.slot_name != slot_name {
-            diagnostics.push(Diagnostic::error(format!(
-                "target profile `{}` declares no required root slot `{}`",
-                profile.name, binding
-            )));
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "target profile `{}` declares no required root slot `{}`",
+                    profile.name, binding
+                ))
+                .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
+            );
             continue;
         };
         if profile.name == selected_profile.name && required_slot == &selected_profile.entry {
@@ -245,13 +261,19 @@ fn selected_entry_slot<'a>(
     let slot = &selected_profile.entry;
     match selected_ordinals.as_slice() {
         [ordinal] => Ok(Some(*ordinal)),
-        [] => Err(vec![Diagnostic::error(format!(
-            "selected target `{}` has no bound required root slot `{}::{}`",
-            selected_profile.name, slot.owner, slot.slot_name
-        ))]),
-        _ => Err(vec![Diagnostic::error(format!(
-            "selected target `{}` has more than one bound required root slot `{}::{}`",
-            selected_profile.name, slot.owner, slot.slot_name
-        ))]),
+        [] => Err(vec![
+            Diagnostic::error(format!(
+                "selected target `{}` has no bound required root slot `{}::{}`",
+                selected_profile.name, slot.owner, slot.slot_name
+            ))
+            .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
+        ]),
+        _ => Err(vec![
+            Diagnostic::error(format!(
+                "selected target `{}` has more than one bound required root slot `{}::{}`",
+                selected_profile.name, slot.owner, slot.slot_name
+            ))
+            .with_refusal_kind(DriverRefusalKind::RootBindingSlotInvalid),
+        ]),
     }
 }

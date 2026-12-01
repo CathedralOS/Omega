@@ -1,5 +1,7 @@
 use super::*;
-use diagnostics::DiagnosticStage;
+use diagnostics::{
+    DiagnosticStage, DriverRefusalKind, LexRefusalKind, ParseRefusalKind, RefusalKind,
+};
 use source_text::SourceId;
 use std::sync::Arc;
 
@@ -44,10 +46,14 @@ fn stage_batch_preserves_lexical_error_priority_and_source_order() {
         let actual = parse(loaded(&texts), 1, false).unwrap_err();
         assert_eq!(actual.len(), 1);
         assert_eq!(actual[0].stage, Some(DiagnosticStage::Lexing));
+        assert_eq!(
+            actual[0].refusal_kind,
+            Some(RefusalKind::Lex(LexRefusalKind::UnterminatedStringLiteral))
+        );
         assert!(
             actual[0]
                 .message
-                .starts_with(&format!("{expected_path}:1:1: unterminated string literal")),
+                .starts_with(&format!("{expected_path}:1:1:")),
             "{}",
             actual[0].message
         );
@@ -55,6 +61,10 @@ fn stage_batch_preserves_lexical_error_priority_and_source_order() {
     let actual = parse(loaded(&["machine", "data"]), 1, false).unwrap_err();
     assert_eq!(actual.len(), 1);
     assert_eq!(actual[0].stage, Some(DiagnosticStage::Parsing));
+    assert_eq!(
+        actual[0].refusal_kind,
+        Some(RefusalKind::Parse(ParseRefusalKind::UnexpectedEnd))
+    );
     assert!(
         actual[0].message.starts_with("source-0.omg:1:8:"),
         "{}",
@@ -115,8 +125,8 @@ fn stage_batch_validates_page_directory_coordinates_and_parallel_order() {
     for independent in [false, true] {
         let error = parse(LoadedSources::default(), 0, independent).unwrap_err();
         assert_eq!(
-            error[0].message,
-            "parser exhausted its source-page directory"
+            error[0].refusal_kind,
+            Some(RefusalKind::Driver(DriverRefusalKind::SourcePageOverflow))
         );
         for first_page in [1, u32::MAX] {
             let (pages, sources) =
@@ -131,8 +141,8 @@ fn stage_batch_validates_page_directory_coordinates_and_parallel_order() {
 
     let overflow = parse(loaded(&["data First {}", "data Second {}"]), u32::MAX, true).unwrap_err();
     assert_eq!(
-        overflow[0].message,
-        "parser exhausted its source-page directory"
+        overflow[0].refusal_kind,
+        Some(RefusalKind::Driver(DriverRefusalKind::SourcePageOverflow))
     );
 
     let budget = worker_budget::ExecutionBudget::with_workers(1).unwrap();

@@ -8,7 +8,7 @@ use crate::declaration_selection::CapturedNativeIntent;
 use crate::declaration_selection::ExecutedNativeBinding;
 use crate::source_state::opaque_representations::OpaqueRepresentationSelection;
 use build_model::behavior_exclusions::AuthoredBehaviorExclusion;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::CapturedNativeDeclaration;
 use symbols::SymbolHandle;
 use symbols::root_grants::AuthoredRootGrant;
@@ -37,11 +37,17 @@ pub(crate) fn capture_package_native_bindings(
     for formation in formations {
         let author = lookups
             .resolve_author(&typed.symbols, formation.author)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid),
+                ]
+            })?;
         let [operand] = formation.request.operands.as_ref() else {
-            return Err(vec![Diagnostic::error(
-                "native formation lost its exact requirement operand",
-            )]);
+            return Err(vec![
+                Diagnostic::error("native formation lost its exact requirement operand")
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+            ]);
         };
         typed_trees::product_operand::formation::prepare_product_requirement_operand(
             typed, &lookups, operand, author, None,
@@ -127,9 +133,10 @@ pub(in super::super) fn admit_product_policy(
         let lookups = crate::source_state::product_operand::ProductSourceLookups::new(typed);
         for (request, author) in native_formations {
             let [operand] = request.operands.as_ref() else {
-                return Err(vec![Diagnostic::error(
-                    "native binding lost its exact requirement operand",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("native binding lost its exact requirement operand")
+                        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                ]);
             };
             typed_trees::product_operand::formation::prepare_product_requirement_operand(
                 typed, &lookups, operand, *author, None,

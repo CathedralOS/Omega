@@ -6,6 +6,7 @@
 /// Structured reason a compiler stage refused a program.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
 pub enum RefusalKind {
+    Lex(LexRefusalKind),
     Parse(ParseRefusalKind),
     Resolution(ResolutionRefusalKind),
     Typing(TypingRefusalKind),
@@ -13,12 +14,14 @@ pub enum RefusalKind {
     Lowering(LoweringRefusalKind),
     Checking(CheckingRefusalKind),
     Publication(PublicationRefusalKind),
+    Driver(DriverRefusalKind),
 }
 
 impl RefusalKind {
     /// Stable machine-readable identifier for this refusal kind.
     pub const fn identity(self) -> &'static str {
         match self {
+            Self::Lex(kind) => kind.identity(),
             Self::Parse(kind) => kind.identity(),
             Self::Resolution(kind) => kind.identity(),
             Self::Typing(kind) => kind.identity(),
@@ -26,7 +29,14 @@ impl RefusalKind {
             Self::Lowering(kind) => kind.identity(),
             Self::Checking(kind) => kind.identity(),
             Self::Publication(kind) => kind.identity(),
+            Self::Driver(kind) => kind.identity(),
         }
+    }
+}
+
+impl From<LexRefusalKind> for RefusalKind {
+    fn from(kind: LexRefusalKind) -> Self {
+        Self::Lex(kind)
     }
 }
 
@@ -69,6 +79,46 @@ impl From<CheckingRefusalKind> for RefusalKind {
 impl From<PublicationRefusalKind> for RefusalKind {
     fn from(kind: PublicationRefusalKind) -> Self {
         Self::Publication(kind)
+    }
+}
+
+impl From<DriverRefusalKind> for RefusalKind {
+    fn from(kind: DriverRefusalKind) -> Self {
+        Self::Driver(kind)
+    }
+}
+
+/// The ways source text can fail lexical scanning in Stage 00 (`source-files-to-tokens`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum LexRefusalKind {
+    /// A character, raw string prefix, raw newline in a string literal, or `\u` escape is outside the Omega lexical profile.
+    OutsideLexicalProfile,
+    /// A block comment reached end of input without matching `*/`.
+    UnterminatedBlockComment,
+    /// A quoted string literal reached end of input without a closing `"`.
+    UnterminatedStringLiteral,
+    /// A `\` escape in a string literal reached end of input.
+    UnterminatedStringEscape,
+    /// A `\x` hex escape in a string literal lacked two hex digits before end of input.
+    UnterminatedHexEscape,
+    /// A `\x` hex escape contained a non-hexadecimal character.
+    InvalidHexEscapeDigit,
+    /// A string literal contained an unrecognized `\` escape sequence.
+    UnsupportedEscapeSequence,
+}
+
+impl LexRefusalKind {
+    /// Stable machine-readable identifier for this lexical refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::OutsideLexicalProfile => "lex:outside_lexical_profile",
+            Self::UnterminatedBlockComment => "lex:unterminated_block_comment",
+            Self::UnterminatedStringLiteral => "lex:unterminated_string_literal",
+            Self::UnterminatedStringEscape => "lex:unterminated_string_escape",
+            Self::UnterminatedHexEscape => "lex:unterminated_hex_escape",
+            Self::InvalidHexEscapeDigit => "lex:invalid_hex_escape_digit",
+            Self::UnsupportedEscapeSequence => "lex:unsupported_escape_sequence",
+        }
     }
 }
 
@@ -923,10 +973,164 @@ impl PublicationRefusalKind {
     }
 }
 
+/// Structured source-driver refusals produced by `source-to-psi` orchestration,
+/// Build policy admission, provider settlement, native binding custody, and registered tests.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum DriverRefusalKind {
+    /// A compilation stage was invoked without a root source file.
+    MissingRootSource,
+    /// A stage's primary or root source was outside its selected source map.
+    UnselectedStageRoot,
+    /// Source-batch parsing overflowed the 32-bit syntax page directory.
+    SourcePageOverflow,
+    /// A parsed or reused syntax unit lost or disagreed with its selected source occurrence.
+    ParsedSourceMismatch,
+    /// A Build file import had no admitted logical file or supplied source.
+    MissingBuildImport,
+    /// Retained frontend state had a poisoned owner, deferred body, or unjoinable selection ledger.
+    RetainedSourceStateInvalid,
+    /// Source-completion accounting charges or constant materialization receipts failed validation.
+    AccountingValidationFailed,
+    /// Observing declaration-usage advisories for Build or Product failed.
+    DeclarationUsageObservationFailed,
+    /// Package review, Build provider production, or dependency handoff lacked a named package subject.
+    MissingNamedPackage,
+    /// Requested deployment or test target was not among the compilation's selected calling targets.
+    UnselectedDeploymentTarget,
+    /// A target profile name or root-slot owner did not match any known canonical target profile.
+    UnknownTargetProfile,
+    /// A Build entry activation failed to rejoin or lacked an admitted source occurrence.
+    BuildActivationInvalid,
+    /// An inspected machine path matched zero or multiple declarations or failed subject containment.
+    InspectionTargetInvalid,
+    /// A root binding slot was malformed, unsupported, missing, duplicated for a target, or mismatched.
+    RootBindingSlotInvalid,
+    /// The same root entry slot was bound more than once.
+    RootBindingDuplicateSlot,
+    /// A root entry binding named an unknown, invisible, or unjoinable machine.
+    RootBindingTargetNotFound,
+    /// A root entry binding matched multiple visible machines within its package.
+    RootBindingTargetAmbiguous,
+    /// A root entry binding's Build source was absent from the selected source context.
+    RootBindingSourceUnselected,
+    /// A target's physical entry contract, boundary schema, or arrival shape failed validation.
+    EntryContractInvalid,
+    /// A declared or executed Build request lost or did not match its authored source occurrence.
+    BuildRequestOccurrenceMissing,
+    /// An executed Build request had no authoritative completed Build activation.
+    BuildRequestActivationMissing,
+    /// A Build request had a missing, non-Build, unresolvable, or ambiguous lexical author.
+    BuildRequestAuthorInvalid,
+    /// A Build request had an invalid shape, operand, evaluated argument, composition mode, or configuration.
+    BuildRequestOperandInvalid,
+    /// Build selected more than one opaque representation for the same boundary-opaque datum.
+    DuplicateOpaqueRepresentation,
+    /// Build requested a Product declaration operation without a supported product route.
+    UnsupportedBuildOperation,
+    /// A native binding request, locator, application, signature, or completed evaluation failed validation.
+    NativeBindingInvalid,
+    /// Two native bindings from the same supplier bound conflicting locators for the same requirement and target.
+    NativeBindingConflict,
+    /// A captured native requirement changed its dependency scope or was not visible under its package and temporal scope.
+    CapturedNativeScopeInvalid,
+    /// A captured native requirement lost its signature custody or changed its retained requirement identity.
+    CapturedNativeIdentityMismatch,
+    /// A retained declaration, source inventory, or captured application source was absent or changed.
+    RetainedDeclarationMissing,
+    /// A retained application, provider constant, operator family, or declaration role changed from capture.
+    RetainedApplicationMismatch,
+    /// A provider selection named a data type or boundary-slot view instead of a named implementation record.
+    ProviderNotNamedImplementation,
+    /// A provider selection did not satisfy the selected slot application or omitted required static arguments.
+    ProviderApplicationMismatch,
+    /// Multiple competing providers were declared for the same slot and target at equal precedence.
+    ConflictingProviders,
+    /// A selected or exported provider did not cover every required operation or operator overload.
+    ProviderCoverageIncomplete,
+    /// An authored `provider_defaults` machine or deferred default layout selection failed validation.
+    ProviderDefaultInvalid,
+    /// A provider selection, export, operator family, or settlement roster failed validation.
+    ProviderSelectionInvalid,
+    /// A registered test or test adapter failed selection, rejoin, parameter, or control-flow validation.
+    RegisteredTestInvalid,
+    /// A test adapter did not invoke or could return without invoking the selected test machine.
+    TestAdapterInvocationUnproved,
+}
+
+impl DriverRefusalKind {
+    /// Stable machine-readable identifier for this driver refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::MissingRootSource => "driver:missing_root_source",
+            Self::UnselectedStageRoot => "driver:unselected_stage_root",
+            Self::SourcePageOverflow => "driver:source_page_overflow",
+            Self::ParsedSourceMismatch => "driver:parsed_source_mismatch",
+            Self::MissingBuildImport => "driver:missing_build_import",
+            Self::RetainedSourceStateInvalid => "driver:retained_source_state_invalid",
+            Self::AccountingValidationFailed => "driver:accounting_validation_failed",
+            Self::DeclarationUsageObservationFailed => {
+                "driver:declaration_usage_observation_failed"
+            }
+            Self::MissingNamedPackage => "driver:missing_named_package",
+            Self::UnselectedDeploymentTarget => "driver:unselected_deployment_target",
+            Self::UnknownTargetProfile => "driver:unknown_target_profile",
+            Self::BuildActivationInvalid => "driver:build_activation_invalid",
+            Self::InspectionTargetInvalid => "driver:inspection_target_invalid",
+            Self::RootBindingSlotInvalid => "driver:root_binding_slot_invalid",
+            Self::RootBindingDuplicateSlot => "driver:root_binding_duplicate_slot",
+            Self::RootBindingTargetNotFound => "driver:root_binding_target_not_found",
+            Self::RootBindingTargetAmbiguous => "driver:root_binding_target_ambiguous",
+            Self::RootBindingSourceUnselected => "driver:root_binding_source_unselected",
+            Self::EntryContractInvalid => "driver:entry_contract_invalid",
+            Self::BuildRequestOccurrenceMissing => "driver:build_request_occurrence_missing",
+            Self::BuildRequestActivationMissing => "driver:build_request_activation_missing",
+            Self::BuildRequestAuthorInvalid => "driver:build_request_author_invalid",
+            Self::BuildRequestOperandInvalid => "driver:build_request_operand_invalid",
+            Self::DuplicateOpaqueRepresentation => "driver:duplicate_opaque_representation",
+            Self::UnsupportedBuildOperation => "driver:unsupported_build_operation",
+            Self::NativeBindingInvalid => "driver:native_binding_invalid",
+            Self::NativeBindingConflict => "driver:native_binding_conflict",
+            Self::CapturedNativeScopeInvalid => "driver:captured_native_scope_invalid",
+            Self::CapturedNativeIdentityMismatch => "driver:captured_native_identity_mismatch",
+            Self::RetainedDeclarationMissing => "driver:retained_declaration_missing",
+            Self::RetainedApplicationMismatch => "driver:retained_application_mismatch",
+            Self::ProviderNotNamedImplementation => "driver:provider_not_named_implementation",
+            Self::ProviderApplicationMismatch => "driver:provider_application_mismatch",
+            Self::ConflictingProviders => "driver:conflicting_providers",
+            Self::ProviderCoverageIncomplete => "driver:provider_coverage_incomplete",
+            Self::ProviderDefaultInvalid => "driver:provider_default_invalid",
+            Self::ProviderSelectionInvalid => "driver:provider_selection_invalid",
+            Self::RegisteredTestInvalid => "driver:registered_test_invalid",
+            Self::TestAdapterInvocationUnproved => "driver:test_adapter_invocation_unproved",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{Diagnostic, write_diagnostics};
+
+    #[test]
+    fn lex_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("unterminated block comment");
+        let structured = Diagnostic::error("unterminated block comment")
+            .with_refusal_kind(LexRefusalKind::UnterminatedBlockComment);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Lex(LexRefusalKind::UnterminatedBlockComment))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "lex:unterminated_block_comment"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
 
     #[test]
     fn diagnostic_attaches_refusal_kind_without_changing_rendered_text() {
@@ -1083,6 +1287,27 @@ mod tests {
         assert_eq!(
             structured.refusal_kind.unwrap().identity(),
             "publication:optimization_selection_mismatch"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn driver_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("Product stage has no root source");
+        let structured = Diagnostic::error("Product stage has no root source")
+            .with_refusal_kind(DriverRefusalKind::MissingRootSource);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Driver(DriverRefusalKind::MissingRootSource))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "driver:missing_root_source"
         );
 
         let mut plain_text = String::new();

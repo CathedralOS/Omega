@@ -1,7 +1,7 @@
 //! Target observations admitted before source preparation. These are data:
 //! source closure cannot call a native planner to discover more declarations.
 
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 
 /// Layout observations and the exact source declarations that demand them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,7 +62,10 @@ pub(crate) fn target_named<'a>(
     targets
         .iter()
         .find(|target| target.name == name)
-        .ok_or_else(|| Diagnostic::error(format!("unknown canonical target profile `{name}`")))
+        .ok_or_else(|| {
+            Diagnostic::error(format!("unknown canonical target profile `{name}`"))
+                .with_refusal_kind(DriverRefusalKind::UnknownTargetProfile)
+        })
 }
 
 pub(crate) fn target_owner<'a>(
@@ -72,7 +75,10 @@ pub(crate) fn target_owner<'a>(
     targets
         .iter()
         .find(|target| target.entry.owner == owner)
-        .ok_or_else(|| Diagnostic::error(format!("unknown target root-slot owner `{owner}`")))
+        .ok_or_else(|| {
+            Diagnostic::error(format!("unknown target root-slot owner `{owner}`"))
+                .with_refusal_kind(DriverRefusalKind::UnknownTargetProfile)
+        })
 }
 
 #[cfg(test)]

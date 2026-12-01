@@ -4,7 +4,7 @@
 use crate::compile_time_invocations::PreCheckEvaluation;
 use artifacts::compile_timings::{CompileTimings, source as stages};
 use declaration_scope::PackageDeclarationScope;
-use diagnostics::{Diagnostic, DiagnosticStage};
+use diagnostics::{Diagnostic, DiagnosticStage, DriverRefusalKind};
 use std::sync::Arc;
 use symbol_resolved_trees_to_typed_trees as typing;
 use syntax_trees_to_symbol_resolved_trees as resolution;
@@ -725,11 +725,18 @@ fn type_completed_bodies(
     ),
     Vec<Diagnostic>,
 > {
-    let (source, frontier) = completed.rebase_authored_selections_for_typed_completion(
-        typing.typed().authored_declaration_selections(),
-    ).map_err(|(_, error)| vec![Diagnostic::error(format!(
-        "authored-body completion could not join its retained typed selection ledger: {error:?}"
-    ))])?;
+    let (source, frontier) = completed
+        .rebase_authored_selections_for_typed_completion(
+            typing.typed().authored_declaration_selections(),
+        )
+        .map_err(|(_, error)| {
+            vec![
+                Diagnostic::error(format!(
+                    "authored-body completion could not join its retained typed selection ledger: {error:?}"
+                ))
+                .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
+            ]
+        })?;
     let mut typing = typing.complete_bodies(source)?;
     // Completing a body can introduce evaluation work. Record it on the
     // declaration before retained source is narrowed or activated, so unused
@@ -821,9 +828,12 @@ impl SourcePreparation {
     pub fn catalogue(
         &self,
     ) -> Result<std::sync::MutexGuard<'_, crate::CompilationSources>, Vec<Diagnostic>> {
-        self.catalogue
-            .lock()
-            .map_err(|_| vec![Diagnostic::error("source catalogue owner is poisoned")])
+        self.catalogue.lock().map_err(|_| {
+            vec![
+                Diagnostic::error("source catalogue owner is poisoned")
+                    .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
+            ]
+        })
     }
 }
 
@@ -837,18 +847,20 @@ impl SourceFrontends {
             .lock()
             .map(|entries| entries.clone())
             .map_err(|_| {
-                vec![Diagnostic::error(
-                    "source frontend retention owner is poisoned",
-                )]
+                vec![
+                    Diagnostic::error("source frontend retention owner is poisoned")
+                        .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
+                ]
             })
     }
     pub(crate) fn retain(&self, source: &SourceTypingCheckpoint) -> Result<(), Vec<Diagnostic>> {
         self.entries
             .lock()
             .map_err(|_| {
-                vec![Diagnostic::error(
-                    "source frontend retention owner is poisoned",
-                )]
+                vec![
+                    Diagnostic::error("source frontend retention owner is poisoned")
+                        .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
+                ]
             })?
             .push(Arc::clone(&source.input));
         Ok(())

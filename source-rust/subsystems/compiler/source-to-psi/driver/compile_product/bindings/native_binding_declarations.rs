@@ -27,7 +27,7 @@ use crate::source_state::TypedTrees;
 use crate::source_state::product_operand::{
     NativeBindingFormations, ProductDeclarationLookup, ProductRequestAuthors,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use semantic_vocabulary::PackageKeyIdentity;
 use symbols::SymbolHandle;
 
@@ -73,42 +73,63 @@ fn requirement(
     ),
     Diagnostic,
 > {
-    request.validate_shape().map_err(Diagnostic::error)?;
+    let invalid = |reason: String| {
+        Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+    };
+    request.validate_shape().map_err(invalid)?;
     if request.operation != BuildOperation::NativeBinding {
-        return Err(Diagnostic::error(
-            "native binding has the wrong designated operation",
-        ));
+        return Err(
+            Diagnostic::error("native binding has the wrong designated operation")
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+        );
     }
     let [operand] = request.operands.as_ref() else {
-        return Err(Diagnostic::error(
-            "native binding lost its exact requirement operand",
-        ));
+        return Err(
+            Diagnostic::error("native binding lost its exact requirement operand")
+                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+        );
     };
-    let declaration = declarations.resolve(&operand.path, operand.source_span, ProductOperandRole::Requirement)
-        .ok_or_else(|| Diagnostic::error(format!(
-            "native binding operand `{}` does not resolve to one visible Product boundary requirement", operand.path
-        )).with_source_span(operand.source_span))?;
+    let declaration = declarations
+        .resolve(
+            &operand.path,
+            operand.source_span,
+            ProductOperandRole::Requirement,
+        )
+        .ok_or_else(|| {
+            Diagnostic::error(format!(
+                "native binding operand `{}` does not resolve to one visible Product boundary requirement",
+                operand.path
+            ))
+            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+            .with_source_span(operand.source_span)
+        })?;
     let (selected, application) = if operand.application.is_some() {
         let handle = typed
             .prepared_product_operand(operand, None, author, ProductOperandRole::Requirement)
             .ok_or_else(|| {
                 Diagnostic::error("native requirement lost its prepared complete application")
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
                     .with_source_span(operand.source_span)
             })?;
         let closed = typed
             .product_requirement_application(handle)
-            .map_err(|reason| Diagnostic::error(reason).with_source_span(operand.source_span))?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                    .with_source_span(operand.source_span)
+            })?;
         if closed.template != declaration {
             return Err(Diagnostic::error(
                 "native requirement application belongs to another declaration",
             )
+            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
             .with_source_span(operand.source_span));
         }
         (closed.signature.symbol, Some(handle))
     } else {
         (declaration, None)
     };
-    let (owner, selected) = requirement_owner(typed, selected).map_err(Diagnostic::error)?;
+    let (owner, selected) = requirement_owner(typed, selected).map_err(invalid)?;
     Ok((owner, selected, application))
 }
 
@@ -140,22 +161,25 @@ pub fn collect(
         .filter(|request| request.operation == BuildOperation::NativeBinding)
     {
         let Some((formed, author)) = authors_by_request.next() else {
-            return Err(vec![Diagnostic::error(
-                "native binding lost its authored formation",
-            )]);
+            return Err(vec![
+                Diagnostic::error("native binding lost its authored formation")
+                    .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing),
+            ]);
         };
         if !typed.same_product_request_source(formed, request) {
-            return Err(vec![Diagnostic::error(
-                "native binding formation differs from its declared request",
-            )]);
+            return Err(vec![
+                Diagnostic::error("native binding formation differs from its declared request")
+                    .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing),
+            ]);
         }
         requirement(typed, &declarations, request, *author)
             .map_err(|error| vec![error.with_source_span(request.source_span)])?;
     }
     if authors_by_request.next().is_some() {
-        return Err(vec![Diagnostic::error(
-            "native binding has an undeclared formation",
-        )]);
+        return Err(vec![
+            Diagnostic::error("native binding has an undeclared formation")
+                .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing),
+        ]);
     }
     if executed.is_empty() {
         return Ok(Vec::new());
@@ -163,31 +187,44 @@ pub fn collect(
     let root = activation
         .filter(|symbol| typed.machine(*symbol).is_some())
         .ok_or_else(|| {
-            vec![Diagnostic::error(
-                "native binding has no authoritative completed Build activation",
-            )]
+            vec![
+                Diagnostic::error("native binding has no authoritative completed Build activation")
+                    .with_refusal_kind(DriverRefusalKind::BuildRequestActivationMissing),
+            ]
         })?;
     let mut commitments = service_commitments(typed);
     let mut binding_formations = NativeBindingFormations::new(typed);
     let mut selections: Vec<NativeBindingSelection> = Vec::new();
     for event in executed {
         let span = event.request.source_span;
-        let refuse = |reason: &str| vec![Diagnostic::error(reason).with_source_span(span)];
+        let refuse = |kind: DriverRefusalKind, reason: &str| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(kind)
+                    .with_source_span(span),
+            ]
+        };
         if !declared.contains(&event.request) {
             return Err(refuse(
+                DriverRefusalKind::BuildRequestOccurrenceMissing,
                 "executed native binding has no retained source formation request",
             ));
         }
         let author = authors
             .resolve(event.selecting_machine)
-            .map_err(|reason| refuse(&reason))?;
+            .map_err(|reason| refuse(DriverRefusalKind::BuildRequestAuthorInvalid, &reason))?;
         let (subject, selected, application) =
             requirement(typed, &declarations, &event.request, author)
                 .map_err(|error| vec![error.with_source_span(span)])?;
         let supplier_package = typed
             .symbols
             .symbol_package_identity(author)
-            .ok_or_else(|| refuse("native binding supplier has no immutable package identity"))?;
+            .ok_or_else(|| {
+                refuse(
+                    DriverRefusalKind::NativeBindingInvalid,
+                    "native binding supplier has no immutable package identity",
+                )
+            })?;
         if selections.iter().any(|prior| {
             prior.requirement == selected
                 && prior.target == event.target
@@ -195,16 +232,20 @@ pub fn collect(
                 && prior.locator != event.locator
         }) {
             return Err(refuse(
+                DriverRefusalKind::NativeBindingConflict,
                 "conflicting native bindings for the same requirement, target and supplier precedence",
             ));
         }
         let scope = binding_formations
             .form(author, Some(root), event.request.clone())
             .and_then(|formation| formation.seal(supplier_package))
-            .map_err(|reason| refuse(&reason))?;
-        let (owner, signature) = typed
-            .trait_machine_signature(selected)
-            .ok_or_else(|| refuse("native binding lost its complete requirement signature"))?;
+            .map_err(|reason| refuse(DriverRefusalKind::NativeBindingInvalid, &reason))?;
+        let (owner, signature) = typed.trait_machine_signature(selected).ok_or_else(|| {
+            refuse(
+                DriverRefusalKind::NativeBindingInvalid,
+                "native binding lost its complete requirement signature",
+            )
+        })?;
         if let semantic_vocabulary::NativeBindingLocator::FunctionField(binding) = &event.locator {
             crate::source_state::native_locators::validate_function_field_binding(
                 typed,
@@ -212,7 +253,7 @@ pub fn collect(
                 supplier_package,
                 binding,
             )
-            .map_err(|reason| refuse(&reason))?;
+            .map_err(|reason| refuse(DriverRefusalKind::NativeBindingInvalid, &reason))?;
         }
         selections.push(NativeBindingSelection {
             application: application.map(provider_choice_inputs::application_id),
@@ -250,33 +291,50 @@ pub fn capture_package_intents(
     let declarations = formations
         .iter()
         .map(|formation| {
-            let source = formation
-                .seal(package)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
-            let author = authors
-                .resolve(formation.author)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            let source = formation.seal(package).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                ]
+            })?;
+            let author = authors.resolve(formation.author).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestAuthorInvalid),
+                ]
+            })?;
             let (_, selected, prepared) = requirement(program, &lookup, &formation.request, author)
                 .map_err(|error| vec![error])?;
             let application = prepared
                 .map(|handle| {
                     let identity = program
                         .product_operand_application_identity(handle)
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?
+                        .map_err(|reason| {
+                            vec![
+                                Diagnostic::error(reason)
+                                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                            ]
+                        })?
                         .ok_or_else(|| {
-                            vec![Diagnostic::error(
-                                "native application lost its canonical identity",
-                            )]
+                            vec![
+                                Diagnostic::error("native application lost its canonical identity")
+                                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                            ]
                         })?;
-                    retained_application::capture(program, handle, identity)
-                        .map_err(|reason| vec![Diagnostic::error(reason)])
+                    retained_application::capture(program, handle, identity).map_err(|reason| {
+                        vec![
+                            Diagnostic::error(reason)
+                                .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                        ]
+                    })
                 })
                 .transpose()?;
             let (owner, signature) =
                 program.trait_machine_signature(selected).ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "captured native requirement lost its Product signature",
-                    )]
+                    vec![
+                        Diagnostic::error("captured native requirement lost its Product signature")
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                    ]
                 })?;
             // The anchor is kept free of this typing's source numbering.
             let template = program
@@ -290,7 +348,12 @@ pub fn capture_package_intents(
                         anchor.kind(),
                     )
                 })
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                    ]
+                })?;
             // A requirement named through a direct dependency keeps the
             // alias it was named by, so a consumer can hold it to the same
             // dependency edge.
@@ -345,9 +408,12 @@ pub fn capture_package_intents(
                         && formation.author == event.selecting_machine
                 })
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "native effect lost its exact captured source formation and author",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "native effect lost its exact captured source formation and author",
+                        )
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing),
+                    ]
                 })?;
             if let semantic_vocabulary::NativeBindingLocator::FunctionField(binding) =
                 &event.locator
@@ -359,14 +425,19 @@ pub fn capture_package_intents(
                     binding,
                 )
                 .map_err(|reason| {
-                    vec![Diagnostic::error(reason).with_source_span(event.request.source_span)]
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                            .with_source_span(event.request.source_span),
+                    ]
                 })?;
             }
             Ok(CapturedNativeIntent {
                 declaration: u32::try_from(index).map_err(|_| {
-                    vec![Diagnostic::error(
-                        "native formation roster exceeds its coordinate",
-                    )]
+                    vec![
+                        Diagnostic::error("native formation roster exceeds its coordinate")
+                            .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                    ]
                 })?,
                 target: event.target,
                 locator: event.locator.clone(),
@@ -390,11 +461,14 @@ pub fn collect_captured(
     let mut resolved = Vec::with_capacity(declarations.len());
     for declaration in declarations {
         let program = &*typed;
-        let refuse = |reason: &str| {
-            vec![Diagnostic::error(format!(
-                "captured native requirement `{}`: {reason}",
-                declaration.source.requirement_path,
-            ))]
+        let refuse = |kind: DriverRefusalKind, reason: &str| {
+            vec![
+                Diagnostic::error(format!(
+                    "captured native requirement `{}`: {reason}",
+                    declaration.source.requirement_path,
+                ))
+                .with_refusal_kind(kind),
+            ]
         };
         let requirement_loaded = program.symbols.source_files().any(|file| {
             file.dependency_scope == source_provenance::DependencyScope::Product
@@ -427,14 +501,19 @@ pub fn collect_captured(
                             })
                 }),
         )
-        .map_err(refuse)?;
-        let (owner, _) = program
-            .trait_machine_signature(selected)
-            .ok_or_else(|| refuse("lost its exact Product signature"))?;
-        let sources = program
-            .symbols
-            .source_map()
-            .ok_or_else(|| refuse("has no receiving Product source custody"))?;
+        .map_err(|reason| refuse(DriverRefusalKind::RetainedDeclarationMissing, reason))?;
+        let (owner, _) = program.trait_machine_signature(selected).ok_or_else(|| {
+            refuse(
+                DriverRefusalKind::CapturedNativeIdentityMismatch,
+                "lost its exact Product signature",
+            )
+        })?;
+        let sources = program.symbols.source_map().ok_or_else(|| {
+            refuse(
+                DriverRefusalKind::CapturedNativeIdentityMismatch,
+                "has no receiving Product source custody",
+            )
+        })?;
         let supplier = declaration.source.producer.package;
         let dependency = declaration
             .source
@@ -447,6 +526,7 @@ pub fn collect_captured(
             });
         if dependency.map(|(alias, _)| alias) != declaration.dependency_alias.as_deref() {
             return Err(refuse(
+                DriverRefusalKind::CapturedNativeScopeInvalid,
                 "changed its original direct Product dependency scope",
             ));
         }
@@ -466,6 +546,7 @@ pub fn collect_captured(
             || source.dependency_scope != source_provenance::DependencyScope::Product
         {
             return Err(refuse(
+                DriverRefusalKind::CapturedNativeScopeInvalid,
                 "is not visible under its original Product package and temporal scope",
             ));
         }
@@ -488,15 +569,23 @@ pub fn collect_captured(
             typed.product_operand_applications.get(handle).declaration
         });
         let program = &*typed;
-        let (subject, requirement) =
-            requirement_owner(program, requirement).map_err(|reason| refuse(&reason))?;
+        let (subject, requirement) = requirement_owner(program, requirement)
+            .map_err(|reason| refuse(DriverRefusalKind::CapturedNativeIdentityMismatch, &reason))?;
         let (owner, signature) = program
             .trait_machine_signature(requirement)
-            .ok_or_else(|| refuse("lost its exact Product signature"))?;
+            .ok_or_else(|| {
+                refuse(
+                    DriverRefusalKind::CapturedNativeIdentityMismatch,
+                    "lost its exact Product signature",
+                )
+            })?;
         if program.trait_requirement_callable_identity_text(owner, signature)
             != declaration.requirement_identity
         {
-            return Err(refuse("changed its retained complete requirement identity"));
+            return Err(refuse(
+                DriverRefusalKind::CapturedNativeIdentityMismatch,
+                "changed its retained complete requirement identity",
+            ));
         }
         resolved.push(Some((subject, requirement, application)));
     }
@@ -506,9 +595,10 @@ pub fn collect_captured(
         let declaration = declarations
             .get(intent.declaration as usize)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "captured native effect lost its declared source occurrence",
-                )]
+                vec![
+                    Diagnostic::error("captured native effect lost its declared source occurrence")
+                        .with_refusal_kind(DriverRefusalKind::BuildRequestOccurrenceMissing),
+                ]
             })?;
         let Some((subject, requirement, application)) = resolved[intent.declaration as usize]
         else {
@@ -518,9 +608,12 @@ pub fn collect_captured(
             .symbols
             .symbol_provenance_source_span(requirement)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "captured native requirement lost its checked Product source",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "captured native requirement lost its checked Product source",
+                    )
+                    .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid),
+                ]
             })?;
         if let semantic_vocabulary::NativeBindingLocator::FunctionField(binding) = &intent.locator {
             crate::source_state::native_locators::validate_function_field_binding(
@@ -529,7 +622,13 @@ pub fn collect_captured(
                 declaration.source.producer.package,
                 binding,
             )
-            .map_err(|reason| vec![Diagnostic::error(reason).with_source_span(span)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::NativeBindingInvalid)
+                        .with_source_span(span),
+                ]
+            })?;
         }
         selections.push(NativeBindingSelection {
             application: application.map(provider_choice_inputs::application_id),

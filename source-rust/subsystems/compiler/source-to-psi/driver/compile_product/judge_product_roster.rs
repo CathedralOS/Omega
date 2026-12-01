@@ -7,7 +7,7 @@ use crate::driver::prepare_typed_source;
 use crate::source_state::service_declarations::{
     PreparedServiceCatalog, provider_declarations::ProviderPlanningContext,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_source_publication::source_roster;
 use std::sync::Arc;
 
@@ -115,7 +115,9 @@ pub(super) fn prepare_roster(
     let exact_sources = source_admission::source_identity::toolchain_source_identities(
         typed.symbols.source_files(),
     )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    .map_err(|reason| {
+        vec![Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::EntryContractInvalid)]
+    })?;
     let mut declaration_metadata = Vec::new();
     let mut entry_catalog = None;
     for name in build.calling_targets {
@@ -268,9 +270,10 @@ pub(super) fn prepare_roster(
             .require_owner(program)
             .map_err(|diagnostic| vec![diagnostic])?;
         let contract = profile.entry_contract.as_ref().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "selected entry has no physical contract package",
-            )]
+            vec![
+                Diagnostic::error("selected entry has no physical contract package")
+                    .with_refusal_kind(DriverRefusalKind::EntryContractInvalid),
+            ]
         })?;
         entry_contracts.push((
             profile.name,
@@ -347,19 +350,30 @@ fn inspection_root(
                 &[subject],
                 source_provenance::DependencyScope::Product,
             )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::InspectionTargetInvalid),
+                ]
+            })?
         {
             continue;
         }
         if selected.replace(symbol).is_some() {
-            return Err(vec![Diagnostic::error(format!(
-                "cannot inspect machine `{path}`: the source name is ambiguous"
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "cannot inspect machine `{path}`: the source name is ambiguous"
+                ))
+                .with_refusal_kind(DriverRefusalKind::InspectionTargetInvalid),
+            ]);
         }
     }
     selected.ok_or_else(|| {
-        vec![Diagnostic::error(format!(
-            "cannot inspect machine `{path}`: no declaration has that source name"
-        ))]
+        vec![
+            Diagnostic::error(format!(
+                "cannot inspect machine `{path}`: no declaration has that source name"
+            ))
+            .with_refusal_kind(DriverRefusalKind::InspectionTargetInvalid),
+        ]
     })
 }

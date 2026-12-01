@@ -20,7 +20,7 @@ use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use application_identity::conformance_identity::{
     ConformanceIdentityDescription, source_identity_commitments,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::core_vocabulary::CoreVocabulary;
 use language_core::{DataSupplyMode, Multiplicity};
 use std::sync::Arc;
@@ -281,13 +281,23 @@ pub fn collect_opaque_representations(
     let sources = source_admission::source_identity::toolchain_source_identities(
         typed.symbols.source_files(),
     )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(DriverRefusalKind::BuildRequestOperandInvalid),
+        ]
+    })?;
     let formations = authored
         .rows
         .iter()
         .map(|row| {
-            form(typed, &declarations, &sources, row.request)
-                .map_err(|reason| refusal(row.request, reason))
+            form(typed, &declarations, &sources, row.request).map_err(|reason| {
+                refusal(
+                    row.request,
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    reason,
+                )
+            })
         })
         .collect::<Result<Vec<_>, _>>()?;
     let mut selected = Vec::new();
@@ -299,6 +309,7 @@ pub fn collect_opaque_representations(
         if event.target.is_some() || event.composition.is_some() {
             return Err(refusal(
                 &event.request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "opaque representation selection has an unexpected target or composition argument",
             ));
         }
@@ -325,6 +336,7 @@ pub fn collect_opaque_representations(
                     "Build selected more than one representation for `{}`",
                     typed.symbols.name(pair[1].opaque())
                 ))
+                .with_refusal_kind(DriverRefusalKind::DuplicateOpaqueRepresentation)
                 .with_source_span(pair[1].source_span()),
             ]);
         }
@@ -365,6 +377,7 @@ mod tests {
     // must be refused here, before it can become a choice.
     #[test]
     fn representation_requests_without_their_original_authority_are_refused() {
+        use diagnostics::{DriverRefusalKind, RefusalKind};
         let selection = request(BuildOperation::RepresentationSelection);
         let declared = [Arc::clone(&selection)];
         let ran = [executed(selection)];
@@ -372,18 +385,22 @@ mod tests {
             (
                 &declared[..],
                 &[][..],
-                "Build request has no original authored occurrence",
+                DriverRefusalKind::BuildRequestOccurrenceMissing,
             ),
             (
                 &[][..],
                 &ran[..],
-                "executed Build request has no original Build activation",
+                DriverRefusalKind::BuildRequestActivationMissing,
             ),
         ] {
             let refusal =
                 collect_opaque_representations(&TypedTrees::default(), None, declared, ran)
-                    .expect_err(expected);
-            assert_eq!(refusal[0].message, expected);
+                    .expect_err("representation request without authority must fail");
+            assert_eq!(
+                refusal[0].refusal_kind,
+                Some(RefusalKind::Driver(expected)),
+                "{refusal:?}"
+            );
         }
     }
 

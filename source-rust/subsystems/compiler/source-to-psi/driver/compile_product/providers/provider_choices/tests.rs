@@ -28,10 +28,6 @@ fn package() -> semantic_vocabulary::PackageKeyIdentity {
     semantic_vocabulary::PackageKeyIdentity::from_digest([1; 32]).unwrap()
 }
 
-fn first(diagnostics: Vec<diagnostics::Diagnostic>) -> String {
-    diagnostics[0].message.clone()
-}
-
 struct Fixture {
     source: prepared_source::PreparedTypedTrees,
     entry: symbols::SymbolHandle,
@@ -111,9 +107,8 @@ fn prepare(
     fixture: &Fixture,
     build: &[ProviderSelection],
     defaults: Vec<TargetProviderDefaults>,
-) -> Result<PreparedProviderChoices, String> {
+) -> Result<PreparedProviderChoices, Vec<diagnostics::Diagnostic>> {
     prepare_with_source_defaults(fixture.source.trees(), &[TARGET], build, &[], &defaults)
-        .map_err(first)
 }
 
 fn judge(fixture: &Fixture, choices: &PreparedProviderChoices) -> AcceptedTerminalSource {
@@ -217,8 +212,11 @@ fn a_data_type_cannot_supply_a_provider_default() {
         .expect("bodyless data supplies no provider record");
     assert_eq!(refusal.len(), 1);
     assert_eq!(
-        refusal[0].message,
-        "provider selection `Native` is not a static operation record from a named implementation; a data type is not a provider value"
+        refusal[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            diagnostics::DriverRefusalKind::ProviderNotNamedImplementation
+        )),
+        "{refusal:?}"
     );
 }
 
@@ -269,12 +267,14 @@ fn a_reached_requirement_with_two_defaults_is_rejected_as_a_conflict() {
     let refusal = prepare(&fixture, &[], fixture.defaults.clone())
         .err()
         .expect("source defaults conflict");
-    assert!(
-        refusal.contains("conflicting providers on target")
-            && refusal.contains("the target package declares"),
-        "{refusal}"
+    assert_eq!(
+        refusal[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            diagnostics::DriverRefusalKind::ConflictingProviders
+        )),
+        "{refusal:?}"
     );
-    assert!(refusal.contains(TARGET), "{refusal}");
+    assert!(refusal[0].message.contains(TARGET), "{refusal:?}");
 }
 
 #[test]
@@ -374,10 +374,14 @@ fn interpreted_build_checks_and_executes_the_provider_chosen_for_its_source() {
         panic!("changed provider source was accepted for execution")
     };
     assert!(
-        failure
-            .diagnostics
-            .iter()
-            .any(|d| d.message.contains("absent or changed"))
+        failure.diagnostics.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Driver(
+                    diagnostics::DriverRefusalKind::RetainedDeclarationMissing,
+                ))
+        }),
+        "{:?}",
+        failure.diagnostics
     );
     for (chosen, fallback, expected) in [
         (&first, &second, first_result),
