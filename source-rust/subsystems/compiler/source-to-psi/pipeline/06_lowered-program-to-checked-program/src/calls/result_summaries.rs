@@ -60,8 +60,9 @@ and 40 otherwise is known to return a value in `[20, 60]`, not `value` or
 40. A caller's proof splits at most once over a disjunction, and an inferred
 input condition described from one could not be proved again at its own
 arrival (`pass/calls/private_arrival_guarded_helper_range_exit` was rejected
-there when alternatives were kept). Storage a helper writes through a
-borrowed formal gets no summary.
+there when alternatives were kept). Storage a helper writes through an
+exclusive-borrow (`@mutable` or `@write`) formal is summarized by the scalar
+and field facts every normal return establishes on that formal.
 */
 
 use semantic_vocabulary::{
@@ -97,7 +98,8 @@ pub(crate) fn infer(
     }
     let mut machines = callees_first(elaboration)?;
     // Only direct callers can use a summary, and at least one normal
-    // exit must establish a fact about the result or an immutable input.
+    // exit must establish a fact about the result, an immutable input, or
+    // storage written through an exclusive-borrow formal.
     machines.retain(|&machine| {
         !scope.callers_of(machine).is_empty()
             && scope
@@ -105,13 +107,21 @@ pub(crate) fn infer(
                 .module
                 .machine(machine)
                 .is_some_and(|lowered| {
+                    let has_writable_borrowed_formal =
+                        lowered.structural_parameters.iter().any(|formal| {
+                            matches!(
+                                formal.access,
+                                terminal_psi::exclusive_borrow_pair_pattern!()
+                            )
+                        });
                     let eligible =
                         matches!(
                             &lowered.result,
                             TerminalMachineResult::Scalar(declared)
                                 if !matches!(declared.scalar_type, ScalarType::Callable(_))
                         ) || matches!(&lowered.result, TerminalMachineResult::Structural(_))
-                            || !lowered.parameters.is_empty();
+                            || !lowered.parameters.is_empty()
+                            || has_writable_borrowed_formal;
                     eligible
                         && lowered
                             .blocks
@@ -238,13 +248,13 @@ pub(crate) fn infer(
             for (_, _, _, local_activity) in &mut evaluated {
                 activity.record_continuation_work(local_activity);
             }
-            for (id, beyond, proposal, local_activity) in evaluated {
+            for (id, beyond, proposals, local_activity) in evaluated {
                 activity.finish_continuation(local_activity);
-                let proposal = proposal?;
+                let proposals = proposals?;
                 if beyond {
                     unreached.mark_result(id);
                 }
-                if let Some(proposal) = proposal {
+                if !proposals.is_empty() {
                     if !only_changed {
                         for &caller in scope.callers_of(id) {
                             if visited.contains(caller) {
@@ -252,7 +262,7 @@ pub(crate) fn infer(
                             }
                         }
                     }
-                    publications.push(proposal);
+                    publications.extend(proposals);
                 }
             }
             for proposal in publications {
@@ -283,7 +293,7 @@ pub(crate) fn infer(
                 let mut beyond = false;
                 // Proof searches share an exhaustion allowance. Advance it in the
                 // original postorder, including formation, before the next search.
-                let proposal = summarize(
+                let proposals = summarize(
                     scope,
                     &analyses,
                     id,
@@ -295,7 +305,7 @@ pub(crate) fn infer(
                 if beyond {
                     unreached.mark_result(id);
                 }
-                if let Some(proposal) = proposal {
+                if !proposals.is_empty() {
                     if !only_changed {
                         for &caller in scope.callers_of(id) {
                             if visited.contains(caller) {
@@ -304,7 +314,7 @@ pub(crate) fn infer(
                         }
                     }
                     mark_callers(scope, id, &mut dependent);
-                    publications.push(proposal);
+                    publications.extend(proposals);
                 }
             }
             if let Ok(analyses) = analyses {
@@ -1081,7 +1091,7 @@ fn summarize<'module>(
     inhabitation: &terminal_semantics::inhabitation::Inhabitation,
     result_beyond: &mut bool,
     activity: &mut crate::ProofSearchActivity,
-) -> Checked<Option<ResultProposal>> {
+) -> Checked<Vec<ResultProposal>> {
     artifacts::compile_timings::counters::record_result_summary_eval();
     let elaboration = scope.source();
     let module = &elaboration.module;
@@ -1103,8 +1113,23 @@ fn summarize<'module>(
         }
         _ => None,
     };
-    if result.is_none() && structural_result.is_none() && lowered.parameters.is_empty() {
-        return Ok(None);
+    let writable_borrowed_formals: Vec<_> = lowered
+        .structural_parameters
+        .iter()
+        .filter(|formal| {
+            matches!(
+                formal.access,
+                terminal_psi::exclusive_borrow_pair_pattern!()
+            )
+        })
+        .map(|formal| (formal.place, formal.structural_type))
+        .collect();
+    if result.is_none()
+        && structural_result.is_none()
+        && writable_borrowed_formals.is_empty()
+        && lowered.parameters.is_empty()
+    {
+        return Ok(Vec::new());
     }
     let exits: Vec<_> = lowered
         .blocks
@@ -1112,7 +1137,7 @@ fn summarize<'module>(
         .filter_map(|block| InvocationReturnValue::at(&block.terminator))
         .collect();
     if exits.is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     // One machine's construction scratch, as private-input description
     // uses: the evidence tables stay without knowledge until discharge.
@@ -1129,21 +1154,38 @@ fn summarize<'module>(
         |mut machine, scratch| {
             let beyond = machine.replay_joins(scratch, unreached, activity)?;
             let mut structural_candidate = None;
-            if let Some((declared_place, declared_type)) = structural_result {
+            if structural_result.is_some() || !writable_borrowed_formals.is_empty() {
                 let mut common_structural: Option<Vec<Proposition>> = None;
                 for (edge, value) in &exits {
-                    let InvocationReturnValue::Structural(returned) = *value else {
-                        common_structural = Some(Vec::new());
-                        break;
-                    };
-                    let facts = machine.storage.structural_return_facts(
-                        machine.references,
-                        scratch,
-                        *edge,
-                        declared_place,
-                        declared_type,
-                        returned,
-                    )?;
+                    let mut facts = Vec::new();
+                    if let Some((declared_place, declared_type)) = structural_result
+                        && let InvocationReturnValue::Structural(returned) = *value
+                    {
+                        facts.extend(machine.storage.structural_return_facts(
+                            machine.references,
+                            scratch,
+                            *edge,
+                            declared_place,
+                            declared_type,
+                            returned,
+                            true,
+                        )?);
+                    }
+                    for &(formal_place, formal_type) in &writable_borrowed_formals {
+                        for fact in machine.storage.structural_return_facts(
+                            machine.references,
+                            scratch,
+                            *edge,
+                            formal_place,
+                            formal_type,
+                            formal_place,
+                            false,
+                        )? {
+                            if !facts.contains(&fact) {
+                                facts.push(fact);
+                            }
+                        }
+                    }
                     common_structural = Some(match common_structural {
                         None => facts,
                         Some(mut existing) => {
@@ -1198,6 +1240,8 @@ fn summarize<'module>(
             .ok_or_else(|| foreign(id, "a summary obligation identity overflows"))
     };
     let mut knowledge = crate::KnowledgeIndex::new(&prepared.graph, &scratch)?;
+    let mut proposals = Vec::new();
+    let mut proposed_contract = lowered.contract.clone();
     if let Some((summary, exit_goals)) = structural_candidate {
         let mut all_proved = true;
         for (index, (edge, goal)) in exit_goals.into_iter().enumerate() {
@@ -1221,22 +1265,23 @@ fn summarize<'module>(
             }
         }
         if all_proved {
-            let mut proposed = lowered.contract.clone();
-            proposed.ensures.push(ContractClause {
+            let mut candidate_contract = proposed_contract.clone();
+            candidate_contract.ensures.push(ContractClause {
                 obligation: ObligationId::new(1).expect("nonzero diagnostic identity"),
                 proposition: summary.clone(),
             });
-            if crate::formation::contract(module, id, &proposed, activity).is_ok() {
-                return Ok(Some(ResultProposal {
+            if crate::formation::contract(module, id, &candidate_contract, activity).is_ok() {
+                proposed_contract = candidate_contract;
+                proposals.push(ResultProposal {
                     machine: id,
                     summary,
-                    exits: exits.into_iter().map(|(edge, _)| edge).collect(),
-                }));
+                    exits: exits.iter().map(|(edge, _)| *edge).collect(),
+                });
             }
         }
     }
     if result.is_none() && lowered.parameters.is_empty() {
-        return Ok(None);
+        return Ok(proposals);
     }
     // What every return establishes: a comparison each return's description
     // holds, and the widest of the returns' literal bounds.
@@ -1305,7 +1350,7 @@ fn summarize<'module>(
                         point,
                         &[value],
                     ) else {
-                        return Ok(None);
+                        return Ok(proposals);
                     };
                     let mut prover = prove::Prover::new(
                         &prepared.context,
@@ -1371,7 +1416,7 @@ fn summarize<'module>(
         }
     }
     let Ok(mut summary) = entry_inputs::canonical(joins::connective(parts, true), id) else {
-        return Ok(None);
+        return Ok(proposals);
     };
     let parts = match &mut summary {
         Proposition::Conjunction(parts) => std::mem::take(parts),
@@ -1382,13 +1427,12 @@ fn summarize<'module>(
         id,
     )?;
     if matches!(summary, Proposition::Truth | Proposition::Falsehood)
-        || lowered
-            .contract
+        || proposed_contract
             .ensures
             .iter()
             .any(|clause| clause.proposition == summary)
     {
-        return Ok(None);
+        return Ok(proposals);
     }
     // Derived, now checked: the clause is added only when every normal
     // return establishes it by a certificate the kernel accepts. A return
@@ -1413,22 +1457,22 @@ fn summarize<'module>(
         )
         .is_err()
         {
-            return Ok(None);
+            return Ok(proposals);
         }
     }
     // Later callers consume this guarantee during the same inference pass.
     // Proving its truth does not excuse an unformed term in the guarantee.
-    let mut proposed = lowered.contract.clone();
-    proposed.ensures.push(ContractClause {
+    proposed_contract.ensures.push(ContractClause {
         obligation: ObligationId::new(1).expect("nonzero diagnostic identity"),
         proposition: summary.clone(),
     });
-    crate::formation::contract(module, id, &proposed, activity)?;
-    Ok(Some(ResultProposal {
+    crate::formation::contract(module, id, &proposed_contract, activity)?;
+    proposals.push(ResultProposal {
         machine: id,
         summary,
         exits: exits.into_iter().map(|(edge, _)| edge).collect(),
-    }))
+    });
+    Ok(proposals)
 }
 
 pub(crate) fn publish(elaboration: &mut Elaboration, proposal: ResultProposal) -> Checked<()> {

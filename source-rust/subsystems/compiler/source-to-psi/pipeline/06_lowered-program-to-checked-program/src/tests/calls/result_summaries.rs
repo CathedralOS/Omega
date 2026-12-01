@@ -356,3 +356,146 @@ fn a_normal_return_preserves_the_condition_checked_by_a_private_helper() {
         assert!(verdicts.iter().any(|v| matches!(v, Ok(RouteVerdict::Rejected {unproved, ..}) if unproved.iter().any(|row| row.reject_diagnostic().message.contains("operation safety")))), "{verdicts:?}");
     }
 }
+
+#[test]
+fn private_helper_writes_through_mutable_record_formal_reach_same_unit_callers() {
+    let positive = r#"
+data Counter { value: u32; }
+data Wrapper { inner: Counter; }
+
+machine entry(next: u32) -> u32 {
+    let mutable counter: Counter = Counter { value: 9 };
+    clear(@mutable counter);
+    let a: u32 = require_zero(counter.value);
+    assign(@mutable counter, next);
+    let _b: u32 = require_equal(counter.value, next);
+    let mutable wrapped: Wrapper = Wrapper { inner: Counter { value: 5 } };
+    clear_nested(@mutable wrapped);
+    let _c: u32 = require_zero(wrapped.inner.value);
+    a
+
+    machine clear(target: @mutable Counter) {
+        target.value = 0;
+    }
+
+    machine assign(target: @mutable Counter, value: u32) {
+        target.value = value;
+    }
+
+    machine clear_nested(target: @mutable Wrapper) {
+        target.inner.value = 0;
+    }
+
+    machine require_zero(v: u32) -> u32 requires v == 0 { v }
+    machine require_equal(actual: u32, expected: u32) -> u32 requires actual == expected { actual }
+}
+"#;
+    let check = |text: &str| {
+        crate::tests::boundary_calls::compilation_results_of(&crate::tests::boundary_calls::typed(
+            text,
+        ))
+    };
+    let verdicts = check(positive);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "private nested helpers writing through @mutable record formals must summarize: {verdicts:?}"
+    );
+
+    let branching_negative = r#"
+data Counter { value: u32; }
+
+machine entry(flag: bool) -> u32 {
+    let mutable counter: Counter = Counter { value: 9 };
+    maybe_clear(@mutable counter, flag);
+    require_zero(counter.value)
+
+    machine maybe_clear(target: @mutable Counter, zero: bool) {
+        transition zero {
+            true -> { target.value = 0; },
+            false -> { target.value = 1; },
+        }
+    }
+
+    machine require_zero(v: u32) -> u32 requires v == 0 { v }
+}
+"#;
+    let public_negative = r#"
+public data Counter { value: u32; }
+
+public machine clear(target: @mutable Counter) {
+    target.value = 0;
+}
+
+machine require_zero(v: u32) -> u32 requires v == 0 { v }
+
+machine entry() -> u32 {
+    let mutable counter: Counter = Counter { value: 9 };
+    clear(@mutable counter);
+    require_zero(counter.value)
+}
+"#;
+    for negative in [branching_negative, public_negative] {
+        let verdicts = check(negative);
+        assert!(
+            verdicts.iter().any(|v| matches!(
+                v,
+                Ok(RouteVerdict::Rejected { unproved, .. })
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))
+            )),
+            "inconsistent or public mutable-borrow writes must not prove require_zero: {verdicts:?}"
+        );
+    }
+}
+
+#[test]
+fn private_helper_summarizes_mutable_scalar_write_alongside_scalar_return() {
+    let positive = r#"
+machine entry() -> u32 {
+    let mutable value: u32 = 9;
+    let ok: bool = reset_and_ok(@mutable value);
+    require_both(ok, value)
+
+    machine reset_and_ok(target: @mutable u32) -> bool {
+        target = 0;
+        true
+    }
+
+    machine require_both(ok: bool, v: u32) -> u32 requires ok == true && v == 0 { v }
+}
+"#;
+    let check = |text: &str| {
+        crate::tests::boundary_calls::compilation_results_of(&crate::tests::boundary_calls::typed(
+            text,
+        ))
+    };
+    let verdicts = check(positive);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "private nested helper must summarize both @mutable scalar write and scalar return: {verdicts:?}"
+    );
+
+    for negative in [
+        positive.replace("target = 0;", "target = 1;"),
+        positive.replace("true\n    }", "false\n    }"),
+    ] {
+        let verdicts = check(&negative);
+        assert!(
+            verdicts.iter().any(|v| matches!(
+                v,
+                Ok(RouteVerdict::Rejected { unproved, .. })
+                    if unproved
+                        .iter()
+                        .any(|row| matches!(row.kind, ObligationKind::CallRequirement { .. }))
+            )),
+            "wrong mutable write or wrong return value must be rejected: {verdicts:?}"
+        );
+    }
+}
