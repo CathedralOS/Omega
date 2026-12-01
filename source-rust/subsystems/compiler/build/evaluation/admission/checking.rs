@@ -36,7 +36,7 @@ pub fn settle_rejoined_build_slice(
     if constants.folded_under_providers {
         return Err(vec![Diagnostic::error(
             "no product route yet: Build admission folded a constant under its provider plans, and settling it on a Product frontier typed after Build ran requires the constant evaluator",
-        )].into());
+        ).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)].into());
     }
     // A subject checked under a provisional owner still owes the check under
     // its real owner, even when it read no constants.
@@ -46,7 +46,7 @@ pub fn settle_rejoined_build_slice(
     let refusals = constants.read.iter().filter(|read| read.declaration.is_none() || read.value.is_none()).map(|read| {
         Diagnostic::error(format!(
             "no product route yet: the Build program reads constant `{}`, and settling it on a Product frontier typed after Build ran requires the constant evaluator", read.name
-        ))
+        )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
     }).collect::<Vec<_>>();
     if !refusals.is_empty() {
         return Err(refusals.into());
@@ -96,10 +96,13 @@ fn compare_rejoined_constants(
         let mut values = Vec::with_capacity(reads.len());
         for read in reads {
             let declaration = read.declaration.as_ref().ok_or_else(|| {
-                vec![Diagnostic::error(format!(
-                    "Build constant `{}` has no rejoinable declaration",
-                    read.name
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "Build constant `{}` has no rejoinable declaration",
+                        read.name
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+                ]
             })?;
             let span = declaration.span();
             let key = (declaration.source().path.as_path(), span.start, span.end);
@@ -111,16 +114,19 @@ fn compare_rejoined_constants(
                 family[start..end].iter().map(|row| row.3),
             )
             .map_err(|reason| {
-                vec![Diagnostic::error(format!(
-                    "Build constant `{}` rejoin: {reason}",
-                    read.name
-                ))]
+                vec![
+                    Diagnostic::error(format!("Build constant `{}` rejoin: {reason}", read.name))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+                ]
             })?;
             let value = read.value.clone().ok_or_else(|| {
-                vec![Diagnostic::error(format!(
-                    "Build constant `{}` has no evaluated value in its own context",
-                    read.name
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "Build constant `{}` has no evaluated value in its own context",
+                        read.name
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+                ]
             })?;
             values.push(((symbol.arena_index(), symbol.generation()), value));
         }
@@ -131,9 +137,12 @@ fn compare_rejoined_constants(
         Ok::<_, Vec<Diagnostic>>(values)
     };
     if resolve(&original.read)? != resolve(&current.read)? {
-        return Err(vec![Diagnostic::error(
-            "retyped Build constant demand or value differs from the executed Build context",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "retyped Build constant demand or value differs from the executed Build context",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+        ]);
     }
     Ok(())
 }
@@ -159,16 +168,23 @@ pub(crate) fn check_subject_before_execution(
 ) -> Result<(BuildConstants, source_compiler::DeclarationUsageAdvisories), CompileFailure> {
     let owner = anonymous_source
         .provisional_check_owner()
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+            ]
+        })?;
     let check_only_sources = check_only.symbols.source_map().ok_or_else(|| {
-        vec![Diagnostic::error(
-            "the provisional Build check has no source map",
-        )]
+        vec![
+            Diagnostic::error("the provisional Build check has no source map")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+        ]
     })?;
     let unowned = executed.symbols.source_map().ok_or_else(|| {
-        vec![Diagnostic::error(
-            "the executed Build has no source map to anchor its constants",
-        )]
+        vec![
+            Diagnostic::error("the executed Build has no source map to anchor its constants")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+        ]
     })?;
     let check_only_build = unowned
         .get(build_source.entry().source_id)
@@ -225,24 +241,25 @@ fn unbind_provisional_owner(
         .source_rejoins()
         .find_map(|(original, selected)| (selected == checked.source_id).then_some(original));
     let target_id = rejoined_from.unwrap_or(checked.source_id);
-    let file = unowned
-        .get(target_id)
-        .filter(|file| {
-            let mut unbound = checked.clone();
-            if rejoined_from.is_some() && check_only_sources.get(target_id) == Some(*file) {
-                unbound.source_id = file.source_id;
-            }
-            if unbound.package_identity == Some(owner) && file.package_identity.is_none() {
-                unbound.package_identity = None;
-            }
-            **file == unbound
-        })
-        .ok_or_else(|| {
-            vec![Diagnostic::error(format!(
+    let file =
+        unowned
+            .get(target_id)
+            .filter(|file| {
+                let mut unbound = checked.clone();
+                if rejoined_from.is_some() && check_only_sources.get(target_id) == Some(*file) {
+                    unbound.source_id = file.source_id;
+                }
+                if unbound.package_identity == Some(owner) && file.package_identity.is_none() {
+                    unbound.package_identity = None;
+                }
+                **file == unbound
+            })
+            .ok_or_else(|| {
+                vec![Diagnostic::error(format!(
                 "Build constant `{}` was read from a source the executed Build does not hold",
                 read.name
-            ))]
-        })?;
+            )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)]
+            })?;
     let declaration = source_admission::RetainedDeclaration::from_source_occurrence(
         file.clone(),
         declaration.span(),
@@ -277,7 +294,7 @@ pub(crate) fn prepare_admitted_build(
         return Err(CompileFailure::source_completion(
             vec![Diagnostic::error(
                 "Build scope cannot combine anonymous source custody with supplied package inputs",
-            )],
+            ).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)],
             Default::default(),
         ));
     }
@@ -582,9 +599,10 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(prepared.accounting.receipts().len(), 1);
-        let failure = CompileFailure::Diagnostics(vec![diagnostics::Diagnostic::error(
-            "later admission refused",
-        )])
+        let failure = CompileFailure::Diagnostics(vec![
+            diagnostics::Diagnostic::error("later admission refused")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+        ])
         .with_source_completion_accounting(prepared.accounting.clone());
         assert_eq!(
             failure

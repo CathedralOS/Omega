@@ -14,9 +14,10 @@ impl ProgramInstallation {
         imports: &[semantic_vocabulary::BoundaryMachineId],
     ) -> Result<Arc<Self>, Vec<Diagnostic>> {
         let refused = |why: String| {
-            vec![Diagnostic::error(format!(
-                "Build `{entry}` ProgramLaunch: {why}"
-            ))]
+            vec![
+                Diagnostic::error(format!("Build `{entry}` ProgramLaunch: {why}"))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+            ]
         };
         let view = artifact.view();
         let calls = artifact
@@ -46,7 +47,7 @@ impl ProgramInstallation {
                             .unwrap_or(entry);
                         return Err(vec![Diagnostic::error(format!(
                             "Build entry `{entry}`: `{caller}` reaches ProgramLaunch and lacks the ProgramLaunch ceiling"
-                        ))]);
+                        )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)]);
                     }
                     let boundary = view
                         .module()

@@ -62,7 +62,7 @@ impl ReconciledPackageImportRequest {
             return Err(vec![Diagnostic::error(format!(
                 "package source {} belongs to a different reconciled package than the import requested",
                 resolved.display(),
-            ))]);
+            )).with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)]);
         }
         Ok(())
     }
@@ -74,11 +74,14 @@ impl ReconciledPackageImportRequest {
     ) -> Result<(), Vec<Diagnostic>> {
         if self.dependency_build_forbidden && packages.dependency_build_file(self.package, resolved)
         {
-            return Err(vec![Diagnostic::error(format!(
-                "package import in {} may not load dependency build file {}",
-                self.requesting_source.display(),
-                resolved.display(),
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "package import in {} may not load dependency build file {}",
+                    self.requesting_source.display(),
+                    resolved.display(),
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
         Ok(())
     }

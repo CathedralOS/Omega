@@ -133,9 +133,12 @@ fn embedded_target_contract_tree() -> Result<Arc<CapturedSourceTree>, Vec<Diagno
     CapturedSourceTree::new(entries)
         .map(Arc::new)
         .map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "cannot construct embedded target entry contract tree: {error}"
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot construct embedded target entry contract tree: {error}"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })
 }
 
@@ -158,10 +161,13 @@ pub(super) fn package_entry_contract_supplier(
     match (matches.next(), matches.next()) {
         (None, None) => Ok(None),
         (Some((identity, root)), None) => Ok(Some((identity, root.to_owned()))),
-        (Some(_), Some(_)) => Err(vec![Diagnostic::error(format!(
-            "multiple resolved packages supply the {} physical entry contract",
-            contract.contract_name()
-        ))]),
+        (Some(_), Some(_)) => Err(vec![
+            Diagnostic::error(format!(
+                "multiple resolved packages supply the {} physical entry contract",
+                contract.contract_name()
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]),
         (None, Some(_)) => unreachable!("an iterator cannot yield a second item without a first"),
     }
 }
@@ -183,8 +189,12 @@ pub(crate) fn seed_entry_contracts(
         );
     }
     for binding in bindings {
-        let slot = target::ProgramEntrySlots::resolve(&binding.slot)
-            .map_err(|error| vec![Diagnostic::error(error)])?;
+        let slot = target::ProgramEntrySlots::resolve(&binding.slot).map_err(|error| {
+            vec![
+                Diagnostic::error(error)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
+        })?;
         contracts.extend(slot.physical_contract_package);
     }
     if contracts.is_empty() {

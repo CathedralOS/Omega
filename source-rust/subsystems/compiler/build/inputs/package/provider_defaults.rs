@@ -72,9 +72,14 @@ impl CompletedProviderDefaults {
                 };
                 for span in application.declaration_spans() {
                     let file = application.sources.get(span.source_id).ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "retained application has a foreign source coordinate",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "retained application has a foreign source coordinate",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                            ),
+                        ]
                     })?;
                     let source = self.admit_source(inputs, file)?;
                     if source.resolution_stratum == SourceResolutionStratum::Base {
@@ -126,7 +131,11 @@ impl CompletedProviderDefaults {
                         member.declaration = self.admit_declaration(inputs, &member.declaration)?;
                     }
                     *family = RetainedOperatorFamily::new(family.canonical_path.clone(), members)
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                        .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                        )]
+                    })?;
                 }
             }
             for declaration in selected

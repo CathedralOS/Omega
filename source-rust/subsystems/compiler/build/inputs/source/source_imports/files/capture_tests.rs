@@ -95,7 +95,12 @@ machine inspect(layout: |layout|::Layout) {
             .standalone(None, Some(&graph), &filesystem)
             .err()
             .unwrap();
-        assert!(errors[0].message.contains("no admitted package root"));
+        assert_eq!(
+            errors[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Build(
+                diagnostics::BuildRefusalKind::SourceImportInvalid
+            ))
+        );
     }
     let rooted = FileImport::from(unit, &unit.imports[1]);
     assert!(matches!(

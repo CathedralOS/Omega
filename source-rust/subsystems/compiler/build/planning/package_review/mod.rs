@@ -92,9 +92,10 @@ impl crate::ProductStage<'_> {
     ) -> Result<CheckedPackagePolicy, Vec<Diagnostic>> {
         let product = self.product;
         let inputs = product.package_inputs().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "package review requires the acquired package graph",
-            )]
+            vec![
+                Diagnostic::error("package review requires the acquired package graph")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+            ]
         })?;
         let compiler::ReviewedPackage {
             declarations,
@@ -152,9 +153,10 @@ impl crate::ProductStage<'_> {
             .configuration
             .selected_machine_identity(input.typed())?
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "package review lacks the exact selected Build machine",
-                )]
+                vec![
+                    Diagnostic::error("package review lacks the exact selected Build machine")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                ]
             })?;
         Ok(CheckedPackagePolicy {
             unsafe_authority: unsafe_authority.report,

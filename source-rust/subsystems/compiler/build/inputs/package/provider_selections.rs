@@ -53,7 +53,7 @@ impl PackageCompilationInputs {
                                     application.sources.get(span.source_id).ok_or_else(|| {
                                         vec![Diagnostic::error(
                                             "native application has a foreign source coordinate",
-                                        )]
+                                        ).with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]
                                     })?;
                                 if file.resolution_stratum == SourceResolutionStratum::Base {
                                     paths.push(file.path.clone());
@@ -63,8 +63,12 @@ impl PackageCompilationInputs {
                     }
                 }
             }
-            if let Some(defaults) = CompletedProviderDefaults::from_package(bundle)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?
+            if let Some(defaults) =
+                CompletedProviderDefaults::from_package(bundle).map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                    )]
+                })?
             {
                 paths.extend(defaults.reached_source_seeds(self, loaded_sources)?);
             }
@@ -92,9 +96,12 @@ impl PackageCompilationInputs {
         &self,
         bundle: &PackageBuildHandoff,
     ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
-        match CompletedProviderDefaults::from_package(bundle)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?
-        {
+        match CompletedProviderDefaults::from_package(bundle).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+            ]
+        })? {
             Some(defaults) => defaults.admit(self),
             None => Ok(Vec::new()),
         }
@@ -108,7 +115,12 @@ impl PackageCompilationInputs {
             return Ok(());
         };
         let source = first.origin.activation().source();
-        let refuse = |reason: String| vec![Diagnostic::error(reason)];
+        let refuse = |reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+            ]
+        };
         let relative = source
             .path
             .strip_prefix(&source.package_root)
@@ -147,7 +159,12 @@ impl PackageCompilationInputs {
         bundle: &PackageBuildHandoff,
         anchor: &RetainedDeclaration,
     ) -> Result<RetainedDeclaration, Vec<Diagnostic>> {
-        let refuse = |reason: String| vec![Diagnostic::error(reason)];
+        let refuse = |reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+            ]
+        };
         let source = self.admit_retained_product_source(bundle, anchor.source())?;
         RetainedDeclaration::from_retained_parts(source, anchor.span(), anchor.kind())
             .map_err(|reason| refuse(reason.into()))
@@ -188,7 +205,12 @@ impl PackageCompilationInputs {
         bundle: &PackageBuildHandoff,
         original: &source_admission::SourceFile,
     ) -> Result<source_admission::SourceFile, Vec<Diagnostic>> {
-        let refuse = |reason: String| vec![Diagnostic::error(reason)];
+        let refuse = |reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+            ]
+        };
         let mut source = original.clone();
         let relative = source
             .path

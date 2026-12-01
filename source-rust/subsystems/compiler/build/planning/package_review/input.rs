@@ -25,9 +25,10 @@ impl<'a> PolicySource<'a> {
             .require_owner(accepted.source())
             .map_err(|diagnostic| vec![diagnostic])?;
         if accepted.is_invocation() || sources.package_identity().is_none() {
-            return Err(vec![Diagnostic::error(
-                "package review requires a complete checked package",
-            )]);
+            return Err(vec![
+                Diagnostic::error("package review requires a complete checked package")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+            ]);
         }
         Ok(Self {
             carried_types: super::carried_types::CarriedTypes::new(inputs, target)?,

@@ -33,9 +33,12 @@ pub(super) fn check_backings(
         .build_bindings()
         .calls_for(receiver)
         .ok_or_else(|| {
-            vec![diagnostics::Diagnostic::error(
-                "Build provider bindings lost their artifact custody",
-            )]
+            vec![
+                diagnostics::Diagnostic::error(
+                    "Build provider bindings lost their artifact custody",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+            ]
         })?;
     let mut selected = Vec::new();
     for call in calls.iter() {
@@ -47,7 +50,11 @@ pub(super) fn check_backings(
         }
         let operand = &request.backing;
         let refuse = |why: &str| {
-            vec![diagnostics::Diagnostic::error(why).with_source_span(operand.source_span)]
+            vec![
+                diagnostics::Diagnostic::error(why)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)
+                    .with_source_span(operand.source_span),
+            ]
         };
         let declaration = accepted.resolve_build_backing(operand)?;
         let provider = provide(declaration.package, &declaration.path)?;

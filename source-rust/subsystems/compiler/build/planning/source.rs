@@ -296,9 +296,12 @@ pub fn prepare(
         .as_ref()
         .map(|request| request.capture().clone());
     let profile = execution.profile.ok_or_else(|| {
-        vec![Diagnostic::error(
-            "Build execution requires an explicit profile on an uncatalogued host",
-        )]
+        vec![
+            Diagnostic::error(
+                "Build execution requires an explicit profile on an uncatalogued host",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+        ]
     })?;
     for library in supplied_libraries.iter() {
         library
@@ -547,9 +550,12 @@ fn locate_failure(
 
 fn deferred(assembled: AssembledSyntax) -> Result<DeferredProductSources, CompileFailure> {
     assembled.product_sources.ok_or_else(|| {
-        vec![Diagnostic::error(
-            "project Build lost the Product roots deferred by its package capture",
-        )]
+        vec![
+            Diagnostic::error(
+                "project Build lost the Product roots deferred by its package capture",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+        ]
         .into()
     })
 }

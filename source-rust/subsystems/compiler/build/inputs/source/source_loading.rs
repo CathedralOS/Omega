@@ -16,10 +16,10 @@ pub(crate) fn load_source_files(
 
         for (path, scope) in frontier {
             let source = filesystem.read_to_string(&path).map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "failed to read {}: {error}",
-                    path.display()
-                ))]
+                vec![
+                    Diagnostic::error(format!("failed to read {}: {error}", path.display()))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
             })?;
 
             loaded.push(SourceContents {

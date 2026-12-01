@@ -501,8 +501,12 @@ fn an_invocation_required_name_needs_a_completed_obligation() {
         .retain_filesystem_effects(runtime.finish().unwrap())
         .unwrap();
     let errors = observations.settle(true, "build").unwrap_err();
-    assert!(errors.iter().any(|error| error.message.contains("artifact")
-        && error.message.contains("no completed obligation")));
+    assert!(errors.iter().any(|error| {
+        error.refusal_kind
+            == Some(diagnostics::RefusalKind::Build(
+                diagnostics::BuildRefusalKind::FilesystemScopeInvalid,
+            ))
+    }));
 }
 
 #[test]

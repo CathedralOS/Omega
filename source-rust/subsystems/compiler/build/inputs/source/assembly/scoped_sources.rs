@@ -38,9 +38,14 @@ impl super::ImmutableSourceParseCheckpoint {
                     .and_then(|file| storage.sources.rejoined_source_id(file))
                     .map(|source_id| original.rejoined(source_id))
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "source assembly lost its selected Build declaration",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "source assembly lost its selected Build declaration",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::SourceAssemblyInvalid,
+                            ),
+                        ]
                     })
             })
             .transpose()?;
@@ -106,9 +111,12 @@ impl DeferredProductSources {
         let mut storage = checkpoint.source_storage.as_ref().clone();
         storage.sources = selected.as_ref().clone();
         let capture = storage.retain_anonymous_owner(&[])?.ok_or_else(|| {
-            vec![Diagnostic::error(
-                "unowned successor declarations require their original source capture",
-            )]
+            vec![
+                Diagnostic::error(
+                    "unowned successor declarations require their original source capture",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+            ]
         })?;
         let sealed = capture.complete_product(inputs.resolved_edges()?)?;
         let mut returned = self.clone();
@@ -197,9 +205,10 @@ impl DeferredProductSources {
             .collect();
         storage.syntax_trees.share_pages();
         let entry = build_source.ok_or_else(|| {
-            vec![Diagnostic::error(
-                "Product query requires a selected Build declaration",
-            )]
+            vec![
+                Diagnostic::error("Product query requires a selected Build declaration")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+            ]
         })?;
         Ok(source_compiler::ProductDeclarationSource::new(
             source_compiler::BuildStageSource {
@@ -233,9 +242,12 @@ impl super::ImmutableSourceParseCheckpoint {
                 .packages()
                 .any(|(_, package)| package == root)
             {
-                return Err(vec![Diagnostic::error(
-                    "a Build library cannot supply an owner for the receiving source",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "a Build library cannot supply an owner for the receiving source",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+                ]);
             }
         }
         let mounted = libraries
@@ -243,14 +255,20 @@ impl super::ImmutableSourceParseCheckpoint {
             .map(|library| library.dependency().clone())
             .collect();
         let inputs = crate::source_imports::ProductQueryInputs::for_build_stage(None, mounted)
-            .map_err(|why| vec![Diagnostic::error(why)])?;
+            .map_err(|why| {
+                vec![
+                    Diagnostic::error(why)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+                ]
+            })?;
         let mut assembled = self
             .assemble_build_stage(&inputs, providers, timings, catalogue)?
             .1;
         let acquisition = assembled.build_source_acquisition.as_mut().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "a supplied Build library requires its receiving source capture",
-            )]
+            vec![
+                Diagnostic::error("a supplied Build library requires its receiving source capture")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+            ]
         })?;
         acquisition.supplied_libraries = libraries;
         Ok(assembled)

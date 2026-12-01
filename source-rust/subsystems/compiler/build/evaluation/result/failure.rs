@@ -94,7 +94,7 @@ impl CompileFailure {
                 .map(|request| {
                     Diagnostic::error(format!(
                         "restricted Build execution requires explicit consent; generated-source and final product findings are unavailable; pending request: {request:?}"
-                    ))
+                    )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)
                 })
                 .collect(),
         }

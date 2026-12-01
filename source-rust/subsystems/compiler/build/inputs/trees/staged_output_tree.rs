@@ -518,7 +518,10 @@ fn hash_field(digest: &mut crate::digest_encoder::DomainDigestEncoder, bytes: &[
 }
 
 pub(crate) fn diagnostics(message: impl Into<String>) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(message)]
+    vec![
+        Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid),
+    ]
 }
 
 #[cfg(test)]

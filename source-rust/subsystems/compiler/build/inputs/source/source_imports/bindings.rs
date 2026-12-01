@@ -43,6 +43,7 @@ impl ImportOccurrence {
 
     fn error(&self, message: String) -> Diagnostic {
         Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
             .with_source_span(source_text::SourceSpan::new(self.source, self.span))
     }
 }
@@ -124,7 +125,12 @@ impl PendingPackageImport {
             }
             let unit = bundle
                 .generated_source(std::slice::from_ref(&self.request.relative_path))
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                    ]
+                })?;
             if let Some(unit) = unit {
                 let path =
                     super::generated::generated_file_path(&self.request.expected_root, unit)?;
@@ -252,26 +258,35 @@ pub(crate) fn retain_import_bindings(
             .copied()
             .filter(|source| source.dependency_scope == importer.dependency_scope);
         let declaration = candidates.next().ok_or_else(|| {
-            vec![Diagnostic::error(format!(
-                "import `{}` no longer resolves to its selected source frontier",
-                occurrence.authored_path,
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "import `{}` no longer resolves to its selected source frontier",
+                    occurrence.authored_path,
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
         if candidates.next().is_some() {
-            return Err(vec![Diagnostic::error(format!(
-                "import `{}` resolves to multiple selected source instances",
-                occurrence.authored_path,
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "import `{}` resolves to multiple selected source instances",
+                    occurrence.authored_path,
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
         if let Some((prior, anchor)) = previous
             && prior.source == occurrence.source
             && prior.ordinal == occurrence.ordinal
         {
             if prior != occurrence || anchor.source_id != declaration.source_id {
-                return Err(vec![Diagnostic::error(format!(
-                    "import `{}` acquired more than one checked import target",
-                    occurrence.authored_path,
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "import `{}` acquired more than one checked import target",
+                        occurrence.authored_path,
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
             }
             continue;
         }

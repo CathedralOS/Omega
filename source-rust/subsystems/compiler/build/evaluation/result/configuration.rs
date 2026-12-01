@@ -45,7 +45,12 @@ impl ExecutedBuildEntry {
             self.declaration.source().package_identity,
             &self.declaration,
         )
-        .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])
+        .map_err(|reason| {
+            vec![
+                diagnostics::Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+            ]
+        })
     }
 }
 
@@ -180,16 +185,24 @@ impl ComputedBuildConfig {
             .map(|entry| {
                 let selected = entry.rejoin(typed)?;
                 let machine = typed.machine(selected).ok_or_else(|| {
-                    vec![diagnostics::Diagnostic::error(
-                        "selected build machine disappeared before final checking",
-                    )]
+                    vec![
+                        diagnostics::Diagnostic::error(
+                            "selected build machine disappeared before final checking",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                    ]
                 })?;
                 typed
                     .machine_callable_identity_text(machine)
                     .ok_or_else(|| {
-                        vec![diagnostics::Diagnostic::error(
-                            "selected build machine has no canonical callable identity",
-                        )]
+                        vec![
+                            diagnostics::Diagnostic::error(
+                                "selected build machine has no canonical callable identity",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
+                            ),
+                        ]
                     })
             })
             .transpose()

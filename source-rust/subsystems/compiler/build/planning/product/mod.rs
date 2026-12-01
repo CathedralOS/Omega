@@ -121,9 +121,12 @@ impl PlannedProduct {
         };
         let profile = self.build_profile().target_name();
         let build_host = ProductTarget::from_canonical_name(profile).ok_or_else(|| {
-            vec![Diagnostic::error(format!(
-                "the Build host profile `{profile}` has no source target identity"
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "the Build host profile `{profile}` has no source target identity"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
         })?;
         let entries = match self.source().default_product_entry.as_ref() {
             Some(main) => Cow::Owned(
@@ -379,10 +382,15 @@ impl<'a> ProductStage<'a> {
                     .iter()
                     .find(|consent| consent.target == profile)
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(format!(
-                            "the locked Product has no accepted runtime policy for {}",
-                            profile.target_name()
-                        ))]
+                        vec![
+                            Diagnostic::error(format!(
+                                "the locked Product has no accepted runtime policy for {}",
+                                profile.target_name()
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                            ),
+                        ]
                     })
             })
             .transpose()
@@ -418,7 +426,11 @@ impl<'a> ProductStage<'a> {
                 x86_scalar_fma_provider: settings
                     .x86_deployment_claim
                     .admit_for(Some(profile))
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?,
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::ProductPlanningInvalid,
+                        )]
+                    })?,
             },
             isolated_execution_grant: None,
             package_permissions: self.scope.as_deref().cloned(),
@@ -442,7 +454,7 @@ impl compiler::ComponentSuppliers for PlannedProduct {
         let supplier = self.suppliers.get(&package).ok_or_else(|| {
             vec![Diagnostic::error(
                 "independent provider is outside the receiving Product's captured package graph",
-            )]
+            ).with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)]
         })?;
         let mut stage = supplier.product_stage(&[profile])?;
         // Dependencies cannot increase the root Build's proof-work grant
@@ -457,16 +469,24 @@ impl compiler::ComponentSuppliers for PlannedProduct {
         let published =
             source_compiler::compile_for_target(stage.source(), profile.target_name(), None)?;
         if published.subject() != Some(package) {
-            return Err(vec![Diagnostic::error(
-                "independent supplier has a different package owner",
-            )]);
+            return Err(vec![
+                Diagnostic::error("independent supplier has a different package owner")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]);
         }
         let (artifact, providers, exclusions) = published.into_parts();
         let producer =
             psi_authorization::HostProducerTrust::accept("current dependency Product compilation");
-        let authorization =
-            psi_authorization::authorize_terminal_artifact(artifact, Some(&producer))
-                .map_err(|reason| vec![Diagnostic::error(reason.to_string())])?;
+        let authorization = psi_authorization::authorize_terminal_artifact(
+            artifact,
+            Some(&producer),
+        )
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason.to_string())
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
+        })?;
         let choices = stage.native_target(profile, Vec::new())?;
         Ok(compiler::ComponentSourcePublication {
             package,
