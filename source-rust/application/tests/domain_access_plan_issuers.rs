@@ -248,3 +248,297 @@ public StampedProbe satisfies Probe {
         }
     }
 }
+
+#[test]
+fn omitted_issuance_argument_rejects_and_omitted_or_zeroed_plan_admits_nobody() {
+    let build = include_str!("fixtures/domains/run/access_plan_issuer/build.omg");
+    let project = project::stage(
+        "required-issuance-omitted-and-zeroed",
+        &[("build.omg", build)],
+    );
+    let arguments = [
+        "--build-input",
+        "main.omg",
+        "--build-input",
+        "build.omg",
+        "build.omg",
+    ];
+    let header = r#"use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/access/access.omg as plans;
+use {omega}/language/core/reflect/reflect.omg as reflection;
+data Ticket { number: u64; }
+domain Ticket::Stamped access StampAccess;
+StampAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan {
+        PLAN_BODY
+    }
+}
+machine forward(ticket: Ticket in Stamped) -> Ticket in Stamped { ticket }
+machine read_it(ticket: @Ticket in Stamped) -> u64 { ticket.number }
+"#;
+
+    // 1. Building a plan without the issuance argument does not compile.
+    let missing_arg = format!(
+        "{}\nmachine main() {{}}\n",
+        header.replace("PLAN_BODY", "|plans|::new_plan(@schema)")
+    );
+    std::fs::write(project.path().join("main.omg"), &missing_arg).unwrap();
+    let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+    assert!(!succeeded, "missing issuance argument must fail: {report}");
+
+    // 2. Record literal omitting `issuance` (`..`) and zero-initialized
+    // `let mutable plan: AccessPlan;` followed by reader rules both admit no issuer,
+    // while existing qualified values still forward through a call.
+    let record_literal = "|layout|::AccessPlan { schema: schema, .. }";
+    let zeroed_with_readers = r#"let mutable plan: |layout|::AccessPlan;
+        plan.schema = schema;
+        |plans|::allow_readers(@mutable plan, |reflection|::field(Ticket::number), [|reflection|::callable(read_it)]);
+        plan"#;
+    let empty_only = "|plans|::new_plan(@schema, |layout|::Issuance::Only { routes: [] })";
+
+    for (label, body) in [
+        ("record-literal-omitting-issuance", record_literal),
+        ("zeroed-plan-with-reader-rules", zeroed_with_readers),
+        ("empty-only-issuance", empty_only),
+    ] {
+        // Forwarding an existing qualified value compiles and runs cleanly.
+        let forwarding_only = format!(
+            "{}\nmachine main() {{}}\n",
+            header.replace("PLAN_BODY", body)
+        );
+        std::fs::write(project.path().join("main.omg"), &forwarding_only).unwrap();
+        let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+        assert!(succeeded, "{label}: forwarding must compile: {report}");
+
+        // Trying to cast `as +Stamped` anywhere is refused.
+        let minting = format!(
+            "{}\nmachine stamp() -> Ticket in Stamped {{ (Ticket {{ number: 7u64 }}) as +Stamped }}\nmachine main() {{ let _t: Ticket in Stamped = forward(stamp()); }}\n",
+            header.replace("PLAN_BODY", body)
+        );
+        std::fs::write(project.path().join("main.omg"), &minting).unwrap();
+        let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+        assert!(!succeeded, "{label}: minting must be rejected: {report}");
+        assert_denied_cast(&report, &minting, "Ticket::Stamped");
+    }
+}
+
+#[test]
+fn child_domain_of_restricted_parent_stays_restricted_under_unrestricted_child_policy() {
+    let build = include_str!("fixtures/domains/run/access_plan_issuer/build.omg");
+    let project = project::stage(
+        "restricted-parent-unrestricted-child",
+        &[("build.omg", build)],
+    );
+    let arguments = [
+        "--build-input",
+        "main.omg",
+        "--build-input",
+        "build.omg",
+        "build.omg",
+    ];
+    let base = r#"use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/access/access.omg as plans;
+use {omega}/language/core/reflect/reflect.omg as reflection;
+data Ticket [copy] { number: u64; }
+domain Ticket::Parent access ParentAccess;
+domain Ticket::Parent::Child requires self.number > 0u64 access OpenAccess;
+ParentAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan {
+        |plans|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflection|::callable(mint_parent)] })
+    }
+}
+OpenAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan {
+        |plans|::new_plan(@schema, |layout|::Issuance::Unrestricted)
+    }
+}
+machine mint_parent() -> Ticket in Parent { (Ticket { number: 5u64 }) as +Parent }
+"#;
+
+    // Positive: `mint_parent` issues `Parent`, and `Child`'s unrestricted policy
+    // adds no further issuer restriction once `Parent` is held and predicate holds.
+    let positive = format!(
+        r#"{base}
+machine promote(t: Ticket in Parent) -> Ticket in Parent::Child
+requires t.number > 0u64
+{{
+    t as =Parent +Parent::Child
+}}
+machine main() crashes Trap {{
+    let p: Ticket in Parent = mint_parent();
+    transition p.number > 0u64 {{
+        true -> ok(p),
+        false -> bad()
+    }}
+    machine ok(p: Ticket in Parent) requires p.number > 0u64 {{
+        let c: Ticket in Parent::Child = promote(p);
+        transition c.number == 5u64 {{ true -> done(), false -> bad() }}
+    }}
+    machine done() {{}}
+    machine bad() {{ crash Trap; }}
+}}
+"#
+    );
+    std::fs::write(project.path().join("main.omg"), &positive).unwrap();
+    let (succeeded, report) = invoke(&["run"], project.path(), &arguments);
+    assert!(
+        succeeded,
+        "authorized parent + unrestricted child must run: {report}"
+    );
+
+    // Negative: forging `Parent::Child` from an unissued `Ticket` outside
+    // `mint_parent` is rejected even though `Child`'s own policy is `Unrestricted`.
+    let negative = format!(
+        r#"{base}
+machine rogue() -> Ticket in Parent::Child {{
+    (Ticket {{ number: 5u64 }}) as +Parent::Child
+}}
+machine main() {{
+    let _c: Ticket in Parent::Child = rogue();
+}}
+"#
+    );
+    std::fs::write(project.path().join("main.omg"), &negative).unwrap();
+    let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+    assert!(
+        !succeeded,
+        "child of restricted parent must stay restricted: {report}"
+    );
+    assert!(
+        report.contains("Ticket::Parent")
+            && report.contains("not one of the domain's establishment routes"),
+        "{report}"
+    );
+}
+
+#[test]
+fn issued_by_and_issued_by_any_accept_machines_and_requirements_and_reject_invalid_routes() {
+    let build = include_str!("fixtures/domains/run/access_plan_issuer/build.omg");
+    let project = project::stage("core-issued-by-policies", &[("build.omg", build)]);
+    let arguments = [
+        "--build-input",
+        "main.omg",
+        "--build-input",
+        "build.omg",
+        "build.omg",
+    ];
+
+    // Positive: IssuedBy with machine, IssuedBy with requirement (checked and boundary),
+    // IssuedByAny with both machine and requirement descriptors, and IssuedByAny<0, []>
+    // allowing existing qualified values to forward.
+    let positive = r#"use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+public data Ticket [copy] { number: u64; }
+public trait Grants {
+    machine grant(n: u64) -> Ticket in Req reaches none crashes none;
+}
+public boundary trait BoundaryGrants {
+    machine grant(n: u64) -> Ticket reaches none ensures result in BoundaryReq crashes none;
+}
+public domain Ticket::One access |layout|::IssuedBy<|reflect|::callable(mint_one)>;
+public domain Ticket::Req access |layout|::IssuedBy<|reflect|::callable(Grants::grant)>;
+public domain Ticket::BoundaryReq access |layout|::IssuedBy<|reflect|::callable(BoundaryGrants::grant)>;
+public domain Ticket::Either access |layout|::IssuedByAny<2, [|reflect|::callable(mint_either), |reflect|::callable(Grants::grant)]>;
+public domain Ticket::EitherBoundary access |layout|::IssuedByAny<2, [|reflect|::callable(mint_either_boundary), |reflect|::callable(BoundaryGrants::grant)]>;
+domain Ticket::Nobody access |layout|::IssuedByAny<0, []>;
+
+machine mint_one() -> Ticket in One { (Ticket { number: 1u64 }) as +One }
+machine mint_either() -> Ticket in Either { (Ticket { number: 2u64 }) as +Either }
+machine mint_either_boundary() -> Ticket in EitherBoundary { (Ticket { number: 3u64 }) as +EitherBoundary }
+machine forward_req(t: Ticket in Req) -> Ticket in Req { t }
+machine forward_boundary(t: Ticket in BoundaryReq) -> Ticket in BoundaryReq { t }
+machine forward_nobody(t: Ticket in Nobody) -> Ticket in Nobody { t }
+
+machine main() crashes Trap {
+    let a: Ticket in One = mint_one();
+    let b: Ticket in Either = mint_either();
+    let c: Ticket in EitherBoundary = mint_either_boundary();
+    transition a.number + b.number + c.number == 6u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() { crash Trap; }
+}
+"#;
+    std::fs::write(project.path().join("main.omg"), positive).unwrap();
+    for command in ["run", "build"] {
+        let (succeeded, report) = invoke(&[command], project.path(), &arguments);
+        assert!(
+            succeeded,
+            "{command} failed for IssuedBy/IssuedByAny: {report}"
+        );
+    }
+
+    // Negative 1: unauthorized machine calling `as +One` under `IssuedBy` is rejected.
+    let unauthorized_one = r#"use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Ticket [copy] { number: u64; }
+domain Ticket::One access |layout|::IssuedBy<|reflect|::callable(mint_one)>;
+machine mint_one() -> Ticket in One { (Ticket { number: 1u64 }) as +One }
+machine rogue() -> Ticket in One { (Ticket { number: 9u64 }) as +One }
+machine main() { let _t: Ticket in One = rogue(); }
+"#;
+    std::fs::write(project.path().join("main.omg"), unauthorized_one).unwrap();
+    let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+    assert!(!succeeded, "rogue under IssuedBy must fail: {report}");
+    assert!(
+        report.contains("Ticket::One")
+            && report.contains("not one of the domain's establishment routes"),
+        "{report}"
+    );
+
+    // Negative 2: unauthorized machine under `IssuedByAny<2, [...]>` is rejected.
+    let unauthorized_any = r#"use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Ticket [copy] { number: u64; }
+trait Grants {
+    machine grant(n: u64) -> Ticket in Either;
+}
+domain Ticket::Either access |layout|::IssuedByAny<2, [|reflect|::callable(mint_either), |reflect|::callable(Grants::grant)]>;
+machine mint_either() -> Ticket in Either { (Ticket { number: 2u64 }) as +Either }
+machine rogue() -> Ticket in Either { (Ticket { number: 9u64 }) as +Either }
+machine main() { let _t: Ticket in Either = rogue(); }
+"#;
+    std::fs::write(project.path().join("main.omg"), unauthorized_any).unwrap();
+    let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+    assert!(!succeeded, "rogue under IssuedByAny must fail: {report}");
+    assert!(
+        report.contains("Ticket::Either")
+            && report.contains("not one of the domain's establishment routes"),
+        "{report}"
+    );
+
+    // Negative 3: invalid routes rejected by existing route validation
+    // (non-callable data type, forged CallableInfo literal, mismatched length).
+    for (label, bad_policy) in [
+        (
+            "non-callable-data-type",
+            "|layout|::IssuedBy<|reflect|::callable(Ticket)>",
+        ),
+        (
+            "forged-callable-info",
+            "|layout|::IssuedBy<|reflect|::CallableInfo::Machine { declaration_identity: \"a\", callable_identity: \"b\", source_revision: \"c\" }>",
+        ),
+        (
+            "mismatched-route-count",
+            "|layout|::IssuedByAny<2, [|reflect|::callable(mint)]>",
+        ),
+    ] {
+        let invalid = format!(
+            r#"use {{omega}}/language/core/layout.omg as layout;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+data Ticket [copy] {{ number: u64; }}
+domain Ticket::Bad access {bad_policy};
+machine mint() -> Ticket in Bad {{ (Ticket {{ number: 1u64 }}) as +Bad }}
+machine main() {{ let _t: Ticket in Bad = mint(); }}
+"#
+        );
+        std::fs::write(project.path().join("main.omg"), &invalid).unwrap();
+        let (succeeded, report) = invoke(&["--check"], project.path(), &arguments);
+        assert!(
+            !succeeded,
+            "{label}: invalid route must be rejected: {report}"
+        );
+    }
+}

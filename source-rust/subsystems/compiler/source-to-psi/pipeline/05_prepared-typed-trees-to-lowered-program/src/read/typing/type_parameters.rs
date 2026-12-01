@@ -22,6 +22,46 @@ pub(in crate::read) struct ParameterStorage {
     multiplicity: terminal_psi::StructuralMultiplicity,
 }
 
+pub(crate) fn is_callable_info_const_carrier(
+    typed: &crate::source_state::TypedTrees,
+    reference: TypeReferenceHandle,
+) -> bool {
+    use crate::source_state::types::FixedArrayLength;
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+
+    let is_callable_info = |reference: TypeReferenceHandle| {
+        if !reference.is_valid() || !typed.contains_type_reference(reference) {
+            return false;
+        }
+        let symbol = match typed.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, .. } => *symbol,
+            TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
+            _ => return false,
+        };
+        symbol.is_valid()
+            && typed.core_vocabulary(symbol)
+                == Some(CoreVocabulary::Reflection(
+                    ReflectionDeclaration::CallableInfo,
+                ))
+    };
+
+    if is_callable_info(reference) {
+        return true;
+    }
+    if !reference.is_valid() || !typed.contains_type_reference(reference) {
+        return false;
+    }
+    matches!(
+        typed.type_reference_table.type_reference(reference),
+        TypeReferenceNode::FixedArray {
+            element_type,
+            length: FixedArrayLength::Literal(_)
+                | FixedArrayLength::ConstParameter { .. }
+                | FixedArrayLength::Expression(_),
+        } if is_callable_info(*element_type)
+    )
+}
+
 pub(in crate::read) fn can_check_implementation_parameter(
     typed: &crate::source_state::TypedTrees,
     parameter: &crate::source_state::data::TypeParameter,
@@ -31,6 +71,7 @@ pub(in crate::read) fn can_check_implementation_parameter(
             TypeParameterKind::Type => true,
             TypeParameterKind::Const { type_reference } => {
                 crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
+                    || is_callable_info_const_carrier(typed, type_reference)
             }
             _ => false,
         }

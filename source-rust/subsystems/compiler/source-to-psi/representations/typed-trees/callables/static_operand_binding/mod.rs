@@ -10,6 +10,7 @@ use crate::{TypedTrees, data_applications};
 use std::borrow::Cow;
 use symbols::{SymbolHandle, SymbolKind};
 
+mod callable_info;
 mod nominal_callback;
 mod requirement;
 use nominal_callback::require_nominal_selection;
@@ -187,6 +188,46 @@ impl Operand {
                     }
                 };
                 (identity, StaticMachineBindingValue::Const(reference))
+            }
+            TypeParameterKind::Const { type_reference }
+                if callable_info::is_callable_info_const_parameter(program, kind, earlier) =>
+            {
+                let reference = if argument.type_reference.is_valid() {
+                    argument.type_reference
+                } else {
+                    program
+                        .static_operand_type_reference(argument)
+                        .map_err(unserved)?
+                };
+                if let Some(data_symbol) =
+                    callable_info::callable_info_symbol(program, *type_reference)
+                {
+                    let description =
+                        callable_info::read_single(program, argument, supplying_owner)?;
+                    let identity = Identity::Value(callable_info::identity(&description));
+                    closed_value = Some(Value::CallableInfo {
+                        data_symbol,
+                        description,
+                    });
+                    (identity, StaticMachineBindingValue::Const(reference))
+                } else if let Some((data_symbol, expected_len)) =
+                    callable_info::callable_info_array_shape(program, *type_reference, earlier)
+                {
+                    let descriptions = callable_info::read_array(
+                        program,
+                        argument,
+                        expected_len,
+                        supplying_owner,
+                    )?;
+                    let identity = Identity::Value(callable_info::array_identity(&descriptions));
+                    closed_value = Some(Value::CallableInfoArray {
+                        data_symbol,
+                        descriptions,
+                    });
+                    (identity, StaticMachineBindingValue::Const(reference))
+                } else {
+                    unreachable!("checked by is_callable_info_const_parameter")
+                }
             }
             TypeParameterKind::Const { type_reference }
             | TypeParameterKind::Value { type_reference }
@@ -504,6 +545,14 @@ pub enum Value {
         carrier: TypeReferenceHandle,
         value: application_identity::const_value::CanonicalConstValue,
     },
+    CallableInfo {
+        data_symbol: SymbolHandle,
+        description: crate::reflection::CallableDescription,
+    },
+    CallableInfoArray {
+        data_symbol: SymbolHandle,
+        descriptions: Vec<crate::reflection::CallableDescription>,
+    },
 }
 
 impl Value {
@@ -514,6 +563,10 @@ impl Value {
             Self::Integer(literal) => literal.canonical_spelling().to_string(),
             Self::Boolean(value) => value.to_string(),
             Self::Aggregate { value, .. } => value.atom(),
+            Self::CallableInfo { description, .. } => callable_info::identity(description),
+            Self::CallableInfoArray { descriptions, .. } => {
+                callable_info::array_identity(descriptions)
+            }
         }
     }
 
@@ -531,6 +584,14 @@ impl Value {
                         "a static value could not be materialized in its declared carrier",
                     ))?
             }
+            Self::CallableInfo {
+                data_symbol,
+                description,
+            } => callable_info::materialize(program, *data_symbol, description)?,
+            Self::CallableInfoArray {
+                data_symbol,
+                descriptions,
+            } => callable_info::materialize_array(program, *data_symbol, descriptions)?,
         })
     }
 }

@@ -190,7 +190,14 @@ impl<'t> Program<'t> {
         let outer_widths = std::mem::take(&mut self.const_scope);
         let outer_rigid_carriers = std::mem::take(&mut self.rigid_carriers);
         // An elided lifetime in the signature is a fresh parameter of this
-        // machine, which each call instantiates (`regions::Elision`).
+        // machine, which each call instantiates (`regions::Elision`). Reading
+        // the same template symbol more than once must not accumulate elided
+        // input counts across independent signature reads.
+        let previous_elisions = self
+            .elided_lifetimes
+            .iter_mut()
+            .find(|(owner, _)| *owner == symbol)
+            .map(|(_, count)| std::mem::replace(count, 0));
         let elision = std::mem::replace(
             &mut self.elision,
             crate::read::regions::Elision::Inputs(symbol),
@@ -199,6 +206,13 @@ impl<'t> Program<'t> {
         let read = self.signature(id, symbol, reading);
         self.lifetime_owner = owner;
         self.elision = elision;
+        if let Some((_, count)) = self
+            .elided_lifetimes
+            .iter_mut()
+            .find(|(owner, _)| *owner == symbol)
+        {
+            *count = (*count).max(previous_elisions.unwrap_or(0));
+        }
         let scope = std::mem::replace(&mut self.scope, outer);
         let source_scope = std::mem::replace(&mut self.source_scope, outer_source);
         let widths = std::mem::replace(&mut self.const_scope, outer_widths);

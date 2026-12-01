@@ -257,7 +257,13 @@ impl<'source> Program<'source> {
                 })?;
             if typed.normalized_type_identity(supplied)
                 != typed.normalized_type_identity(type_reference)
-                || !crate::source_state::canonical_const_carrier_is_supported(typed, type_reference)
+                || (!crate::source_state::canonical_const_carrier_is_supported(
+                    typed,
+                    type_reference,
+                ) && !crate::read::type_parameters::is_callable_info_const_carrier(
+                    typed,
+                    type_reference,
+                ))
             {
                 return Err(unavailable(
                     "structural static argument has another carrier",

@@ -551,7 +551,15 @@ impl Program<'_> {
         id: MachineId,
         reference: TypeReferenceHandle,
     ) -> bool {
-        matches!(self.family_domain(id, reference), Ok(FamilyDomain::Data(_)))
+        // Querying whether a const binder's carrier is mathematical data must
+        // not mint elided input lifetimes on the enclosing machine signature.
+        let elision = std::mem::replace(
+            &mut self.elision,
+            crate::read::regions::Elision::Declaration,
+        );
+        let result = matches!(self.family_domain(id, reference), Ok(FamilyDomain::Data(_)));
+        self.elision = elision;
+        result
     }
 
     /// The declaration a type reference applies at arguments, when it is

@@ -276,17 +276,22 @@ fn parses_a_domain_access_policy_after_its_predicates() {
     assert_eq!(access_policy_path("domain i32::Km;"), None);
 }
 
-/// access.md: `access IssuedBy<reflect::callable(choose_folder)>` applies
-/// the policy at static arguments.
+/// access.md: `access IssuedBy<reflect::callable(choose_folder)>` and
+/// `access IssuedByAny<2, [...]>` apply the policy at static arguments,
+/// including array literals of callable descriptions.
 #[test]
 fn parses_an_access_policy_applied_at_static_arguments() {
-    let parsed = crate::tests::parse_source(
+    for source in [
         "domain Folder::Writable access IssuedBy<|reflect|::callable(choose_folder)>; use {omega}/language/core/reflect/reflect.omg;",
-    );
-    let domain = crate::tests::root_domain(&parsed, "domain");
-    let policy = domain.access_policy.as_ref().expect("the access policy");
-    assert_eq!(policy.path.len(), 1);
-    assert!(policy.application.is_some());
+        "domain Handle::Open access IssuedByAny<2, [|reflect|::callable(open_file), |reflect|::callable(open_dir)]>; use {omega}/language/core/reflect/reflect.omg;",
+        "domain Handle::None access IssuedByAny<0, []>; use {omega}/language/core/reflect/reflect.omg;",
+    ] {
+        let parsed = crate::tests::parse_source(source);
+        let domain = crate::tests::root_domain(&parsed, "domain");
+        let policy = domain.access_policy.as_ref().expect("the access policy");
+        assert_eq!(policy.path.len(), 1);
+        assert!(policy.application.is_some());
+    }
 }
 
 /// The retired `established by` list and a policy are two statements of

@@ -425,9 +425,14 @@ pub(super) fn application(
     {
         return Err("a checked specialization lost its complete template binder roster");
     }
+    let lexical_owner = typed
+        .expression_table
+        .static_machine_application(binding_application)
+        .lexical_owner;
     let commitment = application_bindings_commitment(
         typed,
         sources,
+        lexical_owner,
         &callable,
         bindings,
         binder_reach,
@@ -462,6 +467,7 @@ pub(super) fn application(
 pub(super) fn application_bindings_commitment(
     typed: &TypedTrees,
     sources: &[(source_text::SourceId, [u8; 32])],
+    lexical_owner: SymbolHandle,
     callable: &str,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
     binder_reach: &[(SymbolHandle, Option<Vec<semantic_vocabulary::ServiceId>>)],
@@ -489,7 +495,7 @@ pub(super) fn application_bindings_commitment(
             // The record supplied to an implementation binder is an ordinary
             // static value. Both spellings publish its complete canonical value.
             StaticMachineBindingValue::Conformance(_) | StaticMachineBindingValue::Const(_) => {
-                let argument = const_argument(typed, sources, binding, bindings)?;
+                let argument = const_argument(typed, sources, lexical_owner, binding, bindings)?;
                 commitment.const_argument(&argument)?;
                 if let Some(prepared) = prepared.as_mut() {
                     prepared.parameter_kinds.push(1);
@@ -690,6 +696,7 @@ pub(crate) fn access_caller_route(
             let commitment = application_bindings_commitment(
                 typed,
                 sources,
+                machine.symbol,
                 &callable,
                 &bindings,
                 &[],
@@ -722,6 +729,7 @@ pub(super) fn type_argument(
 pub(super) fn const_argument(
     typed: &TypedTrees,
     sources: &[(source_text::SourceId, [u8; 32])],
+    lexical_owner: SymbolHandle,
     binding: &crate::source_state::static_applications::StaticMachineBinding,
     bindings: &[crate::source_state::static_applications::StaticMachineBinding],
 ) -> Result<application_identity::const_value::CanonicalConstValue, &'static str> {
@@ -782,6 +790,11 @@ pub(super) fn const_argument(
         }
         return typed.canonical_static_record_target_value(target, sources);
     }
+    if let Some(value) =
+        callable_info_const_argument(typed, lexical_owner, type_reference, reference, bindings)?
+    {
+        return Ok(value);
+    }
     if typed.primitive_type_reference(type_reference).is_none() {
         let operand = typed.static_operand_from_type_reference(reference)?;
         return typed.canonical_aggregate_argument(type_reference, &operand);
@@ -801,4 +814,232 @@ pub(super) fn const_argument(
     // landed scalar type and value checked against that binder above.
     value.type_name = carrier;
     Ok(value)
+}
+
+fn is_callable_info_type(
+    typed: &TypedTrees,
+    reference: crate::source_state::types::TypeReferenceHandle,
+) -> bool {
+    use crate::source_state::types::TypeReferenceNode;
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    if !reference.is_valid() || !typed.contains_type_reference(reference) {
+        return false;
+    }
+    let symbol = match typed.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Named { symbol, .. } => *symbol,
+        TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
+        _ => return false,
+    };
+    symbol.is_valid()
+        && typed.core_vocabulary(symbol)
+            == Some(CoreVocabulary::Reflection(
+                ReflectionDeclaration::CallableInfo,
+            ))
+}
+
+fn callable_info_const_argument(
+    typed: &TypedTrees,
+    lexical_owner: SymbolHandle,
+    type_reference: crate::source_state::types::TypeReferenceHandle,
+    reference: crate::source_state::types::TypeReferenceHandle,
+    bindings: &[crate::source_state::static_applications::StaticMachineBinding],
+) -> Result<Option<application_identity::const_value::CanonicalConstValue>, &'static str> {
+    use crate::source_state::expression::ExpressionNode;
+    use crate::source_state::types::{FixedArrayLength, TypeReferenceNode};
+    use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
+
+    if is_callable_info_type(typed, type_reference) {
+        let TypeReferenceNode::ConstExpression(expression) =
+            typed.type_reference_table.type_reference(reference)
+        else {
+            return Err(
+                "an application's callable description argument must be a checked `|reflect|::callable(..)` expression",
+            );
+        };
+        let decoded = callable_description_decoded(typed, *expression, lexical_owner)?;
+        let carrier = typed
+            .type_identity_text(typed.package_qualified_type_identity(type_reference))
+            .filter(|text| !text.is_empty())
+            .ok_or("an application's callable description carrier has no identity")?;
+        let value = CanonicalConstValue::from_decoded_in_type(carrier, &decoded, "")
+            .ok_or("an application's callable description has no canonical encoding")?;
+        return Ok(Some(value));
+    }
+
+    let TypeReferenceNode::FixedArray {
+        element_type,
+        length,
+    } = typed.type_reference_table.type_reference(type_reference)
+    else {
+        return Ok(None);
+    };
+    if !is_callable_info_type(typed, *element_type) {
+        return Ok(None);
+    }
+    let expected_len = match length {
+        FixedArrayLength::Literal(count) => *count,
+        FixedArrayLength::ConstParameter { symbol: param, .. } => {
+            bound_const_usize(typed, *param, bindings)?
+        }
+        FixedArrayLength::Expression(length_ref) => {
+            if let Some(count) = typed.closed_fixed_array_length(type_reference) {
+                count
+            } else {
+                let param = match typed.type_reference_table.type_reference(*length_ref) {
+                    TypeReferenceNode::Named { symbol, .. } => *symbol,
+                    TypeReferenceNode::ConstExpression(expr) => {
+                        match typed.expression_table.expression(*expr) {
+                            ExpressionNode::Name(path) => path.symbol,
+                            _ => {
+                                return Err(
+                                    "an application's callable description list lost its length parameter",
+                                );
+                            }
+                        }
+                    }
+                    _ => {
+                        return Err(
+                            "an application's callable description list lost its length parameter",
+                        );
+                    }
+                };
+                bound_const_usize(typed, param, bindings)?
+            }
+        }
+        FixedArrayLength::ConstCall { .. } => {
+            return Err("an application's callable description list has an unsupported length");
+        }
+    };
+    let TypeReferenceNode::ConstExpression(expression) =
+        typed.type_reference_table.type_reference(reference)
+    else {
+        return Err(
+            "an application's callable description list must be an array literal of `|reflect|::callable(..)` expressions",
+        );
+    };
+    let ExpressionNode::ArrayLiteral(elements) = typed.expression_table.expression(*expression)
+    else {
+        return Err(
+            "an application's callable description list must be an array literal of `|reflect|::callable(..)` expressions",
+        );
+    };
+    let handles = typed.expression_table.expression_handles(*elements);
+    if handles.len() != expected_len {
+        return Err("an application's callable description list differs from its declared length");
+    }
+    let mut values = Vec::with_capacity(handles.len());
+    for &element in handles {
+        values.push(callable_description_decoded(typed, element, lexical_owner)?);
+    }
+    let element_carrier = typed
+        .type_identity_text(typed.package_qualified_type_identity(*element_type))
+        .filter(|text| !text.is_empty())
+        .ok_or("an application's callable description element carrier has no identity")?;
+    let array_carrier = format!("[{element_carrier}; {expected_len}]");
+    let decoded = DecodedCanonicalConstValue::Array {
+        type_name: array_carrier.clone(),
+        values,
+    };
+    let value = CanonicalConstValue::from_decoded_in_type(array_carrier, &decoded, "")
+        .ok_or("an application's callable description list has no canonical encoding")?;
+    Ok(Some(value))
+}
+
+fn bound_const_usize(
+    typed: &TypedTrees,
+    param: SymbolHandle,
+    bindings: &[crate::source_state::static_applications::StaticMachineBinding],
+) -> Result<usize, &'static str> {
+    use crate::source_state::static_applications::StaticMachineBindingValue;
+    use crate::source_state::types::PrimitiveType;
+    use application_identity::const_value::DecodedCanonicalConstValue;
+
+    let length_ref = bindings
+        .iter()
+        .find_map(|binding| match binding.value {
+            StaticMachineBindingValue::Const(reference) if binding.parameter == param => {
+                Some(reference)
+            }
+            _ => None,
+        })
+        .ok_or("an application's callable description list lost its length binding")?;
+    let operand = typed.static_operand_from_type_reference(length_ref)?;
+    match typed.callable_scalar_value(PrimitiveType::U64, &operand)? {
+        DecodedCanonicalConstValue::Integer { value, .. } => value
+            .to_u64()
+            .and_then(|count| usize::try_from(count).ok())
+            .ok_or("an application's callable description list length exceeds host size"),
+        _ => Err("an application's callable description list length is not a u64"),
+    }
+}
+
+fn callable_description_decoded(
+    typed: &TypedTrees,
+    expression: crate::source_state::expression::ExpressionHandle,
+    lexical_owner: SymbolHandle,
+) -> Result<application_identity::const_value::DecodedCanonicalConstValue, &'static str> {
+    use crate::source_state::expression::ExpressionNode;
+    use application_identity::const_value::DecodedCanonicalConstValue;
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+
+    let ExpressionNode::Call(call) = typed.expression_table.expression(expression) else {
+        return Err(
+            "an application's callable description argument must be a checked `|reflect|::callable(..)` expression",
+        );
+    };
+    let query = typed
+        .machine_by_symbol(call.target_symbol)
+        .or_else(|| typed.machine_holding_state(call.target_symbol));
+    if !query.is_some_and(|query| {
+        typed.core_vocabulary(query.symbol)
+            == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
+    }) {
+        return Err(
+            "an application's callable description argument must be a checked `|reflect|::callable(..)` expression",
+        );
+    }
+    if !call.machine_arguments.is_empty() {
+        return Err("an application's callable description accepts no static query arguments");
+    }
+    let [operand] = typed.expression_table.expression_handles(call.arguments) else {
+        return Err("an application's callable description requires one declaration path");
+    };
+    let selected = typed.declaration_operand_from_expression(*operand)?;
+    if lexical_owner.is_valid() {
+        let author_span = typed
+            .symbols
+            .symbol_provenance_source_span(lexical_owner)
+            .ok_or("an application's callable description lost its lexical author")?;
+        if !selected.symbol.is_valid()
+            || !typed
+                .symbols
+                .source_reference_may_select_symbol(author_span, selected.symbol)
+        {
+            return Err("an application's callable description is outside its author's scope");
+        }
+    }
+    let (is_requirement, [decl, callable, rev]) =
+        crate::source_state::reflection::construction::callable_description_identity(
+            typed,
+            &selected,
+            lexical_owner,
+        )
+        .map_err(|_| "an application's callable description lost its exact callable identity")?;
+    let declaration = String::from_utf8(decl)
+        .map_err(|_| "an application's callable description has non-UTF-8 declaration identity")?;
+    let callable = String::from_utf8(callable)
+        .map_err(|_| "an application's callable description has non-UTF-8 callable identity")?;
+    let mut revision = String::with_capacity(rev.len() * 2);
+    for byte in &rev {
+        use std::fmt::Write;
+        let _ = write!(&mut revision, "{byte:02x}");
+    }
+    if declaration.is_empty() || callable.is_empty() {
+        return Err("an application's callable description has an empty identity");
+    }
+    Ok(DecodedCanonicalConstValue::StaticCallable {
+        declaration,
+        application: Some(format!("{callable}@{revision}")),
+        requirement: is_requirement.then_some(callable),
+    })
 }

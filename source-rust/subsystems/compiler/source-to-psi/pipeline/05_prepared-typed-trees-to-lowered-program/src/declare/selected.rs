@@ -61,6 +61,7 @@ pub(super) fn publish(
     typed: &TypedTrees,
     program: &Program<'_>,
     sources: &[(source_text::SourceId, [u8; 32])],
+    undeclared: &[(MachineId, &'static str)],
     module: &mut TerminalModule,
     identities: &mut TerminalIdentityTableBuilder,
 ) -> Result<Vec<HeaderLink>, &'static str> {
@@ -445,10 +446,12 @@ pub(super) fn publish(
             let machine = module
                 .machine(body)
                 .ok_or("selected map has no emitted implementation")?;
-            let declared = machine
-                .declaration
-                .as_ref()
-                .ok_or("selected implementation has no exact source declaration")?;
+            let declared = machine.declaration.as_ref().ok_or_else(|| {
+                undeclared
+                    .iter()
+                    .find_map(|(id, reason)| (*id == body).then_some(*reason))
+                    .unwrap_or("selected implementation has no exact source declaration")
+            })?;
             let callable = identities
                 .text(declared.callable)
                 .filter(|identity| !identity.is_empty())

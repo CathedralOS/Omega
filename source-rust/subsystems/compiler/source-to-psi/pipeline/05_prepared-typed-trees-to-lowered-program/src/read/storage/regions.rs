@@ -1089,9 +1089,13 @@ impl Program<'_> {
         for (formal, actual) in supplied.borrowed.iter().zip(&required.borrowed) {
             self.unify_regions(id, &free, formal.regions, actual.regions, &mut bound)?;
         }
-        Ok(pairs
-            .iter()
-            .all(|(formal, actual)| self.substitute(*formal, &bound) == *actual)
+        let saved = self.region_variables.clone();
+        let types_match = pairs.iter().all(|(formal, actual)| {
+            let substituted = self.substitute(*formal, &bound);
+            self.same_type(Some(substituted), *actual)
+        });
+        self.region_variables = saved;
+        Ok(types_match
             && supplied
                 .borrowed
                 .iter()

@@ -670,6 +670,53 @@ impl Program<'_> {
                     machine,
                 )?
                 else {
+                    if access.is_none()
+                        && crate::read::type_parameters::is_callable_info_const_carrier(
+                            self.typed,
+                            application.reference,
+                        )
+                        && let crate::source_state::types::TypeReferenceNode::FixedArray {
+                            element_type,
+                            ..
+                        } = self
+                            .typed
+                            .type_reference_table
+                            .type_reference(application.reference)
+                    {
+                        let element_identity = self.data_type(machine, element)?.identity.clone();
+                        let expected_identity = crate::read::places::storage_identity_for_inputs(
+                            format!("slice({element_identity})"),
+                            source.constant_input_owner,
+                        );
+                        if declaration.identity != expected_identity
+                            || source.declaration.is_valid()
+                            || !source.fields.is_empty()
+                            || !source.cases.is_empty()
+                            || !application.substitutions.is_empty()
+                        {
+                            return Err(malformed(
+                                machine,
+                                "sequence storage disagrees with its declared type or access",
+                            ));
+                        }
+                        if !self.sequence_element_matches(
+                            machine,
+                            source.region_owner,
+                            crate::source_state::SourceTypeApplication {
+                                reference: *element_type,
+                                scope: application.scope.clone(),
+                                substitutions: Vec::new(),
+                            },
+                            element,
+                            qualification,
+                        )? {
+                            return Err(malformed(
+                                machine,
+                                "sequence element has another source type",
+                            ));
+                        }
+                        continue;
+                    }
                     return Err(malformed(
                         machine,
                         "sequence storage has no exact source view declaration",

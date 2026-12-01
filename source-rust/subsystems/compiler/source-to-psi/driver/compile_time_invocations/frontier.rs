@@ -125,6 +125,44 @@ fn require_no_recorded_work(typed: &TypedTrees) -> Result<(), Vec<Diagnostic>> {
     Ok(())
 }
 
+fn is_callable_description_call(
+    typed: &TypedTrees,
+    expression: typed_trees::expression::ExpressionHandle,
+) -> bool {
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    let typed_trees::expression::ExpressionNode::Call(call) =
+        typed.expression_table.expression(expression)
+    else {
+        return false;
+    };
+    typed
+        .machine_by_symbol(call.target_symbol)
+        .or_else(|| typed.machine_holding_state(call.target_symbol))
+        .is_some_and(|query| {
+            typed.core_vocabulary(query.symbol)
+                == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
+        })
+}
+
+fn is_callable_description_const_expression(
+    typed: &TypedTrees,
+    expression: typed_trees::expression::ExpressionHandle,
+) -> bool {
+    if is_callable_description_call(typed, expression) {
+        return true;
+    }
+    let typed_trees::expression::ExpressionNode::ArrayLiteral(elements) =
+        typed.expression_table.expression(expression)
+    else {
+        return false;
+    };
+    typed
+        .expression_table
+        .expression_handles(*elements)
+        .iter()
+        .all(|element| is_callable_description_call(typed, *element))
+}
+
 /// The evaluation requests written inside declarations, each with the
 /// declaration that holds it. One that no declaration owns refuses.
 fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> {
@@ -160,9 +198,10 @@ fn declared_jobs(typed: &TypedTrees) -> Result<Vec<SourceJob>, Vec<Diagnostic>> 
                     typed.expression_table.expression(*expression),
                     typed_trees::expression::ExpressionNode::Integer(_)
                         | typed_trees::expression::ExpressionNode::Boolean(_)
-                ) && !typed
-                    .constant_recipe_for_const_application(reference)
-                    .is_valid()
+                ) && !is_callable_description_const_expression(typed, *expression)
+                    && !typed
+                        .constant_recipe_for_const_application(reference)
+                        .is_valid()
                     && index_argument_is_closed(typed, reference) =>
             {
                 types.push((reference, DeferredRequest::TypeExpressionEvaluation));

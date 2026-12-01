@@ -91,6 +91,11 @@ impl TypedTrees {
                         ),
                         Value::Boolean(value) => CanonicalConstValue::boolean(*value).identity(),
                         Value::Aggregate { value, .. } => value.identity(),
+                        Value::CallableInfo { .. } | Value::CallableInfoArray { .. } => {
+                            return Err(unserved(
+                                "selected provider has a reflection callable description argument",
+                            ));
+                        }
                     };
                     const_arguments.push(ClosedConformanceConstArgument::Evaluated {
                         parameter_carrier: *type_reference,
