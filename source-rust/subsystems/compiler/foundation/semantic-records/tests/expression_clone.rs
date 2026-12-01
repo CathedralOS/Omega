@@ -120,3 +120,181 @@ fn cloning_mathematical_terms_and_indexed_reads_preserves_nested_operands() {
         }
     });
 }
+
+fn on_one_megabyte_stack(test: fn()) {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(test)
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn hash_of(value: &impl std::hash::Hash) -> u64 {
+    use std::hash::Hasher;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn dismantle_scalar_adds(mut term: ScalarTerm) {
+    while let ScalarTerm::ExactIntegerAdd { left, .. } = term {
+        term = *left;
+    }
+}
+
+fn dismantle_indexed_reads(mut term: ScalarTerm) {
+    while let ScalarTerm::StructuralRead { mut path, .. } = term {
+        match path.pop() {
+            Some(ScalarReadProjection::Index(child)) => term = *child,
+            _ => break,
+        }
+    }
+}
+
+fn dismantle_math_subtracts(mut term: IntegerMathTerm) {
+    while let IntegerMathTerm::Subtract(_, right) = term {
+        term = *right;
+    }
+    if let IntegerMathTerm::Embed(scalar) = term {
+        dismantle_indexed_reads(*scalar);
+    }
+}
+
+fn dismantle_implications(mut prop: Proposition) {
+    while let Proposition::Implication { conclusion, .. } = prop {
+        prop = *conclusion;
+    }
+    if let Proposition::Equal(left, right) = prop {
+        dismantle_scalar_adds(left);
+        dismantle_scalar_adds(right);
+    }
+}
+
+#[test]
+fn deep_scalar_terms_compare_order_and_hash_on_one_megabyte_stack() {
+    on_one_megabyte_stack(|| {
+        let build_add = |seed: u64| {
+            let mut sum = literal(seed);
+            for n in 1..=DEPTH {
+                sum = ScalarTerm::ExactIntegerAdd {
+                    scalar_type: integer(),
+                    left: Box::new(sum),
+                    right: Box::new(literal(n)),
+                };
+            }
+            sum
+        };
+        let a = build_add(0);
+        let b = a.clone();
+        let c = build_add(1);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+        assert_eq!(a.cmp(&b), std::cmp::Ordering::Equal);
+        assert_eq!(a.cmp(&c), std::cmp::Ordering::Less);
+        assert_eq!(c.cmp(&a), std::cmp::Ordering::Greater);
+        assert_eq!(hash_of(&a), hash_of(&b));
+        dismantle_scalar_adds(a);
+        dismantle_scalar_adds(b);
+        dismantle_scalar_adds(c);
+
+        let root = PlaceId::new(1).unwrap();
+        let build_read = |seed: u64| {
+            let mut index = literal(seed);
+            for _ in 0..DEPTH {
+                index = ScalarTerm::StructuralRead {
+                    root,
+                    path: vec![
+                        ScalarReadProjection::Referent,
+                        ScalarReadProjection::Index(Box::new(index)),
+                    ],
+                    scalar_type: ScalarType::Integer(integer()),
+                };
+            }
+            index
+        };
+        let r1 = build_read(5);
+        let r2 = r1.clone();
+        let r3 = build_read(6);
+        assert_eq!(r1, r2);
+        assert_ne!(r1, r3);
+        assert_eq!(r1.cmp(&r2), std::cmp::Ordering::Equal);
+        assert_eq!(r1.cmp(&r3), std::cmp::Ordering::Less);
+        assert_eq!(r3.cmp(&r1), std::cmp::Ordering::Greater);
+        assert_eq!(hash_of(&r1), hash_of(&r2));
+        dismantle_indexed_reads(r1);
+        dismantle_indexed_reads(r2);
+        dismantle_indexed_reads(r3);
+    });
+}
+
+#[test]
+fn deep_integer_math_terms_compare_order_and_hash_on_one_megabyte_stack() {
+    on_one_megabyte_stack(|| {
+        let root = PlaceId::new(1).unwrap();
+        let one = || IntegerMathTerm::literal(IntegerValue::Unsigned(1));
+        let build_math = |seed: u64| {
+            let mut index = literal(seed);
+            for _ in 0..DEPTH {
+                index = ScalarTerm::StructuralRead {
+                    root,
+                    path: vec![ScalarReadProjection::Index(Box::new(index))],
+                    scalar_type: ScalarType::Integer(integer()),
+                };
+            }
+            let mut math = IntegerMathTerm::Embed(Box::new(index));
+            for _ in 0..DEPTH {
+                math = IntegerMathTerm::Subtract(Box::new(one()), Box::new(math));
+            }
+            math
+        };
+        let m1 = build_math(10);
+        let m2 = m1.clone();
+        let m3 = build_math(11);
+        assert_eq!(m1, m2);
+        assert_ne!(m1, m3);
+        assert_eq!(m1.cmp(&m2), std::cmp::Ordering::Equal);
+        assert_eq!(m1.cmp(&m3), std::cmp::Ordering::Less);
+        assert_eq!(m3.cmp(&m1), std::cmp::Ordering::Greater);
+        assert_eq!(hash_of(&m1), hash_of(&m2));
+        dismantle_math_subtracts(m1);
+        dismantle_math_subtracts(m2);
+        dismantle_math_subtracts(m3);
+    });
+}
+
+#[test]
+fn deep_propositions_order_and_hash_on_one_megabyte_stack() {
+    on_one_megabyte_stack(|| {
+        let build_prop = |seed: u64| {
+            let mut sum = literal(seed);
+            for n in 1..=DEPTH {
+                sum = ScalarTerm::ExactIntegerAdd {
+                    scalar_type: integer(),
+                    left: Box::new(sum),
+                    right: Box::new(literal(n)),
+                };
+            }
+            let mut prop = Proposition::Equal(sum, literal(7));
+            for _ in 0..DEPTH {
+                prop = Proposition::Implication {
+                    premise: Box::new(Proposition::Truth),
+                    conclusion: Box::new(prop),
+                };
+            }
+            prop
+        };
+        let p1 = build_prop(0);
+        let p2 = p1.clone();
+        let p3 = build_prop(1);
+        assert_eq!(p1, p2);
+        assert_ne!(p1, p3);
+        assert_eq!(p1.cmp(&p2), std::cmp::Ordering::Equal);
+        assert_eq!(p1.cmp(&p3), std::cmp::Ordering::Less);
+        assert_eq!(p3.cmp(&p1), std::cmp::Ordering::Greater);
+        assert_eq!(hash_of(&p1), hash_of(&p2));
+        dismantle_implications(p1);
+        dismantle_implications(p2);
+        dismantle_implications(p3);
+    });
+}

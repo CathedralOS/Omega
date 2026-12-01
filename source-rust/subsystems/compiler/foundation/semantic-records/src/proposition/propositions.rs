@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 mod value_operations;
 
-#[derive(Debug, PartialOrd, Ord, record_storage::Record)]
+#[derive(Debug, record_storage::Record)]
 pub enum Proposition {
     Truth,
     Falsehood,
