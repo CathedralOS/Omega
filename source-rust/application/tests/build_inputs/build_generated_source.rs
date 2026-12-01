@@ -85,27 +85,22 @@ machine build(plan: @mutable BuildPlan) {{
     ] {
         fs::write(project.path().join("asset.txt"), body).unwrap();
         let source = format!(
-            r#"use main.omg as shared;
-machine build(plan: @mutable BuildPlan) {{
+            r#"use {{omega}}/build/filesystem.omg as fs;
+use main.omg as shared;
+machine build(plan: @mutable BuildPlan) blocks? {{
     _ = |shared|::preparing();
-    copy::<{main_length}>(plan, "main.omg", "main.omg");
-    copy::<{asset_length}>(plan, "asset.txt", "generated.omg");
-    copy::<{entry_length}>(plan, "next.template", "next.omg");
-    let directory: BuildPath = BuildOutput::resolve(@plan.output, "");
+    blocks? copy::<{main_length}>("main.omg", "main.omg");
+    blocks? copy::<{asset_length}>("asset.txt", "generated.omg");
+    blocks? copy::<{entry_length}>("next.template", "next.omg");
+    let directory: BuildPath = Build::output_path(plan, "");
     plan.package_root = BuildPackageRoot::Directory {{ path: directory }};
     plan.product = BuildProduct::InterpretedBuild {{ entry: "next.omg" }};
 }}
 
-machine copy<const N: u64>(plan: @mutable BuildPlan, source: @[u8], destination: @[u8]) {{
-    let path: BuildPath = BuildSource::resolve(@plan.source, source);
-    let reader: i32 = BuildSource::open(@plan.source, path, 0);
+machine copy<const N: u64>(source: @[u8], destination: @[u8]) blocks? {{
     let mutable bytes: [u8; N];
-    _ = BuildSource::read(@plan.source, reader, @mutable bytes[..], N);
-    _ = BuildSource::close(@plan.source, reader);
-    let file: BuildPath = BuildOutput::resolve(@plan.output, destination);
-    let writer: i32 = BuildOutput::create(@mutable plan.output, file, 0);
-    _ = BuildOutput::write(@mutable plan.output, writer, @bytes[..]);
-    _ = BuildOutput::close(@mutable plan.output, writer);
+    _ = blocks? |fs|::read_all(source, @mutable bytes[..], N);
+    _ = blocks? |fs|::write_all(destination, @bytes[..]);
 }}"#,
             main_length = main.len(),
             asset_length = body.len(),
@@ -150,13 +145,11 @@ fn a_build_cannot_import_its_own_future_product_file() {
         &[(
             "build.omg",
             r#"
+        use {omega}/build/filesystem.omg as fs;
         use generated.omg;
-        machine build(plan: @mutable BuildPlan) {
-            _ = BuildSource::resolve(@plan.source, "../entered");
-            let file: BuildPath = BuildOutput::resolve(@plan.output, "generated.omg");
-            let writer: i32 = BuildOutput::create(@mutable plan.output, file, 0);
-            _ = BuildOutput::write(@mutable plan.output, writer, "public machine read() -> u8 { 17u8 }");
-            _ = BuildOutput::close(@mutable plan.output, writer);
+        machine build(plan: @mutable BuildPlan) blocks? {
+            _ = Build::source_path(plan, "../entered");
+            _ = blocks? |fs|::write_all("generated.omg", "public machine read() -> u8 { 17u8 }");
             plan.product = BuildProduct::Package { name: "future" };
             transition plan.tests.disabled { true -> read_future(), false -> done() }
             machine read_future() { _ = |generated|::read(); }
@@ -209,7 +202,7 @@ public machine choose(value: bool) -> u32 { |future|::read() }"#,
             format!(
                 r#"use choices.omg;
 machine build(plan: @mutable BuildPlan) {{
-    _ = BuildSource::resolve(@plan.source, "../entered");
+    _ = Build::source_path(plan, "../entered");
     _ = |choices|::choose({argument});
     plan.product = BuildProduct::Package {{ name: "overloaded" }};
 }}"#
@@ -251,13 +244,13 @@ fn a_consumer_runs_its_nested_dependency_from_the_returned_directory() {
 
     let generator = root.join("dependency/build.omg");
     let source = fs::read_to_string(&generator).unwrap();
-    let selected = "BuildOutput::resolve(@builder.output, \"generated.omg\")";
+    let selected = "Build::output_path(builder, \"generated.omg\")";
     assert!(source.contains(selected));
     fs::write(
         generator,
         source.replace(
             selected,
-            "BuildOutput::resolve(@builder.output, \"../outside.omg\")",
+            "Build::output_path(builder, \"../outside.omg\")",
         ),
     )
     .unwrap();

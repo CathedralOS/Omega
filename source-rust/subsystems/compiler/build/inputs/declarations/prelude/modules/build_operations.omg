@@ -113,3 +113,38 @@ public machine forward_readonly(prefix: BuildDirectories, from: @[u8], guest: @[
 public machine forward_readwrite(prefix: BuildDirectories, from: @[u8], guest: @[u8]) -> BuildDirectories reaches BuildFilesystemOperations invokes BuildFilesystemOperations {
     BuildFilesystemOperations::forward_directory(prefix, from, guest, true)
 }
+
+public machine source_path(builder: @BuildPlan, relative: @[u8]) -> BuildPath reaches BuildFilesystemOperations invokes BuildFilesystemOperations {
+    BuildFilesystemOperations::resolve_source(builder, relative)
+}
+
+public machine output_path(builder: @BuildPlan, relative: @[u8]) -> BuildPath reaches BuildFilesystemOperations invokes BuildFilesystemOperations {
+    BuildFilesystemOperations::resolve_output(builder, relative)
+}
+
+public machine require_artifact(builder: @mutable BuildPlan, name: @[u8]) -> RequiredOutput reaches BuildFilesystemOperations invokes BuildFilesystemOperations {
+    BuildFilesystemOperations::require(builder, name)
+}
+
+public machine fail_artifact(builder: @mutable BuildPlan, obligation: RequiredOutput, diagnostic: @[u8]) reaches BuildFilesystemOperations invokes BuildFilesystemOperations {
+    BuildFilesystemOperations::fail(builder, obligation, diagnostic);
+}
+
+// The ordinary Omega branch retains both owned inputs on Retry. The host
+// rechecks the same sealed file and pending obligation when issuing a receipt.
+public machine complete_artifact(builder: @mutable BuildPlan, obligation: RequiredOutput, file: BuildPath) -> OutputCompletion reaches BuildFilesystemOperations invokes BuildFilesystemOperations {
+    let ready: bool = BuildFilesystemOperations::can_complete(builder, @obligation, file);
+    transition ready {
+        true -> Build::seal_artifact(builder, obligation, file),
+        false -> Build::retry_artifact(obligation, file),
+    }
+}
+
+machine seal_artifact(builder: @mutable BuildPlan, obligation: RequiredOutput, file: BuildPath) -> OutputCompletion reaches BuildFilesystemOperations {
+    let receipt: OutputReceipt = BuildFilesystemOperations::complete(builder, obligation, file);
+    OutputCompletion::Sealed { receipt: receipt }
+}
+
+machine retry_artifact(obligation: RequiredOutput, file: BuildPath) -> OutputCompletion {
+    OutputCompletion::Retry { obligation: obligation, file: file }
+}

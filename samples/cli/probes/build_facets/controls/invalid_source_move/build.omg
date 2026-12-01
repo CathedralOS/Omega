@@ -1,4 +1,0 @@
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "invalid_source_move" };
-    let src: BuildSource = builder.source;
-}

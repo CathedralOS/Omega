@@ -1,19 +1,13 @@
 // Ordinary boundary calls carry evaluated operands. Installation requires exact
-// toolchain provenance and the activation's original facets or issued markers.
+// toolchain provenance and the activation's original `BuildPlan` or issued markers.
 public boundary trait BuildFilesystemOperations {
-    machine resolve_source(source: @BuildSource, relative: @[u8]) -> BuildPath reaches none;
-    machine resolve_output(output: @BuildOutput, relative: @[u8]) -> BuildPath reaches none;
+    machine resolve_source(builder: @BuildPlan, relative: @[u8]) -> BuildPath reaches none;
+    machine resolve_output(builder: @BuildPlan, relative: @[u8]) -> BuildPath reaches none;
     machine map_directory(prefix: BuildDirectories, directory: BuildPath, guest: @[u8], writable: bool) -> BuildDirectories reaches none;
     machine forward_directory(prefix: BuildDirectories, from: @[u8], guest: @[u8], writable: bool) -> BuildDirectories reaches none;
-    machine open(source: @BuildSource, path: BuildPath, flags: i32) -> i32 reaches none;
-    machine read(source: @BuildSource, descriptor: i32, buffer: @mutable [u8], count: u64) -> i64 reaches none;
-    machine close_source(source: @BuildSource, descriptor: i32) -> i32 reaches none;
-    machine create(output: @mutable BuildOutput, path: BuildPath, mode: i32) -> i32 reaches none;
-    machine write(output: @mutable BuildOutput, descriptor: i32, bytes: @[u8]) -> i64 reaches none;
-    machine close_output(output: @mutable BuildOutput, descriptor: i32) -> i32 reaches none;
-    machine require(output: @mutable BuildOutput, name: @[u8]) -> RequiredOutput reaches none;
-    machine can_complete(output: @BuildOutput, obligation: @RequiredOutput, file: BuildPath) -> bool reaches none;
-    machine complete(output: @mutable BuildOutput, obligation: RequiredOutput, file: BuildPath) -> OutputReceipt reaches none;
-    machine fail(output: @mutable BuildOutput, obligation: RequiredOutput, diagnostic: @[u8]) reaches none;
+    machine require(builder: @mutable BuildPlan, name: @[u8]) -> RequiredOutput reaches none;
+    machine can_complete(builder: @BuildPlan, obligation: @RequiredOutput, file: BuildPath) -> bool reaches none;
+    machine complete(builder: @mutable BuildPlan, obligation: RequiredOutput, file: BuildPath) -> OutputReceipt reaches none;
+    machine fail(builder: @mutable BuildPlan, obligation: RequiredOutput, diagnostic: @[u8]) reaches none;
     machine required_path(output: @RequiredOutput) -> @[u8] reaches none;
 }

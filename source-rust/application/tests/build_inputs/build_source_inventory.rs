@@ -11,19 +11,22 @@ fn a_build_and_its_successor_read_their_helper_and_only_selected_assets() {
         ],
     );
     let root = project.path();
-    let source = r#"use helper.omg;
-machine readable(builder: @BuildPlan, name: @[u8]) -> bool {
-    let path: BuildPath = BuildSource::resolve(@builder.source, name);
-    let file: i32 = BuildSource::open(@builder.source, path, 0);
-    transition file >= 0 { true -> close(builder, file), _ -> false }
-    machine close(builder: @BuildPlan, file: i32) -> bool {
-        _ = BuildSource::close(@builder.source, file);
+    let source = r#"use {omega}/build/filesystem.omg as fs;
+use helper.omg;
+machine readable(name: @[u8]) -> bool blocks? {
+    let opened: |fs|::OpenResult = blocks? |fs|::open(name);
+    transition opened {
+        |fs|::OpenResult::Ok { file } -> blocks? close(file),
+        |fs|::OpenResult::Error { kind } -> false
+    }
+    machine close(file: |fs|::File) -> bool blocks? {
+        _ = blocks? |fs|::close(file);
         true
     }
 }
-machine build(builder: @mutable BuildPlan) crashes Trap {
-    let helper_ok: bool = |helper|::ready() && readable(builder, "helper.omg");
-    let asset_ok: bool = readable(builder, "note.txt") == EXPECTED;
+machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
+    let helper_ok: bool = |helper|::ready() && blocks? readable("helper.omg");
+    let asset_ok: bool = blocks? readable("note.txt") == EXPECTED;
     transition helper_ok && asset_ok { true -> publish(builder), _ -> failed() }
     machine publish(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "reader" }; }
     machine failed() crashes Trap { crash Trap; }
@@ -84,16 +87,17 @@ fn a_scoped_build_imports_its_nested_dependency_through_its_registration() {
             (
                 "build.omg",
                 r#"use {omega}/build/dependency.omg;
+use {omega}/build/filesystem.omg as fs;
 use main.omg as app;
-machine build(builder: @mutable BuildPlan) crashes Trap {
+machine build(builder: @mutable BuildPlan) blocks? crashes? Trap {
     builder.product = BuildProduct::Application { name: "reader" };
     let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "dep" });
     |dependency|::with_alias(@mutable request, "numbers");
     _ = |dependency|::add(builder, request);
-    let path: BuildPath = BuildSource::resolve(@builder.source, "dep/api.omg");
-    let opened: i32 = BuildSource::open(@builder.source, path, 0);
-    transition opened < 0 {
-        true -> enter(builder), _ -> exposed()
+    let opened: |fs|::OpenResult = blocks? |fs|::open("dep/api.omg");
+    transition opened {
+        |fs|::OpenResult::Error { kind } -> enter(builder),
+        |fs|::OpenResult::Ok { file } -> exposed()
     }
     machine enter(builder: @mutable BuildPlan) { Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main); }
     machine exposed() crashes Trap { crash Trap; }

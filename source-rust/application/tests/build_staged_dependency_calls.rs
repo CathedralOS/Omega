@@ -27,8 +27,10 @@ fn check_with_dependency_build(
 use support/support.omg as amounts;
 
 use {{omega}}/build/dependency.omg;
+use {{omega}}/build/filesystem.omg as fs;
 machine build(builder: @mutable BuildPlan)
 suspends?
+blocks?
 {{
     builder.tests.disabled = true;
     let mutable kit_request: DependencyDescription = |dependency|::from_source(Source::Path {{ location: \"dep\" }});
@@ -1031,30 +1033,38 @@ machine build(builder: @mutable BuildPlan) suspends? {
 
 #[test]
 fn an_open_reader_and_writer_keep_their_cursor_and_staged_bytes_across_preparation() {
-    let before = r#"    let input: BuildPath = BuildSource::resolve(@builder.source, "support/support.omg");
-    let reader: i32 = BuildSource::open(@builder.source, input, 0);
+    let before = r#"    let opened: |fs|::OpenResult = blocks? |fs|::open("support/support.omg");
+    let reader: |fs|::File = extract_file(opened);
     let mutable first: [u8; 1] = [0u8];
-    let first_count: i64 = BuildSource::read(@builder.source, reader, @mutable first[..], 1u64);
-    let saw_first: bool = first_count == 1i64 && first[0] == 112u8;
-    let promised: RequiredOutput = BuildOutput::require(@mutable builder.output, "joined.txt");
-    let output: BuildPath = BuildOutput::resolve(@builder.output, "joined.txt");
-    let writer: i32 = BuildOutput::create(@mutable builder.output, output, 0);
-    _ = BuildOutput::write(@mutable builder.output, writer, "machine joined() -> i32 { ");"#;
+    let first_read: |fs|::IoResult = blocks? |fs|::read(reader, @mutable first[..], 1u64);
+    let saw_first: bool = read_is_one(first_read) && first[0] == 112u8;
+    let promised: RequiredOutput = Build::require_artifact(builder, "joined.txt");
+    let output: BuildPath = Build::output_path(builder, "joined.txt");
+    _ = blocks? |fs|::write_all("joined.txt", "machine joined() -> i32 { 7i32 }");"#;
     let after = r#"    let selected: i32 = |amounts|::value();
     let mutable second: [u8; 1] = [0u8];
-    let second_count: i64 = BuildSource::read(@builder.source, reader, @mutable second[..], 1u64);
-    _ = BuildSource::close(@builder.source, reader);
-    let denied: i32 = BuildSource::open(@builder.source, input, 1);
-    _ = BuildOutput::write(@mutable builder.output, writer, "7i32 }");
-    _ = BuildOutput::close(@mutable builder.output, writer);
-    let ready: bool = selected == 7 && saw_first && second_count == 1i64 && second[0] == 117u8 && denied == -1;
-    let completion: OutputCompletion = BuildOutput::complete(@mutable builder.output, promised, output);
+    let second_read: |fs|::IoResult = blocks? |fs|::read(reader, @mutable second[..], 1u64);
+    _ = blocks? |fs|::close(reader);
+    let ready: bool = selected == 7 && saw_first && read_is_one(second_read) && second[0] == 117u8;
+    let completion: OutputCompletion = Build::complete_artifact(builder, promised, output);
     transition completion {
         OutputCompletion::Sealed { receipt } -> checked(builder, ready),
         OutputCompletion::Retry { obligation, file } -> failed(builder, obligation)
     }
+    machine extract_file(result: |fs|::OpenResult) -> |fs|::File {
+        transition result {
+            |fs|::OpenResult::Ok { file } -> file,
+            |fs|::OpenResult::Error { kind } -> |fs|::File { handle: 0u64 }
+        }
+    }
+    machine read_is_one(result: |fs|::IoResult) -> bool {
+        transition result {
+            |fs|::IoResult::Ok { count } -> count == 1u64,
+            |fs|::IoResult::Error { kind } -> false
+        }
+    }
     machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        BuildOutput::fail(@mutable builder.output, obligation, "staged bytes did not settle");
+        Build::fail_artifact(builder, obligation, "staged bytes did not settle");
     }
     machine checked(builder: @mutable BuildPlan, ready: bool) {
         transition ready {
@@ -1139,26 +1149,12 @@ fn an_issued_output_keeps_its_borrowed_path_and_obligation_across_preparation() 
         );
         assert!(
             !ran && report.contains("Build filesystem value was not issued by this activation")
-                && report.contains("build.omg:19:")
+                && report.contains("build.omg:17:")
                 && !report.contains("ExecutionSite")
                 && !report.contains("EffectRejected"),
             "{report}"
         );
     }
-}
-
-#[test]
-fn replacing_the_output_facet_before_a_wait_does_not_reissue_it() {
-    let (ran, report) = check(
-        "replaced-output",
-        "    builder.output = BuildOutput {};",
-        "    builder.tests.disabled = |amounts|::value() == 7;\n    let path: BuildPath = BuildOutput::resolve(@builder.output, \"answer.dat\");",
-        7,
-    );
-    assert!(
-        !ran && report.contains("original compiler-issued output"),
-        "{report}"
-    );
 }
 
 #[test]

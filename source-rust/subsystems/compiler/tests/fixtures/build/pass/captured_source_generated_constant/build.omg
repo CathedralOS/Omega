@@ -1,37 +1,34 @@
-machine build(plan: @mutable BuildPlan) {
-    copy(plan, "main.omg", "main.omg");
-    copy(plan, "asset.txt", "generated.omg");
-    copy(plan, "finish.template", "finish.omg");
-    let output: BuildPath = BuildOutput::resolve(@plan.output, "");
+use {omega}/build/filesystem.omg as fs;
+
+machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
+    blocks? copy("main.omg", "main.omg");
+    blocks? copy("asset.txt", "generated.omg");
+    blocks? copy("finish.template", "finish.omg");
+    let output: BuildPath = Build::output_path(plan, "");
     plan.package_root = BuildPackageRoot::Directory { path: output };
     plan.product = BuildProduct::InterpretedBuild { entry: "finish.omg" };
 }
 
-machine copy(plan: @mutable BuildPlan, source_name: @[u8], destination_name: @[u8]) crashes? Trap {
-    let source: BuildPath = BuildSource::resolve(@plan.source, source_name);
-    let reader: i32 = BuildSource::open(@plan.source, source, 0);
-    let destination: BuildPath = BuildOutput::resolve(@plan.output, destination_name);
-    let writer: i32 = BuildOutput::create(@mutable plan.output, destination, 0);
-    transfer(plan, reader, writer);
-    _ = BuildSource::close(@plan.source, reader);
-    _ = BuildOutput::close(@mutable plan.output, writer);
-}
-
-machine transfer(plan: @mutable BuildPlan, reader: i32, writer: i32) crashes? Trap {
-    let mutable byte: [u8; 1];
-    let count: i64 = BuildSource::read(@plan.source, reader, @mutable byte[..], 1u64);
-    transition count {
-        0i64 -> done(),
-        1i64 -> write_byte(plan, reader, writer, byte),
-        _ -> failed()
+machine copy(source_name: @[u8], destination_name: @[u8]) blocks? crashes? Trap {
+    let mutable buf: [u8; 4096];
+    let read: |fs|::IoResult = blocks? |fs|::read_all(source_name, @mutable buf[..], 4096u64);
+    transition read {
+        |fs|::IoResult::Ok { count } -> blocks? write_copy(destination_name, @buf, count),
+        |fs|::IoResult::Error { kind } -> failed()
     }
-    machine done() {}
-    machine failed() { crash Trap; }
-    machine write_byte(plan: @mutable BuildPlan, reader: i32, writer: i32, byte: [u8; 1]) {
-        let written: i64 = BuildOutput::write(@mutable plan.output, writer, @byte[..]);
-        transition written == 1i64 {
-            true -> transfer(plan, reader, writer),
+    machine failed() crashes Trap { crash Trap; }
+    machine write_copy(destination_name: @[u8], buf: @[u8; 4096], count: u64) blocks? crashes? Trap {
+        transition count <= 4096u64 {
+            true -> blocks? do_write(destination_name, @buf[..count]),
             false -> failed()
         }
     }
+    machine do_write(destination_name: @[u8], bytes: @[u8]) blocks? crashes? Trap {
+        let written: |fs|::UnitResult = blocks? |fs|::write_all(destination_name, bytes);
+        transition written {
+            |fs|::UnitResult::Ok -> done(),
+            |fs|::UnitResult::Error { kind } -> failed()
+        }
+    }
+    machine done() {}
 }

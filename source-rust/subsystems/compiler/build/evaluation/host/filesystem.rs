@@ -23,7 +23,7 @@ use package_compilation::build_execution::{
     BuildFilesystemEffects, BuildFilesystemRuntime, BuildMachineFilesystemScope,
     DelegatedFilesystem, DirectoryAccess, MemoryFilesystemTree,
 };
-use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
+use semantic_vocabulary::IntegerValue;
 use source_compiler::publication::{
     TerminalBuildFilesystemCall, TerminalBuildFilesystemOperation as Operation,
 };
@@ -72,8 +72,6 @@ pub(crate) fn installed_operation(action: Operation) -> bool {
 
 struct FilesystemFacets {
     directories: TerminalStructuralValue,
-    source: TerminalStructuralValue,
-    output: TerminalStructuralValue,
 }
 
 pub(crate) struct TerminalBuildFilesystemHost {
@@ -95,7 +93,6 @@ impl TerminalBuildFilesystemHost {
     pub(crate) fn new(
         produced: &source_compiler::publication::ProducedTerminalProgram,
         original: &TerminalStructuralValue,
-        original_output: &TerminalStructuralValue,
         imports: &[semantic_vocabulary::BoundaryMachineId],
         account: &EvaluationInvocationAccount,
         scope: &BuildMachineFilesystemScope,
@@ -180,8 +177,6 @@ impl TerminalBuildFilesystemHost {
                         original,
                         "directories",
                     )?,
-                    source: crate::host::requests::build_facet(artifact, original, "source")?,
-                    output: original_output.clone(),
                 })
             },
             incoming_directories: scope.directories().clone(),
@@ -339,21 +334,6 @@ impl TerminalBuildFilesystemHost {
             .map(|activation| activation.runtime.finish())
             .transpose()
     }
-
-    fn source_root(
-        &self,
-        value: &TerminalStructuralValue,
-    ) -> Result<FilesystemGrantRootIdentity, String> {
-        if self
-            .facets
-            .as_ref()
-            .is_some_and(|facets| value == &facets.source)
-        {
-            Ok(BUILD_SOURCE_ROOT_IDENTITY)
-        } else {
-            Err("BuildSource operation requires an issued input facet".into())
-        }
-    }
 }
 
 pub(crate) struct FilesystemAdapter {
@@ -446,7 +426,7 @@ impl FilesystemAdapter {
         if !buffers.is_empty()
             && !matches!(
                 action,
-                Operation::Read | Operation::ReadAll | Operation::ReadFile | Operation::MemoryRead
+                Operation::ReadAll | Operation::ReadFile | Operation::MemoryRead
             )
         {
             return Err("unexpected mutable filesystem operand".into());
@@ -469,11 +449,6 @@ impl FilesystemAdapter {
             Some(TerminalScalarValue::Integer { value, .. }) => Ok(*value),
             _ => Err("missing filesystem integer operand".to_string()),
         };
-        let descriptor = || -> Result<i32, String> {
-            signed(integer(0)?).and_then(|value| {
-                i32::try_from(value).map_err(|_| "filesystem descriptor exceeds i32".into())
-            })
-        };
         let mut guard = self
             .host
             .activation
@@ -483,19 +458,13 @@ impl FilesystemAdapter {
             .as_mut()
             .ok_or("Build filesystem activation is absent or already settled")?;
         let FilesystemActivation { runtime, markers } = activation;
-        let facets = || {
-            self.host
-                .facets
-                .as_ref()
-                .ok_or("Build filesystem facets were not admitted")
-        };
-        let output = || -> Result<(), String> {
+        let require_plan = || -> Result<(), String> {
             let receiver = structural(0)?;
-            if receiver == &facets()?.output {
+            if receiver == &self.host.original {
                 Ok(())
             } else {
                 Err(
-                    "BuildOutput operation requires the original compiler-issued output facet"
+                    "Build filesystem operation requires the original compiler-issued BuildPlan"
                         .into(),
                 )
             }
@@ -514,10 +483,10 @@ impl FilesystemAdapter {
         };
         match action {
             Operation::ResolveSource | Operation::ResolveOutput => {
+                require_plan()?;
                 let root = if action == Operation::ResolveSource {
-                    self.host.source_root(structural(0)?)?
+                    BUILD_SOURCE_ROOT_IDENTITY
                 } else {
-                    output()?;
                     BUILD_OUTPUT_ROOT_IDENTITY
                 };
                 let path = bytes(1)?;
@@ -568,14 +537,6 @@ impl FilesystemAdapter {
                     })
                 })
             }
-            Operation::Open => {
-                let root = self.host.source_root(structural(0)?)?;
-                let (path_root, relative) = path(1)?;
-                if root != path_root {
-                    return Err("BuildPath belongs to another input root".into());
-                }
-                integer_result(i64::from(runtime.open(root, relative, descriptor()?)?), 32)
-            }
             Operation::WriteAll | Operation::CreateDirectory => {
                 let path = bytes(0)?;
                 let written = if action == Operation::WriteAll {
@@ -615,52 +576,15 @@ impl FilesystemAdapter {
                 };
                 schema.finish(read.map(Some))
             }
-            Operation::Read => {
-                let root = self.host.source_root(structural(0)?)?;
-                let count = unsigned(integer(1)?)?;
-                let [buffer] = buffers else {
-                    return Err("Build read requires one bounded mutable byte buffer".into());
-                };
-                if buffer.argument_index() != 1 {
-                    return Err("Build read buffer is not its declared argument".into());
-                }
-                integer_result(
-                    runtime.read(root, descriptor()?, buffer.bytes_mut(), count)?,
-                    64,
-                )
-            }
-            Operation::CloseSource => {
-                let root = self.host.source_root(structural(0)?)?;
-                integer_result(i64::from(runtime.close(root, descriptor()?)?), 32)
-            }
-            Operation::Create => {
-                output()?;
-                let (root, relative) = path(1)?;
-                if root != BUILD_OUTPUT_ROOT_IDENTITY {
-                    return Err("BuildOutput cannot create an input path".into());
-                }
-                integer_result(i64::from(runtime.create(relative, descriptor()?)?), 32)
-            }
-            Operation::Write => {
-                output()?;
-                integer_result(runtime.write(descriptor()?, bytes(1)?)?, 64)
-            }
-            Operation::CloseOutput => {
-                output()?;
-                integer_result(
-                    i64::from(runtime.close(BUILD_OUTPUT_ROOT_IDENTITY, descriptor()?)?),
-                    32,
-                )
-            }
             Operation::Require => {
-                output()?;
+                require_plan()?;
                 let obligation = runtime.require(bytes(1)?)?;
                 mint(markers, &self.host.account, result, 0, || {
                     Ok(MarkerKind::Obligation(obligation))
                 })
             }
             Operation::CanComplete | Operation::Complete => {
-                output()?;
+                require_plan()?;
                 let obligation = obligation(1)?;
                 let (root, relative) = path(2)?;
                 if root != BUILD_OUTPUT_ROOT_IDENTITY {
@@ -678,7 +602,7 @@ impl FilesystemAdapter {
                 }
             }
             Operation::Fail => {
-                output()?;
+                require_plan()?;
                 runtime.fail_output(obligation(1)?, bytes(2)?, &self.host.machine_name)?;
                 Ok(TerminalEffectResult::Unit)
             }
@@ -861,15 +785,6 @@ fn mint(
     Ok(TerminalEffectResult::Structural(value))
 }
 
-fn signed(value: IntegerValue) -> Result<i64, String> {
-    match value {
-        IntegerValue::Signed(value) => {
-            i64::try_from(value).map_err(|_| "filesystem integer exceeds i64".into())
-        }
-        _ => Err("filesystem operand is not signed".into()),
-    }
-}
-
 fn unsigned(value: IntegerValue) -> Result<u64, String> {
     match value {
         IntegerValue::Unsigned(value) => {
@@ -877,12 +792,4 @@ fn unsigned(value: IntegerValue) -> Result<u64, String> {
         }
         _ => Err("filesystem count is not unsigned".into()),
     }
-}
-
-fn integer_result(value: i64, width: u16) -> Result<TerminalEffectResult, String> {
-    Ok(TerminalEffectResult::Scalar(TerminalScalarValue::Integer {
-        scalar_type: IntegerType::new(IntegerSign::Signed, width)
-            .map_err(|error| format!("filesystem result type: {error:?}"))?,
-        value: IntegerValue::Signed(i128::from(value)),
-    }))
 }

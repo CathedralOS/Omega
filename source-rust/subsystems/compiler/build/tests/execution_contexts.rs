@@ -103,12 +103,10 @@ fn multi_target_build_executes_once_and_shares_checked_source_and_psi() {
         fs::write(
             root.join("build.omg"),
             format!(
-                r#"use main.omg as app;
-machine build(plan: @mutable BuildPlan) {{
-    let file: BuildPath = BuildOutput::resolve(@plan.output, "generated.omg");
-    let writer: i32 = BuildOutput::create(@mutable plan.output, file, 0);
-    _ = BuildOutput::write(@mutable plan.output, writer, "public machine answer() -> u32 {{ {answer}u32 }}");
-    _ = BuildOutput::close(@mutable plan.output, writer);
+                r#"use {{omega}}/build/filesystem.omg as fs;
+use main.omg as app;
+machine build(plan: @mutable BuildPlan) blocks? {{
+    _ = blocks? |fs|::write_all("generated.omg", "public machine answer() -> u32 {{ {answer}u32 }}");
     plan.product = BuildProduct::Application {{ name: "multi_target_shared" }};
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);

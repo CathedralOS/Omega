@@ -237,7 +237,7 @@ fn the_selected_build_provider_must_have_its_imports_before_entry() {
             "linux_x86_64",
             Some(provider),
             ProviderSource::Local,
-            r#"_ = BuildSource::resolve(@builder.source, "../entered");"#,
+            r#"_ = Build::source_path(builder, "../entered");"#,
             ProductEntries::Separate,
         );
         fs::write(fixture.path().join("app/backings.omg"), &backings).unwrap();
@@ -589,9 +589,9 @@ machine build(plan: @mutable BuildPlan) blocks? {
         }
     }
     machine publish(plan: @mutable BuildPlan) {
-        let need: RequiredOutput = BuildOutput::require(@mutable plan.output, "generated.omg");
-        let generated: BuildPath = BuildOutput::resolve(@plan.output, "generated.omg");
-        let completed: OutputCompletion = BuildOutput::complete(@mutable plan.output, need, generated);
+        let need: RequiredOutput = Build::require_artifact(plan, "generated.omg");
+        let generated: BuildPath = Build::output_path(plan, "generated.omg");
+        let completed: OutputCompletion = Build::complete_artifact(plan, need, generated);
         transition completed {
             OutputCompletion::Sealed { receipt } -> done(plan),
             OutputCompletion::Retry { obligation, file } -> refuse(plan, obligation)
@@ -599,7 +599,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
     }
     machine done(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "generator" }; }
     machine refuse(plan: @mutable BuildPlan, need: RequiredOutput) {
-        BuildOutput::fail(@mutable plan.output, need, "generated file was not sealed");
+        Build::fail_artifact(plan, need, "generated file was not sealed");
     }
     machine failed(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::InterpretedBuild { entry: "generator-write-failed.omg" };
@@ -637,22 +637,31 @@ fn a_returned_directory_supplies_the_successor_entry_import_and_runtime_file() {
         .unwrap_or_else(|| support::repository_root().join("source/library"));
     prepare_stock_filesystem(root, &library.join("system"));
 
-    let entry = r#"use policy.omg;
-machine build(plan: @mutable BuildPlan) {
-    let asset: BuildPath = BuildSource::resolve(@plan.source, "settings.dat");
-    let file: i32 = BuildSource::open(@plan.source, asset, 0);
+    let entry = r#"use {omega}/build/filesystem.omg as fs;
+use policy.omg;
+machine build(plan: @mutable BuildPlan) blocks? {
     let mutable bytes: [u8; 1] = [0u8];
-    let count: i64 = BuildSource::read(@plan.source, file, @mutable bytes[..], 1u64);
-    _ = BuildSource::close(@plan.source, file);
-    let imported: BuildPath = BuildSource::resolve(@plan.source, "policy.omg");
-    let imported_file: i32 = BuildSource::open(@plan.source, imported, 0);
+    let loaded: |fs|::IoResult = blocks? |fs|::read_all("settings.dat", @mutable bytes[..], 1u64);
     let mutable imported_bytes: [u8; 1] = [0u8];
-    let imported_count: i64 = BuildSource::read(@plan.source, imported_file, @mutable imported_bytes[..], 1u64);
-    _ = BuildSource::close(@plan.source, imported_file);
-    transition count == 1i64 && |policy|::valid(bytes[0]) && imported_count == 1i64 && imported_bytes[0] == 112u8 {
-        true -> { plan.product = BuildProduct::Package { name: "generated_board" }; },
-        false -> { plan.product = BuildProduct::InterpretedBuild { entry: "wrong-settings.omg" }; }
+    let imported_loaded: |fs|::IoResult = blocks? |fs|::read_all("policy.omg", @mutable imported_bytes[..], 1u64);
+    transition loaded {
+        |fs|::IoResult::Ok { count } -> check_imported(plan, count, bytes[0], imported_loaded, imported_bytes[0]),
+        |fs|::IoResult::Error { kind } -> fail(plan)
     }
+    machine check_imported(plan: @mutable BuildPlan, count: u64, byte: u8, imported_loaded: |fs|::IoResult, imported_byte: u8) {
+        transition imported_loaded {
+            |fs|::IoResult::Ok { count: imported_count } -> finish(plan, count, byte, imported_count, imported_byte),
+            |fs|::IoResult::Error { kind } -> fail(plan)
+        }
+    }
+    machine finish(plan: @mutable BuildPlan, count: u64, byte: u8, imported_count: u64, imported_byte: u8) {
+        transition count == 1u64 && |policy|::valid(byte) && imported_count == 1u64 && imported_byte == 112u8 {
+            true -> ok(plan),
+            false -> fail(plan)
+        }
+    }
+    machine ok(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "generated_board" }; }
+    machine fail(plan: @mutable BuildPlan) { plan.product = BuildProduct::InterpretedBuild { entry: "wrong-settings.omg" }; }
 }"#;
     let generator = r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
@@ -696,7 +705,7 @@ machine build(plan: @mutable BuildPlan) blocks? {
             ),
         )
     };
-    let select = r#"let generated: BuildPath = BuildOutput::resolve(@plan.output, "generated");
+    let select = r#"let generated: BuildPath = Build::output_path(plan, "generated");
     plan.package_root = BuildPackageRoot::Directory { path: generated };"#;
     let (ok, report) = run(&generator, select);
     assert!(ok, "{report}");
@@ -736,8 +745,8 @@ fn successor_runtime_directories_are_narrowed_and_end_at_the_next_build() {
     fs::write(package.join("sdk/secret"), b"S").unwrap();
     prepare_stock_filesystem(&package, &sdk.join("system"));
     let preparing = fs::read_to_string(package.join("build.omg")).unwrap();
-    let choose = r#"let headers: BuildPath = BuildSource::resolve(@plan.source, "sdk/headers");
-    let out: BuildPath = BuildOutput::resolve(@plan.output, "");
+    let choose = r#"let headers: BuildPath = Build::source_path(plan, "sdk/headers");
+    let out: BuildPath = Build::output_path(plan, "");
     plan.directories = Build::map_readonly(plan.directories, headers, "/sdk");
     plan.directories = Build::map_readwrite(plan.directories, out, "/out");"#;
     fs::write(

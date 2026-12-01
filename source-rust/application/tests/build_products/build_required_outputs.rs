@@ -22,8 +22,9 @@ use super::project;
 
 fn check(name: &str, body: &str) -> (bool, String) {
     let build = format!(
-        "use main.omg as app;
-machine build(builder: @mutable BuildPlan) {{
+        "use {{omega}}/build/filesystem.omg as fs;
+use main.omg as app;
+machine build(builder: @mutable BuildPlan) blocks? {{
     builder.product = BuildProduct::Application {{ name: \"promised\" }};
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 {body}}}
@@ -34,7 +35,7 @@ machine settle(builder: @mutable BuildPlan, settled: OutputCompletion) {{
     }}
     machine done() {{}}
     machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {{
-        BuildOutput::fail(@mutable builder.output, obligation, \"output was not sealed\");
+        Build::fail_artifact(builder, obligation, \"output was not sealed\");
     }}
 }}
 "
@@ -50,12 +51,11 @@ machine settle(builder: @mutable BuildPlan, settled: OutputCompletion) {{
 fn a_build_lends_the_host_the_required_output_it_was_issued() {
     let (compiled, stderr) = check(
         "issued",
-        "    let obligation: RequiredOutput = BuildOutput::require(@mutable builder.output, \"answer.dat\");
-    let file: BuildPath = BuildOutput::resolve(@builder.output, RequiredOutput::path(@obligation));
-    let writer: i32 = BuildOutput::create(@mutable builder.output, file, 0);
-    _ = BuildOutput::write(@mutable builder.output, writer, \"forty-two\");
-    _ = BuildOutput::close(@mutable builder.output, writer);
-    let settled: OutputCompletion = BuildOutput::complete(@mutable builder.output, obligation, file);
+        "    let obligation: RequiredOutput = Build::require_artifact(builder, \"answer.dat\");
+    let path: @[u8] = RequiredOutput::path(@obligation);
+    let file: BuildPath = Build::output_path(builder, path);
+    _ = blocks? |fs|::write_all(path, \"forty-two\");
+    let settled: OutputCompletion = Build::complete_artifact(builder, obligation, file);
     settle(builder, settled);
 ",
     );
@@ -67,13 +67,13 @@ fn a_required_output_the_host_never_issued_is_refused_on_loan() {
     let (compiled, stderr) = check(
         "forged",
         "    let forged: RequiredOutput = RequiredOutput {};
-    let file: BuildPath = BuildOutput::resolve(@builder.output, RequiredOutput::path(@forged));
+    let file: BuildPath = Build::output_path(builder, RequiredOutput::path(@forged));
 ",
     );
     assert!(!compiled);
     assert!(
         stderr.contains("Build filesystem value was not issued by this activation")
-            && stderr.contains("build.omg:6:")
+            && stderr.contains("build.omg:7:")
             && !stderr.contains("ExecutionSite")
             && !stderr.contains("EffectRejected"),
         "{stderr}"

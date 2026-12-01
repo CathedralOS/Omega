@@ -243,12 +243,6 @@ pub(crate) mod build_filesystem {
     pub enum TerminalBuildFilesystemOperation {
         ResolveSource,
         ResolveOutput,
-        Open,
-        Read,
-        CloseSource,
-        Create,
-        Write,
-        CloseOutput,
         Require,
         CanComplete,
         Complete,

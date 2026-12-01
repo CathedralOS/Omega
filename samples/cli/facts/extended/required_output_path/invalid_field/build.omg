@@ -1,19 +1,18 @@
 // An issued required-output path survives ordinary byte-view transport, so Build seals that exact reserved member and selects the product from its observed bytes.
+use {omega}/build/filesystem.omg as fs;
 use main.omg as app;
 data PathView<'path> { bytes: @'path [u8]; }
-machine build(builder: @mutable BuildPlan) {
+machine build(builder: @mutable BuildPlan) blocks? {
     builder.product = BuildProduct::Application { name: "required_output_path_field" };
-    let obligation: RequiredOutput = BuildOutput::require(@mutable builder.output, "answer.dat");
+    let obligation: RequiredOutput = Build::require_artifact(builder, "answer.dat");
     let view: PathView = PathView { bytes: RequiredOutput::path(@obligation) };
-    let file: BuildPath = use_path(builder, view.bytes);
-    let settled: OutputCompletion = BuildOutput::complete(@mutable builder.output, obligation, file);
+    let file: BuildPath = blocks? use_path(builder, view.bytes);
+    let settled: OutputCompletion = Build::complete_artifact(builder, obligation, file);
     settle(builder, settled);
 }
-machine use_path(builder: @mutable BuildPlan, path: @mutable [u8]) -> BuildPath {
-    let file: BuildPath = BuildOutput::resolve(@builder.output, path);
-    let descriptor: i32 = BuildOutput::create(@mutable builder.output, file, 0);
-    _ = BuildOutput::write(@mutable builder.output, descriptor, "forty-two");
-    _ = BuildOutput::close(@mutable builder.output, descriptor);
+machine use_path(builder: @mutable BuildPlan, path: @mutable [u8]) -> BuildPath blocks? {
+    let file: BuildPath = Build::output_path(builder, path);
+    _ = blocks? |fs|::write_all(path, "forty-two");
     select_path(builder, path);
     file
 }
@@ -39,7 +38,7 @@ machine settle(builder: @mutable BuildPlan, settled: OutputCompletion) {
     }
     machine done() {}
     machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        BuildOutput::fail(@mutable builder.output, obligation, "output was not sealed");
+        Build::fail_artifact(builder, obligation, "output was not sealed");
     }
 }
 

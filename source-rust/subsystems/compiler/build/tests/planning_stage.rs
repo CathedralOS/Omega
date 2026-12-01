@@ -414,12 +414,10 @@ fn an_unbound_conditional_import_refuses_before_the_build_can_write() {
     let build = r#"use main.omg as app;
 use {scores}/value.omg as scores;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends? {
+use {omega}/build/filesystem.omg as fs;
+machine build(builder: @mutable BuildPlan) suspends? blocks? {
     builder.product = BuildProduct::Application { name: "fixed_wait" };
-    let path: BuildPath = BuildOutput::resolve(@builder.output, "ran.txt");
-    let writer: i32 = BuildOutput::create(@mutable builder.output, path, 0);
-    _ = BuildOutput::write(@mutable builder.output, writer, "ran");
-    _ = BuildOutput::close(@mutable builder.output, writer);
+    _ = blocks? |fs|::write_all("ran.txt", "ran");
     builder.tests.disabled = false;
     transition builder.tests.disabled {
         true -> suspends? later(builder),
@@ -858,12 +856,10 @@ fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected()
     let profile = TargetProfile::LinuxX64;
     let entry = root.path().join("build.omg");
     std::fs::write(&entry, r#"
+        use {omega}/build/filesystem.omg as fs;
         use main.omg as app;
-        machine build(plan: @mutable BuildPlan) {
-            let file: BuildPath = BuildOutput::resolve(@plan.output, "generated.omg");
-            let writer: i32 = BuildOutput::create(@mutable plan.output, file, 0);
-            _ = BuildOutput::write(@mutable plan.output, writer, "public machine answer() -> u32 { 17u32 }");
-            _ = BuildOutput::close(@mutable plan.output, writer);
+        machine build(plan: @mutable BuildPlan) blocks? {
+            _ = blocks? |fs|::write_all("generated.omg", "public machine answer() -> u32 { 17u32 }");
             plan.product = BuildProduct::Application { name: "from_staging" };
             Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
         }

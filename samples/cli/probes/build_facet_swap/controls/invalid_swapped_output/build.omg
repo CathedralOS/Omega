@@ -1,5 +1,0 @@
-machine build(builder: @mutable BuildPlan) {
-    builder.product = BuildProduct::Application { name: "invalid_swapped_output" };
-    builder.output = BuildOutput {};
-    let p: BuildPath = BuildOutput::resolve(@builder.output, "out.bin");
-}

@@ -626,16 +626,16 @@ machine build(builder: @mutable BuildPlan) suspends? {
     );
     let child: DependencyRegistration = Build::dependency(builder, Source::Path { location: "../textures" }, opts);
     suspends? Build::prepare_dependency(builder, child);
-    let needed: RequiredOutput = BuildOutput::require(@mutable builder.output, "receipt.txt");
-    let receipt_file: BuildPath = BuildOutput::resolve(@builder.output, "receipt.txt");
-    let result: OutputCompletion = BuildOutput::complete(@mutable builder.output, needed, receipt_file);
+    let needed: RequiredOutput = Build::require_artifact(builder, "receipt.txt");
+    let receipt_file: BuildPath = Build::output_path(builder, "receipt.txt");
+    let result: OutputCompletion = Build::complete_artifact(builder, needed, receipt_file);
     transition result {
         OutputCompletion::Sealed { receipt } -> installed(builder),
         OutputCompletion::Retry { obligation, file } -> failed(builder, obligation)
     }
     machine installed(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "parent" }; }
     machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        BuildOutput::fail(@mutable builder.output, obligation, "missing delegated output");
+        Build::fail_artifact(builder, obligation, "missing delegated output");
     }
 }"#,
     )
