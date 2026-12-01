@@ -494,3 +494,85 @@ reaches |extent|::ProgramStorageEntry invokes |extent|::ProgramStorageEntry cras
         );
     }
 }
+
+#[test]
+fn package_review_accepts_unselected_fixed_image_demand_and_refuses_selected_intrinsic() {
+    let source = r"use {omega}/language/core/program_image.omg;
+public machine image_tail() -> address reaches |program_image|::ProgramImage crashes none {
+    |program_image|::ProgramImage::retained_suffix_start()
+}";
+
+    // Positive: a package whose checked body calls `ProgramImage::retained_suffix_start()`
+    // without installing `ProgramImageNativeProvider` still reviews cleanly and retains
+    // `ProgramImage` in its callable service reach.
+    let unselected_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "fixed-image-review-unselected",
+        false,
+    )
+    .unwrap();
+    let unselected_build = unselected_dir.path().join("build.omg");
+    std::fs::write(
+        &unselected_build,
+        r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "firmware_caller" };
+}"#,
+    )
+    .unwrap();
+    std::fs::write(unselected_dir.path().join("main.omg"), source).unwrap();
+    let review_target = TargetProfile::MacosArm64;
+    let (returned, inputs) = super::run_project_build(&unselected_build, &[review_target]);
+    let product = returned
+        .settle_dependency(inputs.clone())
+        .unwrap()
+        .open_product(inputs)
+        .unwrap();
+    let stage = product.product_stage(&[review_target]).unwrap();
+    let reviewed = stage.review_policy(review_target).unwrap();
+    assert!(reviewed.policy.external_supplies().is_empty());
+    let callable = reviewed
+        .policy
+        .callables
+        .callables
+        .iter()
+        .find(|row| row.identity.path().ends_with("image_tail"))
+        .expect("expected image_tail in reviewed callables");
+    assert!(
+        callable
+            .declared_service_reach
+            .iter()
+            .flatten()
+            .any(|service| service.declaration.path().ends_with("ProgramImage")),
+        "expected ProgramImage in image_tail declared service reach"
+    );
+
+    // Negative twin: installing the sealed compiler-intrinsic provider directly in
+    // `build.omg` is still refused by package review until intrinsic plans are retained.
+    let selected_dir = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "fixed-image-review-selected",
+        false,
+    )
+    .unwrap();
+    let selected_build = selected_dir.path().join("build.omg");
+    std::fs::write(
+        &selected_build,
+        r#"use {omega}/language/core/program_image.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "firmware_provider" };
+    Build::select_provider::<|program_image|::ProgramImage, |program_image|::ProgramImageNativeProvider>(builder, uefi_x86_64);
+}"#,
+    )
+    .unwrap();
+    std::fs::write(selected_dir.path().join("main.omg"), source).unwrap();
+    let uefi = TargetProfile::UefiX64;
+    let (returned, inputs) = super::run_project_build(&selected_build, &[uefi]);
+    let product = returned
+        .settle_dependency(inputs.clone())
+        .unwrap()
+        .open_product(inputs)
+        .unwrap();
+    let stage = product.product_stage(&[uefi]).unwrap();
+    assert!(
+        stage.review_policy(uefi).is_err(),
+        "selected fixed-image compiler intrinsic must still be refused until retained"
+    );
+}
