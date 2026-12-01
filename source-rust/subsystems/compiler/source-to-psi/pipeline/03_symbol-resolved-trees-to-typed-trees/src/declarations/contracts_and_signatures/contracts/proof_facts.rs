@@ -14,7 +14,7 @@ use crate::source_symbols::JoinedPath;
 use crate::tables::resolved_expressions;
 use crate::types::type_reference::domain_aliases::expand_domain_reference;
 use arena::HandleSpan;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 pub(crate) fn lower_proof_facts(
     lowerer: &mut Lowerer,
@@ -67,7 +67,8 @@ pub(crate) fn lower_proof_facts(
                     return Err(with_optional_source_span(
                         Diagnostic::error(format!(
                             "domain alias `{alias}` does not take index arguments"
-                        )),
+                        ))
+                        .with_refusal_kind(TypingRefusalKind::DomainIndexArityMismatch),
                         source_span,
                     ));
                 }
@@ -167,7 +168,8 @@ fn check_membership_argument_count(
             domain.name,
             index_parameters.len(),
             supplied
-        )));
+        ))
+        .with_refusal_kind(TypingRefusalKind::DomainIndexArityMismatch));
     }
     Ok(())
 }
@@ -317,7 +319,8 @@ pub(crate) fn intern_proof_membership_instances(
                 return Err(with_optional_source_span(
                     Diagnostic::error(
                         "domain membership has conflicting declared carrier contexts",
-                    ),
+                    )
+                    .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid),
                     source_span,
                 ));
             }
@@ -360,7 +363,8 @@ pub(crate) fn intern_proof_membership_instances(
         } else {
             let typed::domain::ProofFact::Membership(membership) = program.proof_facts.get(handle)
             else {
-                return Err(Diagnostic::error("domain membership changed its fact kind"));
+                return Err(Diagnostic::error("domain membership changed its fact kind")
+                    .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid));
             };
             let holders = owners
                 .expression_owners(membership.value)
@@ -370,7 +374,8 @@ pub(crate) fn intern_proof_membership_instances(
                 return Err(with_optional_source_span(
                     Diagnostic::error(
                         "no product route yet: domain membership has no declared carrier owner",
-                    ),
+                    )
+                    .with_refusal_kind(TypingRefusalKind::DomainMembershipInvalid),
                     Some(source_span),
                 ));
             }

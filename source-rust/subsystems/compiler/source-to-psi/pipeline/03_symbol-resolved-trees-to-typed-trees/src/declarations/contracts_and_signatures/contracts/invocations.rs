@@ -1,6 +1,6 @@
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolKind;
 
 pub(crate) fn lower_authored_invocations(
@@ -18,7 +18,10 @@ pub(crate) fn lower_authored_invocations(
                 let row = program
                     .service_reaches
                     .definition(*service)
-                    .ok_or_else(|| Diagnostic::error("an invocation has no resolved service"))?;
+                    .ok_or_else(|| {
+                        Diagnostic::error("an invocation has no resolved service")
+                            .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
+                    })?;
                 match &row.application {
                     Some(_) => Target::AppliedService(*service),
                     None => Target::Service(row.symbol),
@@ -33,6 +36,7 @@ pub(crate) fn lower_authored_invocations(
                             Diagnostic::error(format!(
                                 "callable `{owner}` has too many invocation parameters for portable identity"
                             ))
+                            .with_refusal_kind(TypingRefusalKind::MachineDeclarationInvalid)
                         })?,
                         symbol: parameter.symbol,
                     },

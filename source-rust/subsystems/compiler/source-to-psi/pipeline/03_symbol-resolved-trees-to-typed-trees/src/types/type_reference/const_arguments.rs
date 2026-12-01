@@ -129,6 +129,7 @@ pub(crate) mod closed_applications {
             };
             let scope = application.arguments.scope(program).ok_or_else(|| {
                 Diagnostic::error("an applied service lost the receiver of its static arguments")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BoundaryServiceInvalid)
             })?;
             let args: Vec<_> = program
                 .trait_type_parameters(scope.declaration)
@@ -275,7 +276,10 @@ pub(crate) mod closed_applications {
         if indices.iter().any(|index| needs_admission(program, *index)) {
             let domain = program
                 .domain_definition(declaration)
-                .ok_or_else(|| Diagnostic::error("domain application lost its declaration"))?
+                .ok_or_else(|| {
+                    Diagnostic::error("domain application lost its declaration")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                })?
                 .clone();
             let mut complete = Vec::new();
             if let Some(implicit) =
@@ -332,7 +336,8 @@ pub(crate) mod closed_applications {
                         "`{}` takes exactly one universe level, found {} arguments",
                         sort.name(),
                         arguments.len()
-                    )));
+                    ))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidSortUniverseArity));
                 }
                 continue;
             }
@@ -376,7 +381,11 @@ pub(crate) mod closed_applications {
                     program
                         .type_reference_table
                         .retain_operand_lifetime_owner(*argument, owner)
-                        .map_err(Diagnostic::error)?;
+                        .map_err(|reason| {
+                            Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::TypingRefusalKind::TypingStateDefect,
+                            )
+                        })?;
                 }
             }
             for (parameter, argument) in parameters.iter().zip(arguments.iter().copied()) {
@@ -405,7 +414,8 @@ pub(crate) mod closed_applications {
                         Diagnostic::error(
                             "no product route yet: a record or case const argument is \
                              not typed against its declared data type",
-                        ),
+                        )
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::NoProductRoute),
                     )?,
                 }
             }
@@ -473,7 +483,10 @@ pub(crate) mod closed_applications {
         }
         let domain = program
             .domain_definition(declaration)
-            .ok_or_else(|| Diagnostic::error("domain application lost its declaration"))?
+            .ok_or_else(|| {
+                Diagnostic::error("domain application lost its declaration")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+            })?
             .clone();
         let implicit =
             crate::source_state::domain::extract_carrier_argument(program, &domain, carrier)?;
@@ -584,7 +597,10 @@ pub(crate) mod closed_applications {
         let origins = program
             .type_reference_table
             .constant_origins(argument)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+            })?;
         let symbol = if symbol.is_valid() {
             *symbol
         } else {
@@ -1139,10 +1155,11 @@ pub(crate) mod closed_applications {
             for count in [0, 2] {
                 let (mut program, _) = sort_application(true, count);
                 let error = normalize(&mut program, 0).unwrap_err();
-                assert!(
-                    error
-                        .message
-                        .contains("`core::Strict` takes exactly one universe level"),
+                assert_eq!(
+                    error.refusal_kind,
+                    Some(diagnostics::RefusalKind::Typing(
+                        diagnostics::TypingRefusalKind::InvalidSortUniverseArity,
+                    )),
                     "{}",
                     error.message
                 );
@@ -1154,8 +1171,12 @@ pub(crate) mod closed_applications {
             let (mut program, _) = sort_application(false, 1);
             let error = normalize(&mut program, 0).unwrap_err();
             assert_eq!(
-                error.message,
-                "typing could not complete the check (closed const argument declaration custody)"
+                error.refusal_kind,
+                Some(diagnostics::RefusalKind::Typing(
+                    diagnostics::TypingRefusalKind::UnavailableJudgment,
+                )),
+                "{}",
+                error.message
             );
         }
 
@@ -1432,7 +1453,14 @@ pub(crate) mod closed_applications {
                             .type_reference_table
                             .substitute_node(argument, TypeReferenceNode::ConstExpression(refused));
                         let error = normalize(&mut program, 0).unwrap_err();
-                        assert!(error.message.contains(found), "{}", error.message);
+                        assert_eq!(
+                            error.refusal_kind,
+                            Some(diagnostics::RefusalKind::Typing(
+                                diagnostics::TypingRefusalKind::InvalidConstArgument,
+                            )),
+                            "{found}: {}",
+                            error.message
+                        );
                         assert_eq!(
                             program.type_reference_table.type_reference(argument),
                             &TypeReferenceNode::ConstExpression(refused)
@@ -1635,12 +1663,14 @@ pub(crate) mod closed_applications {
                         lifetime_arguments: Vec::new(),
                     });
                 let error = normalize(&mut program, 0).unwrap_err();
-                let expected = if named {
-                    "declared carrier differs from its receiving parameter"
-                } else {
-                    "must be a `u16`, found a `u8` literal"
-                };
-                assert!(error.message.contains(expected), "{}", error.message);
+                assert_eq!(
+                    error.refusal_kind,
+                    Some(diagnostics::RefusalKind::Typing(
+                        diagnostics::TypingRefusalKind::InvalidConstArgument,
+                    )),
+                    "named={named}: {}",
+                    error.message
+                );
                 assert_eq!(
                     program.type_reference_table.type_reference(argument),
                     &original

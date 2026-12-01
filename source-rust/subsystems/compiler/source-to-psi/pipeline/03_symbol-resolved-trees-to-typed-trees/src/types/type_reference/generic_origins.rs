@@ -67,9 +67,10 @@ pub(crate) fn validate_computed_arguments(
                 _ => {}
             }
         }
-        return Err(Diagnostic::error(
-            "generated instance lost its retained type",
-        ));
+        return Err(
+            Diagnostic::error("generated instance lost its retained type")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect),
+        );
     }
     let mut uses = origins.iter().collect::<Vec<_>>();
     uses.sort_by_key(|(name, symbol, _)| use_key(name, *symbol));
@@ -404,6 +405,7 @@ fn mismatch(name: &DiagnosticName) -> Diagnostic {
     Diagnostic::error(
         "generated generic application does not match its exact retained instance origin",
     )
+    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
     .with_source_span(name.source_span())
 }
 

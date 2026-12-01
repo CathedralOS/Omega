@@ -3,7 +3,7 @@ use crate::lowerer::{Lowerer, declaration_exposure};
 use crate::signatures::type_parameters::lower_type_parameters;
 use crate::source_resolved::trait_definition::Conformance;
 use arena::HandleSpan;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 pub(crate) fn lower_conformance(
     lowerer: &mut Lowerer,
@@ -16,7 +16,8 @@ pub(crate) fn lower_conformance(
         return Err(Diagnostic::error(format!(
             "conformance target `{}` is a transparent refinement — a refinement bounds existing conformance evidence, it is not implemented directly",
             conformance.trait_name.as_str(),
-        )));
+        ))
+        .with_refusal_kind(TypingRefusalKind::RefinementCannotBeImplemented));
     }
     crate::types::type_reference::retain_type_reference_selection(
         symbol_resolved_trees,
@@ -55,6 +56,7 @@ pub(crate) fn lower_conformance(
                         .map_or("<unnamed-conformance>", |name| name.as_str()),
                     argument.as_str(),
                 ))
+                .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
             })?;
         u32::try_from(ordinal).map_err(|_| {
             Diagnostic::error(format!(
@@ -64,6 +66,7 @@ pub(crate) fn lower_conformance(
                     .as_ref()
                     .map_or("<unnamed-conformance>", |name| name.as_str()),
             ))
+            .with_refusal_kind(TypingRefusalKind::InvalidLifetimeArgument)
         })
     })
     .collect::<Result<Vec<_>, _>>()?;

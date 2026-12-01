@@ -215,6 +215,9 @@ fn lower_operand_from_table(
                     _ => {
                         return Err(Diagnostic::error(
                             "type alias application lost its source declaration head",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::TypeAliasApplicationInvalid,
                         ));
                     }
                 };

@@ -9,7 +9,7 @@ use crate::source_resolved::machine::MachineBodyStatus;
 use crate::source_state::TypedTrees;
 use crate::source_symbols::SourceScopedTopLevelBinding;
 use crate::source_tables::SemanticDomainTable;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use semantic_vocabulary::SemanticDomainId;
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -43,9 +43,12 @@ impl SeededTypingBase {
     ) -> Result<Self, Vec<Diagnostic>> {
         let (predecessor, successor) = activation.into_parts();
         if predecessor != self.resolved {
-            return Err(vec![Diagnostic::error(
-                "source activation does not match the exact retained resolved predecessor",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "source activation does not match the exact retained resolved predecessor",
+                )
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+            ]);
         }
         self.resolved = successor;
         self.typed = self
@@ -60,9 +63,12 @@ impl SeededTypingBase {
     ) -> Result<Self, Vec<Diagnostic>> {
         lower_seeded_extension(source, self).map_err(|reason| match reason {
             SeededContinuationError::Lowering(diagnostic) => vec![diagnostic],
-            reason => vec![Diagnostic::error(format!(
-                "authored declaration typing could not extend its retained source: {reason:?}"
-            ))],
+            reason => vec![
+                Diagnostic::error(format!(
+                    "authored declaration typing could not extend its retained source: {reason:?}"
+                ))
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+            ],
         })
     }
 
@@ -88,9 +94,12 @@ impl SeededTypingBase {
             .source_map()
             .is_none_or(|previous| !sources.retains_source_storage(&previous))
         {
-            return Err(vec![Diagnostic::error(
-                "source activation does not retain its paired source coordinates",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "source activation does not retain its paired source coordinates",
+                )
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+            ]);
         }
         // A selected continuation owns its typed program by now, so the
         // projection narrows it in place. A base still shared with a
@@ -141,15 +150,30 @@ impl SeededTypingBase {
         let symbols = if Arc::ptr_eq(&sources, &current_sources) || sources == current_sources {
             previous_symbols
                 .begin_source_activation(current_sources, bindings)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+                    ]
+                })?
                 .finish()
         } else {
             previous_symbols
                 .begin_source_activation(sources, bindings.clone())
-                .map_err(|reason| vec![Diagnostic::error(reason)])?
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+                    ]
+                })?
                 .finish()
                 .begin_source_activation(current_sources, bindings)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+                    ]
+                })?
                 .finish()
         };
         resolved.symbols = symbols.clone();
@@ -178,7 +202,12 @@ impl SeededTypingBase {
             &self.typed.semantic_domains,
             &self.typed.service_reach_rows,
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+            ]
+        })?;
         self.resolved = update.successor();
         Ok(update)
     }
@@ -294,12 +323,14 @@ fn lower_body_completion(
     if predecessor != retained.resolved {
         return Err(Diagnostic::error(
             "authored-body completion does not match the exact retained resolved predecessor",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if retained.typed.symbols != predecessor.symbols {
         return Err(Diagnostic::error(
             "authored-body completion found changed typed predecessor symbols",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !source
         .authored_declaration_selections()
@@ -308,17 +339,20 @@ fn lower_body_completion(
     {
         return Err(Diagnostic::error(
             "authored-body completion did not retain the typed selection ledger prefix",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !resolved_completion_retains_declarations(&predecessor, &source, &selected) {
         return Err(Diagnostic::error(
             "authored-body completion changed retained resolved declaration or unselected body storage",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !resolved_normalized_prefix_is_retained(&predecessor, &source) {
         return Err(Diagnostic::error(
             "authored-body completion changed retained normalized statement, transition target or type storage",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     let cohort = TypingCohort::continuing(&predecessor, &retained.typed).completing(&selected);
     super::validate_resolved_semantics_in(&source, &cohort)?;
@@ -528,9 +562,10 @@ fn join_resolved_semantics(
         .starts_with(base.service_reaches.definitions())
         || candidate.service_reaches.definitions().len() != base.service_reaches.definitions().len()
     {
-        return Err(Diagnostic::error(
-            "source continuation changed retained service definitions",
-        ));
+        return Err(
+            Diagnostic::error("source continuation changed retained service definitions")
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+        );
     }
     if !source
         .service_reach_rows
@@ -541,12 +576,14 @@ fn join_resolved_semantics(
     {
         return Err(Diagnostic::error(
             "source continuation changed retained service-row identities",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !domain_table_retains(&base.semantic_domains, &source.semantic_domains) {
-        return Err(Diagnostic::error(
-            "source continuation changed retained semantic domains",
-        ));
+        return Err(
+            Diagnostic::error("source continuation changed retained semantic domains")
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+        );
     }
     if !source
         .external_bindings
@@ -561,15 +598,17 @@ fn join_resolved_semantics(
     {
         return Err(Diagnostic::error(
             "source continuation changed retained external-binding identities",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
     }
     if !source
         .evidence_forwardings
         .starts_with(&base.evidence_forwardings)
     {
-        return Err(Diagnostic::error(
-            "source continuation changed retained evidence forwardings",
-        ));
+        return Err(
+            Diagnostic::error("source continuation changed retained evidence forwardings")
+                .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+        );
     }
     for row in &base.authored_service_reach_rows {
         if source
@@ -580,20 +619,23 @@ fn join_resolved_semantics(
         {
             return Err(Diagnostic::error(
                 "source continuation changed a retained authored service ceiling",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
         }
     }
     for ordinal in 1..=source.semantic_domains.len() {
         let identity = SemanticDomainId(ordinal as u32);
         let Some(name) = source.semantic_domains.name(identity) else {
-            return Err(Diagnostic::error(
-                "source continuation lost a semantic domain identity",
-            ));
+            return Err(
+                Diagnostic::error("source continuation lost a semantic domain identity")
+                    .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch),
+            );
         };
         if candidate.semantic_domains.intern(name) != identity {
             return Err(Diagnostic::error(
                 "source continuation conflicts with a prepared semantic domain identity",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch));
         }
     }
     candidate.symbols = source.symbols.clone();

@@ -297,6 +297,9 @@ pub(crate) fn lower_operand_with_context(
                 _ => {
                     return Err(Diagnostic::error(
                         "type alias application lost its source declaration head",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::TypingRefusalKind::TypeAliasApplicationInvalid,
                     ));
                 }
             };
@@ -349,20 +352,22 @@ pub(crate) fn check_fixed_array_extent_carriers(
                     continue;
                 }
                 let site = symbols.symbol_source_span(*symbol).unwrap_or_default();
-                let carrier =
-                    if let Some(parameter) = program.data_type_parameter_by_symbol(*symbol) {
-                        let TypeParameterKind::Const { type_reference } = parameter.kind else {
-                            return Err(Diagnostic::error(
-                                "a fixed-array extent requires a const value",
-                            )
-                            .with_source_span(site));
-                        };
-                        type_reference
-                    } else if let Some(constant) = program.const_declaration_by_symbol(*symbol) {
-                        constant.declared_type
-                    } else {
-                        continue;
+                let carrier = if let Some(parameter) =
+                    program.data_type_parameter_by_symbol(*symbol)
+                {
+                    let TypeParameterKind::Const { type_reference } = parameter.kind else {
+                        return Err(Diagnostic::error(
+                            "a fixed-array extent requires a const value",
+                        )
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidFixedArrayExtent)
+                        .with_source_span(site));
                     };
+                    type_reference
+                } else if let Some(constant) = program.const_declaration_by_symbol(*symbol) {
+                    constant.declared_type
+                } else {
+                    continue;
+                };
                 (carrier, site)
             }
             FixedArrayLength::Expression(argument) => {
@@ -416,6 +421,7 @@ pub(crate) fn check_fixed_array_extent_carriers(
                 "a fixed-array extent requires an integer, found `{}`",
                 program.display_type_reference_with_constraints(carrier)
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidFixedArrayExtent)
             .with_source_span(site));
         }
     }
@@ -451,6 +457,7 @@ pub(crate) fn lower_fixed_array_type(
                 return Err(Diagnostic::error(format!(
                     "the extent of `[_; {name}]` is a runtime value: `{name}` is a parameter or local here, and an array extent is known before the program runs"
                 ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidFixedArrayExtent)
                 .with_source_span(name.source_span()));
             }
             if symbol.is_valid()
@@ -462,6 +469,9 @@ pub(crate) fn lower_fixed_array_type(
                         .const_declaration(*symbol)
                         .ok_or_else(|| {
                             Diagnostic::error("array length constant has no resolved declaration")
+                                .with_refusal_kind(
+                                    diagnostics::TypingRefusalKind::InvalidFixedArrayExtent,
+                                )
                                 .with_source_span(name.source_span())
                         })?;
                 super::retain_type_reference_selection(
@@ -486,11 +496,16 @@ pub(crate) fn lower_fixed_array_type(
                         return Err(Diagnostic::error(format!(
                             "fixed-array length `{name}` requires an evaluated integer constant"
                         ))
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidFixedArrayExtent)
                         .with_source_span(name.source_span()));
                     };
-                    usize::try_from(value).map_err(|_| Diagnostic::error(format!(
-                        "fixed-array length `{name}` must be nonnegative and fit the supported array extent"
-                    )).with_source_span(name.source_span()))?;
+                    usize::try_from(value).map_err(|_| {
+                        Diagnostic::error(format!(
+                            "fixed-array length `{name}` must be nonnegative and fit the supported array extent"
+                        ))
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidFixedArrayExtent)
+                        .with_source_span(name.source_span())
+                    })?;
                 }
             }
             typed::types::FixedArrayLength::ConstParameter {
@@ -553,11 +568,17 @@ pub(crate) fn lower_fixed_array_type(
         typed_trees
             .type_reference_table
             .retain_array_extent_argument(reference, argument)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+            })?;
     }
     typed_trees
         .type_reference_table
         .attach_constant_origins(reference, origin)
-        .map_err(Diagnostic::error)?;
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+        })?;
     Ok(reference)
 }

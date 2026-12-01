@@ -1486,11 +1486,15 @@ fn the_typed_generic_bound_decides_if_a_local_name_conflicts() {
             "data Bound = u32; {}",
             body.replace("const current: u32", "const current: Bound")
         );
-        let error = checked(&[("main.omg", &negative)]).unwrap_err();
-        assert!(
-            error.contains("binding `current` conflicts with an existing name: a static value"),
-            "{error}"
+        let error = checked_diagnostic(&[("main.omg", &negative)]).unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::StaticValueNameConflict,
+            )),
+            "{error:?}"
         );
+        assert!(error.source_span.is_some());
     }
     checked(&[(
         "main.omg",

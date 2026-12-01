@@ -8,7 +8,7 @@ use crate::source_state::statement::{
 };
 use crate::tables::resolved_statements;
 use arena::Handle;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 pub(crate) fn lower(
     lowerer: &mut Lowerer,
@@ -67,10 +67,14 @@ pub(crate) fn lower(
         body.extend(transfer);
         blocks.push(AssemblyBlock {
             label: crate::lowerer::name::lower_name(&block.label),
-            start: u32::try_from(start)
-                .map_err(|_| Diagnostic::error("assembly statement window exceeds u32"))?,
-            count: u32::try_from(body.len() - start)
-                .map_err(|_| Diagnostic::error("assembly block exceeds u32"))?,
+            start: u32::try_from(start).map_err(|_| {
+                Diagnostic::error("assembly statement window exceeds u32")
+                    .with_refusal_kind(TypingRefusalKind::AssemblyLoweringInvalid)
+            })?,
+            count: u32::try_from(body.len() - start).map_err(|_| {
+                Diagnostic::error("assembly block exceeds u32")
+                    .with_refusal_kind(TypingRefusalKind::AssemblyLoweringInvalid)
+            })?,
             exit: match block.exit {
                 resolved::statement::AssemblyExit::Fallthrough => AssemblyExit::Fallthrough,
                 resolved::statement::AssemblyExit::Adjacent => AssemblyExit::Adjacent,
@@ -115,9 +119,10 @@ pub(crate) fn lower(
             declarations.assembly_blocks.get(source_handle).exit
         {
             let Some(index) = source_blocks.handles().position(|handle| handle == target) else {
-                return Err(Diagnostic::error(
-                    "assembly jump escaped its declaring graph",
-                ));
+                return Err(
+                    Diagnostic::error("assembly jump escaped its declaring graph")
+                        .with_refusal_kind(TypingRefusalKind::AssemblyLoweringInvalid),
+                );
             };
             table.assembly_block_mut(target_handle).exit =
                 if let resolved::statement::AssemblyExit::ZeroFlag(_, when_set) =
@@ -129,8 +134,10 @@ pub(crate) fn lower(
                 };
         }
     }
-    let statement_count = u32::try_from(body.len())
-        .map_err(|_| Diagnostic::error("assembly statement window exceeds u32"))?;
+    let statement_count = u32::try_from(body.len()).map_err(|_| {
+        Diagnostic::error("assembly statement window exceeds u32")
+            .with_refusal_kind(TypingRefusalKind::AssemblyLoweringInvalid)
+    })?;
     let graph = table.insert_assembly(AssemblyControlFlow {
         target_requirement,
         blocks,

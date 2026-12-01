@@ -22,7 +22,7 @@ use crate::source_state::signature::AuthoredServiceReachTarget as ReachTarget;
 use crate::tables::resolved_expressions;
 use crate::types::type_reference::domain_constraints::normalize_domain_constraints;
 use crate::types::type_reference::{lower_type_reference_into_table, validate_computed_arguments};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolHandle;
 
 pub(crate) mod name;
@@ -372,7 +372,10 @@ pub(crate) fn type_resolved_cohort(
             lowerer
                 .typed_trees
                 .extend_retained_domain_projections(domain.symbol, &domain.content_projections)
-                .map_err(Diagnostic::error)?;
+                .map_err(|reason| {
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+                })?;
         }
     }
     for domain_definition in source
@@ -482,6 +485,7 @@ fn complete_retained_machine_body(
         Diagnostic::error(
             "authored-body completion changed its retained declaration or implementation frontier",
         )
+        .with_refusal_kind(TypingRefusalKind::SeededContinuationMismatch)
     };
     let ordinal = position.ok_or_else(lost_base)?;
     let mut declaration = lowerer
@@ -515,6 +519,7 @@ fn check_static_value_shadowing(
                 Diagnostic::error(
                     "a binding overlaps a generic parameter with no typed declaration",
                 )
+                .with_refusal_kind(TypingRefusalKind::StaticValueNameConflict)
                 .with_source_span(overlap.binding)
             })?;
         let (TypeParameterKind::Const { type_reference }
@@ -531,7 +536,9 @@ fn check_static_value_shadowing(
         let name = typed.symbols.name(overlap.parameter);
         return Err(Diagnostic::error(format!(
             "binding `{name}` conflicts with an existing name: a static value with this name is still visible"
-        )).with_source_span(overlap.binding));
+        ))
+        .with_refusal_kind(TypingRefusalKind::StaticValueNameConflict)
+        .with_source_span(overlap.binding));
     }
     Ok(())
 }
@@ -573,11 +580,16 @@ pub(crate) fn close_typed_cohort(
             &mut lowerer.typed_trees,
             cohort,
         )
-        .map_err(Diagnostic::error)?;
+        .map_err(|reason| {
+            Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+        })?;
     lowerer
         .typed_trees
         .instantiate_nominal_machine_parameter_contracts(cohort.typed_type_parameters)
-        .map_err(|message| Diagnostic::error(message.to_owned()))?;
+        .map_err(|message| {
+            Diagnostic::error(message.to_owned())
+                .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+        })?;
     // Infer unannotated constants whose initializer type is already known
     // (calls, chained constants, typed operands, literals) before const
     // argument carriers, constructors and qualification casts read them.
@@ -608,7 +620,10 @@ pub(crate) fn close_typed_cohort(
         );
     if applied_signatures_walk_program {
         crate::declarations::applied_callable_signatures::prepare(&mut lowerer.typed_trees)
-            .map_err(|message| Diagnostic::error(message.to_owned()))?;
+            .map_err(|message| {
+                Diagnostic::error(message.to_owned())
+                    .with_refusal_kind(TypingRefusalKind::TypingStateDefect)
+            })?;
     }
     crate::declarations::package_fields::validate_in_cohort(
         &lowerer.typed_trees,
@@ -639,7 +654,9 @@ pub(crate) fn close_typed_cohort(
         &mut lowerer.typed_trees,
         cohort.typed_type_references,
     )
-    .map_err(Diagnostic::error)?;
+    .map_err(|reason| {
+        Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::DataApplicationInvalid)
+    })?;
     owners.sync_applications(&lowerer.typed_trees);
     #[cfg(test)]
     owners.assert_covers_fresh(&lowerer.typed_trees, cohort, "after data_applications");
@@ -793,6 +810,7 @@ fn lower_service_applications(lowerer: &mut Lowerer<'_>) -> Result<(), Diagnosti
                 .filter(|declaration| declaration.is_boundary)
                 .ok_or_else(|| {
                     Diagnostic::error("an applied effect lost its typed boundary declaration")
+                        .with_refusal_kind(TypingRefusalKind::BoundaryServiceInvalid)
                 })?;
             let environment = typed
                 .checked_service_scope(
@@ -806,26 +824,31 @@ fn lower_service_applications(lowerer: &mut Lowerer<'_>) -> Result<(), Diagnosti
                 )
                 .map_err(|reason| {
                     Diagnostic::error(format!("boundary service `{}`: {reason}", row.name))
+                        .with_refusal_kind(TypingRefusalKind::BoundaryServiceInvalid)
                         .with_source_span(reference.name.source_span())
                 })?
                 .environment();
             environment
                 .retain(&mut lowerer.typed_trees)
-                .map_err(Diagnostic::error)
+                .map_err(|reason| {
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(TypingRefusalKind::BoundaryServiceInvalid)
+                })
         })?;
     lowerer.typed_trees.service_reaches = table;
     let typed = &mut lowerer.typed_trees;
-    typed
-        .settle_applied_service_lineage()
-        .map_err(Diagnostic::error)?;
-    typed
-        .check_refined_service_ceilings()
-        .map_err(Diagnostic::error)?;
+    typed.settle_applied_service_lineage().map_err(|reason| {
+        Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::BoundaryServiceInvalid)
+    })?;
+    typed.check_refined_service_ceilings().map_err(|reason| {
+        Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::BoundaryServiceInvalid)
+    })?;
     for declaration in typed.traits() {
         if declaration.is_boundary
             && let Err(reason) = typed.check_boundary_trait_inherited_contracts(declaration)
         {
-            let mut diagnostic = Diagnostic::error(reason);
+            let mut diagnostic = Diagnostic::error(reason)
+                .with_refusal_kind(TypingRefusalKind::BoundaryServiceInvalid);
             if let Some(span) = typed
                 .symbols
                 .symbol_provenance_source_span(declaration.symbol)
@@ -1057,11 +1080,13 @@ impl Lowerer<'_> {
                 .find_map(|(handle, declaration)| (declaration.symbol == symbol).then_some(handle))
                 .ok_or_else(|| {
                     Diagnostic::error("constant fold lost its exact typed declaration")
+                        .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid)
                 })?;
             if !resolved_expressions(self.source_trees).expression_is_valid(materialized) {
-                return Err(Diagnostic::error(
-                    "constant lost its materialized initializer",
-                ));
+                return Err(
+                    Diagnostic::error("constant lost its materialized initializer")
+                        .with_refusal_kind(TypingRefusalKind::ConstantInitializerInvalid),
+                );
             }
             let materialized_initializer = lower_expression_handle(self, materialized)?;
             self.typed_trees

@@ -1188,8 +1188,14 @@ fn an_unbound_call_outside_every_declaration_still_refuses_the_program() {
         SymbolHandle::invalid(),
     )));
     let error = deferred(&program).unwrap_err();
-    assert!(error.message.starts_with("no product route yet:"));
-    assert!(error.message.contains("outside every declaration"));
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::NoProductRoute,
+        )),
+        "{}",
+        error.message
+    );
 }
 
 #[test]

@@ -4,7 +4,7 @@
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
 use crate::tables::type_constraints;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 
 pub(crate) fn access_borrow_factory(
     program: &resolved::SymbolResolvedTrees,
@@ -14,9 +14,10 @@ pub(crate) fn access_borrow_factory(
         return Ok(None);
     }
     if !program.symbols.symbols().nodes().is_valid(target_symbol) {
-        return Err(Diagnostic::error(
-            "borrowed View target has no live declaration",
-        ));
+        return Err(
+            Diagnostic::error("borrowed View target has no live declaration")
+                .with_refusal_kind(TypingRefusalKind::SealedViewPrototypeInvalid),
+        );
     }
     let found = if program.symbols.get(target_symbol).kind == symbols::SymbolKind::Machine {
         program.machines.by_symbol(target_symbol)
@@ -45,9 +46,10 @@ fn access_borrow_factory_of(
     // The private profile-backed primitives share this operation family but
     // carry a profile argument and retain their own admission judgment.
     if !program.symbols.symbols().nodes().is_valid(machine.symbol) {
-        return Err(Diagnostic::error(
-            "borrowed View prototype has no live declaration",
-        ));
+        return Err(
+            Diagnostic::error("borrowed View prototype has no live declaration")
+                .with_refusal_kind(TypingRefusalKind::SealedViewPrototypeInvalid),
+        );
     }
     if program.symbols.sealed_intrinsic(machine.symbol)
         != Some(SealedIntrinsic::PlacementLifecycle {
@@ -57,8 +59,10 @@ fn access_borrow_factory_of(
     {
         return Ok(None);
     }
-    let malformed =
-        |reason: &str| Diagnostic::error(format!("sealed borrowed View prototype: {reason}"));
+    let malformed = |reason: &str| {
+        Diagnostic::error(format!("sealed borrowed View prototype: {reason}"))
+            .with_refusal_kind(TypingRefusalKind::SealedViewPrototypeInvalid)
+    };
     if program.machines.unique_by_symbol(machine.symbol) != Some(machine) {
         return Err(malformed("does not match its unique retained declaration"));
     }
