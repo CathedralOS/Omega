@@ -11,6 +11,7 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 // ordinary files and dangling links must not turn mkdir failure into success.
 
 machine windows_filesystem_remove_dir_all(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
+blocks? terminates?
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 {
     let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::remove_tree(path);
@@ -19,7 +20,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 
 machine windows_filesystem_read_link(path: @[u8] in |paths|::Path, output: @mutable [u8], count: u64) -> |filesystem|::IoResult
 reaches |authority|::FilesystemMetadataQuery
-{
+blocks? {
     let transferred: i64 = blocks? |win_fs|::WindowsFilesystemHost::read_link(path, output, count);
     |errors|::windows_filesystem_transferred(transferred, count)
 }
@@ -120,35 +121,35 @@ terminates by budget
 
 machine windows_filesystem_create_dir(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::create_directory(path);
     |errors|::windows_filesystem_unit(status)
 }
 
 machine windows_filesystem_remove_dir(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::remove_directory(path);
     |errors|::windows_filesystem_unit(status)
 }
 
 machine windows_filesystem_remove(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::delete_file(path);
     |errors|::windows_filesystem_unit(status)
 }
 
 machine windows_filesystem_rename(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::rename_file(from, to);
     |errors|::windows_filesystem_unit(status)
 }
 
 machine windows_filesystem_existing_directory(path: @[u8] in |paths|::Path, original: |filesystem|::ErrorKind) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemMetadataQuery
-{
+blocks? {
     let result: |filesystem|::MetadataResult = blocks? |metadata|::windows_filesystem_metadata_path(path, false);
     transition result {
         |filesystem|::MetadataResult::Ok { meta } -> kind(meta, original),
@@ -164,21 +165,21 @@ reaches |authority|::FilesystemMetadataQuery
 
 machine windows_filesystem_hard_link(original: @[u8] in |paths|::Path, link: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::hard_link(original, link);
     |errors|::windows_filesystem_unit(status)
 }
 
 machine windows_filesystem_canonicalize(path: @[u8] in |paths|::Path, output: @mutable [u8]) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemMetadataQuery
-{
+blocks? {
     let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::canonicalize(path, output);
     |errors|::windows_filesystem_unit(status)
 }
 
 machine windows_filesystem_create_dir_existing(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-{
+blocks? {
     let result: |filesystem|::UnitResult = blocks? windows_filesystem_create_dir(path);
     transition result {
         |filesystem|::UnitResult::Ok -> |filesystem|::UnitResult::Ok,
@@ -194,7 +195,7 @@ reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespa
 
 machine windows_filesystem_create_dir_all(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-{
+blocks? {
     let root: u64 = windows_filesystem_root_length(path as - |paths|::Path);
     transition root < path.length {
         true -> blocks? walk(path, root),
@@ -224,34 +225,39 @@ reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespa
 // a fabricated progress promise about the OS.
 machine windows_filesystem_create_components(path: @[u8] in |paths|::Path, start: u64) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
+blocks?
 {
-    transition { _ -> blocks? walk(path, start) }
-    machine walk(path: @[u8] in |paths|::Path, position: u64) -> |filesystem|::UnitResult blocks? {
-        transition position < path.length {
-            true -> blocks? inspect(path, position),
+    transition start <= path.length {
+        true -> blocks? walk(path, start, path.length - start),
+        false -> blocks? complete(path)
+    }
+    machine walk(path: @[u8] in |paths|::Path, position: u64, rem: u64) -> |filesystem|::UnitResult
+    requires position <= path.length && rem == path.length - position blocks? terminates by rem {
+        transition position < path.length && rem > 0 {
+            true -> blocks? inspect(path, position, rem),
             false -> blocks? complete(path)
         }
     }
     machine complete(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult blocks? {
         blocks? windows_filesystem_create_dir_existing(path)
     }
-    machine inspect(path: @[u8] in |paths|::Path, position: u64) -> |filesystem|::UnitResult
-    requires position < path.length blocks? {
+    machine inspect(path: @[u8] in |paths|::Path, position: u64, rem: u64) -> |filesystem|::UnitResult
+    requires position < path.length && rem > 0 && rem == path.length - position blocks? terminates by rem {
         // A builtin index takes an unqualified view (domains.md, "Operands").
         transition position > 0 && windows_filesystem_separator(path as - |paths|::Path, (path as - |paths|::Path)[position]) {
-            true -> blocks? create(path, position),
-            false -> blocks? walk(path, position + 1)
+            true -> blocks? create(path, position, rem),
+            false -> blocks? walk(path, position + 1, rem - 1)
         }
     }
-    machine create(path: @[u8] in |paths|::Path, position: u64) -> |filesystem|::UnitResult
-    requires position < path.length blocks? {
+    machine create(path: @[u8] in |paths|::Path, position: u64, rem: u64) -> |filesystem|::UnitResult
+    requires position < path.length && rem > 0 && rem == path.length - position blocks? terminates by rem {
         // A builtin range takes an unqualified view (domains.md, "Operands"): remove
         // `Path` before the prefix and add it back to the prefix.
         let prefix: @[u8] = @(path as - |paths|::Path)[0..position];
         let result: |filesystem|::UnitResult = blocks? windows_filesystem_create_dir_existing(prefix as + |paths|::Path);
         transition result {
             |filesystem|::UnitResult::Error { kind } -> (|filesystem|::UnitResult::Error { kind: kind }),
-            |filesystem|::UnitResult::Ok -> blocks? walk(path, position + 1)
+            |filesystem|::UnitResult::Ok -> blocks? walk(path, position + 1, rem - 1)
         }
     }
 }

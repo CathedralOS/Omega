@@ -13,7 +13,7 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 // recursive or idempotent. These locks do not protect memory-mapped access.
 
 machine windows_filesystem_native_lock_file(handle: u64, exclusive: bool, nonblocking: bool) -> i32
-{
+blocks? {
     let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
     transition (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
         true -> blocks? flags(duplicate, exclusive, nonblocking),
@@ -44,7 +44,7 @@ machine windows_filesystem_native_lock_file(handle: u64, exclusive: bool, nonblo
 }
 
 machine windows_filesystem_native_unlock_file(handle: u64) -> i32
-{
+blocks? {
     let duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent = blocks? |transfer|::windows_synchronous_duplicate(handle);
     transition (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
         true -> blocks? release(duplicate),
@@ -59,7 +59,7 @@ machine windows_filesystem_native_unlock_file(handle: u64) -> i32
 }
 
 machine windows_lock_completion(duplicate: i64 in |transfer_io|::WindowsSynchronousFileOrAbsent, status: i32) -> i32
-requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 {
+requires (duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent) != 0 blocks? {
     let closed: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(duplicate as - |transfer_io|::WindowsSynchronousFileOrAbsent));
     transition status < 0 { true -> (status), false -> (closed) }
 }

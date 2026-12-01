@@ -66,6 +66,7 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
 
     machine write_all(path: @[u8] in |paths|::Path, bytes: @[u8]) -> |filesystem|::UnitResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     {
         blocks? |sequences|::windows_filesystem_write_all(path, bytes)
@@ -80,6 +81,7 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
 
     machine copy(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> |filesystem|::IoResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
     {
         blocks? |copy|::windows_filesystem_copy(from, to, buffer, cap)
@@ -143,6 +145,7 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
 
     machine read_dir_is_empty(path: @[u8] in |paths|::Path) -> |filesystem|::EmptyResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
         blocks? |directory|::windows_filesystem_read_dir_is_empty(path)
@@ -252,6 +255,7 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
 
     machine read_dir_count(path: @[u8] in |paths|::Path) -> |filesystem|::IoResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
     {
         blocks? |directory|::windows_filesystem_read_dir_count(path)
@@ -259,6 +263,7 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
 
     machine read_dir_nth(path: @[u8] in |paths|::Path, n: u64) -> |filesystem|::DirEntryResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
         blocks? |directory|::windows_filesystem_read_dir_nth(path, n)
@@ -266,6 +271,7 @@ FilesystemWindowsProvider satisfies |filesystem|::Filesystem {
 
     machine remove_dir_all(path: @[u8] in |paths|::Path) -> |filesystem|::UnitResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
     {
         blocks? |filesystem_paths|::windows_filesystem_remove_dir_all(path)

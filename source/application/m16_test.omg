@@ -102,7 +102,7 @@ machine g1_runtime_callables(
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
     // Positive: closed callable alias + operations record
-    let pos_src: [u8; 206] = "data Op = machine(x: u64) -> u64 reaches none crashes none terminates; data Ops { run: Op; } machine inc(x: u64) -> u64 reaches none crashes none terminates { x } machine main(f: Op, x: u64) -> u64 { f(x) }";
+    let pos_src: [u8; 158] = "data Op = machine(x: u64) -> u64 reaches none; data Ops { run: Op; } machine inc(x: u64) -> u64 reaches none { x } machine main(f: Op, x: u64) -> u64 { f(x) }";
     let ok_scan: bool = |index|::scan_file(@pos_src[..], ts, prog);
     let ok_flags: bool = ok_scan
         && (prog.callables.flags[1] & |arena|::CALLF_IS_CALLABLE) != 0
@@ -123,8 +123,8 @@ machine g1_runtime_callables(
     let neg_open: [u8; 81] = "data OpenOp = machine(x: u64) -> u64; machine bad(f: OpenOp, x: u64) -> u64 { x }";
     let r_open: bool = !|index|::scan_file(@neg_open[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
 
-    // Negative 2: refinement failure (target has crashes Trap, alias has crashes none) -> CHK_CALLABLE_REFINE
-    let neg_ref: [u8; 163] = "data PureOp = machine(x: u64) -> u64 reaches none crashes none terminates; machine risky(x: u64) -> u64 reaches none crashes Trap { x } machine main() -> u64 { 0 }";
+    // Negative 2: refinement failure (target has crashes? Trap, alias has default Never) -> CHK_CALLABLE_REFINE
+    let neg_ref: [u8; 140] = "data PureOp = machine(x: u64) -> u64 reaches none; machine risky(x: u64) -> u64 reaches none crashes? Trap { x } machine main() -> u64 { 0 }";
     let ok_ns: bool = |index|::scan_file(@neg_ref[..], ts, prog);
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 3;
@@ -157,7 +157,7 @@ machine g2_static_vs_runtime_callables(
     let r_fld: bool = !|index|::scan_file(@neg_fld[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
 
     // Negative 2: selecting an unclosed generic template machine into a runtime callable -> CHK_CALLABLE_UNCLOSED
-    let neg_gen: [u8; 157] = "data IdOp = machine(x: u64) -> u64 reaches none crashes none terminates; machine id<T>(x: T) -> T reaches none crashes none { x } machine main() -> u64 { 0 }";
+    let neg_gen: [u8; 120] = "data IdOp = machine(x: u64) -> u64 reaches none; machine id<T>(x: T) -> T reaches none { x } machine main() -> u64 { 0 }";
     let ok_gs: bool = |index|::scan_file(@neg_gen[..], ts, prog);
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 3;
@@ -181,7 +181,7 @@ machine g3_some_packages_layout(
     cs: @mutable |chk|::CheckState
 ) -> bool terminates? {
     // Positive: `data Reader<'a, some S>` with uniform borrow + callable fields
-    let pos_src: [u8; 156] = "data ReadInto<S> = machine(st: @mutable S) -> u64 reaches none crashes none terminates; data Reader<'a, some S> { state: @'a mutable S; read: ReadInto<S>; }";
+    let pos_src: [u8; 132] = "data ReadInto<S> = machine(st: @mutable S) -> u64 reaches none; data Reader<'a, some S> { state: @'a mutable S; read: ReadInto<S>; }";
     let ok_scan: bool = |index|::scan_file(@pos_src[..], ts, prog)
         && prog.some_tbl.some_count[2] == 1
         && (prog.some_tbl.some_flags[2] & |arena|::SOMEF_UNIFORM_OK) != 0;
@@ -377,7 +377,7 @@ machine g6_hermetic_const_eval(
     let ok_bud: bool = !r_bud.ok && r_bud.err_kind == |arena|::CHK_CONST_OVER_BUDGET;
 
     // Positive 2 & Negative 2: `div_exact(10, 2) == 5` passes, `div_exact(10, 0)` rejects with CHK_DIV_ZERO
-    let src_div: [u8; 142] = "machine div_exact(a: u64, b: u64) -> u64 reaches none terminates { a / b } const D1: u64 = div_exact(10, 2); const D0: u64 = div_exact(10, 0);";
+    let src_div: [u8; 131] = "machine div_exact(a: u64, b: u64) -> u64 reaches none { a / b } const D1: u64 = div_exact(10, 2); const D0: u64 = div_exact(10, 0);";
     let ok_s2: bool = |index|::scan_file(@src_div[..], ts, prog);
     let r_d1: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_div[..], prog, 2, 500);
     let r_d0: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_div[..], prog, 3, 500);

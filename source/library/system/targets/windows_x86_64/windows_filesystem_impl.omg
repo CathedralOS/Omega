@@ -24,7 +24,7 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 // the raw family's selection identity contributes no additional service reach.
 NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
     machine remove_tree(path: @[u8] in |paths|::Path) -> i32
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks? {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks? terminates? {
         blocks? |removal_removal|::windows_remove_tree(path)
     }
     machine read_link(path: @[u8] in |paths|::Path, output: @mutable [u8], count: u64) -> i64
@@ -38,18 +38,18 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
         blocks? |lock|::windows_filesystem_native_unlock_file(handle)
     }
     machine directory_nth(path: @[u8] in |paths|::Path, ordinal: u64) -> |win_fs|::WindowsDirectoryEntryResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? terminates? {
         blocks? |directory_entry|::windows_filesystem_native_directory_nth(path, ordinal)
     }
     machine canonicalize(path: @[u8] in |paths|::Path, output: @mutable [u8]) -> i32 reaches |authority|::FilesystemMetadataQuery blocks? {
         blocks? |path_query|::windows_filesystem_native_canonicalize(path, output)
     }
     machine directory_count(path: @[u8] in |paths|::Path) -> |win_fs|::WindowsDirectoryCountResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? terminates? {
         blocks? |directory|::windows_directory_count_names(path, false)
     }
     machine directory_has_entry(path: @[u8] in |paths|::Path) -> |win_fs|::WindowsDirectoryCountResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? terminates? {
         blocks? |directory|::windows_directory_count_names(path, true)
     }
     machine read_at(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64 reaches |authority|::FilesystemContentRead blocks? {
@@ -80,12 +80,12 @@ NativeWindowsFilesystem satisfies |win_fs|::WindowsFilesystemHost {
     machine write_file(handle: u64, bytes: @[u8]) -> i64 reaches |authority|::FilesystemContentWrite blocks? {
         blocks? |transfer|::windows_filesystem_native_write_file(handle, bytes)
     }
-    machine close_handle(handle: u64) -> i32 { blocks? |control|::windows_filesystem_native_close_handle(handle) }
+    machine close_handle(handle: u64) -> i32 blocks? { blocks? |control|::windows_filesystem_native_close_handle(handle) }
     machine last_error() -> u32 { |control|::windows_filesystem_native_last_error() }
     machine read_file(handle: u64, buffer: @mutable [u8], count: u64) -> i64 reaches |authority|::FilesystemContentRead blocks? {
         blocks? |transfer|::windows_filesystem_native_read_file(handle, buffer, count)
     }
-    machine flush_file_buffers(handle: u64) -> i32 { blocks? |control|::windows_filesystem_native_flush_file_buffers(handle) }
+    machine flush_file_buffers(handle: u64) -> i32 blocks? { blocks? |control|::windows_filesystem_native_flush_file_buffers(handle) }
     machine set_file_pointer(handle: u64, distance: i64, method: u32) -> i64 blocks? {
         blocks? |control|::windows_filesystem_native_set_file_pointer(handle, distance, method)
     }

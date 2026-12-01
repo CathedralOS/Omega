@@ -1,5 +1,6 @@
 use main.omg as app;
 use {omega}/build/dependency.omg;
+use {omega}/language/core/filesystem_authority.omg as fsauth;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 
@@ -30,9 +31,14 @@ machine build(builder: @mutable BuildPlan) {
         location: "../foundation/bignum"
     }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
-    let system_reach: [BoundaryServiceReference; 2] = [
+    let system_reach: [BoundaryServiceReference; 7] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
         Build::service::<|process_authority|::StandardOutput>(builder),
-        Build::service::<|process_exit|::ProcessExit>(builder)
+        Build::service::<|process_exit|::ProcessExit>(builder),
+        Build::service::<|fsauth|::FilesystemContentRead>(builder),
+        Build::service::<|fsauth|::FilesystemContentWrite>(builder),
+        Build::service::<|fsauth|::FilesystemMetadataMutation>(builder),
+        Build::service::<|fsauth|::FilesystemNamespaceMutation>(builder)
     ];
     _ = |dependency|::add(builder, system, @system_reach[..]);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry_start);

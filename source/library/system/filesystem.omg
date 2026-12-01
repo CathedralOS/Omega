@@ -301,6 +301,7 @@ public boundary trait Filesystem {
 ;
     machine write_all(path: @[u8] in |paths|::Path, bytes: @[u8]) -> UnitResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 ;
     machine read_all(path: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64) -> IoResult
@@ -309,6 +310,7 @@ public boundary trait Filesystem {
 ;
     machine copy(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> IoResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
 ;
     machine exists(path: @[u8] in |paths|::Path) -> bool
@@ -345,6 +347,7 @@ public boundary trait Filesystem {
 ;
     machine read_dir_is_empty(path: @[u8] in |paths|::Path) -> EmptyResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 ;
     machine set_permissions(path: @[u8] in |paths|::Path, perms: Permissions) -> UnitResult
@@ -405,14 +408,17 @@ public boundary trait Filesystem {
 ;
     machine read_dir_count(path: @[u8] in |paths|::Path) -> IoResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
 ;
     machine read_dir_nth(path: @[u8] in |paths|::Path, n: u64) -> DirEntryResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 ;
     machine remove_dir_all(path: @[u8] in |paths|::Path) -> UnitResult
     blocks?
+    terminates?
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
 ;
     machine read_at(file: File, buffer: @mutable [u8], count: u64, offset: i64) -> IoResult

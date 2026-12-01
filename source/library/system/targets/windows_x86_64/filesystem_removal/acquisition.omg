@@ -14,14 +14,14 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 // actual attributes, not that hint, decide whether traversal can descend.
 
 machine windows_removal_open_root(path: @[u8] in |paths|::Path) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
-reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation blocks? {
     let handle: i64 = blocks? windows_removal_acquire_root(path);
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
 
 machine windows_removal_acquire_root(path: @[u8] in |paths|::Path) -> i64
 ensures result != -1
-reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation blocks? {
     let mutable wide: [u16; 32768];
     let units: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
     wide[32767] = 0;
@@ -31,7 +31,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     { |win_io|::WindowsFilesystemIo::c_set_last_error(87); 0 }
     machine open(path: [u16; 32768] in |win_io|::WindowsNativePath) -> i64
     ensures result != -1
-    {
+    blocks? {
         // SYNCHRONIZE|DELETE|READ_ATTRIBUTES|LIST_DIRECTORY; shared delete;
         // OPEN_EXISTING; BACKUP_SEMANTICS|OPEN_REPARSE_POINT; no inheritance,
         // overlap or DELETE_ON_CLOSE. Anonymous SQOS does not grant a server
@@ -43,28 +43,30 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 
 machine windows_removal_component(name: @[u16; 4096], length: u64) -> bool
 requires length > 0 && length < 4096 {
-    transition length <= 2 { true -> dot(name, length), false -> scan(name, length, 0) }
+    transition length <= 2 { true -> dot(name, length), false -> scan(name, length, 0, length) }
     machine dot(name: @[u16; 4096], length: u64) -> bool requires length > 0 && length < 4096 {
-        transition name[0] == 46 { true -> second(name, length), false -> scan(name, length, 0) }
+        transition name[0] == 46 { true -> second(name, length), false -> scan(name, length, 0, length) }
     }
     machine second(name: @[u16; 4096], length: u64) -> bool requires length > 0 && length < 4096 {
         transition length == 1 { true -> false, false -> pair(name, length) }
     }
     machine pair(name: @[u16; 4096], length: u64) -> bool requires length > 1 && length < 4096 {
-        transition name[1] == 46 { true -> false, false -> scan(name, length, 0) }
+        transition name[1] == 46 { true -> false, false -> scan(name, length, 0, length) }
     }
-    machine scan(name: @[u16; 4096], length: u64, position: u64) -> bool
-    requires length > 0 && length < 4096 {
-        transition position < length { true -> character(name, length, position), false -> true }
+    machine scan(name: @[u16; 4096], length: u64, position: u64, rem: u64) -> bool
+    requires length > 0 && length < 4096 && position <= length && rem == length - position
+    terminates by rem {
+        transition position < length && rem > 0 { true -> character(name, length, position, rem), false -> true }
     }
-    machine character(name: @[u16; 4096], length: u64, position: u64) -> bool
-    requires length > 0 && length < 4096 && position < length {
+    machine character(name: @[u16; 4096], length: u64, position: u64, rem: u64) -> bool
+    requires length > 0 && length < 4096 && position < length && rem > 0 && rem == length - position
+    terminates by rem {
         let unit: u16 = name[position];
         // Preserve native UTF-16 spelling, including unpaired surrogates;
         // reject separators, alternate streams, and embedded termination.
         transition unit == 0 || unit == 47 || unit == 92 || unit == 58 {
             true -> false,
-            false -> scan(name, length, position + 1)
+            false -> scan(name, length, position + 1, rem - 1)
         }
     }
 }
@@ -72,7 +74,7 @@ requires length > 0 && length < 4096 {
 machine windows_removal_open_child(parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
     entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, length: u64) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
 requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096
-reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration {
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks? {
     let handle: i64 = blocks? windows_removal_acquire_child(parent, entry, length);
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
@@ -81,7 +83,7 @@ machine windows_removal_acquire_child(parent: i64 in |private_handle|::WindowsPr
     entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, length: u64) -> i64
 requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096
 ensures result != -1
-reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration {
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks? {
     transition windows_removal_component(@entry.characters, length) {
         true -> blocks? access(parent, entry, length),
         false -> invalid()

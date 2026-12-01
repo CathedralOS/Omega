@@ -17,19 +17,19 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 // like the portable POSIX operation; it does not claim a full-path result.
 
 machine windows_open_reparse(path: @[u16; 32768] in |win_io|::WindowsNativePath) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
-reaches |authority|::FilesystemMetadataQuery {
+reaches |authority|::FilesystemMetadataQuery blocks? {
     let handle: i64 = blocks? windows_open_reparse_handle(path);
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
 machine windows_open_reparse_handle(path: @[u16; 32768] in |win_io|::WindowsNativePath) -> i64
 ensures result != -1
-reaches |authority|::FilesystemMetadataQuery {
+reaches |authority|::FilesystemMetadataQuery blocks? {
     let handle: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes(path, 128, 7, 0, 3, 36700160, 0);
     transition handle != 0 && handle != -1 { true -> (handle), false -> 0 }
 }
 
 machine windows_filesystem_native_read_link(path: @[u8] in |paths|::Path, output: @mutable [u8], count: u64) -> i64
-reaches |authority|::FilesystemMetadataQuery {
+reaches |authority|::FilesystemMetadataQuery blocks? {
     transition count > 0 && count <= output.length { true -> blocks? convert_path(path, output, count), false -> (-87) }
     machine convert_path(path: @[u8] in |paths|::Path, output: @mutable [u8], count: u64) -> i64 blocks? {
         let mutable wide: [u16; 32768];
@@ -37,7 +37,7 @@ reaches |authority|::FilesystemMetadataQuery {
         wide[32767] = 0;
         transition units > 0 { true -> blocks? open(wide as + |win_io|::WindowsNativePath, output, count), false -> (-87) }
     }
-    machine open(path: [u16; 32768] in |win_io|::WindowsNativePath, output: @mutable [u8], count: u64) -> i64 {
+    machine open(path: [u16; 32768] in |win_io|::WindowsNativePath, output: @mutable [u8], count: u64) -> i64 blocks? {
         let handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? windows_open_reparse(@path);
         transition (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
             true -> blocks? query(handle, output, count),
@@ -57,7 +57,7 @@ reaches |authority|::FilesystemMetadataQuery {
 
 machine windows_reparse_query(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, output: @mutable [u8], count: u64) -> i64
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-reaches |authority|::FilesystemMetadataQuery {
+reaches |authority|::FilesystemMetadataQuery blocks? {
     let mutable data: |reparse_io|::WindowsNativeReparseData;
     let mutable returned: u32 = 0;
     let succeeded: i32 = blocks? |reparse_io|::WindowsFilesystemReparseIo::query(handle, 589992, 0, 0, @mutable data, 16384, @mutable returned, 0);
@@ -101,15 +101,17 @@ requires written > 0 && written <= 24576 {
     }
     machine limit(source: @[u8; 24576], length: u64, output: @mutable [u8], count: u64) -> i64
     requires length <= 24576 && count <= output.length {
-        transition length < count { true -> copy(source, output, length, 0), false -> copy(source, output, count, 0) }
+        transition length < count { true -> copy(source, output, length, 0, length), false -> copy(source, output, count, 0, count) }
     }
-    machine copy(source: @[u8; 24576], output: @mutable [u8], count: u64, position: u64) -> i64
-    requires count <= 24576 && count <= output.length {
-        transition position < count { true -> store(source, output, count, position), false -> (|numeric|::narrow_u64_to_i64_exact(count)) }
+    machine copy(source: @[u8; 24576], output: @mutable [u8], count: u64, position: u64, rem: u64) -> i64
+    requires count <= 24576 && count <= output.length && position <= count && rem == count - position
+    terminates by rem {
+        transition position < count && rem > 0 { true -> store(source, output, count, position, rem), false -> (|numeric|::narrow_u64_to_i64_exact(count)) }
     }
-    machine store(source: @[u8; 24576], output: @mutable [u8], count: u64, position: u64) -> i64
-    requires count <= 24576 && count <= output.length && position < count {
+    machine store(source: @[u8; 24576], output: @mutable [u8], count: u64, position: u64, rem: u64) -> i64
+    requires count <= 24576 && count <= output.length && position < count && rem > 0 && rem == count - position
+    terminates by rem {
         output[position] = source[position];
-        transition { _ -> copy(source, output, count, position + 1) }
+        transition { _ -> copy(source, output, count, position + 1, rem - 1) }
     }
 }

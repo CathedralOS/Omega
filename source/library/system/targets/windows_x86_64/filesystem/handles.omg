@@ -26,7 +26,7 @@ machine windows_filesystem_opened(handle: u64) -> |filesystem|::OpenResult
 
 machine windows_filesystem_open_with(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions) -> |filesystem|::OpenResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     transition |filesystem|::open_options_truncate_conflict(options) {
         true -> (|filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
         false -> blocks? access(path, options)
@@ -75,14 +75,14 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 
 machine windows_filesystem_open(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     let options: |filesystem|::OpenOptions;
     blocks? windows_filesystem_open_with(path, options)
 }
 
 machine windows_filesystem_create(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     blocks? windows_filesystem_open_with(path, |filesystem|::OpenOptions {
         read: false, write: true, append: false, truncate: true, create: true, create_new: false
     })
@@ -90,7 +90,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 
 machine windows_filesystem_create_new(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     blocks? windows_filesystem_open_with(path, |filesystem|::OpenOptions {
         read: true, write: true, append: false, truncate: false, create: false, create_new: true
     })
@@ -98,7 +98,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 
 machine windows_filesystem_append(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-{
+blocks? {
     blocks? windows_filesystem_open_with(path, |filesystem|::OpenOptions {
         read: false, write: false, append: true, truncate: false, create: false, create_new: false
     })
@@ -117,7 +117,7 @@ ensures result <= requested && result <= 4294967295
 
 machine windows_filesystem_read(file: |filesystem|::File, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult
 reaches |authority|::FilesystemContentRead
-{
+blocks? {
     transition file.handle != 0 && count <= buffer.length {
         true -> blocks? transfer(file, buffer, count),
         false -> invalid(file)
@@ -137,7 +137,7 @@ reaches |authority|::FilesystemContentRead
 
 machine windows_filesystem_write(file: |filesystem|::File, bytes: @[u8]) -> |filesystem|::IoResult
 reaches |authority|::FilesystemContentWrite
-{
+blocks? {
     transition file.handle != 0 {
         true -> blocks? transfer(file, bytes),
         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
@@ -154,7 +154,7 @@ reaches |authority|::FilesystemContentWrite
 // acquiring their temporary independent object; retain the actual short count.
 machine windows_filesystem_read_at(file: |filesystem|::File, buffer: @mutable [u8], count: u64, offset: i64) -> |filesystem|::IoResult
 reaches |authority|::FilesystemContentRead
-{
+blocks? {
     transition file.handle != 0 {
         true -> blocks? validate(file, buffer, count, offset),
         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
@@ -174,7 +174,7 @@ reaches |authority|::FilesystemContentRead
 
 machine windows_filesystem_write_at(file: |filesystem|::File, bytes: @[u8], offset: i64) -> |filesystem|::IoResult
 reaches |authority|::FilesystemContentWrite
-{
+blocks? {
     transition file.handle != 0 {
         true -> blocks? validate(file, bytes, offset),
         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
@@ -193,7 +193,7 @@ reaches |authority|::FilesystemContentWrite
 }
 
 machine windows_filesystem_close(file: |filesystem|::File) -> |filesystem|::UnitResult
-{
+blocks? {
     transition file.handle != 0 {
         true -> blocks? release(file),
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
@@ -205,7 +205,7 @@ machine windows_filesystem_close(file: |filesystem|::File) -> |filesystem|::Unit
 }
 
 machine windows_filesystem_sync(file: |filesystem|::File) -> |filesystem|::UnitResult
-{
+blocks? {
     transition file.handle != 0 {
         true -> blocks? flush(file),
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
@@ -230,7 +230,7 @@ machine windows_filesystem_clone(file: |filesystem|::File) -> |filesystem|::Open
 
 machine windows_filesystem_set_length(file: |filesystem|::File, length: i64) -> |filesystem|::UnitResult
 reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
-{
+blocks? {
     transition file.handle != 0 {
         true -> blocks? validate(file, length),
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })

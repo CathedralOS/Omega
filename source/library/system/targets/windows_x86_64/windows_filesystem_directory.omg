@@ -27,14 +27,14 @@ machine windows_directory_error(code: u32) -> |win_fs|::WindowsDirectoryCountRes
 }
 
 machine windows_directory_open(path: @[u8] in |paths|::Path) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
-reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation blocks? {
     let handle: i64 = blocks? windows_directory_acquire(path);
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
 
 machine windows_directory_acquire(path: @[u8] in |paths|::Path) -> i64
 ensures result != -1
-reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation blocks? {
     // SYNCHRONIZE | FILE_LIST_DIRECTORY, OPEN_EXISTING, shared read/write/delete.
     // Anonymous SQOS; no inheritance, overlap, callbacks or public aliases.
     let handle: u64 = blocks? |control|::windows_filesystem_native_create_file(path, 1048577, 7, 3, 34603008);
@@ -82,7 +82,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 machine windows_directory_next(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
     output: @mutable |directory_io|::WindowsNativeDirectoryNameInfo) -> WindowsDirectoryStep
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-reaches |authority|::DirectoryEnumeration {
+reaches |authority|::DirectoryEnumeration blocks? {
     let mutable completion: |win_io|::WindowsFilesystemIoStatus;
     let status: i32 = blocks? |directory_io|::WindowsFilesystemDirectoryIo::next_name(handle, 0, 0, 0, @mutable completion, output, 8208, 12, 1, 0, 0);
     transition status == 0 {
@@ -133,10 +133,11 @@ machine windows_directory_dot(output: @|directory_io|::WindowsNativeDirectoryNam
 }
 
 machine windows_directory_count_names(path: @[u8] in |paths|::Path, first_only: bool) -> |win_fs|::WindowsDirectoryCountResult
+blocks? terminates?
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration {
     let handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? windows_directory_open(path);
     transition (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 { true -> blocks? start(handle, first_only), false -> (windows_directory_error(|control|::windows_filesystem_native_last_error())) }
-    machine start(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, first_only: bool) -> |win_fs|::WindowsDirectoryCountResult requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? {
+    machine start(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, first_only: bool) -> |win_fs|::WindowsDirectoryCountResult requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? terminates? {
         let mutable output: |directory_io|::WindowsNativeDirectoryNameInfo;
         let result: |win_fs|::WindowsDirectoryCountResult = blocks? windows_directory_scan_names(handle, @mutable output, 0, first_only);
         let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
@@ -155,6 +156,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 
 machine windows_directory_scan_names(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, output: @mutable |directory_io|::WindowsNativeDirectoryNameInfo, count: u64, first_only: bool) -> |win_fs|::WindowsDirectoryCountResult
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
+blocks? terminates?
 reaches |authority|::DirectoryEnumeration {
     let step: WindowsDirectoryStep = blocks? windows_directory_next(handle, output);
     transition step {
@@ -163,18 +165,18 @@ reaches |authority|::DirectoryEnumeration {
         WindowsDirectoryStep::Name { length } -> blocks? entry(handle, output, count, length, first_only)
     }
     machine entry(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, output: @mutable |directory_io|::WindowsNativeDirectoryNameInfo, count: u64, length: u64, first_only: bool) -> |win_fs|::WindowsDirectoryCountResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? {
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? terminates? {
         transition windows_directory_dot(output, length) {
             true -> blocks? windows_directory_scan_names(handle, output, count, first_only),
             false -> blocks? ordinary(handle, output, count, first_only)
         }
     }
     machine ordinary(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, output: @mutable |directory_io|::WindowsNativeDirectoryNameInfo, count: u64, first_only: bool) -> |win_fs|::WindowsDirectoryCountResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? {
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? terminates? {
         transition first_only { true -> (|win_fs|::WindowsDirectoryCountResult::Count { count: 1 }), false -> blocks? increment(handle, output, count) }
     }
     machine increment(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, output: @mutable |directory_io|::WindowsNativeDirectoryNameInfo, count: u64) -> |win_fs|::WindowsDirectoryCountResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? {
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? terminates? {
         transition count < 18446744073709551615 {
             true -> blocks? windows_directory_scan_names(handle, output, count + 1, false),
             false -> (|win_fs|::WindowsDirectoryCountResult::Error { code: 534 })
