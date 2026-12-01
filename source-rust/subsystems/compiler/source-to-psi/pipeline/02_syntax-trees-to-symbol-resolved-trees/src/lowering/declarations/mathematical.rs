@@ -149,7 +149,7 @@ fn lower_mathematical_definition(
     reuse the shared type lowering; arrows and value-argument applications are
     the proof-surface-only forms.
 */
-fn lower_mathematical_type(
+pub(crate) fn lower_mathematical_type(
     lowerer: &mut Lowerer,
     syntax: &SyntaxTrees,
     handle: syntax::item::MathematicalTypeHandle,

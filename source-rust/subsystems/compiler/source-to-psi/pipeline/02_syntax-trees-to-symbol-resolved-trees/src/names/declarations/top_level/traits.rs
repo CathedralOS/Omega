@@ -25,6 +25,8 @@ pub(in crate::names) fn assign_trait_symbols(
     let data_type_parameters = &mut declarations.data_type_parameters;
     let trait_requirements = &mut declarations.trait_requirements;
     let trait_machine_signatures = &mut declarations.trait_machine_signatures;
+    let trait_fields = &mut declarations.trait_fields;
+    let mathematical_types = &mut declarations.mathematical_types;
     let state_parameters = &mut declarations.state_parameters;
     let child_type_references = &mut declarations.child_type_references;
     program.roots.traits.for_each_mut(|trait_definition| {
@@ -160,6 +162,36 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                 machine_symbol,
                 &local_type_parameters,
 );
+        }
+        for field in trait_fields.span_mut_or_empty(trait_definition.fields) {
+            field.symbol = next_child_of_kind(&mut trait_children, symbols, SymbolKind::Field);
+            if field.mathematical_type.is_none() {
+                crate::names::type_references::assign_type_reference_symbol_with_locals_and_constraints(
+                    symbols,
+                    child_type_references,
+                    type_constraints,
+                    &local_type_parameters,
+                    &mut field.type_reference,
+                );
+            }
+        }
+        for field in trait_fields.span_or_empty(trait_definition.fields) {
+            if let Some(root) = field.mathematical_type {
+                for handle in crate::names::mathematical::local_arrow_binders_in_type(
+                    root,
+                    mathematical_types,
+                ) {
+                    let local_symbol =
+                        next_child_of_kind(&mut trait_children, symbols, SymbolKind::Local);
+                    if let crate::source_resolved::mathematical::MathematicalType::Arrow {
+                        binder: Some((_, symbol)),
+                        ..
+                    } = mathematical_types.get_mut(handle)
+                    {
+                        *symbol = local_symbol;
+                    }
+                }
+            }
         }
     });
     diagnostics

@@ -49,6 +49,24 @@ pub(in crate::names) fn local_arrow_binders(
         );
     }
     let mut result = Vec::new();
+    collect_arrow_binders(pending, types, &mut result);
+    result
+}
+
+pub(in crate::names) fn local_arrow_binders_in_type(
+    root: MathematicalTypeHandle,
+    types: &arena::Arena<MathematicalType>,
+) -> Vec<MathematicalTypeHandle> {
+    let mut result = Vec::new();
+    collect_arrow_binders(vec![root], types, &mut result);
+    result
+}
+
+fn collect_arrow_binders(
+    mut pending: Vec<MathematicalTypeHandle>,
+    types: &arena::Arena<MathematicalType>,
+    result: &mut Vec<MathematicalTypeHandle>,
+) {
     while let Some(handle) = pending.pop() {
         match types.get(handle) {
             MathematicalType::Arrow {
@@ -65,7 +83,6 @@ pub(in crate::names) fn local_arrow_binders(
             MathematicalType::Ordinary(_) => {}
         }
     }
-    result
 }
 use crate::names::type_references::{
     assign_type_reference_symbol_with_locals_and_constraints, bind_binder_value_arguments,
@@ -247,6 +264,34 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
                             scope,
                             reference,
                         );
+                        match reference {
+                            TypeReference::Named { symbol, name, .. } if !symbol.is_valid() => {
+                                let resolved =
+                                    crate::names::targets::resolve_free_call_target_symbol(
+                                        symbols, name,
+                                    );
+                                if resolved.is_valid()
+                                    && symbols.get(resolved).kind
+                                        == symbols::SymbolKind::MathematicalDefinition
+                                {
+                                    *symbol = resolved;
+                                }
+                            }
+                            TypeReference::Generic(generic) if !generic.base_symbol.is_valid() => {
+                                let resolved =
+                                    crate::names::targets::resolve_free_call_target_symbol(
+                                        symbols,
+                                        &generic.base_name,
+                                    );
+                                if resolved.is_valid()
+                                    && symbols.get(resolved).kind
+                                        == symbols::SymbolKind::MathematicalDefinition
+                                {
+                                    generic.base_symbol = resolved;
+                                }
+                            }
+                            _ => {}
+                        }
                         bind_binder_value_arguments(
                             symbols,
                             expressions,
@@ -323,5 +368,163 @@ pub(in crate::names) fn assign_mathematical_expression_symbols(
             &body_type_parameters,
             term,
         );
+    }
+
+    // Resolve mathematical evidence field types on ordinary data declarations
+    // and trait schemas using the same binder-scoped type/expression walk.
+    let data_members = &program.tables.declarations.data_members;
+    let trait_machine_signatures = &program.tables.declarations.trait_machine_signatures;
+    let trait_fields = &program.tables.declarations.trait_fields;
+    let mut resolve_field_type = |owner_symbol: SymbolHandle,
+                                  root: MathematicalTypeHandle,
+                                  scope: &mut Vec<TypeParameter>| {
+        enum Step {
+            Type(MathematicalTypeHandle),
+            Enter(crate::source_resolved::name::DiagnosticName, SymbolHandle),
+            Leave,
+        }
+        let mut worklist = vec![Step::Type(root)];
+        while let Some(step) = worklist.pop() {
+            let handle = match step {
+                Step::Type(handle) => handle,
+                Step::Enter(name, symbol) => {
+                    scope.push(TypeParameter {
+                        name,
+                        symbol,
+                        kind: TypeParameterKind::Type,
+                        bounds: Default::default(),
+                    });
+                    continue;
+                }
+                Step::Leave => {
+                    scope.pop();
+                    continue;
+                }
+            };
+            let mut node = mathematical_types.get(handle).clone();
+            match &mut node {
+                MathematicalType::Ordinary(reference) => {
+                    assign_type_reference_symbol_with_locals_and_constraints(
+                        symbols,
+                        child_type_references,
+                        type_constraints,
+                        scope,
+                        reference,
+                    );
+                    match reference {
+                        TypeReference::Named { symbol, name, .. } if !symbol.is_valid() => {
+                            let resolved = crate::names::targets::resolve_free_call_target_symbol(
+                                symbols, name,
+                            );
+                            if resolved.is_valid()
+                                && symbols.get(resolved).kind
+                                    == symbols::SymbolKind::MathematicalDefinition
+                            {
+                                *symbol = resolved;
+                            }
+                        }
+                        TypeReference::Generic(generic) if !generic.base_symbol.is_valid() => {
+                            let resolved = crate::names::targets::resolve_free_call_target_symbol(
+                                symbols,
+                                &generic.base_name,
+                            );
+                            if resolved.is_valid()
+                                && symbols.get(resolved).kind
+                                    == symbols::SymbolKind::MathematicalDefinition
+                            {
+                                generic.base_symbol = resolved;
+                            }
+                        }
+                        _ => {}
+                    }
+                    bind_binder_value_arguments(
+                        symbols,
+                        expressions,
+                        &declared,
+                        child_type_references,
+                        scope,
+                        reference,
+                    );
+                }
+                MathematicalType::Arrow {
+                    domain,
+                    codomain,
+                    binder,
+                } => {
+                    if let Some((name, symbol)) = binder {
+                        worklist.extend([
+                            Step::Leave,
+                            Step::Type(*codomain),
+                            Step::Enter(name.clone(), *symbol),
+                        ]);
+                    } else {
+                        worklist.push(Step::Type(*codomain));
+                    }
+                    worklist.push(Step::Type(*domain));
+                }
+                MathematicalType::Application { callee, arguments } => {
+                    worklist.push(Step::Type(*callee));
+                    for argument in expressions.expression_handles(*arguments).to_vec() {
+                        assign_expression_symbols(
+                            expressions,
+                            child_type_references,
+                            type_constraints,
+                            symbols,
+                            owner_symbol,
+                            scope,
+                            argument,
+                        );
+                    }
+                }
+            }
+            *mathematical_types.get_mut(handle) = node;
+        }
+    };
+
+    for data in &program.roots.data_definitions {
+        let mut scope: Vec<TypeParameter> = data_type_parameters
+            .span_or_empty(data.type_parameters)
+            .to_vec();
+        for member in data_members.span_or_empty(data.members) {
+            if let crate::source_resolved::data::DataMember::Field(field) = member {
+                if let Some(root) = field.mathematical_type {
+                    resolve_field_type(data.symbol, root, &mut scope);
+                }
+                scope.push(TypeParameter {
+                    name: field.name.clone(),
+                    symbol: field.symbol,
+                    kind: TypeParameterKind::Type,
+                    bounds: Default::default(),
+                });
+            }
+        }
+    }
+
+    for trait_definition in &program.roots.traits {
+        if trait_definition.fields.is_empty() {
+            continue;
+        }
+        let mut scope: Vec<TypeParameter> = data_type_parameters
+            .span_or_empty(trait_definition.type_parameters)
+            .to_vec();
+        for machine in trait_machine_signatures.span_or_empty(trait_definition.machines) {
+            scope.push(TypeParameter {
+                name: machine.name.clone(),
+                symbol: machine.symbol,
+                kind: TypeParameterKind::Type,
+                bounds: Default::default(),
+            });
+        }
+        for field in trait_fields.span_or_empty(trait_definition.fields) {
+            if let Some(root) = field.mathematical_type {
+                resolve_field_type(trait_definition.symbol, root, &mut scope);
+            }
+            scope.push(TypeParameter {
+                name: field.name.clone(),
+                symbol: field.symbol,
+                kind: TypeParameterKind::Type,
+                bounds: Default::default(),
+            });
+        }
     }
 }

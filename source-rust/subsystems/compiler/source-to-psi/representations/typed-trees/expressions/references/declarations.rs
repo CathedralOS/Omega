@@ -439,10 +439,16 @@ pub(super) fn visit_data(
         match member {
             crate::source_state::data::DataMember::Field(field) => {
                 visit_type_reference(program, retained, field.type_reference);
+                if let Some(math_type) = field.mathematical_type {
+                    visit_mathematical_type(program, retained, math_type);
+                }
             }
             crate::source_state::data::DataMember::Variant(variant) => {
                 for field in program.data_payload_fields(variant) {
                     visit_type_reference(program, retained, field.type_reference);
+                    if let Some(math_type) = field.mathematical_type {
+                        visit_mathematical_type(program, retained, math_type);
+                    }
                 }
                 visit_proof_facts(program, retained, variant.requires_facts);
             }
@@ -481,6 +487,13 @@ pub(super) fn visit_trait(
     let include_derived = retained.derived_declaration_references();
     for signature in program.trait_machine_signatures(definition) {
         visit_signature(program, retained, signature);
+    }
+    for field in program.trait_fields(definition) {
+        visit_symbol(retained, field.symbol);
+        visit_type_reference(program, retained, field.type_reference);
+        if let Some(math_type) = field.mathematical_type {
+            visit_mathematical_type(program, retained, math_type);
+        }
     }
     if include_derived {
         for contract in program.applied_trait_contracts(definition.symbol) {

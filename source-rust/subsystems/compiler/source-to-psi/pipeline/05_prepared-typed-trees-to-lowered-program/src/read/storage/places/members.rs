@@ -106,13 +106,14 @@ impl Program<'_> {
         // literal's evidence and every use of it are checked where the
         // mathematical signature reads evidence (`families::evidence_uses`).
         // Only a record's own field is read there.
-        let evidence = self.names_indexed_data(field.type_reference);
-        if evidence && case.is_some() {
+        let mathematical_evidence = field.mathematical_type.is_some();
+        let evidence = !mathematical_evidence && self.names_indexed_data(field.type_reference);
+        if (evidence || mathematical_evidence) && case.is_some() {
             return Err(unserved(
                 "data with an erased payload field of data indexed by values",
             ));
         }
-        let value_type = if evidence {
+        let value_type = if evidence || mathematical_evidence {
             crate::read::families::evidence_witness()
         } else {
             self.value_type(id, field.type_reference)?
@@ -129,16 +130,20 @@ impl Program<'_> {
                 Unserved::Spelling("field without a declaration identity"),
             ));
         }
-        let type_identity = self
-            .typed
-            .type_identity_text(self.typed.normalized_type_identity(field.type_reference))
-            .filter(|identity| !identity.is_empty())
-            .ok_or_else(|| unserved("erased field without a type identity"))?;
+        let type_identity = if mathematical_evidence {
+            format!("mathematical-evidence::{}", identity)
+        } else {
+            self.typed
+                .type_identity_text(self.typed.normalized_type_identity(field.type_reference))
+                .filter(|identity| !identity.is_empty())
+                .ok_or_else(|| unserved("erased field without a type identity"))?
+        };
         Ok(DeclaredErased {
             identity,
             type_identity,
             value_type,
             evidence,
+            mathematical_type: field.mathematical_type,
             case,
             position,
             symbol: field.symbol,

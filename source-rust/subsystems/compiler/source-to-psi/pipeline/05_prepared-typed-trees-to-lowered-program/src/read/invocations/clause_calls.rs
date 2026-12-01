@@ -346,6 +346,11 @@ impl Program<'_> {
             .iter()
             .chain(typed.state_contracts(state).iter())
         {
+            if contract.kind == crate::source_state::signature::SignatureContractKind::Ensures
+                && contract.binding.is_none()
+            {
+                continue;
+            }
             if contract.kind != crate::source_state::signature::SignatureContractKind::Requires
                 || contract.binding.is_some()
             {
@@ -929,6 +934,16 @@ impl Program<'_> {
         let target = call.target_symbol;
         if !target.is_valid() || !self.typed.symbols.symbols().nodes().is_valid(target) {
             return unserved("call in a clause without a resolved target");
+        }
+        if let Some(selected) = self
+            .sibling_operations
+            .iter()
+            .find(|(req, _)| *req == target)
+            .map(|(_, selected)| *selected)
+        {
+            let machine = self.call_target_symbol(id, selected)?;
+            self.visible_to(id, machine)?;
+            return Ok(machine);
         }
         let machine = match self.typed.symbols.get(target).kind {
             SymbolKind::Machine | SymbolKind::State => self.call_target_symbol(id, target)?,

@@ -13,6 +13,27 @@ pub(in crate::names::symbol_table) fn insert_data_symbol_children(
     data_definition: &crate::source_resolved::data::DataDefinition,
     has_sources: bool,
 ) {
+    let declarations = crate::tables::resolved_declarations(program);
+    let mut field_arrow_seeds = Vec::new();
+    for member in program.data_members(data_definition.members) {
+        if let crate::source_resolved::data::DataMember::Field(field) = member
+            && let Some(root) = field.mathematical_type
+        {
+            for handle in crate::names::mathematical::local_arrow_binders_in_type(
+                root,
+                &declarations.mathematical_types,
+            ) {
+                let crate::source_resolved::mathematical::MathematicalType::Arrow {
+                    binder: Some((name, _)),
+                    ..
+                } = declarations.mathematical_types.get(handle)
+                else {
+                    unreachable!()
+                };
+                field_arrow_seeds.push(symbol_seed(SymbolKind::Local, name, has_sources));
+            }
+        }
+    }
     let data_children =
         builder.insert_children(
             data_symbol,
@@ -34,7 +55,8 @@ pub(in crate::names::symbol_table) fn insert_data_symbol_children(
             .chain((!data_definition.requires_facts.is_empty()).then_some((
                 SymbolKind::Parameter,
                 symbols::SymbolNameRef::Borrowed("$predicate_subject"),
-            ))),
+            )))
+            .chain(field_arrow_seeds),
         );
 
     let mut data_children = SymbolTableBuilder::child_handles(data_children);

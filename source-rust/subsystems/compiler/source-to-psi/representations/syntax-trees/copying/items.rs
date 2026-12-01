@@ -890,6 +890,7 @@ impl SyntaxCopy<'_> {
             parents: self.copy_type_reference_handle_span(other, trait_definition.parents),
             requires: self.copy_item_identifier_span(other, trait_definition.requires),
             machines: self.copy_state_signature_handle_span(other, trait_definition.machines),
+            fields: self.copy_trait_field_span(other, trait_definition.fields),
             refines: trait_definition
                 .refines
                 .map(|base| self.copy_type_reference_handle(other, base)),
@@ -1038,6 +1039,9 @@ impl SyntaxCopy<'_> {
                     name: field.name.clone(),
                     relevance: field.relevance,
                     type_reference: this.copy_type_reference_handle(other, field.type_reference),
+                    mathematical_type: field
+                        .mathematical_type
+                        .map(|handle| this.copy_mathematical_type(other, handle)),
                 }),
                 DataMember::Variant(variant) => DataMember::Variant(DataVariant {
                     identity: variant.identity,
@@ -1064,8 +1068,31 @@ impl SyntaxCopy<'_> {
                 name: field.name.clone(),
                 relevance: field.relevance,
                 type_reference: this.copy_type_reference_handle(other, field.type_reference),
+                mathematical_type: field
+                    .mathematical_type
+                    .map(|handle| this.copy_mathematical_type(other, handle)),
             },
             |this, field| this.items.append_data_payload_field(field),
+        )
+    }
+
+    fn copy_trait_field_span(
+        &mut self,
+        other: &SyntaxTrees,
+        span: HandleSpan<DataField>,
+    ) -> HandleSpan<DataField> {
+        self.copy_mapped_span(
+            other.items.trait_fields(span),
+            |this, field| DataField {
+                identity: field.identity,
+                name: field.name.clone(),
+                relevance: field.relevance,
+                type_reference: this.copy_type_reference_handle(other, field.type_reference),
+                mathematical_type: field
+                    .mathematical_type
+                    .map(|handle| this.copy_mathematical_type(other, handle)),
+            },
+            |this, field| this.items.append_trait_field(field),
         )
     }
 

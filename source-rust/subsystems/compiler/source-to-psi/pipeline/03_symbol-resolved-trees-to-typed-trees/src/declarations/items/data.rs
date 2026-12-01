@@ -236,13 +236,9 @@ fn lower_data_member(
     member: &resolved::data::DataMember,
 ) -> Result<typed::data::DataMember, Diagnostic> {
     match member {
-        resolved::data::DataMember::Field(field) => Ok(typed::data::DataMember::Field(DataField {
-            identity: field.identity,
-            symbol: field.symbol,
-            name: lower_name(&field.name),
-            relevance: field.relevance,
-            type_reference: lower_type_reference_into_table(lowerer, &field.type_reference)?,
-        })),
+        resolved::data::DataMember::Field(field) => Ok(typed::data::DataMember::Field(
+            lower_data_field(lowerer, field)?,
+        )),
         resolved::data::DataMember::Variant(variant) => {
             let mut typed_variant = typed::data::DataVariant {
                 identity: variant.identity,
@@ -257,16 +253,7 @@ fn lower_data_member(
                 .data_payload_fields(variant.payload)
                 .to_vec();
             for field in &payload_fields {
-                let lowered = DataField {
-                    identity: field.identity,
-                    symbol: field.symbol,
-                    name: lower_name(&field.name),
-                    relevance: field.relevance,
-                    type_reference: lower_type_reference_into_table(
-                        lowerer,
-                        &field.type_reference,
-                    )?,
-                };
+                let lowered = lower_data_field(lowerer, field)?;
                 lowerer
                     .typed_trees
                     .push_data_payload_field(&mut typed_variant, lowered);
@@ -274,4 +261,25 @@ fn lower_data_member(
             Ok(typed::data::DataMember::Variant(typed_variant))
         }
     }
+}
+
+pub(crate) fn lower_data_field(
+    lowerer: &mut Lowerer,
+    field: &resolved::data::DataField,
+) -> Result<DataField, Diagnostic> {
+    let type_reference = lower_type_reference_into_table(lowerer, &field.type_reference)?;
+    let mathematical_type = field
+        .mathematical_type
+        .map(|handle| {
+            crate::declarations::items::mathematical::lower_mathematical_type(lowerer, handle)
+        })
+        .transpose()?;
+    Ok(DataField {
+        identity: field.identity,
+        symbol: field.symbol,
+        name: lower_name(&field.name),
+        relevance: field.relevance,
+        type_reference,
+        mathematical_type,
+    })
 }

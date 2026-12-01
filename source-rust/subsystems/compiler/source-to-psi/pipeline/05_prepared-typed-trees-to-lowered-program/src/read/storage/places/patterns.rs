@@ -452,6 +452,27 @@ impl Program<'_> {
             .map(|field| self.substitute(field, &substitution))
             .collect();
         let authored = self.typed.expression_table.struct_fields(literal.fields);
+        let mut sibling_operations: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
+        for field in authored {
+            if !field.field_symbol.is_valid() {
+                continue;
+            }
+            let selected = match self.typed.expression_table.expression(field.value) {
+                ExpressionNode::MachineValue(value) if value.selected.symbol.is_valid() => {
+                    Some(value.selected.symbol)
+                }
+                ExpressionNode::Name(path)
+                    if path.symbol.is_valid()
+                        && self.typed.machine_by_symbol(path.symbol).is_some() =>
+                {
+                    Some(path.symbol)
+                }
+                _ => None,
+            };
+            if let Some(selected) = selected {
+                sibling_operations.push((field.field_symbol, selected));
+            }
+        }
         let mut seen = vec![false; declared.len()];
         let mut erased_seen = vec![false; erased.len()];
         let mut fields = Vec::with_capacity(declared.len());
@@ -471,6 +492,23 @@ impl Program<'_> {
                     .ok_or_else(|| typing("case literal names a field of another case"))?;
                 if std::mem::replace(&mut erased_seen[slot], true) {
                     return Err(typing("record literal names a field twice"));
+                }
+                let (math_type, field_name) = {
+                    let erased_field = &self.data_type(id, record)?.erased[position];
+                    (
+                        erased_field.mathematical_type,
+                        erased_field.identity.clone(),
+                    )
+                };
+                if let Some(math_type) = math_type {
+                    self.read_evidence_field_citation(
+                        id,
+                        &field_name,
+                        math_type,
+                        field.value,
+                        &sibling_operations,
+                    )?;
+                    continue;
                 }
                 if let Some(erased_term) =
                     self.erased_field_term(id, slots, record, position, field.value)?

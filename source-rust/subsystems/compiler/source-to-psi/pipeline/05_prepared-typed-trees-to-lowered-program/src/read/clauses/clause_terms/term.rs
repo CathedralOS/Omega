@@ -1339,12 +1339,22 @@ impl Program<'_> {
                 .is_some(),
             _ => false,
         };
-        let abstract_application = bodyless.is_some()
-            || sibling
-            || matches!(table.expression(expression), ExpressionNode::Call(call)
-            if call.receiver.is_valid() || (typed.symbols.symbols().nodes().is_valid(call.target_symbol)
-                && (typed.closed_requirement_application(call.target_symbol).is_some()
-                    || typed.trait_definition_by_symbol(typed.symbols.get(call.target_symbol).parent).is_some())));
+        let substituted_sibling = matches!(
+            table.expression(expression),
+            ExpressionNode::Call(call)
+                if !call.receiver.is_valid()
+                    && self
+                        .sibling_operations
+                        .iter()
+                        .any(|(req, _)| *req == call.target_symbol)
+        );
+        let abstract_application = !substituted_sibling
+            && (bodyless.is_some()
+                || sibling
+                || matches!(table.expression(expression), ExpressionNode::Call(call)
+                if call.receiver.is_valid() || (typed.symbols.symbols().nodes().is_valid(call.target_symbol)
+                    && (typed.closed_requirement_application(call.target_symbol).is_some()
+                        || typed.trait_definition_by_symbol(typed.symbols.get(call.target_symbol).parent).is_some()))));
         // A mathematical machine with a `bool` result is a definition of
         // the signature, so its proposition is that its result is true
         // (mathematical_bindings.md), never an unfolding of its body.

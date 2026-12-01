@@ -118,6 +118,7 @@ pub(in crate::read) struct DeclaredErased {
     type_identity: String,
     value_type: ValueType,
     evidence: bool,
+    mathematical_type: Option<crate::source_state::mathematical::MathematicalTypeHandle>,
     case: Option<usize>,
     position: usize,
     symbol: SymbolHandle,

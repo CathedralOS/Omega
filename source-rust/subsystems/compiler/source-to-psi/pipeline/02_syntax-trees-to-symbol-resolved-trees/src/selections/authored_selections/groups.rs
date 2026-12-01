@@ -562,6 +562,12 @@ fn collect_trait_operation_requirements(
             ));
         }
     }
+    for field in program.trait_fields(owner.fields) {
+        if field.symbol.is_valid() && !out.iter().any(|(_, existing, _)| *existing == field.symbol)
+        {
+            out.push((trait_symbol, field.symbol, field.name.as_str().to_owned()));
+        }
+    }
     let parents = program
         .tables
         .declarations

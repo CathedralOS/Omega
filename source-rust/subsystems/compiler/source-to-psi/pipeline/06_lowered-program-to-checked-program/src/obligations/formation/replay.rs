@@ -54,6 +54,11 @@ pub fn prepare_replay<'source>(
     crate::nominal_calls::validate(elaboration)?;
     crate::theorems::validate_parameters(&elaboration.module)?;
     crate::theorems::finalize_citations(&mut elaboration.module, activity)?;
+    crate::theorems::check_evidence_field_citations(
+        &elaboration.module,
+        &elaboration.tables.evidence_field_citations,
+        activity,
+    )?;
     let requirements = elaboration
         .requirements
         .iter()

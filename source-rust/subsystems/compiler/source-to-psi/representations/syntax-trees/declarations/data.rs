@@ -101,6 +101,7 @@ pub struct DataField {
     pub name: Identifier,
     pub relevance: language_core::BindingRelevance,
     pub type_reference: crate::types::TypeReferenceHandle,
+    pub mathematical_type: Option<crate::item::MathematicalTypeHandle>,
 }
 
 #[derive(

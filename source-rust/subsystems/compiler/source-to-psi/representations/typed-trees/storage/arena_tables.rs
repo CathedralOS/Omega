@@ -46,6 +46,7 @@ pub struct TypedTreeTables {
     pub conformances: arena::RootedArena<trait_definition::Conformance>,
     pub trait_requirements: arena::RootedArena<trait_definition::TraitRequirement>,
     pub trait_machine_signatures: arena::RootedArena<signature::StateSignature>,
+    pub trait_fields: arena::RootedArena<data::DataField>,
     pub(crate) applied_callable_signatures: callable_applications::AppliedCallableTable,
     pub(crate) callable_substitutions:
         arena::RootedArena<callable_applications::CallableSubstitution>,

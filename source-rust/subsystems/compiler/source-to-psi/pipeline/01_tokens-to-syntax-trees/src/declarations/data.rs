@@ -593,11 +593,14 @@ fn parse_data_member<'tokens, 'source>(
 
     if input.at_punctuation(PunctuationKind::Colon) {
         input = input.take_punctuation(PunctuationKind::Colon, ":")?;
-        let (type_reference, next) = if input.at_keyword(tokens::KeywordKind::Data) {
-            parse_inline_nested_data(syntax_trees, input, owner, nested_names, family)?
-        } else {
-            parse_type_reference_handle_allowing_borrow(syntax_trees, input)?
-        };
+        let ((type_reference, mathematical_type), next) =
+            if input.at_keyword(tokens::KeywordKind::Data) {
+                let (type_reference, next) =
+                    parse_inline_nested_data(syntax_trees, input, owner, nested_names, family)?;
+                ((type_reference, None), next)
+            } else {
+                parse_field_type(syntax_trees, input)?
+            };
         input = next;
         if input.at_punctuation(PunctuationKind::Equal) {
             return Err(input.error_here(format!(
@@ -619,6 +622,7 @@ fn parse_data_member<'tokens, 'source>(
                 name: field_name,
                 relevance,
                 type_reference,
+                mathematical_type,
             }),
             input,
         ));
@@ -720,6 +724,7 @@ fn parse_case_payload_fields<'tokens, 'source>(
             name: field_name,
             relevance,
             type_reference,
+            mathematical_type: None,
         });
 
         if input.at_punctuation(PunctuationKind::Comma) {
@@ -778,4 +783,49 @@ fn parse_quotient_arguments<'tokens, 'source>(
             .insert_type_reference_handles(arguments),
         input,
     ))
+}
+
+/// Parse a record or trait field type, admitting both ordinary type references
+/// and mathematical evidence types such as `(value: u32) -> positive(encode(value))`
+/// or `positive(1u32)` (`wiki/spec/proofs/mathematical_bindings.md`).
+pub(crate) fn parse_field_type<'tokens, 'source>(
+    syntax_trees: &mut SyntaxTrees,
+    input: Input<'tokens, 'source>,
+) -> ParseResult<
+    'tokens,
+    'source,
+    (
+        TypeReferenceHandle,
+        Option<syntax_trees::item::MathematicalTypeHandle>,
+    ),
+> {
+    if input.at_punctuation(PunctuationKind::LeftParen) {
+        let after_paren = input.take_punctuation(PunctuationKind::LeftParen, "(")?;
+        let is_unit = after_paren.at_punctuation(PunctuationKind::RightParen)
+            && after_paren
+                .take_punctuation(PunctuationKind::RightParen, ")")
+                .is_ok_and(|rest| !rest.at_punctuation(PunctuationKind::Arrow));
+        if !is_unit {
+            let (math_type, next) =
+                crate::declarations::mathematical_bindings::parse_mathematical_type(
+                    syntax_trees,
+                    input,
+                )?;
+            return Ok(((TypeReferenceHandle::invalid(), Some(math_type)), next));
+        }
+    }
+    let checkpoint = syntax_trees.append_checkpoint();
+    let (type_reference, next) = parse_type_reference_handle_allowing_borrow(syntax_trees, input)?;
+    if next.at_punctuation(PunctuationKind::Arrow)
+        || next.at_punctuation(PunctuationKind::LeftParen)
+    {
+        syntax_trees.rewind_appended(checkpoint);
+        let (math_type, next) =
+            crate::declarations::mathematical_bindings::parse_mathematical_type(
+                syntax_trees,
+                input,
+            )?;
+        return Ok(((TypeReferenceHandle::invalid(), Some(math_type)), next));
+    }
+    Ok(((type_reference, None), next))
 }

@@ -25,6 +25,7 @@ pub(crate) fn lower_trait_definition(
         conformance_bounds: Vec::new(),
         requires: HandleSpan::empty(),
         machines: HandleSpan::empty(),
+        fields: HandleSpan::empty(),
         refines: None,
         refinement_clauses: Vec::new(),
     };
@@ -79,6 +80,17 @@ pub(crate) fn lower_trait_definition(
         lowerer
             .typed_trees
             .push_trait_machine_signature(&mut typed_trait, signature);
+    }
+
+    let trait_fields = lowerer
+        .source_trees
+        .trait_fields(trait_definition.fields)
+        .to_vec();
+    for field in &trait_fields {
+        let lowered = crate::declarations::items::data::lower_data_field(lowerer, field)?;
+        lowerer
+            .typed_trees
+            .push_trait_field(&mut typed_trait, lowered);
     }
 
     if let Some(base) = &trait_definition.refines {

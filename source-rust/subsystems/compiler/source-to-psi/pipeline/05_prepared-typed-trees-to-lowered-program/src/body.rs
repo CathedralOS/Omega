@@ -392,6 +392,8 @@ pub struct ErasedField {
     /// (`read::families`); a running machine passes it as a witness nothing
     /// reads.
     pub evidence: bool,
+    /// Mathematical type of an explicitly typed evidence field, when present.
+    pub mathematical_type: Option<crate::source_state::mathematical::MathematicalTypeHandle>,
     /// True when this erased field stands for an independent runtime-capable
     /// `Value` binder of the data declaration (`data Index<Limit: u32>`),
     /// rather than an authored `[erased]` field. Construction supplies it
