@@ -184,7 +184,7 @@ machine neg_disp32(positive_offset: u32) -> u32
 requires positive_offset <= 65536 terminates? {
     let base: u32 in Wrapping = 0u32 as +Wrapping;
     let off: u32 in Wrapping = positive_offset as +Wrapping;
-    (base - off) as u32
+    (base - off) as -Wrapping
 }
 
 // Emit `<rex> <op> <modrm> <disp32>` at `[rbp - byte_off]`.
@@ -658,7 +658,7 @@ machine emit_const(out: @mutable OutputBuffer, vb: u64, dst_v: u64, neg_flag: u6
     requires dst_off > 0, dst_off <= 32768, out.len <= 65519 terminates? {
         let z: u64 in Wrapping = 0u64 as +Wrapping;
         let m: u64 in Wrapping = imm as +Wrapping;
-        let bits: u64 = match neg_flag != 0 { true -> (z - m) as u64, _ -> imm };
+        let bits: u64 = match neg_flag != 0 { true -> (z - m) as -Wrapping, _ -> imm };
         let d: u64 = 4294967296 - dst_off;
         let pos: u64 = out.len;
         // 48 B8 <imm64>  movabs rax, bits; 48 89 85 <off> mov [rbp - dst_off], rax
@@ -2159,7 +2159,7 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
     requires vb <= 8192, ins.dst <= 512, tgt_rva <= 65536, cur_len <= 65180 terminates? {
         let next_rva: u32 in Wrapping = ((4437 + cur_len) as u32) as +Wrapping;
         let tgt: u32 in Wrapping = (tgt_rva as u32) as +Wrapping;
-        let rel: u32 = (tgt - next_rva) as u32;
+        let rel: u32 = (tgt - next_rva) as -Wrapping;
         let ok_c: bool = push_u8(out, 232) && push_u32_le(out, rel);
         let ok_s: bool = match ins.dst > 0 && ins.type_id != |fir|::TY_UNIT {
             true -> emit_rbp_byte(out, 137, val_off(vb, ins.dst)),
@@ -2173,7 +2173,7 @@ machine write_rel32_at(out: @mutable OutputBuffer, pos: u64, target_off: u64) ->
 requires pos <= 65532, target_off <= 65536 terminates? {
     let tgt: u32 in Wrapping = (target_off as u32) as +Wrapping;
     let next_pc: u32 in Wrapping = ((pos + 4) as u32) as +Wrapping;
-    let rel: u32 = (tgt - next_pc) as u32;
+    let rel: u32 = (tgt - next_pc) as -Wrapping;
     out.bytes[pos]     = (rel & 255) as u8;
     out.bytes[pos + 1] = ((rel >> 8) & 255) as u8;
     out.bytes[pos + 2] = ((rel >> 16) & 255) as u8;
@@ -3180,7 +3180,7 @@ machine emit_const_plan(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, v
     machine do_c(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, neg_flag: u64, imm: u64) -> bool terminates? {
         let z: u64 in Wrapping = 0u64 as +Wrapping;
         let m: u64 in Wrapping = imm as +Wrapping;
-        let bits: u64 = match neg_flag != 0 { true -> (z - m) as u64, _ -> imm };
+        let bits: u64 = match neg_flag != 0 { true -> (z - m) as -Wrapping, _ -> imm };
         let dr: u8 = |ra|::get_val_reg(plan, dst_v);
         transition dr != |ra|::REG_NONE {
             true -> x64_mov_reg_imm64(out, dr, bits),
@@ -4334,7 +4334,7 @@ machine emit_bits_insert(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64
         let mask: u64 = (1u64 << w) - 1u64;
         let wm: u64 in Wrapping = mask as +Wrapping;
         let sh: u64 in Wrapping = wm << lsb;
-        let clr_mask: u64 = ~(sh as u64);
+        let clr_mask: u64 = ~(sh as -Wrapping);
         let poff: u64 = place_off(ir, dst_p);
         emit_rbp_reg_byte(out, 139, 149, poff)                                      // mov rdx, [dst_p]
             && push_u8(out, 72) && push_u8(out, 185) && push_u64_le(out, clr_mask)  // mov rcx, ~shifted_mask

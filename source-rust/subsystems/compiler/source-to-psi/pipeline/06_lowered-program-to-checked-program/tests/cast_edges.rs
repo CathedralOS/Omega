@@ -619,3 +619,235 @@ fn named_domain_cast_mutable_views_scalar_and_record() {
         "removing a routed scalar domain through @mutable outside its authorized route must reject"
     );
 }
+
+#[test]
+fn named_domain_cast_edge_cases_and_custody_boundaries() {
+    // 1. Shared reference removals accept both scalar and record views with nothing owed.
+    Program::of(
+        "data Trip { v: i32; }
+         domain Trip::Km;
+         domain Trip::Positive requires self.v > 0;
+         domain i32::SKm;
+         domain i32::SPositive requires self > 0;
+         machine read_rec(t: @Trip) -> i32 ensures result == t.v { t.v }
+         machine read_rec_km(t: @Trip in Km) -> i32 ensures result == t.v { t.v }
+         machine read_scalar(n: @i32) -> i32 ensures result == $n { $n }
+         machine read_scalar_km(n: @i32 in SKm) -> i32 ensures result == ($n as -SKm) { $n as -SKm }
+         machine run() -> i32 {
+             let r: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+             let s: i32 in SKm & SPositive = 7 as +SKm +SPositive;
+             read_rec(@r as -Km -Positive)
+                 + read_rec_km(@r as =Km -Positive)
+                 + read_scalar(@s as -SKm -SPositive)
+                 + read_scalar_km(@s as =SKm -SPositive)
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    // 2a. Open mutable-view debt at lender's handback (borrowed parameter) rejects.
+    for (name, source) in [
+        (
+            "handback_scalar",
+            "domain i32::Km;
+             domain i32::Positive requires self > 0;
+             machine scribble(n: @mutable i32) { $n = 0; }
+             machine caller(trip: @mutable i32 in Km & Positive) {
+                 scribble(trip as -Km -Positive);
+             }",
+        ),
+        (
+            "handback_record",
+            "data Trip { v: i32; }
+             domain Trip::Km;
+             domain Trip::Positive requires self.v > 0;
+             machine scribble(n: @mutable Trip) { n.v = 0; }
+             machine caller(trip: @mutable Trip in Km & Positive) {
+                 scribble(trip as -Km -Positive);
+             }",
+        ),
+        (
+            "completion_local_scalar",
+            "domain i32::Km;
+             domain i32::Positive requires self > 0;
+             machine scribble(n: @mutable i32) { $n = 0; }
+             machine run() -> i32 {
+                 let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+                 scribble(@mutable trip as -Km -Positive);
+                 0
+             }",
+        ),
+        (
+            "completion_local_record",
+            "data Trip { v: i32; }
+             domain Trip::Km;
+             domain Trip::Positive requires self.v > 0;
+             machine scribble(n: @mutable Trip) { n.v = 0; }
+             machine run() -> i32 {
+                 let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+                 scribble(@mutable trip as -Km -Positive);
+                 0
+             }",
+        ),
+    ] {
+        let verdict = Program::of(source).judged(|_| {});
+        assert!(
+            matches!(verdict, Verdict::Rejected(_)),
+            "{name}: expected Rejected, got {verdict:?}"
+        );
+    }
+
+    // 2c. Callee removes further domains and lends again: owes only what it removed.
+    Program::of(
+        "domain i32::Km;
+         domain i32::Positive requires self > 0;
+         machine leaf(n: @mutable i32) ensures $n == 1 { $n = 1; }
+         machine mid(n: @mutable i32 in Positive) {
+             leaf(n as -Positive);
+         }
+         machine measure(d: i32 in Km & Positive) -> i32 { d as -Km -Positive }
+         machine run() -> i32 {
+             let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+             mid(@mutable trip as -Km =Positive);
+             measure(trip)
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    // 2d. Routed domain removed through @mutable INSIDE its authorized route accepts.
+    Program::of(
+        "domain u32::Issued established by make;
+         machine touch(t: @mutable u32) ensures $t == 2u32 { $t = 2u32; }
+         machine make() -> u32 in Issued {
+             let mutable tok: u32 in Issued = 1u32 as +Issued;
+             touch(@mutable tok as -Issued);
+             tok
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    // 3. Removing a domain with cleanup (`dropped by`) rejects by value, `@`, and `@mutable`.
+    for (name, body) in [
+        (
+            "drop_by_value",
+            "let g: Guard in Held = Guard { v: 1 } as +Held; let p: Guard = g as -Held; p.v",
+        ),
+        (
+            "drop_shared_ref",
+            "let g: Guard in Held = Guard { v: 1 } as +Held; let r: @Guard = @g as -Held; r.v",
+        ),
+        (
+            "drop_mut_ref",
+            "let mutable g: Guard in Held = Guard { v: 1 } as +Held; let r: @mutable Guard = @mutable g as -Held; r.v",
+        ),
+    ] {
+        let source = format!(
+            "data Guard {{ v: i32; }}
+             machine release_guard(g: Guard) {{ let _v: i32 = g.v; }}
+             domain Guard::Held dropped by release_guard;
+             machine run() -> i32 {{ {body} }}"
+        );
+        match Program::try_of(&[("product/main.omg", &source)]) {
+            Err(err) => {
+                assert!(
+                    err.message.contains("cleanup") || err.message.contains("Held"),
+                    "{name}: unexpected refusal: {err:?}"
+                );
+            }
+            Ok(program) => {
+                let verdict = program.judged(|_| {});
+                assert!(
+                    matches!(verdict, Verdict::Rejected(_)),
+                    "{name} must reject (not accept or fallback): {verdict:?}"
+                );
+            }
+        }
+    }
+
+    // 4a. Parse-rejected carrier `=`/`-` entries and unparenthesized arithmetic after casts.
+    for (name, source, expected_fragment) in [
+        (
+            "carrier_keep",
+            "domain<T> T::Metres;\nmachine run(near: i32 in Metres) -> i64 in Metres { near as i64 =Metres }",
+            "may only add domains",
+        ),
+        (
+            "carrier_remove_add",
+            "domain<T> T::Metres;\nmachine run(near: i32 in Metres) -> i64 in Metres { near as i64 -Metres +Metres }",
+            "may only add domains",
+        ),
+        (
+            "unparenthesized_carrier_arith",
+            "machine run(x: u16) -> u32 { x as u32 + 1 }",
+            "parenthesise",
+        ),
+        (
+            "unparenthesized_domain_arith",
+            "domain i32::Km;\nmachine run(x: i32 in Km) -> i32 { x as -Km + 1 }",
+            "parenthesise",
+        ),
+    ] {
+        let mut loaded = source_admission::LoadedSource {
+            source: std::sync::Arc::from(source),
+            ..Default::default()
+        };
+        let lexed = source_compiler::test_support::lexing::lex_file(
+            &mut loaded,
+            &mut tokens::TokenScratch::default(),
+        )
+        .unwrap();
+        let mut syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId::default());
+        let err = source_compiler::test_support::parsing::parse_into(
+            &mut syntax,
+            source_text::SourceId::default(),
+            &lexed.tokens,
+        )
+        .expect_err(&format!("{name} must fail to parse"));
+        assert!(
+            err.message.contains(expected_fragment),
+            "{name} expected `{expected_fragment}` in {err:?}"
+        );
+    }
+
+    // 4b. Carrier cast with `+` on qualified operand and arm domain mismatch reject.
+    for (name, source) in [
+        (
+            "qualified_carrier_plus",
+            "domain<T> T::Metres;
+             machine run(near: i32 in Metres) -> i64 in Metres { near as i64 +Metres }",
+        ),
+        (
+            "arm_domain_mismatch",
+            "domain i32::Km;
+             domain i32::Positive requires self > 0;
+             machine run(flag: bool, a: i32 in Km, b: i32 in Km & Positive) -> i32 in Km {
+                 match flag { true -> a, false -> b }
+             }",
+        ),
+    ] {
+        match Program::try_of(&[("product/main.omg", source)]) {
+            Err(_) => {}
+            Ok(program) => {
+                let verdict = program.judged(|_| {});
+                assert!(
+                    !matches!(verdict, Verdict::Accepted),
+                    "{name} must reject: {verdict:?}"
+                );
+            }
+        }
+    }
+
+    // 5. Record simultaneous `-A +B` preserves fact `self.n > 0` across removal without re-stating requires.
+    Program::of(
+        "data Parcel { n: u16; }
+         domain Parcel::PosA requires self.n > 0u16;
+         domain Parcel::PosB requires self.n > 0u16;
+         machine swap(x: Parcel in PosA) -> Parcel in PosB {
+             x as -PosA +PosB
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+}

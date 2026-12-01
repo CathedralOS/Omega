@@ -1163,7 +1163,26 @@ machine test_check_m9_user_domains_refinement_and_casts(
     let loc_nb: [u8; 121] = "domain i32::Positive requires self>0; machine bad(x:i32)->i32 in Positive requires x>0{let mutable y:i32 in Positive=x;y}";
     let ok_loc_nb: bool = !compile_and_check_mono(@loc_nb[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
 
+    // Implicit ancestor retention (`p as +P::S`), conflict (`p as -P +P::S`), grouping, and retired whole-type targets.
+    let imp_p: [u8; 153] = "domain i32::P requires self>0; domain i32::P::S requires self<100; machine main()->i32{let p:i32 in P=7 as +P;let s:i32 in P::S=p as +P::S;s as -P -P::S}";
+    let ok_imp_p: bool = compile_and_check_mono(@imp_p[..], ts, prog, mono, ir, cs);
+    let imp_n: [u8; 110] = "domain i32::P; domain i32::P::S; machine main()->i32{let p:i32 in P=7 as +P;let s:i32 in P::S=p as -P +P::S;0}";
+    let ok_imp_n: bool = !compile_and_check_mono(@imp_n[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_CONFLICT;
+    let grp_c: [u8; 51] = "machine main()->u32{let x:u16=3u16;x as u32 + 1u32}";
+    let ok_grp_c: bool = !compile_and_check_mono(@grp_c[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+    let grp_d: [u8; 70] = "domain i32::P; machine main()->i32{let p:i32 in P=3 as +P;p as -P + 1}";
+    let ok_grp_d: bool = !compile_and_check_mono(@grp_d[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+    let ret_in: [u8; 54] = "domain i32::P; machine main()->i32 in P{5 as i32 in P}";
+    let ok_ret_in: bool = !compile_and_check_mono(@ret_in[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+    let ret_c2: [u8; 52] = "domain i32::P; machine main()->i32 in P{5 as i32::P}";
+    let ok_ret_c2: bool = !compile_and_check_mono(@ret_c2[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+    let car_eq: [u8; 52] = "domain i32::P; machine main()->i32 in P{5 as i32 =P}";
+    let ok_car_eq: bool = !compile_and_check_mono(@car_eq[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+    let car_rm: [u8; 47] = "domain i32::P; machine main()->i32{5 as i32 -P}";
+    let ok_car_rm: bool = !compile_and_check_mono(@car_rm[..], ts, prog, mono, ir, cs) && ir.err_kind == |chk|::CHK_DOMAIN_MISMATCH;
+
     ok_p && ok5n && ok6na && ok6nb && ok7na && ok7nb && ok_loc_p && ok_loc_na && ok_loc_nb
+        && ok_imp_p && ok_imp_n && ok_grp_c && ok_grp_d && ok_ret_in && ok_ret_c2 && ok_car_eq && ok_car_rm
 }
 
 // M9 Group 39: Automatic `dropped by` cleanup, [linear] discharge, & invalid cleanup / stripping refusals (T9).

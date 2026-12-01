@@ -498,7 +498,7 @@ machine fnv1a_slice(b: @[u8], len: u64) -> u64 terminates? {
     requires len <= b.length, i < len terminates? {
         let x: u64 = h ^ (b[i] as u64);
         let prod: u64 in Wrapping = (x as +Wrapping) * (1099511628211u64 as +Wrapping);
-        transition { _ -> walk(b, len, i + 1, prod as u64) }
+        transition { _ -> walk(b, len, i + 1, prod as -Wrapping) }
     }
 }
 

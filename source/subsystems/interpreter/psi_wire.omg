@@ -1884,19 +1884,19 @@ data Norm53 [copy] { m: u64; e: i64; }
 
 machine shl_w(x: u64, k: u64) -> u64 terminates? {
     let xw: u64 in Wrapping = x as +Wrapping;
-    transition k < 64 { true -> ((xw << k) as u64), _ -> 0 }
+    transition k < 64 { true -> ((xw << k) as -Wrapping), _ -> 0 }
 }
 
 machine add_w(a: u64, b: u64) -> u64 terminates? {
     let aw: u64 in Wrapping = a as +Wrapping;
     let bw: u64 in Wrapping = b as +Wrapping;
-    (aw + bw) as u64
+    (aw + bw) as -Wrapping
 }
 
 machine sub_w(a: u64, b: u64) -> u64 terminates? {
     let aw: u64 in Wrapping = a as +Wrapping;
     let bw: u64 in Wrapping = b as +Wrapping;
-    (aw - bw) as u64
+    (aw - bw) as -Wrapping
 }
 
 machine mul_u64_full(a: u64, b: u64) -> U128 terminates? {
@@ -2261,7 +2261,7 @@ public machine ieee_f64_cmp(a: u64, b: u64, cmp_op: u64) -> u64 terminates? {
 public machine ieee_int_to_f64(v: u64, is_signed: bool) -> u64 terminates? {
     let neg: bool = is_signed && (v & 9223372036854775808u64) != 0;
     let mag_w: u64 in Wrapping = match neg { true -> (0u64 as +Wrapping) - (v as +Wrapping), _ -> (v as +Wrapping) };
-    let mag: u64 = mag_w as u64;
+    let mag: u64 = mag_w as -Wrapping;
     let sign: u64 = match neg { true -> 1, _ -> 0 };
     transition mag == 0 {
         true -> 0u64,
@@ -2302,7 +2302,7 @@ public machine ieee_f64_to_int(a: u64, dst_ty: u16, pol: u64) -> F2IRes terminat
         transition {
             sign == 1 && !is_sig -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: 0 }, _ -> F2IRes { ok: false, val: 0 } },
             sign == 1 && mag > min_s_mag -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: min_s_bits }, _ -> F2IRes { ok: false, val: 0 } },
-            sign == 1 -> F2IRes { ok: true, val: neg_twos as u64 },
+            sign == 1 -> F2IRes { ok: true, val: neg_twos as -Wrapping },
             is_sig && mag > max_s -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: max_s }, _ -> F2IRes { ok: false, val: 0 } },
             !is_sig && mag > max_u -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: max_u }, _ -> F2IRes { ok: false, val: 0 } },
             _ -> F2IRes { ok: true, val: mag }
@@ -2615,8 +2615,8 @@ requires f < 16, oidx < 2048 terminates? {
             let rs16: i64 = match (rv & 32768) != 0 { true -> ((rv & 65535) as i64) - 65536, _ -> (rv & 65535) as i64 };
             let _e: u64 = eb;
             transition sub {
-                0 -> (lw + rw) as u64,
-                1 -> (lw - rw) as u64,
+                0 -> (lw + rw) as -Wrapping,
+                1 -> (lw - rw) as -Wrapping,
                 2 -> match ls16 < rs16 { true -> lv, _ -> rv },
                 3 -> match ls16 > rs16 { true -> 65535u64, _ -> 0u64 },
                 6 -> match ety == |fir|::TY_F32 { true -> ieee_f64_to_f32(ieee_f64_add(ieee_f32_to_f64(lv), ieee_f32_to_f64(rv))), _ -> ieee_f64_add(lv, rv) },
@@ -2664,7 +2664,7 @@ requires f < 16, oidx < 2048 terminates? {
                 1 -> walk_u(slo, shi, u1.lo, u1.hi, n, sub, param, i + 1),
                 2 -> walk_u(slo, shi, u2.lo, u2.hi, n, sub, param, i + 1),
                 3 -> walk_u(slo, shi, u3.lo, u3.hi, n, sub, param, i + 1),
-                4 -> walk_u(slo, shi, acc_w as u64, 0, n, sub, param, i + 1),
+                4 -> walk_u(slo, shi, acc_w as -Wrapping, 0, n, sub, param, i + 1),
                 _ -> U128 { hi: ohi, lo: olo }
             }
         }
@@ -2720,14 +2720,14 @@ requires f < 16, oidx < 2048 terminates? {
     requires f < 16 terminates? {
         let aw: u64 in Wrapping = a as +Wrapping;
         let bw: u64 in Wrapping = b as +Wrapping;
-        set_val(st, f, dst, mask_carrier(rty, (aw + bw) as u64));
+        set_val(st, f, dst, mask_carrier(rty, (aw + bw) as -Wrapping));
         true
     }
     machine do_sub_wrap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
     requires f < 16 terminates? {
         let aw: u64 in Wrapping = a as +Wrapping;
         let bw: u64 in Wrapping = b as +Wrapping;
-        set_val(st, f, dst, mask_carrier(rty, (aw - bw) as u64));
+        set_val(st, f, dst, mask_carrier(rty, (aw - bw) as -Wrapping));
         true
     }
     machine do_add_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
@@ -2749,7 +2749,7 @@ requires f < 16, oidx < 2048 terminates? {
     requires f < 16 terminates? {
         let aw: u64 in Wrapping = a as +Wrapping;
         let bw: u64 in Wrapping = b as +Wrapping;
-        let prod: u64 = (aw * bw) as u64;
+        let prod: u64 = (aw * bw) as -Wrapping;
         let max_v: u64 = mask_carrier(rty, 18446744073709551615);
         transition prod <= max_v {
             true -> do_set(st, f, dst, prod),
@@ -2788,7 +2788,7 @@ requires f < 16, oidx < 2048 terminates? {
     requires f < 16, b < 64 terminates? {
         let aw: u64 in Wrapping = a as +Wrapping;
         let sw: u64 in Wrapping = aw << (b as u8);
-        do_set(st, f, dst, mask_carrier(rty, sw as u64))
+        do_set(st, f, dst, mask_carrier(rty, sw as -Wrapping))
     }
 }
 
@@ -3674,7 +3674,7 @@ public machine link_psi_packages_into_output(
     requires k < fixup_local_pos.length, patch_pos <= 1073741824, out_bytes.length >= 4, patch_pos <= out_bytes.length - 4 terminates? {
         let next_pc: u64 in Wrapping = (patch_pos as +Wrapping) + (4u64 as +Wrapping);
         let tgt_w: u64 in Wrapping = tgt_off as +Wrapping;
-        let rel: u32 = ((tgt_w - next_pc) as u64 & 4294967295) as u32;
+        let rel: u32 = (((tgt_w - next_pc) as -Wrapping) & 4294967295) as u32;
         out_bytes[patch_pos]     = (rel & 255) as u8;
         out_bytes[patch_pos + 1] = ((rel >> 8) & 255) as u8;
         out_bytes[patch_pos + 2] = ((rel >> 16) & 255) as u8;

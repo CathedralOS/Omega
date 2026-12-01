@@ -483,7 +483,7 @@ machine is_non_decimal_prefix(src: @[u8], start: u64, end: u64) -> bool terminat
 machine shl_w(x: u64, k: u64) -> u64 terminates? {
     let xw: u64 in Wrapping = x as +Wrapping;
     transition k < 64 {
-        true -> ((xw << k) as u64),
+        true -> ((xw << k) as -Wrapping),
         _ -> 0
     }
 }
@@ -491,7 +491,7 @@ machine shl_w(x: u64, k: u64) -> u64 terminates? {
 machine add_w(a: u64, b: u64) -> u64 terminates? {
     let aw: u64 in Wrapping = a as +Wrapping;
     let bw: u64 in Wrapping = b as +Wrapping;
-    (aw + bw) as u64
+    (aw + bw) as -Wrapping
 }
 
 // Validate a decimal/scientific float token with optional `f32`/`f64` suffix.
@@ -849,7 +849,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             let m0: u64 = n.hi >> sh;
             let g_sh: u64 = sh - 1;
             let guard: u64 = (n.hi >> g_sh) & 1;
-            let low_mask: u64 = ((shl_w(1u64, g_sh) as +Wrapping) - (1u64 as +Wrapping)) as u64;
+            let low_mask: u64 = ((shl_w(1u64, g_sh) as +Wrapping) - (1u64 as +Wrapping)) as -Wrapping;
             let rs: bool = ((n.hi & low_mask) != 0) || (n.lo != 0) || n.sticky;
             let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
             add_w(m0, inc)
@@ -894,7 +894,7 @@ public machine parse_float_span(src: @[u8], start: u64, len: u64, want_f64: bool
             let m0: u64 = n.hi >> sh;
             let g_sh: u64 = sh - 1;
             let guard: u64 = (n.hi >> g_sh) & 1;
-            let low_mask: u64 = ((shl_w(1u64, g_sh) as +Wrapping) - (1u64 as +Wrapping)) as u64;
+            let low_mask: u64 = ((shl_w(1u64, g_sh) as +Wrapping) - (1u64 as +Wrapping)) as -Wrapping;
             let rs: bool = ((n.hi & low_mask) != 0) || (n.lo != 0) || n.sticky;
             let inc: u64 = match guard == 1 && (rs || (m0 & 1) == 1) { true -> 1, _ -> 0 };
             add_w(m0, inc)

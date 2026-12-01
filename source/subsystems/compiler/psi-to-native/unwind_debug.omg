@@ -351,7 +351,7 @@ machine sleb_done(neg: bool, rem: u64, sign_bit: bool) -> bool terminates? {
 // Signed LEB128 for signed delta represented as (neg: bool, mag: u64).
 machine s_put_sleb128(buf: @mutable [u8], pos: u64, cap: u64, neg: bool, mag: u64) -> u64 terminates? {
     let raw: u64 = match neg {
-        true -> ((0u64 as +Wrapping) - (mag as +Wrapping)) as u64,
+        true -> ((0u64 as +Wrapping) - (mag as +Wrapping)) as -Wrapping,
         _ -> mag
     };
     walk(buf, pos, cap, raw, neg, 0)
@@ -483,7 +483,7 @@ public machine write_dwarf_eh_frame(
     }
     machine step_fde(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, fde_start: u64, cap: u64, i: u64) -> u64
     requires i < 512 terminates? {
-        let fn_vaddr: u64 = ((code_v as +Wrapping) + ((ut.code_start[i] as u64) as +Wrapping)) as u64;
+        let fn_vaddr: u64 = ((code_v as +Wrapping) + ((ut.code_start[i] as u64) as +Wrapping)) as -Wrapping;
         let fn_len: u32 = ut.code_len[i];
         let prol: u16 = ut.prologue_size[i];
         let alloc: u32 = ut.stack_alloc_bytes[i];
@@ -495,8 +495,8 @@ public machine write_dwarf_eh_frame(
         let p1: u64 = match p0 > 0 { true -> s_put_u32(dst, p0, cap, cie_ptr), _ -> 0 };
         // pc_begin (sdata4 pcrel relative to eh_v + (p1 - base)):
         let delta_eh: u64 = match p1 >= base { true -> (p1 - base), _ -> 0 };
-        let pc_field_vaddr: u64 = ((eh_v as +Wrapping) + (delta_eh as +Wrapping)) as u64;
-        let pc_rel: u32 = (((fn_vaddr as +Wrapping) - (pc_field_vaddr as +Wrapping)) as u64 & 4294967295) as u32;
+        let pc_field_vaddr: u64 = ((eh_v as +Wrapping) + (delta_eh as +Wrapping)) as -Wrapping;
+        let pc_rel: u32 = ((((fn_vaddr as +Wrapping) - (pc_field_vaddr as +Wrapping)) as -Wrapping) & 4294967295) as u32;
         let p2: u64 = match p1 > 0 { true -> s_put_u32(dst, p1, cap, pc_rel), _ -> 0 };
         let p3: u64 = match p2 > 0 { true -> s_put_u32(dst, p2, cap, fn_len), _ -> 0 };
         let p4: u64 = match p3 > 0 { true -> s_put_u8(dst, p3, cap, 0), _ -> 0 }; // aug_len = 0
@@ -683,10 +683,10 @@ public machine write_pe64_x64_pdata_xdata(
     }
     machine step(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
     requires ut.count <= 512, i < 512 terminates? {
-        let begin_rva: u32 = ((crva as +Wrapping) + (ut.code_start[i] as +Wrapping)) as u32;
-        let end_rva: u32   = ((begin_rva as +Wrapping) + (ut.code_len[i] as +Wrapping)) as u32;
+        let begin_rva: u32 = ((crva as +Wrapping) + (ut.code_start[i] as +Wrapping)) as -Wrapping;
+        let end_rva: u32   = ((begin_rva as +Wrapping) + (ut.code_len[i] as +Wrapping)) as -Wrapping;
         let x_delta: u32   = match x_pos >= x_base { true -> ((x_pos - x_base) & 4294967295) as u32, _ -> 0 };
-        let ui_rva: u32    = ((xrva as +Wrapping) + (x_delta as +Wrapping)) as u32;
+        let ui_rva: u32    = ((xrva as +Wrapping) + (x_delta as +Wrapping)) as -Wrapping;
         // 12B RUNTIME_FUNCTION:
         let pp1: u64 = s_put_u32(dst, p_pos, p_cap, begin_rva);
         let pp2: u64 = match pp1 > 0 { true -> s_put_u32(dst, pp1, p_cap, end_rva), _ -> 0 };
@@ -788,9 +788,9 @@ public machine write_pe64_arm64_pdata_xdata(
     }
     machine step(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
     requires ut.count <= 512, i < 512 terminates? {
-        let begin_rva: u32 = ((crva as +Wrapping) + (ut.code_start[i] as +Wrapping)) as u32;
+        let begin_rva: u32 = ((crva as +Wrapping) + (ut.code_start[i] as +Wrapping)) as -Wrapping;
         let x_delta: u32   = match x_pos >= x_base { true -> ((x_pos - x_base) & 4294967295) as u32, _ -> 0 };
-        let ui_rva: u32    = ((xrva as +Wrapping) + (x_delta as +Wrapping)) as u32;
+        let ui_rva: u32    = ((xrva as +Wrapping) + (x_delta as +Wrapping)) as -Wrapping;
         // 8B ARM64 RUNTIME_FUNCTION { BeginAddress, UnwindData (Flag=0 => RVA to .xdata) }:
         let pp1: u64 = s_put_u32(dst, p_pos, p_cap, begin_rva);
         let pp2: u64 = match pp1 > 0 { true -> s_put_u32(dst, pp1, p_cap, ui_rva), _ -> 0 };
@@ -926,8 +926,8 @@ public machine write_pe_codeview_debug(
         let _d3: u64 = s_put_u16(dst, base + 10, cap, 0);          // MinorVersion
         let _d4: u64 = s_put_u32(dst, base + 12, cap, 2);          // Type = IMAGE_DEBUG_TYPE_CODEVIEW
         let _d5: u64 = s_put_u32(dst, base + 16, cap, sz_data);    // SizeOfData
-        let _d6: u64 = s_put_u32(dst, base + 20, cap, ((drva as +Wrapping) + (28u32 as +Wrapping)) as u32); // AddressOfRawData
-        let _d7: u64 = s_put_u32(dst, base + 24, cap, ((dfoff as +Wrapping) + (28u32 as +Wrapping)) as u32); // PointerToRawData
+        let _d6: u64 = s_put_u32(dst, base + 20, cap, ((drva as +Wrapping) + (28u32 as +Wrapping)) as -Wrapping); // AddressOfRawData
+        let _d7: u64 = s_put_u32(dst, base + 24, cap, ((dfoff as +Wrapping) + (28u32 as +Wrapping)) as -Wrapping); // PointerToRawData
         total_len
     }
 }
