@@ -1,6 +1,6 @@
 # Selected fallible representation conversion
 
-Parent: **LIBRARY-REPRESENTATION-FAMILIES**.
+Parent: **library representation families**.
 
 **Explicit fallible representation conversions preserve the semantic byte across two selected formats, and malformed input never yields a destination.**
 

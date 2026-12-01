@@ -29,6 +29,7 @@ pub struct ConventionalSumLayout {
     pub common_fields: Vec<PackedFieldLayout>,
     pub payload_byte_offset: u32,
     pub cases: Vec<ConventionalSumCaseLayout>,
+    pub discriminant: layout_plans::SumDiscriminantEncoding,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +77,42 @@ pub fn evaluate_conventional_sum_layout(
         payload_byte_offset: u32::try_from(geometry.payload_byte_offset)
             .map_err(|_| AggregateLayoutError::SizeOverflow)?,
         cases,
+        discriminant: geometry.discriminant,
+    })
+}
+
+pub fn evaluate_zero_sentinel_sum_layout(
+    payload_shape: ValueShape,
+) -> Result<ConventionalSumLayout, AggregateLayoutError> {
+    let geometry =
+        layout_plans::packing::zero_sentinel_sum_geometry(storage_geometry(&payload_shape))
+            .map_err(|error| match error {
+                layout_plans::AggregateGeometryError::EmptyCaseSet => {
+                    AggregateLayoutError::EmptyCaseSet
+                }
+                layout_plans::AggregateGeometryError::ZeroAlignment => {
+                    AggregateLayoutError::ZeroAlignment
+                }
+                layout_plans::AggregateGeometryError::SizeOverflow => {
+                    AggregateLayoutError::SizeOverflow
+                }
+            })?;
+    Ok(ConventionalSumLayout {
+        shape: native_geometry(geometry.storage)?,
+        tag_byte_offset: 0,
+        tag_shape: payload_shape,
+        common_fields: Vec::new(),
+        payload_byte_offset: 0,
+        cases: vec![
+            ConventionalSumCaseLayout { fields: Vec::new() },
+            ConventionalSumCaseLayout {
+                fields: vec![PackedFieldLayout {
+                    shape: payload_shape,
+                    byte_offset: 0,
+                }],
+            },
+        ],
+        discriminant: geometry.discriminant,
     })
 }
 

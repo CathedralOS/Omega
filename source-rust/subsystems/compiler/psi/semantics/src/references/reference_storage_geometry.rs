@@ -617,7 +617,8 @@ where
                     || crate::scalar_reference_view_is_total(*source, *logical))
                     && crate::reference_storage_view_is_compatible(stored, *logical)
             }
-            (None, terminal_psi::record_or_fixed_array_shape_pattern!()) => {
+            (None, terminal_psi::record_or_fixed_array_shape_pattern!())
+            | (None, StructuralTypeShape::Sum { .. }) => {
                 use crate::references::reference_views::{
                     is_byte_scalar, plain_storage, storage_scalars_satisfy,
                 };
@@ -1093,22 +1094,34 @@ fn sum_layout<'types>(
     else {
         return Ok(None);
     };
-    let carriers = carriers.ok_or(StorageGeometryError::MissingCarrierLayout)?;
-    let tag = carrier_geometry(
-        carriers.case_tag_byte_size,
-        carriers.case_tag_byte_alignment,
-    )?;
     let shape = |(byte_size, byte_alignment)| layout_plans::StorageGeometry {
         byte_size,
         byte_alignment,
     };
-    let geometry = layout_plans::packing::conventional_sum_geometry(
-        shape(tag),
-        common.into_iter().map(shape),
-        payloads
-            .into_iter()
-            .map(|fields| fields.into_iter().map(shape)),
-    )
+    let use_zero_sentinel = common.is_empty()
+        && payloads.len() == 2
+        && payloads[0].is_empty()
+        && payloads[1].len() == 1
+        && types
+            .clone()
+            .find(|decl| decl.id == owner)
+            .is_some_and(|decl| terminal_psi::sum_uses_zero_sentinel(types.clone(), decl));
+    let geometry = if use_zero_sentinel {
+        layout_plans::packing::zero_sentinel_sum_geometry(shape(payloads[1][0]))
+    } else {
+        let carriers = carriers.ok_or(StorageGeometryError::MissingCarrierLayout)?;
+        let tag = carrier_geometry(
+            carriers.case_tag_byte_size,
+            carriers.case_tag_byte_alignment,
+        )?;
+        layout_plans::packing::conventional_sum_geometry(
+            shape(tag),
+            common.into_iter().map(shape),
+            payloads
+                .into_iter()
+                .map(|fields| fields.into_iter().map(shape)),
+        )
+    }
     .map_err(StorageGeometryError::AggregateLayout)?;
     Ok(Some(geometry))
 }

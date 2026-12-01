@@ -2,6 +2,7 @@
 
 mod atomic_outcomes;
 mod fields;
+mod home_layout;
 mod patterns;
 mod queries;
 #[cfg(test)]
@@ -9,6 +10,10 @@ mod tests;
 
 pub use atomic_outcomes::{atomic_once_outcome_cases, atomic_once_result_is_plain};
 pub use fields::{ByteSequenceCarrier, StructuralFieldType};
+pub use home_layout::{
+    ZeroSentinelSumInfo, sum_uses_zero_sentinel, sum_zero_sentinel_info,
+    sum_zero_sentinel_total_integer,
+};
 pub use queries::*;
 
 use crate::TerminalIdentityIndex;

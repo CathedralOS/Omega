@@ -6,7 +6,7 @@ still reaches the original value and that the neighboring integer is unchanged.
 The returned reference must retain both its input lifetime and its exact layout
 policy; matching size and alignment do not make two policies interchangeable.
 
-Parent: **LIBRARY-REPRESENTATION-FAMILIES**.
+Parent: **library representation families**.
 
 **A reference loaded from fixed-layout storage retains its selected representation policy and live referent while the adjacent integer field keeps its value.**
 

@@ -392,8 +392,12 @@ pub(crate) fn lower_boundary_call(
                         || !matches!(
                             &target_result,
                             target_operations::TargetBoundaryResult::Structural(home)
-                                if home.layout.sum().is_some_and(|layout| layout.tag_byte_offset == 0
-                                    && layout.tag_shape == ValueShape::integer(4, 4))
+                                if home.layout.sum().is_some_and(|layout| {
+                                    layout.discriminant
+                                        == calling_conventions::SumDiscriminantEncoding::Tagged
+                                        && layout.tag_byte_offset == 0
+                                        && layout.tag_shape == ValueShape::integer(4, 4)
+                                })
                         )
                     {
                         return Err(LoweringError::BoundaryRealizationMismatch(*boundary));

@@ -1,6 +1,6 @@
 # Fixed policy compositions
 
-Owning task: `LIBRARY-REPRESENTATION-FAMILIES`, named FixedLayout policy applications with complete static operands and portable physical observations. These are compositions of the existing storage row, not additional transport rows.
+Owning task: `library representation families`, named FixedLayout policy applications with complete static operands and portable physical observations. These are compositions of the existing storage row, not additional transport rows.
 
 - [Closed requirement policy](closed_requirement_policy/main.omg) checks the same declared finite 7/11 contract at both calls and reads the authored byte at offset 8. Its [twin](invalid_closed_requirement_policy/main.omg) asks for an incompatible physical extent.
 - [Finite dynamic policy](finite_dynamic_policy/main.omg) executes fixed-layout field and byte operations inside a finite generic dynamic implementation. Both Width entries return 7, so this runtime oracle does not distinguish lost or permuted dispatcher entries. Its [twin](invalid_finite_dynamic_policy/main.omg) makes the selected plan alignment zero.

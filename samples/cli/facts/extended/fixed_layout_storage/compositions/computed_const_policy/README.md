@@ -24,7 +24,7 @@ remains failed because the newly written runtime-control pin predicted a later
 check, and the second run validates its corrected pin without changing the
 program or compiler.
 
-Owning task: **LIBRARY-REPRESENTATION-FAMILIES**. Governing contracts:
+Owning task: **library representation families**. Governing contracts:
 [representation applications](../../../../../../../wiki/spec/layouts/plans.md#representation-applications)
 and [generic arguments](../../../../../../../wiki/spec/language/generics.md).
 The existing nine-place layout row and the parent's remaining acceptance remain

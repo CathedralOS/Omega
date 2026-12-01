@@ -330,7 +330,9 @@ mod private_callback_placements {
         }
     }
 }
-pub use geometry::{AggregateGeometryError, ConventionalSumGeometry, StorageGeometry};
+pub use geometry::{
+    AggregateGeometryError, ConventionalSumGeometry, StorageGeometry, SumDiscriminantEncoding,
+};
 pub use layout_reports::{
     CONVENTIONAL_RECORD_PATH_DEPTH_LIMIT, ConventionalNestedRecordSumOccurrenceLayoutReport,
     ConventionalNestedRecordSumPathLayoutReport, ConventionalNestedRecordSumPathsLayoutReport,

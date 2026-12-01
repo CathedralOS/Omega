@@ -66,6 +66,10 @@ pub(crate) fn hash_sum_layout(
     layout: &calling_conventions::ConventionalSumLayout,
 ) {
     hash_integer_shape(digest, layout.shape);
+    digest.byte(match layout.discriminant {
+        calling_conventions::SumDiscriminantEncoding::Tagged => 0,
+        calling_conventions::SumDiscriminantEncoding::ZeroSentinel => 1,
+    });
     digest.raw(&layout.tag_byte_offset.to_le_bytes());
     hash_integer_shape(digest, layout.tag_shape);
     hash_packed_fields(digest, &layout.common_fields);

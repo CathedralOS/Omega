@@ -2,7 +2,7 @@
 
 Fact: the shared Darwin stat representation preserves all SDK fields, signed carriers and its complete 144-byte extent through C exchange and transport.
 
-Parent: LIBRARY-REPRESENTATION-FAMILIES in [TASKS.md](../../../../../TASKS.md).
+Parent: library representation families in [TASKS.md](../../../../../TASKS.md).
 Nearest row: [explicit nested C representations](../../c_layout_nested_representation/README.md).
 This row adds a real platform ABI boundary, not a larger mixed-width count: the
 actual Darwin SDK `struct stat` contains four complete timespecs, signed 32-bit

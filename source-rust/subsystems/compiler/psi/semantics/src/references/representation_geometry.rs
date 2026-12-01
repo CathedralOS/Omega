@@ -425,6 +425,12 @@ pub fn all_bit_patterns_are_valid(
         }
         let declaration = terminal_psi::find_structural_type(declarations, current)
             .ok_or("representation validity lost its declaration")?;
+        if matches!(declaration.shape, StructuralTypeShape::Sum { .. })
+            && terminal_psi::sum_zero_sentinel_total_integer(declarations.iter(), declaration)
+                .is_some()
+        {
+            continue;
+        }
         if declaration.owns_linear_claim
             || declaration.scalar_restriction.is_some()
             || !declaration.requires.is_empty()

@@ -2,7 +2,7 @@
 
 Fact: library C layout preserves scalar values with C ABI field offsets, trailing padding and transparent alias identity.
 
-Parent: `LIBRARY-REPRESENTATION-FAMILIES` in [TASKS.md](../../../../../TASKS.md).
+Parent: `library representation families` in [TASKS.md](../../../../../TASKS.md).
 
 All nine transport places pass native Windows x86_64/Terminal execution with
 exit 0, and all nine authored twins reject in

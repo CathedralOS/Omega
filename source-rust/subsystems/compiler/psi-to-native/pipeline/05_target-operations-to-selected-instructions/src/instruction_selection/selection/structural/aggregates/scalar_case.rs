@@ -27,13 +27,24 @@ pub(crate) fn establish(
     };
     let pointer =
         super::super::record::initialize_storage(row, builder, result.place, layout.shape)?;
-    let tag = transport_register(builder, result.place, 0)?;
-    builder.emit_materialize_i64(
-        IntegerValue::Unsigned(ordinal as u128),
-        tag,
-        provenance(row),
-    )?;
-    store(builder, row, pointer, 0, 4, tag, Vec::new())?;
+    match layout.discriminant {
+        calling_conventions::SumDiscriminantEncoding::Tagged => {
+            let tag = transport_register(builder, result.place, 0)?;
+            builder.emit_materialize_i64(
+                IntegerValue::Unsigned(ordinal as u128),
+                tag,
+                provenance(row),
+            )?;
+            store(builder, row, pointer, 0, 4, tag, Vec::new())?;
+        }
+        calling_conventions::SumDiscriminantEncoding::ZeroSentinel => {
+            // `initialize_storage` zero-fills the home. Case 0 is encoded as zero;
+            // case 1 writes its nonzero payload at offset 0 in `write_fields`.
+            if ordinal > 1 {
+                return Err(invalid());
+            }
+        }
+    }
     super::super::record::write_fields(
         source,
         row,

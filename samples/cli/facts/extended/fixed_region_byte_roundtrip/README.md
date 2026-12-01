@@ -53,4 +53,4 @@ exit 0 on Mac ARM64 with the producer built from `2669e12a2d9` plus this repair.
 
 Other-host execution beyond the observations above, and the broader layout
 decoding and representation-family acceptance under
-**LIBRARY-REPRESENTATION-FAMILIES**, remain open.
+**library representation families**, remain open.

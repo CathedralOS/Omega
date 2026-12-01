@@ -155,6 +155,8 @@ fn entry_and_dispatch_agree_on_which_parameter_uses_need_storage() {
                 case: case_id(1),
                 case_tag: 0,
                 tag_byte_offset: 0,
+                tag_byte_size: 4,
+                discriminant: calling_conventions::SumDiscriminantEncoding::Tagged,
                 indices: vec![],
                 pointer_slots: vec![],
             },

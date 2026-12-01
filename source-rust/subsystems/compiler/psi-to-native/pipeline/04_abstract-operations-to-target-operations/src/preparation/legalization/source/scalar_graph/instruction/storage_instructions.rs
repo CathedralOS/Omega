@@ -18,6 +18,8 @@ pub(crate) fn project_structural_case_membership(
         case,
         case_tag,
         tag_byte_offset,
+        tag_byte_size,
+        discriminant,
         indices,
         pointer_slots,
     } = targeted
@@ -25,6 +27,7 @@ pub(crate) fn project_structural_case_membership(
         return Err(Error::custody());
     };
     if result.scalar_type != ScalarType::Boolean
+        || !matches!(tag_byte_size, 1 | 2 | 4 | 8)
         || pointer_slots.iter().any(|slot| {
             slot.scalar_descriptor
                 || slot.index_start > slot.index_end
@@ -41,6 +44,8 @@ pub(crate) fn project_structural_case_membership(
         case: *case,
         case_tag: *case_tag,
         tag_byte_offset: *tag_byte_offset,
+        tag_byte_size: *tag_byte_size,
+        discriminant: *discriminant,
         indices: crate::preparation::legalization::runtime_indices::retained_operands(
             facts,
             machine,
