@@ -654,68 +654,91 @@ impl<'a> Prover<'a> {
             }
             // Result equations: the output's bound from its operands' bounds.
             (Proposition::Equal(output, expression), _) if output == subject && axiom.is_some() => {
-                let axiom = axiom?;
-                let defined = self.definition(axiom, subject, integer, expression, direction);
-                // Bitwise AND bounds from `ClosedIntegerRelation`, covering
-                // runtime masks and tightening against either operand's bound.
-                let bitwise = matches!(expression, ScalarTerm::IntegerBitwiseAnd { .. })
-                    .then(|| {
-                        let expr_bound = self.bitwise_and_bound(expression, integer, direction)?;
-                        let eq_proof = self.facts[index].proof(&self.facts);
-                        let relation = match direction {
-                            Direction::Upper => weaken(eq_proof).ok()?,
-                            Direction::Lower => flip(eq_proof).and_then(weaken).ok()?,
-                        };
-                        let chained = match direction {
-                            Direction::Upper => chain(relation, expr_bound.proof).ok()?,
-                            Direction::Lower => chain(expr_bound.proof, relation).ok()?,
-                        };
-                        Some(Bound {
-                            literal: expr_bound.literal,
-                            proof: chained,
-                        })
-                    })
-                    .flatten();
-                // An unsigned remainder is also below its divisor.
-                let below = (direction == Direction::Upper)
-                    .then(|| self.remainder_below_divisor(Some(axiom), subject, expression))
-                    .flatten()
-                    .and_then(|(divisor, relation)| self.through(relation, &divisor, direction));
-                // A remainder by a divisor no literal fixes lies between
-                // zero and its dividend.
-                let within = self.remainder_within_dividend(axiom, subject, expression, direction);
-                // A quotient of a nonnegative dividend by a positive divisor
-                // is at most the dividend, and so at most its upper bound.
-                let quotient = (direction == Direction::Upper)
-                    .then(|| self.quotient_order(axiom, subject, expression, false))
-                    .flatten()
-                    .and_then(|(dividend, relation)| self.through(relation, &dividend, direction));
-                // A remainder by a divisor its own bounds fix to a literal.
-                let fixed = self.remainder_by_fixed_divisor(axiom, subject, expression, direction);
-                // A remainder of a polynomial multiple of its literal divisor is zero.
-                let multiple = (!self.floor_only()
-                    && matches!(expression, ScalarTerm::ExactIntegerRemainder { .. }))
-                .then(|| self.multiple_remainder_bound(subject, Some(axiom), direction))
-                .flatten();
-                let interior = (!self.floor_only()
-                    && direction == Direction::Upper
-                    && matches!(expression, ScalarTerm::ExactIntegerAdd { .. }))
-                .then(|| {
-                    self.interior_sum_edges(subject, expression)
-                        .into_iter()
-                        .filter_map(|(end, relation, _)| self.through(relation, &end, direction))
-                        .reduce(|best, next| direction.tighter(integer, best, next))
-                })
-                .flatten();
-                [
-                    defined, bitwise, below, within, quotient, fixed, multiple, interior,
-                ]
-                .into_iter()
-                .flatten()
-                .reduce(|best, next| direction.tighter(integer, best, next))
+                self.bound_from_definition_fact(
+                    index, axiom?, subject, integer, expression, direction,
+                )
             }
             _ => self.compound_bound_from_fact(index, subject, integer, direction, current),
         }
+    }
+
+    #[inline(never)]
+    fn bound_from_definition_fact(
+        &mut self,
+        index: usize,
+        axiom: usize,
+        subject: &ScalarTerm,
+        integer: IntegerType,
+        expression: &ScalarTerm,
+        direction: Direction,
+    ) -> Option<Bound> {
+        let merge = |best: &mut Option<Bound>, candidate: Option<Bound>| {
+            if let Some(next) = candidate {
+                *best = Some(match best.take() {
+                    Some(prev) => direction.tighter(integer, prev, next),
+                    None => next,
+                });
+            }
+        };
+        let mut best = self.definition(axiom, subject, integer, expression, direction);
+        // Bitwise AND bounds from `ClosedIntegerRelation`, covering
+        // runtime masks and tightening against either operand's bound.
+        if matches!(expression, ScalarTerm::IntegerBitwiseAnd { .. }) {
+            let bitwise = (|| {
+                let expr_bound = self.bitwise_and_bound(expression, integer, direction)?;
+                let eq_proof = self.facts[index].proof(&self.facts);
+                let relation = match direction {
+                    Direction::Upper => weaken(eq_proof).ok()?,
+                    Direction::Lower => flip(eq_proof).and_then(weaken).ok()?,
+                };
+                let chained = match direction {
+                    Direction::Upper => chain(relation, expr_bound.proof).ok()?,
+                    Direction::Lower => chain(expr_bound.proof, relation).ok()?,
+                };
+                Some(Bound {
+                    literal: expr_bound.literal,
+                    proof: chained,
+                })
+            })();
+            merge(&mut best, bitwise);
+        }
+        // An unsigned remainder is also below its divisor.
+        if direction == Direction::Upper {
+            let below = self
+                .remainder_below_divisor(Some(axiom), subject, expression)
+                .and_then(|(divisor, relation)| self.through(relation, &divisor, direction));
+            merge(&mut best, below);
+        }
+        // A remainder by a divisor no literal fixes lies between
+        // zero and its dividend.
+        let within = self.remainder_within_dividend(axiom, subject, expression, direction);
+        merge(&mut best, within);
+        // A quotient of a nonnegative dividend by a positive divisor
+        // is at most the dividend, and so at most its upper bound.
+        if direction == Direction::Upper {
+            let quotient = self
+                .quotient_order(axiom, subject, expression, false)
+                .and_then(|(dividend, relation)| self.through(relation, &dividend, direction));
+            merge(&mut best, quotient);
+        }
+        // A remainder by a divisor its own bounds fix to a literal.
+        let fixed = self.remainder_by_fixed_divisor(axiom, subject, expression, direction);
+        merge(&mut best, fixed);
+        // A remainder of a polynomial multiple of its literal divisor is zero.
+        if !self.floor_only() && matches!(expression, ScalarTerm::ExactIntegerRemainder { .. }) {
+            let multiple = self.multiple_remainder_bound(subject, Some(axiom), direction);
+            merge(&mut best, multiple);
+        }
+        if !self.floor_only()
+            && direction == Direction::Upper
+            && matches!(expression, ScalarTerm::ExactIntegerAdd { .. })
+        {
+            for (end, relation, _) in self.interior_sum_edges(subject, expression) {
+                let candidate = self.through(relation, &end, direction);
+                merge(&mut best, candidate);
+            }
+        }
+        best
     }
 
     pub(in crate::proofs::prove) fn compound_order_fact(&mut self, index: usize) -> ProofNode {

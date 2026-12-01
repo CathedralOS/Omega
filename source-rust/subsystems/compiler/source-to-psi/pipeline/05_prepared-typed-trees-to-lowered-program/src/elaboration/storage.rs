@@ -50,13 +50,21 @@ pub(super) fn finish_storage(
         &dirty,
         parallel,
     )?;
+    let (carried, dirty) = expand_displaced_stores(
+        module,
+        &elaboration.nominal_calls,
+        tables,
+        sources,
+        carried,
+        &dirty,
+    )?;
     let (carried, dirty) = sum_disposal::expand_unmatched_sums(
         module,
         &elaboration.nominal_calls,
         tables,
         sources,
         carried,
-        Vec::new(),
+        dirty,
         parallel,
     )?;
     let sources = &*sources;
@@ -324,4 +332,271 @@ fn install_storage_plan_detail(
         rosters_changed,
         invoke_owned_changed,
     ))
+}
+
+/// Expand occupied structural replacements through `@mutable` storage whose
+/// displaced value requires cleanup (such as a sum holding a `dropped by`
+/// linear payload) into `MoveStructuralField` + `StoreStructuralField(Vacant)`.
+///
+/// `terminal-psi/ownership.md#borrowed-storage-restoration`: whole-value
+/// assignment displacing an obligation through an exclusive loan is the same
+/// window rooted at the loan itself: the move vacates the storage, the store
+/// reseats it, and the displaced affine/droppable value owes ordinary disposal
+/// on the following edge (where `sum_disposal::expand_unmatched_sums` expands
+/// runtime-selected sum cleanup). Un-droppable linear values are not expanded
+/// so `validate_structural_store_values` still rejects them.
+fn expand_displaced_stores(
+    module: &mut terminal_psi::TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    tables: &mut terminal_check_tables::CheckTables,
+    sources: &mut IdTable<MachineId, MachineSources>,
+    carried: Option<terminal_semantics::ReusableModuleAnalyses>,
+    dirty_in: &[usize],
+) -> Checked<(
+    Option<terminal_semantics::ReusableModuleAnalyses>,
+    Vec<usize>,
+)> {
+    use semantic_vocabulary::{OperationId, PlaceId, StructuralFieldId, StructuralPlaceKind};
+    use terminal_check_tables::ProgramPoint;
+    use terminal_check_tables::bindings::{PlaceOrigin, PlaceRow};
+    use terminal_psi::{
+        Operation, OperationKind, OperationResult, StructuralAccess, StructuralMultiplicity,
+        StructuralOperationResult, StructuralPathSegment, StructuralPlaceDeclaration,
+        StructuralStoreDisposition,
+    };
+
+    let has_non_discardable_type = module
+        .types
+        .structural_types
+        .iter()
+        .any(|ty| !ty.no_code_affine_cleanup && !ty.descriptor_cleanup);
+    if !has_non_discardable_type {
+        return Ok((carried, Vec::new()));
+    }
+
+    type Displacement = (
+        OperationId,
+        PlaceId,
+        Vec<StructuralPathSegment>,
+        Option<StructuralFieldId>,
+        semantic_vocabulary::StructuralTypeId,
+        StructuralMultiplicity,
+    );
+
+    let mut per_machine: Vec<(usize, Vec<Displacement>)> = Vec::new();
+    let carried = {
+        let walks = lower::machine_order::ModuleWalks::from_reusable(
+            module,
+            nominal_calls,
+            carried,
+            dirty_in,
+        );
+        for (machine_index, machine) in module.machines.iter().enumerate() {
+            let has_store = machine
+                .operations()
+                .any(|op| matches!(op.kind, OperationKind::StoreStructuralField { .. }));
+            if !has_store {
+                continue;
+            }
+            let Ok(plan) = walks.affine(machine.id).and_then(|walks| walks.plan()) else {
+                continue;
+            };
+            let mut displacements = Vec::new();
+            for &(op_id, disposition) in &plan.stores {
+                if disposition != StructuralStoreDisposition::ReplaceDiscardable {
+                    continue;
+                }
+                let Some(op) = machine.operations().find(|op| op.id == op_id) else {
+                    continue;
+                };
+                let OperationKind::StoreStructuralField {
+                    destination,
+                    path,
+                    field,
+                    value,
+                    ..
+                } = &op.kind
+                else {
+                    continue;
+                };
+                if terminal_semantics::structural_store_value_admitted(
+                    machine,
+                    module.types.structural_types.iter(),
+                    StructuralStoreDisposition::ReplaceDiscardable,
+                    value.place,
+                ) {
+                    continue;
+                }
+                let Some((structural_type, multiplicity)) = machine
+                    .structural_parameters
+                    .iter()
+                    .chain(machine.block_structural_parameters())
+                    .find(|parameter| parameter.place == value.place)
+                    .map(|parameter| (parameter.structural_type, parameter.multiplicity))
+                    .or_else(|| {
+                        machine.operations().find_map(|operation| {
+                            operation
+                                .result
+                                .structural()
+                                .filter(|result| result.place == value.place)
+                                .map(|result| (result.structural_type, result.multiplicity))
+                        })
+                    })
+                else {
+                    continue;
+                };
+                let Some(declaration) = module
+                    .types
+                    .structural_types
+                    .get(structural_type.get().saturating_sub(1) as usize)
+                    .filter(|decl| decl.id == structural_type)
+                else {
+                    continue;
+                };
+                if multiplicity == StructuralMultiplicity::Linear
+                    && declaration.nominal_cleanup.is_none()
+                {
+                    continue;
+                }
+                let is_mutable_borrow_param = machine
+                    .structural_parameters
+                    .iter()
+                    .chain(machine.block_structural_parameters())
+                    .any(|parameter| {
+                        parameter.place == *destination
+                            && parameter.access == StructuralAccess::MutableBorrow
+                    });
+                let crosses_referent = path.contains(&StructuralPathSegment::Referent);
+                if !is_mutable_borrow_param && !crosses_referent {
+                    continue;
+                }
+                displacements.push((
+                    op_id,
+                    *destination,
+                    path.clone(),
+                    *field,
+                    structural_type,
+                    multiplicity,
+                ));
+            }
+            if !displacements.is_empty() {
+                per_machine.push((machine_index, displacements));
+            }
+        }
+        walks.into_reusable()
+    };
+
+    let mut dirty = Vec::new();
+    for (machine_index, displacements) in per_machine {
+        let machine = &mut module.machines[machine_index];
+        let owner = machine.id;
+        let Some(machine_tables) = tables.machines.get_mut(owner) else {
+            continue;
+        };
+        let Some(machine_sources) = sources.get_mut(owner) else {
+            continue;
+        };
+        let mut relocated = Vec::new();
+        for block in &mut machine.blocks {
+            let mut before = ProgramPoint::BlockEntry(block.id);
+            let old = std::mem::take(&mut block.operations);
+            let mut operations = Vec::with_capacity(old.len() + displacements.len());
+            for operation in old {
+                if let Some(&(_, destination, ref path, field, structural_type, multiplicity)) =
+                    displacements
+                        .iter()
+                        .find(|(op_id, ..)| *op_id == operation.id)
+                {
+                    let origin = machine_sources
+                        .operations
+                        .get(operation.id)
+                        .copied()
+                        .unwrap_or(terminal_check_tables::program::SourceOrigin::Unpositioned(
+                            terminal_check_tables::program::Unpositioned::ReferenceLastUse,
+                        ));
+                    let move_op_id = machine_sources.operations.push(origin);
+                    let next_place = u64::try_from(machine.structural_places.len() + 1)
+                        .ok()
+                        .and_then(PlaceId::new)
+                        .ok_or_else(|| Refusal {
+                            reason: RefusalReason::Unsupported,
+                            site: terminal_check_tables::RefusalSite::Machine(
+                                owner,
+                                Construct::Operation(operation.id),
+                            ),
+                            source_span: origin.span(),
+                            detail: "displaced replacement place identity overflows".into(),
+                            obligation: None,
+                        })?;
+                    machine.structural_places.push(StructuralPlaceDeclaration {
+                        id: next_place,
+                        kind: StructuralPlaceKind::OperationResult {
+                            producer: move_op_id,
+                            structural_type,
+                        },
+                    });
+                    let exact = machine_tables.places.push(PlaceRow {
+                        origin: PlaceOrigin::Root(next_place),
+                        children: Vec::new(),
+                    });
+                    let pushed_root = machine_tables.roots.push(exact);
+                    debug_assert_eq!(pushed_root, next_place);
+                    operations.push(Operation::unsuspended(
+                        move_op_id,
+                        OperationResult::Structural(StructuralOperationResult {
+                            place: next_place,
+                            structural_type,
+                            multiplicity,
+                            qualifications: Vec::new(),
+                            projected_qualifications: Vec::new(),
+                            additional_input_qualifications: Vec::new(),
+                            qualification_establishments: Vec::new(),
+                            claims: Vec::new(),
+                        }),
+                        OperationKind::MoveStructuralField {
+                            source: destination,
+                            path: path.clone(),
+                            field,
+                        },
+                    ));
+                    relocated.push((before, ProgramPoint::AfterOperation(move_op_id)));
+                }
+                before = ProgramPoint::AfterOperation(operation.id);
+                operations.push(operation);
+            }
+            block.operations = operations;
+        }
+        if !relocated.is_empty() {
+            relocated.sort_unstable_by_key(|(before, _)| *before);
+            let obligations: Vec<_> = machine_tables
+                .obligations
+                .iter()
+                .filter_map(|(id, row)| {
+                    row.kind
+                        .precedes_execution()
+                        .then(|| {
+                            relocated
+                                .binary_search_by_key(&row.created_at, |(before, _)| *before)
+                                .ok()
+                                .map(|position| (id, relocated[position].1))
+                        })
+                        .flatten()
+                })
+                .collect();
+            for (id, point) in obligations {
+                if let Some(row) = machine_tables.obligations.get_mut(id) {
+                    row.created_at = point;
+                }
+            }
+            for (_, contract) in machine_tables.collection_contracts.iter_mut() {
+                if let Ok(position) =
+                    relocated.binary_search_by_key(&contract.point, |(before, _)| *before)
+                {
+                    contract.point = relocated[position].1;
+                }
+            }
+            dirty.push(machine_index);
+        }
+    }
+    Ok((carried, dirty))
 }

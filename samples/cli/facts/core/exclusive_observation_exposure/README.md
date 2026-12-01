@@ -4,7 +4,7 @@ A saved observation that items[0] is 7 stays provable across a complete, non-wri
 
 The consuming operation is `agree(observed, current)` with `requires observed == current && observed == 7`, after a saved read of `items[0]` on `[7, 1]` and an exclusive call borrowing `items[0]` without storing. Exit 0 means the saved observation remains valid. The reject twin changes only `expose` by adding `slot = 8`, which invalidates the live equality.
 
-Parent outcome: `STATE-LOCAL-VALUE-FRONTIER` (`TASKS.md`). [Invocation contracts](../../../../../wiki/spec/language/state_contracts.md#mutation-and-subject-identity) preserve facts under complete empty summaries. [Mutation frames](../../../../../wiki/spec/language/dependent_values.md#mutation-frames) allow checked implementations to derive narrower frames than their exclusive signature ceiling. Permission to store is not an actual store; unknown effects still use their conservative ceiling.
+Parent outcome: `state-local value frontier` (`TASKS.md`). [Invocation contracts](../../../../../wiki/spec/language/state_contracts.md#mutation-and-subject-identity) preserve facts under complete empty summaries. [Mutation frames](../../../../../wiki/spec/language/dependent_values.md#mutation-frames) allow checked implementations to derive narrower frames than their exclusive signature ceiling. Permission to store is not an actual store; unknown effects still use their conservative ceiling.
 
 ## Baseline and acceptance
 
@@ -40,7 +40,7 @@ history; they do not qualify the current Build configuration repair.
 - **Checked-to-Terminal Psi.** The positive places execute in the Terminal Psi interpreter and agree with native execution. The reject twins fail checking, so they have no Terminal Psi product.
 - **Later realization.** Each positive binds `ProgramEntry` for `windows_x86_64`, `linux_x86_64`, `macos_arm64`, and `linux_arm64`. Current native/Terminal execution evidence is host-specific; bindings alone do not establish execution on the other hosts.
 
-These array-element observations and overlapping-write twins do not close the rest of `STATE-LOCAL-VALUE-FRONTIER`.
+These array-element observations and overlapping-write twins do not close the rest of `state-local value frontier`.
 
 ## Build-owned target-body migration
 

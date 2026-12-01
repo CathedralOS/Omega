@@ -79,7 +79,7 @@ The sample and the fixtures cannot drift apart.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `MATCH-SELECTIVE-LOWERING` (`TASKS.md`): "Lower value dispatch for owned,
+- **Parent outcome:** `match selective lowering` (`TASKS.md`): "Lower value dispatch for owned,
   borrowed and linear results, structural/case/domain patterns and coverage through to native
   execution. Preserve once-only subject evaluation, authored first-match order, selected-arm-only
   execution, exact result/loan origins and death edges." Under *Borrowed joins* the task names

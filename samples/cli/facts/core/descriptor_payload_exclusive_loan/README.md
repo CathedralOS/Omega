@@ -58,7 +58,7 @@ against its twin shows only that one mutation statement.
 
 ## Requirements and Evidence
 
-Owning item: **MATCH-SELECTIVE-LOWERING** in
+Owning item: **match selective lowering** in
 [TASKS.md](../../../../../TASKS.md), whose borrowed-joins
 frontier names case/reference/descriptor-bearing referents as still missing
 and whose acceptance asks for corpus run fixtures for borrowed joins running
@@ -167,7 +167,7 @@ success; the sample loop's next required repair for this row is the
 custody-identity disagreement between a successor machine's owned descriptor
 leaf and the caller's carrier argument at the transition call.
 
-Under MATCH-SELECTIVE-LOWERING, open after this row: write-only joins
+Under match selective lowering, open after this row: write-only joins
 (write-only borrows), runtime-sized element-view selections, ranges,
 computed roots, and join-place reads/projections; borrowing joins that end at
 last use rather than pinning origins through the whole dominated region

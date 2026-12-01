@@ -4,7 +4,7 @@ A match subject call installs a fresh token in the slot it borrows, the selected
 arm's branch-local call takes custody of that installed token or of the other
 token, and every token the arms leave behind is cleaned up exactly once.
 
-Parent: **MATCH-SELECTIVE-LOWERING** in [TASKS.md](../../../../../TASKS.md), the
+Parent: **match selective lowering** in [TASKS.md](../../../../../TASKS.md), the
 affine-custody requirement: branch-local calls, effectful subjects and
 heterogeneous residual custody. The arms' calls take custody, the subject call
 has an effect on storage an arm consumes, and each path leaves a different

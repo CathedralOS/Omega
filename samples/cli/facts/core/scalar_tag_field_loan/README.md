@@ -1,6 +1,6 @@
 # Tagged scalar-field loans
 
-Parent: **REFERENCE-LOCAL-BINDING-ROUTES** in [TASKS.md](../../../../../TASKS.md).
+Parent: **reference local-binding routes** in [TASKS.md](../../../../../TASKS.md).
 This also supplies the ordinary-loan prerequisite exposed while implementing
 **DOMAIN-ACCESS-AUTHORITY** for Cathedral; it does not implement access policy.
 

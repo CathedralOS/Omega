@@ -2,7 +2,7 @@
 
 A returned variant carries the exclusive loan to its original backing; writing 41 through the active payload changes only that backing.
 
-Parent: **STATE-LOCAL-VALUE-FRONTIER**, aggregate construction, replacement and
+Parent: **state-local value frontier**, aggregate construction, replacement and
 reads. This is stored-reference payload transport, not the neighbouring
 `case_payload_exclusive_loan` row's borrow of an ordinary scalar payload.
 [Carried-loan transport](../../../../../wiki/spec/language/lifetimes.md#carried-loan-transport)

@@ -2,7 +2,7 @@
 
 A left operand proved false skips the right-hand bump call: the conjunction is false and the counter stays 0.
 
-Parent outcome: **STATE-LOCAL-VALUE-FRONTIER** (`TASKS.md`), acceptance clause
+Parent outcome: **state-local value frontier** (`TASKS.md`), acceptance clause
 "operands execute left-to-right once, skipped calls never run", under the
 [evaluation schedule](../../../../../wiki/spec/language/expressions.md#evaluation-schedule)
 and [argument and result ordering](../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#argument-and-result-ordering)
@@ -81,4 +81,4 @@ their twins name the copied value, not a skipped call's write.
 
 Open: transition-guard and call-argument occurrences of a skipped right
 operand use the same builder route but are not separately pinned here; the
-remaining `STATE-LOCAL-VALUE-FRONTIER` bullets stay on the board.
+remaining `state-local value frontier` bullets stay on the board.

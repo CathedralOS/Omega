@@ -5,7 +5,7 @@ slot, the join records that write-only loan, and the consumer stores 41 through
 the recorded loan, leaving the unselected slot and the neighbor canaries
 unchanged.
 
-Parent: **MATCH-SELECTIVE-LOWERING** in [TASKS.md](../../../../../TASKS.md), the
+Parent: **match selective lowering** in [TASKS.md](../../../../../TASKS.md), the
 borrowed-join requirement "extend borrowed joins ... to write-only joins". This
 row establishes that requirement only.
 

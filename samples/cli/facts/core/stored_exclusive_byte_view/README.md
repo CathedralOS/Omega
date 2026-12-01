@@ -3,7 +3,7 @@
 An exclusive byte view stored in a fixed array preserves its one-byte extent
 and byte 19 through owned transport.
 
-Parent: **STATE-LOCAL-VALUE-FRONTIER**, aggregate construction, replacement
+Parent: **state-local value frontier**, aggregate construction, replacement
 and reads: nested byte observations below exclusive descriptor arrays.
 This is the missing stored fat-descriptor observation mechanism, not another
 array-size row or permission to copy exclusive access.

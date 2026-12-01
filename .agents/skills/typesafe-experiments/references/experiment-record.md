@@ -2175,7 +2175,7 @@ regression" from "refresh expected rows". Not a tooling decision.
 
 **Board.** 164 items in `TASKS.md`, zero pairs at token-Jaccard ≥0.35 —
 the 2026-09-24 dedup deferral still holds. The measurable defect is item
-size (mean 35 lines, max 163 for `STATE-LOCAL-VALUE-FRONTIER`), which is
+size (mean 35 lines, max 163 for `state-local value frontier`), which is
 run history the board rules forbid, not duplication; a line-count report
 beats a semantic judgment there.
 

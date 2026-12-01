@@ -109,7 +109,7 @@ the record above is the measurement that supersedes them.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `MATCH-SELECTIVE-LOWERING` (`TASKS.md`), whose remaining
+- **Parent outcome:** `match selective lowering` (`TASKS.md`), whose remaining
   borrowed-join acceptance names exactly this witness: "Still missing:
   write-only joins (write-only borrows), case/reference/descriptor-bearing
   referents, runtime-sized element-view selections, ranges, computed roots, and

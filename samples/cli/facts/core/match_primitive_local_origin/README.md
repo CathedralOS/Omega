@@ -78,7 +78,7 @@ fixtures are byte-identical copies of their twins, so sample and fixture cannot 
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `MATCH-SELECTIVE-LOWERING` (`TASKS.md`), whose remaining
+- **Parent outcome:** `match selective lowering` (`TASKS.md`), whose remaining
   borrowed-join acceptance names exactly this witness: "Still missing: …
   primitive-local origins". The exact requirement this row establishes: a match
   join records the selected primitive local as the origin of its result, and a

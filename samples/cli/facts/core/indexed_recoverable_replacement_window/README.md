@@ -3,7 +3,7 @@
 Fact: two consuming transforms repair the same captured element while retaining
 a linear sibling and disjoint scalar storage.
 
-Parent: **BORROWED-STORAGE-RESTORATION** in [TASKS.md](../../../../../TASKS.md).
+Parent: **borrowed-storage restoration** in [TASKS.md](../../../../../TASKS.md).
 The canonical laws are [source windows](../../../../../wiki/spec/language/ownership.md#borrowed-storage-invariant-windows)
 and [Terminal restoration](../../../../../wiki/spec/terminal-psi/ownership.md#borrowed-storage-restoration).
 

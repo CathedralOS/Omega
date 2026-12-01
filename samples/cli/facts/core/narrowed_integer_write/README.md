@@ -3,7 +3,7 @@
 A completed write of 70 through a signed eight-bit field retains its i64 meaning
 and leaves the adjacent byte unchanged.
 
-Owner: **STATE-LOCAL-VALUE-FRONTIER** in [TASKS.md](../../../../../TASKS.md).
+Owner: **state-local value frontier** in [TASKS.md](../../../../../TASKS.md).
 The requirement is ordinary storage and call composition with exact physical
 write-fit obligations. [IntegerAt](../../../../../wiki/spec/layouts/plans.md)
 keeps the semantic carrier: an `i64` loan does not license truncating its writes.

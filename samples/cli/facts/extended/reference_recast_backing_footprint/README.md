@@ -50,7 +50,7 @@ retained parent or call-held operand remains live: it cannot skip that lineage.
 
 ## Requirement and evidence
 
-Owning task: **REFERENCE-LOCAL-BINDING-ROUTES** in [TASKS.md](../../../../../TASKS.md).
+Owning task: **reference local-binding routes** in [TASKS.md](../../../../../TASKS.md).
 This row targets the admitted recast producer's original backing, exact
 formation and full referent footprint through reads, calls and state forwarding.
 It also exercises the original-storage obligation of

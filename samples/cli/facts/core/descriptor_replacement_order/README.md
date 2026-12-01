@@ -2,7 +2,7 @@
 
 Replacing one input-carrier reference retains its new backing and the untouched sibling.
 
-Parent: **STATE-LOCAL-VALUE-FRONTIER**, aggregate construction, replacement
+Parent: **state-local value frontier**, aggregate construction, replacement
 and reads. Assignment captures storage before evaluating its RHS; old-value
 cleanup and the final store use that captured slot and its actual current
 descriptor, not the displaced descriptor's stale ingress identity.

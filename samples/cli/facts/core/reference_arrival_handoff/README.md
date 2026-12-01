@@ -33,7 +33,7 @@ loan is live; it must reject at the pinned borrow-active obligation.
 
 The `cleanup_receiver` variations keep their own pinned rows beside them.
 
-This row covers **MATCH-SELECTIVE-LOWERING** in [TASKS.md](../../../../../TASKS.md):
+This row covers **match selective lowering** in [TASKS.md](../../../../../TASKS.md):
 transport the exact exclusive loan through an arrival, then write through that
 arrival to its original backing. The contracts are
 [reference carriers and custody](../../../../../wiki/spec/language/ownership.md),
@@ -128,7 +128,7 @@ finds no producer for its root.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `MATCH-SELECTIVE-LOWERING` (`TASKS.md`).
+- **Parent outcome:** `match selective lowering` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation, loan exclusivity, arrival handoff lowering, and native realization for moved exclusive references (`@mutable i64`). Specifically:
   1. **Establishment:** Forming an exclusive reference `@mutable value` (or `@mutable backing`, initialized to `17`) and moving that exclusive reference carrier into the receiving binding establishes exclusive write authority to the original backing. Writing `child = 41` (or writing through the receiving binding across each place) mutates the original backing to `41`, without requiring any post-hoc caller equality guard (`transition x == 100`) after the construct completes. Reading through the active loan (or inspecting the mutated backing after loan retirement) proves `observed == 41` directly from the static fact established by the store.
   2. **Identity and lifetime:** The moved exclusive reference names the exact backing storage version of `backing`. Across arrival handoff (and across `cleanup_receiver` variations: ordered markers, rebound source, projected siblings, and state jumps), the loan retains exact backing identity. The move invalidates read and write access through the moved-from source binding until the receiving loan expires; overlapping writes to unrelated storage do not invalidate the carried reference, but concurrent access to `backing` or `original` while the receiving loan is active is statically prohibited.

@@ -12,7 +12,7 @@ This migration belongs to Build-owned target selection in
 `observe` bodies with one ordinary `SelectedFloatObservation` implementation.
 Four explicit Build rows select it through `FloatObservation`. The borrowed
 input, result type, entry requirement and original implementation body remain.
-The broader saved-observation work under `STATE-LOCAL-VALUE-FRONTIER` stays open.
+The broader saved-observation work under `state-local value frontier` stays open.
 
 | Place | Positive | Reject twin |
 | --- | --- | --- |
