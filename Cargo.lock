@@ -1840,6 +1840,8 @@ dependencies = [
  "build-execution",
  "build-model",
  "build-program-launch",
+ "build-time-evaluation",
+ "calling-conventions",
  "compiler",
  "diagnostics",
  "installation-conditions",

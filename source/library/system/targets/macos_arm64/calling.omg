@@ -1,0 +1,13 @@
+use calling.omg as abi;
+use targets/linux_arm64/calling.omg as aapcs64;
+
+// Fixed, nonvariadic Darwin ARM64 C calls (scalars, HFAs, non-HFA integer
+// composites, stack packing, indirect copies, and Apple's x18-reserved clobber
+// set). Shares the AAPCS64 classifier and placer with `is_darwin = true`.
+// https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms
+
+public MacosArm64CCalling satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        |aapcs64|::aapcs64_c_plan(signature, true)
+    }
+}
