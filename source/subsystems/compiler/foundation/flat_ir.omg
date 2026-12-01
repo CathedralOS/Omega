@@ -1015,6 +1015,8 @@ public const IO_WRITE_OUT: u64 = 2;   // __io_write_out(len: u64) -> u64 (requir
 public const IO_IN_GET: u64 = 3;      // __io_in_get(idx: u64) -> u8 (requires idx < 16384)
 public const IO_OUT_SET: u64 = 4;     // __io_out_set(idx: u64, val: u8) -> Unit (requires idx < 16384)
 public const IO_OUT_GET: u64 = 5;     // __io_out_get(idx: u64) -> u8 (requires idx < 16384)
+public const IO_CONSOLE_WRITE: u64 = 6;      // Console::write(slice: @[u8]) -> Unit
+public const IO_CONSOLE_WRITE_LINE: u64 = 7; // Console::write_line(slice: @[u8]) -> Unit
 
 // --- Flat POD records ---
 
@@ -1189,6 +1191,23 @@ machine span_eq_lit_ir(src: @[u8], s: u64, l: u64, lit: @[u8]) -> bool terminate
 // Look up a domain name (e.g. `Wrapping`, `Positive`, `Positive::Small`, or `Carrier::Name`)
 // in `prog.domains[1..=domain_count]`. Prefers an exact `carrier_ty` match when `carrier_ty != 0`,
 // falling back to any matching user domain so the caller can diagnose `CHK_DOMAIN_MISMATCH`.
+public machine domain_carrier_matches(prog: @|arena|::ProgramArena, dom_carrier: u16, base_ty: u16) -> bool terminates? {
+    transition {
+        dom_carrier == 0 || dom_carrier == base_ty -> true,
+        dom_carrier > 26 && dom_carrier < 256 -> check_interned(prog, dom_carrier as u64, base_ty),
+        _ -> false
+    }
+    machine check_interned(prog: @|arena|::ProgramArena, tid: u64, base_ty: u16) -> bool
+    requires tid < 256 terminates? {
+        let k: u8 = prog.types[tid].kind;
+        transition {
+            k == |arena|::TYK_SLICE && base_ty == TY_SLICE -> true,
+            k == |arena|::TYK_ARRAY && (base_ty == TY_ARRAY || base_ty == TY_BORROW || base_ty == TY_BORROW_MUT || base_ty == TY_BORROW_WRITE) -> true,
+            _ -> false
+        }
+    }
+}
+
 public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carrier_ty: u16, ns: u64, nl: u64) -> u8 terminates? {
     let k_wrap: [u8; 8] = "Wrapping";
     let k_sat: [u8; 10] = "Saturating";
@@ -1213,7 +1232,7 @@ public machine lookup_domain_bit(src: @[u8], prog: @|arena|::ProgramArena, carri
         let de: |arena|::DomainEntry = prog.domains[bit];
         let did: u64 = de.decl_id;
         let matched: bool = did > 0 && did < 512 && dom_entry_matches(src, prog, did, de, ns, nl);
-        let exact: bool = matched && (cty == 0 || de.carrier_ty == 0 || de.carrier_ty == cty);
+        let exact: bool = matched && (cty == 0 || domain_carrier_matches(prog, de.carrier_ty, cty));
         let next_fb: u8 = match matched && fallback == 0 { true -> (bit as u8), _ -> fallback };
         transition exact {
             true -> (bit as u8),
