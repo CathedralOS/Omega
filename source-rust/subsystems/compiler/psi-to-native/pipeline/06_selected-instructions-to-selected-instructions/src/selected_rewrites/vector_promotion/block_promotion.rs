@@ -116,6 +116,30 @@ impl<'a> BlockCtx<'a> {
                     }
                     out.push(inst.clone());
                 }
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift } => {
+                    if inst.operands.len() == 2 && *shift < 64 {
+                        let idx = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst)
+                            && !self.multi_def_vregs.contains(&idx)
+                        {
+                            let stride = 1u64 << *shift;
+                            let (root_idx, k) = self
+                                .gpr_linear_offset
+                                .get(&idx)
+                                .copied()
+                                .unwrap_or((idx, 0));
+                            let extra = k.wrapping_mul(stride);
+                            self.gpr_scaled.insert(dst, (root_idx, stride, extra));
+                            if k == 0 {
+                                self.materialized_scaled_mul
+                                    .entry((root_idx, stride))
+                                    .or_insert(dst);
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
                 SelectedInstructionKind::WrappingMultiplyI64 => {
                     if inst.operands.len() == 3 {
                         let lhs = inst.operands[0].virtual_register;
@@ -1112,6 +1136,8 @@ impl<'a> BlockCtx<'a> {
                         SelectedInstructionKind::PackedMulF32x4Reg,
                         self.packed_keys
                             .mul_f32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
                     SelectedInstructionKind::PackedAbsDiffI16x8 => (
                         SelectedInstructionKind::PackedAbsDiffI16x8Reg,
                         self.packed_keys

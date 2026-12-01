@@ -248,6 +248,8 @@ fn declaration(
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
                 | MachineSemanticKind::PackedConcatU8x8
                 | MachineSemanticKind::PackedInterleaveRgBToRgba32
+                | MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
+                | MachineSemanticKind::PackedYuv420Bt601Chroma32
                 | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
         ) {
             MachineMemoryEffect::PackedBinary16BytesV1
@@ -361,6 +363,8 @@ fn declaration(
                 | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
                 | MachineSemanticKind::PackedConcatU8x8
                 | MachineSemanticKind::PackedInterleaveRgBToRgba32
+                | MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
+                | MachineSemanticKind::PackedYuv420Bt601Chroma32
                 | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
                 | MachineSemanticKind::PackedAbsI16x8
                 | MachineSemanticKind::PackedShiftRightArithmeticI16x8
@@ -626,7 +630,11 @@ fn encoded_effects(
         | S::ZeroExtendU32
         | S::BitwiseNotI64
         | S::ExactAddI64Immediate
-        | S::ExactSubtractI64Immediate => plain(vec![0], vec![1]),
+        | S::ExactSubtractI64Immediate
+        | S::ShiftLeftI64Immediate
+        | S::ShiftRightU64Immediate
+        | S::ShiftRightI64Immediate
+        | S::BitwiseAndI64Mask => plain(vec![0], vec![1]),
         S::SaturatingAdd(_)
         | S::SaturatingSubtract(_)
         | S::SaturatingDivide(_)
@@ -709,7 +717,7 @@ fn encoded_effects(
         | S::PackedBitXorU64x2
         | S::PackedAddF32x4
         | S::PackedSubF32x4
-        | S::PackedMulF32x4 => {
+        | S::PackedMulF32x4
         | S::PackedAbsDiffI16x8
         | S::PackedMulI16x8
         | S::PackedTblU8x16
@@ -848,7 +856,7 @@ fn encoded_effects(
         | S::PackedAddF32x4Reg
         | S::PackedSubF32x4Reg
         | S::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
-        S::PackedFmaF32x4Reg => plain(vec![0, 1, 2], vec![3]),
+        S::PackedFmaF32x4Reg | S::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
         | S::PackedAbsDiffI16x8Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
@@ -856,6 +864,7 @@ fn encoded_effects(
         | S::PackedMulI32x4Reg
         | S::PackedSubI32x4Reg => plain(vec![0, 1], vec![2]),
         S::PackedPackI32x4PairToI16x8SaturatingReg
+        | S::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         | S::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
             let mut effects = plain(vec![0, 1], vec![2]);
             effects.implicit_unit_clobbers = units("q31")?;
@@ -894,10 +903,30 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedRgb24ToRgba16
-        | S::PackedRgbaToRgb24_16
-        | S::PackedRgb24ToRgba64
-        | S::PackedRgbaToRgb24_64 => {
+        S::PackedYuv420Bt601Row16ToRgba | S::PackedYuv420Bt601Chroma32 => {
+            let mut effects = memory(
+                vec![0, 1, 2],
+                vec![],
+                MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
+                    left_pointer_operand: 0,
+                    right_pointer_operand: 1,
+                    destination_pointer_operand: 2,
+                },
+            );
+            let mut clobbers = Vec::new();
+            for name in [
+                "x13", "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q3", "q4", "q5",
+                "q6", "q7", "q16", "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25",
+                "q26", "q27", "q28", "q29",
+            ] {
+                clobbers.extend(units(name)?);
+            }
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
+        S::PackedRgb24ToRgba16 | S::PackedRgbaToRgb24_16 => {
             let mut effects = memory(
                 vec![0, 1],
                 vec![],
@@ -910,6 +939,48 @@ fn encoded_effects(
             clobbers.extend(units("q1")?);
             clobbers.extend(units("q2")?);
             clobbers.extend(units("q3")?);
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
+        S::PackedRgb24ToRgba64 => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+            );
+            let mut clobbers = Vec::new();
+            for name in [
+                "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q4", "q5", "q6", "q7",
+                "q16", "q17", "q18", "q19", "q20",
+            ] {
+                clobbers.extend(units(name)?);
+            }
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
+        S::PackedRgbaToRgb24_64 => {
+            let mut effects = memory(
+                vec![0, 1],
+                vec![],
+                MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
+                    source_pointer_operand: 0,
+                    destination_pointer_operand: 1,
+                },
+            );
+            let mut clobbers = Vec::new();
+            for name in [
+                "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q3", "q4", "q5", "q6",
+                "q7", "q16", "q17", "q18", "q20", "q21", "q22", "q23", "q24", "q25",
+            ] {
+                clobbers.extend(units(name)?);
+            }
+            clobbers.sort_unstable();
+            clobbers.dedup();
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
@@ -1070,14 +1141,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedBitXorU64x2
         | MachineSemanticKind::PackedAddF32x4
         | MachineSemanticKind::PackedSubF32x4
-        | MachineSemanticKind::PackedMulF32x4 => MachineSizeKnowledge::ExactBytes(16),
-        MachineSemanticKind::PackedUdotU8x16ToU32x4 | MachineSemanticKind::PackedFmaF32x4 => {
-            MachineSizeKnowledge::ExactBytes(20)
-        }
-        MachineSemanticKind::PackedClmulStepU64x2 => MachineSizeKnowledge::ExactBytes(24),
-        MachineSemanticKind::PackedUdotU8x16ToU32x4Reg | MachineSemanticKind::PackedFmaF32x4Reg => {
-            MachineSizeKnowledge::ExactBytes(8)
-        }
+        | MachineSemanticKind::PackedMulF32x4
         | MachineSemanticKind::PackedAbsDiffI16x8
         | MachineSemanticKind::PackedMulI16x8
         | MachineSemanticKind::PackedTblU8x16
@@ -1088,14 +1152,19 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedInterleaveRgBToRgba32
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => MachineSizeKnowledge::ExactBytes(16),
         MachineSemanticKind::PackedUdotU8x16ToU32x4
+        | MachineSemanticKind::PackedFmaF32x4
         | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             MachineSizeKnowledge::ExactBytes(20)
         }
-        MachineSemanticKind::PackedRgb24ToRgba64 => MachineSizeKnowledge::ExactBytes(44),
-        MachineSemanticKind::PackedRgbaToRgb24_64 => MachineSizeKnowledge::ExactBytes(40),
+        MachineSemanticKind::PackedRgb24ToRgba64 => MachineSizeKnowledge::ExactBytes(152),
+        MachineSemanticKind::PackedRgbaToRgb24_64 => MachineSizeKnowledge::ExactBytes(144),
+        MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => MachineSizeKnowledge::ExactBytes(268),
+        MachineSemanticKind::PackedYuv420Bt601Chroma32 => MachineSizeKnowledge::ExactBytes(32),
         MachineSemanticKind::PackedClmulStepU64x2 => MachineSizeKnowledge::ExactBytes(24),
         MachineSemanticKind::PackedUdotU8x16ToU32x4Reg
+        | MachineSemanticKind::PackedFmaF32x4Reg
+        | MachineSemanticKind::PackedMulAddI32x4Reg
         | MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg => MachineSizeKnowledge::ExactBytes(8),
         MachineSemanticKind::PackedClmulStepU64x2Reg
         | MachineSemanticKind::PackedClmulXorU64x2Reg => MachineSizeKnowledge::ExactBytes(12),
@@ -1117,6 +1186,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
             }
         }
         MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg
+        | MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
             MachineSizeKnowledge::EncoderResolved {
                 minimum_bytes: 8,

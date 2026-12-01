@@ -179,6 +179,8 @@ machine_semantic_kinds! {
     { fixed PackedRgbaToRgb24_16 },
     { fixed PackedConcatU8x8 },
     { fixed PackedInterleaveRgBToRgba32 },
+    { fixed PackedYuv420Bt601Row16ToRgba },
+    { fixed PackedYuv420Bt601Chroma32 },
     { fixed PackedNarrowPairI16x8ToU8x16Saturating },
     { fixed PackedRgb24ToRgba64 },
     { fixed PackedRgbaToRgb24_64 },
@@ -212,6 +214,8 @@ machine_semantic_kinds! {
     { fixed PackedWidenLowI16x8ToI32x4Reg },
     { fixed PackedWidenHighI16x8ToI32x4Reg },
     { fixed PackedInterleaveRgBToRgba32Reg },
+    { fixed PackedMulAddI32x4Reg },
+    { fixed PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg },
     { fixed CopyBytes },
     { fixed BitwiseAndI64 },
     { fixed BitwiseXorI64 },
@@ -242,6 +246,10 @@ machine_semantic_kinds! {
     { fixed ExactSubtractI64 },
     { fixed ExactDivideU64 },
     { fixed ExactSubtractI64Immediate },
+    { fixed ShiftLeftI64Immediate },
+    { fixed ShiftRightU64Immediate },
+    { fixed ShiftRightI64Immediate },
+    { fixed BitwiseAndI64Mask },
     { fixed ConditionalBranchNonZero },
     { fixed ReturnScalar },
     { fixed ReturnUnit },
@@ -497,6 +505,8 @@ pub enum MachineAlternativeFamily {
     PackedRgbaToRgb24_16,
     PackedConcatU8x8,
     PackedInterleaveRgBToRgba32,
+    PackedYuv420Bt601Row16ToRgba,
+    PackedYuv420Bt601Chroma32,
     PackedNarrowPairI16x8ToU8x16Saturating,
     PackedRgb24ToRgba64,
     PackedRgbaToRgb24_64,
@@ -530,6 +540,8 @@ pub enum MachineAlternativeFamily {
     PackedWidenLowI16x8ToI32x4Reg,
     PackedWidenHighI16x8ToI32x4Reg,
     PackedInterleaveRgBToRgba32Reg,
+    PackedMulAddI32x4Reg,
+    PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
     CopyBytes,
     BitwiseAndI64,
     BitwiseXorI64,
@@ -560,6 +572,10 @@ pub enum MachineAlternativeFamily {
     ExactSubtractI64,
     ExactDivideU64,
     ExactSubtractI64Immediate,
+    ShiftLeftI64Immediate,
+    ShiftRightU64Immediate,
+    ShiftRightI64Immediate,
+    BitwiseAndI64Mask,
     ConditionalBranchNonZero,
     ReturnScalar,
     ReturnUnit,
@@ -733,6 +749,12 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedInterleaveRgBToRgba32 => {
                 Self::PackedInterleaveRgBToRgba32
             }
+            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => {
+                Self::PackedYuv420Bt601Row16ToRgba
+            }
+            MachineSemanticKind::PackedYuv420Bt601Chroma32 => {
+                Self::PackedYuv420Bt601Chroma32
+            }
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
                 Self::PackedNarrowPairI16x8ToU8x16Saturating
             }
@@ -788,6 +810,10 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedInterleaveRgBToRgba32Reg => {
                 Self::PackedInterleaveRgBToRgba32Reg
             }
+            MachineSemanticKind::PackedMulAddI32x4Reg => Self::PackedMulAddI32x4Reg,
+            MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
+                Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
+            }
             MachineSemanticKind::CopyBytes => Self::CopyBytes,
             MachineSemanticKind::BitwiseAndI64 => Self::BitwiseAndI64,
             MachineSemanticKind::BitwiseXorI64 => Self::BitwiseXorI64,
@@ -833,6 +859,10 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::SaturatingDivide(carrier) => Self::SaturatingDivide(carrier),
             MachineSemanticKind::SaturatingRemainder(carrier) => Self::SaturatingRemainder(carrier),
             MachineSemanticKind::ExactSubtractI64Immediate => Self::ExactSubtractI64Immediate,
+            MachineSemanticKind::ShiftLeftI64Immediate => Self::ShiftLeftI64Immediate,
+            MachineSemanticKind::ShiftRightU64Immediate => Self::ShiftRightU64Immediate,
+            MachineSemanticKind::ShiftRightI64Immediate => Self::ShiftRightI64Immediate,
+            MachineSemanticKind::BitwiseAndI64Mask => Self::BitwiseAndI64Mask,
             MachineSemanticKind::ConditionalBranchNonZero => Self::ConditionalBranchNonZero,
             MachineSemanticKind::ReturnScalar => Self::ReturnScalar,
             MachineSemanticKind::ReturnUnit => Self::ReturnUnit,

@@ -261,6 +261,8 @@ pub enum SelectedInstructionKind {
     },
     PackedWidenLowI16x8ToI32x4,
     PackedWidenHighI16x8ToI32x4,
+    PackedYuv420Bt601Row16ToRgba,
+    PackedYuv420Bt601Chroma32,
     PackedAbsI16x8,
     PackedLoad128 {
         byte_offset: u32,
@@ -329,6 +331,10 @@ pub enum SelectedInstructionKind {
     PackedWidenHighI16x8ToI32x4Reg,
     PackedInterleaveRgBToRgba32Reg,
     PackedAbsI16x8Reg,
+    PackedMulAddI32x4Reg,
+    PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
+        count: u8,
+    },
     CopyBytes,
     ZeroBytes,
     LoadEncodedScalar,
@@ -501,6 +507,18 @@ pub enum SelectedInstructionKind {
         obligation: ObligationId,
         accepted_fact: AcceptedObligationFactIdentity,
     },
+    ShiftLeftI64Immediate {
+        shift: u8,
+    },
+    ShiftRightU64Immediate {
+        shift: u8,
+    },
+    ShiftRightI64Immediate {
+        shift: u8,
+    },
+    BitwiseAndI64Mask {
+        width: u8,
+    },
     ConditionalBranchNonZero,
     ConditionalBranchU64LessThan,
     ConditionalBranchI64LessThan,
@@ -660,6 +678,8 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
             | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
             | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
+            | $crate::SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba
+            | $crate::SelectedInstructionKind::PackedYuv420Bt601Chroma32
             | $crate::SelectedInstructionKind::PackedAbsI16x8
             | $crate::SelectedInstructionKind::PackedLoad128 { .. }
             | $crate::SelectedInstructionKind::PackedStore128 { .. }
@@ -708,6 +728,10 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
             | $crate::SelectedInstructionKind::PackedInterleaveRgBToRgba32Reg
             | $crate::SelectedInstructionKind::PackedAbsI16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulAddI32x4Reg
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
+                ..
+            }
             | $crate::SelectedInstructionKind::CopyBytes
             | $crate::SelectedInstructionKind::ZeroBytes
             | $crate::SelectedInstructionKind::ScanByteSequence { .. }

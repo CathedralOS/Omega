@@ -165,6 +165,7 @@ pub fn x86_64_selected_constraint_keys(target: NativeTarget) -> Option<SelectedC
             packed_rgba_to_rgb24_16: None,
             packed_concat_u8x8: None,
             packed_interleave_rg_b_to_rgba32: None,
+            packed_yuv420_bt601_row16_to_rgba: None,
             packed_narrow_pair_i16x8_to_u8x16_saturating: None,
             packed_rgb24_to_rgba64: None,
             packed_rgba_to_rgb24_64: None,

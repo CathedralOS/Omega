@@ -455,6 +455,10 @@ macro_rules! effect_tag_arms {
             $enum::PackedWidenLowI16x8ToI32x4Reg => 363,
             $enum::PackedWidenHighI16x8ToI32x4Reg => 364,
             $enum::PackedInterleaveRgBToRgba32Reg => 365,
+            $enum::PackedYuv420Bt601Row16ToRgba => 366,
+            $enum::PackedYuv420Bt601Chroma32 => 373,
+            $enum::PackedMulAddI32x4Reg => 371,
+            $enum::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => 372,
             $enum::CopyBytes => 59,
             $enum::ScanByteSequence => 233,
             $enum::LoadEncodedScalar => 236,
@@ -526,6 +530,10 @@ macro_rules! effect_tag_arms {
                 saturating_family_tag(SaturatingOperation::Remainder, carrier) as u16
             }
             $enum::ExactAddI64Immediate => 4,
+            $enum::ShiftLeftI64Immediate => 367,
+            $enum::ShiftRightU64Immediate => 368,
+            $enum::ShiftRightI64Immediate => 369,
+            $enum::BitwiseAndI64Mask => 370,
             $enum::ExactSubtractI64 => 5,
             $enum::ConditionalBranchNonZero => 6,
             $enum::ReturnScalar => 7,

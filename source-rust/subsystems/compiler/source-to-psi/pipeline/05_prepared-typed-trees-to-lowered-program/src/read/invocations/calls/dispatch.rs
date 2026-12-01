@@ -286,6 +286,16 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating,
                 )
             }
+            PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba,
+                )
+            }
+            PackedIntegerPrimitive::Yuv420Bt601Chroma32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::Yuv420Bt601Chroma32,
+                )
+            }
             PackedIntegerPrimitive::Rgb24ToRgba64 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::Rgb24ToRgba64,

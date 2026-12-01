@@ -574,6 +574,32 @@ pub(crate) fn encode_unchecked(
         Kind::ExactSubtractI64Immediate { immediate, .. } => {
             append_lea_imm(&mut bytes, regs[0], regs[1], -(u12(immediate)? as i32));
         }
+        Kind::ShiftLeftI64Immediate { shift }
+        | Kind::ShiftRightU64Immediate { shift }
+        | Kind::ShiftRightI64Immediate { shift } => {
+            if !(1..=63).contains(&shift) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            if regs[1] != regs[0] {
+                rr64(&mut bytes, 0x89, regs[0], regs[1]);
+            }
+            let ext = match kind {
+                Kind::ShiftLeftI64Immediate { .. } => 4,
+                Kind::ShiftRightU64Immediate { .. } => 5,
+                _ => 7,
+            };
+            bytes.extend([rex64(0, 0, regs[1]), 0xc1, modrm(3, ext, regs[1]), shift]);
+        }
+        Kind::BitwiseAndI64Mask { width } => {
+            if !(1..=31).contains(&width) {
+                return Err(Error::EncodedFormMismatch);
+            }
+            if regs[1] != regs[0] {
+                rr64(&mut bytes, 0x89, regs[0], regs[1]);
+            }
+            bytes.extend([rex64(0, 0, regs[1]), 0x81, modrm(3, 4, regs[1])]);
+            bytes.extend(((1u32 << width) - 1).to_le_bytes());
+        }
         Kind::ExactSubtractI64 { .. } | Kind::WrappingSubtractI64 => match alternative.variant {
             0 => append_self_clear(&mut bytes, regs[2]),
             1 => rr64(&mut bytes, 0x29, regs[1], regs[2]),

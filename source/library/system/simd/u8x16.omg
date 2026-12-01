@@ -56,10 +56,18 @@ public machine interleave_rg_b_rgba32(rg: @|simd|::Lanes<u8, 16>, b: @|simd|::La
     asm { vinterleave_rg_b_rgba32 destination, rg.values, b.values }
 }
 
-public machine rgb24_to_rgba64(source: @[u8; 192], destination: @mutable [u8; 256]) {
+public machine rgb24_to_rgba64(source: @[u8; 49152], destination: @mutable [u8; 65536]) {
     asm { vrgb24_to_rgba64 destination, source }
 }
 
-public machine rgba_to_rgb24_64(source: @[u8; 256], destination: @mutable [u8; 192]) {
+public machine rgba_to_rgb24_64(source: @[u8; 65536], destination: @mutable [u8; 49152]) {
     asm { vrgba_to_rgb24_64 destination, source }
+}
+
+public machine yuv420_bt601_chroma32(cb64: @[u8; 64], cr64: @[u8; 64], destination: @mutable [u8; 128]) {
+    asm { vyuv420_bt601_chroma32 destination, cb64, cr64 }
+}
+
+public machine yuv420_bt601_row64_to_rgba(y256: @[u8; 256], cbcr128: @[u8; 128], destination: @mutable [u8; 1024]) {
+    asm { vyuv420_bt601_row64_to_rgba destination, y256, cbcr128 }
 }

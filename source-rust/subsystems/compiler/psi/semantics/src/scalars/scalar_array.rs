@@ -4,6 +4,7 @@ use terminal_psi::{StructuralTypeDeclaration, StructuralTypeShape};
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum PackedArrayRole {
     Input,
+    RightInput,
     Result,
 }
 
@@ -19,23 +20,41 @@ pub fn packed_integer_array_type<'types>(
             WrappingAddU8x16 | BitXorU64x2 | ClmulStepU64x2 | ShuffleBytesU8x16 | BitOrU8x16,
             _,
         )
-        | (UdotU8x16ToU32x4 | InterleaveRgBToRgba32, PackedArrayRole::Input)
+        | (
+            UdotU8x16ToU32x4 | InterleaveRgBToRgba32,
+            PackedArrayRole::Input | PackedArrayRole::RightInput,
+        )
         | (ConcatU8x8 | NarrowPairI16x8ToU8x16Saturating, PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 8, 16)
         }
-        (ConcatU8x8, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 8),
+        (ConcatU8x8, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+            (IntegerSign::Unsigned, 8, 8)
+        }
         (InterleaveRgBToRgba32, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 32),
+        (Yuv420Bt601Row16ToRgba, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 256),
+        (Yuv420Bt601Row16ToRgba, PackedArrayRole::RightInput) => (IntegerSign::Unsigned, 8, 128),
+        (Yuv420Bt601Row16ToRgba, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 1024),
+        (Yuv420Bt601Chroma32, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+            (IntegerSign::Unsigned, 8, 64)
+        }
+        (Yuv420Bt601Chroma32, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 128),
         (WrappingAddU32x4, _) | (UdotU8x16ToU32x4, PackedArrayRole::Result) => {
             (IntegerSign::Unsigned, 32, 4)
         }
         (WrappingAddI32x4 | WrappingMulI32x4 | WrappingSubI32x4, _)
-        | (PackI32x4PairToI16x8Saturating, PackedArrayRole::Input) => (IntegerSign::Signed, 32, 4),
+        | (
+            PackI32x4PairToI16x8Saturating,
+            PackedArrayRole::Input | PackedArrayRole::RightInput,
+        ) => (IntegerSign::Signed, 32, 4),
         (
             WrappingAddI16x8 | WrappingSubI16x8 | MinI16x8 | CmpGtI16x8 | BitAndI16x8
             | BitAndNotI16x8 | AbsDiffI16x8 | WrappingMulI16x8,
             _,
         )
-        | (NarrowPairI16x8ToU8x16Saturating, PackedArrayRole::Input)
+        | (
+            NarrowPairI16x8ToU8x16Saturating,
+            PackedArrayRole::Input | PackedArrayRole::RightInput,
+        )
         | (PackI32x4PairToI16x8Saturating, PackedArrayRole::Result) => {
             (IntegerSign::Signed, 16, 8)
         }
@@ -92,16 +111,19 @@ pub fn packed_integer_unary_array_type<'types>(
         | (RgbaToRgb24_16, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 48),
         (Rgb24ToRgba16, PackedArrayRole::Result)
         | (RgbaToRgb24_16, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 64),
-        (Rgb24ToRgba64, PackedArrayRole::Input)
-        | (RgbaToRgb24_64, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 192),
+        (Rgb24ToRgba64, PackedArrayRole::Input | PackedArrayRole::RightInput)
+        | (RgbaToRgb24_64, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 49152),
         (Rgb24ToRgba64, PackedArrayRole::Result)
-        | (RgbaToRgb24_64, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 256),
+        | (RgbaToRgb24_64, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
+            (IntegerSign::Unsigned, 8, 65536)
+        }
         (
             ShiftRightArithmeticI16x8 { .. }
             | ShiftRightArithmeticI32x4 { .. }
             | RoundingShiftRightArithmeticI32x4 { .. },
             _,
-        ) => return None,
+        )
+        | (_, PackedArrayRole::RightInput) => return None,
     };
     packed_array_lane_type(types, root, sign, bits, lanes)
 }

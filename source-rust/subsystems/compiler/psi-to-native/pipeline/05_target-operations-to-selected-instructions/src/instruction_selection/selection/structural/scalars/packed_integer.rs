@@ -229,13 +229,30 @@ pub(crate) fn emit(
                         .packed_narrow_pair_i16x8_to_u8x16_saturating
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba => (
+                    SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_yuv420_bt601_row16_to_rgba
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::Yuv420Bt601Chroma32 => (
+                    SelectedInstructionKind::PackedYuv420Bt601Chroma32,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_yuv420_bt601_row16_to_rgba
+                        .ok_or_else(invalid)?,
+                ),
             };
-            let input_bytes = if matches!(operation, PackedIntegerBinaryOperation::ConcatU8x8) {
-                8
-            } else {
-                16
+            let (left_bytes, right_bytes) = match operation {
+                PackedIntegerBinaryOperation::ConcatU8x8 => (8, 8),
+                PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba => (256, 128),
+                PackedIntegerBinaryOperation::Yuv420Bt601Chroma32 => (64, 64),
+                _ => (16, 16),
             };
-            (result, vec![(left, input_bytes), (right, input_bytes)], kind, key)
+            (result, vec![(left, left_bytes), (right, right_bytes)], kind, key)
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary {
             result,
@@ -359,7 +376,7 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerUnaryOperation::Rgb24ToRgba64 => (
-                    192,
+                    49152,
                     SelectedInstructionKind::PackedRgb24ToRgba64,
                     builder
                         .constraints
@@ -368,7 +385,7 @@ pub(crate) fn emit(
                         .ok_or_else(invalid)?,
                 ),
                 PackedIntegerUnaryOperation::RgbaToRgb24_64 => (
-                    256,
+                    65536,
                     SelectedInstructionKind::PackedRgbaToRgb24_64,
                     builder
                         .constraints
@@ -482,18 +499,23 @@ pub(crate) fn emit(
         .map_err(|_| invalid())?;
     let mut operands = Vec::with_capacity(4);
     let mut reads = Vec::with_capacity(2);
-    for (argument, expected_bytes) in input_specs {
+    for (index, (argument, expected_bytes)) in input_specs.into_iter().enumerate() {
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
         let (_, selected) =
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
                 .ok_or_else(invalid)?;
         match &row.kind {
             LegalizedScalarInstructionKind::PackedIntegerBinary { operation, .. } => {
+                let role = if index == 1 {
+                    PackedArrayRole::RightInput
+                } else {
+                    PackedArrayRole::Input
+                };
                 if terminal_semantics::packed_integer_array_type(
                     geometry.iter(),
                     selected.id,
                     *operation,
-                    PackedArrayRole::Input,
+                    role,
                 )
                 .is_none()
                 {

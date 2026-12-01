@@ -330,6 +330,10 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedInterleaveRgBToRgba32 => {
                 return self.rows.packed_interleave_rg_b_to_rgba32;
             }
+            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
+            | MachineSemanticKind::PackedYuv420Bt601Chroma32 => {
+                return self.rows.packed_yuv420_bt601_row16_to_rgba;
+            }
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
                 return self.rows.packed_narrow_pair_i16x8_to_u8x16_saturating;
             }
@@ -448,6 +452,10 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedInterleaveRgBToRgba32Reg => {
                 return self.rows.packed_interleave_rg_b_to_rgba32_reg;
             }
+            MachineSemanticKind::PackedMulAddI32x4Reg => return self.rows.packed_fma_f32x4_reg,
+            MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
+                return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating_reg;
+            }
             MachineSemanticKind::CopyBytes => return self.rows.copy_bytes,
             MachineSemanticKind::ZeroBytes => return self.rows.zero_bytes,
             MachineSemanticKind::ScanByteSequence => return self.rows.scan_byte_sequence,
@@ -514,7 +522,11 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::BitwiseAndI64 => self.rows.subtract_i64,
             MachineSemanticKind::BitwiseOrI64 => self.rows.subtract_i64,
             MachineSemanticKind::BitwiseXorI64 => self.rows.subtract_i64,
-            MachineSemanticKind::BitwiseNotI64 => self.rows.copy_i64,
+            MachineSemanticKind::BitwiseNotI64
+            | MachineSemanticKind::ShiftLeftI64Immediate
+            | MachineSemanticKind::ShiftRightU64Immediate
+            | MachineSemanticKind::ShiftRightI64Immediate
+            | MachineSemanticKind::BitwiseAndI64Mask => self.rows.copy_i64,
             MachineSemanticKind::ExactAddI64Immediate => self.rows.add_i64_immediate,
             MachineSemanticKind::ExactSubtractI64 => self.rows.subtract_i64,
             MachineSemanticKind::WrappingSubtractI64 => self.rows.subtract_i64,

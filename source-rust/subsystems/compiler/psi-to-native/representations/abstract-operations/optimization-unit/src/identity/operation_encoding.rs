@@ -257,6 +257,8 @@ field!(
         semantic_vocabulary::PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => {
             bytes.u8(22)
         }
+        semantic_vocabulary::PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba => bytes.u8(23),
+        semantic_vocabulary::PackedIntegerBinaryOperation::Yuv420Bt601Chroma32 => bytes.u8(24),
     }
 );
 field!(

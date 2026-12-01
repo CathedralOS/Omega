@@ -105,11 +105,20 @@ fn packed_integer_immediates_round_trip_and_invalid_indices_are_refused() {
         binary(PackI32x4PairToI16x8Saturating),
         binary(ConcatU8x8),
         binary(InterleaveRgBToRgba32),
+        binary(Yuv420Bt601Row16ToRgba),
+        binary(NarrowPairI16x8ToU8x16Saturating),
+        binary(Yuv420Bt601Chroma32),
         unary(ShiftRightArithmeticI32x4 { count: 15 }),
+        unary(RoundingShiftRightArithmeticI32x4 { count: 15 }),
         unary(WidenI16x4ToI32x4),
+        unary(WidenLowI16x8ToI32x4),
+        unary(WidenHighI16x8ToI32x4),
         unary(NarrowI32x4ToI16x4Saturating),
         unary(Rgb24ToRgba16),
         unary(RgbaToRgb24_16),
+        unary(Rgb24ToRgba64),
+        unary(RgbaToRgb24_64),
+        unary(WidenDupU8x4ToI16x8),
     ] {
         let encoded = bytes(kind.clone());
         assert_eq!(

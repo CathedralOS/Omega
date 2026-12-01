@@ -186,6 +186,20 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
         Kind::CompareI64 => (Fam::CompareI64, S::CmpReg),
         Kind::ExactAddI64Immediate { immediate, .. } => (Fam::ExactAddI64Immediate, S::Rri12(0x9100_0000, immediate)),
         Kind::ExactSubtractI64Immediate { immediate, .. } => (Fam::ExactSubtractI64Immediate, S::Rri12(0xd100_0000, immediate)),
+        Kind::ShiftLeftI64Immediate { shift } if (1..=63).contains(&shift) => {
+            let immr = u32::from(64 - shift);
+            let imms = u32::from(63 - shift);
+            (Fam::ShiftLeftI64Immediate, S::Rr(0xd340_0000 | (immr << 16) | (imms << 10)))
+        }
+        Kind::ShiftRightU64Immediate { shift } if (1..=63).contains(&shift) => {
+            (Fam::ShiftRightU64Immediate, S::Rr(0xd340_fc00 | (u32::from(shift) << 16)))
+        }
+        Kind::ShiftRightI64Immediate { shift } if (1..=63).contains(&shift) => {
+            (Fam::ShiftRightI64Immediate, S::Rr(0x9340_fc00 | (u32::from(shift) << 16)))
+        }
+        Kind::BitwiseAndI64Mask { width } if (1..=63).contains(&width) => {
+            (Fam::BitwiseAndI64Mask, S::Rr(0x9240_0000 | (u32::from(width - 1) << 10)))
+        }
         Kind::ByteViewAddress => (Fam::ByteViewAddress, S::Rrr(0x8b00_0000)),
         Kind::WrappingAddI64 => (Fam::WrappingAddI64, S::Rrr(0x8b00_0000)),
         Kind::ExactAddI64 { .. } => (Fam::ExactAddI64, S::Rrr(0x8b00_0000)),

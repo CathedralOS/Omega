@@ -274,6 +274,7 @@ pub fn target_register_environment_identity(
         selected_keys.packed_rgba_to_rgb24_16,
         selected_keys.packed_concat_u8x8,
         selected_keys.packed_interleave_rg_b_to_rgba32,
+        selected_keys.packed_yuv420_bt601_row16_to_rgba,
         selected_keys.packed_narrow_pair_i16x8_to_u8x16_saturating,
         selected_keys.packed_rgb24_to_rgba64,
         selected_keys.packed_rgba_to_rgb24_64,

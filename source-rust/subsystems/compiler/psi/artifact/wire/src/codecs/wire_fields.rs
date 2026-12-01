@@ -225,6 +225,8 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             ConcatU8x8 => writer.u8(20),
             InterleaveRgBToRgba32 => writer.u8(21),
             NarrowPairI16x8ToU8x16Saturating => writer.u8(22),
+            Yuv420Bt601Row16ToRgba => writer.u8(23),
+            Yuv420Bt601Chroma32 => writer.u8(24),
         }
         Ok(())
     }
@@ -264,6 +266,8 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             20 => ConcatU8x8,
             21 => InterleaveRgBToRgba32,
             22 => NarrowPairI16x8ToU8x16Saturating,
+            23 => Yuv420Bt601Row16ToRgba,
+            24 => Yuv420Bt601Chroma32,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }

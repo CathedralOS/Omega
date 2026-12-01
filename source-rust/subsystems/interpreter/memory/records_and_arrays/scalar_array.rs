@@ -823,7 +823,9 @@ impl TerminalExecution<'_> {
         if let OperationKind::PackedIntegerBinary {
             operation:
                 op @ (PackedIntegerBinaryOperation::ConcatU8x8
-                | PackedIntegerBinaryOperation::InterleaveRgBToRgba32),
+                | PackedIntegerBinaryOperation::InterleaveRgBToRgba32
+                | PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba
+                | PackedIntegerBinaryOperation::Yuv420Bt601Chroma32),
             left,
             right,
         } = &operation.kind
@@ -843,21 +845,61 @@ impl TerminalExecution<'_> {
                     PackedArrayRole::Input,
                 )
             };
+            let right_check = |ty| {
+                terminal_semantics::packed_integer_array_type(
+                    types.values(),
+                    ty,
+                    *op,
+                    PackedArrayRole::RightInput,
+                )
+            };
             let out_vals: Vec<u64> = match op {
                 PackedIntegerBinaryOperation::ConcatU8x8 => {
                     let l: [u64; 8] = self.packed_input_u64_lanes(left, input_check)?;
-                    let r: [u64; 8] = self.packed_input_u64_lanes(right, input_check)?;
+                    let r: [u64; 8] = self.packed_input_u64_lanes(right, right_check)?;
                     l.into_iter().chain(r).collect()
                 }
                 PackedIntegerBinaryOperation::InterleaveRgBToRgba32 => {
                     let rg: [u64; 16] = self.packed_input_u64_lanes(left, input_check)?;
-                    let b: [u64; 16] = self.packed_input_u64_lanes(right, input_check)?;
+                    let b: [u64; 16] = self.packed_input_u64_lanes(right, right_check)?;
                     let mut v = Vec::with_capacity(32);
                     for i in 0..8 {
                         v.push(rg[i] & 0xFF);
                         v.push(rg[i + 8] & 0xFF);
                         v.push(b[i] & 0xFF);
                         v.push(255);
+                    }
+                    v
+                }
+                PackedIntegerBinaryOperation::Yuv420Bt601Chroma32 => {
+                    let cb: [u64; 64] = self.packed_input_u64_lanes(left, input_check)?;
+                    let cr: [u64; 64] = self.packed_input_u64_lanes(right, right_check)?;
+                    cb.into_iter().chain(cr).collect()
+                }
+                PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba => {
+                    let y: [u64; 256] = self.packed_input_u64_lanes(left, input_check)?;
+                    let cbcr: [u64; 128] = self.packed_input_u64_lanes(right, right_check)?;
+                    let mut v = Vec::with_capacity(1024);
+                    for row in 0..2 {
+                        for i in 0..128 {
+                            let yy = ((y[row * 128 + i] as i16).wrapping_sub(16)).wrapping_mul(37);
+                            let u = (cbcr[i / 2] as i16).wrapping_sub(128);
+                            let vr = (cbcr[64 + i / 2] as i16).wrapping_sub(128);
+                            let r = (yy.wrapping_add(vr.wrapping_mul(51)).wrapping_add(16) >> 5)
+                                .clamp(0, 255) as u64;
+                            let g = (yy
+                                .wrapping_sub(u.wrapping_mul(13))
+                                .wrapping_sub(vr.wrapping_mul(26))
+                                .wrapping_add(16)
+                                >> 5)
+                                .clamp(0, 255) as u64;
+                            let b = (yy.wrapping_add(u.wrapping_mul(65)).wrapping_add(16) >> 5)
+                                .clamp(0, 255) as u64;
+                            v.push(r);
+                            v.push(g);
+                            v.push(b);
+                            v.push(255);
+                        }
                     }
                     v
                 }
@@ -963,9 +1005,9 @@ impl TerminalExecution<'_> {
                     v
                 }
                 PackedIntegerUnaryOperation::Rgb24ToRgba64 => {
-                    let src: [u64; 192] = self.packed_input_u64_lanes(input, input_check)?;
-                    let mut v = Vec::with_capacity(256);
-                    for i in 0..64 {
+                    let src: [u64; 49152] = self.packed_input_u64_lanes(input, input_check)?;
+                    let mut v = Vec::with_capacity(65536);
+                    for i in 0..16384 {
                         v.push(src[i * 3] & 0xFF);
                         v.push(src[i * 3 + 1] & 0xFF);
                         v.push(src[i * 3 + 2] & 0xFF);
@@ -974,9 +1016,9 @@ impl TerminalExecution<'_> {
                     v
                 }
                 PackedIntegerUnaryOperation::RgbaToRgb24_64 => {
-                    let src: [u64; 256] = self.packed_input_u64_lanes(input, input_check)?;
-                    let mut v = Vec::with_capacity(192);
-                    for i in 0..64 {
+                    let src: [u64; 65536] = self.packed_input_u64_lanes(input, input_check)?;
+                    let mut v = Vec::with_capacity(49152);
+                    for i in 0..16384 {
                         v.push(src[i * 4] & 0xFF);
                         v.push(src[i * 4 + 1] & 0xFF);
                         v.push(src[i * 4 + 2] & 0xFF);
@@ -1259,7 +1301,9 @@ fn packed_binary_lanes(
         | PackI32x4PairToI16x8Saturating
         | ConcatU8x8
         | InterleaveRgBToRgba32
-        | NarrowPairI16x8ToU8x16Saturating => {
+        | NarrowPairI16x8ToU8x16Saturating
+        | Yuv420Bt601Row16ToRgba
+        | Yuv420Bt601Chroma32 => {
             return Err(malformed());
         }
     })

@@ -342,6 +342,8 @@ pub const AARCH64_PACKED_WIDEN_HIGH_I16X8_TO_I32X4_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1051);
 pub const AARCH64_PACKED_INTERLEAVE_RG_B_TO_RGBA32_REG: RegisterConstraintKey =
     RegisterConstraintKey::instruction(1052);
+pub const AARCH64_PACKED_YUV420_BT601_ROW16_TO_RGBA: RegisterConstraintKey =
+    RegisterConstraintKey::instruction(1053);
 
 pub const AARCH64_STORE: RegisterConstraintKey = RegisterConstraintKey::instruction(15);
 
@@ -354,7 +356,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 214] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 215] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -569,6 +571,7 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 214] = 
     AARCH64_PACKED_WIDEN_LOW_I16X8_TO_I32X4_REG,
     AARCH64_PACKED_WIDEN_HIGH_I16X8_TO_I32X4_REG,
     AARCH64_PACKED_INTERLEAVE_RG_B_TO_RGBA32_REG,
+    AARCH64_PACKED_YUV420_BT601_ROW16_TO_RGBA,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

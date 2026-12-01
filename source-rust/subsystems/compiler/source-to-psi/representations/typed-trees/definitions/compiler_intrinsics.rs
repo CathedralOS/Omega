@@ -773,9 +773,11 @@ fn packed_integer_header(
         | PackedIntegerPrimitive::InterleaveRgBToRgba32 => (u8_atom, 16),
         PackedIntegerPrimitive::ConcatU8x8 => (u8_atom, 8),
         PackedIntegerPrimitive::Rgb24ToRgba16 => (u8_atom, 48),
-        PackedIntegerPrimitive::RgbaToRgb24_16 => (u8_atom, 64),
-        PackedIntegerPrimitive::Rgb24ToRgba64 => (u8_atom, 192),
-        PackedIntegerPrimitive::RgbaToRgb24_64 => (u8_atom, 256),
+        PackedIntegerPrimitive::RgbaToRgb24_16
+        | PackedIntegerPrimitive::Yuv420Bt601Chroma32 => (u8_atom, 64),
+        PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba => (u8_atom, 256),
+        PackedIntegerPrimitive::Rgb24ToRgba64 => (u8_atom, 49152),
+        PackedIntegerPrimitive::RgbaToRgb24_64 => (u8_atom, 65536),
         PackedIntegerPrimitive::WrappingAddU32x4 => (u32_atom, 4),
         PackedIntegerPrimitive::AddF32x4
         | PackedIntegerPrimitive::SubF32x4
@@ -806,8 +808,10 @@ fn packed_integer_header(
         PackedIntegerPrimitive::InterleaveRgBToRgba32 => (u8_atom, 32),
         PackedIntegerPrimitive::Rgb24ToRgba16 => (u8_atom, 64),
         PackedIntegerPrimitive::RgbaToRgb24_16 => (u8_atom, 48),
-        PackedIntegerPrimitive::Rgb24ToRgba64 => (u8_atom, 256),
-        PackedIntegerPrimitive::RgbaToRgb24_64 => (u8_atom, 192),
+        PackedIntegerPrimitive::Rgb24ToRgba64 => (u8_atom, 65536),
+        PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba => (u8_atom, 1024),
+        PackedIntegerPrimitive::Yuv420Bt601Chroma32 => (u8_atom, 128),
+        PackedIntegerPrimitive::RgbaToRgb24_64 => (u8_atom, 49152),
         PackedIntegerPrimitive::WrappingAddU32x4 | PackedIntegerPrimitive::UdotU8x16ToU32x4 => {
             (u32_atom, 4)
         }
@@ -855,7 +859,14 @@ fn packed_integer_header(
                 ordinal,
             };
             let retained = table.operand_lifetimes(formal.type_reference);
-            lane_array(*referee, input, input_lanes)
+            let expected_lanes = if ordinal == 1
+                && matches!(primitive, PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba)
+            {
+                128
+            } else {
+                input_lanes
+            };
+            lane_array(*referee, input, expected_lanes)
                 && (!owner.is_valid() || owner == machine.symbol)
                 && (retained.is_empty() || retained == [expected])
                 && crate::source_state::type_identity::lifetime_parameter_identity(

@@ -485,18 +485,23 @@ pub(crate) fn lower_operation(
                 *operation,
                 terminal_semantics::PackedArrayRole::Result,
             ).ok_or_else(invalid)?;
-            for source in [left, right] {
+            for (index, source) in [left, right].into_iter().enumerate() {
                 let root = live.structural_observation_type(function, source.place).ok_or_else(invalid)?;
                 let (_, selected) = terminal_semantics::canonical_static_projection(
                     types.values().copied(), root, &source.path,
                 ).ok_or_else(invalid)?;
+                let role = if index == 1 {
+                    terminal_semantics::PackedArrayRole::RightInput
+                } else {
+                    terminal_semantics::PackedArrayRole::Input
+                };
                 if source.access != terminal_psi::StructuralAccess::SharedBorrow
                     || source.place == result.place
                     || terminal_semantics::packed_integer_array_type(
                         types.values().copied(),
                         selected.id,
                         *operation,
-                        terminal_semantics::PackedArrayRole::Input,
+                        role,
                     )
                     .is_none()
                 {

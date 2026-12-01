@@ -40,6 +40,10 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | ExactMultiplyI64 { .. }
         | ExactAddI64Immediate { .. }
         | ExactSubtractI64Immediate { .. }
+        | ShiftLeftI64Immediate { .. }
+        | ShiftRightU64Immediate { .. }
+        | ShiftRightI64Immediate { .. }
+        | BitwiseAndI64Mask { .. }
         | SaturatingAdd { .. }
         | WrappingAddI64
         | WrappingSubtractI64
@@ -113,7 +117,9 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedSubI32x4Reg
         | PackedPackI32x4PairToI16x8SaturatingReg
         | PackedNarrowPairI16x8ToU8x16SaturatingReg
-        | PackedWidenDupU8x4ToI16x8Reg => UnrosteredReach::Private,
+        | PackedWidenDupU8x4ToI16x8Reg
+        | PackedMulAddI32x4Reg
+        | PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. } => UnrosteredReach::Private,
         Store { .. }
         | StorePacked { .. }
         | Store64 { .. }
@@ -145,6 +151,8 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedRgbaToRgb24_16
         | PackedConcatU8x8
         | PackedInterleaveRgBToRgba32
+        | PackedYuv420Bt601Row16ToRgba
+        | PackedYuv420Bt601Chroma32
         | PackedNarrowPairI16x8ToU8x16Saturating
         | PackedRgb24ToRgba64
         | PackedRgbaToRgb24_64

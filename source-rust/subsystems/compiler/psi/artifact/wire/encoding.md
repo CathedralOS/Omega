@@ -1274,15 +1274,29 @@ signed 16-bit minimum (4), signed 16-bit greater-than mask (5), bitwise
 128-bit and (6), bitwise 128-bit and-not (7, computing `(!left) & right`),
 wrapping 32-bit unsigned addition (8), unsigned 16-byte dot product to four
 32-bit unsigned lanes (9), bitwise 128-bit xor over two 64-bit lanes (10),
-or carryless 64-bit multiply fold over two 64-bit lanes (11).
+carryless 64-bit multiply fold over two 64-bit lanes (11), signed 16-bit
+absolute difference (12), wrapping 16-bit multiplication (13), 16-byte table
+shuffle (14), bitwise 128-bit or over 16 bytes (15), wrapping 32-bit signed
+addition (16), wrapping 32-bit signed multiplication (17), wrapping 32-bit
+signed subtraction (18), saturating narrowing of two `i32x4` inputs to
+`i16x8` (19), concatenation of two `u8x8` inputs to `u8x16` (20), RG+B
+interleave to 32-byte RGBA (21), fused BT.601 YUV420 2-row luma+chroma to
+1024-byte RGBA (22), saturating narrowing of two `i16x8` inputs to `u8x16`
+(23), or packing 64-byte Cb and Cr rows into a 128-byte chroma pair (24).
 A shuffle encodes eight index bytes in result order. Indices 0 through 7
 select from the left input and indices 8 through 15 select from the right.
-Tag 143 selects arithmetic right shift (0, followed by a count byte from 0
-through 15), 8-byte widening (1), 8-byte saturating narrowing (2),
+Tag 143 selects arithmetic right shift of `i16x8` (0, followed by a count byte
+from 0 through 15), 8-byte widening (1), 8-byte saturating narrowing (2),
 zero-extended 4-word load (3), 4-byte widening (4), 4-byte saturating
-narrowing (5), or 8-word saturating/wrapping absolute value (6). Selectors
-0, 1, 3, 4, and 6 produce eight 16-bit lanes and selector 2 produces eight
-unsigned bytes; selector 5 produces four unsigned bytes.
+narrowing (5), 8-word wrapping absolute value (6), arithmetic right shift of
+`i32x4` (7, followed by a count byte from 0 through 31), 4-word signed
+widening to `i32x4` (8), 4-dword saturating narrowing to `i16x4` (9), 16-pixel
+RGB24-to-RGBA expansion (10), 16-pixel RGBA-to-RGB24 packing (11), 16384-pixel
+RGB24-to-RGBA expansion (12), 16384-pixel RGBA-to-RGB24 packing (13), 4-byte
+widening with horizontal duplication to `i16x8` (14), rounding arithmetic
+right shift of `i32x4` (15, followed by a count byte from 0 through 31), low
+4-word widening of `i16x8` to `i32x4` (16), or high 4-word widening of `i16x8`
+to `i32x4` (17).
 
 An element descriptor source in tags 81 and 92 is encoded as the existing
 nonzero place ID when selecting a whole descriptor. A zero `u64` introduces

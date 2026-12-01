@@ -706,6 +706,10 @@ fn promote_function(
 
     let multi_def_vregs_pre = collect_multi_def_vregs(function);
     cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
+    if cleanup::fold_boolean_branches(function, &multi_def_vregs_pre) {
+        cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
+    }
+    cleanup::thread_empty_jump_blocks(function);
     let empty_non_escaping = HashMap::new();
     let empty_folded = HashSet::new();
     dce_and_copy_prop(
@@ -839,6 +843,18 @@ fn promote_function(
         &multi_def_vregs,
         &folded_ext_load_ids,
     );
+
+    // AArch64 NEON register-level fusion (mla.4s, sqrshrn/sqrshrn2) runs after
+    // dead local stores are eliminated so promoted vregs have single-use counts.
+    if cleanup::fuse_neon_reg_ops(function, environment, packed_keys, &multi_def_vregs) {
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &non_escaping_by_block,
+            &multi_def_vregs,
+            &folded_ext_load_ids,
+        );
+    }
 
     // Map any deleted external Load64 halves onto their replacement PackedLoad* instruction.
     if !folded_ext_load_groups.is_empty() {

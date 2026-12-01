@@ -478,6 +478,18 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::ExactSubtractI64Immediate { .. } => {
             MachineSemanticKind::ExactSubtractI64Immediate
         }
+        SelectedInstructionKind::ShiftLeftI64Immediate { .. } => {
+            MachineSemanticKind::ShiftLeftI64Immediate
+        }
+        SelectedInstructionKind::ShiftRightU64Immediate { .. } => {
+            MachineSemanticKind::ShiftRightU64Immediate
+        }
+        SelectedInstructionKind::ShiftRightI64Immediate { .. } => {
+            MachineSemanticKind::ShiftRightI64Immediate
+        }
+        SelectedInstructionKind::BitwiseAndI64Mask { .. } => {
+            MachineSemanticKind::BitwiseAndI64Mask
+        }
         SelectedInstructionKind::ExactMultiplyI64 { .. } => MachineSemanticKind::ExactMultiplyI64,
         SelectedInstructionKind::ExactRemainderU64 { .. } => MachineSemanticKind::ExactRemainderU64,
         SelectedInstructionKind::WrappingSubtractI64 => MachineSemanticKind::WrappingSubtractI64,
@@ -596,6 +608,12 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedInterleaveRgBToRgba32 => {
             MachineSemanticKind::PackedInterleaveRgBToRgba32
         }
+        SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba => {
+            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
+        }
+        SelectedInstructionKind::PackedYuv420Bt601Chroma32 => {
+            MachineSemanticKind::PackedYuv420Bt601Chroma32
+        }
         SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
         }
@@ -709,6 +727,10 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
             MachineSemanticKind::PackedInterleaveRgBToRgba32Reg
         }
         SelectedInstructionKind::PackedAbsI16x8Reg => MachineSemanticKind::PackedAbsI16x8Reg,
+        SelectedInstructionKind::PackedMulAddI32x4Reg => MachineSemanticKind::PackedMulAddI32x4Reg,
+        SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. } => {
+            MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
+        }
         SelectedInstructionKind::CopyBytes => MachineSemanticKind::CopyBytes,
         SelectedInstructionKind::LoadEncodedScalar => MachineSemanticKind::LoadEncodedScalar,
         SelectedInstructionKind::StoreEncodedScalar => MachineSemanticKind::StoreEncodedScalar,

@@ -170,6 +170,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub packed_rgba_to_rgb24_16: Option<RegisterConstraintKey>,
     pub packed_concat_u8x8: Option<RegisterConstraintKey>,
     pub packed_interleave_rg_b_to_rgba32: Option<RegisterConstraintKey>,
+    pub packed_yuv420_bt601_row16_to_rgba: Option<RegisterConstraintKey>,
     pub packed_narrow_pair_i16x8_to_u8x16_saturating: Option<RegisterConstraintKey>,
     pub packed_rgb24_to_rgba64: Option<RegisterConstraintKey>,
     pub packed_rgba_to_rgb24_64: Option<RegisterConstraintKey>,

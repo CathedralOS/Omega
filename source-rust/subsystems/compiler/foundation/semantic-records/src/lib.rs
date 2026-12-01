@@ -56,6 +56,8 @@ pub enum PackedIntegerBinaryOperation {
     ConcatU8x8,
     InterleaveRgBToRgba32,
     NarrowPairI16x8ToU8x16Saturating,
+    Yuv420Bt601Row16ToRgba,
+    Yuv420Bt601Chroma32,
 }
 
 /// One read-only packed array produces a fresh fixed array.

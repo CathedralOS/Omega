@@ -49,6 +49,8 @@ macro_rules! declared_semantics {
             | Semantic::PackedRgbaToRgb24_16
             | Semantic::PackedConcatU8x8
             | Semantic::PackedInterleaveRgBToRgba32
+            | Semantic::PackedYuv420Bt601Row16ToRgba
+            | Semantic::PackedYuv420Bt601Chroma32
             | Semantic::PackedNarrowPairI16x8ToU8x16Saturating
             | Semantic::PackedRgb24ToRgba64
             | Semantic::PackedRgbaToRgb24_64
@@ -138,7 +140,7 @@ pub(super) fn declaration(
         | Semantic::PackedClmulStepU64x2
         | Semantic::PackedAddF32x4
         | Semantic::PackedSubF32x4
-        | Semantic::PackedMulF32x4 => (
+        | Semantic::PackedMulF32x4
         | Semantic::PackedAbsDiffI16x8
         | Semantic::PackedMulI16x8
         | Semantic::PackedTblU8x16
@@ -148,6 +150,8 @@ pub(super) fn declaration(
         | Semantic::PackedPackI32x4PairToI16x8Saturating
         | Semantic::PackedConcatU8x8
         | Semantic::PackedInterleaveRgBToRgba32
+        | Semantic::PackedYuv420Bt601Row16ToRgba
+        | Semantic::PackedYuv420Bt601Chroma32
         | Semantic::PackedNarrowPairI16x8ToU8x16Saturating => (
             MachineMemoryEffect::PackedBinary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
