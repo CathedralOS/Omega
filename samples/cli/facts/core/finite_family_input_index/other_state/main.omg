@@ -72,7 +72,7 @@ requires width == 16 || width == 32
     transition {
         _ -> next(create(selected, width, @mutable observed), observed, expected_marker, width, expected_branch)
     }
-    machine next(item: Indexed<16>, observed: [u32; 5], expected_marker: u32, selected_width: u32, expected_branch: u32) {
+    machine next(item: Indexed<16>, observed: [u32; 5], expected_marker: u32, selected_width: u32, expected_branch: u32) crashes? Trap {
         check(item);
         check_observations(@observed, expected_marker, selected_width, expected_branch);
     }

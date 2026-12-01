@@ -58,7 +58,7 @@ machine check(item: Indexed<16>) crashes? Trap {
 boundary trait InputIndexRelay {
     machine relay(selected: FamilyRow, width: u32, observations: @mutable [u32; 5]) -> Indexed<16>
     requires width == 16 || width == 32
-    reaches none;
+    reaches none invokes selected;
 }
 
 PortableInputIndexRelay satisfies InputIndexRelay {
@@ -80,7 +80,7 @@ machine check_observations(observed: @[u32; 5], expected_marker: u32, expected_w
 }
 machine transport(selected: FamilyRow, width: u32, expected_marker: u32, expected_branch: u32) crashes? Trap
 requires width == 16 || width == 32
-reaches none invokes InputIndexRelay
+reaches none invokes InputIndexRelay invokes selected
 {
     let mutable observed: [u32; 5] = [0, 0, 0, 0, 0];
     check(InputIndexRelay::relay(selected, width, @mutable observed));
