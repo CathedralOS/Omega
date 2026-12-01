@@ -29,7 +29,7 @@ ReadField satisfies FieldReader {
     ensures result >= 100
     {
         let observed: u64 = input.owned.value as -StoredValue;
-        |drop|::drop(input.owned);
+        |drop|::drop(input.owned as -Token::Owned);
         observed
     }
 }
