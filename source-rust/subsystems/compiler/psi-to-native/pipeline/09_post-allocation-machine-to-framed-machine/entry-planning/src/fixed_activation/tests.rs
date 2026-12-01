@@ -17,13 +17,13 @@ fn retained_control_and_payloads_end_before_the_aligned_worker_stack() {
             layout.stack_bottom,
             layout.stack_top
         ),
-        (192, 216, 224, 352)
+        (208, 232, 240, 368)
     );
-    assert!(layout.fits(0x1000, 352));
-    assert!(!layout.fits(0x1000, 351));
-    assert!(!layout.fits(0x1008, 352));
-    assert!(!layout.fits(u64::MAX - 15, 352));
-    assert!(layout.fits(0x1008, 360));
+    assert!(layout.fits(0x1000, 368));
+    assert!(!layout.fits(0x1000, 367));
+    assert!(!layout.fits(0x1008, 368));
+    assert!(!layout.fits(u64::MAX - 15, 368));
+    assert!(layout.fits(0x1008, 376));
     assert!(!layout.fits(0x1000, u64::MAX));
     assert!(
         FixedActivationLayout::pack(

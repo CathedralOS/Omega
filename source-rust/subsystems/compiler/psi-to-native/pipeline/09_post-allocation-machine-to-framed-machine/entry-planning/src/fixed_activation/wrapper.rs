@@ -1,6 +1,6 @@
 //! Translate the authenticated, ordinary caller ABI to the private transfer
 //! protocol. Neither case numbers nor payload positions are inferred here.
-use super::plan_transfer;
+use super::plan_transfer_for_storage;
 use crate::bridge_values::{Encoding, ValueStorage, WordLocation, value_storage};
 use calling_conventions::{CallingPolicy, MachineRegister as R, ValueClass};
 use physical_recipes::fixed_activation::{FixedCall, FixedCallPlan, FixedControlLayout};
@@ -9,6 +9,7 @@ use target_vocabulary::{
     FixedActivationAction as Action, FixedCallFrame as Frame, FixedCase, FixedField,
     NormalizedForeignCallBinding,
 };
+use terminal_psi::TerminalActivationStorage;
 
 type Result<T> = std::result::Result<T, &'static str>;
 type Home = (u32, u32);
@@ -76,19 +77,22 @@ pub fn plan_call(
     }
     let frame = Frame::for_binding(binding).ok_or("invalid fixed activation ABI frame")?;
     let worker = match fixed.action {
-        action if action.prepares_split() => None,
-        Action::Prepare { worker, .. } | Action::Step { worker, .. } => Some(worker),
+        Action::Prepare {
+            storage, worker, ..
+        } => Some((worker, storage)),
+        Action::Step { worker, .. } => Some((worker, TerminalActivationStorage::Fixed)),
+        Action::StepSplit { worker, .. } => Some((worker, TerminalActivationStorage::Split)),
         _ => None,
     };
     let mut transfer = None;
     let mut entry_bridge = None;
-    if let Some(worker) = worker {
+    if let Some((worker, storage)) = worker {
         let entry = crate::callable_entry::plan_fixed_worker_entry(body, worker, installations)
             .map_err(|_| "fixed worker has no callable physical entry")?;
-        if matches!(fixed.action, Action::Step { .. }) {
+        if matches!(fixed.action, Action::Step { .. } | Action::StepSplit { .. }) {
             entry_bridge = entry.clone().into_parts().bridge;
         }
-        transfer = Some(plan_transfer(body, entry)?.1);
+        transfer = Some(plan_transfer_for_storage(body, entry, storage)?.1);
     }
     let (model, scratch, address_scratch) = match architecture {
         target::Architecture::X86_64 => (
@@ -115,6 +119,7 @@ pub fn plan_call(
     let mut before = Ops::new(architecture);
     let mut zero = Ops::new(architecture);
     let mut nonzero = None;
+    let mut rejected_branch = None;
     let mut finish = Ops::new(architecture);
     let call = &binding.boundary_entry_plan.call;
     let inputs = call
@@ -220,6 +225,71 @@ pub fn plan_call(
             let suspended = nonzero.insert(Ops::new(architecture));
             wrap.tag(suspended, tag, parked)?;
             wrap.field(suspended, parked.fields[0], *owner)?;
+            wrap.tag(&mut zero, tag, returned)?;
+            let data = transfer.as_ref().ok_or(TRANSPORT)?.transfer();
+            let result = wrap.destination(returned.fields[0])?;
+            if result.1 != data.result_bytes {
+                return Err("worker return width differs from its checked outcome");
+            }
+            enc.copy_indirect_at(
+                &mut zero,
+                result.0,
+                owner.0,
+                data.result_offset,
+                result.1,
+                true,
+            )
+            .map_err(|_| TRANSPORT)?;
+            let backing = wrap.destination(returned.fields[1])?;
+            if backing.1 != 16 {
+                return Err("returned backing is not a complete mutable slice");
+            }
+            enc.copy_indirect_at(&mut zero, backing.0, owner.0, control.backing_base, 8, true)
+                .map_err(|_| TRANSPORT)?;
+            enc.copy_indirect_at(
+                &mut zero,
+                backing.0 + 8,
+                owner.0,
+                control.backing_length,
+                8,
+                true,
+            )
+            .map_err(|_| TRANSPORT)?;
+        }
+        Action::StepSplit {
+            tag,
+            returned,
+            parked,
+            rejected,
+            ..
+        } => {
+            let [owner, execution] = frame.inputs.as_slice() else {
+                return Err(TRANSPORT);
+            };
+            if owner.1 != 8 {
+                return Err(TRANSPORT);
+            }
+            if matches!(
+                call.parameters[1].shape.class,
+                ValueClass::BorrowedReference
+            ) {
+                if execution.1 != 8 || call.parameters[1].shape.byte_size != 16 {
+                    return Err(TRANSPORT);
+                }
+                enc.copy_indirect(&mut before, frame.backing, execution.0, 16, true)
+                    .map_err(|_| TRANSPORT)?;
+            } else {
+                wrap.copy(&mut before, *execution, (frame.backing, 16))?;
+            }
+            wrap.load(&mut before, helper_abi.args[0], owner.0)?;
+            wrap.load(&mut before, helper_abi.args[1], frame.backing)?;
+            wrap.load(&mut before, helper_abi.args[2], frame.backing + 8)?;
+            let suspended = nonzero.insert(Ops::new(architecture));
+            wrap.tag(suspended, tag, parked)?;
+            wrap.field(suspended, parked.fields[0], *owner)?;
+            let refused = rejected_branch.insert(Ops::new(architecture));
+            wrap.tag(refused, tag, rejected)?;
+            wrap.field(refused, rejected.fields[0], *owner)?;
             wrap.tag(&mut zero, tag, returned)?;
             let data = transfer.as_ref().ok_or(TRANSPORT)?.transfer();
             let result = wrap.destination(returned.fields[0])?;
@@ -425,6 +495,7 @@ pub fn plan_call(
             before,
             zero,
             nonzero,
+            rejected: rejected_branch,
             finish,
             transfer,
             entry_bridge,

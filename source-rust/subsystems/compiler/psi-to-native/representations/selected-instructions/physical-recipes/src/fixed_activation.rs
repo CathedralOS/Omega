@@ -48,7 +48,8 @@ pub const PHASE: u32 = REPLY_SIZE + WORD;
 pub const BACKING_BASE: u32 = PHASE + WORD;
 pub const LEASE_PAYLOAD: u32 = BACKING_BASE + WORD;
 pub const LEASE_TAG: u32 = LEASE_PAYLOAD + WORD;
-pub const CONTROL_BYTES: u32 = LEASE_TAG + WORD;
+pub const EXECUTION_STACK_TOP: u32 = LEASE_TAG + WORD;
+pub const CONTROL_BYTES: u32 = EXECUTION_STACK_TOP + WORD;
 
 /// Target-specific control-block layout inside the aligned activation header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +65,7 @@ pub struct FixedControlLayout {
     pub backing_base: u32,
     pub lease_payload: u32,
     pub lease_tag: u32,
+    pub execution_stack_top: u32,
     pub control_bytes: u32,
     /// Offset within a context block for MXCSR (x86-64) or FPCR (AArch64).
     pub fp_control_offset: u32,
@@ -105,7 +107,8 @@ impl FixedControlLayout {
         let backing_base = phase + WORD;
         let lease_payload = backing_base + WORD;
         let lease_tag = lease_payload + WORD;
-        let control_bytes = lease_tag + WORD;
+        let execution_stack_top = lease_tag + WORD;
+        let control_bytes = execution_stack_top + WORD;
         Self {
             caller_context,
             worker_context,
@@ -118,6 +121,7 @@ impl FixedControlLayout {
             backing_base,
             lease_payload,
             lease_tag,
+            execution_stack_top,
             control_bytes,
             fp_control_offset,
             vector_offset,
@@ -139,18 +143,32 @@ pub enum Phase {
 /// Its linked entry accepts the owner's address and writes back the result.
 pub type FixedTransferPlan<Origin> = crate::PhysicalRecipe<Origin, FixedTransfer>;
 
+/// One call edge from a suspending (`may_suspend`) frame into a non-suspending
+/// callee that switches to borrowed execution backing under `Split`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SplitSwitchSite {
+    pub caller: semantic_vocabulary::MachineId,
+    pub callee: semantic_vocabulary::MachineId,
+    pub outgoing_copy_bytes: u32,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FixedTransfer {
     pub target: target::NativeTarget,
     pub psi: terminal_psi::TerminalPsiIdentity,
+    pub storage: terminal_psi::TerminalActivationStorage,
     pub worker: semantic_vocabulary::MachineId,
+    pub root_may_suspend: bool,
     pub stack_top: u32,
     pub alignment: u32,
+    pub execution_stack_bytes: u32,
+    pub execution_alignment: u32,
     pub argument_offset: u32,
     pub argument_bytes: u32,
     pub result_offset: u32,
     pub result_bytes: u32,
     pub job: post_allocation_machine::adapters::AdapterInstructions,
+    pub split_switches: Vec<SplitSwitchSite>,
 }
 
 impl<Origin> FixedTransferPlan<Origin> {
@@ -159,8 +177,10 @@ impl<Origin> FixedTransferPlan<Origin> {
     }
 }
 
-/// The two post-call sequences differ only when the core operation returns a
-/// tagged outcome. The nonzero path is Ready for prepare/resume and Parked for step.
+/// The post-call sequences differ when the core operation returns a tagged
+/// outcome: `zero` is Returned (step) or Rejected/Mismatch (prepare/resume),
+/// `nonzero` is Parked (step) or Ready (prepare/resume), and `rejected` is the
+/// third outcome (`2`) when `step_split` refuses undersized execution backing.
 pub struct FixedCall<Origin> {
     pub target: target::NativeTarget,
     pub physical_identity: [u8; 32],
@@ -169,6 +189,7 @@ pub struct FixedCall<Origin> {
     pub before: post_allocation_machine::adapters::AdapterInstructions,
     pub zero: post_allocation_machine::adapters::AdapterInstructions,
     pub nonzero: Option<post_allocation_machine::adapters::AdapterInstructions>,
+    pub rejected: Option<post_allocation_machine::adapters::AdapterInstructions>,
     pub finish: post_allocation_machine::adapters::AdapterInstructions,
     pub transfer: Option<FixedTransferPlan<Origin>>,
     pub entry_bridge: Option<crate::native_entry_bridge::NativeEntryBridgePlan<Origin>>,

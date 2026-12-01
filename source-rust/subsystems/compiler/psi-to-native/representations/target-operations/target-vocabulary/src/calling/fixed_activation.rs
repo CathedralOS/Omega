@@ -43,6 +43,17 @@ pub enum FixedActivationAction {
         /// Suspended owner.
         parked: FixedCase<1>,
     },
+    StepSplit {
+        worker: MachineId,
+        progress: bool,
+        tag: FixedField,
+        /// Returned value and complete original retained backing loan.
+        returned: FixedCase<2>,
+        /// Suspended owner.
+        parked: FixedCase<1>,
+        /// Unchanged ready owner when borrowed execution backing is too small.
+        rejected: FixedCase<1>,
+    },
     Park {
         anchor: FixedField,
         reply_type: terminal_psi::TerminalIdentityIndex,
@@ -107,6 +118,10 @@ impl FixedActivationAction {
                 progress: false, ..
             } => ActivationOperation::StepFixed,
             Self::Step { progress: true, .. } => ActivationOperation::StepFixedProgress,
+            Self::StepSplit {
+                progress: false, ..
+            } => ActivationOperation::StepSplit,
+            Self::StepSplit { progress: true, .. } => ActivationOperation::StepSplitProgress,
             Self::Park { .. } => ActivationOperation::Park,
             Self::Resume { .. } => ActivationOperation::Resume,
             Self::ParkLease { mode: 1, .. } => ActivationOperation::ParkShared,
@@ -216,6 +231,22 @@ impl FixedActivationCall {
                 field(bytes, tag);
                 case(bytes, returned);
                 case(bytes, parked);
+            }
+            Action::StepSplit {
+                worker,
+                progress,
+                tag,
+                returned,
+                parked,
+                rejected,
+            } => {
+                bytes.push(8);
+                bytes.push(u8::from(progress));
+                bytes.extend_from_slice(&worker.get().to_le_bytes());
+                field(bytes, tag);
+                case(bytes, returned);
+                case(bytes, parked);
+                case(bytes, rejected);
             }
             Action::Park {
                 anchor,

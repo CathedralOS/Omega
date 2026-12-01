@@ -196,16 +196,30 @@ pub(crate) fn rejoin_fixed_activation(
         return Err("fixed call differs from its authenticated core declaration");
     }
     let selected = match call.action {
-        Action::Prepare { worker, .. } => Some((
-            worker,
-            activation::prepare_shape(module, declaration)?.selected,
-        )),
+        Action::Prepare {
+            storage, worker, ..
+        } => {
+            let entry = activation::prepare_shape(module, declaration)?.selected;
+            if entry.storage != storage {
+                return Err("activation prepare storage differs from its checked plan");
+            }
+            Some((worker, entry))
+        }
         Action::Step { worker, .. } => {
             let preparation = activation::preparation_for(module, declaration)?;
-            Some((
-                worker,
-                activation::step_shape(module, declaration, preparation)?.selected,
-            ))
+            let entry = activation::step_shape(module, declaration, preparation)?.selected;
+            if entry.storage != terminal_psi::TerminalActivationStorage::Fixed {
+                return Err("step_fixed targets a non-Fixed activation plan");
+            }
+            Some((worker, entry))
+        }
+        Action::StepSplit { worker, .. } => {
+            let preparation = activation::preparation_for(module, declaration)?;
+            let entry = activation::step_shape(module, declaration, preparation)?.selected;
+            if entry.storage != terminal_psi::TerminalActivationStorage::Split {
+                return Err("step_split targets a non-Split activation plan");
+            }
+            Some((worker, entry))
         }
         Action::Park { reply_type, .. } => {
             if reply_type != activation::park_shape(module, declaration)?.reply {
@@ -284,10 +298,7 @@ pub(crate) fn rejoin_fixed_activation(
             Some((worker, shape.selected))
         }
     };
-    if selected.is_some_and(|(worker, entry)| {
-        entry.entry_machine != worker
-            || entry.storage != terminal_psi::TerminalActivationStorage::Fixed
-    }) {
+    if selected.is_some_and(|(worker, entry)| entry.entry_machine != worker) {
         return Err("fixed call differs from the worker selected by its preparation");
     }
     Ok(execution)
