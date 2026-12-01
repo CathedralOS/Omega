@@ -495,7 +495,14 @@ pub fn from_typed_operator<'program>(
         }],
         declaration: Arc::new(ServiceSurface {
             trait_name: requirement_identity,
-            receiver_applications: Vec::new(),
+            receiver_applications: vec![service_surface::ServiceReceiverApplication {
+                application: requirement_identity,
+                trait_name: requirement_identity,
+                trait_package_identity: program.symbols.symbol_package_identity(operator.symbol),
+                argument_identities: Vec::new(),
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: vec![requirement_identity],
+            }],
             trait_package_identity: program.symbols.symbol_package_identity(operator.symbol),
             methods: vec![ServiceMethod {
                 completion: boundary_requirement_completion(program, operator.symbol),
@@ -650,6 +657,11 @@ pub fn project_boundary_machine_schema<'program>(
         parameters,
         &mut identities,
     );
+    let trait_name = if requirement.spelling.is_some() {
+        requirement_identity_id
+    } else {
+        identities.intern(&requirement_path)
+    };
     Ok(ProjectedServiceSurface {
         program,
         schema,
@@ -659,13 +671,16 @@ pub fn project_boundary_machine_schema<'program>(
             symbol: requirement.symbol,
         }],
         declaration: Arc::new(ServiceSurface {
-            trait_name: if requirement.spelling.is_some() {
-                requirement_identity_id
-            } else {
-                identities.intern(&requirement_path)
-            },
+            trait_name,
             trait_package_identity: package_identity,
-            receiver_applications: Vec::new(),
+            receiver_applications: vec![service_surface::ServiceReceiverApplication {
+                application: requirement_identity_id,
+                trait_name,
+                trait_package_identity: package_identity,
+                argument_identities: Vec::new(),
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: vec![requirement_identity_id],
+            }],
             methods: vec![ServiceMethod {
                 completion: boundary_requirement_completion(program, requirement.symbol),
                 name: method_name.to_owned(),
