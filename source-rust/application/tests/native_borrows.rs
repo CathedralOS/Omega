@@ -116,7 +116,7 @@ machine store_byte(location: address) {
     let byte: @mutable u8 = |native|::borrow_mutable_at::<u8>(location);
     $byte = 71u8;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable owned: u8 = 19u8;
     let location: address = address_of(@owned);
     let before: u8 = read_byte(location);
@@ -126,7 +126,7 @@ machine main() crashes Trap {
         true -> done(), false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
 
@@ -139,12 +139,12 @@ machine change(byte: @u8) {
     let writable: @mutable u8 = |native|::upgrade_mutability::<u8>(byte);
     $writable = 31u8;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable owned: u8 = 17u8;
     change(@owned);
     transition owned == 31u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
 
@@ -156,11 +156,11 @@ machine reset(location: address) {
     let destination: @mutable TYPE = |native|::borrow_mutable_at::<TYPE>(location);
     $destination = NEW;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable value: TYPE = OLD;
     reset(address_of(@value));
     transition MATCH { true -> {}, false -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     for (ty, original, replacement, verify) in [
         (
@@ -234,11 +234,11 @@ machine inspect(location: address) -> u8 {{
     let byte: {binding} = |native|::{op}::<u8>(location);
     $byte
 }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let mutable owned: u8 = 45u8;
     transition inspect(address_of(@owned)) == 45u8 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}"#
     )
 }
@@ -302,12 +302,12 @@ machine choose<'out>(location: address) -> @'out u8 {
     let address = [
         wrapper,
         r#"
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let local: u8 = 29u8;
     let byte: @u8 = choose(address_of(@local));
     transition $byte == 29u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#,
     ]
@@ -450,7 +450,7 @@ machine read(location: address) -> u32 {
     let counter: @Counter = |native|::borrow_at::<Counter>(location);
     counter.count
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable owned: Counter = Counter { first: 11u8, count: 35u32, last: 91u8 };
     let location: address = address_of(@owned);
     update(location);
@@ -459,7 +459,7 @@ machine main() crashes Trap {
         true -> done(), false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     Program::new(source, &[READ, WRITE]).assert_native_returns();
@@ -591,12 +591,12 @@ machine element(location: address) -> u64 {
     let array: @[u64; 2] = |native|::borrow_at::<[u64; 2]>(location);
     array[1u64]
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let values: [u64; 2] = [19u64, 31u64];
     let raw: address = address_of(@values);
     let table: Table = Table { tag: 3u8, pointer: raw };
     transition element(field(address_of(@table))) == 31u64 { true -> {}, false -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     Program::new(source, &[READ]).assert_native_returns();
 }
@@ -613,7 +613,7 @@ machine retarget(location: address, destination: address) {
     let pointer: @mutable address = |native|::borrow_mutable_at::<address>(location);
     $pointer = destination;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u8 = 19u8;
     let second: u8 = 31u8;
     let mutable pointer: address = address_of(@first);
@@ -623,7 +623,7 @@ machine main() crashes Trap {
     transition before == 19u8 && after == 31u8 && first == 19u8 && second == 31u8 {
         true -> {}, false -> wrong()
     }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     Program::new(source, &[READ, WRITE]).assert_native_returns();
     let shared = source.replace(
@@ -641,7 +641,7 @@ machine main() crashes Trap {
 #[test]
 fn a_derived_address_writes_only_the_middle_byte_of_an_owned_array() {
     let source = r#"
-machine change(base: address) crashes Trap {
+machine change(base: address) crashes? Trap {
     transition base <= 9223372036854775807 { true -> store(base), false -> wrong() }
     machine store(base: address)
     requires base <= 9223372036854775807
@@ -650,16 +650,16 @@ machine change(base: address) crashes Trap {
         let byte: @mutable u8 = |native|::borrow_mutable_at::<u8>(middle);
         $byte = 83u8;
     }
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 3] = [11u8, 23u8, 47u8];
     change(address_of(@bytes[0u64]));
     transition bytes[0u64] == 11u8 && bytes[1u64] == 83u8 && bytes[2u64] == 47u8 {
         true -> done(), false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     Program::new(source, &[READ, WRITE]).assert_native_returns();
@@ -918,11 +918,11 @@ fn upgraded_window_source(element: &str, first: u32, second: u32, change: &str) 
 machine upgraded(shared: @[{element}]) -> @mutable [{element}] {{
     |native|::upgrade_mutability::<[{element}]>(shared)
 }}
-machine forward(shared: @[{element}]) crashes Trap {{
+machine forward(shared: @[{element}]) crashes? Trap {{
     let writable: @mutable [{element}] = |native|::upgrade_mutability::<[{element}]>(shared);
     mark(writable);
 }}
-machine mark(window: @mutable [{element}]) crashes Trap {{
+machine mark(window: @mutable [{element}]) crashes? Trap {{
     transition window.length == 2u64 {{ true -> store(window), false -> wrong() }}
     machine store(window: @mutable [{element}])
     requires window.length == 2u64
@@ -930,9 +930,9 @@ machine mark(window: @mutable [{element}]) crashes Trap {{
         window[0u64] = {first}{element};
         window[1u64] = {second}{element};
     }}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let mutable items: [{element}; 4] = [11{element}, 23{element}, 47{element}, 59{element}];
     {change}
     transition items[0u64] == 11{element} && items[1u64] == {first}{element}
@@ -940,7 +940,7 @@ machine main() crashes Trap {{
         true -> done(), false -> wrong()
     }}
     machine done() {{}}
-    machine wrong() crashes Trap {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}
 "#
     )
@@ -950,11 +950,11 @@ machine main() crashes Trap {{
 fn a_runtime_selected_writer_can_upgrade_its_callers_window() {
     for (element, first, second) in [("u8", 71, 83), ("u32", 65538, 131075)] {
         let source = upgraded_window_source(element, first, second, "edit(@items[1..3]);").replace(
-            "machine main() crashes Trap {",
-            "machine main() crashes Trap { run(forward); }\nmachine run(edit: Edit) crashes Trap {",
+            "machine main() crashes? Trap {",
+            "machine main() crashes? Trap { run(forward); }\nmachine run(edit: Edit) crashes? Trap {",
         );
         let source = format!(
-            "data Edit = machine(window: @[{element}]) reaches |native|::BorrowMutabilityUpgrade crashes Trap;\n{source}"
+            "data Edit = machine(window: @[{element}]) reaches |native|::BorrowMutabilityUpgrade crashes? Trap;\n{source}"
         );
         let program = Program::new(&source, &[UPGRADE]);
         program.assert_native_returns();
@@ -1013,13 +1013,13 @@ machine leaf(location: address) -> u8 {
 }
 machine indirect(location: address) -> u8 { further(location) }
 machine further(location: address) -> u8 { leaf(location) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u8 = 49u8;
     let direct: u8 = leaf(address_of(@value));
     let nested: u8 = indirect(address_of(@value));
     transition direct == nested { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let denied = Program::new(source, &[]).check();
     let message = report(&denied);

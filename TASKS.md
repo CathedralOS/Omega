@@ -28,7 +28,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Finish const-expression closure, package projection, calling policies and Omega-written frontend evidence-binder parity.
   - Qualify `positional_implementation_binder`/`open_const_implementation`/`open_record_const_implementation`/`named_conformance_dispatch`/`generic_calling_policy`/`domain_selected_cleanup` on all hosts.
   - Keep live loans and their backing valid across suspension.
-  - Migrate remaining attached machines in samples, targets and system fixtures with their original execution oracles.
 
 - **OWNED-ACTIVATIONS.** Expose activation execution custody with typed replies ([design](wiki/drafts/designs/owned_activations.md)), after the record model.
   - `Split` storage plan (tracked under `ACTIVATION-STORAGE-PLANS`) and selected `TaskRuntime` boundary provider integration with explicit runtime authority.
