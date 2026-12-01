@@ -136,52 +136,53 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
             .join("::"),
         domain_name.source_span(),
     );
-    let (alias, (authored_routes, access_policy), predicate_presence, facts, operators, input) =
-        if input.at_punctuation(PunctuationKind::Equal) {
-            if refinement_parent.is_some() {
-                return Err(input.error_here(
+    let (alias, access_policy, predicate_presence, facts, operators, input) = if input
+        .at_punctuation(PunctuationKind::Equal)
+    {
+        if refinement_parent.is_some() {
+            return Err(input.error_here(
                 "a domain refinement chain cannot be an alias; write the parent membership in the alias explicitly",
             ));
-            }
-            let (alias, input) = parse_domain_alias(syntax_trees, input)?;
-            (
-                Some(alias),
-                (Vec::new(), None),
-                DomainPredicatePresence::Absent,
-                HandleSpan::empty(),
-                HandleSpan::empty(),
-                input,
-            )
-        } else {
-            let parent_fact = refinement_parent.map(|(membership, parent_span)| {
-                let handle = syntax_trees
-                    .items
-                    .append_proof_fact(ProofFact::Membership(membership));
-                syntax_trees
-                    .items
-                    .set_proof_fact_source_span(handle, parent_span);
-                handle
-            });
-            let ((predicate_presence, authored_facts), input) =
-                parse_domain_requires(syntax_trees, input)?;
-            let (predicate_presence, facts) = match parent_fact {
-                Some(handle) => (
-                    DomainPredicatePresence::Present,
-                    HandleSpan::from_parts(handle, 1 + authored_facts.count()),
-                ),
-                None => (predicate_presence, authored_facts),
-            };
-            let (issuance, input) =
-                parse_domain_establishment(syntax_trees, input, predicate_presence.is_present())?;
-            (
-                None,
-                issuance,
-                predicate_presence,
-                facts,
-                HandleSpan::empty(),
-                input,
-            )
+        }
+        let (alias, input) = parse_domain_alias(syntax_trees, input)?;
+        (
+            Some(alias),
+            None,
+            DomainPredicatePresence::Absent,
+            HandleSpan::empty(),
+            HandleSpan::empty(),
+            input,
+        )
+    } else {
+        let parent_fact = refinement_parent.map(|(membership, parent_span)| {
+            let handle = syntax_trees
+                .items
+                .append_proof_fact(ProofFact::Membership(membership));
+            syntax_trees
+                .items
+                .set_proof_fact_source_span(handle, parent_span);
+            handle
+        });
+        let ((predicate_presence, authored_facts), input) =
+            parse_domain_requires(syntax_trees, input)?;
+        let (predicate_presence, facts) = match parent_fact {
+            Some(handle) => (
+                DomainPredicatePresence::Present,
+                HandleSpan::from_parts(handle, 1 + authored_facts.count()),
+            ),
+            None => (predicate_presence, authored_facts),
         };
+        let (access_policy, input) =
+            parse_domain_access_policy(syntax_trees, input, predicate_presence.is_present())?;
+        (
+            None,
+            access_policy,
+            predicate_presence,
+            facts,
+            HandleSpan::empty(),
+            input,
+        )
+    };
 
     Ok((
         DomainDefinition {
@@ -191,7 +192,6 @@ pub(crate) fn parse_domain_definition<'tokens, 'source>(
             index_arguments,
             is_public: false,
             alias,
-            authored_routes,
             access_policy,
             cleanup_selection,
             classification,
@@ -319,26 +319,21 @@ fn type_reference_target_label(syntax_trees: &SyntaxTrees, handle: TypeReference
 /*
     Who may introduce the domain: the clause after the predicates. `access
     Policy` selects the named policy whose plan states the issuance
-    (domains.md, "Domain-owned read and write authority"). The retired
-    `established by` list is still read until its declarations migrate
-    (`DOMAIN-ACCESS-AUTHORITY`); a domain writes one or the other.
+    (domains.md, "Domain-owned read and write authority"). The `established by`
+    clause is retired (`access.md`).
 */
-type DomainIssuanceClause = (
-    Vec<Vec<Identifier>>,
-    Option<syntax_trees::expression::StaticMachineArgument>,
-);
+const RETIRED_ESTABLISHED_BY: &str = "the `established by` domain clause is retired; \
+        use `access |layout|::IssuedBy<|reflect|::callable(...)>;` or \
+        `access |layout|::IssuedByAny<N, [...]>;`";
 
-const ACCESS_WITH_ESTABLISHED_BY: &str = "a domain with an `access` policy states its issuers \
-        in that policy's plan; remove the `established by` clause";
-
-fn parse_domain_establishment<'tokens, 'source>(
+fn parse_domain_access_policy<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
     requires_consumed: bool,
-) -> ParseResult<'tokens, 'source, DomainIssuanceClause> {
+) -> ParseResult<'tokens, 'source, Option<syntax_trees::expression::StaticMachineArgument>> {
     if input.at_punctuation(PunctuationKind::Semicolon) {
         let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-        return Ok(((Vec::new(), None), input));
+        return Ok((None, input));
     }
 
     if input.at_contextual("access") {
@@ -349,10 +344,10 @@ fn parse_domain_establishment<'tokens, 'source>(
             "access requires a complete policy application",
         )?;
         if input.at_contextual("established") {
-            return Err(input.error_here(ACCESS_WITH_ESTABLISHED_BY));
+            return Err(input.error_here(RETIRED_ESTABLISHED_BY));
         }
         let input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-        return Ok(((Vec::new(), Some(policy)), input));
+        return Ok((Some(policy), input));
     }
 
     if input.at_contextual("satisfies") {
@@ -366,7 +361,7 @@ fn parse_domain_establishment<'tokens, 'source>(
         && !input.at_punctuation(PunctuationKind::LeftBrace)
         && domain_requires_terminator(input, false)
     {
-        return Ok(((Vec::new(), None), input));
+        return Ok((None, input));
     }
 
     if input.at_punctuation(PunctuationKind::LeftBrace) {
@@ -378,8 +373,9 @@ fn parse_domain_establishment<'tokens, 'source>(
         }
         if at_legacy_authored_route(body) {
             return Err(input.error_here(
-                "domain route bodies are retired; write \
-                 `established by Trait::requirement, ...;` after the domain predicates",
+                "domain route bodies are retired; use \
+                 `access |layout|::IssuedBy<|reflect|::callable(...)>;` or \
+                 `access |layout|::IssuedByAny<N, [...]>;`",
             ));
         }
         if body.at_contextual("operator") || body.at_contextual("boundary") {
@@ -389,35 +385,17 @@ fn parse_domain_establishment<'tokens, 'source>(
             ));
         }
         return Err(body.error_here(
-            "domain predicates must be written in `requires`; establishment routes use \
-             `established by Trait::requirement, ...;`",
+            "domain predicates must be written in `requires`; issuer restrictions use \
+             `access |layout|::IssuedBy<|reflect|::callable(...)>;` or \
+             `access |layout|::IssuedByAny<N, [...]>;`",
         ));
     }
 
-    if !input.at_contextual("established") {
-        return Err(
-            input.error_here("expected `;` to end the domain declaration or an `access` clause")
-        );
-    }
-    let mut input = input.take_contextual("established")?;
-    input = input.take_contextual("by")?;
-    let mut authored_routes = Vec::new();
-
-    loop {
-        let (route, rest) = parse_authored_route(input)?;
-        authored_routes.push(route);
-        input = rest;
-        if !input.at_punctuation(PunctuationKind::Comma) {
-            break;
-        }
-        input = input.take_punctuation(PunctuationKind::Comma, ",")?;
+    if input.at_contextual("established") {
+        return Err(input.error_here(RETIRED_ESTABLISHED_BY));
     }
 
-    if input.at_contextual("access") {
-        return Err(input.error_here(ACCESS_WITH_ESTABLISHED_BY));
-    }
-    input = input.take_punctuation(PunctuationKind::Semicolon, ";")?;
-    Ok(((authored_routes, None), input))
+    Err(input.error_here("expected `;` to end the domain declaration or an `access` clause"))
 }
 
 fn at_legacy_authored_route(mut input: Input<'_, '_>) -> bool {

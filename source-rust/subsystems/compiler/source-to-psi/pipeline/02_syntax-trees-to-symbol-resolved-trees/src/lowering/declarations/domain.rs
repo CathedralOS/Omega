@@ -32,16 +32,6 @@ pub(crate) fn lower_domain_definition(
         .alias
         .as_ref()
         .map(|alias| lower_domain_alias(lowerer, syntax_trees, alias));
-    let authored_routes = domain
-        .authored_routes
-        .iter()
-        .map(|route| {
-            route
-                .iter()
-                .map(|value| lower_name(syntax_trees, value))
-                .collect()
-        })
-        .collect();
     let facts = lower_proof_facts(lowerer, syntax_trees, domain.facts)?;
     let operators = lowerer.with_authored_expression_exposure(
         crate::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
@@ -129,7 +119,6 @@ pub(crate) fn lower_domain_definition(
             .as_ref()
             .map(|selection| lower_static_machine_argument(lowerer, syntax_trees, selection))
             .transpose()?,
-        authored_routes,
         access_policy: domain
             .access_policy
             .as_ref()
@@ -141,7 +130,6 @@ pub(crate) fn lower_domain_definition(
         operators,
         semantic_id,
         semantic_roles,
-        establishment_routes: Vec::new(),
         content_projections: Vec::new(),
     })
 }

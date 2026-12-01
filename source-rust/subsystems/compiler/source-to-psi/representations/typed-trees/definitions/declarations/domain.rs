@@ -129,7 +129,6 @@ pub struct DomainDefinition {
     pub operators: HandleSpan<crate::source_state::operator::OperatorDefinition>,
     pub semantic_id: semantic_vocabulary::SemanticDomainId,
     pub semantic_roles: source_declarations::DomainSemanticRoles,
-    pub establishment_routes: Vec<source_declarations::DomainEstablishmentRoute>,
     /// Authored core Content projections must be checked against their applied owner and algebra.
     pub content_projections: Vec<SymbolHandle>,
     pub access_policy: Option<DomainAccessPolicy>,
@@ -166,8 +165,7 @@ impl DomainDefinition {
     }
 
     /// Who may introduce this domain. The one question every reader of
-    /// an `as +D` asks; a declaration writes a policy or a route list,
-    /// never both.
+    /// an `as +D` asks.
     pub fn issuance(&self) -> DomainIssuance<'_> {
         match &self.access_policy {
             Some(policy) => match policy.plan_without_supply() {
@@ -177,8 +175,7 @@ impl DomainDefinition {
                 },
                 Err(_) => DomainIssuance::Planned(policy),
             },
-            None if self.establishment_routes.is_empty() => DomainIssuance::Unrestricted,
-            None => DomainIssuance::Only(&self.establishment_routes),
+            None => DomainIssuance::Unrestricted,
         }
     }
 }
@@ -230,11 +227,11 @@ impl DomainDefinition {
 fn issuer_clauses_do_not_make_an_empty_content_theory_nonempty() {
     let mut definition = DomainDefinition::default();
     assert!(definition.has_complete_empty_theory());
-    definition.establishment_routes.push(
-        source_declarations::DomainEstablishmentRoute::ExactMachine {
-            machine: symbols::SymbolHandle::invalid(),
-        },
-    );
+    definition.access_policy = Some(DomainAccessPolicy {
+        selection: Default::default(),
+        source_span: Default::default(),
+        plan: AccessPlanJudgment::Unevaluated,
+    });
     assert!(
         definition.has_complete_empty_theory(),
         "parsed issuance has its own authority check, separate from predicate completeness"
@@ -272,7 +269,6 @@ impl Default for DomainDefinition {
             operators: HandleSpan::empty(),
             semantic_id: semantic_vocabulary::SemanticDomainId::NULL,
             semantic_roles: source_declarations::DomainSemanticRoles::default(),
-            establishment_routes: Vec::new(),
             content_projections: Vec::new(),
             access_policy: None,
         }

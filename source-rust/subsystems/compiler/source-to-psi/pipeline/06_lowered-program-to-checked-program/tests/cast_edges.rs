@@ -564,8 +564,10 @@ fn named_domain_cast_mutable_views_scalar_and_record() {
     assert!(
         Program::try_of(&[(
             "product/main.omg",
-            "data Token { id: u32; }
-             domain Token::Issued established by make;
+            "use {omega}/language/core/layout.omg;
+             use {omega}/language/core/reflect/reflect.omg as reflect;
+             data Token { id: u32; }
+             domain Token::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
              machine make() -> Token in Issued { Token { id: 1u32 } as +Issued }
              machine touch(t: @mutable Token) { t.id = 2u32; }
              machine run() -> u32 {
@@ -617,7 +619,9 @@ fn named_domain_cast_mutable_views_scalar_and_record() {
     assert!(
         Program::try_of(&[(
             "product/main.omg",
-            "domain u32::Issued established by make;
+            "use {omega}/language/core/layout.omg;
+             use {omega}/language/core/reflect/reflect.omg as reflect;
+             domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
              machine make() -> u32 in Issued { 1u32 as +Issued }
              machine touch(t: @mutable u32) { $t = 2u32; }
              machine run() -> u32 {
@@ -728,7 +732,9 @@ fn named_domain_cast_edge_cases_and_custody_boundaries() {
 
     // 2d. Routed domain removed through @mutable INSIDE its authorized route accepts.
     Program::of(
-        "domain u32::Issued established by make;
+        "use {omega}/language/core/layout.omg;
+         use {omega}/language/core/reflect/reflect.omg as reflect;
+         domain u32::Issued access |layout|::IssuedBy<|reflect|::callable(make)>;
          machine touch(t: @mutable u32) ensures $t == 2u32 { $t = 2u32; }
          machine make() -> u32 in Issued {
              let mutable tok: u32 in Issued = 1u32 as +Issued;

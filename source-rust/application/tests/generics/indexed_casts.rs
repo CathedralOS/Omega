@@ -3,10 +3,12 @@
 use super::program;
 
 const ISSUER: &str = r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 data Tag {}
 data Other {}
 data Cell { value: u32; }
-domain<I> Cell::Marked<I> established by mark;
+domain<I> Cell::Marked<I> access |layout|::IssuedBy<|reflect|::callable(mark)>;
 machine mark<I>(cell: Cell) -> Cell in Cell::Marked<I> { cell as +Cell::Marked<I> }
 machine read(cell: Cell in Cell::Marked<Tag>) -> u32 { cell.value }
 machine main() crashes? Trap {

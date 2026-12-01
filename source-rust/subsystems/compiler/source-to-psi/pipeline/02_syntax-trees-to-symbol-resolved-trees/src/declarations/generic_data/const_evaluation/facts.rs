@@ -514,7 +514,7 @@ fn evaluate_selected_domain_facts(
     {
         return Ok(None);
     }
-    if !domain.authored_routes.is_empty() || domain.access_policy.is_some() {
+    if domain.access_policy.is_some() {
         return Ok(None);
     }
     let domain_target_name = match syntax.type_references.type_reference(domain.target_type) {

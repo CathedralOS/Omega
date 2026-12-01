@@ -138,14 +138,18 @@ fn parses_domain_on_applied_carrier_without_mixing_domain_arguments() {
 }
 
 #[test]
-fn parses_domain_requires_and_requirement_routes_independently() {
+fn parses_domain_requires_and_access_policy_independently() {
     let source = r#"
         domain Reservation::Confirmed
         requires
             self.seats > 0
-        established by
-            Reservations::confirm,
-            Imported::Reservations::restore;
+        access |layout|::IssuedByAny<
+            2,
+            [
+                |reflect|::callable(Reservations::confirm),
+                |reflect|::callable(Imported::Reservations::restore)
+            ]
+        >;
         "#;
 
     let parsed = crate::tests::parse_source(source);
@@ -153,44 +157,36 @@ fn parses_domain_requires_and_requirement_routes_independently() {
 
     assert_eq!(domain.predicate_presence, DomainPredicatePresence::Present);
     assert_eq!(parsed.items.proof_facts(domain.facts).len(), 1);
-    assert_eq!(
-        domain
-            .authored_routes
-            .iter()
-            .map(|route| {
-                route
-                    .iter()
-                    .map(|member| member.as_str(&parsed))
-                    .collect::<Vec<_>>()
-                    .join("::")
-            })
-            .collect::<Vec<_>>(),
-        ["Reservations::confirm", "Imported::Reservations::restore"]
-    );
+    let policy = domain.access_policy.as_ref().expect("the access policy");
+    let application = policy.application.as_ref().expect("static arguments");
+    assert_eq!(application.arguments.len(), 2);
     assert!(domain.operators.is_empty());
 }
 
 #[test]
-fn parses_unqualified_machine_establishment_routes() {
-    let source = "domain u64::Issued established by issue, Factory::issue;";
-    let parsed = crate::tests::parse_source(source);
-    let domain = crate::tests::root_domain(&parsed, "domain");
-    let routes = domain
-        .authored_routes
-        .iter()
-        .map(|route| {
-            route
-                .iter()
-                .map(|member| member.as_str(&parsed))
-                .collect::<Vec<_>>()
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(routes, [vec!["issue"], vec!["Factory", "issue"]]);
-
-    for malformed in ["", "issue::", "issue,", "issue()", "issue<u64>"] {
-        let source = format!("domain u64::Issued established by {malformed};");
-        crate::tests::parse_error(&source);
+fn rejects_retired_established_by_domain_clause() {
+    for source in [
+        "domain D::Issued established by M;",
+        "domain u64::Issued established by issue, Factory::issue;",
+        "domain u64::Issued requires self > 0 established by issue;",
+        "domain u64::Issued access Issuers established by issue;",
+        "domain u64::Issued established by issue access Issuers;",
+    ] {
+        let error = crate::tests::parse_error(source);
+        crate::tests::expect_error(&error, "the `established by` domain clause is retired");
+        assert!(
+            error.message.contains("access |layout|::IssuedBy<"),
+            "got: {}",
+            error.message
+        );
+        assert!(
+            error.message.contains("IssuedByAny<"),
+            "got: {}",
+            error.message
+        );
     }
+    let error = crate::tests::parse_error("domain u64::Issued access;");
+    crate::tests::expect_error(&error, "identifier");
 }
 
 #[test]
@@ -198,7 +194,7 @@ fn parses_explicit_progress_profile_classification() {
     let source = r#"
         domain SchedulerHandle::WeakFair
         satisfies ProgressProfile
-        established by SchedulerAdmission::grant_weak_fair;
+        access |layout|::IssuedBy<|reflect|::callable(SchedulerAdmission::grant_weak_fair)>;
         "#;
 
     let parsed = crate::tests::parse_source(source);
@@ -208,7 +204,7 @@ fn parses_explicit_progress_profile_classification() {
         domain.classification,
         Some(language_core::DomainClassification::ProgressProfile)
     );
-    assert_eq!(domain.authored_routes.len(), 1);
+    assert!(domain.access_policy.is_some());
 }
 
 #[test]
@@ -234,7 +230,7 @@ fn rejects_domain_classification_after_requires() {
         domain Scheduler::Fair
         requires true
         satisfies ProgressProfile
-        established by SchedulerAdmission::grant;
+        access |layout|::IssuedBy<|reflect|::callable(SchedulerAdmission::grant)>;
         "#;
     let error = crate::tests::parse_error(source);
     crate::tests::expect_error(
@@ -246,7 +242,6 @@ fn rejects_domain_classification_after_requires() {
 fn access_policy_path(source: &str) -> Option<String> {
     let parsed = crate::tests::parse_source(source);
     let domain = crate::tests::root_domain(&parsed, "domain");
-    assert!(domain.authored_routes.is_empty());
     domain.access_policy.as_ref().map(|policy| {
         policy
             .path
@@ -304,21 +299,6 @@ fn parses_issued_by_any_access_policy_with_array_literal_argument() {
     }
 }
 
-/// The retired `established by` list and a policy are two statements of
-/// one thing, the issuance; a domain writes one.
-#[test]
-fn rejects_a_domain_that_writes_both_a_policy_and_a_route_list() {
-    for source in [
-        "domain u64::Issued access Issuers established by issue;",
-        "domain u64::Issued established by issue access Issuers;",
-    ] {
-        let error = crate::tests::parse_error(source);
-        crate::tests::expect_error(&error, "states its issuers in that policy's plan");
-    }
-    let error = crate::tests::parse_error("domain u64::Issued access;");
-    crate::tests::expect_error(&error, "identifier");
-}
-
 #[test]
 fn rejects_legacy_domain_route_bodies_with_migration_guidance() {
     let source = r#"
@@ -329,7 +309,7 @@ fn rejects_legacy_domain_route_bodies_with_migration_guidance() {
 
     let error = crate::tests::parse_error(source);
     crate::tests::expect_error(&error, "domain route bodies are retired");
-    assert!(error.message.contains("`established by Trait::requirement"));
+    assert!(error.message.contains("access |layout|::IssuedBy<"));
 }
 
 #[test]
@@ -342,7 +322,7 @@ fn rejects_legacy_domain_body_predicates_with_migration_guidance() {
 
     let error = crate::tests::parse_error(source);
     crate::tests::expect_error(&error, "domain predicates must be written in `requires`");
-    assert!(error.message.contains("`established by Trait::requirement"));
+    assert!(error.message.contains("access |layout|::IssuedBy<"));
 }
 
 #[test]

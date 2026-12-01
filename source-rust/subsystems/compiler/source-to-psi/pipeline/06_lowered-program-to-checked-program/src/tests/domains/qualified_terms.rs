@@ -163,9 +163,11 @@ fn a_forged_completion_cannot_issue_a_domain_whose_issuer_set_is_empty() {
 }
 
 const DOMAIN: &str = r#"
+use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 domain i64::Classified
 requires self != -1
-established by issue;
+access |layout|::IssuedBy<|reflect|::callable(issue)>;
 machine issue(value: i64) -> i64 in Classified
 requires value != -1
 ensures (result as -Classified) == value
@@ -706,7 +708,9 @@ fn an_exclusive_view_requires_authority_to_restore_an_issued_domain() {
     let source = |body: &str| {
         format!(
             r#"
-domain [u16; 2]::Claimed established by authorized;
+use {{omega}}/language/core/layout.omg;
+use {{omega}}/language/core/reflect/reflect.omg as reflect;
+domain [u16; 2]::Claimed access |layout|::IssuedBy<|reflect|::callable(authorized)>;
 machine authorized(path: @mutable [u16; 2] in Claimed) -> [u16; 2] in Claimed {{
     (path as -Claimed)[0] = 0;
     [0, 0] as +Claimed

@@ -162,7 +162,6 @@ pub(crate) fn finalize(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
     let compatibility = validate_signature_free_requirement_compatibility(
         &lowerer.symbol_resolved_trees,
         first_storage.data_type_parameters,
-        first_roots.domain_definitions,
     );
     if !compatibility.is_empty() {
         return Err(compatibility);

@@ -16,7 +16,12 @@ use crate::tests::*;
 const DATA: &str = "data Inner { value: u32; }\ndata Holder { inner: Inner; tag: u32; }\n";
 
 fn verdict(body: &str) -> Result<Vec<String>, String> {
-    let text = format!("{DATA}{body}");
+    let imports = if body.contains("|layout|") {
+        "use {omega}/language/core/layout.omg;\nuse {omega}/language/core/reflect/reflect.omg as reflect;\n"
+    } else {
+        ""
+    };
+    let text = format!("{imports}{DATA}{body}");
     match crate::tests::entryless::judged(&text, false) {
         RouteVerdict::Rejected {
             violations,
@@ -263,7 +268,7 @@ fn ordinary_whole_owned_transfer_does_not_owe_borrowed_storage_repair() {
 
 #[test]
 fn a_whole_qualified_owned_origin_remains_explicitly_unsupported() {
-    let source = "domain Inner::Stamped established by stamp;\n\
+    let source = "domain Inner::Stamped access |layout|::IssuedBy<|reflect|::callable(stamp)>;\n\
          machine stamp(value: Inner) -> Inner in Stamped { value as +Stamped }\n\
          machine take(value: Inner in Stamped, next: Inner in Stamped) -> Inner in Stamped {\n\
          let mutable owner: Inner in Stamped = value;\n\

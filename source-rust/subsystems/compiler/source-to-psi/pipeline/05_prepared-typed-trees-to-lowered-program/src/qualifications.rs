@@ -120,6 +120,13 @@ pub(crate) fn publish_access_plans(
             let Ok(checked) = policy.plan_without_supply() else {
                 continue;
             };
+            if !checked.normalized.has_operation_rules()
+                && typed
+                    .closed_data_definition(definition.target_type)
+                    .is_none()
+            {
+                continue;
+            }
             let identity =
                 domain_identity(typed, &sources, instance, &mut identities).map_err(unavailable)?;
             let identity = if byte_domain {

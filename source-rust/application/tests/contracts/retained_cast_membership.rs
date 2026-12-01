@@ -66,7 +66,9 @@ machine main() {}
 
 #[test]
 fn erasing_a_scalar_membership_preserves_its_fact_on_the_original_value() {
-    let source = r#"domain u64::Stamped established by Source::issue;
+    let source = r#"use {omega}/language/core/layout.omg;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+domain u64::Stamped access |layout|::IssuedBy<|reflect|::callable(Source::issue)>;
 boundary trait Source { machine issue() -> u64 in Stamped reaches none; }
 machine carry(original: u64 in Stamped) -> u64 in Stamped {
     let plain: u64 = original as -Stamped;

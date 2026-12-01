@@ -97,6 +97,49 @@ fn try_typed_in_package(
             crate::frontend_fixture::parse(&mut syntax, core_source, &core_tokens).unwrap();
         }
     }
+    if text.contains("use {omega}/language/core/layout.omg") {
+        macro_rules! core_file {
+            ($file:literal) => {
+                (
+                    concat!("core/", $file),
+                    include_str!(concat!(
+                        env!("CARGO_MANIFEST_DIR"),
+                        "/../../../../../../source/library/core/",
+                        $file
+                    )),
+                )
+            };
+        }
+        for (path, core_text) in [
+            core_file!("access/access.omg"),
+            core_file!("algebra.omg"),
+            core_file!("content.omg"),
+            core_file!("device.omg"),
+            core_file!("extent.omg"),
+            core_file!("foundation.omg"),
+            core_file!("layout.omg"),
+            core_file!("nat.omg"),
+            core_file!("option.omg"),
+            core_file!("reflect/reflect.omg"),
+            core_file!("run.omg"),
+        ] {
+            let core_source = sources
+                .add_checked_instance(
+                    path.into(),
+                    core_text,
+                    "core".into(),
+                    None,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Product,
+                )
+                .source_id;
+            let core_tokens = crate::frontend_fixture::Lexer::new(core_text)
+                .tokenize()
+                .unwrap();
+            crate::frontend_fixture::parse(&mut syntax, core_source, &core_tokens).unwrap();
+        }
+    }
     let top_level_bindings = if has_numeric_policy {
         crate::resolution::test_support::fixture_local_and_core_imports(
             &syntax, &sources, &core_root,
@@ -112,7 +155,128 @@ fn try_typed_in_package(
             retained_base: None,
         })
         .unwrap();
-    crate::typing::lower_symbol_resolved_trees(&resolved)
+    let mut typed = crate::typing::lower_symbol_resolved_trees(&resolved)?;
+    populate_issued_by_plans(&mut typed);
+    Ok(typed)
+}
+
+/// Stage 06 sits below `source-compiler`, whose driver runs compile-time Psi
+/// evaluation of `AccessPolicy::plan`. Unit tests inside stage 06 that author
+/// `access |layout|::IssuedBy<...>` or `IssuedByAny<N, [...]>` populate the
+/// resulting `CheckedDomainAccessPlan` directly from the typed callable
+/// reflection operands so they exercise the same `DomainIssuance::Only` paths
+/// without introducing a cyclic dependency on `source-compiler`.
+fn populate_issued_by_plans(typed: &mut crate::source_state::TypedTrees) {
+    use crate::source_state::domain::{
+        AccessPlanJudgment, CheckedDomainAccessPlan, CheckedIssuance,
+    };
+    use crate::source_state::expression::ExpressionNode;
+    use crate::source_state::types::TypeReferenceNode;
+    use source_declarations::DomainEstablishmentRoute;
+
+    let mut updates = Vec::new();
+    for (handle, domain) in typed.domain_definitions.iter() {
+        let Some(policy) = &domain.access_policy else {
+            continue;
+        };
+        if !matches!(policy.plan, AccessPlanJudgment::Unevaluated) {
+            continue;
+        }
+        let policy_name = policy
+            .selection
+            .path
+            .last()
+            .and_then(|segment| segment.as_str().rsplit("::").next())
+            .unwrap_or("");
+        if policy_name != "IssuedBy" && policy_name != "IssuedByAny" {
+            continue;
+        }
+        let Some(application) = &policy.selection.application else {
+            continue;
+        };
+        let route_expr_index = if policy_name == "IssuedBy" { 0 } else { 1 };
+        let Some(arg) = application.arguments.get(route_expr_index) else {
+            continue;
+        };
+        let TypeReferenceNode::ConstExpression(expr) = typed
+            .type_reference_table
+            .type_reference(arg.type_reference)
+        else {
+            continue;
+        };
+        let mut call_exprs = Vec::new();
+        match typed.expression_table.expression(*expr) {
+            ExpressionNode::ArrayLiteral(elements) => {
+                call_exprs.extend_from_slice(typed.expression_table.expression_handles(*elements));
+            }
+            ExpressionNode::Call(_) => call_exprs.push(*expr),
+            _ => continue,
+        }
+        let mut routes = Vec::new();
+        for call_expr in call_exprs {
+            let ExpressionNode::Call(call) = typed.expression_table.expression(call_expr) else {
+                continue;
+            };
+            let [operand_expr] = typed.expression_table.expression_handles(call.arguments) else {
+                continue;
+            };
+            let Ok(selected) = typed.declaration_operand_from_expression(*operand_expr) else {
+                continue;
+            };
+            if let Some((trait_def, requirement)) = typed.trait_machine_signature(selected.symbol) {
+                if trait_def.is_boundary {
+                    routes.push(DomainEstablishmentRoute::BoundaryRequirement {
+                        boundary_trait: trait_def.symbol,
+                        requirement: requirement.symbol,
+                    });
+                } else {
+                    routes.push(DomainEstablishmentRoute::CheckedRequirement {
+                        trait_definition: trait_def.symbol,
+                        requirement: requirement.symbol,
+                    });
+                }
+            } else if let Some(machine) = typed
+                .machine_by_symbol(selected.symbol)
+                .or_else(|| typed.machine_holding_state(selected.symbol))
+            {
+                routes.push(DomainEstablishmentRoute::ExactMachine {
+                    machine: machine.symbol,
+                });
+            }
+        }
+        updates.push((handle, domain.symbol, domain.target_type, routes));
+    }
+    for (handle, domain_symbol, target_type, routes) in updates {
+        let query =
+            crate::source_state::reflection::construction::SchemaQuery::Authored(domain_symbol);
+        let schema_type = match typed.type_reference_table.type_reference(target_type) {
+            TypeReferenceNode::FixedArray { element_type, .. } => *element_type,
+            _ => target_type,
+        };
+        let Ok(schema) =
+            crate::source_state::reflection::construction::construct_semantic_schema_graph_for_type(
+                typed,
+                schema_type,
+                query,
+            )
+        else {
+            continue;
+        };
+        if let Some(policy) = &mut typed.domain_definitions.get_mut(handle).access_policy {
+            policy.plan = AccessPlanJudgment::Checked(CheckedDomainAccessPlan {
+                plan_machine: symbols::SymbolHandle::invalid(),
+                normalized: access_admission::AccessPlan {
+                    schema,
+                    issuance: Some(Vec::new()),
+                    readers: Vec::new(),
+                    writers: Vec::new(),
+                    observations: Vec::new(),
+                    reach: Default::default(),
+                },
+                issuance: CheckedIssuance::Only(routes),
+            });
+        }
+    }
 }
 
 pub(in crate::tests) fn entry(typed: &crate::source_state::TypedTrees) -> symbols::SymbolHandle {

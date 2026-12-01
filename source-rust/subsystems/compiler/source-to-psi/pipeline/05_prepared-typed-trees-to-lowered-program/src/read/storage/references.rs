@@ -868,7 +868,6 @@ mod tests {
                 content_projections: Vec::new(),
                 semantic_id: Default::default(),
                 semantic_roles: Default::default(),
-                establishment_routes: Vec::new(),
                 access_policy: None,
             });
             let constraints =

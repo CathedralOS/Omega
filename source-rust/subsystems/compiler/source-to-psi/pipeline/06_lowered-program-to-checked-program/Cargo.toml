@@ -57,3 +57,4 @@ prepared-typed-trees-to-lowered-program = { path = "../05_prepared-typed-trees-t
 source-declarations = { path = "../../representations/symbol-resolved-trees/declarations" }
 source-symbol-table = { path = "../../representations/symbol-resolved-trees/symbol-table" }
 typed-trees = { path = "../../representations/typed-trees" }
+access-admission = { path = "../../../psi/access/validated-placements" }
