@@ -38,6 +38,11 @@ pub(super) fn serve(
     site: Site,
     generated: &mut GeneratedMachines,
 ) -> Served<()> {
+    if let Site::MachineValue(expr) = site
+        && super::finite_families::specialize_machine_value(program, expr, generated)?
+    {
+        return Ok(());
+    }
     let Some(applied) = site.applied(program) else {
         return Ok(());
     };

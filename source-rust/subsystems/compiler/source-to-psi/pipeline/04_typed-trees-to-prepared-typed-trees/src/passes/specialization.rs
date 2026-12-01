@@ -72,6 +72,7 @@ use typed_trees::static_operand_binding::{Identity, Served, Stop, unserved};
 mod application;
 mod callable_binder;
 mod copy;
+mod finite_families;
 mod installed_interrupts;
 mod named_conformances;
 mod propositions;
@@ -197,6 +198,19 @@ pub(crate) fn prepare_selected(
         }
         position += 1;
     }
+    finite_families::close_remaining_contracts(program).map_err(|reason| {
+        let detail = match reason {
+            Stop::Unserved(reason) => reason.into_owned(),
+            Stop::Rejected(reason) => reason,
+            Stop::Defect(reason) => reason.to_owned(),
+        };
+        vec![
+            Diagnostic::error(format!(
+                "cannot prepare finite-family callable contracts: {detail}"
+            ))
+            .with_refusal_kind(PreparationRefusalKind::SelectedEntryPreparationFailed),
+        ]
+    })?;
     // Selected callback headers also create substituted types before copying
     // a body. Form their data views along with every other new type from this
     // pass, so later readers see the same exact application and field types.

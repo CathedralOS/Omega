@@ -208,7 +208,7 @@ impl Expansion<'_, '_> {
                 TypeReferenceNode::Callable { signature } => {
                     let signature = syntax.items.state_signature(signature).clone();
                     self.signature(syntax, &signature, bound)?;
-                    only_proof_binders(syntax, signature.type_parameters)?;
+                    only_proof_binders(syntax, &signature)?;
                 }
                 _ => {}
             }
@@ -493,15 +493,24 @@ fn mark_header_references(syntax: &mut SyntaxTrees, root: TypeReferenceHandle) {
     }
 }
 
-/// A structural callable signature's own `Name: Type` binder is a proof of a
-/// logical contract alias, as in `machine<Inner: NonzeroIsPositive>(n: u8)`.
-/// Any other type leaves a binder with no meaning there.
+/// A structural callable signature's own `Name: Type` binder is either a proof
+/// of a logical contract alias (`machine<Inner: NonzeroIsPositive>(n: u8)`) or
+/// a runtime-capable finite value-family binder constrained by `requires`
+/// (`machine<Width: u32>(...) requires Width == 16 || Width == 32`).
+/// Any other value binder has no meaning on a callable type.
 fn only_proof_binders(
     syntax: &SyntaxTrees,
-    parameters: HandleSpan<syntax_trees::item::TypeParameter>,
+    signature: &syntax_trees::item::StateSignature,
 ) -> Result<(), Diagnostic> {
-    for parameter in syntax.items.type_parameters(parameters) {
-        if matches!(parameter.kind, TypeParameterKind::Value { .. }) {
+    let has_requires = syntax
+        .items
+        .signature_contracts(signature.contracts)
+        .iter()
+        .any(|contract| {
+            contract.kind == syntax_trees::item::SignatureContractKind::Requires
+        });
+    for parameter in syntax.items.type_parameters(signature.type_parameters) {
+        if matches!(parameter.kind, TypeParameterKind::Value { .. }) && !has_requires {
             return Err(Diagnostic::error(format!(
                 "a callable signature's own binder `{}` must name a logical contract alias; write `const {}: Type` for a static value",
                 parameter.name.as_str(syntax),
@@ -579,7 +588,7 @@ impl Expansion<'_, '_> {
                     contract: signature,
                 } => {
                     self.signature(syntax, &signature, &bound)?;
-                    only_proof_binders(syntax, signature.type_parameters)?;
+                    only_proof_binders(syntax, &signature)?;
                 }
                 _ => {}
             }
