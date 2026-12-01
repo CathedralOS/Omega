@@ -235,6 +235,13 @@ impl<'ranges> FailedDomain<'ranges> {
             };
             return;
         }
+        let interferes_with_failed = |leader: VirtualRegisterId| -> bool {
+            !self.intrinsic
+                && self
+                    .pressure
+                    .binary_search_by_key(&leader, |&(c, _)| c)
+                    .is_ok()
+        };
         if let Some(index) = self.index {
             if !components.has_multiple_members(component) {
                 let neighbors = index.register_neighbors(component);
@@ -250,8 +257,14 @@ impl<'ranges> FailedDomain<'ranges> {
                             if *function != self.function {
                                 return false;
                             }
-                            let leader = components.leader(VirtualRegisterId(*register));
-                            leader != component && neighbors.binary_search(&leader).is_err()
+                            let reg = VirtualRegisterId(*register);
+                            if self.members.binary_search(&reg).is_ok() {
+                                return false;
+                            }
+                            let leader = components.leader(reg);
+                            leader != component
+                                && (neighbors.binary_search(&leader).is_err()
+                                    || interferes_with_failed(leader))
                         }
                         _ => false,
                     });
@@ -268,10 +281,17 @@ impl<'ranges> FailedDomain<'ranges> {
             relieved.dedup();
             pending.retain(|failure| match failure {
                 crate::allocation::RegisterHomeError::NoCompatibleHome { function, register } => {
-                    *function == self.function
-                        && relieved
-                            .binary_search(&components.leader(VirtualRegisterId(*register)))
-                            .is_err()
+                    if *function != self.function {
+                        return false;
+                    }
+                    let reg = VirtualRegisterId(*register);
+                    if self.members.binary_search(&reg).is_ok() {
+                        return false;
+                    }
+                    let leader = components.leader(reg);
+                    leader != component
+                        && (relieved.binary_search(&leader).is_err()
+                            || interferes_with_failed(leader))
                 }
                 _ => false,
             });
@@ -292,10 +312,16 @@ impl<'ranges> FailedDomain<'ranges> {
         relieved.dedup();
         pending.retain(|failure| match failure {
             crate::allocation::RegisterHomeError::NoCompatibleHome { function, register } => {
-                *function == self.function
-                    && relieved
-                        .binary_search(&components.leader(VirtualRegisterId(*register)))
-                        .is_err()
+                if *function != self.function {
+                    return false;
+                }
+                let reg = VirtualRegisterId(*register);
+                if self.members.binary_search(&reg).is_ok() {
+                    return false;
+                }
+                let leader = components.leader(reg);
+                leader != component
+                    && (relieved.binary_search(&leader).is_err() || interferes_with_failed(leader))
             }
             _ => false,
         });
