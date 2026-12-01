@@ -194,6 +194,36 @@ pub enum ResolutionRefusalKind {
     InvalidRootBinding,
     /// A computed measure lacked its single subject parameter or result type.
     InvalidComputedMeasure,
+    /// A constant initializer, constructor, or receiving generic argument conflicted with its declared or receiving carrier.
+    ConstantCarrierMismatch,
+    /// A scalar, constrained, array, or nominal constant initializer failed evaluation or normalization.
+    ConstantEvaluationInvalid,
+    /// A constant declaration duplicated another constant or collided with a case or declaration in the same namespace.
+    DuplicateConstantDeclaration,
+    /// A constant reference selected a private declaration in another package.
+    PrivateConstantAccess,
+    /// A constant use, normalized argument, or receiving slot lost or drifted from its selected declaration or canonical value.
+    ConstantCustodyInvalid,
+    /// A nominal or scoped callable type or signature binder had invalid trait, lifetime, or member arguments.
+    CallableTypeInvalid,
+    /// A type path owner matched more than one visible declaration.
+    AmbiguousTypePathOwner,
+    /// A transparent type alias had an undeclared lifetime, missing body, arity mismatch, cycle, or unsupported operand.
+    TypeAliasExpansionInvalid,
+    /// A generic data or indexed domain const argument failed carrier, kind, range, or evaluation validation.
+    InvalidConstGenericArgument,
+    /// An indexed domain declaration had an invalid carrier, index parameter kind or order, arity, or duplicate family.
+    InvalidIndexedDomainHeader,
+    /// A width-indexed integer type application (`i<W>`, `u<W>`) had invalid width arguments.
+    InvalidIntegerWidthApplication,
+    /// An applied constructor or static type selection lacked a valid declared type path or had wrong static argument arity.
+    InvalidConstructorApplication,
+    /// A conformance supplied the wrong number of generic arguments for its target trait.
+    ConformanceArgumentCountMismatch,
+    /// A refinement postcondition lacked a complete base trait application or unique base requirement.
+    InvalidRefinementPostcondition,
+    /// An internal symbol-resolution table, continuation, or lowering invariant failed.
+    ResolutionStateDefect,
 }
 
 impl ResolutionRefusalKind {
@@ -236,6 +266,23 @@ impl ResolutionRefusalKind {
             Self::InvalidConformanceMember => "resolution:invalid_conformance_member",
             Self::InvalidRootBinding => "resolution:invalid_root_binding",
             Self::InvalidComputedMeasure => "resolution:invalid_computed_measure",
+            Self::ConstantCarrierMismatch => "resolution:constant_carrier_mismatch",
+            Self::ConstantEvaluationInvalid => "resolution:constant_evaluation_invalid",
+            Self::DuplicateConstantDeclaration => "resolution:duplicate_constant_declaration",
+            Self::PrivateConstantAccess => "resolution:private_constant_access",
+            Self::ConstantCustodyInvalid => "resolution:constant_custody_invalid",
+            Self::CallableTypeInvalid => "resolution:callable_type_invalid",
+            Self::AmbiguousTypePathOwner => "resolution:ambiguous_type_path_owner",
+            Self::TypeAliasExpansionInvalid => "resolution:type_alias_expansion_invalid",
+            Self::InvalidConstGenericArgument => "resolution:invalid_const_generic_argument",
+            Self::InvalidIndexedDomainHeader => "resolution:invalid_indexed_domain_header",
+            Self::InvalidIntegerWidthApplication => "resolution:invalid_integer_width_application",
+            Self::InvalidConstructorApplication => "resolution:invalid_constructor_application",
+            Self::ConformanceArgumentCountMismatch => {
+                "resolution:conformance_argument_count_mismatch"
+            }
+            Self::InvalidRefinementPostcondition => "resolution:invalid_refinement_postcondition",
+            Self::ResolutionStateDefect => "resolution:resolution_state_defect",
         }
     }
 }

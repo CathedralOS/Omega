@@ -177,9 +177,10 @@ impl ConstArgumentInputs {
             .last()
             .is_some_and(|slot| slot.selection >= pending.len())
         {
-            return Err(Diagnostic::error(
-                "constant receiving slot names an unknown selection",
-            ));
+            return Err(
+                Diagnostic::error("constant receiving slot names an unknown selection")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid),
+            );
         }
         let mut slot_runs = Vec::with_capacity(pending.len());
         let mut cursor = 0;
@@ -212,7 +213,8 @@ pub(super) fn receiving_parameters<'program>(
     if !references.is_valid(slot.application) {
         return Err(Diagnostic::error(
             "constant receiving application has a stale or foreign handle",
-        ));
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
     }
     #[cfg(test)]
     RECEIVING_APPLICATION_READS.with(|reads| reads.set(reads.get() + 1));
@@ -224,18 +226,21 @@ pub(super) fn receiving_parameters<'program>(
             application.arguments,
             conflict.attempted_declaration,
             conflict.attempted_arguments,
-        )));
+        ))
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
     }
     if application.arguments != slot.arguments {
         return Err(Diagnostic::error(
             "constant receiving slot names a different application argument span",
-        ));
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
     }
     let selected = application.selected;
     if !selected.is_valid() {
         return Err(Diagnostic::error(
             "constant receiving application has no resolved declaration",
-        ));
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
     }
     let parameters = application.parameters;
     if parameters.is_empty()
@@ -248,7 +253,8 @@ pub(super) fn receiving_parameters<'program>(
     {
         return Err(Diagnostic::error(
             "constant receiving application has no retained binder correspondence",
-        ));
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
     }
     Ok(program.data_type_parameters(parameters))
 }
@@ -376,10 +382,10 @@ mod tests {
             &[],
         )
         .unwrap_err();
-        assert!(
-            error
-                .message
-                .contains("lost its exact selected declaration")
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid.into()),
+            "{error:?}"
         );
         program
             .roots
@@ -391,10 +397,10 @@ mod tests {
             &[],
         )
         .unwrap_err();
-        assert!(
-            error
-                .message
-                .contains("declaration or value custody drifted")
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid.into()),
+            "{error:?}"
         );
     }
 
@@ -440,11 +446,11 @@ mod tests {
             arguments: other_arguments,
             ..slots[0]
         };
-        assert!(
+        assert_eq!(
             receiving_parameters(&program, &wrong_slot)
                 .unwrap_err()
-                .message
-                .contains("different application argument span")
+                .refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid.into()),
         );
     }
 
@@ -554,11 +560,11 @@ mod tests {
             if substitutions.is_empty() {
                 assert!(receiving_parameters(&program, &slot).is_ok());
             } else {
-                assert!(
+                assert_eq!(
                     receiving_parameters(&program, &slot)
                         .unwrap_err()
-                        .message
-                        .contains("changed its selected owner")
+                        .refusal_kind,
+                    Some(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid.into()),
                 );
                 let again = program.copy_type_arguments(copied, &[]);
                 let TypeReference::Generic(again) = program.child_type_reference(again.start())
@@ -634,11 +640,11 @@ mod tests {
                 arguments,
                 ordinal: 0,
             };
-            assert!(
+            assert_eq!(
                 receiving_parameters(&program, &slot)
                     .unwrap_err()
-                    .message
-                    .contains("changed its selected owner or arguments")
+                    .refusal_kind,
+                Some(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid.into()),
             );
         }
     }
@@ -658,11 +664,11 @@ mod tests {
             arguments,
             ordinal: 0,
         };
-        assert!(
+        assert_eq!(
             receiving_parameters(&program, &slot)
                 .unwrap_err()
-                .message
-                .contains("no resolved declaration")
+                .refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid.into()),
         );
         program
             .tables
@@ -670,11 +676,11 @@ mod tests {
             .child_type_references
             .receiving_applications
             .free(application);
-        assert!(
+        assert_eq!(
             receiving_parameters(&program, &slot)
                 .unwrap_err()
-                .message
-                .contains("stale or foreign handle")
+                .refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid.into()),
         );
     }
 
@@ -739,8 +745,10 @@ mod tests {
         );
         let diagnostics = resolve(invalid).unwrap_err();
         assert!(
-            diagnostics.iter().any(|diagnostic| diagnostic.message ==
-                "machine equation application has a constructor argument with a different declared carrier"),
+            diagnostics.iter().any(|diagnostic| {
+                diagnostic.refusal_kind
+                    == Some(diagnostics::ResolutionRefusalKind::StructuralEquationConflict.into())
+            }),
             "{diagnostics:?}"
         );
     }

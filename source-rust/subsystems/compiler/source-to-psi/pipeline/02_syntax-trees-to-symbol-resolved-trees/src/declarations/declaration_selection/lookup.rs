@@ -244,6 +244,7 @@ impl<'base> ConstantSelection<'base> {
             .ok_or_else(|| {
                 Diagnostic::error("selected constant header has no retained declaration source")
                     .with_source_span(name.source_span())
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
             })
     }
 
@@ -316,12 +317,14 @@ impl<'base> ConstantSelection<'base> {
         let declaration = declarations.next().ok_or_else(|| {
             Diagnostic::error("selected constant header lost its exact source declaration")
                 .with_source_span(name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
         })?;
         if declarations.next().is_some() {
             return Err(Diagnostic::error(
                 "selected constant header has ambiguous source declaration custody",
             )
-            .with_source_span(name.source_span()));
+            .with_source_span(name.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
         }
         if !declaration.is_public
             && !self
@@ -332,7 +335,8 @@ impl<'base> ConstantSelection<'base> {
                 "constant `{name}` selects a private declaration in another package",
                 name = name.as_str(syntax)
             ))
-            .with_source_span(name.source_span()));
+            .with_source_span(name.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::PrivateConstantAccess));
         }
         Ok(Some(declaration.clone()))
     }

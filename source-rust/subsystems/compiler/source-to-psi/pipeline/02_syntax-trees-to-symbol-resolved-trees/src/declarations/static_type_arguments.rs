@@ -2,7 +2,7 @@
 //! application belongs to the declaration immediately before its argument list.
 
 use super::declaration_selection::{ConstantSelection, GenericParameterRole, RootHeaders};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use symbols::SymbolKind;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::{ExpressionNode, StaticMachineArgument};
@@ -14,16 +14,18 @@ pub(super) fn joined_name(
     path: &[Identifier],
 ) -> Result<Identifier, Diagnostic> {
     let Some(first) = path.first() else {
-        return Err(Diagnostic::error(
-            "a static type selection has no declaration path",
-        ));
+        return Err(
+            Diagnostic::error("a static type selection has no declaration path")
+                .with_refusal_kind(ResolutionRefusalKind::InvalidConstructorApplication),
+        );
     };
     let mut span = first.source_span();
     for member in &path[1..] {
         if member.source_span().source_id != span.source_id {
             return Err(
                 Diagnostic::error("a static type selection mixes supplying sources")
-                    .with_source_span(span),
+                    .with_source_span(span)
+                    .with_refusal_kind(ResolutionRefusalKind::InvalidConstructorApplication),
             );
         }
         span.span.end = member.source_span().span.end;
@@ -82,9 +84,10 @@ pub(super) fn constructor_carrier(
     headers: &RootHeaders,
     path: StaticMachineArgument,
 ) -> Result<TypeReferenceHandle, Diagnostic> {
-    let name = path
-        .selected_name(syntax)
-        .ok_or_else(|| Diagnostic::error("an applied constructor has no declaration path"))?;
+    let name = path.selected_name(syntax).ok_or_else(|| {
+        Diagnostic::error("an applied constructor has no declaration path")
+            .with_refusal_kind(ResolutionRefusalKind::InvalidConstructorApplication)
+    })?;
     let path = if matches!(
         selection.type_declaration_kind(syntax, &name)?,
         Some(symbols::SymbolKind::Data | symbols::SymbolKind::TypeAlias)
@@ -97,6 +100,7 @@ pub(super) fn constructor_carrier(
                 name.as_str(syntax)
             ))
             .with_source_span(name.source_span())
+            .with_refusal_kind(ResolutionRefusalKind::InvalidConstructorApplication)
         })?
     };
     if let Some(application) = &path.application
@@ -116,7 +120,8 @@ pub(super) fn constructor_carrier(
                     "constructor `{}` takes {expected} static arguments, received {supplied}",
                     name.as_str(syntax)
                 ))
-                .with_source_span(name.source_span()));
+                .with_source_span(name.source_span())
+                .with_refusal_kind(ResolutionRefusalKind::InvalidConstructorApplication));
             }
         }
     }
@@ -140,7 +145,8 @@ fn without_case(
                 .expect("a selected constructor has a path");
             return Err(
                 Diagnostic::error("constructor arguments must apply to a declared type")
-                    .with_source_span(name.source_span()),
+                    .with_source_span(name.source_span())
+                    .with_refusal_kind(ResolutionRefusalKind::InvalidConstructorApplication),
             );
         };
         application.member = without_case(syntax, member)?

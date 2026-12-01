@@ -4,7 +4,7 @@ use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_resolved::expression::{ExpressionHandle, ExpressionNode};
 use crate::source_resolved::types::TypeReference;
 use crate::tables::body_expressions;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use numeric_literals::{FloatFormat, FloatLiteral, IntegerLanding, LandedIntegerType};
 use numerics::arithmetic::ArithmeticDomain;
 use source_text::SourceSpan;
@@ -18,7 +18,10 @@ pub(super) fn retain_declared_carrier(
 ) -> Result<(), Diagnostic> {
     let declaration = program
         .const_declaration(declaration_symbol)
-        .ok_or_else(|| Diagnostic::error("constant substitution lost its declared carrier"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("constant substitution lost its declared carrier")
+                .with_refusal_kind(ResolutionRefusalKind::ConstantCustodyInvalid)
+        })?;
     let Some(declared_type) = declaration.declared_type.clone() else {
         return Ok(());
     };
@@ -77,6 +80,7 @@ pub(super) fn retain_scalar_carrier(
             "constant initializer landing conflicts with its declared numeric carrier",
         )
         .with_source_span(reference)
+        .with_refusal_kind(ResolutionRefusalKind::ConstantCarrierMismatch)
     };
     let node = program.tables.bodies.expressions.expression_mut(expression);
     match node {

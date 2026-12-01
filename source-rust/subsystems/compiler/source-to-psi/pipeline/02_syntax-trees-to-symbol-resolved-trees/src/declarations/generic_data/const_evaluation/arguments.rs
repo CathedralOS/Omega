@@ -97,7 +97,10 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
             ) {
                 return Err(Diagnostic::error(format!(
                     "generic argument expression for `{base}` is only valid for a const parameter"
-                )));
+                ))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                ));
             }
             continue;
         };
@@ -135,7 +138,11 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
                     .map_err(|reason| {
                         Diagnostic::error(format!(
                             "const argument for `{base}::{parameter_name}` is invalid at this index site: {reason}"
-                        )).with_source_span(name.source_span())
+                        ))
+                        .with_source_span(name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                        )
                     })?;
                     let replacement = match value.decode_encoding() {
                         Some(DecodedCanonicalConstValue::Integer { value, .. }) => {
@@ -182,6 +189,9 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
                         .map_err(|reason| {
                             Diagnostic::error(reason)
                                 .with_source_span(syntax.expressions.source_span(expression))
+                                .with_refusal_kind(
+                                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                                )
                         })?;
                     let reference = syntax.expressions.source_span(expression);
                     syntax.type_references.retain_const_argument_normalization(
@@ -208,7 +218,11 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
                     return Ok(None);
                 }
                 let destination =
-                    syntax_type_identity(syntax, parameter_type).map_err(Diagnostic::error)?;
+                    syntax_type_identity(syntax, parameter_type).map_err(|reason| {
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                        )
+                    })?;
                 let value = evaluate_const_argument_expression(
                 syntax,
                 expression,
@@ -222,11 +236,18 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
             .map_err(|reason| {
                 Diagnostic::error(format!(
                     "const argument expression for `{base}` is invalid for `{destination}`: {reason}"
-                )).with_source_span(syntax.expressions.source_span(expression))
+                ))
+                .with_source_span(syntax.expressions.source_span(expression))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                )
             })?;
                 if let Some(integer_type) = const_integer_type(syntax, parameter_type, selection) {
-                    validate_syntax_integer_range(integer_type, &value)
-                        .map_err(Diagnostic::error)?;
+                    validate_syntax_integer_range(integer_type, &value).map_err(|reason| {
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument,
+                        )
+                    })?;
                 }
                 syntax.tables.type_references.replace_type_reference(
                     *argument,

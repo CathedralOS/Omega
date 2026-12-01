@@ -83,7 +83,7 @@ use uses::bind_constant_uses;
 use crate::lowering::lowerer::Lowerer;
 use crate::names::assign_constant_expression_symbols;
 use crate::tables::syntax_expressions;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use initializer_dependencies::bind_named_implementation_const_calls;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::item::ConstDefinition;
@@ -164,8 +164,14 @@ pub(crate) fn finalize(lowerer: &mut Lowerer) -> Result<(), Vec<Diagnostic>> {
         .collect::<Vec<_>>();
     if !const_expression_roots.is_empty() {
         assign_constant_expression_symbols(program, const_expression_roots.iter().copied());
-        bind_named_implementation_const_calls(program, &const_expression_roots)
-            .map_err(|message| vec![Diagnostic::error(message)])?;
+        bind_named_implementation_const_calls(program, &const_expression_roots).map_err(
+            |message| {
+                vec![
+                    Diagnostic::error(message)
+                        .with_refusal_kind(ResolutionRefusalKind::ConstantCustodyInvalid),
+                ]
+            },
+        )?;
     }
     if lowerer.const_resolution_mode == crate::lowering::lowerer::ConstResolutionMode::Complete {
         declaration_values::prepare_initializer_destinations(program, first_const)

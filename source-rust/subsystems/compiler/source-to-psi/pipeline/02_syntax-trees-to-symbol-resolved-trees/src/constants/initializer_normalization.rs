@@ -878,6 +878,7 @@ pub(crate) fn rejoin_after_substitution(
 fn error(reference: SourceSpan, reason: &str) -> Diagnostic {
     Diagnostic::error(format!("constant initializer normalization: {reason}"))
         .with_source_span(reference)
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
 }
 
 pub(crate) fn retain(

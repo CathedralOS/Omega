@@ -216,11 +216,16 @@ pub(crate) fn synthesize_trait_defaults_with_selection(
             .as_str(syntax)
             .to_string();
         if arguments.len() != conformed_trait.parameter_names.len() {
-            diagnostics.push(Diagnostic::error(format!(
-            "conformance `{conformance_name} satisfies {trait_name}` expects {} generic argument(s), got {}",
-            conformed_trait.parameter_names.len(),
-            arguments.len()
-        )));
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "conformance `{conformance_name} satisfies {trait_name}` expects {} generic argument(s), got {}",
+                    conformed_trait.parameter_names.len(),
+                    arguments.len()
+                ))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::ConformanceArgumentCountMismatch,
+                ),
+            );
             continue;
         }
         let substitution = conformed_trait
@@ -399,9 +404,12 @@ fn inherit_refinement_telescopes<'catalog>(
                 lifetime_arguments.clone(),
             ),
             _ => {
-                return Err(vec![Diagnostic::error(
-                    "a refinement postcondition needs a selected base trait",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("a refinement postcondition needs a selected base trait")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidRefinementPostcondition,
+                        ),
+                ]);
             }
         };
         let base = selection
@@ -409,16 +417,26 @@ fn inherit_refinement_telescopes<'catalog>(
             .unique()
             .and_then(selected_trait)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "a refinement postcondition lost its selected base declaration",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "a refinement postcondition lost its selected base declaration",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidRefinementPostcondition,
+                    ),
+                ]
             })?;
         if arguments.len() != base.parameter_names.len()
             || lifetimes.len() != base.lifetime_parameters.len()
         {
-            return Err(vec![Diagnostic::error(
-                "a refinement postcondition needs the complete base trait application",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "a refinement postcondition needs the complete base trait application",
+                )
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidRefinementPostcondition,
+                ),
+            ]);
         }
         let substitution = base
             .parameter_names
@@ -437,9 +455,14 @@ fn inherit_refinement_telescopes<'catalog>(
                 continue;
             }
             let Some(requirement) = &clause.requirement else {
-                return Err(vec![Diagnostic::error(
-                    "a refinement postcondition names one exact base requirement",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "a refinement postcondition names one exact base requirement",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidRefinementPostcondition,
+                    ),
+                ]);
             };
             let matching = base
                 .signatures
@@ -449,9 +472,14 @@ fn inherit_refinement_telescopes<'catalog>(
                 })
                 .collect::<Vec<_>>();
             let [selected] = matching.as_slice() else {
-                return Err(vec![Diagnostic::error(
-                    "a refinement postcondition must select exactly one base requirement",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "a refinement postcondition must select exactly one base requirement",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidRefinementPostcondition,
+                    ),
+                ]);
             };
             let inherited = instantiate_default_signature(
                 syntax,

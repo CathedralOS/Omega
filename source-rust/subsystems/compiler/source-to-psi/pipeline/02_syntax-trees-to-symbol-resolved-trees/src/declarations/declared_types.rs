@@ -253,6 +253,9 @@ impl Expansion<'_, '_> {
             .ok_or_else(|| {
                 Diagnostic::error("selected type alias has no authored body")
                     .with_source_span(name.source_span())
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
+                    )
             })?;
         if alias.lifetime_parameters.len() != lifetimes.len()
             || alias.type_parameters.count() as usize != arguments.len()
@@ -260,13 +263,15 @@ impl Expansion<'_, '_> {
             return Err(Diagnostic::error(
                 "type alias application does not supply its complete declared telescope",
             )
-            .with_source_span(name.source_span()));
+            .with_source_span(name.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid));
         }
         if self.active.contains(&declaration) {
             return Err(Diagnostic::error(
                 "transparent type alias expansion contains a recursive declaration cycle",
             )
-            .with_source_span(name.source_span()));
+            .with_source_span(name.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid));
         }
         let bindings::Expansion {
             expanded,
@@ -490,7 +495,8 @@ fn only_proof_binders(
                 "a callable signature's own binder `{}` must name a logical contract alias; write `const {}: Type` for a static value",
                 parameter.name.as_str(syntax),
                 parameter.name.as_str(syntax),
-            )));
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::CallableTypeInvalid));
         }
     }
     Ok(())

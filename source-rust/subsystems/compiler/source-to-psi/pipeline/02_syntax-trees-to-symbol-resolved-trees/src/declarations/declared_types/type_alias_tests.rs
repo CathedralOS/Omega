@@ -321,8 +321,6 @@ fn proof_header_resolution_retains_distinct_formal_namespaces() {
 /// substitutes `'capture` expands to the use site's own argument.
 #[test]
 fn an_alias_lifetime_is_bound_by_the_alias_not_by_its_use_site() {
-    let rule = "type alias `View` names the lifetime `'capture`, which it does not \
-                    declare: undeclared lifetime tags reject";
     for source in [
         "data View = @'capture [u8]; machine build_entry(view: View) { }",
         "data View = @'capture [u8]; machine build_entry<'capture>(view: View) { }",
@@ -331,10 +329,12 @@ fn an_alias_lifetime_is_bound_by_the_alias_not_by_its_use_site() {
         assert_eq!(
             errors
                 .iter()
-                .map(|error| error.message.as_str())
+                .map(|error| error.refusal_kind)
                 .collect::<Vec<_>>(),
-            [rule],
-            "{source}"
+            [Some(
+                diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid.into()
+            )],
+            "{source}: {errors:?}"
         );
         let span = errors[0].source_span.expect("the tag is authored").span;
         assert_eq!(&source[span.start..span.end], "capture", "{source}");

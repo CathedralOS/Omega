@@ -425,6 +425,9 @@ impl Expansion<'_, '_> {
                             Diagnostic::error(
                                 "static alias operand has no retained qualified member",
                             )
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
+                            )
                         })?
                         .clone();
                     self.static_arguments(syntax, std::slice::from_mut(&mut member), bound)?;
@@ -433,6 +436,9 @@ impl Expansion<'_, '_> {
                         .static_member_mut(application.member)
                         .ok_or_else(|| {
                             Diagnostic::error("static alias operand lost its qualified member")
+                                .with_refusal_kind(
+                                    diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
+                                )
                         })?;
                     *target = member;
                     continue;
@@ -486,7 +492,10 @@ fn argument_reference(
         if term_span.source_id != member_span.source_id {
             return Err(
                 Diagnostic::error("static alias projection mixes supplying sources")
-                    .with_source_span(term_span),
+                    .with_source_span(term_span)
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
+                    ),
             );
         }
         let head = syntax
@@ -521,14 +530,16 @@ fn argument_reference(
             .type_references
             .insert(TypeReferenceNode::ConstExpression(expression)));
     }
-    let first = argument
-        .path
-        .first()
-        .ok_or_else(|| Diagnostic::error("static alias argument has no retained operand"))?;
+    let first = argument.path.first().ok_or_else(|| {
+        Diagnostic::error("static alias argument has no retained operand")
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid)
+    })?;
     let name = argument_name(syntax, argument, first)?;
     let node = if let Some(application) = &argument.application {
         if application.member.is_valid() {
-            return Err(Diagnostic::error("qualified static member requires its exact applied owner before type materialization").with_source_span(first.source_span()));
+            return Err(Diagnostic::error("qualified static member requires its exact applied owner before type materialization")
+                .with_source_span(first.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid));
         }
         let arguments = application
             .arguments
@@ -559,7 +570,10 @@ fn argument_name(
         if member_span.source_id != span.source_id {
             return Err(
                 Diagnostic::error("static alias path mixes supplying sources")
-                    .with_source_span(span),
+                    .with_source_span(span)
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
+                    ),
             );
         }
         span.span.end = member_span.span.end;
