@@ -21,7 +21,11 @@ pub(super) struct SourceServices<'a, 's, 'p> {
 }
 
 fn refused(reason: impl Into<String>) -> CompileFailure {
-    vec![Diagnostic::error(reason)].into()
+    vec![
+        Diagnostic::error(reason)
+            .with_refusal_kind(diagnostics::PackageRefusalKind::ProjectConfigurationInvalid),
+    ]
+    .into()
 }
 
 fn failure(error: PackageCommandError) -> CompileFailure {

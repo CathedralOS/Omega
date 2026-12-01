@@ -32,8 +32,10 @@ pub fn service_declaration_commitment(
 ) -> Result<[u8; 32], diagnostics::Diagnostic> {
     // The declaration's actual source instance selects its checking context.
     // This describes the complete service; it grants no execution permission.
-    let scope =
-        service_declaration_scope(typed, owner.symbol).map_err(diagnostics::Diagnostic::error)?;
+    let scope = service_declaration_scope(typed, owner.symbol).map_err(|message| {
+        diagnostics::Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::TypingRefusalKind::ServiceCatalogInvalid)
+    })?;
     Ok(
         crate::source_state::service_declarations::projection::from_typed(
             crate::source_state::provider_declarations::ProviderPlanningContext::new(typed, scope),

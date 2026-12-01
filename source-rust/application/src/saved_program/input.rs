@@ -44,7 +44,12 @@ pub(crate) fn open_run_program(
     let artifact = decode(path, max_input_bytes)?;
     psi_authorization::admit_contained_interpretation(std::sync::Arc::new(artifact))
         .map(Into::into)
-        .map_err(|reason| vec![Diagnostic::error(reason.to_string())])
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason.to_string())
+                    .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
+            ]
+        })
 }
 
 fn decode(
@@ -52,10 +57,13 @@ fn decode(
     max_input_bytes: Option<u64>,
 ) -> Result<terminal_codec::CanonicalTerminalArtifact, Vec<Diagnostic>> {
     let bytes = read_artifact(path, max_input_bytes).map_err(|error| {
-        vec![Diagnostic::error(format!(
-            "cannot read Psi artifact {}: {error}",
-            path.display()
-        ))]
+        vec![
+            Diagnostic::error(format!(
+                "cannot read Psi artifact {}: {error}",
+                path.display()
+            ))
+            .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
+        ]
     })?;
     let limits = terminal_codec::PsiLoadLimits {
         max_input_bytes,
@@ -67,7 +75,10 @@ fn decode(
         } else {
             "cannot inspect Psi artifact"
         };
-        vec![Diagnostic::error(format!("{reason}: {error}"))]
+        vec![
+            Diagnostic::error(format!("{reason}: {error}"))
+                .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
+        ]
     })
 }
 
@@ -76,16 +87,24 @@ pub(crate) fn open_trusted_program(
     trusted_artifact: Option<&str>,
     max_input_bytes: Option<u64>,
 ) -> Result<psi_authorization::AuthorizedTerminalArtifact, Vec<Diagnostic>> {
-    let expected = trusted_artifact.ok_or_else(|| vec![Diagnostic::error("saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer")])?;
+    let expected = trusted_artifact.ok_or_else(|| vec![Diagnostic::error("saved Psi execution requires --trusted-artifact with the manifest identity supplied by the trusted producer").with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid)])?;
     let artifact = decode(path, max_input_bytes)?;
     if artifact.manifest().identity().to_string() != expected {
-        return Err(vec![Diagnostic::error(
-            "saved Psi manifest differs from the artifact authorized by this host",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "saved Psi manifest differs from the artifact authorized by this host",
+            )
+            .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
+        ]);
     }
     let producer = psi_authorization::HostProducerTrust::accept(
         "trusted producer of the host-pinned artifact",
     );
     psi_authorization::authorize_terminal_artifact(std::sync::Arc::new(artifact), Some(&producer))
-        .map_err(|reason| vec![Diagnostic::error(reason.to_string())])
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason.to_string())
+                    .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
+            ]
+        })
 }

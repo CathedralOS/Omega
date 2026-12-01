@@ -22,9 +22,14 @@ impl HandoffSources<'_> {
                     ) && candidate.build.inputs() == &subject.inputs
                 })
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "validation lost the original Build of the selected package",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "validation lost the original Build of the selected package",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                        ),
+                    ]
                 })?;
             let deployment = if subject.purpose.is_product() {
                 target

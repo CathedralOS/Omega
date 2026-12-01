@@ -17,6 +17,9 @@ pub enum RefusalKind {
     Driver(DriverRefusalKind),
     Native(NativeRefusalKind),
     Build(BuildRefusalKind),
+    Psi(PsiRefusalKind),
+    Package(PackageRefusalKind),
+    Cli(CliRefusalKind),
 }
 
 impl RefusalKind {
@@ -34,6 +37,9 @@ impl RefusalKind {
             Self::Driver(kind) => kind.identity(),
             Self::Native(kind) => kind.identity(),
             Self::Build(kind) => kind.identity(),
+            Self::Psi(kind) => kind.identity(),
+            Self::Package(kind) => kind.identity(),
+            Self::Cli(kind) => kind.identity(),
         }
     }
 }
@@ -101,6 +107,24 @@ impl From<NativeRefusalKind> for RefusalKind {
 impl From<BuildRefusalKind> for RefusalKind {
     fn from(kind: BuildRefusalKind) -> Self {
         Self::Build(kind)
+    }
+}
+
+impl From<PsiRefusalKind> for RefusalKind {
+    fn from(kind: PsiRefusalKind) -> Self {
+        Self::Psi(kind)
+    }
+}
+
+impl From<PackageRefusalKind> for RefusalKind {
+    fn from(kind: PackageRefusalKind) -> Self {
+        Self::Package(kind)
+    }
+}
+
+impl From<CliRefusalKind> for RefusalKind {
+    fn from(kind: CliRefusalKind) -> Self {
+        Self::Cli(kind)
     }
 }
 
@@ -1135,6 +1159,10 @@ pub enum DriverRefusalKind {
     DeferredEvaluationUnsupported,
     /// A retained typed-source continuation was used before rejoining the current source authority.
     SourceAuthorityNotRejoined,
+    /// Top-level compiler request orchestration or outcome handling failed.
+    CompilerOrchestrationFailed,
+    /// Runtime consent validation or authorization failed.
+    RuntimeConsentInvalid,
 }
 
 impl DriverRefusalKind {
@@ -1191,6 +1219,8 @@ impl DriverRefusalKind {
             Self::FixedLayoutEvaluationFailed => "driver:fixed_layout_evaluation_failed",
             Self::DeferredEvaluationUnsupported => "driver:deferred_evaluation_unsupported",
             Self::SourceAuthorityNotRejoined => "driver:source_authority_not_rejoined",
+            Self::CompilerOrchestrationFailed => "driver:compiler_orchestration_failed",
+            Self::RuntimeConsentInvalid => "driver:runtime_consent_invalid",
         }
     }
 }
@@ -1353,6 +1383,74 @@ impl BuildRefusalKind {
             Self::SourceAssemblyInvalid => "build:source_assembly_invalid",
             Self::PackageReviewInvalid => "build:package_review_invalid",
             Self::ProductPlanningInvalid => "build:product_planning_invalid",
+        }
+    }
+}
+
+/// Structured Psi artifact codec and provider-reach refusals produced under
+/// `source-rust/subsystems/compiler/psi/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum PsiRefusalKind {
+    /// Decoding, validating, or applying a canonical Psi artifact or entry receipt failed.
+    ArtifactCodecInvalid,
+    /// Validating logical or dependency provider reach for Psi execution inputs failed.
+    ProviderReachInvalid,
+}
+
+impl PsiRefusalKind {
+    /// Stable machine-readable identifier for this Psi refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::ArtifactCodecInvalid => "psi:artifact_codec_invalid",
+            Self::ProviderReachInvalid => "psi:provider_reach_invalid",
+        }
+    }
+}
+
+/// Structured package manager project, review, permission, and transaction refusals
+/// produced under `source-rust/subsystems/package-manager/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum PackageRefusalKind {
+    /// Loading, validating, or checking a project manifest, workspace, or service declaration failed.
+    ProjectConfigurationInvalid,
+    /// Reviewing a candidate package, occurrence, or restricted build grant failed.
+    PackageReviewInvalid,
+    /// Verifying permission acceptance evidence for a package failed.
+    PermissionAcceptanceInvalid,
+    /// Validating a restricted build grant in a package transaction failed.
+    TransactionGrantInvalid,
+}
+
+impl PackageRefusalKind {
+    /// Stable machine-readable identifier for this package manager refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::ProjectConfigurationInvalid => "package:project_configuration_invalid",
+            Self::PackageReviewInvalid => "package:review_invalid",
+            Self::PermissionAcceptanceInvalid => "package:permission_acceptance_invalid",
+            Self::TransactionGrantInvalid => "package:transaction_grant_invalid",
+        }
+    }
+}
+
+/// Structured CLI application refusals produced under `source-rust/application/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum CliRefusalKind {
+    /// Executing a CLI build command failed.
+    BuildCommandFailed,
+    /// Compiling a program for CLI execution failed.
+    ExecutionCompilationFailed,
+    /// Loading, decoding, or validating a saved program input failed.
+    SavedProgramInvalid,
+}
+
+impl CliRefusalKind {
+    /// Stable machine-readable identifier for this CLI refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::BuildCommandFailed => "cli:build_command_failed",
+            Self::ExecutionCompilationFailed => "cli:execution_compilation_failed",
+            Self::SavedProgramInvalid => "cli:saved_program_invalid",
         }
     }
 }
@@ -1608,5 +1706,37 @@ mod tests {
         write_diagnostics(&mut plain_text, &[plain]).unwrap();
         write_diagnostics(&mut structured_text, &[structured]).unwrap();
         assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn psi_package_and_cli_refusal_kinds_attach_with_stable_identities_and_unchanged_text() {
+        for (plain_msg, kind, expected_id) in [
+            (
+                "invalid Psi artifact header",
+                RefusalKind::Psi(PsiRefusalKind::ArtifactCodecInvalid),
+                "psi:artifact_codec_invalid",
+            ),
+            (
+                "project workspace configuration invalid",
+                RefusalKind::Package(PackageRefusalKind::ProjectConfigurationInvalid),
+                "package:project_configuration_invalid",
+            ),
+            (
+                "saved program file is unreadable",
+                RefusalKind::Cli(CliRefusalKind::SavedProgramInvalid),
+                "cli:saved_program_invalid",
+            ),
+        ] {
+            let plain = Diagnostic::error(plain_msg);
+            let structured = Diagnostic::error(plain_msg).with_refusal_kind(kind);
+            assert_eq!(structured.refusal_kind, Some(kind));
+            assert_eq!(structured.refusal_kind.unwrap().identity(), expected_id);
+
+            let mut plain_text = String::new();
+            let mut structured_text = String::new();
+            write_diagnostics(&mut plain_text, &[plain]).unwrap();
+            write_diagnostics(&mut structured_text, &[structured]).unwrap();
+            assert_eq!(plain_text, structured_text);
+        }
     }
 }

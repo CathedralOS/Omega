@@ -518,9 +518,10 @@ fn execute_targets(
         Some(
             platform_custody::temporary_directory::TemporaryDirectory::create("check", false)
                 .map_err(|error| {
-                    vec![Diagnostic::error(format!(
-                        "cannot prepare check workspace: {error}"
-                    ))]
+                    vec![
+                        Diagnostic::error(format!("cannot prepare check workspace: {error}"))
+                            .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
+                    ]
                 })?,
         )
     } else {
@@ -555,9 +556,12 @@ fn execute_targets(
     );
     let root = request.root_path.clone();
     let mut programs = request.programs.clone();
-    programs
-        .pin_bindings()
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    programs.pin_bindings().map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
+        ]
+    })?;
     let root_inputs = package_manager::project::RootBuildInputs {
         snapshot,
         programs,
@@ -726,8 +730,14 @@ fn compile_subject(
         && let ProjectBuildMode::EmitPsi { path, max_bytes } = &request.mode
     {
         let mut products: Vec<_> = portable.iter_mut().collect();
-        CompletedProduct::save_shared_psi_with_quota(&mut products, path, *max_bytes)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        CompletedProduct::save_shared_psi_with_quota(&mut products, path, *max_bytes).map_err(
+            |reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
+                ]
+            },
+        )?;
         let identity = portable[0]
             .artifact()
             .expect("saved Psi retains its artifact")
@@ -1120,7 +1130,10 @@ fn publish_outputs(
 }
 
 fn output_error(message: impl ToString) -> NativeValidationError {
-    NativeValidationError::Compilation(vec![Diagnostic::error(message.to_string())])
+    NativeValidationError::Compilation(vec![
+        Diagnostic::error(message.to_string())
+            .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
+    ])
 }
 
 fn attribute_error(
@@ -1160,7 +1173,7 @@ impl RequestedTargets {
                     vec![Diagnostic::error(format!(
                         "no target was named and this host has no catalogued Omega deployment profile; name an exact target ({})",
                         names.join(", ")
-                    ))]
+                    )).with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed)]
                 }),
             Self::Single(profile) => Ok(vec![*profile]),
             Self::Batch(profiles) => Ok(profiles.clone()),
@@ -1180,9 +1193,10 @@ fn resolve_targets(selection: &TargetSelection) -> Result<RequestedTargets, Vec<
                 }
             }
             match unique.as_slice() {
-                [] => Err(vec![Diagnostic::error(
-                    "a batch target selection must name at least one target",
-                )]),
+                [] => Err(vec![
+                    Diagnostic::error("a batch target selection must name at least one target")
+                        .with_refusal_kind(diagnostics::CliRefusalKind::BuildCommandFailed),
+                ]),
                 [only] => Ok(RequestedTargets::Single(*only)),
                 _ => Ok(RequestedTargets::Batch(unique)),
             }

@@ -12,6 +12,7 @@ fn defect(detail: String) -> Diagnostic {
     Diagnostic::error(format!(
         "cannot determine executable boundary supply: {detail}"
     ))
+    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid)
 }
 
 pub fn boundary_call_reach(
@@ -232,9 +233,12 @@ impl ProviderReach<'_> {
         let program = match self.identity {
             Some(identity) => identity,
             None => terminal_codec::terminal_psi_identity(module).map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "provider closure lost its canonical identity: {error:?}"
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "provider closure lost its canonical identity: {error:?}"
+                    ))
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                ]
             })?,
         };
         // A module that repeats a machine is refused only when a question needs
@@ -299,7 +303,12 @@ impl ProviderReach<'_> {
             let selected = terminal_semantics::logical_providers::ClosedLogicalProviders::select(
                 module, program, target, &reached,
             )
-            .map_err(|error| vec![Diagnostic::error(error.diagnostic(module))])?;
+            .map_err(|error| {
+                vec![
+                    Diagnostic::error(error.diagnostic(module))
+                        .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                ]
+            })?;
             let mut next = Vec::new();
             for provider in selected.providers() {
                 // A receiving compilation reaches the independent requirement. Its supplier
@@ -356,7 +365,7 @@ impl ProviderReach<'_> {
                                 vec![Diagnostic::error(format!(
                                     "canonical float operation `{requirement}` on target `{target}` requires checked machine `{}`: {reason}",
                                     expected.machine
-                                ))]
+                                )).with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid)]
                             })?;
                         next.push(CallableBoundaryImplementation {
                             boundary: candidate.boundary,
@@ -371,9 +380,12 @@ impl ProviderReach<'_> {
                 .windows(2)
                 .any(|pair| pair[0].boundary == pair[1].boundary)
             {
-                return Err(vec![Diagnostic::error(
-                    "chosen provider has competing exact bodies for one boundary application",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "chosen provider has competing exact bodies for one boundary application",
+                    )
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                ]);
             }
             if next == bindings {
                 return Ok(ClosedLogicalProviderReach {
@@ -387,9 +399,12 @@ impl ProviderReach<'_> {
                 .iter()
                 .any(|previous| next.binary_search(previous).is_err())
             {
-                return Err(vec![Diagnostic::error(
-                    "provider demand changed an already selected exact boundary body",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "provider demand changed an already selected exact boundary body",
+                    )
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                ]);
             }
             bindings = next;
         }
@@ -414,9 +429,10 @@ pub fn admit_interpreted_providers(
             .any(|row| row.target == target)
     {
         let Some(semantic_vocabulary::TargetMachineCallable::Machine(entry)) = module.entry else {
-            return Err(vec![Diagnostic::error(
-                "an interpreted Build requires a checked machine entry",
-            )]);
+            return Err(vec![
+                Diagnostic::error("an interpreted Build requires a checked machine entry")
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+            ]);
         };
         let closure = close_providers(module, target, Some(entry), &[])?;
         for provider in closure.selection().providers() {
@@ -424,32 +440,39 @@ pub fn admit_interpreted_providers(
                 .identities
                 .text(provider.choice.provider_declaration)
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "interpreter provider lost its declaration",
-                    )]
+                    vec![
+                        Diagnostic::error("interpreter provider lost its declaration")
+                            .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                    ]
                 })?;
             if provider.choice.composition_mode == CompositionMode::Independent {
-                return Err(vec![Diagnostic::error(format!(
-                    "interpreter provider `{name}` requires an admitted independent component"
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "interpreter provider `{name}` requires an admitted independent component"
+                    ))
+                    .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+                ]);
             }
             for row in &provider.rows {
                 let LogicalRealization::Checked(positions) = &row.realization else {
-                    return Err(vec![Diagnostic::error(format!(
+                    return Err(
+                        vec![Diagnostic::error(format!(
                         "interpreter provider `{name}` has no admitted external backing for `{}`",
                         row.requirement
-                    ))]);
+                    )).with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid)],
+                    );
                 };
                 for &position in positions {
                     let candidate = &module.interfaces.provider_candidates[position];
-                    let identity = module
-                        .identities
-                        .text(candidate.provider_identity)
-                        .ok_or_else(|| {
-                            vec![Diagnostic::error(
+                    let identity =
+                        module
+                            .identities
+                            .text(candidate.provider_identity)
+                            .ok_or_else(|| {
+                                vec![Diagnostic::error(
                                 "interpreter provider lost its checked implementation identity",
-                            )]
-                        })?;
+                            ).with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid)]
+                            })?;
                     selections.push(crate::ProviderInstallationSelection {
                         boundary: candidate.boundary,
                         candidate: candidate.candidate,
@@ -463,8 +486,9 @@ pub fn admit_interpreted_providers(
         selections.dedup();
     }
     crate::admit_provider_execution_installation(artifact, &selections).map_err(|error| {
-        vec![Diagnostic::error(format!(
-            "interpreter provider installation: {error:?}"
-        ))]
+        vec![
+            Diagnostic::error(format!("interpreter provider installation: {error:?}"))
+                .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+        ]
     })
 }
