@@ -220,10 +220,10 @@ use {omega}/language/core/process_exit.omg;
 \
 \
          public machine finish(status: i32) -> |never|::Never \
-         reaches |process_exit|::ProcessExit terminates { \
+         reaches |process_exit|::ProcessExit { \
              |process_exit|::ProcessExit::exit_process(status); \
          } \
-         machine main() reaches |process_exit|::ProcessExit terminates { \
+         machine main() reaches |process_exit|::ProcessExit { \
              let unreachable_value: u32 = finish(0); \
          }",
         "machine build_entry() {}",

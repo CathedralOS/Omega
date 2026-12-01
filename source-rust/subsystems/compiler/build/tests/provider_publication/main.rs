@@ -884,9 +884,9 @@ machine build(builder: @mutable BuildPlan) {
                 r"use {{omega}}/language/core/never.omg;
 use {{omega}}/language/core/process_exit.omg;
 use {{omega}}/language/core/process_exit_native.omg;
-machine exit_helper(code: i32) reaches |process_exit|::ProcessExit terminates {{ |process_exit_native|::ProcessExitPrimitive(code); }}
+machine exit_helper(code: i32) reaches |process_exit|::ProcessExit {{ |process_exit_native|::ProcessExitPrimitive(code); }}
 machine passthrough(value: i32) -> i32 {{ value }}
-machine main() reaches |process_exit|::ProcessExit terminates {{ exit_helper(passthrough({literal})); }}"
+machine main() reaches |process_exit|::ProcessExit {{ exit_helper(passthrough({literal})); }}"
             ),
         )
         .unwrap();
