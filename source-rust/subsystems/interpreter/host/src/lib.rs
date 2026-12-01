@@ -27,6 +27,7 @@ target-neutral interpreter.
 #![forbid(unsafe_code)]
 
 mod execution;
+mod linux_arguments;
 mod owned_provider;
 
 #[cfg(test)]
@@ -38,6 +39,7 @@ pub mod embedding {
         EstablishedEntry, HostContext, HostedTerminalProgram, bind_numeric_import_slot,
         establish_host_entry, establish_private_entry_ram, execute_with_image_installation,
     };
+    pub use crate::linux_arguments::LinuxStaticElfArguments;
     pub use crate::owned_provider::{
         OwnedPsiProvider, OwnedPsiProviderRetirement, PsiProviderMember, PsiProviderRecord,
     };

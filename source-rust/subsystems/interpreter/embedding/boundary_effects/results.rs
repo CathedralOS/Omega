@@ -38,6 +38,10 @@ impl TerminalByteSequenceValue {
             storage,
         )))
     }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.0.bytes()
+    }
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalEffectResult {
