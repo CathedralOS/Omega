@@ -2869,7 +2869,7 @@ reaches |fsauth|::FilesystemContentRead
             || (info.is_package && info.has_bind)
             || (chain_depth == 0 && info.has_bad_build_pkg_use)
             || info.has_await_provider
-            || (info.is_application && !info.is_artifact_only && !info.has_interp_entry && !info.bind_is_win);
+            || (info.is_application && !info.is_artifact_only && !info.has_interp_entry && !info.has_bind);
         transition {
             bad_build -> pool_fail(pool, LOAD_ERR_BUILD_PARSE),
             info.has_interp_entry -> blocks? follow_interp(dir_s, dir_l, info.interp_s, info.interp_l, pool, ts, prog, chain_depth),
