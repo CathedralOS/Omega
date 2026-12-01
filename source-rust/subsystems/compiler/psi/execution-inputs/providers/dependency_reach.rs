@@ -29,6 +29,20 @@ fn name<'a>(
 type CallGraph<'source> =
     BTreeMap<Callable, BTreeMap<Callable, BTreeSet<Option<&'source DependencyCallOrigin>>>>;
 
+fn is_generated_accessor_boundary(
+    module: &TerminalModule,
+    boundary: semantic_vocabulary::BoundaryMachineId,
+) -> bool {
+    module.access.access_view_plans.iter().any(|plan| {
+        plan.fields.iter().any(|field| {
+            field
+                .operations
+                .iter()
+                .any(|operation| operation.boundary == boundary)
+        })
+    })
+}
+
 fn record_call<'source>(
     calls: &mut CallGraph<'source>,
     caller: Callable,
@@ -217,6 +231,9 @@ pub fn check_provider_reach(
             .then(|| imported_calls.get(&(row.caller, row.invocation.site)))
             .flatten();
         let source = if let Some(id) = row.invocation.boundary {
+            if is_generated_accessor_boundary(module, id) {
+                continue;
+            }
             let boundary = Callable::Boundary(id);
             record_call(&mut calls, caller, boundary, site);
             boundary

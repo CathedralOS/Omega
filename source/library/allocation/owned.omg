@@ -49,13 +49,17 @@ requires
     align > 0
 {
     transition |access|::initialize_owned::<Placement, T>(move storage, move value) {
-        |layout|::AccessOutcome::Ready { custody as resident } ->
-            ResidentOutcome::Ready {
-                owner: ResidentOwner { extent: move resident, align: align }
+        |layout|::AccessOutcome::Ready { view as resident } ->
+            ResidentOutcome::<Placement, Pool, T>::Ready {
+                owner: ResidentOwner::<Placement, Pool, T> { extent: move resident, align: align }
             },
-        |layout|::AccessOutcome::Rejected { source as returned, reason } -> {
-            let { source as vacant, custody as unplaced } = move returned;
-            ResidentOutcome::Rejected {
+        |layout|::AccessOutcome::Rejected { returned, reason } -> {
+            let unplaced_return: |layout|::AccessReturn<
+                |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant,
+                T
+            > = move returned;
+            let { source as vacant, custody as unplaced } = move unplaced_return;
+            ResidentOutcome::<Placement, Pool, T>::Rejected {
                 storage: move vacant,
                 align: align,
                 value: move unplaced,
@@ -72,7 +76,7 @@ public machine retire_resident<Placement, Pool, T>(
     let { extent, align } = move owner;
     let { source as vacant, custody as value } =
         |access|::move_out_owned::<Placement, T>(move extent);
-    RetiredResident {
+    RetiredResident::<Pool, T> {
         storage: move vacant,
         align: align,
         value: move value
@@ -111,14 +115,24 @@ public machine establish<'lifetime, Placement, Backing, Rights, Reclamation, T>(
 {
     let { extent, align } = move allocation;
     transition |access|::initialize_owned::<Placement, T>(move extent, move value) {
-        |layout|::AccessOutcome::Ready { custody as resident } ->
-            OwnedOutcome::Ready {
-                owner: Owned { extent: move resident, align: align }
+        |layout|::AccessOutcome::Ready { view as resident } ->
+            OwnedOutcome::<'lifetime, Placement, Backing, Rights, Reclamation, T>::Ready {
+                owner: Owned::<'lifetime, Placement, Backing, Rights, Reclamation, T> {
+                    extent: move resident,
+                    align: align
+                }
             },
-        |layout|::AccessOutcome::Rejected { source as returned, reason } -> {
-            let { source as vacant, custody as unplaced } = move returned;
-            OwnedOutcome::Rejected {
-                allocation: |alloc|::Allocation { extent: move vacant, align: align },
+        |layout|::AccessOutcome::Rejected { returned, reason } -> {
+            let unplaced_return: |layout|::AccessReturn<
+                |range|::Extent in |range|::Extent::Granted & |range|::Extent::Vacant,
+                T
+            > = move returned;
+            let { source as vacant, custody as unplaced } = move unplaced_return;
+            OwnedOutcome::<'lifetime, Placement, Backing, Rights, Reclamation, T>::Rejected {
+                allocation: |alloc|::Allocation::<'lifetime, Backing, Rights, Reclamation> {
+                    extent: move vacant,
+                    align: align
+                },
                 value: move unplaced,
                 reason: reason
             }
@@ -135,8 +149,11 @@ public machine retire<'lifetime, Placement, Backing, Rights, Reclamation, T>(
     let { extent, align } = move owner;
     let { source as vacant, custody as value } =
         |access|::move_out_owned::<Placement, T>(move extent);
-    RetiredOwned {
-        allocation: |alloc|::Allocation { extent: move vacant, align: align },
+    RetiredOwned::<'lifetime, Backing, Rights, Reclamation, T> {
+        allocation: |alloc|::Allocation::<'lifetime, Backing, Rights, Reclamation> {
+            extent: move vacant,
+            align: align
+        },
         value: move value
     }
 }

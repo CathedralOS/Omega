@@ -693,10 +693,55 @@ pub(crate) mod record {
                             vec![StructuralPathSegment::Field(declaration.identity)],
                         ));
                         let child = ConstructorValue::resolve(self, argument)?;
-                        child.append_memberships(
-                            &[StructuralPathSegment::Field(declaration.identity)],
-                            &mut value.projected_qualifications,
-                        );
+                        let field_prefix = [StructuralPathSegment::Field(declaration.identity)];
+                        if *field_type != declaration.field_type {
+                            let mut actual_rows = Vec::new();
+                            child.append_memberships(&field_prefix, &mut actual_rows);
+                            let (actual_whole, actual_projected) =
+                                terminal_psi::StructuralPathQualification::select(
+                                    &[],
+                                    &actual_rows,
+                                    &field_prefix,
+                                );
+                            let (public_whole, public_projected) =
+                                terminal_psi::StructuralPathQualification::select(
+                                    &[],
+                                    &result.projected_qualifications,
+                                    &field_prefix,
+                                );
+                            let op_ref = self
+                                .program
+                                .verified_machine(self.current_machine)?
+                                .operations()
+                                .find(|candidate| candidate.id == operation)
+                                .ok_or_else(malformed)?;
+                            if !checked.field_memberships(
+                                &self.program.catalogs,
+                                self.current_machine,
+                                op_ref,
+                                declaration.id,
+                                &terminal_semantics::structural_qualifications::Memberships {
+                                    whole: public_whole,
+                                    projected: public_projected,
+                                },
+                                &terminal_semantics::structural_qualifications::Memberships {
+                                    whole: actual_whole,
+                                    projected: actual_projected,
+                                },
+                            ) {
+                                return Err(malformed());
+                            }
+                            for row in &result.projected_qualifications {
+                                if row.path.first() == field_prefix.first() {
+                                    value.projected_qualifications.push(row.clone());
+                                }
+                            }
+                        } else {
+                            child.append_memberships(
+                                &field_prefix,
+                                &mut value.projected_qualifications,
+                            );
+                        }
                         if let Some(bytes) = self.prepare_constructor_byte_field(
                             declaration,
                             argument,

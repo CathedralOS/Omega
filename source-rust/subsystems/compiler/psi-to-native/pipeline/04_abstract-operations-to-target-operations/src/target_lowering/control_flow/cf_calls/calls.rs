@@ -344,7 +344,13 @@ pub(crate) fn lower_call(
                 declaration.ok_or(LoweringError::unsupported_control_flow(function.machine))?;
             let opened = call.opened_arguments.iter().find(|(i, _)| *i == position);
             let opened_referent = opened
-                .filter(|_| declaration.access != StructuralAccess::Owned)
+                .filter(|_| {
+                    declaration.access != StructuralAccess::Owned
+                        && matches!(
+                            argument.path.last(),
+                            Some(terminal_psi::StructuralPathSegment::Referent)
+                        )
+                })
                 .map(|_| declaration.structural_type);
             if let Some((_, stored)) = opened {
                 if declaration.access == StructuralAccess::Owned
