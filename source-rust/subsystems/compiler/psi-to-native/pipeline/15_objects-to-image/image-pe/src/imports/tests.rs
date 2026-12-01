@@ -74,16 +74,23 @@ fn image_writer_cannot_generate_or_substitute_an_import_body() {
     let mut missing = complete.clone();
     missing.import_program.imports.clear();
     let error = install_import_thunks(&mut missing, 3).unwrap_err();
-    assert!(error.message.contains("previously encoded body"));
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
+        ))
+    );
     assert!(missing.memory.text.is_empty());
 
     let mut substituted = complete.clone();
     substituted.import_program.imports[0].identity = kernel32_locator("GetLastError");
-    assert!(
+    assert_eq!(
         install_import_thunks(&mut substituted, 3)
             .unwrap_err()
-            .message
-            .contains("previously encoded body")
+            .refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
+        ))
     );
 
     let mut changed_effects = complete;
@@ -92,11 +99,13 @@ fn image_writer_cannot_generate_or_substitute_an_import_body() {
         .resources
         .effects = calling_conventions::StateEffectsEvidence::empty();
     let thunks = install_import_thunks(&mut changed_effects, 3).unwrap();
-    assert!(
+    assert_eq!(
         validate_import_thunk_footprints(&changed_effects, &thunks)
             .unwrap_err()
-            .message
-            .contains("effects differ")
+            .refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
+        ))
     );
 }
 
@@ -108,7 +117,12 @@ fn mutated_import_thunk_opcode_rejects_final_validation() {
 
     let diagnostic = validate_import_thunk_footprints(&image, &thunks)
         .expect_err("mutated PE thunk opcode must reject");
-    assert!(diagnostic.message.contains("canonical slot branch"));
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
+        ))
+    );
 }
 
 #[test]
