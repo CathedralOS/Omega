@@ -12,7 +12,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **CANONICALIZE-SCALAR-RANGE-CONTRACTS.** Complete [scalar range contracts](wiki/spec/language/domains.md#declaration-and-membership).
   - Prove field and case bounds at construction, on writes, on return of a field loan and after array updates.
-  - Check and lower scalar-field loans across case fields, recursive records/references, calls, joins, and proof-gated [recasts](wiki/spec/layouts/recasts.md) such as [crash_entry_boolean_view](samples/cli/facts/extended/crash_entry_boolean_view/field/main.omg).
+  - Check and lower scalar-field loans across case fields, recursive records/references, calls, and joins.
   - Qualify migrated [range-contract customers](wiki/drafts/designs/range_suffix_migration.md) with their original results, including the filesystem programs under **FILESYSTEM-PLATFORM-SERVICES**.
 
 - **STATIC-MACHINE-MIGRATION.** (covers **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**, **TRAIT-IMPLEMENTATION-SOURCE-MIGRATION**) Finish static machines, implementations, `dropped by` and [callback reach](wiki/drafts/designs/deferred_callback_reach.md).

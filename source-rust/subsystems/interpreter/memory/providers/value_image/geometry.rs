@@ -117,7 +117,17 @@ impl<'execution, 'program> ImageGeometry<'execution, 'program> {
         path: &[StructuralPathSegment],
         reference: StructuralTypeId,
     ) -> bool {
-        query_geometry!(self, view_source_compatible(root, path, reference, None))
+        self.storage_view_source_compatible(root, path, reference, None)
+    }
+
+    pub(crate) fn storage_view_source_compatible(
+        &self,
+        root: StructuralTypeId,
+        path: &[StructuralPathSegment],
+        reference: StructuralTypeId,
+        stored: Option<semantic_vocabulary::ScalarType>,
+    ) -> bool {
+        query_geometry!(self, view_source_compatible(root, path, reference, stored))
     }
 
     pub(crate) fn location_alignment_limit(

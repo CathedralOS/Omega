@@ -240,6 +240,13 @@ pub(crate) fn establish(
                     result.structural_type,
                     storage.stored_scalar,
                 )
+            }) || source_contract(function, live, source.place).is_some_and(|root| {
+                types.storage_region_source_compatible(
+                    root,
+                    &source.path,
+                    result.structural_type,
+                    storage.stored_scalar,
+                )
             })
         }
         None => source_contract(function, live, source.place).is_some_and(|root| {

@@ -125,6 +125,8 @@ mod tests {
             "proof" => 4,
             "Empty" => 5,
             "Full" => 6,
+            "byte" => 7,
+            "wide" => 8,
             _ => 0,
         };
         terminal_psi::TerminalIdentityIndex(index)
@@ -193,6 +195,51 @@ mod tests {
             Some(StructuralStorageProjection::ByteField { carrier: VIEW, .. })
         ));
     }
+
+    #[test]
+    fn inline_scalar_field_projection_reports_its_scalar_carrier() {
+        let u8_scalar = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 8)
+                .unwrap(),
+        );
+        let u16_scalar = semantic_vocabulary::ScalarType::Integer(
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 16)
+                .unwrap(),
+        );
+        let types = [declaration(
+            1,
+            StructuralTypeShape::Record {
+                storage: terminal_psi::StructuralRecordStorage::Packed,
+                fields: vec![
+                    field(
+                        1,
+                        idx("byte"),
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Scalar(u8_scalar),
+                    ),
+                    field(
+                        2,
+                        idx("wide"),
+                        BindingRelevance::Relevant,
+                        StructuralFieldType::Scalar(u16_scalar),
+                    ),
+                ],
+            },
+        )];
+        let byte = structural_storage_projection(types.iter(), type_id(1), &[named(idx("byte"))]);
+        let wide = structural_storage_projection(types.iter(), type_id(1), &[named(idx("wide"))]);
+        assert_eq!(
+            byte,
+            Some(StructuralStorageProjection::ScalarField(u8_scalar))
+        );
+        assert_eq!(
+            wide,
+            Some(StructuralStorageProjection::ScalarField(u16_scalar))
+        );
+        let (byte, wide) = (byte.unwrap(), wide.unwrap());
+        assert!(byte.matches(types.iter(), byte));
+        assert!(!byte.matches(types.iter(), wide));
+    }
 }
 pub fn shared_view_declaration(declaration: &StructuralTypeDeclaration) -> bool {
     declaration.shape.is_borrowed_byte_view()
@@ -211,6 +258,7 @@ pub enum StructuralStorageProjection {
         carrier: ByteSequenceCarrier,
         predicates: ByteSequencePredicateSet,
     },
+    ScalarField(semantic_vocabulary::ScalarType),
 }
 
 impl StructuralStorageProjection {
@@ -242,6 +290,7 @@ impl StructuralStorageProjection {
             (actual @ Self::ByteField { .. }, expected @ Self::ByteField { .. }) => {
                 actual == expected
             }
+            (Self::ScalarField(actual), Self::ScalarField(expected)) => actual == expected,
             _ => false,
         }
     }
@@ -263,7 +312,21 @@ pub fn structural_storage_projection<'types>(
     } else {
         structural_projection_type(declarations.clone(), root, path)
             .map(StructuralStorageProjection::Endpoint)
-            .or_else(|| byte_field(declarations, root, path))
+            .or_else(|| byte_field(declarations.clone(), root, path))
+            .or_else(|| scalar_field(declarations, root, path))
+    }
+}
+
+fn scalar_field<'types>(
+    declarations: impl Iterator<Item = &'types StructuralTypeDeclaration> + Clone,
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Option<StructuralStorageProjection> {
+    match terminal_semantics::runtime_read_projection_tip(declarations, root, path) {
+        Some(terminal_semantics::Position::ScalarField(scalar)) => {
+            Some(StructuralStorageProjection::ScalarField(scalar))
+        }
+        _ => None,
     }
 }
 

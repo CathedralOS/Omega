@@ -935,3 +935,112 @@ fn fragmented_fields_do_not_hide_the_record_extent_or_invent_a_scalar_address() 
         None
     );
 }
+
+#[test]
+fn inline_scalar_field_storage_view_admits_matching_byte_and_rejects_wider_field() {
+    let u8_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).unwrap());
+    let i8_scalar = scalar(8);
+    let u16_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 16).unwrap());
+    let bool_type = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        id: identity(1),
+        identity: TerminalIdentityIndex(1),
+        shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
+    };
+    let bool_ref = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Affine,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        id: identity(2),
+        identity: TerminalIdentityIndex(2),
+        shape: StructuralTypeShape::Reference {
+            referent: identity(1),
+            access: terminal_psi::StructuralAccess::SharedBorrow,
+        },
+    };
+    let byte_record = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        id: identity(3),
+        identity: TerminalIdentityIndex(3),
+        shape: StructuralTypeShape::Record {
+            storage: StructuralRecordStorage::Packed,
+            fields: vec![field(1, StructuralFieldType::Scalar(u8_scalar), None)],
+        },
+    };
+    let wide_record = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        id: identity(4),
+        identity: TerminalIdentityIndex(5),
+        shape: StructuralTypeShape::Record {
+            storage: StructuralRecordStorage::Packed,
+            fields: vec![field(1, StructuralFieldType::Scalar(u16_scalar), None)],
+        },
+    };
+    let signed_byte_record = StructuralTypeDeclaration {
+        declaration_identity: Default::default(),
+        requires: Vec::new(),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        no_code_affine_cleanup: false,
+        multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        scalar_restriction: None,
+        id: identity(5),
+        identity: TerminalIdentityIndex(6),
+        shape: StructuralTypeShape::Record {
+            storage: StructuralRecordStorage::Packed,
+            fields: vec![field(1, StructuralFieldType::Scalar(i8_scalar), None)],
+        },
+    };
+    let types = [
+        bool_type,
+        bool_ref,
+        byte_record,
+        wide_record,
+        signed_byte_record,
+    ];
+    let path = [StructuralPathSegment::Field(TerminalIdentityIndex(4))];
+    let mut geometry = ReferenceStorageGeometry::new(types.iter(), |application| {
+        Err(StorageGeometryError::UnresolvedExtent(application))
+    });
+    assert!(geometry.view_source_compatible(identity(3), &path, identity(2), Some(u8_scalar)));
+    assert!(!geometry.view_source_compatible(identity(4), &path, identity(2), Some(u8_scalar)));
+    assert!(!geometry.view_source_compatible(identity(4), &path, identity(2), Some(u16_scalar)));
+    assert!(!geometry.view_source_compatible(identity(5), &path, identity(2), Some(i8_scalar)));
+}
