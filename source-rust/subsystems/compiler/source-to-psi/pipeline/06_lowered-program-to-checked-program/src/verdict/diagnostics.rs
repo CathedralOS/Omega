@@ -1,6 +1,6 @@
 //! Verdict rejection payloads, source-location rosters, and diagnostic formatting.
 
-use diagnostics::Diagnostic;
+use diagnostics::{CheckingRefusalKind, Diagnostic};
 use semantic_vocabulary::{MachineId, ObligationId};
 use terminal_check_tables::obligations::ObligationKind;
 use terminal_check_tables::program::{Elaboration, SourceOrigin};
@@ -10,11 +10,50 @@ use super::RouteVerdict;
 use crate::refusal;
 
 /// A rejection's error, placed at its source when the checker knows where.
-fn error_at(message: impl Into<String>, span: Option<source_text::SourceSpan>) -> Diagnostic {
-    let diagnostic = Diagnostic::error(message);
+fn error_at(
+    kind: CheckingRefusalKind,
+    message: impl Into<String>,
+    span: Option<source_text::SourceSpan>,
+) -> Diagnostic {
+    let diagnostic = Diagnostic::error(message).with_refusal_kind(kind);
     match span {
         Some(span) => diagnostic.with_source_span(span),
         None => diagnostic,
+    }
+}
+
+fn obligation_refusal_kind(kind: ObligationKind) -> CheckingRefusalKind {
+    match kind {
+        ObligationKind::ExecutableMembership { .. } => {
+            CheckingRefusalKind::UnprovedDomainMembership
+        }
+        ObligationKind::IntegerWidthPositive { .. } => {
+            CheckingRefusalKind::UnprovedIntegerWidthPositive
+        }
+        ObligationKind::OperationSafety { .. } => CheckingRefusalKind::UnprovedOperationSafety,
+        ObligationKind::TheoremRequirement { .. } => {
+            CheckingRefusalKind::UnprovedTheoremRequirement
+        }
+        ObligationKind::CallRequirement { .. } => CheckingRefusalKind::UnprovedCallRequirement,
+        ObligationKind::NormalGuarantee { .. } | ObligationKind::PublishedGuarantee { .. } => {
+            CheckingRefusalKind::UnprovedGuarantee
+        }
+        ObligationKind::DataDomain { .. } => CheckingRefusalKind::UnprovedDataDomain,
+        ObligationKind::ArrivalInvariant { .. } => CheckingRefusalKind::UnprovedArrivalInvariant,
+        ObligationKind::CrashCoverage { .. } => CheckingRefusalKind::UnprovedCrashCoverage,
+        ObligationKind::WellFoundedness { .. } | ObligationKind::RankComparison { .. } => {
+            CheckingRefusalKind::UnprovedTermination
+        }
+        ObligationKind::Claim { .. }
+        | ObligationKind::Loan { .. }
+        | ObligationKind::RestorationWindow { .. }
+        | ObligationKind::DomainDebt { .. }
+        | ObligationKind::EstablishmentDebt { .. } => {
+            CheckingRefusalKind::UnprovedConservedObligation
+        }
+        ObligationKind::RecordIndexCompatibility { .. } => {
+            CheckingRefusalKind::UnprovedRecordIndexCompatibility
+        }
     }
 }
 
@@ -100,7 +139,13 @@ impl UnprovedObligation {
     /// module comment. For an unclosed window it is placed at the failing
     /// consumption point, and `opening_diagnostic` names the write.
     pub fn reject_diagnostic(&self) -> Diagnostic {
+        let kind = if self.consumed.is_some() {
+            CheckingRefusalKind::UnclosedInvariantWindow
+        } else {
+            obligation_refusal_kind(self.kind)
+        };
         error_at(
+            kind,
             self.message(),
             self.consumed
                 .map_or(self.site, |consumed| consumed.site)
@@ -113,6 +158,7 @@ impl UnprovedObligation {
     pub fn opening_diagnostic(&self) -> Option<Diagnostic> {
         self.consumed?;
         Some(error_at(
+            CheckingRefusalKind::InvariantWindowOpening,
             format!(
                 "this write opens the invariant window: it is not shown to keep {}",
                 describe_kind(self.kind)
@@ -152,7 +198,11 @@ impl UnestablishedUse {
 
     /// The `Reject` diagnostic.
     pub fn reject_diagnostic(&self) -> Diagnostic {
-        error_at(self.message(), self.site.and_then(SourceOrigin::span))
+        error_at(
+            CheckingRefusalKind::UnestablishedStorage,
+            self.message(),
+            self.site.and_then(SourceOrigin::span),
+        )
     }
 }
 
@@ -178,7 +228,11 @@ impl RuleViolation {
 
     /// The `Reject` diagnostic.
     pub fn reject_diagnostic(&self) -> Diagnostic {
-        error_at(self.message(), self.site)
+        error_at(
+            CheckingRefusalKind::RuleViolation,
+            self.message(),
+            self.site,
+        )
     }
 }
 
@@ -218,7 +272,14 @@ impl ExceededReach {
 
     /// The `Reject` diagnostic.
     pub fn reject_diagnostic(&self) -> Diagnostic {
-        error_at(self.message(), self.site.and_then(SourceOrigin::span))
+        let kind = match self.axis {
+            crate::ceilings::Axis::Reach => CheckingRefusalKind::ExceededServiceReach,
+            crate::ceilings::Axis::Entries => CheckingRefusalKind::ExceededSynchronousInvocation,
+            crate::ceilings::Axis::Suspension => CheckingRefusalKind::ExceededSuspensionCeiling,
+            crate::ceilings::Axis::Blocking => CheckingRefusalKind::ExceededBlockingCeiling,
+            crate::ceilings::Axis::Termination => CheckingRefusalKind::ExceededTerminationCeiling,
+        };
+        error_at(kind, self.message(), self.site.and_then(SourceOrigin::span))
     }
 }
 
@@ -342,7 +403,11 @@ impl ConflictingUse {
 
     /// The `Reject` diagnostic.
     pub fn reject_diagnostic(&self) -> Diagnostic {
-        error_at(self.message(), self.site.span())
+        error_at(
+            CheckingRefusalKind::ConflictingLoan,
+            self.message(),
+            self.site.span(),
+        )
     }
 }
 

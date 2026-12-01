@@ -3,7 +3,7 @@
 //! forms and every conformance witness go through the ordinary checker again.
 use ::optimization::{PsiOptimization, PsiOptimizationSelections};
 use arena::{IdSet, IdTable};
-use diagnostics::Diagnostic;
+use diagnostics::{CheckingRefusalKind, Diagnostic};
 use semantic_vocabulary::{
     BlockId, EdgeId, IntegerSign, IntegerValue, QualifiedScalarType, ScalarQualificationSetId,
     ScalarType, ValueId,
@@ -20,14 +20,16 @@ pub(super) fn apply(
     selections: &PsiOptimizationSelections,
 ) -> Result<TerminalCompilation, Vec<Diagnostic>> {
     let TerminalCompilation::Prepared(prepared) = &mut program else {
-        return Err(vec![Diagnostic::error(
-            "compiler defect: accepted Psi has no lowered compilation",
-        )]);
+        return Err(vec![
+            Diagnostic::error("compiler defect: accepted Psi has no lowered compilation")
+                .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
+        ]);
     };
     let closure = prepared.closure.as_mut().map_err(|_| {
-        vec![Diagnostic::error(
-            "compiler defect: accepted Psi has no executable closure",
-        )]
+        vec![
+            Diagnostic::error("compiler defect: accepted Psi has no executable closure")
+                .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
+        ]
     })?;
     for &pass in selections.as_slice() {
         match pass {
@@ -40,9 +42,12 @@ pub(super) fn apply(
                 let scalar_qualifications = &closure.module.types.scalar_qualifications;
                 for machine in &mut closure.module.machines {
                     let tables = closure.tables.machines.get(machine.id).ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "compiler defect: checked machine lost its value table",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "compiler defect: checked machine lost its value table",
+                            )
+                            .with_refusal_kind(CheckingRefusalKind::CheckerDefect),
+                        ]
                     })?;
                     match pass {
                         PsiOptimization::ControlFlowCleanup => {
@@ -68,10 +73,13 @@ pub(super) fn apply(
                 }
             }
             other => {
-                return Err(vec![Diagnostic::error(format!(
-                    "not supported yet: source Psi optimization `{}` has no implemented pass",
-                    other.name()
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "not supported yet: source Psi optimization `{}` has no implemented pass",
+                        other.name()
+                    ))
+                    .with_refusal_kind(CheckingRefusalKind::UnsupportedOptimizationPass),
+                ]);
             }
         }
     }
