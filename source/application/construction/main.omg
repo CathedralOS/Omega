@@ -1,0 +1,21 @@
+// Hosted closed source-set construction application entry.
+// Reads one closed source-set packet (v1 or v2 with authored Build sources)
+// from stdin, validates Product rows, Build inventory, selected ownership, and
+// exact package-relative paths before any effects, and exits with exact status
+// codes (253 malformed/ownership violation, 252 capacity, 246 pending execution).
+
+use input.omg as input_packet;
+use input_reader.omg as reader;
+use build_sources.omg as build_sources;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+
+machine entry_start()
+reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+blocks?
+terminates?
+{
+    let mutable packet: |input_packet|::ConstructionInput;
+    blocks? |reader|::read_input(@mutable packet);
+    |build_sources|::check_closed_input(@packet);
+}
