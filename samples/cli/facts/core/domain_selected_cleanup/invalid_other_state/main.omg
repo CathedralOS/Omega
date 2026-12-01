@@ -21,7 +21,7 @@ machine forward(keeper: Keeper) requires keeper.code == 7 {
     machine next(keeper: Keeper) requires keeper.code == 7 {}
 }
 machine main() crashes? Trap {
-    let mutable output: Counter = Counter { value: 0, invocations: 0 };
+    let mutable output: Counter = Counter { value: 0, invocations: 0 as + |numeric_policy|::Wrapping };
     forward(Keeper { output: @mutable output, code: 6 });
     check(@output);
 }

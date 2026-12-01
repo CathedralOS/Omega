@@ -34,7 +34,7 @@ machine observe(region: Region in Owned) -> u64 {
     observed
 }
 machine exercise(select: bool) -> u64 {
-    let original: Region in Owned = Region { amount: 29 };
+    let original: Region in Owned = Region { amount: 29 } as +Owned;
     let returned: Region in Owned = ConservingTransfer::transfer(original);
     observe(returned)
 }

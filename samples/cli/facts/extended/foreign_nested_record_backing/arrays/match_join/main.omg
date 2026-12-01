@@ -42,15 +42,15 @@ ensures result in Pending::Retained {
 }
 data Main {}
 machine run_main(main: @mutable Main, choose: bool) reaches Writer crashes? Trap {
-    let capacity: Capacity in Capacity::Available = Writer::acquire();
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cells: [Cell { value: 305419896 }, Cell { value: 37 }, Cell { value: 1515863100 }] };
+    let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
+    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cells: [Cell { value: 305419896 }, Cell { value: 37 }, Cell { value: 1515863100 }] } as +Buffer::Owned;
     let original: u64 = buffer.cells[1].value;
-    let pending: Pending in Pending::Retained = Writer::register(capacity, @mutable buffer);
+    let pending: Pending in Pending::Retained = Writer::register(capacity, @mutable buffer) as +Pending::Retained;
     let mutable observed_route: Route = Route { value: 0 };
     let routed: Pending in Pending::Retained = match choose { true -> forward(pending, @mutable observed_route, 66051), false -> forward(pending, @mutable observed_route, 513) };
     let route: u64 = observed_route.value;
     let mutable observed: u64 = 0;
-    let returned: Capacity in Capacity::Available = Writer::complete(routed, @mutable observed);
+    let returned: Capacity in Capacity::Available = Writer::complete(routed, @mutable observed) as +Capacity::Available;
     Writer::release(returned);
     let remaining: u64 = 2147483647u64 - buffer.cells[1].value;
     let marker_remaining: u64 = 100u64 - buffer.marker;

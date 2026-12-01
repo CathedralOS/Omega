@@ -35,7 +35,7 @@ machine observe(region: Region in Owned) -> u64 {
 }
 data Holder { region: Region in Owned; }
 machine exercise(select: bool) -> u64 {
-    let holder: Holder = Holder { region: ConservingTransfer::transfer(Region { amount: 29 }) };
+    let holder: Holder = Holder { region: ConservingTransfer::transfer(Region { amount: 29 } as +Owned) };
     observe(holder.region)
 }
 machine main() crashes? Trap {

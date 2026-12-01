@@ -28,14 +28,14 @@ ensures |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
     machine partition(whole: Region in Owned, length: u64, ceiling: address) -> Pieces
     requires embed(whole.base) + embed(whole.length) <= embed(ceiling)
     {
-    let left: Region in Owned = Region { base: whole.base, length: length };
-    let right: Region in Owned = Region { base: whole.base + length, length: whole.length - length };
+    let left: Region in Owned = Region { base: whole.base, length: length } as +Owned;
+    let right: Region in Owned = Region { base: whole.base + length, length: whole.length - length } as +Owned;
     |drop|::drop(whole);
     Pieces { left: left, right: right }
     }
 }
 machine main() crashes? Trap {
-    let whole: Region in Owned = Region { base: 10, length: 80 };
+    let whole: Region in Owned = Region { base: 10, length: 80 } as +Owned;
     let pieces: Pieces = split(whole, 20, 100);
     let correct: bool = pieces.left.base == 10 && pieces.left.length == 20
         && pieces.right.base == 30 && pieces.right.length == 60;

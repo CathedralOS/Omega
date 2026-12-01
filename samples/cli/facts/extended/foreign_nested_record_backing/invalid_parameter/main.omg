@@ -36,8 +36,8 @@ machine finish<'a>(pending: Pending<'a> in Pending::Retained, observed: @mutable
 ensures result in Capacity::Available reaches Writer crashes? Trap { Writer::complete(pending, observed) }
 data Main {}
 machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
-    let capacity: Capacity in Capacity::Available = Writer::acquire();
-    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cell: Cell { value: 37 } };
+    let capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
+    let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cell: Cell { value: 37 } } as +Buffer::Owned;
     let original: u64 = buffer.cell.value;
     let pending: Pending = Writer::register(capacity, @mutable buffer);
     let forbidden: u64 = buffer.cell.value;

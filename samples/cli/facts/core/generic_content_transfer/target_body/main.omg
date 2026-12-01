@@ -34,7 +34,7 @@ machine observe(region: Region in Owned) -> u64 {
     observed
 }
 machine exercise(select: bool) -> u64 {
-    observe(ConservingTransfer::transfer(Region { amount: 29 }))
+    observe(ConservingTransfer::transfer(Region { amount: 29 } as +Owned))
 }
 machine main() crashes? Trap {
     let first: u64 = exercise(true);

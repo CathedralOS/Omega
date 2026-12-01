@@ -7,7 +7,7 @@ domain Token::Issued access |layout|::IssuedBy<|reflect|::callable(Issuer::issue
 trait OtherIssuer { machine issue(value: u64) -> Token in Issued; }
 trait Issuer { machine issue(value: u64) -> Token in Issued; }
 Factory satisfies Issuer {
- machine issue(value: u64) -> Token in Issued { Token { value: value } }
+ machine issue(value: u64) -> Token in Issued { Token { value: value } as +Issued }
 }
 machine issue<I satisfies Issuer>(value: u64) -> Token in Issued { Issuer::issue::<I>(value) }
 machine forward(token: Token in Issued) -> Token in Issued { token }

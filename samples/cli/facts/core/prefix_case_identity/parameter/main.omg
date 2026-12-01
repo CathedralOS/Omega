@@ -27,7 +27,7 @@ crashes? Trap
     }
     machine inspect(selected: Reading) -> u64 {
         transition selected.kind {
-            Reading::Kind::Sample { value } -> (value + 10),
+            Reading::Kind::Sample { value } -> ((value as -PayloadValue) + 10),
             Reading::Kind::Empty -> 3
         }
     }
@@ -37,7 +37,7 @@ crashes? Trap
 machine main() crashes? Trap {
     let neighbors: Neighbors = Neighbors {
         left: 305419896,
-        reading: Reading { common: 91, kind: Reading::Kind::Sample { value: 32 } },
+        reading: Reading { common: 91, kind: Reading::Kind::Sample { value: 32 as +PayloadValue } },
         right: 1515863100,
     };
     let fallback: Reading = Reading { common: 73, kind: Reading::Kind::Empty };

@@ -274,11 +274,12 @@ machine main() crashes? Trap {
         ),
         (
             "policy_same_carrier",
-            "machine main() {
-                 let x: i32 in Wrapping = 5 as +Wrapping;
+            "use {omega}/language/core/numeric_policy/numeric_policy.omg;
+             machine main() {
+                 let x: i32 in |numeric_policy|::Wrapping = 5 as + |numeric_policy|::Wrapping;
                  let _p: i32 = x as i32;
              }",
-            "Wrapping",
+            "this cast names a carrier",
         ),
         (
             "retired_as_t_in_d",

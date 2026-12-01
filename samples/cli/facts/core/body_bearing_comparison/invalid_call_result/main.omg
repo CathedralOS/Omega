@@ -22,7 +22,7 @@ requires direct == false
 }
 
 machine carrier() -> f64 in Marked {
-    1.0
+    1.0 as +Marked
 }
 
 machine main() crashes? Trap {

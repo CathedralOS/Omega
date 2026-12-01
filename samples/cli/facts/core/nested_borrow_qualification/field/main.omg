@@ -29,7 +29,7 @@ machine exercise(main: @mutable Main) crashes? Trap {
     words[1] = 23;
     words[2] = 37;
     words[3] = 0;
-    let name: Name = Name { words: @words };
+    let name: Name = Name { words: (@words) as +Terminated };
     let attributes: Attributes = Attributes { name: @name };
     let holder: Holder = Holder { view: @attributes };
     let result: u16 = consume_with_neighbor_checks(holder.view);

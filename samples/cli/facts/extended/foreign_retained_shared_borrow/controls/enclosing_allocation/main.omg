@@ -35,11 +35,11 @@ data Envelope [linear] dropped by drop_envelope { prefix: u64; payload: Buffer i
 machine drop_envelope(envelope: Envelope) { let Envelope { prefix as _, payload as _, Buffer as _ } = move envelope; }
 data Main {}
 machine run_main(main: @mutable Main) reaches Reader crashes? Trap {
-    let capacity: Capacity in Capacity::Available = Reader::acquire();
+    let capacity: Capacity in Capacity::Available = Reader::acquire() as +Capacity::Available;
     let envelope: Envelope = Envelope { prefix: 91, payload: Buffer { value: 37 } };
     let pending: Pending = Reader::register(capacity, @envelope.payload);
     let mutable observed: u64 = 0;
-    let returned: Capacity in Capacity::Available = Reader::complete(pending, @mutable observed);
+    let returned: Capacity in Capacity::Available = Reader::complete(pending as +Pending::Retained, @mutable observed) as +Capacity::Available;
     Reader::release(returned);
     let value: u64 = envelope.payload.value;
     let prefix: u64 = envelope.prefix;

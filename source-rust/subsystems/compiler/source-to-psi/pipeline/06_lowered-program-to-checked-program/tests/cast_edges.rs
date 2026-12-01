@@ -354,7 +354,8 @@ fn named_domain_cast_carrier_and_retired_targets() {
     .judged(|_| {})
     .accepted();
 
-    // Carrier cast on qualified operand (declared domain or policy domain) rejects.
+    // Carrier cast on a qualified operand rejects for both same-carrier and
+    // cross-carrier targets.
     for (name, source) in [
         (
             "qualified_carrier",
@@ -362,16 +363,25 @@ fn named_domain_cast_carrier_and_retired_targets() {
              machine run(near: i32 in Metres) -> i64 { near as i64 }",
         ),
         (
-            "policy_same_carrier",
-            "machine run(x: i32 in Wrapping) -> i32 { x as i32 }",
+            "same_carrier_generic_domain",
+            "domain<T> T::Policy;
+             machine run(x: i32 in Policy) -> i32 { x as i32 }",
         ),
         (
-            "policy_other_carrier",
-            "machine run(x: i32 in Wrapping) -> i64 { x as i64 }",
+            "other_carrier_generic_domain",
+            "domain<T> T::Policy;
+             machine run(x: i32 in Policy) -> i64 { x as i64 }",
         ),
     ] {
-        let res = Program::try_of(&[("product/main.omg", source)]);
-        assert!(res.is_err(), "{name} must reject");
+        let refusal = Program::try_of(&[("product/main.omg", source)])
+            .err()
+            .unwrap_or_else(|| panic!("{name} must reject"));
+        assert!(
+            refusal.stage != "resolution"
+                && refusal.message.contains("carrier")
+                && refusal.message.contains("domain"),
+            "{name} should diagnose carrier cast on qualified operand: {refusal:?}"
+        );
     }
 
     // Retired whole-type targets `as T in D` (parse) and `as T::D` (typing) diagnose
@@ -407,9 +417,10 @@ fn named_domain_cast_carrier_and_retired_targets() {
             "as +Positive",
         ),
         (
-            "retired_colon_policy",
-            "machine run() -> i32 in Wrapping { 5 as i32::Wrapping }",
-            "as +Wrapping",
+            "retired_colon_generic",
+            "domain<T> T::Policy;
+             machine run() -> i32 in Policy { 5 as i32::Policy }",
+            "as +Policy",
         ),
         (
             "retired_colon_data",

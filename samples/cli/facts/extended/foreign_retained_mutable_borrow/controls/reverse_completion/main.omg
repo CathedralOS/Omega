@@ -35,10 +35,10 @@ machine forward<'a>(pending: Pending<'a> in Pending::Retained) -> Pending<'a>
 ensures result in Pending::Retained { pending }
 data Main {}
 machine main(main: @mutable Main) reaches Writer crashes? Trap {
-    let first_capacity: Capacity in Capacity::Available = Writer::acquire();
-    let second_capacity: Capacity in Capacity::Available = Writer::acquire();
-    let mutable first: Buffer in Buffer::Owned = Buffer { value: 37 };
-    let mutable second: Buffer in Buffer::Owned = Buffer { value: 91 };
+    let first_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
+    let second_capacity: Capacity in Capacity::Available = Writer::acquire() as +Capacity::Available;
+    let mutable first: Buffer in Buffer::Owned = Buffer { value: 37 } as +Buffer::Owned;
+    let mutable second: Buffer in Buffer::Owned = Buffer { value: 91 } as +Buffer::Owned;
     let original: u64 = first.value;
     let first_pending: Pending = Writer::register(first_capacity, @mutable first);
     let second_pending: Pending = Writer::register(second_capacity, @mutable second);
@@ -46,9 +46,9 @@ machine main(main: @mutable Main) reaches Writer crashes? Trap {
     let routed_second: Pending in Pending::Retained = forward(second_pending);
     let mutable first_observed: u64 = 0;
     let mutable second_observed: u64 = 0;
-    let second_returned: Capacity in Capacity::Available = Writer::complete(routed_second, @mutable second_observed);
+    let second_returned: Capacity in Capacity::Available = Writer::complete(routed_second, @mutable second_observed) as +Capacity::Available;
     Writer::release(second_returned);
-    let first_returned: Capacity in Capacity::Available = Writer::complete(routed_first, @mutable first_observed);
+    let first_returned: Capacity in Capacity::Available = Writer::complete(routed_first, @mutable first_observed) as +Capacity::Available;
     Writer::release(first_returned);
     let first_value: u64 = first.value;
     let second_value: u64 = second.value;

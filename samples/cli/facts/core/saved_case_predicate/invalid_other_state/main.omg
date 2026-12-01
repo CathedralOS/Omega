@@ -5,11 +5,11 @@ data Choice [copy] { case Empty; case Full(amount: u64 in Divisor); }
 machine clear(destination: @mutable Choice) { $destination = Choice::Empty; }
 machine capture<'storage, Value>(choice: Value, other: @mutable Choice) -> Value requires Value == @'storage mutable Choice { clear(other); choice }
 machine main() crashes? Trap {
-    let mutable choice: Choice = Choice::Full { amount: 7 };
-    let mutable other: Choice = Choice::Full { amount: 7 };
+    let mutable choice: Choice = Choice::Full { amount: 7 as +Divisor };
+    let mutable other: Choice = Choice::Full { amount: 7 as +Divisor };
     let observed: u64 = probe(@mutable choice, @mutable other);
     let mutable empty: Choice = Choice::Empty;
-    let mutable empty_other: Choice = Choice::Full { amount: 7 };
+    let mutable empty_other: Choice = Choice::Full { amount: 7 as +Divisor };
     let absent: u64 = probe(@mutable empty, @mutable empty_other);
     transition observed == 70 && absent == 0
         && choice in Choice::Full && other in Choice::Empty
@@ -19,7 +19,7 @@ machine main() crashes? Trap {
     let alias: bool = saved;
     clear(choice);
     let ordinary: u64 = 9;
-    transition alias { true -> 490 / choice.amount, false -> 0 }
+    transition alias { true -> 490 / (choice.amount as -Divisor), false -> 0 }
     }
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }

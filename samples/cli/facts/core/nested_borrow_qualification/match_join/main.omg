@@ -31,14 +31,14 @@ machine exercise(main: @mutable Main) crashes? Trap {
     words[1] = 23;
     words[2] = 37;
     words[3] = 0;
-    let name: Name = Name { words: @words };
+    let name: Name = Name { words: (@words) as +Terminated };
     let attributes: Attributes = Attributes { name: @name };
     let mutable other_words: [u16; 4];
     other_words[0] = 41;
     other_words[1] = 23;
     other_words[2] = 37;
     other_words[3] = 0;
-    let other_name: Name = Name { words: @other_words };
+    let other_name: Name = Name { words: (@other_words) as +Terminated };
     let other_attributes: Attributes = Attributes { name: @other_name };
     let view: @Attributes = choose(true, @attributes, @other_attributes);
     let result: u16 = consume_with_neighbor_checks(view, 11);

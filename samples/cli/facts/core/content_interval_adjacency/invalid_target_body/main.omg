@@ -70,7 +70,7 @@ ArmForward satisfies SelectedForward {
 machine exercise(base: u64, length: u64, end: u64, tail: u64, selected: bool)
 requires embed(base) + embed(length) == embed(end)
 crashes? Trap {
-    let pair: Pair = SelectedForward::forward(Region { base: base, length: length }, Region { base: end, length: tail });
+    let pair: Pair = SelectedForward::forward(Region { base: base, length: length } as +Held, Region { base: end, length: tail } as +Held);
     let correct: bool = pair.left.base == base && pair.left.length == length &&
         pair.right.base == end && pair.right.length == tail;
     let { left, right } = pair;
