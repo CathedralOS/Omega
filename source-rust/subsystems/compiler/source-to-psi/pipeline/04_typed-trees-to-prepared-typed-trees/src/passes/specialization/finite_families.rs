@@ -496,19 +496,28 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 new_args.extend(index_exprs);
                 new_args.extend(orig_arguments);
                 let args_span = program.expression_table.insert_expression_handles(new_args);
-                let ExpressionNode::Call(call) =
-                    program.expression_table.expression_mut(expr_handle)
-                else {
-                    continue;
+                let selection = {
+                    let ExpressionNode::Call(call) =
+                        program.expression_table.expression_mut(expr_handle)
+                    else {
+                        continue;
+                    };
+                    call.runtime_call = None;
+                    call.authored_call_binding = None;
+                    call.target_symbol = dispatch_symbol;
+                    call.target = dispatch_name;
+                    call.authored_machine_application = Default::default();
+                    call.machine_arguments = Box::default();
+                    call.arguments = args_span;
+                    call.authored_call_selection
                 };
-                call.runtime_call = None;
-                call.authored_call_selection = None;
-                call.authored_call_binding = None;
-                call.target_symbol = dispatch_symbol;
-                call.target = dispatch_name;
-                call.authored_machine_application = Default::default();
-                call.machine_arguments = Box::default();
-                call.arguments = args_span;
+                if let Some(occurrence) = selection {
+                    let _ = program.finalize_authored_declaration_selection(
+                        occurrence,
+                        source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
+                        dispatch_symbol,
+                    );
+                }
             }
         }
     }
@@ -563,17 +572,26 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 new_args.extend(index_exprs);
                 new_args.extend(orig_arguments);
                 let args_span = program.expression_table.insert_expression_handles(new_args);
-                let StatementNode::Call(call) = program.statement_table.statement_mut(stmt_handle)
-                else {
-                    continue;
+                let selection = {
+                    let StatementNode::Call(call) = program.statement_table.statement_mut(stmt_handle)
+                    else {
+                        continue;
+                    };
+                    call.runtime_call = None;
+                    call.target_symbol = dispatch_symbol;
+                    call.target = dispatch_name;
+                    call.authored_machine_application = Default::default();
+                    call.machine_arguments = Box::default();
+                    call.arguments = args_span;
+                    call.authored_call_selection
                 };
-                call.runtime_call = None;
-                call.authored_call_selection = None;
-                call.target_symbol = dispatch_symbol;
-                call.target = dispatch_name;
-                call.authored_machine_application = Default::default();
-                call.machine_arguments = Box::default();
-                call.arguments = args_span;
+                if let Some(occurrence) = selection {
+                    let _ = program.finalize_authored_declaration_selection(
+                        occurrence,
+                        source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
+                        dispatch_symbol,
+                    );
+                }
             }
         }
     }
