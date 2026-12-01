@@ -1,6 +1,6 @@
 use super::*;
 use semantic_vocabulary::{Proposition, ScalarTerm, ScalarType, ValueId};
-use std::collections::VecDeque;
+use std::collections::{HashMap, HashSet, VecDeque};
 
 type Conditions = BTreeMap<ValueId, bool>;
 
@@ -118,6 +118,42 @@ pub(crate) fn predecessors(
     predecessors_with_incoming(machine, &incoming, query)
 }
 
+pub(crate) fn reaches_entry_with_incoming(
+    machine: &DescriptorMachine,
+    incoming: &IncomingFlow,
+    query: DescriptorPosition,
+    known_reaches_entry: &mut HashSet<DescriptorPosition>,
+) -> Option<bool> {
+    QueryFlow {
+        flow: &machine.flow,
+        predicates: &machine.payload_edge_predicates,
+        bindings: &machine.payload_scalar_bindings,
+        parameters: &machine.payload_scalar_parameters,
+        definitions: &machine.payload_scalar_definitions,
+    }
+    .reaches_entry_with_incoming(machine.entry, incoming, query, known_reaches_entry)
+}
+
+pub(crate) fn edge_is_feasible(
+    machine: &DescriptorMachine,
+    position: DescriptorPosition,
+    ordinal: usize,
+    target: DescriptorPosition,
+) -> Option<bool> {
+    machine.flow.get(&target)?;
+    Some(
+        QueryFlow {
+            flow: &machine.flow,
+            predicates: &machine.payload_edge_predicates,
+            bindings: &machine.payload_scalar_bindings,
+            parameters: &machine.payload_scalar_parameters,
+            definitions: &machine.payload_scalar_definitions,
+        }
+        .before_edge(position, ordinal, target, &Conditions::new())
+        .is_some(),
+    )
+}
+
 pub(crate) fn predecessors_with_incoming(
     machine: &DescriptorMachine,
     incoming: &IncomingFlow,
@@ -146,6 +182,75 @@ impl QueryFlow<'_> {
     fn predecessors(&self, query: DescriptorPosition) -> Option<Reachability> {
         let incoming = incoming_flow(self.flow)?;
         self.predecessors_with_incoming(&incoming, query)
+    }
+
+    fn reaches_entry_with_incoming(
+        &self,
+        entry: DescriptorPosition,
+        incoming: &IncomingFlow,
+        query: DescriptorPosition,
+        known_reaches_entry: &mut HashSet<DescriptorPosition>,
+    ) -> Option<bool> {
+        self.flow.get(&query)?;
+        if query == entry || known_reaches_entry.contains(&query) {
+            return Some(true);
+        }
+        if self.predicates.is_empty() {
+            let mut visited = HashSet::new();
+            visited.insert(query);
+            let mut pending = VecDeque::from([query]);
+            let mut remaining = 65_536usize;
+            while let Some(destination) = pending.pop_front() {
+                remaining = remaining.checked_sub(1)?;
+                for &(position, _) in incoming.get(&destination).into_iter().flatten() {
+                    if position == entry || known_reaches_entry.contains(&position) {
+                        known_reaches_entry.insert(query);
+                        return Some(true);
+                    }
+                    if visited.insert(position) {
+                        pending.push_back(position);
+                    }
+                }
+            }
+            return Some(false);
+        }
+        let mut conditions: HashMap<DescriptorPosition, Conditions> =
+            HashMap::from([(query, Conditions::new())]);
+        let mut in_queue: HashSet<DescriptorPosition> = HashSet::from([query]);
+        let mut pending = VecDeque::from([query]);
+        let mut remaining = 65_536usize;
+        while let Some(destination) = pending.pop_front() {
+            in_queue.remove(&destination);
+            remaining = remaining.checked_sub(1)?;
+            for &(position, ordinal) in incoming.get(&destination).into_iter().flatten() {
+                let Some(arrival) = self.before_edge(
+                    position,
+                    ordinal,
+                    destination,
+                    conditions.get(&destination)?,
+                ) else {
+                    continue;
+                };
+                if position == entry
+                    || (arrival.is_empty() && known_reaches_entry.contains(&position))
+                {
+                    known_reaches_entry.insert(query);
+                    return Some(true);
+                }
+                let changed = if let Some(previous) = conditions.get_mut(&position) {
+                    let count = previous.len();
+                    previous.retain(|value, polarity| arrival.get(value) == Some(polarity));
+                    previous.len() != count
+                } else {
+                    conditions.insert(position, arrival);
+                    true
+                };
+                if changed && in_queue.insert(position) {
+                    pending.push_back(position);
+                }
+            }
+        }
+        Some(false)
     }
 
     fn predecessors_with_incoming(

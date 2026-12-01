@@ -176,6 +176,7 @@ impl ReachedSolver<'_, '_> {
         let mut sites = Vec::new();
         let mut operations = Vec::new();
         let mut incoming = None;
+        let mut known_reaches_entry = std::collections::HashSet::new();
         for occurrence in &body.invocations {
             let site = occurrence.site;
             let position = occurrence.position;
@@ -193,13 +194,14 @@ impl ReachedSolver<'_, '_> {
                     incoming.insert(built)
                 }
             };
-            let reach = crate::descriptors::descriptor_results::payload_reachability::predecessors_with_incoming(
+            let reaches = crate::descriptors::descriptor_results::payload_reachability::reaches_entry_with_incoming(
                 flow,
                 incoming_flow,
                 position,
+                &mut known_reaches_entry,
             )
             .ok_or("reached callable invocation has unresolved incoming control flow")?;
-            if !reach.contains(flow.entry) {
+            if !reaches {
                 continue;
             }
             let invocation = self.program.bound(body.invocation(site)?)?.into_owned();
@@ -209,14 +211,15 @@ impl ReachedSolver<'_, '_> {
                     .get(&position)
                     .and_then(|step| step.successors.get(ordinal))
                     .ok_or("callable cleanup lost its exact successor edge")?;
-                let edge_reach =
-                    crate::descriptors::descriptor_results::payload_reachability::predecessors_with_incoming(
+                let feasible =
+                    crate::descriptors::descriptor_results::payload_reachability::edge_is_feasible(
                         flow,
-                        incoming_flow,
+                        position,
+                        ordinal,
                         successor.target,
                     )
                     .ok_or("callable cleanup edge has unresolved control flow")?;
-                if !edge_reach.includes_edge(position, ordinal) {
+                if !feasible {
                     continue;
                 }
             }
