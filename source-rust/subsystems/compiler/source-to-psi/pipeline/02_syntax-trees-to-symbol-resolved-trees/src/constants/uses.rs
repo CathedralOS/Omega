@@ -3,7 +3,7 @@
 use crate::constants::declaration_values::selected_expression_constant;
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::tables::body_expressions;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use symbols::SymbolKind;
 
 pub(crate) fn bind_constant_uses(
@@ -36,7 +36,8 @@ pub(crate) fn bind_constant_uses(
                         .symbols
                         .symbol_source_span(*symbol)
                         .unwrap_or_default(),
-                ));
+                )
+                .with_refusal_kind(ResolutionRefusalKind::DuplicateConstantDeclaration));
             }
             if let Some((carrier, case)) = program.symbols.name(*symbol).rsplit_once("::") {
                 let reference = program
@@ -59,7 +60,8 @@ pub(crate) fn bind_constant_uses(
                         "const `{}` collides with the case `{case}`",
                         program.symbols.display_path(*symbol, "::")
                     ))
-                    .with_source_span(reference));
+                    .with_source_span(reference)
+                    .with_refusal_kind(ResolutionRefusalKind::DuplicateConstantDeclaration));
                 }
             } else if program
                 .data_definitions
@@ -81,7 +83,8 @@ pub(crate) fn bind_constant_uses(
                         .symbols
                         .symbol_source_span(*symbol)
                         .unwrap_or_default(),
-                ));
+                )
+                .with_refusal_kind(ResolutionRefusalKind::DuplicateConstantDeclaration));
             }
         }
     }
@@ -94,7 +97,8 @@ pub(crate) fn bind_constant_uses(
         let Some(declaration) = program.roots.const_declaration(selected) else {
             return Err(Diagnostic::error(
                 "resolved constant selection has no retained declaration",
-            ));
+            )
+            .with_refusal_kind(ResolutionRefusalKind::ConstantCustodyInvalid));
         };
         if !declaration.is_public
             && !program
@@ -106,7 +110,8 @@ pub(crate) fn bind_constant_uses(
                 "constant `{}` is private to its declaring package",
                 program.symbols.display_path(selected, "::"),
             ))
-            .with_source_span(reference));
+            .with_source_span(reference)
+            .with_refusal_kind(ResolutionRefusalKind::PrivateConstantAccess));
         }
         let initializer = declaration.initializer;
         if mode != crate::lowering::lowerer::ConstResolutionMode::ArgumentSelection
@@ -118,7 +123,8 @@ pub(crate) fn bind_constant_uses(
             return Err(Diagnostic::error(
                 "constant use selected a declaration with a missing or mismatched initializer",
             )
-            .with_source_span(reference));
+            .with_source_span(reference)
+            .with_refusal_kind(ResolutionRefusalKind::ConstantCustodyInvalid));
         }
         // A use keeps the declaration selected in its own scope. Evaluation
         // stores the value on that declaration, including for literal initializers.

@@ -196,9 +196,13 @@ fn rational_const_indices_from_the_toolchain_still_require_a_positive_denominato
             Err(errors) => {
                 assert!(!accepted, "{denominator}: {errors:?}");
                 assert!(
-                    errors
-                        .iter()
-                        .any(|error| error.message.contains("index denominator must be positive")),
+                    errors.iter().any(|error| {
+                        error.refusal_kind
+                            == Some(
+                                diagnostics::ResolutionRefusalKind::InvalidConstGenericArgument
+                                    .into(),
+                            )
+                    }),
                     "{errors:?}"
                 );
             }

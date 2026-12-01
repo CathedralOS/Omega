@@ -1,7 +1,7 @@
 /* Validation of normalized expressions and const arguments. */
 
 use crate::tables::syntax_expressions;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 
 /*
     Named origins already retain their selected declaration's value. Direct
@@ -40,7 +40,8 @@ pub(crate) fn validate_normalized_expression(
         return Err(Diagnostic::error(
             "constant argument lost its exact materialized result expression",
         )
-        .with_source_span(normalization.reference));
+        .with_source_span(normalization.reference)
+        .with_refusal_kind(ResolutionRefusalKind::ConstantCustodyInvalid));
     }
     if normalization_requires_expression(normalization)
         && (!syntax
@@ -52,7 +53,8 @@ pub(crate) fn validate_normalized_expression(
         return Err(Diagnostic::error(
             "direct constant argument lost its exact authored expression",
         )
-        .with_source_span(normalization.reference));
+        .with_source_span(normalization.reference)
+        .with_refusal_kind(ResolutionRefusalKind::ConstantCustodyInvalid));
     }
     Ok(())
 }
@@ -96,5 +98,6 @@ pub(crate) fn validate_normalized_const_argument(
             "normalized constant argument value drifted from its retained canonical result",
         )
         .with_source_span(normalization.reference)
+        .with_refusal_kind(ResolutionRefusalKind::ConstantCustodyInvalid)
     })
 }

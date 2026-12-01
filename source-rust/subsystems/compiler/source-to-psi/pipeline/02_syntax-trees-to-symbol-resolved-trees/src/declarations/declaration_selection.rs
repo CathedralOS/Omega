@@ -159,17 +159,25 @@ impl<'base> ConstantSelection<'base> {
         sources: Arc<SourceMap>,
         bindings: Vec<SourceScopedTopLevelBinding>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        self.symbols = self
-            .symbols
-            .begin_source_activation(Arc::clone(&sources), bindings.clone())
-            .map_err(|reason| vec![Diagnostic::error(reason)])?
-            .finish();
+        self.symbols =
+            self.symbols
+                .begin_source_activation(Arc::clone(&sources), bindings.clone())
+                .map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    )]
+                })?
+                .finish();
         if let Some(base) = self.retained.take() {
             let mut base = (*base).clone();
             base.symbols = base
                 .symbols
                 .begin_source_activation(sources, bindings)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?
+                .map_err(|reason| {
+                    vec![Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    )]
+                })?
                 .finish();
             base.resolution_indexes = Default::default();
             self.retained = Some(SelectionBase::Shared(Arc::new(base)));

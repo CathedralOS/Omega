@@ -101,7 +101,9 @@ pub(super) fn prepare_initializer_destinations(
             return Err(Diagnostic::error(format!(
             "constant constructor selects a different nominal carrier than its declared destination `{}`",
             program.symbols.display_path(expected, "::"),
-        )).with_source_span(table.source_span(expression)));
+        ))
+        .with_source_span(table.source_span(expression))
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCarrierMismatch));
         }
         let Some(literal) = literal else {
             continue;
@@ -295,7 +297,8 @@ pub(crate) fn validate_const_definition(
             Ok(())
         } else {
             Err(Diagnostic::error("target-dependent constant evaluation requires an unqualified builtin scalar destination")
-            .with_source_span(definition.name.source_span()))
+            .with_source_span(definition.name.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCarrierMismatch))
         };
     }
     if let Some(selection) = selection {
@@ -315,6 +318,7 @@ pub(crate) fn validate_const_definition(
                     semantic_const_name(syntax, definition)
                 ))
                 .with_source_span(definition.name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid)
             },
         )?;
     }
@@ -324,6 +328,7 @@ pub(crate) fn validate_const_definition(
             definition.name.as_str(syntax)
         ))
         .with_source_span(definition.name.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid)
     })?;
     validate_literal_initializer(syntax, definition, definition.value())
 }
@@ -362,6 +367,7 @@ pub(crate) fn retain_const_initializer(
                     semantic_const_name(syntax, definition)
                 ))
                 .with_source_span(definition.name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid)
             })?;
         } else {
             if !definition.preparation().pending_target_observation {
@@ -513,7 +519,8 @@ fn invalid_literal_initializer(
         syntax_expressions(syntax_trees)
             .expression(value)
             .display_name(syntax_trees),
-    )))
+    ))
+    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid))
 }
 
 pub(crate) fn semantic_const_name(

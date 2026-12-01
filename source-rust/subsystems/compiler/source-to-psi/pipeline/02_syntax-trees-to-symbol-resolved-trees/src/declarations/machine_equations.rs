@@ -187,7 +187,13 @@ pub(crate) fn validate_declarations(
                     .iter()
                     .any(type_equations::TypeEquation::requires_argument_recovery)
             {
-                return Err(vec![Diagnostic::error("machine structural equations currently require explicit calls; operator and conformance supplies retain undisclosed equations").with_source_span(machine.name.source_span())]);
+                return Err(vec![
+                    Diagnostic::error("machine structural equations currently require explicit calls; operator and conformance supplies retain undisclosed equations")
+                        .with_source_span(machine.name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::UnsolvedStructuralEquationSelection,
+                        ),
+                ]);
             }
             for equation in equations {
                 equation
@@ -210,6 +216,13 @@ pub(crate) fn validate_declarations(
                     ));
                     if let Some(span) = error.source_span {
                         diagnostic = diagnostic.with_source_span(span);
+                    }
+                    if let Some(kind) = error.refusal_kind {
+                        diagnostic = diagnostic.with_refusal_kind(kind);
+                    } else {
+                        diagnostic = diagnostic.with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                        );
                     }
                     vec![diagnostic]
                 })?;
@@ -254,9 +267,14 @@ impl CompletionScan {
                         })
                     })
                 {
-                    return Err(vec![Diagnostic::error(
-                        "conformance realization retains an undisclosed machine structural equation",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error(
+                            "conformance realization retains an undisclosed machine structural equation",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::UnsolvedStructuralEquationSelection,
+                        ),
+                    ]);
                 }
             }
         }
@@ -441,9 +459,10 @@ pub(crate) fn complete(
         let syntax_trees::expression::ExpressionNode::Call(authored) =
             syntax.expressions.expression(*original).clone()
         else {
-            return Err(vec![Diagnostic::error(
-                "machine equation application lost its authored call",
-            )]);
+            return Err(vec![
+                Diagnostic::error("machine equation application lost its authored call")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]);
         };
         let ordinary_types =
             call_constraints(syntax, trees, sources, call, Some(*resolved), selection);
@@ -463,9 +482,10 @@ pub(crate) fn complete(
             continue;
         };
         let StatementNode::Call(statement) = syntax.statements.statement(*original).clone() else {
-            return Err(vec![Diagnostic::error(
-                "machine equation application lost its authored statement",
-            )]);
+            return Err(vec![
+                Diagnostic::error("machine equation application lost its authored statement")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]);
         };
         let authored = statement.call(syntax).clone();
         let ordinary_types =
@@ -492,9 +512,12 @@ pub(crate) fn complete(
             TypeReferenceNode::Generic { .. }
         )
     }) {
-        return Err(vec![Diagnostic::error(
-            "machine equation type argument retains an unnormalized data application",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "machine equation type argument retains an unnormalized data application",
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+        ]);
     }
     Ok(())
 }
@@ -595,9 +618,14 @@ fn reject_machine_arguments(
             && selected_machine(trees, argument.symbol)
                 .is_some_and(|index| trees.machines[index].has_structural_type_equations)
         {
-            return Err(vec![Diagnostic::error(
-                "machine structural equation remains unsolved in a noncall static argument",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "machine structural equation remains unsolved in a noncall static argument",
+                )
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::UnsolvedStructuralEquationSelection,
+                ),
+            ]);
         }
         if let Some(application) = &argument.application {
             reject_machine_arguments(trees, None, &application.arguments)?;
@@ -624,9 +652,14 @@ fn require_closed_selected_arguments(
 }
 
 fn open_caller_binder() -> Vec<Diagnostic> {
-    vec![Diagnostic::error(
-        "machine equation retains an open caller binder; supply a closed explicit static argument",
-    )]
+    vec![
+        Diagnostic::error(
+            "machine equation retains an open caller binder; supply a closed explicit static argument",
+        )
+        .with_refusal_kind(
+            diagnostics::ResolutionRefusalKind::UnsolvedStructuralEquationSelection,
+        ),
+    ]
 }
 
 /*
@@ -964,8 +997,10 @@ fn inferred_const_argument(
     reference: TypeReferenceHandle,
     selection: &ConstantSelection<'_>,
 ) -> Result<StaticMachineArgument, Diagnostic> {
-    let reject =
-        || Diagnostic::error("inferred structural constant lost its authored operand custody");
+    let reject = || {
+        Diagnostic::error("inferred structural constant lost its authored operand custody")
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
+    };
     let normalization = syntax_type_references(syntax)
         .const_argument_normalization(reference)
         .ok_or_else(reject)?
@@ -1029,6 +1064,7 @@ fn supplied_const_argument_reference(
     ) {
         let first = argument.path.first().ok_or_else(|| {
             Diagnostic::error("structural const argument lost its source selection")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid)
         })?;
         let name = Identifier::new(argument.path.joined_path_in(syntax), first.source_span());
         return Ok(syntax
@@ -1049,7 +1085,10 @@ fn scalar_const_argument(
     argument: &StaticMachineArgument,
     selection: &ConstantSelection<'_>,
 ) -> Result<(CanonicalConstValue, TypeReferenceHandle), Diagnostic> {
-    let reject = |reason: &str| Diagnostic::error(format!("machine equation application {reason}"));
+    let reject = |reason: &str| {
+        Diagnostic::error(format!("machine equation application {reason}"))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict)
+    };
     if argument.type_reference.is_valid()
         || argument.application.is_some()
         || argument.evidence_projection.is_some()
@@ -1089,7 +1128,8 @@ fn scalar_const_argument_reference(
         _ => {
             return Err(Diagnostic::error(
                 "machine equation application requires an integer or Boolean const argument",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict));
         }
     };
     Ok(syntax
@@ -1108,7 +1148,10 @@ fn application_argument_reference(
     kind: &TypeParameterKind,
     selection: &ConstantSelection<'_>,
 ) -> Result<TypeReferenceHandle, Diagnostic> {
-    let reject = |reason: &str| Diagnostic::error(format!("machine equation application {reason}"));
+    let reject = |reason: &str| {
+        Diagnostic::error(format!("machine equation application {reason}"))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::StructuralEquationConflict)
+    };
     if argument.evidence_projection.is_some() {
         return Err(reject("cannot use evidence as a type or integer argument"));
     }
@@ -1211,7 +1254,11 @@ fn application_argument_reference(
                     .type_references
                     .insert(TypeReferenceNode::Named(name)));
             };
-            let definition = selection.data(syntax, &name).map_err(Diagnostic::error)?;
+            let definition = selection.data(syntax, &name).map_err(|reason| {
+                Diagnostic::error(reason).with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::StructuralEquationConflict,
+                )
+            })?;
             if !application.lifetime_arguments.is_empty()
                 || !definition.lifetime_parameters.is_empty()
             {

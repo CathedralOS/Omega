@@ -94,7 +94,13 @@ pub(crate) fn normalize(syntax: &mut SyntaxTrees) -> Result<Vec<FixedInteger>, V
             IntegerSign::Unsigned => 'u',
             IntegerSign::Signed => 'i',
         };
-        let refuse = |message: String| Diagnostic::error(message).with_source_span(head);
+        let refuse = |message: String| {
+            Diagnostic::error(message)
+                .with_source_span(head)
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidIntegerWidthApplication,
+                )
+        };
         let arguments = syntax.type_references.type_reference_handles(arguments);
         let [argument] = arguments else {
             diagnostics.push(refuse(if arguments.is_empty() {
@@ -185,7 +191,7 @@ mod tests {
     use super::*;
 
     /* Every named type and every surviving application head, as written after the pass. */
-    fn spellings(text: &str) -> Result<(Vec<String>, Vec<String>), Vec<String>> {
+    fn spellings(text: &str) -> Result<(Vec<String>, Vec<String>), Vec<Diagnostic>> {
         let tokens = crate::frontend_fixture::Lexer::new(text)
             .tokenize()
             .unwrap();
@@ -194,12 +200,7 @@ mod tests {
             .add("widths/main.omg".into(), text.to_owned())
             .source_id;
         let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
-        normalize(&mut syntax).map_err(|diagnostics| {
-            diagnostics
-                .iter()
-                .map(|diagnostic| diagnostic.message.to_string())
-                .collect::<Vec<_>>()
-        })?;
+        normalize(&mut syntax)?;
         let mut named = Vec::new();
         let mut applied = Vec::new();
         for (_, node) in syntax.type_references.iter_type_references() {
@@ -252,23 +253,20 @@ mod tests {
 
     #[test]
     fn zero_repeated_and_oversized_widths_are_refused_for_their_own_reasons() {
-        for (source, reason) in [
-            ("machine next(value: u<0>) -> u32 { 1 }", "zero width"),
-            ("machine next(value: i<0>) -> u32 { 1 }", "zero width"),
-            (
-                "machine next(value: u<18446744073709551616>) -> u32 { 1 }",
-                "exceeds `u64`",
-            ),
-            (
-                "machine next(value: u<8, 16>) -> u32 { 1 }",
-                "exactly one width",
-            ),
+        for source in [
+            "machine next(value: u<0>) -> u32 { 1 }",
+            "machine next(value: i<0>) -> u32 { 1 }",
+            "machine next(value: u<18446744073709551616>) -> u32 { 1 }",
+            "machine next(value: u<8, 16>) -> u32 { 1 }",
         ] {
             let stopped = spellings(source).unwrap_err();
-            assert!(
-                stopped.len() == 1 && stopped[0].contains(reason),
+            assert_eq!(stopped.len(), 1, "{source}: {stopped:?}");
+            assert_eq!(
+                stopped[0].refusal_kind,
+                Some(diagnostics::ResolutionRefusalKind::InvalidIntegerWidthApplication.into()),
                 "{source}: {stopped:?}"
             );
+            assert!(stopped[0].source_span.is_some(), "{source}: {stopped:?}");
         }
     }
 }

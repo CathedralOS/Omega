@@ -3,7 +3,7 @@
 use crate::declarations::declaration_selection::ConstantSelection;
 use crate::declarations::generic_data::canonicalize_selected_declared_const_definition;
 use crate::tables::syntax_expressions;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, ResolutionRefusalKind};
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::identifier::Identifier;
@@ -47,6 +47,7 @@ pub(super) fn validate_module_literal(
             constant.name.as_str(syntax)
         ))
         .with_source_span(constant.name.source_span())
+        .with_refusal_kind(ResolutionRefusalKind::ConstantEvaluationInvalid)
     })
 }
 
