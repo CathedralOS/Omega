@@ -198,7 +198,7 @@ pub(crate) fn prepare_selected(
         }
         position += 1;
     }
-    finite_families::close_remaining_contracts(program).map_err(|reason| {
+    finite_families::lower_all(program).map_err(|reason| {
         let detail = match reason {
             Stop::Unserved(reason) => reason.into_owned(),
             Stop::Rejected(reason) => reason,

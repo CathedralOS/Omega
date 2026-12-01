@@ -88,6 +88,7 @@ mod definitions;
 mod exports;
 mod expressions;
 pub mod package_openings;
+pub use callables::finite_family;
 mod proofs;
 mod storage;
 mod type_records;

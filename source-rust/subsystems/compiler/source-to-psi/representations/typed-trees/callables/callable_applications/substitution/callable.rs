@@ -29,6 +29,13 @@ impl CallableApplication {
         application
     }
 
+    pub(crate) fn extend_symbol_remapping(
+        &mut self,
+        pairs: impl IntoIterator<Item = (SymbolHandle, SymbolHandle)>,
+    ) {
+        self.symbols.extend(pairs);
+    }
+
     pub(in crate::callables::callable_applications) fn runtime_contract(
         &mut self,
         program: &mut TypedTrees,

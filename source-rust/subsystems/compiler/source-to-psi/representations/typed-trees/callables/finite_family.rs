@@ -244,6 +244,29 @@ impl TypedTrees {
         self.runtime_callable_contracts.get_mut(destination).signature = applied;
         Ok(destination)
     }
+
+    /// Substitute a finite-family contract's signature for a generated runtime
+    /// dispatch machine by remapping the contract's family and ordinary
+    /// parameter symbols to the dispatch machine's parameter symbols.
+    pub fn remap_finite_family_dispatch_signature(
+        &mut self,
+        contract: RuntimeCallableContractHandle,
+        entry_symbol: SymbolHandle,
+        symbol_pairs: Vec<(SymbolHandle, SymbolHandle)>,
+    ) -> Result<crate::source_state::signature::StateSignature, &'static str> {
+        let declared = self.runtime_callable_contracts.get(contract).clone();
+        let mut application =
+            crate::callables::callable_applications::CallableApplication::for_type_parameters(
+                declared.signature.symbol,
+                std::iter::empty(),
+                None,
+            );
+        application.owned_signature = entry_symbol;
+        application.extend_symbol_remapping(symbol_pairs);
+        let mut applied = application.signature(self, &declared.signature)?;
+        applied.type_parameters = arena::HandleSpan::empty();
+        Ok(applied)
+    }
 }
 
 impl FiniteCallableFamily {
