@@ -3,6 +3,7 @@
 
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_source_to_psi}/check.omg as chk;
+use {compiler_psi_to_native}/emit.omg as emit;
 use {compiler_psi_to_native}/elf64.omg as elf64;
 use {compiler_psi_to_native}/elf64_arm64.omg as elf64_a64;
 use {compiler_psi_to_native}/macho64_arm64.omg as macho;
@@ -305,10 +306,53 @@ machine test_g6_pe64_x64_multi_dll(buf: @mutable [u8]) -> bool terminates? {
     let bad_ord: u8 = |pe64|::pe_link_add_import_ordinal(@mutable spec, dd1, 0);
     let bad_dll: u8 = |pe64|::pe_link_add_import_name(@mutable spec, 7, @f0[..]);
 
+    // End-to-end Pass 4 OutputBuffer -> multi-DLL PE32+ (`KERNEL32.dll` + `ucrtbase.dll` IAT):
+    let live_ok: bool = test_g6_output_linked_win32(buf);
+
     dd0 == 0 && dd1 == 1 && dd2 == 2 && dd3 == 3 && i0 == 0 && i1 == 1 && i2 == 2 && i3 == 3 && ok_p
         && lay.ok && lay.idata_dir_size == 100 && pos.ok && pos.machine_arch == 34404
         && ord_word == ((1u64 << 63) | 115) && thunk0_ok
-        && bad_ord == 255 && bad_dll == 255
+        && bad_ord == 255 && bad_dll == 255 && live_ok
+}
+
+machine test_g6_output_linked_win32(buf: @mutable [u8]) -> bool terminates? {
+    let mutable out: |emit|::OutputBuffer;
+    |emit|::reset_output(@mutable out);
+    // Synthetic verified machine body calling 2 Win32 DllImports across 2 DLLs:
+    //   [0..5]   E8 00 00 00 00  (call KERNEL32.dll!GetStdHandle, WIN32_IMP_GET_STD_HANDLE=1)
+    //   [5..10]  E8 00 00 00 00  (call ucrtbase.dll!_write, WIN32_IMP_UCRT_WRITE=9)
+    //   [10..16] B8 00 00 00 00 C3 (mov eax, 0; ret)
+    out.bytes[0] = 232; out.bytes[1] = 0; out.bytes[2] = 0; out.bytes[3] = 0; out.bytes[4] = 0;
+    out.bytes[5] = 232; out.bytes[6] = 0; out.bytes[7] = 0; out.bytes[8] = 0; out.bytes[9] = 0;
+    out.bytes[10] = 184; out.bytes[11] = 0; out.bytes[12] = 0; out.bytes[13] = 0; out.bytes[14] = 0;
+    out.bytes[15] = 195;
+    out.len = 16;
+    out.decl_offsets[1] = 0;
+    out.decl_emitted[1] = 1;
+    out.dirty_decl_max = 1;
+    out.fixups[0] = |emit|::Fixup { kind: |emit|::FIXUP_DLL_IMPORT, patch_pos: 0, target_id: |emit|::WIN32_IMP_GET_STD_HANDLE };
+    out.fixups[1] = |emit|::Fixup { kind: |emit|::FIXUP_DLL_IMPORT, patch_pos: 5, target_id: |emit|::WIN32_IMP_UCRT_WRITE };
+    out.fixup_count = 2;
+    out.has_dll_import = 1;
+    // Also exercise all 10 system Win32 bindings across KERNEL32.dll + ucrtbase.dll in mask:
+    out.dll_imp_mask = (1u32 << 1) | (1u32 << 2) | (1u32 << 3) | (1u32 << 4)
+        | (1u32 << 6) | (1u32 << 7) | (1u32 << 8) | (1u32 << 9) | (1u32 << 10);
+    out.ok = true;
+
+    let mutable v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
+    let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(@out, 1, @mutable v, buf);
+    let vr: |ov|::ObjVerifyResult = |ov|::verify_pe64_image(@buf[..], v.len);
+    // 2 DLL descriptors (KERNEL32.dll + ucrtbase.dll + null = 60B), patched E8 calls at user_code_file+0 and +5:
+    let ucf: u64 = lay.user_code_file as u64;
+    let calls_patched: bool = ucf <= 65536
+        && rd_u8(@buf[..], ucf) == 232 && rd_u32_le(@buf[..], ucf + 1) != 0
+        && rd_u8(@buf[..], ucf + 5) == 232 && rd_u32_le(@buf[..], ucf + 6) != 0;
+
+    // Negative twin: invalid main_decl_id (0) must fail closed
+    let mutable bad_v: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, buf.length, 0);
+    let bad_lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(@out, 0, @mutable bad_v, buf);
+
+    lay.ok && v.ok && vr.ok && lay.idata_dir_size == 60 && calls_patched && !bad_lay.ok && !bad_v.ok
 }
 
 // --- G7: PE32+ ARM64 Multi-DLL Imports (0xAA64, 12B adrp/ldr/br x16 thunks, bl call patch) ---

@@ -54,11 +54,27 @@ public const MAX_FIXUPS: u64 = 2048;
 public const FIXUP_BLOCK: u8 = 1; // Intra-machine jump to BlockId.
 public const FIXUP_CALL: u8 = 2;  // Inter-machine call to DeclId.
 public const FIXUP_IAT_EXIT_PROCESS: u8 = 3; // Win64 PE64 IAT ExitProcess call rel32.
+public const FIXUP_DLL_IMPORT: u8 = 4; // Win64 multi-DLL PeLinkSpec import call rel32 (`E8 <rel32>` -> thunk).
+
+// Canonical Win32 DllImport IDs (covering `source/library/system/` kernel32.dll + ucrtbase.dll bindings).
+public const WIN32_IMP_EXIT_PROCESS: u32    = 0;  // KERNEL32.dll!ExitProcess
+public const WIN32_IMP_GET_STD_HANDLE: u32  = 1;  // KERNEL32.dll!GetStdHandle
+public const WIN32_IMP_CREATE_FILE_W: u32   = 2;  // KERNEL32.dll!CreateFileW
+public const WIN32_IMP_READ_FILE: u32       = 3;  // KERNEL32.dll!ReadFile
+public const WIN32_IMP_WRITE_FILE: u32      = 4;  // KERNEL32.dll!WriteFile
+public const WIN32_IMP_CLOSE_HANDLE: u32    = 5;  // KERNEL32.dll!CloseHandle
+public const WIN32_IMP_GET_CMDLINE_A: u32   = 6;  // KERNEL32.dll!GetCommandLineA
+public const WIN32_IMP_LSTRCPYN_A: u32      = 7;  // KERNEL32.dll!lstrcpynA
+public const WIN32_IMP_VIRTUAL_ALLOC: u32   = 8;  // KERNEL32.dll!VirtualAlloc
+public const WIN32_IMP_UCRT_WRITE: u32      = 9;  // ucrtbase.dll!_write
+public const WIN32_IMP_UCRT_SETMODE: u32    = 10; // ucrtbase.dll!_setmode
+public const WIN32_IMP_CREATE_FILE_A: u32   = 11; // KERNEL32.dll!CreateFileA
+public const WIN32_IMP_COUNT: u64           = 12;
 
 public data Fixup [copy] {
-    kind: u8;       // FIXUP_BLOCK or FIXUP_CALL.
-    patch_pos: u32; // Byte offset in OutputBuffer.bytes[] of the 4-byte rel32 placeholder.
-    target_id: u32; // BlockId (FIXUP_BLOCK) or DeclId (FIXUP_CALL); widened to u32 in M20 (>65,535 decls).
+    kind: u8;       // FIXUP_BLOCK, FIXUP_CALL, FIXUP_IAT_EXIT_PROCESS, or FIXUP_DLL_IMPORT.
+    patch_pos: u32; // Byte offset in OutputBuffer.bytes[] of the 4-byte rel32 placeholder (or E8 opcode for FIXUP_DLL_IMPORT).
+    target_id: u32; // BlockId, DeclId, or WIN32_IMP_* ID.
 }
 
 public data OutputBuffer {
@@ -68,9 +84,11 @@ public data OutputBuffer {
     decl_offsets: [u64; 512];  // Start byte offset in bytes[] per emitted DeclId (1..511).
     decl_emitted: [u8; 512];   // 1 if DeclId has been emitted into bytes[].
     dirty_decl_max: u64;       // High-water DeclId for O(active) reset_output.
-    fixups: [Fixup; 2048];     // Pending branch & call fixups.
+    fixups: [Fixup; 2048];     // Pending branch, call, and Win32 IAT/DLL fixups.
     fixup_count: u64;          // Always <= 2048.
     has_iat_fixup: u8;         // 1 if any FIXUP_IAT_EXIT_PROCESS was emitted.
+    has_dll_import: u8;        // 1 if any FIXUP_DLL_IMPORT was emitted (routes PE64 through M26 PeLinkSpec).
+    dll_imp_mask: u32;         // Bitmask of WIN32_IMP_* IDs referenced by FIXUP_DLL_IMPORT fixups.
     ok: bool;                  // True only if emission + fixup patching succeeded.
 }
 
@@ -79,6 +97,8 @@ public machine reset_output(out: @mutable OutputBuffer) terminates? {
     out.len = 0;
     out.fixup_count = 0;
     out.has_iat_fixup = 0;
+    out.has_dll_import = 0;
+    out.dll_imp_mask = 0;
     out.dirty_decl_max = 0;
     out.ok = false;
     clear_decls(out, 0, lim);
@@ -2589,7 +2609,10 @@ machine emit_m18_op(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bo
         let is_dll: bool = (ins.arg1 & 1) != 0;
         let is_sys: bool = (ins.arg1 & 2) != 0;
         transition {
-            // Returning DLL/table call: wrap in MXCSR save/restore envelope (`stmxcsr` / `ldmxcsr`):
+            // Returning Win32 DllImport call with explicit WIN32_IMP_* ID (`ins.imm = imp_id + 1`):
+            // wrap `E8 <rel32>` import thunk call in MXCSR save/restore envelope (`stmxcsr` / `ldmxcsr`).
+            is_dll && ins.imm > 0 && ins.imm <= WIN32_IMP_COUNT -> emit_win32_dll_call(out, ins.imm - 1),
+            // Returning DLL/table call (abstract M18 envelope):
             is_dll -> (push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 92) && push_u8(out, 36) && push_u8(out, 248)
                 && push_u8(out, 144)
                 && push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 84) && push_u8(out, 36) && push_u8(out, 248)),
@@ -2597,6 +2620,16 @@ machine emit_m18_op(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst) -> bo
             is_sys -> (push_u8(out, 15) && push_u8(out, 5)),
             _ -> true
         }
+    }
+    machine emit_win32_dll_call(out: @mutable OutputBuffer, imp_id: u64) -> bool
+    requires imp_id < WIN32_IMP_COUNT terminates? {
+        let ok_pre: bool = push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 92) && push_u8(out, 36) && push_u8(out, 248);
+        let call_pos: u64 = out.len;
+        let ok_call: bool = ok_pre && push_u8(out, 232) && push_u32_le(out, 0)
+            && push_fixup(out, FIXUP_DLL_IMPORT, call_pos, imp_id);
+        out.has_dll_import = 1;
+        out.dll_imp_mask = out.dll_imp_mask | (1u32 << (imp_id as u8));
+        ok_call && push_u8(out, 15) && push_u8(out, 174) && push_u8(out, 84) && push_u8(out, 36) && push_u8(out, 248)
     }
 }
 

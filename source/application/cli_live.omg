@@ -18,6 +18,7 @@ Stack discipline (Windows 1 MiB stack limit):
 
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/check.omg as chk;
 use {compiler_psi_to_native}/emit.omg as emit;
@@ -1530,12 +1531,53 @@ reaches |process_authority|::StandardError
           + |fsauth|::FilesystemMetadataMutation
           + |fsauth|::FilesystemNamespaceMutation terminates? {
         let mutable img: |pe64|::Pe64Image;
-        let pe_ok: bool = |pe64|::emit_pe64(out, main_id, @mutable img);
-        transition pe_ok && img.ok && img.len <= 66560 {
-            true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
-            _ -> {
-                report_err_simple("build", path, "pe64 emission failed");
-                1
+        transition out.has_dll_import != 0 {
+            true -> blocks? emit_pe64_multi_dll(path, out_path, main_id, out, @mutable img),
+            _ -> blocks? emit_pe64_classic(path, out_path, main_id, out, @mutable img)
+        }
+        machine emit_pe64_classic(
+            path: @[u8],
+            out_path: @[u8],
+            main_id: u64,
+            out: @|emit|::OutputBuffer,
+            img: @mutable |pe64|::Pe64Image
+        ) -> i32
+        blocks?
+        reaches |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let pe_ok: bool = |pe64|::emit_pe64(out, main_id, img);
+            transition pe_ok && img.ok && img.len <= 66560 {
+                true -> blocks? check_out_path(path, out_path, @img.bytes[0..img.len]),
+                _ -> {
+                    report_err_simple("build", path, "pe64 emission failed");
+                    1
+                }
+            }
+        }
+        machine emit_pe64_multi_dll(
+            path: @[u8],
+            out_path: @[u8],
+            main_id: u64,
+            out: @|emit|::OutputBuffer,
+            img: @mutable |pe64|::Pe64Image
+        ) -> i32
+        blocks?
+        reaches |process_authority|::StandardError
+              + |fsauth|::FilesystemContentRead
+              + |fsauth|::FilesystemContentWrite
+              + |fsauth|::FilesystemMetadataMutation
+              + |fsauth|::FilesystemNamespaceMutation terminates? {
+            let mutable view: |slab|::ImageView = |slab|::img_view_init(|slab|::SLAB_MODE_STACK, 66560, 0);
+            let lay: |pe64|::Pe64LinkedLayout = |pe64|::emit_pe64_from_output_linked(out, main_id, @mutable view, @mutable img.bytes[..]);
+            transition lay.ok && view.ok && view.len <= 66560 {
+                true -> blocks? check_out_path(path, out_path, @img.bytes[0..view.len]),
+                _ -> {
+                    report_err_simple("build", path, "pe64 multi-dll emission failed");
+                    1
+                }
             }
         }
     }
@@ -2398,12 +2440,47 @@ reaches |process_authority|::StandardOutput
         let rc: i32 = match loaded && pool.len <= |loader|::POOL_CAP {
             true -> blocks? dispatch_loaded(av, plan, path, out_path, budget, pool, ts, prog),
             _ -> {
+                match pool.streaming_mode {
+                    true -> report_stream_summary(pool),
+                    _ -> {}
+                };
                 report_load_fail(path, pool.err_stage, ts, prog);
                 1
             }
         };
         let _cons_ok: bool = |loader|::project_pool_release(pool);
         rc
+    }
+
+    machine report_stream_summary(pool: @|loader|::ProjectPool)
+    reaches |process_authority|::StandardError terminates? {
+        |stderr_svc|::ErrorConsole::write("note: loaded ");
+        write_err_u64(pool.file_count);
+        |stderr_svc|::ErrorConsole::write(" files (");
+        write_err_u64(pool.total_source_bytes);
+        |stderr_svc|::ErrorConsole::write(" bytes, ");
+        write_err_u64(pool.pkg_count);
+        |stderr_svc|::ErrorConsole::write(" packages, ");
+        write_err_u64(pool.stream_indexed_files);
+        |stderr_svc|::ErrorConsole::write(" indexed)");
+        let fi: u64 = pool.err_file_idx;
+        transition fi < pool.file_count && fi < |loader|::MAX_LOADED_FILES {
+            true -> write_err_file(pool, fi),
+            _ -> |stderr_svc|::ErrorConsole::write_line("")
+        }
+        machine write_err_file(pool: @|loader|::ProjectPool, fi: u64)
+        requires fi < |loader|::MAX_LOADED_FILES
+        reaches |process_authority|::StandardError terminates? {
+            let ps: u64 = pool.file_path_start[fi];
+            let pl: u64 = pool.file_path_len[fi];
+            transition ps <= |loader|::POOL_CAP && pl <= |loader|::POOL_CAP - ps {
+                true -> {
+                    |stderr_svc|::ErrorConsole::write(" first blocker: ");
+                    |stderr_svc|::ErrorConsole::write_line(@pool.buf[ps .. ps + pl]);
+                },
+                _ -> |stderr_svc|::ErrorConsole::write_line("")
+            }
+        }
     }
 
     machine dispatch_loaded(

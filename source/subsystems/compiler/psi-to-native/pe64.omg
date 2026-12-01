@@ -1998,6 +1998,164 @@ public machine emit_pe64_linked(
     }
 }
 
+// Lower a verified Pass 4 `OutputBuffer` (carrying `FIXUP_DLL_IMPORT` and/or
+// `FIXUP_IAT_EXIT_PROCESS` fixups) into a general multi-DLL PE32+ x86-64 executable
+// via M26's `PeLinkSpec` (`KERNEL32.dll` + `ucrtbase.dll` IATs & 6B `FF 25` thunks).
+public machine emit_pe64_from_output_linked(
+    out: @|emit|::OutputBuffer,
+    main_decl_id: u64,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> Pe64LinkedLayout terminates? {
+    transition out.ok && out.len > 0 && out.len <= 49152 && main_decl_id > 0 && main_decl_id < 512 {
+        true -> check_main(out, main_decl_id, img, b),
+        _ -> fail_out(img)
+    }
+    machine fail_out(img: @mutable |slab|::ImageView) -> Pe64LinkedLayout terminates? {
+        img.ok = false;
+        img.len = 0;
+        img.err_code = |slab|::SLAB_ERR_CAPACITY;
+        pe_fail_linked_layout()
+    }
+    machine check_main(out: @|emit|::OutputBuffer, did: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout
+    requires out.len > 0, out.len <= 49152, did < 512 terminates? {
+        let main_off: u64 = out.decl_offsets[did];
+        transition out.decl_emitted[did] == 1 && main_off < out.len {
+            true -> build_spec_and_emit(out, main_off, img, b),
+            _ -> fail_out(img)
+        }
+    }
+    machine build_spec_and_emit(out: @|emit|::OutputBuffer, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout
+    requires out.len > 0, out.len <= 49152, main_off < out.len terminates? {
+        let mutable spec: PeLinkSpec;
+        pe_link_spec_init(PE_SUBSYS_CONSOLE, false, false, @mutable spec);
+        let mutable imp_map: [u8; 16];
+        init_map(@mutable imp_map, 0);
+
+        let k32_name: [u8; 12] = "KERNEL32.dll";
+        let d_k32: u8 = pe_link_add_dll(@mutable spec, @k32_name[..]);
+        let fn_exit: [u8; 11] = "ExitProcess";
+        imp_map[0] = pe_link_add_import_name(@mutable spec, d_k32, @fn_exit[..]);
+
+        let mask: u32 = out.dll_imp_mask;
+        add_k32_if(@mutable spec, @mutable imp_map, d_k32, mask, 1, "GetStdHandle");
+        add_k32_if(@mutable spec, @mutable imp_map, d_k32, mask, 2, "CreateFileW");
+        add_k32_if(@mutable spec, @mutable imp_map, d_k32, mask, 3, "ReadFile");
+        add_k32_if(@mutable spec, @mutable imp_map, d_k32, mask, 4, "WriteFile");
+        add_k32_if(@mutable spec, @mutable imp_map, d_k32, mask, 5, "CloseHandle");
+        add_k32_if(@mutable spec, @mutable imp_map, d_k32, mask, 6, "GetCommandLineA");
+        add_k32_if(@mutable spec, @mutable imp_map, d_k32, mask, 7, "lstrcpynA");
+        add_k32_if(@mutable spec, @mutable imp_map, d_k32, mask, 8, "VirtualAlloc");
+        add_k32_if(@mutable spec, @mutable imp_map, d_k32, mask, 11, "CreateFileA");
+
+        let need_ucrt: bool = (mask & ((1u32 << 9) | (1u32 << 10))) != 0;
+        match need_ucrt {
+            true -> add_ucrt_imports(@mutable spec, @mutable imp_map, mask),
+            _ -> {}
+        };
+
+        let patch_ok: bool = collect_dll_patches(out, @imp_map, @mutable spec, 0);
+        transition patch_ok && d_k32 == 0 && imp_map[0] == 0 {
+            true -> run_emit_and_patch_iat(out, @spec, main_off, img, b),
+            _ -> fail_out(img)
+        }
+    }
+    machine init_map(m: @mutable [u8; 16], i: u64) terminates? {
+        transition i < 16 { true -> step_im(m, i), _ -> {} }
+    }
+    machine step_im(m: @mutable [u8; 16], i: u64)
+    requires i < 16 terminates? {
+        m[i] = 255;
+        transition { _ -> init_map(m, i + 1) }
+    }
+    machine add_k32_if(spec: @mutable PeLinkSpec, m: @mutable [u8; 16], d_k32: u8, mask: u32, id: u64, sym: @[u8])
+    requires id < 16 terminates? {
+        match (mask & (1u32 << (id as u8))) != 0 {
+            true -> { m[id] = pe_link_add_import_name(spec, d_k32, sym); },
+            _ -> {}
+        };
+    }
+    machine add_ucrt_imports(spec: @mutable PeLinkSpec, m: @mutable [u8; 16], mask: u32) terminates? {
+        let ucrt_name: [u8; 12] = "ucrtbase.dll";
+        let d_ucrt: u8 = pe_link_add_dll(spec, @ucrt_name[..]);
+        match (mask & (1u32 << 9)) != 0 {
+            true -> { m[9] = pe_link_add_import_name(spec, d_ucrt, "_write"); },
+            _ -> {}
+        };
+        match (mask & (1u32 << 10)) != 0 {
+            true -> { m[10] = pe_link_add_import_name(spec, d_ucrt, "_setmode"); },
+            _ -> {}
+        };
+    }
+    machine collect_dll_patches(out: @|emit|::OutputBuffer, m: @[u8; 16], spec: @mutable PeLinkSpec, i: u64) -> bool terminates? {
+        transition i < out.fixup_count && i < 2048 {
+            true -> step_cp(out, m, spec, i),
+            _ -> true
+        }
+    }
+    machine step_cp(out: @|emit|::OutputBuffer, m: @[u8; 16], spec: @mutable PeLinkSpec, i: u64) -> bool
+    requires i < 2048 terminates? {
+        let f: |emit|::Fixup = out.fixups[i];
+        transition f.kind == |emit|::FIXUP_DLL_IMPORT {
+            true -> add_one_patch(out, m, spec, i, f.patch_pos, f.target_id as u64),
+            _ -> collect_dll_patches(out, m, spec, i + 1)
+        }
+    }
+    machine add_one_patch(out: @|emit|::OutputBuffer, m: @[u8; 16], spec: @mutable PeLinkSpec, i: u64, ppos: u32, tid: u64) -> bool
+    requires i < 2048 terminates? {
+        let ok: bool = tid < 16 && m[tid] != 255 && pe_link_add_call_patch(spec, ppos, m[tid]);
+        transition ok {
+            true -> collect_dll_patches(out, m, spec, i + 1),
+            _ -> false
+        }
+    }
+    machine run_emit_and_patch_iat(
+        out: @|emit|::OutputBuffer,
+        spec: @PeLinkSpec,
+        main_off: u64,
+        img: @mutable |slab|::ImageView,
+        b: @mutable [u8]
+    ) -> Pe64LinkedLayout
+    requires out.len > 0, out.len <= 49152, main_off < out.len terminates? {
+        let lay: Pe64LinkedLayout = emit_pe64_linked(spec, @out.bytes[..], out.len, main_off, img, b);
+        let iat_ok: bool = lay.ok && match out.has_iat_fixup != 0 {
+            true -> patch_exit_iat(out, lay, img, b, 0),
+            _ -> true
+        };
+        transition iat_ok {
+            true -> lay,
+            _ -> fail_out(img)
+        }
+    }
+    machine patch_exit_iat(out: @|emit|::OutputBuffer, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
+        transition i < out.fixup_count && i < 2048 {
+            true -> step_pi(out, lay, img, b, i),
+            _ -> true
+        }
+    }
+    machine step_pi(out: @|emit|::OutputBuffer, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
+    requires i < 2048 terminates? {
+        let f: |emit|::Fixup = out.fixups[i];
+        let ok: bool = match f.kind == |emit|::FIXUP_IAT_EXIT_PROCESS {
+            true -> write_iat_disp(lay, f.patch_pos as u64, img, b),
+            _ -> true
+        };
+        transition ok {
+            true -> patch_exit_iat(out, lay, img, b, i + 1),
+            _ -> false
+        }
+    }
+    machine write_iat_disp(lay: Pe64LinkedLayout, p: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
+        let iat0: u64 = lay.iat_rvas[0] as u64;
+        let next_ip: u64 = (lay.user_code_rva as u64) + p + 4;
+        let site_f: u64 = (lay.user_code_file as u64) + p;
+        transition p <= 49148 && iat0 >= next_ip && iat0 <= 16777216 {
+            true -> |slab|::img_view_put_u32_le(img, b, site_f, ((iat0 - next_ip) & 4294967295) as u32),
+            _ -> false
+        }
+    }
+}
+
 // Native-to-Omega x86-64 callback trampoline (24 bytes):
 // 16-byte stack alignment (`sub rsp, 40`), budget check (`mov eax, budget; test eax, eax; jz +5`),
 // `call rel32`, `add rsp, 40; ret; nop`. Refuses budget == 0 or budget > 65536.
