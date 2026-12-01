@@ -87,7 +87,7 @@ pub fn structural_type_contains_reference_by<'types>(
     structural_type_contains_by(
         lookup,
         root,
-        |shape| matches!(shape, StructuralTypeShape::Reference { .. }),
+        |declaration| matches!(declaration.shape, StructuralTypeShape::Reference { .. }),
         |_| false,
     )
 }
@@ -99,7 +99,9 @@ pub fn structural_type_has_borrowed_storage_by<'types>(
     structural_type_contains_by(
         lookup,
         root,
-        StructuralTypeShape::is_borrowed_descriptor,
+        |declaration| {
+            declaration.shape.is_borrowed_descriptor() || declaration.has_erased_lifetimes
+        },
         |field| {
             matches!(
                 field.byte_sequence_carrier(),
@@ -115,7 +117,7 @@ pub fn structural_type_has_borrowed_storage_by<'types>(
 fn structural_type_contains_by<'types>(
     lookup: impl Fn(StructuralTypeId) -> Option<&'types StructuralTypeDeclaration>,
     root: StructuralTypeId,
-    contains_shape: impl Fn(&StructuralTypeShape) -> bool,
+    contains_declaration: impl Fn(&StructuralTypeDeclaration) -> bool,
     contains_field: impl Fn(&StructuralFieldType) -> bool,
 ) -> bool {
     let mut pending = vec![root];
@@ -127,7 +129,7 @@ fn structural_type_contains_by<'types>(
         let Some(declaration) = lookup(current) else {
             continue;
         };
-        if contains_shape(&declaration.shape) {
+        if contains_declaration(declaration) {
             return true;
         }
         let mut push_fields = |fields: &[StructuralFieldDeclaration]| {

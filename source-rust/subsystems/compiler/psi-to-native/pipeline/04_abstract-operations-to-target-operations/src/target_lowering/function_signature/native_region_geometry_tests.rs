@@ -53,6 +53,7 @@ fn declaration(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaratio
         no_code_affine_cleanup: true,
         multiplicity: StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
     }

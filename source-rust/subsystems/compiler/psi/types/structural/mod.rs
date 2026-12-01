@@ -28,6 +28,11 @@ pub struct StructuralTypeDeclaration {
     pub multiplicity: crate::StructuralMultiplicity,
     pub no_code_affine_cleanup: bool,
     pub descriptor_cleanup: bool,
+    /// Whether this record, sum, or mixed declaration carries at least one
+    /// declared lifetime parameter that does not appear in any runtime
+    /// reference/view field (such as a foreign retention token `Pending<'a>`).
+    /// Moving it preserves its retained loan dependencies until disposal.
+    pub has_erased_lifetimes: bool,
     pub nominal_cleanup: Option<crate::NominalCleanupSelection>,
     pub shape: StructuralTypeShape,
     pub scalar_restriction: Option<StructuralFieldType>,

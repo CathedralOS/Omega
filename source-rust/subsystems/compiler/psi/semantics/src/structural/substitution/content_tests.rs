@@ -65,6 +65,7 @@ fn projected_content_keeps_its_sibling_field_prefix_revision_and_suffix() {
         owns_linear_claim: false,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         requires: Vec::new(),
         quotient_carrier: None,

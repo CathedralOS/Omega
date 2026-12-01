@@ -221,6 +221,7 @@ fn only_a_checked_worker_home_can_hide_views_outside_the_result() {
         no_code_affine_cleanup: false,
         nominal_cleanup: None,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         shape: StructuralTypeShape::BorrowingOpaque {
             lifetime_count: std::num::NonZeroU32::MIN,
         },

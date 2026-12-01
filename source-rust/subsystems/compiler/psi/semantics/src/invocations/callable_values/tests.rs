@@ -469,6 +469,7 @@ fn saved_callee_uses_its_read_cut_after_an_overlapping_write() {
             no_code_affine_cleanup: true,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(contract_id())),
             scalar_restriction: None,
@@ -731,6 +732,7 @@ fn byte_view_descriptor(id: u64, access: Option<StructuralAccess>) -> Structural
             StructuralMultiplicity::Unrestricted
         },
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }),
         scalar_restriction: None,
@@ -889,6 +891,7 @@ fn callable_reborrows_do_not_erase_declaration_requirements() {
         no_code_affine_cleanup: true,
         multiplicity: StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::ByteSequence(terminal_psi::ByteSequenceCarrier::BorrowedView {
             access: None,

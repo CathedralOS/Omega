@@ -29,6 +29,7 @@ fn carrier(
         owns_linear_claim,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         requires: Vec::new(),
         quotient_carrier: None,

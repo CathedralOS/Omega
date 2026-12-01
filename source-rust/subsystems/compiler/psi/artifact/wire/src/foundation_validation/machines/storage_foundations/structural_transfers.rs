@@ -169,6 +169,7 @@ mod tests {
                 multiplicity: StructuralMultiplicity::Affine,
                 no_code_affine_cleanup: true,
                 descriptor_cleanup: true,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 shape: StructuralTypeShape::Record {
                     fields: Vec::new(),

@@ -33,6 +33,7 @@ fn copy_graph() -> (Vec<StructuralTypeDeclaration>, DescriptorMachine) {
         no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),

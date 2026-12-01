@@ -323,6 +323,7 @@ mod tests {
                 no_code_affine_cleanup: true,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 shape: StructuralTypeShape::Record {

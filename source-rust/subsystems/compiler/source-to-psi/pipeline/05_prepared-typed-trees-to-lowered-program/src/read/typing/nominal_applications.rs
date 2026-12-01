@@ -1121,6 +1121,7 @@ impl Program<'_> {
             shape: new_shape,
             requires: rebound_requires,
             authored_layout: record.authored_layout,
+            has_erased_lifetimes: false,
             erased: rebound_erased,
         };
         let new_source = crate::read::places::RecordSource {

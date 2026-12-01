@@ -1213,6 +1213,7 @@ impl Program<'_> {
             shape,
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         let mut source = physical_source_application(application);
@@ -1262,6 +1263,7 @@ impl Program<'_> {
             shape,
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         let application = self.storage_source_application(array_reference);
@@ -1311,6 +1313,7 @@ impl Program<'_> {
             shape,
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         let mut source = physical_source_application(application);
@@ -1397,6 +1400,7 @@ impl Program<'_> {
             },
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         Ok(self.push_record_row(record_type, physical_source_application(application)))

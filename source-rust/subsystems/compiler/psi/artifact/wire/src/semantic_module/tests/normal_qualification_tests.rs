@@ -87,6 +87,7 @@ fn module() -> TerminalModule {
                 no_code_affine_cleanup: position != 2,
                 multiplicity: terminal_psi::StructuralMultiplicity::Affine,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 shape,
@@ -209,6 +210,7 @@ fn boundary_logical_result_lifetimes_round_trip_and_reject_missing_frontiers() {
             no_code_affine_cleanup: true,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
             shape: StructuralTypeShape::ByteSequence(

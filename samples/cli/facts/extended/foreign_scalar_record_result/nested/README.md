@@ -1,6 +1,6 @@
 # Recursive owned foreign record results
 
-Parent: **NORMALIZED-ABI-LOWERING** in [TASKS.md](../../../../../../TASKS.md).
+Parent: normalized ABI lowering (completed) in [TASKS.md](../../../../../../TASKS.md).
 This is another production of the [existing quotient/remainder fact](../README.md).
 
 **A copyable C quotient/remainder record preserves both signed fields and

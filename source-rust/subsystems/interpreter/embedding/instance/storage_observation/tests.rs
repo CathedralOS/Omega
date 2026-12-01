@@ -30,6 +30,7 @@ fn instance(
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: true,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean),
             scalar_restriction: None,
@@ -120,6 +121,7 @@ fn projected_fixture(
                 multiplicity: StructuralMultiplicity::Affine,
                 no_code_affine_cleanup,
                 descriptor_cleanup: no_code_affine_cleanup,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 shape: StructuralTypeShape::Record {
                     fields,

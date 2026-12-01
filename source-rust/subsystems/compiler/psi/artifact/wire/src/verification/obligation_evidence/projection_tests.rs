@@ -418,6 +418,7 @@ fn operations_and_terminators_own_each_nested_array_bound() {
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         requires: vec![],

@@ -86,6 +86,7 @@ fn indexed_case_subjects_validate_types_without_granting_cell_facts() {
         no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape: StructuralTypeShape::Sum {
@@ -189,6 +190,7 @@ fn completed_return_tags_union_all_exits_and_unknown_or_public_returns_grant_not
         no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape: StructuralTypeShape::Sum {

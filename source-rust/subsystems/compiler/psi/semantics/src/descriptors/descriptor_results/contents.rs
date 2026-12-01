@@ -157,6 +157,7 @@ fn unknown_payload_transfers_require_the_same_exact_carrier() {
         no_code_affine_cleanup: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::TypeParameter,
         scalar_restriction: None,

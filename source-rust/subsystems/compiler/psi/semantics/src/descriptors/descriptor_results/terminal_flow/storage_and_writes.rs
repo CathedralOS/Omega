@@ -95,6 +95,20 @@ pub(super) fn record_owned_consumption(
                 .map(|parameter| (parameter.access, parameter.multiplicity)),
             &mut consume,
         )?;
+    } else if let OperationKind::BoundaryCall {
+        boundary,
+        structural_arguments,
+        ..
+    } = &operation.kind
+    {
+        let parameters = &module.boundary_machine(*boundary)?.structural_parameters;
+        consume_call(
+            structural_arguments,
+            parameters
+                .iter()
+                .map(|parameter| (parameter.access, parameter.multiplicity)),
+            &mut consume,
+        )?;
     }
     Some(())
 }

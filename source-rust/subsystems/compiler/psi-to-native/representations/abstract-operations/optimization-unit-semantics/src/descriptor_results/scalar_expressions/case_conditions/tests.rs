@@ -241,6 +241,7 @@ fn runtime_index_case_dispatch_retains_the_captured_selector() {
         no_code_affine_cleanup: false,
         multiplicity: StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
     };

@@ -16,6 +16,7 @@ fn copy_permission_does_not_hide_an_owned_nested_record() {
         shape: crate::StorageShape::Record(Vec::new()),
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     assert!(!copy_field_is_unrestricted(

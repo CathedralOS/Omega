@@ -1,6 +1,6 @@
 # Owned foreign arrays of records and byte fields
 
-Parent: **NORMALIZED-ABI-LOWERING** in [TASKS.md](../../../../../../TASKS.md).
+Parent: normalized ABI lowering (completed) in [TASKS.md](../../../../../../TASKS.md).
 This continues the [existing quotient/remainder fact](../README.md) through
 fixed arrays in an ordinary owned public record.
 

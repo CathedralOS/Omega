@@ -377,6 +377,9 @@ pub(crate) fn public_result_slots(
                 crate::BorrowedResultLeafKind::View,
                 DescriptorSlotKind::Views | DescriptorSlotKind::BorrowedStorage
             ) | (
+                crate::BorrowedResultLeafKind::LifetimeRetainer,
+                DescriptorSlotKind::BorrowedStorage
+            ) | (
                 crate::BorrowedResultLeafKind::Reference(_),
                 DescriptorSlotKind::References
                     | DescriptorSlotKind::BorrowedStorage
@@ -561,6 +564,7 @@ fn moving_an_opaque_owner_invalidates_the_loans_inside_that_value() {
         no_code_affine_cleanup: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Linear,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::BorrowingOpaque {
             lifetime_count: std::num::NonZeroU32::MIN,

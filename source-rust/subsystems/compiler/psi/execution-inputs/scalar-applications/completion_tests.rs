@@ -80,6 +80,7 @@ fn fixture(
                     multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                     no_code_affine_cleanup: true,
                     descriptor_cleanup: true,
+                    has_erased_lifetimes: false,
                     nominal_cleanup: None,
                     scalar_restriction: None,
                     shape,
@@ -456,6 +457,7 @@ fn installation_validates_layout_range_bounds_and_rejects_violating_targets() {
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 no_code_affine_cleanup: true,
                 descriptor_cleanup: true,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 shape: StructuralTypeShape::Record {
@@ -582,6 +584,7 @@ fn installation_validates_layout_range_bounds_and_rejects_violating_targets() {
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: true,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
             shape: StructuralTypeShape::Record {

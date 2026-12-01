@@ -408,8 +408,9 @@ impl DescriptorSlotKind {
             Self::References => find_structural_type(types, ty).is_some_and(|declaration| {
                 matches!(declaration.shape, StructuralTypeShape::Reference { .. })
             }),
-            Self::BorrowedStorage => find_structural_type(types, ty)
-                .is_some_and(|declaration| declaration.shape.is_borrowed_descriptor()),
+            Self::BorrowedStorage => find_structural_type(types, ty).is_some_and(|declaration| {
+                declaration.shape.is_borrowed_descriptor() || declaration.has_erased_lifetimes
+            }),
         }
     }
 
@@ -808,7 +809,9 @@ fn slot_inventory(
         let declaration = exactly_one(types.iter(), |declaration| declaration.id == ty)?;
         if kind.is_slot(types, ty) {
             result.slots.push(location.clone());
-            if !kind.tracks_references() || scope == DescriptorStorageScope::Owned {
+            if !kind.tracks_references()
+                || (scope == DescriptorStorageScope::Owned && !declaration.has_erased_lifetimes)
+            {
                 active.remove(&ty);
                 return Some(());
             }
@@ -1045,7 +1048,9 @@ fn compute_slot_inventory_template(
         let declaration = types.unique(ty)?;
         if kind.is_slot_indexed(types, ty) {
             result.slots.push(path.clone());
-            if !kind.tracks_references() || scope == DescriptorStorageScope::Owned {
+            if !kind.tracks_references()
+                || (scope == DescriptorStorageScope::Owned && !declaration.has_erased_lifetimes)
+            {
                 active.pop();
                 return Some(());
             }
@@ -1243,9 +1248,9 @@ impl DescriptorSlotKind {
             Self::References => types.find(ty).is_some_and(|declaration| {
                 matches!(declaration.shape, StructuralTypeShape::Reference { .. })
             }),
-            Self::BorrowedStorage => types
-                .find(ty)
-                .is_some_and(|declaration| declaration.shape.is_borrowed_descriptor()),
+            Self::BorrowedStorage => types.find(ty).is_some_and(|declaration| {
+                declaration.shape.is_borrowed_descriptor() || declaration.has_erased_lifetimes
+            }),
         }
     }
 

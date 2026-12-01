@@ -40,6 +40,9 @@ fn owned_shape<'a>(
         else {
             return false;
         };
+        if declaration.has_erased_lifetimes && !shared_byte_slots {
+            return false;
+        }
         active.push(root);
         let mut field_is_owned = |field: &terminal_psi::StructuralFieldDeclaration| {
             if field.relevance.is_erased() {

@@ -53,7 +53,7 @@ omega --check samples/cli/facts/nine_arg_stack_calling_plan/<place>/invalid/main
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `NORMALIZED-ABI-LOWERING` ([TASKS.md](../../../../../TASKS.md)) — register/stack argument placement under the [calling-plan contract](../../../../../wiki/spec/build/calling_plans.md).
+- **Parent outcome:** normalized ABI lowering (completed) ([TASKS.md](../../../../../TASKS.md)) — register/stack argument placement under the [calling-plan contract](../../../../../wiki/spec/build/calling_plans.md).
 - **Requirement established:** Passing nine integer arguments across ABI calling boundaries on all four hosted targets preserves static interval bounds (`a9 <= 92u64`) on stack-passed spill slots (specifically exercising stack parameter passing beyond AAPCS64's `X0–X7` register window on ARM64 as well as Windows x86_64 and Linux x86_64 stack spill slots), discharging exact subtraction (`92u64 - a9`) across all nine language places without runtime arithmetic underflow.
 
 ### Full 8-Layer Specification and Lowering Evidence

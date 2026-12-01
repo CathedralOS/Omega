@@ -520,12 +520,35 @@ fn provider_forwards_result_memberships(
         let Some(domain) = module.structural_domain(*id) else {
             return false;
         };
-        domain.carrier == result.structural_type
-            && boundary.structural_parameters.iter().any(|formal| {
-                formal.access == terminal_psi::StructuralAccess::Owned
-                    && formal.structural_type == result.structural_type
-                    && formal.qualifications.contains(id)
-            })
+        if domain.carrier != result.structural_type {
+            return false;
+        }
+        let forwarded = boundary.structural_parameters.iter().any(|formal| {
+            formal.access == terminal_psi::StructuralAccess::Owned
+                && formal.structural_type == result.structural_type
+                && formal.qualifications.contains(id)
+        });
+        if forwarded {
+            return true;
+        }
+        let unconditional = domain.complete_predicate_theory
+            && domain
+                .predicate
+                .as_ref()
+                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+            && domain.byte_predicate.is_none();
+        let authorized = domain.authorizes_boundary_requirement(
+            boundary.identity,
+            boundary
+                .declaration
+                .as_ref()
+                .map(|callable| &callable.source.state),
+        );
+        let prerequisites = domain.missing_membership_requirements(
+            &module.types.structural_domains,
+            &result.qualifications,
+        );
+        unconditional && authorized && prerequisites.is_some_and(|missing| missing.is_empty())
     })
 }
 

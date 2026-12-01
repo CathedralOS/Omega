@@ -926,6 +926,7 @@ mod tests {
             cleanup: None,
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         let element = program.push_record_row(element_type, Default::default());
@@ -941,6 +942,7 @@ mod tests {
                 cleanup: None,
                 requires: Vec::new(),
                 authored_layout: false,
+                has_erased_lifetimes: false,
                 erased: Vec::new(),
             };
             ValueType::record(program.push_record_row(array_type, Default::default()))

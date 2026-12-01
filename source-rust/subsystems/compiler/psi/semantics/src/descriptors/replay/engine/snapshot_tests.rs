@@ -76,6 +76,7 @@ fn completed_position_maps_share_ownership_preserve_snapshots_and_failure_fences
         no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),
@@ -656,6 +657,7 @@ fn scalar_type(id: u64) -> StructuralTypeDeclaration {
         no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
             IntegerType::new(IntegerSign::Unsigned, 64).unwrap(),

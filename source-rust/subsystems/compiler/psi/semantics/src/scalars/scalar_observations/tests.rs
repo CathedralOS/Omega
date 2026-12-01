@@ -72,6 +72,7 @@ fn declaration(id: StructuralTypeId, shape: StructuralTypeShape) -> StructuralTy
         no_code_affine_cleanup: true,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,

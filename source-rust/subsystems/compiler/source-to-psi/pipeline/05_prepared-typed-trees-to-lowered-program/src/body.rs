@@ -365,6 +365,9 @@ pub struct RecordType {
     /// is left without contents (constants.md: "Semantically unobservable
     /// padding is emitted as zero").
     pub authored_layout: bool,
+    /// Whether this record or sum declares at least one lifetime parameter that
+    /// does not appear in any runtime reference or view field.
+    pub has_erased_lifetimes: bool,
     /// The declaration's `[erased]` fields and payload fields, outside
     /// `shape`: an erased binding "remains in checking and semantic identity
     /// but contributes no runtime field, address, read, or cleanup"

@@ -69,7 +69,7 @@ omega --check samples/cli/facts/thirtytwo_arg_stack_calling_plan/<place>/invalid
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `NORMALIZED-ABI-LOWERING` ([TASKS.md](../../../../../TASKS.md)) — register/stack argument placement under the [calling-plan contract](../../../../../wiki/spec/build/calling_plans.md).
+- **Parent outcome:** normalized ABI lowering (completed) ([TASKS.md](../../../../../TASKS.md)) — register/stack argument placement under the [calling-plan contract](../../../../../wiki/spec/build/calling_plans.md).
 - **Requirement established:** A 32-argument calling plan across register and stack ABI slots on all four hosted targets (`windows_x86_64`, `linux_x86_64`, `macos_arm64`, `linux_arm64`) preserves the 32nd stack-passed argument's static interval bound `40u64 <= a32 <= 80u64`, proving exact unsigned subtractions `80u64 - res` and `res - 40u64` overflow- and underflow-free without runtime checks across all nine language places.
 
 ### Full 8-Layer Specification and Lowering Evidence

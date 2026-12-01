@@ -462,12 +462,35 @@ impl FlowAdapter<'_> {
             declaration,
         );
         let write_effect = boundary_call_write_effect(self.module, self.machine, operation);
+        let preserves_descriptor_liveness =
+            boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
+                || super::super::boundary_calls::boundary_completion_preserves_descriptor_storage(
+                    self.module.types.structural_types.iter(),
+                    declaration,
+                    match result {
+                        Some(result) => super::super::BoundaryCompletionResult::Structural(
+                            result.structural_type,
+                        ),
+                        None => match &operation.result {
+                            terminal_psi::OperationResult::Unit => {
+                                super::super::BoundaryCompletionResult::Unit
+                            }
+                            terminal_psi::OperationResult::Scalar(scalar) => {
+                                super::super::BoundaryCompletionResult::Scalar(scalar.scalar_type)
+                            }
+                            terminal_psi::OperationResult::Structural(_) => unreachable!(),
+                        },
+                    },
+                    false,
+                    structural_arguments,
+                    |place| self.graph.place_types.get(&place).copied(),
+                );
         if preparation.is_none()
             && park.is_none()
             && !is_access_view_formation
             && !preserves_access_token
             && write_effect == ProviderWriteEffect::Opaque
-            && !boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
+            && !preserves_descriptor_liveness
         {
             self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
         }
