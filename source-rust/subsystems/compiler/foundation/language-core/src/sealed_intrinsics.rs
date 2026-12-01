@@ -83,7 +83,9 @@ impl SealedIntrinsic {
             Self::OwnedActivation(_)
                 | Self::EmptyRunRelease
                 | Self::StaticInterrupt(_)
-                | Self::CompilerPrimitive(CompilerPrimitive::RunPartition(_))
+                | Self::CompilerPrimitive(
+                    CompilerPrimitive::RunPartition(_) | CompilerPrimitive::Collection(_)
+                )
         )
     }
 }
@@ -291,8 +293,17 @@ impl PackedIntegerPrimitive {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CollectionPrimitive {
     Read,
+    Borrow,
+    BorrowMut,
+    Write,
     Range,
+    RangeMut,
     ArrayView,
+    ArrayViewMut,
+    ReadArray,
+    BorrowArray,
+    BorrowArrayMut,
+    WriteArray,
 }
 
 /// Repartition the cells already owned by a live run.
@@ -472,6 +483,30 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "indexing/indexing.omg",
+        "borrow",
+        BundledFile::CoreIndexing,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+            CollectionPrimitive::Borrow,
+        )),
+    ),
+    row(
+        "indexing/indexing.omg",
+        "borrow_mut",
+        BundledFile::CoreIndexing,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+            CollectionPrimitive::BorrowMut,
+        )),
+    ),
+    row(
+        "indexing/indexing.omg",
+        "write",
+        BundledFile::CoreIndexing,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+            CollectionPrimitive::Write,
+        )),
+    ),
+    row(
+        "indexing/indexing.omg",
         "range",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
@@ -480,10 +515,58 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "indexing/indexing.omg",
+        "range_mut",
+        BundledFile::CoreIndexing,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+            CollectionPrimitive::RangeMut,
+        )),
+    ),
+    row(
+        "indexing/indexing.omg",
         "view",
         BundledFile::CoreIndexing,
         SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
             CollectionPrimitive::ArrayView,
+        )),
+    ),
+    row(
+        "indexing/indexing.omg",
+        "view_mut",
+        BundledFile::CoreIndexing,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+            CollectionPrimitive::ArrayViewMut,
+        )),
+    ),
+    row(
+        "indexing/indexing.omg",
+        "read_array",
+        BundledFile::CoreIndexing,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+            CollectionPrimitive::ReadArray,
+        )),
+    ),
+    row(
+        "indexing/indexing.omg",
+        "borrow_array",
+        BundledFile::CoreIndexing,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+            CollectionPrimitive::BorrowArray,
+        )),
+    ),
+    row(
+        "indexing/indexing.omg",
+        "borrow_array_mut",
+        BundledFile::CoreIndexing,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+            CollectionPrimitive::BorrowArrayMut,
+        )),
+    ),
+    row(
+        "indexing/indexing.omg",
+        "write_array",
+        BundledFile::CoreIndexing,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::Collection(
+            CollectionPrimitive::WriteArray,
         )),
     ),
     row(

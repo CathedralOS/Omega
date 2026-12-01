@@ -648,7 +648,9 @@ impl TypedTrees {
                 self.symbols
                     .sealed_declaration(machine.symbol, machine.name.as_str()),
                 Some(SealedIntrinsic::CompilerPrimitive(
-                    CompilerPrimitive::NativeBorrow(_) | CompilerPrimitive::RunPartition(_)
+                    CompilerPrimitive::NativeBorrow(_)
+                        | CompilerPrimitive::RunPartition(_)
+                        | CompilerPrimitive::Collection(_)
                 ))
             )
         {
