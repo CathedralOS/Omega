@@ -45,7 +45,7 @@ use crate::source_state::domain::{
     AccessPlanJudgment, CheckedDomainAccessPlan, CheckedIssuance, DomainIssuance,
 };
 use crate::source_state::references::DeclarationSelection;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
 use symbols::SymbolHandle;
 
@@ -206,8 +206,12 @@ impl DemandedValues for AccessPlans {
         accounting: &mut SourceCompletionAccounting,
     ) -> Result<(), Vec<Diagnostic>> {
         if self.described != Some(round.number()) {
-            self.descriptions = callable_descriptions(round.source())
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            self.descriptions = callable_descriptions(round.source()).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+                ]
+            })?;
             self.described = Some(round.number());
         }
         let demand = &mut self.demands[value];
@@ -232,7 +236,12 @@ impl DemandedValues for AccessPlans {
             .get_mut(demand.handle)
             .access_policy
             .as_mut()
-            .ok_or_else(|| vec![Diagnostic::error("evaluated access plan lost its policy")])?;
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error("evaluated access plan lost its policy")
+                        .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+                ]
+            })?;
         policy.plan = judgment;
         Ok(())
     }

@@ -4,7 +4,7 @@ use crate::driver::judge_lowered_source;
 use crate::source_state::TypedTrees;
 use checked_program_to_psi as production;
 use declaration_scope::PackageDeclarationScope;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_completion_accounting::SourceInvocationInputs;
 use std::sync::Arc;
 use symbols::SymbolHandle;
@@ -120,7 +120,9 @@ impl PreparedBuildMachineEntry {
     }
 }
 pub(crate) fn invocation_error(reason: impl Into<String>) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(reason)]
+    vec![
+        Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+    ]
 }
 
 impl PreparedBuildMachineProgram {

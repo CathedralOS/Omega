@@ -1055,6 +1055,24 @@ pub enum DriverRefusalKind {
     RegisteredTestInvalid,
     /// A test adapter did not invoke or could return without invoking the selected test machine.
     TestAdapterInvocationUnproved,
+    /// Preparing, checking, or running a compile-time source invocation failed.
+    CompileTimeInvocationFailed,
+    /// Demanded compile-time values formed a dependency cycle with no first step.
+    CompileTimeEvaluationCycle,
+    /// Evaluating a compile-time const generic argument or computed array extent failed.
+    ConstArgumentEvaluationFailed,
+    /// A constant computation's checked boundary provider selection was missing, conflicting, or non-checked.
+    ConstantProviderInvalid,
+    /// Preparing or recording a domain access policy evaluation failed.
+    DomainAccessPlanInvalid,
+    /// A fixed-layout target scope contained pre-existing plans, conflicting target facts, or invalid demand roots.
+    FixedLayoutScopeInvalid,
+    /// Evaluating a fixed-layout policy invocation failed or lost its semantic type.
+    FixedLayoutEvaluationFailed,
+    /// A deferred source evaluation request or unevaluated constant use had no supported product route.
+    DeferredEvaluationUnsupported,
+    /// A retained typed-source continuation was used before rejoining the current source authority.
+    SourceAuthorityNotRejoined,
 }
 
 impl DriverRefusalKind {
@@ -1102,6 +1120,15 @@ impl DriverRefusalKind {
             Self::ProviderSelectionInvalid => "driver:provider_selection_invalid",
             Self::RegisteredTestInvalid => "driver:registered_test_invalid",
             Self::TestAdapterInvocationUnproved => "driver:test_adapter_invocation_unproved",
+            Self::CompileTimeInvocationFailed => "driver:compile_time_invocation_failed",
+            Self::CompileTimeEvaluationCycle => "driver:compile_time_evaluation_cycle",
+            Self::ConstArgumentEvaluationFailed => "driver:const_argument_evaluation_failed",
+            Self::ConstantProviderInvalid => "driver:constant_provider_invalid",
+            Self::DomainAccessPlanInvalid => "driver:domain_access_plan_invalid",
+            Self::FixedLayoutScopeInvalid => "driver:fixed_layout_scope_invalid",
+            Self::FixedLayoutEvaluationFailed => "driver:fixed_layout_evaluation_failed",
+            Self::DeferredEvaluationUnsupported => "driver:deferred_evaluation_unsupported",
+            Self::SourceAuthorityNotRejoined => "driver:source_authority_not_rejoined",
         }
     }
 }
