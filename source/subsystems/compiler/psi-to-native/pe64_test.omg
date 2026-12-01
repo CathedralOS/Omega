@@ -231,12 +231,12 @@ machine test_pe64_win32_io_intrinsics(
     img: @mutable |pe64|::Pe64Image
 ) -> bool terminates? {
     // Positive twin: read in.omg -> copy to out.exe -> write out.exe -> return nwritten & 255.
-    let pos: [u8; 449] = "machine finish(n: u64) -> u8 requires n <= 32768 { let w: u64 = __io_write_out(n); (w & 255) as u8 } machine step(i: u64, n: u64) -> u8 requires i < 32768, n <= 32768 terminates? { let b: u8 = __io_in_get(i); __io_out_set(i, b); copy(i + 1, n) } machine copy(i: u64, n: u64) -> u8 requires n <= 32768 terminates? { transition i < n { true -> step(i, n), _ -> finish(n) } } machine main() -> u8 terminates? { let n: u64 = __io_read_in(); copy(0, n) }";
+    let pos: [u8; 449] = "machine finish(n: u64) -> u8 requires n <= 65536 { let w: u64 = __io_write_out(n); (w & 255) as u8 } machine step(i: u64, n: u64) -> u8 requires i < 65536, n <= 65536 terminates? { let b: u8 = __io_in_get(i); __io_out_set(i, b); copy(i + 1, n) } machine copy(i: u64, n: u64) -> u8 requires n <= 65536 terminates? { transition i < n { true -> step(i, n), _ -> finish(n) } } machine main() -> u8 terminates? { let n: u64 = __io_read_in(); copy(0, n) }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
-    // Negative twin: __io_in_get(32768) is out of bounds -> MUST REJECT!
-    let neg: [u8; 43] = "machine main() -> u8 { __io_in_get(32768) }";
+    // Negative twin: __io_in_get(65536) is out of bounds -> MUST REJECT!
+    let neg: [u8; 43] = "machine main() -> u8 { __io_in_get(65536) }";
     let ok_n: bool = !|pe64|::compile_program_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img) && !img.ok;
 
     ok_p && ok_n

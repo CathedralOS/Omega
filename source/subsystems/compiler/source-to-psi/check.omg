@@ -4657,23 +4657,24 @@ machine check_slice_write_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR,
 machine check_io_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool terminates? {
     transition {
         ins.dst == 0 || ins.dst >= 512 -> reject(cs, CHK_BAD_IR, idx, ins.src_tok),
-        ins.imm == |fir|::IO_READ_IN   -> record(ins.dst, 0, 32768, cs),
+        ins.imm == |fir|::IO_READ_IN   -> record(ins.dst, 0, 65536, cs),
         ins.imm == |fir|::IO_WRITE_OUT && ins.arg0 > 0 && ins.arg0 < 512 -> check_write(ins, idx, ins.dst, ins.arg0, cs),
-        (ins.imm == |fir|::IO_IN_GET || ins.imm == |fir|::IO_OUT_GET) && ins.arg0 > 0 && ins.arg0 < 512 -> check_get(ins, idx, ins.dst, ins.arg0, cs),
+        ins.imm == |fir|::IO_IN_GET && ins.arg0 > 0 && ins.arg0 < 512 -> check_get(ins, idx, ins.dst, ins.arg0, 65536, cs),
+        ins.imm == |fir|::IO_OUT_GET && ins.arg0 > 0 && ins.arg0 < 512 -> check_get(ins, idx, ins.dst, ins.arg0, 66560, cs),
         ins.imm == |fir|::IO_OUT_SET && ins.arg0 > 0 && ins.arg0 < 512 && ins.arg1 > 0 && ins.arg1 < 512 -> check_set(ins, idx, ins.arg0, ins.arg1, cs),
         (ins.imm == |fir|::IO_CONSOLE_WRITE || ins.imm == |fir|::IO_CONSOLE_WRITE_LINE) && ins.arg0 > 0 && ins.arg0 < 512 -> record(ins.dst, 0, 0, cs),
         _ -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
     machine check_write(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 terminates? {
-        transition cs.val_known[a0] == 1 && cs.val_hi[a0] <= 32768 {
-            true -> record(dst, 0, 32768, cs),
+        transition cs.val_known[a0] == 1 && cs.val_hi[a0] <= 66560 {
+            true -> record(dst, 0, 66560, cs),
             _ -> reject(cs, CHK_INDEX_OOB, idx, ins.src_tok)
         }
     }
-    machine check_get(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, cs: @mutable CheckState) -> bool
+    machine check_get(ins: |fir|::Inst, idx: u64, dst: u64, a0: u64, lim: u64, cs: @mutable CheckState) -> bool
     requires dst < 512, a0 < 512 terminates? {
-        transition cs.val_known[a0] == 1 && cs.val_hi[a0] < 32768 {
+        transition cs.val_known[a0] == 1 && cs.val_hi[a0] < lim {
             true -> record(dst, 0, 255, cs),
             _ -> reject(cs, CHK_INDEX_OOB, idx, ins.src_tok)
         }
@@ -4681,7 +4682,7 @@ machine check_io_inst(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bo
     machine check_set(ins: |fir|::Inst, idx: u64, a0: u64, a1: u64, cs: @mutable CheckState) -> bool
     requires a0 < 512, a1 < 512 terminates? {
         transition {
-            cs.val_known[a0] != 1 || cs.val_hi[a0] >= 32768 -> reject(cs, CHK_INDEX_OOB, idx, ins.src_tok),
+            cs.val_known[a0] != 1 || cs.val_hi[a0] >= 66560 -> reject(cs, CHK_INDEX_OOB, idx, ins.src_tok),
             cs.val_known[a1] == 1 && cs.val_hi[a1] <= 255 -> true,
             _ -> reject(cs, CHK_CONST_RANGE, idx, ins.src_tok)
         }

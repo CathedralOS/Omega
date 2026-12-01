@@ -2107,6 +2107,7 @@ reaches |fsauth|::FilesystemContentRead
             info.has_interp_entry -> blocks? follow_interp(dir_s, dir_l, info.interp_s, info.interp_l, pool, ts, prog, chain_depth),
             info.has_bind && info.bind_alias_l > 0 -> blocks? load_bound_entry(uses, info, pool, ts, prog),
             uses.count > 0 -> blocks? load_all_build_uses(uses, 0, pool, ts, prog),
+            info.is_package -> { pool.ok = true; true },
             _ -> pool_fail(pool, LOAD_ERR_BUILD_PARSE)
         }
     }
