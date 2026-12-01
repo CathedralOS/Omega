@@ -48,9 +48,9 @@ fn a_machine_with_a_result_does_not_satisfy_a_callable_alias_without_one() {
         ),
         "{report}"
     );
-    assert!(report.contains("main.omg:9:31"), "{report}");
+    assert!(report.contains("main.omg:9:32"), "{report}");
     assert_eq!(
-        &fixture("fail").lines().nth(8).unwrap()[30..41],
+        &fixture("fail").lines().nth(8).unwrap()[31..42],
         "apply::<ech"
     );
 }
