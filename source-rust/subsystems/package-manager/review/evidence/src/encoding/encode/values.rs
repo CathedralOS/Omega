@@ -4,7 +4,7 @@ pub(super) mod conformance_policy;
 pub(super) mod contracts;
 pub(super) mod declarations;
 pub(super) mod effects;
-pub(super) mod expressions;
+pub(in crate::encoding) mod expressions;
 pub(super) mod external_policy;
 pub(super) mod identity;
 pub(super) mod providers;
