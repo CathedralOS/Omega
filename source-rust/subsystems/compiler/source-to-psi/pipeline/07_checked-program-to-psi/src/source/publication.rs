@@ -2,7 +2,7 @@
 //! the canonical Psi artifact and the source's fixed optimization choices.
 
 use crate::SourceCompilationRoster;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, PublicationRefusalKind};
 use optimization::PsiOptimizationSelections;
 use std::sync::{Arc, OnceLock};
 use terminal_codec::CanonicalTerminalArtifact;
@@ -41,9 +41,10 @@ impl SourcePublication {
     ) -> Result<Self, Vec<Diagnostic>> {
         let (accepted, roster) = crate::AcceptedTerminalSource::accept_judgment(judgment)?;
         let roster = roster.ok_or_else(|| {
-            vec![Diagnostic::error(
-                "source publication requires the checked product roster",
-            )]
+            vec![
+                Diagnostic::error("source publication requires the checked product roster")
+                    .with_refusal_kind(PublicationRefusalKind::PublicationLifecycleViolation),
+            ]
         })?;
         let optimizations = accepted
             .closure()
@@ -58,9 +59,12 @@ impl SourcePublication {
     /// Read the original roster for a fresh judgment before any publication attempt.
     pub fn unpublished_roster(&self) -> Result<&SourceCompilationRoster, Vec<Diagnostic>> {
         if self.program.get().is_some() {
-            return Err(vec![Diagnostic::error(
-                "declaration metadata must be judged before Terminal publication",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "declaration metadata must be judged before Terminal publication",
+                )
+                .with_refusal_kind(PublicationRefusalKind::PublicationLifecycleViolation),
+            ]);
         }
         self.roster()
     }
@@ -71,9 +75,12 @@ impl SourcePublication {
             .as_ref()
             .map(|(_, roster)| roster)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "no product route yet: this root selection has no accepted source",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "no product route yet: this root selection has no accepted source",
+                    )
+                    .with_refusal_kind(PublicationRefusalKind::PublicationLifecycleViolation),
+                ]
             })
     }
 
@@ -88,9 +95,12 @@ impl SourcePublication {
             .as_ref()
             .map(|(accepted, _)| accepted)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "no product route yet: this root selection has no accepted source",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "no product route yet: this root selection has no accepted source",
+                    )
+                    .with_refusal_kind(PublicationRefusalKind::PublicationLifecycleViolation),
+                ]
             })
     }
 
@@ -114,7 +124,13 @@ impl SourcePublication {
                     product: authority,
                 },
             )
-            .map_err(|reason| vec![Diagnostic::error(reason)])
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason).with_refusal_kind(
+                        PublicationRefusalKind::DeclarationSelectionAdmissionFailed,
+                    ),
+                ]
+            })
         })
     }
 
@@ -129,13 +145,19 @@ impl SourcePublication {
     ) -> Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>> {
         self.retain(optimizations, || {
             let produced = self.accepted()?.produce(Default::default(), timings)?;
-            let artifact = produced
-                .artifact()
-                .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
+            let artifact =
+                produced.artifact().map_err(|error| {
+                    vec![Diagnostic::error(error.to_string()).with_refusal_kind(
+                        PublicationRefusalKind::PortableArtifactPublicationFailed,
+                    )]
+                })?;
             let packet = produced.source_selections().ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "Product publication lost its source declaration selections",
-                )]
+                vec![
+                    Diagnostic::error("Product publication lost its source declaration selections")
+                        .with_refusal_kind(
+                            PublicationRefusalKind::PortableArtifactPublicationFailed,
+                        ),
+                ]
             })?;
             timings.record_result(artifacts::compile_timings::source::CHECK_SELECTIONS, || {
                 packet
@@ -146,11 +168,18 @@ impl SourcePublication {
                             product: authority,
                         },
                     )
-                    .map_err(|reason| vec![Diagnostic::error(reason)])
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            PublicationRefusalKind::DeclarationSelectionAdmissionFailed,
+                        )]
+                    })
             })?;
-            let artifact = produced
-                .into_portable_publication()
-                .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
+            let artifact =
+                produced.into_portable_publication().map_err(|error| {
+                    vec![Diagnostic::error(error.to_string()).with_refusal_kind(
+                        PublicationRefusalKind::PortableArtifactPublicationFailed,
+                    )]
+                })?;
             Ok(Arc::new(artifact))
         })
     }
@@ -165,7 +194,8 @@ impl SourcePublication {
             .ok_or_else(|| {
                 vec![Diagnostic::error(
                     "target compilation requires the shared Terminal program to be published first",
-                )]
+                )
+                .with_refusal_kind(PublicationRefusalKind::PublicationLifecycleViolation)]
             })?
             .as_deref()
             .map_err(Clone::clone)
@@ -177,9 +207,12 @@ impl SourcePublication {
         produce: impl FnOnce() -> Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>>,
     ) -> Result<Arc<CanonicalTerminalArtifact>, Vec<Diagnostic>> {
         if &self.optimizations != optimizations {
-            return Err(vec![Diagnostic::error(
+            return Err(
+                vec![Diagnostic::error(
                 "Terminal publication differs from the Product's fixed Psi optimization selection",
-            )]);
+            )
+            .with_refusal_kind(PublicationRefusalKind::OptimizationSelectionMismatch)],
+            );
         }
         self.program.get_or_init(produce).clone()
     }
@@ -188,6 +221,7 @@ impl SourcePublication {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use diagnostics::RefusalKind;
     use optimization::PsiOptimization;
 
     #[test]
@@ -197,9 +231,20 @@ mod tests {
         for _ in 0..2 {
             let result = publication.retain(&PsiOptimizationSelections::default(), || {
                 attempts += 1;
-                Err(vec![Diagnostic::error("fixed source refusal")])
+                Err(vec![
+                    Diagnostic::error("fixed source refusal").with_refusal_kind(
+                        PublicationRefusalKind::PortableArtifactPublicationFailed,
+                    ),
+                ])
             });
-            assert_eq!(result.unwrap_err()[0].message, "fixed source refusal");
+            let error = result.unwrap_err();
+            assert_eq!(
+                error[0].refusal_kind,
+                Some(RefusalKind::Publication(
+                    PublicationRefusalKind::PortableArtifactPublicationFailed
+                ))
+            );
+            assert_eq!(error[0].message, "fixed source refusal");
         }
         assert_eq!(attempts, 1);
         let different =
@@ -210,10 +255,11 @@ mod tests {
                 Err(Vec::new())
             })
             .unwrap_err();
-        assert!(
-            error[0]
-                .message
-                .contains("fixed Psi optimization selection")
+        assert_eq!(
+            error[0].refusal_kind,
+            Some(RefusalKind::Publication(
+                PublicationRefusalKind::OptimizationSelectionMismatch
+            ))
         );
         assert_eq!(
             attempts, 1,

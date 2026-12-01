@@ -12,6 +12,7 @@ pub enum RefusalKind {
     Preparation(PreparationRefusalKind),
     Lowering(LoweringRefusalKind),
     Checking(CheckingRefusalKind),
+    Publication(PublicationRefusalKind),
 }
 
 impl RefusalKind {
@@ -24,6 +25,7 @@ impl RefusalKind {
             Self::Preparation(kind) => kind.identity(),
             Self::Lowering(kind) => kind.identity(),
             Self::Checking(kind) => kind.identity(),
+            Self::Publication(kind) => kind.identity(),
         }
     }
 }
@@ -61,6 +63,12 @@ impl From<LoweringRefusalKind> for RefusalKind {
 impl From<CheckingRefusalKind> for RefusalKind {
     fn from(kind: CheckingRefusalKind) -> Self {
         Self::Checking(kind)
+    }
+}
+
+impl From<PublicationRefusalKind> for RefusalKind {
+    fn from(kind: PublicationRefusalKind) -> Self {
+        Self::Publication(kind)
     }
 }
 
@@ -535,6 +543,98 @@ impl CheckingRefusalKind {
     }
 }
 
+/// Structured publication refusals produced in Stage 07 (`checked-program-to-psi`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum PublicationRefusalKind {
+    /// Publishing or validating a Build companion descriptor or operand failed.
+    BuildCompanionRefused,
+    /// A native binding locator had an invalid declaration, carrier, or storage shape.
+    InvalidNativeLocator,
+    /// Publishing an accepted Terminal program, correspondence, or service identity table failed.
+    AcceptedPublicationFailed,
+    /// Resolving or publishing a Build provider backing declaration failed.
+    BuildProviderPublicationFailed,
+    /// Determining the executable boundary supply for a checked module failed.
+    BoundarySupplyDeterminationFailed,
+    /// Closed provider demand belonged to another source judgment or deployment target.
+    ForeignProviderDemand,
+    /// A selected deployment target or unscoped invocation lacked its executable entry machine.
+    MissingTargetEntry,
+    /// A boundary requirement was reached without an explicit deployment target.
+    BoundaryRequiresExplicitTarget,
+    /// Package review could not retain numeric requirements or native binding applications.
+    PackageReviewRefused,
+    /// Target provider validation refused an unplanned demand, boundary, or numeric primitive.
+    TargetProviderValidationFailed,
+    /// A canonical float operation had no realization on the selected target.
+    UnsupportedTargetNumericOperation,
+    /// Source publication was queried out of lifecycle order or without an accepted roster.
+    PublicationLifecycleViolation,
+    /// Producing or admitting the portable Psi artifact failed.
+    PortableArtifactPublicationFailed,
+    /// Terminal publication requested different Psi optimizations than the Product's fixed selection.
+    OptimizationSelectionMismatch,
+    /// Declaration-selection admission failed during source publication.
+    DeclarationSelectionAdmissionFailed,
+    /// A selected declaration lacked retained source or package provenance.
+    DeclarationSelectionMissingProvenance,
+    /// A selected local binding was referenced outside its actual lexical context.
+    DeclarationSelectionOutsideLexicalContext,
+    /// A declared invocation differed from its exact source selection.
+    DeclarationSelectionTargetMismatch,
+    /// A requirement call lost its exact caller, public header, and body association.
+    RequirementCallAssociationLost,
+    /// A requirement call changed its retained record parameter or schema.
+    RequirementCallRecordSchemaChanged,
+    /// A requirement call changed its retained implementation operand, supplier, or parameter selection.
+    RequirementCallOperandChanged,
+}
+
+impl PublicationRefusalKind {
+    /// Stable machine-readable identifier for this publication refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::BuildCompanionRefused => "publication:build_companion_refused",
+            Self::InvalidNativeLocator => "publication:invalid_native_locator",
+            Self::AcceptedPublicationFailed => "publication:accepted_publication_failed",
+            Self::BuildProviderPublicationFailed => "publication:build_provider_publication_failed",
+            Self::BoundarySupplyDeterminationFailed => {
+                "publication:boundary_supply_determination_failed"
+            }
+            Self::ForeignProviderDemand => "publication:foreign_provider_demand",
+            Self::MissingTargetEntry => "publication:missing_target_entry",
+            Self::BoundaryRequiresExplicitTarget => "publication:boundary_requires_explicit_target",
+            Self::PackageReviewRefused => "publication:package_review_refused",
+            Self::TargetProviderValidationFailed => "publication:target_provider_validation_failed",
+            Self::UnsupportedTargetNumericOperation => {
+                "publication:unsupported_target_numeric_operation"
+            }
+            Self::PublicationLifecycleViolation => "publication:publication_lifecycle_violation",
+            Self::PortableArtifactPublicationFailed => {
+                "publication:portable_artifact_publication_failed"
+            }
+            Self::OptimizationSelectionMismatch => "publication:optimization_selection_mismatch",
+            Self::DeclarationSelectionAdmissionFailed => {
+                "publication:declaration_selection_admission_failed"
+            }
+            Self::DeclarationSelectionMissingProvenance => {
+                "publication:declaration_selection_missing_provenance"
+            }
+            Self::DeclarationSelectionOutsideLexicalContext => {
+                "publication:declaration_selection_outside_lexical_context"
+            }
+            Self::DeclarationSelectionTargetMismatch => {
+                "publication:declaration_selection_target_mismatch"
+            }
+            Self::RequirementCallAssociationLost => "publication:requirement_call_association_lost",
+            Self::RequirementCallRecordSchemaChanged => {
+                "publication:requirement_call_record_schema_changed"
+            }
+            Self::RequirementCallOperandChanged => "publication:requirement_call_operand_changed",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -668,6 +768,33 @@ mod tests {
         assert_eq!(
             structured.refusal_kind.unwrap().identity(),
             "checking:unproved_call_requirement"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn publication_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error(
+            "Terminal publication differs from the Product's fixed Psi optimization selection",
+        );
+        let structured = Diagnostic::error(
+            "Terminal publication differs from the Product's fixed Psi optimization selection",
+        )
+        .with_refusal_kind(PublicationRefusalKind::OptimizationSelectionMismatch);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Publication(
+                PublicationRefusalKind::OptimizationSelectionMismatch
+            ))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "publication:optimization_selection_mismatch"
         );
 
         let mut plain_text = String::new();
