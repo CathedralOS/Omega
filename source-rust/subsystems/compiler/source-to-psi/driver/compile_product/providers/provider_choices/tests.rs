@@ -477,12 +477,13 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
     let mut coordinates: Vec<_> = typed_trees
         .all_operators()
         .filter(|operator| operator.is_boundary)
-        .map(|operator| ProviderOperatorFamilyCoordinate {
-            symbol: operator.symbol,
-            requirement_identity: typed_trees
-                .normalized_hermetic_symbol_identity(operator.symbol)
-                .expect("operator identity"),
-            static_parameter_count: 0,
+        .map(|operator| {
+            let coordinate = typed_trees.boundary_operator_requirement_callable_identity(operator);
+            ProviderOperatorFamilyCoordinate {
+                symbol: operator.symbol,
+                requirement_identity: typed_trees.callable_identity_text(coordinate),
+                static_parameter_count: 0,
+            }
         })
         .collect();
     coordinates.sort_by(|left, right| left.requirement_identity.cmp(&right.requirement_identity));
