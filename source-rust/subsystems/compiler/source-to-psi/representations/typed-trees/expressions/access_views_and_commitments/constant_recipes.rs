@@ -135,18 +135,10 @@ pub struct ClosedConstantRecipe {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
-pub struct ConstantTargetBodySelection {
-    pub head: SymbolHandle,
-    pub member: SymbolHandle,
-    pub target_scope: String,
-}
-
-#[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
 pub struct ConstantRecipeClosure {
     pub target_scope: String,
     pub values: Vec<ClosedConstantRecipe>,
     pub receipts: Vec<ConstantRecipeDependencyReceipt>,
-    pub target_bodies: Vec<ConstantTargetBodySelection>,
 }
 
 impl ConstantRecipeClosure {

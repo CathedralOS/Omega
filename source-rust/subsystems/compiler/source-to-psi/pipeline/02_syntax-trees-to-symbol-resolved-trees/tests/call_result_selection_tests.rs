@@ -119,18 +119,6 @@ fn call_results_retain_match_capture_around_selected_payload_calls() {
 }
 
 #[test]
-fn call_results_keep_each_target_body_selected_declaration() {
-    compare(
-        r#"
-        linux_x86_64 machine helper(value: u64) -> u64 { value + 1 }
-        macos_arm64 machine helper(value: u64) -> u64 { value + 2 }
-        linux_x86_64 machine caller(value: u64) -> u64 { helper(value) }
-        macos_arm64 machine caller(value: u64) -> u64 { helper(value) }
-    "#,
-    );
-}
-
-#[test]
 fn call_results_keep_owned_and_inherited_conformance_routing() {
     compare(
         r#"

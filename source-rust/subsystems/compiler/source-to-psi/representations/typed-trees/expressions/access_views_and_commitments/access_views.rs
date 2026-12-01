@@ -113,9 +113,6 @@ pub(crate) mod lifecycle_execution {
                 || machine.spelling.is_some()
                 || machine.suspends
                 || machine.blocks
-                || machine.target.is_some()
-                || machine.authored_target.is_some()
-                || machine.target_family_interface
                 || !program.machine_trait_conformances(machine).is_empty()
                 || !machine.invokes.is_empty()
                 || machine.service_reach_is_installation_bound
@@ -233,8 +230,6 @@ pub(crate) mod primitive_selection {
                 || !machine.invokes.is_empty()
                 || !machine.owned_data.is_empty()
                 || machine.admitted_same_stack_bytes != 0
-                || machine.target.is_some()
-                || machine.authored_target.is_some()
                 || machine.attached_data_symbol.is_valid()
                 || machine.spelling.is_some()
                 || !program

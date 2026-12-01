@@ -163,7 +163,7 @@ impl Program {
         let entries: Vec<_> = typed
             .machines()
             .iter()
-            .filter(|machine| machine.target.is_none() && !machine.has_specialization_parameters())
+            .filter(|machine| !machine.has_specialization_parameters())
             .map(|machine| machine.symbol)
             .collect();
         let subjects = [Some(package)];
@@ -488,7 +488,7 @@ impl Program {
             .trees()
             .machines()
             .iter()
-            .filter(|machine| machine.target.is_none() && !machine.has_specialization_parameters())
+            .filter(|machine| !machine.has_specialization_parameters())
             .map(|machine| machine.symbol)
             .collect();
         let subjects = [Some(package)];
@@ -553,9 +553,7 @@ impl Program {
         let found: Vec<_> = trees
             .machines()
             .iter()
-            .filter(|machine| {
-                machine.target.is_none() && machine_path(trees, machine.symbol) == path
-            })
+            .filter(|machine| machine_path(trees, machine.symbol) == path)
             .map(|machine| machine.symbol)
             .collect();
         let [symbol] = found.as_slice() else {

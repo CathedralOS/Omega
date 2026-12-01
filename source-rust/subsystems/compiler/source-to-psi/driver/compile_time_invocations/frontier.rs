@@ -86,7 +86,6 @@ fn require_no_recorded_work(typed: &TypedTrees) -> Result<(), Vec<Diagnostic>> {
         || !typed.constant_expression_contexts.is_empty()
         || !typed.constant_recipe_closure.values.is_empty()
         || !typed.constant_recipe_closure.receipts.is_empty()
-        || !typed.constant_recipe_closure.target_bodies.is_empty()
     {
         return Err(unsupported("source constant evaluation"));
     }

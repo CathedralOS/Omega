@@ -400,8 +400,7 @@ fn fixture_entry(
     name: &str,
 ) -> symbols::SymbolHandle {
     let mut matches = typed.machines().iter().filter(|machine| {
-        machine.target.is_none()
-            && machine.name.as_str() == name
+        machine.name.as_str() == name
             && typed.symbols.symbol_package_identity(machine.symbol) == Some(package)
     });
     let entry = matches.next().expect("the authored fixture root").symbol;

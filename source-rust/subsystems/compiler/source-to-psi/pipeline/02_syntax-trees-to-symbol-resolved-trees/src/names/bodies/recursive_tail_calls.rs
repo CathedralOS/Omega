@@ -129,25 +129,12 @@ fn unambiguous_canonical_entry(
     if !machine.attached_data_symbol.is_valid() {
         return true;
     }
-    let canonical_symbol = if machine.target_family.is_valid() {
-        machine.target_family
-    } else {
-        machine.symbol
-    };
-    let canonical = if canonical_symbol == machine.symbol {
-        Some(machine)
-    } else {
-        program.machine(canonical_symbol)
-    };
-    let Some(canonical) = canonical else {
-        return false;
-    };
-    let Some(&entry) = program.machine_state_handles(canonical.states).first() else {
+    let Some(&entry) = program.machine_state_handles(machine.states).first() else {
         return false;
     };
     let entry_name = program.symbols.name(program.machine_state(entry).symbol);
-    let mut candidates = entry_names.candidates(canonical.attached_data_symbol, entry_name);
-    candidates.next() == Some(canonical_symbol) && candidates.next().is_none()
+    let mut candidates = entry_names.candidates(machine.attached_data_symbol, entry_name);
+    candidates.next() == Some(machine.symbol) && candidates.next().is_none()
 }
 
 fn normalize_state(

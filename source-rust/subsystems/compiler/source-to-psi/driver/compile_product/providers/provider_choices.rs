@@ -388,7 +388,6 @@ pub(crate) fn prepare_in_scope(
                 .validate_correspondence()
                 .map_err(|error| vec![error])?;
             let mut complete = true;
-            let mut target = None;
             for requirement in &projection.requirements {
                 let mut rows = provider.rows.iter().filter(|row| {
                     row.declaring_trait == requirement.declaring_trait
@@ -410,21 +409,6 @@ pub(crate) fn prepare_in_scope(
                 if states.len() != 1 || states[0].symbol != row.realization_state {
                     return Err(diagnostic("provider operation lost its exact entry state"));
                 }
-                if machine.target_family_interface {
-                    return Err(diagnostic(
-                        "provider operation requires its exact target-family application",
-                    ));
-                }
-                if let Some(actual) = typed.machine_authored_target(machine) {
-                    if target
-                        .as_ref()
-                        .is_some_and(|known: &String| known != actual)
-                    {
-                        complete = false;
-                    } else {
-                        target = Some(actual.to_owned());
-                    }
-                }
             }
             let provider_symbol = typed.implementation_value_head(provider.symbol);
             let boundary_receivers = projection::inherited_scopes(typed, scope.clone())
@@ -438,7 +422,7 @@ pub(crate) fn prepare_in_scope(
                 provider_key: (key(provider_symbol), provider_application.clone()),
                 provider: provider_symbol,
                 scope: scope.environment(),
-                target: target.unwrap_or_default(),
+                target: String::new(),
                 complete,
                 boundary_receivers,
             });

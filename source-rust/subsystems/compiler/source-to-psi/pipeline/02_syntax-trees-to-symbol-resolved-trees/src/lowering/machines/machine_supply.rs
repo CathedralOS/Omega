@@ -363,9 +363,6 @@ fn require_exact_byte_observation_row(
         || !machine.default_body_trait.as_str(syntax_trees).is_empty()
         || machine.attached_data.is_some()
         || machine.spelling.is_some()
-        || machine.target_family_interface
-        || machine.target.is_some()
-        || machine.authored_target.is_some()
         || machine.type_parameters != arena::HandleSpan::empty()
         || machine.satisfies != arena::HandleSpan::empty()
         || !machine.conformance_bounds.is_empty()

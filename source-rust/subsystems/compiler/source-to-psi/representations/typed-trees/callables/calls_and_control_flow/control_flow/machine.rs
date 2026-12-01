@@ -7,39 +7,6 @@ use arena::HandleSpan;
 use language_core::operator_spelling::OperatorSpelling;
 use symbols::SymbolHandle;
 
-impl crate::source_state::TypedTrees {
-    pub fn machine_authored_target<'program>(
-        &'program self,
-        machine: &'program Machine,
-    ) -> Option<&'program str> {
-        machine.authored_target.as_ref().map(Identifier::as_str)
-    }
-
-    pub fn source_target_context<'program>(
-        &'program self,
-        machine: &Machine,
-    ) -> Option<&'program str> {
-        let mut owner = machine.symbol;
-        let mut visited = Vec::new();
-        while owner.is_valid() {
-            owner = self.lifetime_declaration_owner(owner);
-            if !owner.is_valid() || visited.contains(&owner) {
-                return None;
-            }
-            if let Some(declaration) = self.machine_declaration_for_lexical_scope(owner) {
-                if let Some(target) = self.machine_authored_target(declaration) {
-                    return Some(target);
-                }
-            } else if self.symbols.get(owner).kind == symbols::SymbolKind::Machine {
-                return None;
-            }
-            visited.push(owner);
-            owner = self.declaration_scope_parent(owner);
-        }
-        None
-    }
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]
 pub enum MachineBodyStatus {
     Deferred,
@@ -88,9 +55,6 @@ pub struct Machine {
     pub interface_exposure: crate::declaration_selection::AuthoredDeclarationSelectionExposure,
     pub supply_mode: source_declarations::MachineSupplyMode,
     pub purpose: MachinePurpose,
-    pub target: Option<Identifier>,
-    pub authored_target: Option<Identifier>,
-    pub target_family_interface: bool,
     pub body_is_present: bool,
     pub body_status: MachineBodyStatus,
     pub structural_type_equations_pending: bool,
@@ -152,27 +116,8 @@ impl Machine {
     }
 
     pub fn symbol_spelling(&self) -> std::borrow::Cow<'_, str> {
-        match &self.target {
-            Some(target) => {
-                std::borrow::Cow::Owned(format!("{}::{}", self.name.as_str(), target.as_str()))
-            }
-            None => std::borrow::Cow::Borrowed(self.name.as_str()),
-        }
+        std::borrow::Cow::Borrowed(self.name.as_str())
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-pub struct TargetMachineFamily {
-    pub name: Identifier,
-    pub canonical: SymbolHandle,
-    pub purpose: MachinePurpose,
-    pub members: Vec<TargetMachineFamilyMember>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
-pub struct TargetMachineFamilyMember {
-    pub target: Identifier,
-    pub machine: SymbolHandle,
 }
 
 impl Default for Machine {
@@ -193,9 +138,6 @@ impl Default for Machine {
             interface_exposure: Default::default(),
             supply_mode: source_declarations::MachineSupplyMode::CheckedBody,
             purpose: MachinePurpose::Runtime,
-            target: None,
-            authored_target: None,
-            target_family_interface: false,
             body_is_present: true,
             body_status: MachineBodyStatus::Complete,
             structural_type_equations_pending: false,

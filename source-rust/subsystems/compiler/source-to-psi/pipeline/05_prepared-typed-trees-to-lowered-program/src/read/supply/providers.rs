@@ -328,7 +328,7 @@ impl Program<'_> {
                 Some(terminal_psi::TerminalSealedNativeIntrinsic::FixedImage(_)) => {
                     Some(FixedImageOperation::TARGET.to_owned())
                 }
-                _ => typed.machine_authored_target(machine).map(str::to_owned),
+                _ => None,
             },
             binding,
             sealed_intrinsic,

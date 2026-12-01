@@ -910,33 +910,31 @@ fn parses_nominal_callable_as_a_typed_static_parameter() {
 }
 
 #[test]
-fn parses_target_scoped_bodyless_boundary_machine() {
-    let source = r#"
+fn rejects_retired_target_prefixed_machine_declarations() {
+    for source in [
+        r#"
+        linux_x86_64 machine helper() -> u64 { 1 }
+        "#,
+        r#"
         boundary trait ProcessExit { machine exit_process(code: i32) -> Never reaches ProcessExit crashes none terminates; }
         linux_x86_64 boundary machine terminate_process(code: i32) -> Never
             satisfies ProcessExit::exit_process;
-        "#;
-
-    let parsed = crate::tests::parse_source(source);
-    let machine = parsed
-        .root_items()
-        .filter_map(|item| match item {
-            Item::Machine(machine) => Some(machine),
-            _ => None,
-        })
-        .find(|machine| machine.name.as_str(&parsed) == "terminate_process")
-        .expect("target-scoped catalog leaf");
-    assert!(machine.boundary);
-    assert!(machine.bodyless);
-    assert_eq!(
-        machine.target.as_ref().map(|target| target.as_str(&parsed)),
-        Some("linux_x86_64"),
-    );
-    let [conformance] = parsed.items.satisfies_clauses(machine.satisfies) else {
-        panic!("one exact satisfies edge")
-    };
-    assert!(conformance.via.is_none());
-    assert!(!conformance.via_expression.is_valid());
+        "#,
+    ] {
+        let error = crate::tests::parse_error(source);
+        assert_eq!(
+            error.kind,
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "expected RetiredSyntax for `{source}`, got {error:?}",
+        );
+        assert!(
+            error
+                .message
+                .contains("target-prefixed machine declarations are retired"),
+            "unexpected message: {}",
+            error.message,
+        );
+    }
 }
 
 #[test]

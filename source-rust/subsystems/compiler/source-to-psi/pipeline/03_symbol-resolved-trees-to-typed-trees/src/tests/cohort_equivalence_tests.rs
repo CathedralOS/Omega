@@ -295,10 +295,6 @@ fn incremental_body_completion_matches_fresh_typing() {
         "deferred_refusals differ"
     );
     assert_eq!(
-        incremental_typed.target_machine_families, fresh_same_resolved.target_machine_families,
-        "target_machine_families differ"
-    );
-    assert_eq!(
         incremental_typed.applied_domain_applications,
         fresh_same_resolved.applied_domain_applications,
         "applied_domain_applications differ"
@@ -616,10 +612,6 @@ machine ext_array() {
     assert_eq!(
         incremental_typed.deferred_refusals,
         fresh_same_resolved.deferred_refusals
-    );
-    assert_eq!(
-        incremental_typed.target_machine_families,
-        fresh_same_resolved.target_machine_families
     );
     assert!(
         incremental_typed

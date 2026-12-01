@@ -105,8 +105,6 @@ impl Program<'_> {
             || !declaration.satisfies.is_empty()
             || !declaration.contracts.is_empty()
             || declaration.spelling.is_some()
-            || declaration.target.is_some()
-            || declaration.target_family_interface
             || declaration.suspends
             || declaration.blocks
             || !declaration.invokes.is_empty()

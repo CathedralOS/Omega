@@ -57,11 +57,9 @@ impl Program<'_> {
             || !state.contracts.is_empty()
             || machine.suspends
             || machine.blocks
-            || machine.target.is_some()
             || machine.spelling.is_some()
             || machine.lexical_region_origin.is_some()
             || machine.service_reach_is_installation_bound
-            || machine.target_family_interface
             || machine.service_reach_row.0 != 0
                 && !crate::read::services::finite_reach(typed, id, machine.service_reach_row)?
                     .is_empty()

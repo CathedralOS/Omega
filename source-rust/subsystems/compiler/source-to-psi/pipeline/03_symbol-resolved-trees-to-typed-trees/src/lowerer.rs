@@ -28,7 +28,6 @@ use symbols::SymbolHandle;
 pub(crate) mod name;
 pub(crate) mod progress;
 pub(crate) mod seeded_continuation;
-pub(crate) mod target_machine_families;
 
 pub(crate) fn validate_resolved_semantics(
     symbol_resolved_trees: &SymbolResolvedTrees,
@@ -717,11 +716,6 @@ pub(crate) fn close_typed_cohort(
         &mut lowerer.typed_trees,
         cohort,
     )?;
-    target_machine_families::append(
-        lowerer.source_trees,
-        &mut lowerer.typed_trees,
-        cohort.machines,
-    )?;
     // Bind calls and callable types the preparation passes created. A
     // program-wide pass above may have rewritten retained declarations, and
     // then binding walks the whole program as well.
@@ -1167,7 +1161,6 @@ fn rebuild_fresh_typed_trees(typed: TypedTrees, source: &SymbolResolvedTrees) ->
         captured_machine_states: _,
         trait_implementation_applications: _,
         data_implementation_applications: _,
-        target_machine_families: _,
         deferred_refusals,
         evidence_forwardings: _,
         proof_output_calls,

@@ -294,7 +294,6 @@ pub(crate) fn bind_named_implementation_const_calls(
             &crate::selections::body_calls::CallSite {
                 receiver_symbol,
                 target_symbol: call.target_symbol,
-                target: &call.target,
                 member: &call.target,
                 requirement_application: call.requirement_application,
                 local_receiver: !call.receiver.is_valid(),

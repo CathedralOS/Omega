@@ -494,7 +494,7 @@ impl TypedTrees {
     pub fn realized_machine_named(&self, name: &str) -> Option<&machine::Machine> {
         self.machines()
             .iter()
-            .find(|machine| machine.target.is_none() && machine.name.as_str() == name)
+            .find(|machine| machine.name.as_str() == name)
     }
 
     pub fn machine_states_named(

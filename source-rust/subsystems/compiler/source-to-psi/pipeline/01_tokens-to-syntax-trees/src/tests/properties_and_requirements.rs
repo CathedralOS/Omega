@@ -658,7 +658,7 @@ fn parses_fixed_operator_tokens_on_machine_declarations() {
             items
         }
         boundary machine == Vec2::equal(left: Vec2, right: Vec2) -> bool;
-        linux_x86_64 machine - subtract(left: u64, right: u64) -> u64 {
+        machine - subtract(left: u64, right: u64) -> u64 {
             left
         }
         machine ordinary(value: u64) -> u64 { value }
@@ -676,13 +676,6 @@ fn parses_fixed_operator_tokens_on_machine_declarations() {
     assert_eq!(machines[3].spelling, Some(OperatorSpelling::Equal));
     assert!(machines[3].boundary && machines[3].bodyless);
     assert_eq!(machines[4].spelling, Some(OperatorSpelling::Subtract));
-    assert_eq!(
-        machines[4]
-            .target
-            .as_ref()
-            .map(|target| target.as_str(&parsed)),
-        Some("linux_x86_64")
-    );
     assert_eq!(machines[5].spelling, None);
 }
 
@@ -871,7 +864,6 @@ fn rejects_top_level_installation_bound_reach_outside_fresh_boundary_requirement
     for source in [
         "machine complete() reaches <= MachineControl {}",
         "boundary machine complete() reaches <= MachineControl {}",
-        "x86_64 machine complete() reaches <= MachineControl {}",
         "boundary machine complete() satisfies Completion::complete reaches <= MachineControl;",
         "Named satisfies Trait { machine complete() reaches <= MachineControl {} }",
     ] {

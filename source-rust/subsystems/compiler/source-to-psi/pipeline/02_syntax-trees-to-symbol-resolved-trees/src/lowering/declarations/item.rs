@@ -56,9 +56,7 @@ pub(crate) fn lower_item(
             CallableScopeOwner::Operator(lowerer.symbol_resolved_trees.operators.len())
         }
         Item::Machine(machine)
-            if machine.target.is_none()
-                && !machine.target_family_interface
-                && crate::lowering::machine_supply::is_bare_bodyless_signature(machine) =>
+            if crate::lowering::machine_supply::is_bare_bodyless_signature(machine) =>
         {
             CallableScopeOwner::Operator(lowerer.symbol_resolved_trees.operators.len())
         }

@@ -6,20 +6,6 @@ pub fn boundary_requirement_completion(
     program: &TypedTrees,
     requirement: SymbolHandle,
 ) -> semantic_vocabulary::BoundaryCompletion {
-    if let Some(family) = program
-        .target_machine_families
-        .iter()
-        .find(|family| family.canonical == requirement)
-    {
-        let mut members = family.members.iter();
-        if let Some(first) = members.next() {
-            let completion = machine_completion(program, first.machine);
-            if members.all(|member| machine_completion(program, member.machine) == completion) {
-                return completion;
-            }
-        }
-        return semantic_vocabulary::BoundaryCompletion::NormalReturn;
-    }
     machine_completion(program, requirement)
 }
 

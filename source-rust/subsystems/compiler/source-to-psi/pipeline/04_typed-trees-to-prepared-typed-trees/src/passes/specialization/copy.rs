@@ -140,8 +140,6 @@ fn copied_parts(
         && (!machine.attached_data_symbol.is_valid() || attached_namespace_only)
         && !machine.attached_data_application.is_valid()
         && !machine.generic_data_template.is_valid()
-        && machine.target.is_none()
-        && !machine.target_family_interface
         && !machine.structural_type_equations_pending
         && !machine.service_reach_is_installation_bound
         && (sealed_header

@@ -307,9 +307,7 @@ fn lower_lexical_machine_parts(
             "a nested machine is a private independent lexical declaration",
         ));
     }
-    let compiler_provided = machine.target.is_none()
-        && !machine.target_family_interface
-        && crate::lowering::machine_supply::is_bare_bodyless_signature(machine);
+    let compiler_provided = crate::lowering::machine_supply::is_bare_bodyless_signature(machine);
     if compiler_provided {
         crate::lowering::machine_supply::require_catalog_signature(lowerer, syntax_trees, machine)?;
     }
@@ -363,10 +361,6 @@ fn lower_lexical_machine_parts(
         declares_equations,
     } = type_equations::lower(lowerer, syntax_trees, machine)?;
 
-    let sibling_target = machine
-        .target
-        .as_ref()
-        .map(|name| lower_name(syntax_trees, name));
     let satisfies = lower_machine_trait_conformances(lowerer, syntax_trees, machine.satisfies)?;
     let conformance_bounds =
         lower_generic_conformance_bounds(lowerer, syntax_trees, &machine.conformance_bounds)?;
@@ -385,13 +379,6 @@ fn lower_lexical_machine_parts(
     let contracts =
         lower_machine_signature_contracts(lowerer, syntax_trees, machine.contracts, states)?;
     let machine_name = lower_name(syntax_trees, &machine.name);
-    let target_symbol_name = match &sibling_target {
-        Some(target) => DiagnosticName::new(
-            format!("{}::{}", machine.name.as_str(syntax_trees), target.as_str()),
-            machine.name.source_span(),
-        ),
-        None => DiagnosticName::default(),
-    };
     let attached_data = machine
         .attached_data
         .as_ref()
@@ -410,11 +397,7 @@ fn lower_lexical_machine_parts(
             .any(|clause| clause.via_expression.is_valid());
         if compiler_provided {
             source_declarations::MachineSupplyMode::CompilerProvided
-        } else if machine.target_family_interface {
-            source_declarations::MachineSupplyMode::Requirement
-        } else if crate::lowering::machine_supply::is_token_bearing_boundary_signature(
-            machine,
-        ) || (machine.bodyless
+        } else if crate::lowering::machine_supply::is_token_bearing_boundary_signature(machine) || (machine.bodyless
             && machine.boundary
             && sealed_intrinsic(lowerer, syntax_trees, machine)
                 == Some(
@@ -512,15 +495,6 @@ fn lower_lexical_machine_parts(
         interface_exposure,
         supply_mode,
         body_is_present: !machine.bodyless,
-        target: sibling_target,
-        authored_target: machine
-            .authored_target
-            .as_ref()
-            .map(|name| lower_name(syntax_trees, name)),
-        target_family: SymbolHandle::invalid(),
-        target_family_interface: machine.target_family_interface,
-        target_family_contracts_prepared: false,
-        target_symbol_name,
         has_structural_type_equations: requires_argument_recovery,
         structural_type_equations_pending: declares_equations
             && (lowerer.structural_type_equations_pending || !requires_argument_recovery),

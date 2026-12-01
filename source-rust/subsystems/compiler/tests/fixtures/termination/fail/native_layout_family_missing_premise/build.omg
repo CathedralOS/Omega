@@ -1,3 +1,10 @@
 use main.omg as app;
 
-machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Application { name: "family_progress" }; Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main); }
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "family_progress" };
+    Build::select_provider::<|app|::SelectedFamily, |app|::LinuxX86Family>(builder, linux_x86_64);
+    Build::select_provider::<|app|::SelectedFamily, |app|::LinuxArmFamily>(builder, linux_arm64);
+    Build::select_provider::<|app|::SelectedFamily, |app|::MacosFamily>(builder, macos_arm64);
+    Build::select_provider::<|app|::SelectedFamily, |app|::WindowsFamily>(builder, windows_x86_64);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}

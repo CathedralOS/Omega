@@ -137,15 +137,12 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     }
     Ok((
         Machine {
-            target_family_interface: false,
             name,
             generic_data_template: Default::default(),
             default_body_trait: Default::default(),
             attached_data,
             spelling,
             is_public: false,
-            target: None,
-            authored_target: None,
             boundary: false,
             bodyless,
             lifetime_parameters,

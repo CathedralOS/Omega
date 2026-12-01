@@ -260,25 +260,10 @@ impl PolicySource<'_> {
         let declaration = source
             .machine(original)
             .ok_or_else(|| unavailable("the callable's admitted source machine"))?;
-        if !declaration.satisfies.is_empty() || declaration.target_family_interface {
-            return Err(unavailable(
-                "the callable's conformance realizations or target family contract",
-            ));
+        if !declaration.satisfies.is_empty() {
+            return Err(unavailable("the callable's conformance realizations"));
         }
-        // Target selection can clear the active target marker; the authored
-        // declaration retains the scope which must enter the public policy.
-        let target_context = match (&declaration.authored_target, &declaration.target) {
-            (Some(authored), Some(active)) if authored.as_str() != active.as_str() => {
-                return Err(unavailable(
-                    "inconsistent active and authored target scopes",
-                ));
-            }
-            (Some(authored), _) => PackagePolicyTargetContext::TargetMember {
-                target: authored.as_str().to_owned(),
-            },
-            (None, None) => PackagePolicyTargetContext::TargetIndependent,
-            (None, Some(_)) => return Err(unavailable("the authored target family association")),
-        };
+        let target_context = PackagePolicyTargetContext::TargetIndependent;
         let state = source
             .machine_states(declaration)
             .first()
