@@ -103,7 +103,8 @@ machine run_demo(main: @mutable Main) reaches
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui
+blocks? terminates? {
     // "#32770\0" -- the predefined dialog class. Unlike the STATIC control
     // class, this behaves like a draggable top-level app window in practice.
     main.cls[0] = 35;
@@ -139,23 +140,23 @@ machine run_demo(main: @mutable Main) reaches
     let mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 0x10CF0000, 200, 200, 256, 256);
     main.hwnd = window.window;
     transition main.hwnd > 0 { true -> blocks? dc(main, window), _ -> bad(main, window) }
-    machine dc(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine dc(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.hdc = Gui::get_dc(@window, main.hwnd);
         main.frame = 0;
         transition main.hdc > 0 { true -> blocks? frame_loop(main, window), _ -> bad(main, window) }
     }
-    machine frame_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine frame_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.frame < 60 { true -> blocks? fill_init(main, window), _ -> finish(main, window) }
     }
     // --- fill the framebuffer: one linear pass, an animated diagonal wash ---
-    machine fill_init(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine fill_init(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.i = 0;
         transition { _ -> blocks? fill_loop(main, window) }
     }
-    machine fill_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine fill_loop(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.i >= 0 && main.i < 4096 { true -> blocks? fill_cell(main, window), _ -> blocks? present(main, window) }
     }
-    machine fill_cell(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine fill_cell(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         // row + col + phase, folded through % 256: i/64 <= 64, i%64 <= 63,
         // frame*4 <= 240 -- every step provably bounded, no domain needed.
         main.c = (main.i / 64) + (main.i % 64);
@@ -167,48 +168,48 @@ machine run_demo(main: @mutable Main) reaches
         main.px = main.px + 64;
         transition main.i >= 0 && main.i < 4096 { true -> blocks? fill_put(main, window), _ -> bad(main, window) }
     }
-    machine fill_put(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine fill_put(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.pixels[main.i] = main.px;
         main.i = main.i + 1;
         transition { _ -> blocks? fill_loop(main, window) }
     }
     // --- present: stretch the 64x64 buffer into the 256x256 client area ---
-    machine present(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine present(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.copied = Gui::blit(@window, main.hdc, 256, 256, 64, 64, main.pixels, main.info);
         transition main.copied == 64 { true -> blocks? pace(main, window), _ -> bad(main, window) }
     }
-    machine pace(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine pace(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         Clock::sleep(25);
         transition { _ -> blocks? pump_init(main, window) }
     }
     // --- pump: drain queued messages so the titlebar responds (drag, X) ---
-    machine pump_init(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine pump_init(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.pumped = 0;
         transition { _ -> blocks? pump_loop(main, window) }
     }
-    machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window) blocks? {
+    machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window) blocks? terminates? {
         main.have = Gui::pump_message(@mutable window, @mutable main.message, @mutable main.close_requested);
         transition main.have > 0 { true -> blocks? pump_handle(main, window), _ -> blocks? liveness(main, window) }
     }
-    machine pump_handle(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine pump_handle(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.pumped < 16 { true -> blocks? pump_next(main, window), _ -> blocks? liveness(main, window) }
     }
-    machine pump_next(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine pump_next(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.pumped = main.pumped + 1;
         transition { _ -> blocks? pump_loop(main, window) }
     }
     // --- liveness: if the window is destroyed, stop blitting into it ---
-    machine liveness(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine liveness(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.alive = Gui::is_window(@window, main.hwnd);
         transition main.alive > 0 && !main.close_requested { true -> blocks? next_frame(main, window), _ -> bad(main, window) }
     }
-    machine next_frame(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine next_frame(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         // re-guard so the increment's edge carries the frame bound (the
         // keystone reads the DIRECT incoming edge; frame_loop's guard is
         // several states upstream by now).
         transition main.frame < 60 { true -> blocks? advance(main, window), _ -> finish(main, window) }
     }
-    machine advance(main: @mutable Main, window: |macos_gui|::Window) blocks? {
+    machine advance(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.frame = main.frame + 1;
         transition { _ -> blocks? frame_loop(main, window) }
     }
@@ -240,7 +241,8 @@ machine entry_start() reaches
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui
+blocks? terminates? {
     let mutable entry_storage: Main;
     blocks? run_demo(@mutable entry_storage);
 }

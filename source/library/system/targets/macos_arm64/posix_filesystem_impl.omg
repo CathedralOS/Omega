@@ -53,7 +53,7 @@ requires bytes.length == 8
         + ((|numeric|::widen_u8_to_u64(bytes[5]) as u64 +Wrapping) << 40)
         + ((|numeric|::widen_u8_to_u64(bytes[6]) as u64 +Wrapping) << 48)
         + ((|numeric|::widen_u8_to_u64(bytes[7]) as u64 +Wrapping) << 56);
-    |numeric|::narrow_u64_to_i64_wrapping(word as u64)
+    |numeric|::narrow_u64_to_i64_wrapping(word as -Wrapping)
 }
 
 // Providers call the exact `PosixFilesystemDarwin` leaves; each
