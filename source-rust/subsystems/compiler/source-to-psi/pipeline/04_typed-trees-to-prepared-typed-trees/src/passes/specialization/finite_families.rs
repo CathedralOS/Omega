@@ -185,98 +185,123 @@ struct LoweredFamily {
 /// machines. Runs after specialization finishes so generic bodies have already
 /// substituted their static value parameters.
 pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
-    let handles = program
-        .runtime_callable_contracts
-        .iter()
-        .map(|(handle, _)| handle)
-        .collect::<Vec<_>>();
-
     // Phase 1: synthesize (and deduplicate by canonical identity) one `[copy]`
-    // descriptor record per finite-family callable contract.
-    let mut by_identity: HashMap<String, (SymbolHandle, Identifier, Vec<SymbolHandle>, Vec<Identifier>)> =
-        HashMap::new();
+    // descriptor record per finite-family callable contract. Iterate by index
+    // so nested finite-family contracts cloned while instantiating row
+    // contracts are also discovered and mapped to the same descriptor record.
+    let mut by_identity: HashMap<
+        String,
+        (
+            SymbolHandle,
+            Identifier,
+            Vec<SymbolHandle>,
+            Vec<Identifier>,
+            Vec<RuntimeCallableContractHandle>,
+        ),
+    > = HashMap::new();
     let mut lowered: HashMap<RuntimeCallableContractHandle, LoweredFamily> = HashMap::new();
     let mut family_counter = 0usize;
+    let mut visited = 0usize;
 
-    for contract in handles {
-        let Ok(Some(family)) = program.finite_callable_family(contract) else {
-            continue;
-        };
-        let row_contracts = ensure_contract_rows(program, contract, &family)?;
-        let identity_key = program
-            .runtime_callable_contract_identity(contract, &[])
-            .ok();
-        let (record_symbol, record_name, field_symbols, field_names) =
-            if let Some(key) = &identity_key
-                && let Some(existing) = by_identity.get(key)
-            {
-                existing.clone()
-            } else {
-                let declared_symbol = program.runtime_callable_contracts.get(contract).signature.symbol;
-                let spelling = format!("$finite_family_{family_counter}");
-                family_counter += 1;
-                let record_symbol = program.symbols.insert_generated_root_from(
-                    declared_symbol,
-                    SymbolKind::Data,
-                    &spelling,
-                );
-                let record_name = Identifier::generated(&spelling);
-                let mut field_names = Vec::with_capacity(row_contracts.len());
-                for index in 0..row_contracts.len() {
-                    field_names.push(Identifier::generated(&format!("row_{index}")));
-                }
-                let field_span = program.symbols.insert_generated_children_from(
-                    record_symbol,
-                    field_names
-                        .iter()
-                        .map(|name| (declared_symbol, SymbolKind::Field, name.as_str())),
-                );
-                let field_symbols: Vec<SymbolHandle> = field_span.handles().collect();
-                let mut members = Vec::with_capacity(row_contracts.len());
-                for ((&field_symbol, field_name), &row_contract) in field_symbols
-                    .iter()
-                    .zip(&field_names)
-                    .zip(&row_contracts)
-                {
-                    let field_type = program
-                        .type_reference_table
-                        .insert(TypeReferenceNode::Callable {
-                            contract: row_contract,
-                        });
-                    members.push(DataMember::Field(DataField {
-                        symbol: field_symbol,
-                        name: field_name.clone(),
-                        type_reference: field_type,
-                        ..Default::default()
-                    }));
-                }
-                let members_span = program.data_members.insert_many(members);
-                program.push_data_definition(DataDefinition {
-                    symbol: record_symbol,
-                    name: record_name.clone(),
-                    properties: DataProperties {
-                        multiplicity: language_core::Multiplicity::Unrestricted,
-                    },
-                    members: members_span,
-                    ..Default::default()
-                });
-                let entry = (record_symbol, record_name, field_symbols, field_names);
-                if let Some(key) = identity_key {
-                    by_identity.insert(key, entry.clone());
-                }
-                entry
+    loop {
+        let handles: Vec<RuntimeCallableContractHandle> = program
+            .runtime_callable_contracts
+            .iter()
+            .skip(visited)
+            .map(|(handle, _)| handle)
+            .collect();
+        if handles.is_empty() {
+            break;
+        }
+        visited += handles.len();
+
+        for contract in handles {
+            let Ok(Some(family)) = program.finite_callable_family(contract) else {
+                continue;
             };
-        lowered.insert(
-            contract,
-            LoweredFamily {
-                record_symbol,
-                record_name,
-                field_symbols,
-                field_names,
-                row_contracts,
-                family,
-            },
-        );
+            let identity_key = program
+                .runtime_callable_contract_identity(contract, &[])
+                .ok();
+            let (record_symbol, record_name, field_symbols, field_names, row_contracts) =
+                if let Some(key) = &identity_key
+                    && let Some(existing) = by_identity.get(key)
+                {
+                    existing.clone()
+                } else {
+                    let row_contracts = ensure_contract_rows(program, contract, &family)?;
+                    let declared_symbol =
+                        program.runtime_callable_contracts.get(contract).signature.symbol;
+                    let spelling = format!("$finite_family_{family_counter}");
+                    family_counter += 1;
+                    let record_symbol = program.symbols.insert_generated_root_from(
+                        declared_symbol,
+                        SymbolKind::Data,
+                        &spelling,
+                    );
+                    let record_name = Identifier::generated(&spelling);
+                    let mut field_names = Vec::with_capacity(row_contracts.len());
+                    for index in 0..row_contracts.len() {
+                        field_names.push(Identifier::generated(&format!("row_{index}")));
+                    }
+                    let field_span = program.symbols.insert_generated_children_from(
+                        record_symbol,
+                        field_names
+                            .iter()
+                            .map(|name| (declared_symbol, SymbolKind::Field, name.as_str())),
+                    );
+                    let field_symbols: Vec<SymbolHandle> = field_span.handles().collect();
+                    let mut members = Vec::with_capacity(row_contracts.len());
+                    for ((&field_symbol, field_name), &row_contract) in field_symbols
+                        .iter()
+                        .zip(&field_names)
+                        .zip(&row_contracts)
+                    {
+                        let field_type = program
+                            .type_reference_table
+                            .insert(TypeReferenceNode::Callable {
+                                contract: row_contract,
+                            });
+                        members.push(DataMember::Field(DataField {
+                            symbol: field_symbol,
+                            name: field_name.clone(),
+                            type_reference: field_type,
+                            ..Default::default()
+                        }));
+                    }
+                    let members_span = program.data_members.insert_many(members);
+                    program.push_data_definition(DataDefinition {
+                        symbol: record_symbol,
+                        name: record_name.clone(),
+                        properties: DataProperties {
+                            multiplicity: language_core::Multiplicity::Unrestricted,
+                        },
+                        members: members_span,
+                        ..Default::default()
+                    });
+                    let entry = (
+                        record_symbol,
+                        record_name,
+                        field_symbols,
+                        field_names,
+                        row_contracts,
+                    );
+                    if let Some(key) = identity_key {
+                        by_identity.insert(key, entry.clone());
+                    }
+                    entry
+                };
+            lowered.insert(
+                contract,
+                LoweredFamily {
+                    record_symbol,
+                    record_name,
+                    field_symbols,
+                    field_names,
+                    row_contracts,
+                    family,
+                },
+            );
+        }
     }
 
     if lowered.is_empty() {
@@ -345,7 +370,35 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             });
     }
 
-    // Phase 3: lower finite-family call expressions and call statements in
+    // Phase 3: replace every `TypeReferenceNode::Callable { contract }` for a
+    // lowered finite family with `TypeReferenceNode::Named { symbol, name }`
+    // pointing to its synthetic `[copy]` descriptor record. Run before
+    // synthesizing dispatch machines so remapping a dispatch signature sees
+    // the lowered descriptor record rather than cloning an open family contract.
+    let replacements: Vec<(TypeReferenceHandle, TypeReferenceNode)> = program
+        .type_reference_table
+        .type_reference_rows()
+        .filter_map(|(handle, node)| {
+            let TypeReferenceNode::Callable { contract } = node else {
+                return None;
+            };
+            let info = lowered.get(contract)?;
+            Some((
+                handle,
+                TypeReferenceNode::Named {
+                    symbol: info.record_symbol,
+                    name: info.record_name.clone(),
+                },
+            ))
+        })
+        .collect();
+    for (handle, replacement) in replacements {
+        program
+            .type_reference_table
+            .replace_type_reference(handle, replacement);
+    }
+
+    // Phase 4: lower finite-family call expressions and call statements in
     // concrete (non-generic, non-deferred) machines.
     let mut dispatch_machines: HashMap<RuntimeCallableContractHandle, (SymbolHandle, Identifier)> =
         HashMap::new();
@@ -520,32 +573,6 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 call.arguments = args_span;
             }
         }
-    }
-
-    // Phase 4: replace every `TypeReferenceNode::Callable { contract }` for a
-    // lowered finite family with `TypeReferenceNode::Named { symbol, name }`
-    // pointing to its synthetic `[copy]` descriptor record.
-    let replacements: Vec<(TypeReferenceHandle, TypeReferenceNode)> = program
-        .type_reference_table
-        .type_reference_rows()
-        .filter_map(|(handle, node)| {
-            let TypeReferenceNode::Callable { contract } = node else {
-                return None;
-            };
-            let info = lowered.get(contract)?;
-            Some((
-                handle,
-                TypeReferenceNode::Named {
-                    symbol: info.record_symbol,
-                    name: info.record_name.clone(),
-                },
-            ))
-        })
-        .collect();
-    for (handle, replacement) in replacements {
-        program
-            .type_reference_table
-            .replace_type_reference(handle, replacement);
     }
 
     Ok(())
