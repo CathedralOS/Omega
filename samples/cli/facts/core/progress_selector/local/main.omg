@@ -1,7 +1,9 @@
 // A finite selector retains every exact progress subject required by its selected operation.
 // Expected exit: 0.
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 public data Token [copy] { identity: u64; }
-public domain Token::Fair satisfies ProgressProfile established by Grants::grant;
+public domain Token::Fair satisfies ProgressProfile access |layout|::IssuedBy<|reflect|::callable(Grants::grant)>;
 public boundary trait Grants {
     machine grant(value: u64) -> Token reaches none ensures result in Token::Fair;
 }

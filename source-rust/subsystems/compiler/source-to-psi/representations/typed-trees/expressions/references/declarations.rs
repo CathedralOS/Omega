@@ -174,7 +174,9 @@ pub(super) fn visit_declarations_with_sidecars(
             visit_type_reference(program, retained, *argument);
         }
         visit_proof_facts(program, retained, domain.facts);
-        visit_domain_establishment_routes(retained, &domain.establishment_routes);
+        if let crate::source_state::domain::DomainIssuance::Only(routes) = domain.issuance() {
+            visit_domain_establishment_routes(retained, routes);
+        }
         retained.extend(domain.content_projections.iter().copied());
         // A reached domain reaches the policy that states its issuance, as
         // it reaches its routes.

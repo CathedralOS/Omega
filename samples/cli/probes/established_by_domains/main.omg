@@ -12,6 +12,8 @@
 
 
 use {omega}/language/core/byte_observation/byte_observation.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 public domain [u8]::Utf8
 requires
     |byte_observation|::valid_utf8(@self[..]);
@@ -23,7 +25,7 @@ public data File {
 }
 
 public domain File::Writable
-established by Filesystem::open;
+access |layout|::IssuedBy<|reflect|::callable(Filesystem::open)>;
 
 public boundary trait Filesystem {
     machine open(folder: Folder, path: @[u8] in Utf8) -> File
@@ -34,7 +36,7 @@ public boundary trait Filesystem {
 }
 
 public domain Folder::Writable
-established by Desktop::choose_folder, desktop_provider_choose_folder;
+access |layout|::IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(desktop_provider_choose_folder)]>;
 
 public boundary trait Desktop {
     machine choose_folder(prompt: @[u8] in Utf8) -> Folder

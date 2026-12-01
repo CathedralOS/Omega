@@ -1,12 +1,14 @@
 // The issuer returns a qualified token. The scalar grants below establish
 // their own predicates. Each removal names the domain its value gives up.
 
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 data Token [copy] {
     value: u64;
 }
 
 domain Token::Issued
-established by TokenIssuer::issue;
+access |layout|::IssuedBy<|reflect|::callable(TokenIssuer::issue)>;
 
 trait TokenIssuer {
     machine issue(value: u64) -> Token in Issued

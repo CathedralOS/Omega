@@ -5,9 +5,11 @@ use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
-domain Region::First established by issue;
-domain Region::Second established by issue;
+domain Region::First access |layout|::IssuedBy<|reflect|::callable(issue)>;
+domain Region::Second access |layout|::IssuedBy<|reflect|::callable(issue)>;
 machine First::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
 satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
     |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,

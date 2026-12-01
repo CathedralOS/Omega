@@ -266,15 +266,19 @@ impl<'t> Program<'t> {
                 && self
                     .boundary_provider_requirement
                     .is_some_and(|(owner_trait, req_sym)| {
-                        definition.establishment_routes.iter().any(|route| {
-                            matches!(
-                                route,
-                                source_declarations::DomainEstablishmentRoute::BoundaryRequirement {
-                                    boundary_trait,
-                                    requirement,
-                                } if *boundary_trait == owner_trait && *requirement == req_sym
-                            )
-                        })
+                        matches!(
+                            definition.issuance(),
+                            crate::source_state::domain::DomainIssuance::Only(routes)
+                                if routes.iter().any(|route| {
+                                    matches!(
+                                        route,
+                                        source_declarations::DomainEstablishmentRoute::BoundaryRequirement {
+                                            boundary_trait,
+                                            requirement,
+                                        } if *boundary_trait == owner_trait && *requirement == req_sym
+                                    )
+                                })
+                        )
                     });
             let fact = (!established_by_crossing)
                 .then_some(crate::body::RuntimeMembership { subject, domain });

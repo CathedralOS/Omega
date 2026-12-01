@@ -1,7 +1,9 @@
 // A refined local in a fused helper keeps its arrival obligation in the emitted machine.
 // Expected exit: 0
 
-domain u64::Nonzero requires self > 0 established by issue;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+domain u64::Nonzero requires self > 0 access |layout|::IssuedBy<|reflect|::callable(issue)>;
 machine issue() -> u64 in Nonzero { 0u64 as +Nonzero }
 machine walk(remaining: u64) -> u64 {
     transition { _ -> next(remaining, 0) }

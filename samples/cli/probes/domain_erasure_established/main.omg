@@ -1,6 +1,8 @@
 // The issuer supplies the Issued membership that consume requires.
 // Degrees is established and removed explicitly on a separate scalar.
 
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 domain i32::Degrees;
 
 machine + Degrees::add(left: i32 in Degrees, right: i32 in Degrees) -> i32 in Degrees {
@@ -13,7 +15,7 @@ data Token {
 }
 
 domain Token::Issued
-established by TokenIssuer::issue;
+access |layout|::IssuedBy<|reflect|::callable(TokenIssuer::issue)>;
 
 trait TokenIssuer {
     machine issue(value: u64) -> Token in Issued

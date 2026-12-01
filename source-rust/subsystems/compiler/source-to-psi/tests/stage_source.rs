@@ -2627,13 +2627,114 @@ machine main() {}
     );
 }
 
+fn core_product(package: PackageKeyIdentity, source: &str) -> StageSource<'static> {
+    use std::collections::BTreeMap;
+
+    fn collect_core_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                collect_core_files(&path, out);
+            } else if path.extension().is_some_and(|ext| ext == "omg")
+                && path.file_name().is_some_and(|name| name != "build.omg")
+            {
+                out.push(path);
+            }
+        }
+    }
+
+    let core_root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../../source/library/core")
+        .canonicalize()
+        .unwrap();
+    let mut paths = Vec::new();
+    collect_core_files(&core_root, &mut paths);
+    paths.sort();
+
+    let (mut files, root) = captured(package, source);
+    let mut by_rel = BTreeMap::<String, SourceId>::new();
+    let mut core_sources = Vec::with_capacity(paths.len());
+    for path in paths {
+        let rel = path
+            .strip_prefix(&core_root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        let text = std::fs::read_to_string(&path).unwrap();
+        let id = files
+            .add_with_metadata(
+                path,
+                text.clone(),
+                core_root.clone(),
+                None,
+                SourceOrigin::Toolchain,
+            )
+            .source_id;
+        by_rel.insert(rel.clone(), id);
+        core_sources.push((rel, id, text));
+    }
+
+    let mut stage = product(files, root, package, &[]).unwrap();
+    for (_, id, _) in &core_sources {
+        stage.parsed.roots.push(*id);
+    }
+
+    let mut bind_imports = |from_rel: Option<&str>, from_id: SourceId, text: &str| {
+        for line in text.lines() {
+            let trimmed = line.trim();
+            let Some(rest) = trimmed.strip_prefix("use ") else {
+                continue;
+            };
+            let Some(stmt) = rest.strip_suffix(';') else {
+                continue;
+            };
+            let (raw_path, explicit_alias) = match stmt.split_once(" as ") {
+                Some((path, alias)) => (path.trim(), Some(alias.trim())),
+                None => (stmt.trim(), None),
+            };
+            let rel = if let Some(core_rel) = raw_path.strip_prefix("{omega}/language/core/") {
+                core_rel.to_owned()
+            } else if let Some(owner_rel) = from_rel {
+                match owner_rel.rsplit_once('/') {
+                    Some((dir, _)) => format!("{dir}/{raw_path}"),
+                    None => raw_path.to_owned(),
+                }
+            } else {
+                continue;
+            };
+            let Some(&target_id) = by_rel.get(&rel) else {
+                continue;
+            };
+            let alias = explicit_alias.unwrap_or_else(|| {
+                Path::new(&rel)
+                    .file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .unwrap()
+            });
+            stage
+                .parsed
+                .imports
+                .push(SourceScopedTopLevelBinding::file_import(
+                    from_id, target_id, alias,
+                ));
+        }
+    };
+    bind_imports(None, root, source);
+    for (rel, id, text) in &core_sources {
+        bind_imports(Some(rel), *id, text);
+    }
+    stage
+}
+
 #[test]
 fn routed_membership_tests_require_evidence_for_the_completed_operand() {
     let package = PackageKeyIdentity::from_digest([0x76; 32]).unwrap();
     for (declaration, carrier) in [("", "u32"), ("data Word { bits: u32; }", "Word")] {
         let definitions = format!(
-            "{declaration}
-             domain {carrier}::Stamp established by issue;
+            "use {{omega}}/language/core/layout.omg as layout;
+             use {{omega}}/language/core/reflect/reflect.omg as reflect;
+             {declaration}
+             domain {carrier}::Stamp access |layout|::IssuedBy<|reflect|::callable(issue)>;
              machine issue(x: {carrier}) -> {carrier} ensures result in Stamp {{
                  let held: {carrier} in Stamp = x as +Stamp;
                  held as -Stamp
@@ -2662,8 +2763,7 @@ fn routed_membership_tests_require_evidence_for_the_completed_operand() {
                 "{definitions}
                 machine test(x: {carrier}{qualifier}, y: {carrier}) -> bool {{ {body} }}"
             );
-            let (files, root) = captured(package, &source);
-            let result = compile(product(files, root, package, &[]).unwrap(), None);
+            let result = compile(core_product(package, &source), None);
             if accepts {
                 result.expect("the operand carries authorized provenance");
             } else {
@@ -2685,13 +2785,14 @@ fn routed_membership_tests_preserve_the_domain_index() {
     for (declaration, carrier) in [("", "u64"), ("data Word { bits: u64; }", "Word")] {
         for index in [7, 8] {
             let source = format!(
-                "{declaration}
-                 domain<const N: u64> {carrier}::Stamp<N> established by issue;
+                "use {{omega}}/language/core/layout.omg as layout;
+                 use {{omega}}/language/core/reflect/reflect.omg as reflect;
+                 {declaration}
+                 domain<const N: u64> {carrier}::Stamp<N> access |layout|::IssuedBy<|reflect|::callable(issue)>;
                  machine issue(x: {carrier}) -> {carrier} in Stamp<8> {{ x as +Stamp<8> }}
                  machine test(x: {carrier} in Stamp<8>) -> bool {{ x in Stamp::<{index}> }}"
             );
-            let (files, root) = captured(package, &source);
-            let result = compile(product(files, root, package, &[]).unwrap(), None);
+            let result = compile(core_product(package, &source), None);
             if index == 8 {
                 result.expect("the qualified formal and the test use the same application");
             } else {
@@ -2710,9 +2811,11 @@ fn routed_membership_tests_preserve_the_domain_index() {
 #[test]
 fn removing_a_domain_from_an_owned_argument_preserves_its_callers_other_field() {
     let package = PackageKeyIdentity::from_digest([0x65; 32]).unwrap();
-    let source = "data Cell [linear] { n: u64; }
-domain Cell::Granted established by issue;
-domain Cell::Vacant established by issue;
+    let source = "use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Cell [linear] { n: u64; }
+domain Cell::Granted access |layout|::IssuedBy<|reflect|::callable(issue)>;
+domain Cell::Vacant access |layout|::IssuedBy<|reflect|::callable(issue)>;
 data Vacant = Cell in Cell::Granted & Cell::Vacant;
 data Pair [linear] { taken: Vacant; rest: Vacant; }
 data Wrapped [linear] { used: Cell in Cell::Granted; }
@@ -2721,8 +2824,7 @@ machine issue(v: Cell) -> Vacant { v as +Cell::Granted +Cell::Vacant }
 machine take(v: Vacant) -> Wrapped { Wrapped { used: v as =Cell::Granted -Cell::Vacant } }
 machine carry(pair: Pair) -> Output { Output { used: take(pair.taken), rest: pair.rest } }
 machine main() {}";
-    let (files, root) = captured(package, source);
-    let artifact = source_compiler::inspect(product(files, root, package, &[]).unwrap(), "carry")
+    let artifact = source_compiler::inspect(core_product(package, source), "carry")
         .expect("the caller retains the unpassed field and both of its domains");
     let bytes = artifact.to_bytes();
     let reopened = terminal_codec::CanonicalTerminalArtifact::from_bytes(&bytes)
@@ -2733,8 +2835,7 @@ machine main() {}";
         "taken: Vacant; rest: Vacant;",
         "taken: Vacant; rest: Cell in Cell::Vacant;",
     );
-    let (files, root) = captured(package, &missing_grant);
-    let errors = source_compiler::inspect(product(files, root, package, &[]).unwrap(), "carry")
+    let errors = source_compiler::inspect(core_product(package, &missing_grant), "carry")
         .expect_err("the caller must supply the grant on the second field itself");
     assert!(
         errors
@@ -2801,4 +2902,152 @@ fn a_bounded_addend_extends_a_scaled_count() {
             .contains("cannot prove requires contract for call accept")),
         "{errors:?}"
     );
+}
+
+#[test]
+fn issued_by_supports_boundary_crossing_direct_conformer_and_lifetime_callable_issuers() {
+    let package = PackageKeyIdentity::from_digest([0x79; 32]).unwrap();
+
+    // 1. Boundary provider crossing under IssuedByAny (positive + negative twin).
+    let boundary_source = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+public data Folder {}
+public domain Folder::Writable
+access |layout|::IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(provider_choose)]>;
+public boundary trait Desktop {
+    machine choose_folder() -> Folder
+    ensures result in Folder::Writable
+    reaches Desktop;
+}
+machine provider_choose() -> Folder
+satisfies Desktop::choose_folder
+ensures result in Folder::Writable {
+    Folder {}
+}
+machine main() {}
+"#;
+    compile(core_product(package, boundary_source), None)
+        .expect("boundary provider crossing should establish IssuedByAny boundary route");
+    let unrouted_boundary = boundary_source.replace(
+        "IssuedByAny<2, [|reflect|::callable(Desktop::choose_folder), |reflect|::callable(provider_choose)]>",
+        "IssuedBy<|reflect|::callable(provider_choose)>",
+    );
+    let errors = compile(core_product(package, &unrouted_boundary), None)
+        .expect_err("boundary provider without boundary route must not establish on crossing");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("normal completion")),
+        "{errors:?}"
+    );
+
+    // 2. Direct machine conformer (`satisfies Trait::req`) under IssuedBy (positive + negative twin).
+    let conformer_source = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Token { value: u64; }
+domain Token::Issued
+access |layout|::IssuedBy<|reflect|::callable(TokenIssuer::issue)>;
+trait TokenIssuer {
+    machine issue(value: u64) -> Token in Issued
+    ensures result in Token::Issued;
+}
+machine issue(value: u64) -> Token in Issued
+satisfies TokenIssuer::issue
+ensures result in Token::Issued {
+    Token { value: value } as +Issued
+}
+machine main() -> u64 {
+    let token: Token in Issued = issue(41);
+    token.value
+}
+"#;
+    compile(core_product(package, conformer_source), None)
+        .expect("standalone satisfies conformer should authorize CheckedRequirement issuance");
+    let non_conformer = conformer_source.replace("satisfies TokenIssuer::issue\n", "");
+    let errors = compile(core_product(package, &non_conformer), None)
+        .expect_err("non-conformer machine must be refused on CheckedRequirement issuance");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("establishment routes")),
+        "{errors:?}"
+    );
+
+    // 3. Bare lifetime-parameterized callable in IssuedBy (positive + negative twin).
+    let lifetime_source = r#"
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+data Handle { value: u64; }
+data HandleView<'owner> { value: @'owner u64; }
+domain HandleView::OpenView
+access |layout|::IssuedBy<|reflect|::callable(borrow_handle)>;
+machine borrow_handle<'owner>(handle: @'owner Handle) -> HandleView<'owner> in OpenView {
+    HandleView { value: @handle.value } as +OpenView
+}
+machine observe(view: HandleView in OpenView) -> u64 { $view.value }
+machine main() -> u64 {
+    let handle: Handle = Handle { value: 41 };
+    observe(borrow_handle(@handle))
+}
+"#;
+    compile(core_product(package, lifetime_source), None)
+        .expect("bare lifetime-parameterized callable should authorize IssuedBy");
+    let forged_view = lifetime_source.replace(
+        "observe(borrow_handle(@handle))",
+        "let forged: HandleView in OpenView = HandleView { value: @handle.value } as +OpenView; observe(forged)",
+    );
+    let errors = compile(core_product(package, &forged_view), None)
+        .expect_err("non-issuer forging a lifetime-parameterized IssuedBy domain must fail");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("establishment routes")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn migrated_issued_by_probes_compile_cleanly() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .nth(4)
+        .expect("workspace root");
+    for (index, probe) in [
+        "samples/cli/probes/established_by_domains/main.omg",
+        "samples/cli/probes/domain_erasure_established/main.omg",
+        "samples/cli/probes/domain_grant_erasure/main.omg",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let package = PackageKeyIdentity::from_digest([0x80 + index as u8; 32]).unwrap();
+        let source = std::fs::read_to_string(root.join(probe))
+            .unwrap_or_else(|error| panic!("read {probe}: {error}"));
+        compile(core_product(package, &source), None)
+            .unwrap_or_else(|errors| panic!("probe {probe} failed: {errors:?}"));
+    }
+    for (index, probe) in [
+        "samples/cli/probes/borrowed_handle/main.omg",
+        "samples/cli/probes/borrowed_stream_window/main.omg",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let package = PackageKeyIdentity::from_digest([0x90 + index as u8; 32]).unwrap();
+        let source = std::fs::read_to_string(root.join(probe))
+            .unwrap_or_else(|error| panic!("read {probe}: {error}"));
+        if let Err(errors) = compile(core_product(package, &source), None) {
+            assert!(
+                !errors.iter().any(|error| {
+                    error.message.contains("access policy")
+                        || error.message.contains("callable description")
+                        || error.message.contains("authorized issuer")
+                        || error.message.contains("access caller")
+                }),
+                "probe {probe} still hit an issuance/access-policy error: {errors:?}"
+            );
+        }
+    }
 }

@@ -894,8 +894,12 @@ fn service_progress_establishment_routes(
         domain.classification,
         Some(language_core::DomainClassification::ProgressProfile)
     );
-    let mut routes = domain
-        .establishment_routes
+    let routes_slice = match domain.issuance() {
+        crate::source_state::domain::DomainIssuance::Only(routes) => routes,
+        crate::source_state::domain::DomainIssuance::Unrestricted
+        | crate::source_state::domain::DomainIssuance::Planned(_) => &[],
+    };
+    let mut routes = routes_slice
         .iter()
         .filter(|route| {
             !matches!(
@@ -1038,18 +1042,35 @@ fn for_each_establishing_domain<'scope, Visitor>(
                 let TypeConstraintNode::Domain(domain) = constraint else {
                     continue;
                 };
-                if domain.symbol.is_valid()
-                    && domain.establishment_routes.iter().any(|route| {
-                        matches!(
-                            route,
-                            source_declarations::DomainEstablishmentRoute::BoundaryRequirement {
-                                boundary_trait: route_trait,
-                                requirement: route_requirement,
-                            } if *route_trait == boundary_trait && *route_requirement == requirement
-                        )
-                    })
-                {
-                    visit(subject, domain);
+                if domain.symbol.is_valid() {
+                    let authorizes =
+                        |routes: &[source_declarations::DomainEstablishmentRoute]| {
+                            routes.iter().any(|route| {
+                            matches!(
+                                route,
+                                source_declarations::DomainEstablishmentRoute::BoundaryRequirement {
+                                    boundary_trait: route_trait,
+                                    requirement: route_requirement,
+                                } if *route_trait == boundary_trait && *route_requirement == requirement
+                            )
+                        })
+                        };
+                    let established = match program
+                        .domain_definition(domain.symbol)
+                        .map(|definition| definition.issuance())
+                    {
+                        Some(crate::source_state::domain::DomainIssuance::Only(routes)) => {
+                            authorizes(routes)
+                        }
+                        Some(
+                            crate::source_state::domain::DomainIssuance::Unrestricted
+                            | crate::source_state::domain::DomainIssuance::Planned(_),
+                        ) => false,
+                        None => authorizes(&domain.establishment_routes),
+                    };
+                    if established {
+                        visit(subject, domain);
+                    }
                 }
             }
         }

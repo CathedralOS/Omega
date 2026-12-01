@@ -257,19 +257,40 @@ impl<'t> Program<'t> {
         } else {
             machine.contracts
         };
-        let read = self.contract(
-            id,
-            state.symbol,
-            state.parameters,
-            state.return_type,
-            contracts,
-            Declarer::Machine {
-                declares_no_crash_route: machine.declares_no_crash_route,
-                is_public: machine.is_public,
-            },
-            &binders,
-            &[],
-        );
+        let conformer_requirement = self
+            .conformer_requirement(id, machine)?
+            .map(|(_, requirement)| requirement.symbol);
+        let read = if let Some(requirement) = conformer_requirement {
+            self.with_boundary_provider_requirement(requirement, |program| {
+                program.contract(
+                    id,
+                    state.symbol,
+                    state.parameters,
+                    state.return_type,
+                    contracts,
+                    Declarer::Machine {
+                        declares_no_crash_route: machine.declares_no_crash_route,
+                        is_public: machine.is_public,
+                    },
+                    &binders,
+                    &[],
+                )
+            })
+        } else {
+            self.contract(
+                id,
+                state.symbol,
+                state.parameters,
+                state.return_type,
+                contracts,
+                Declarer::Machine {
+                    declares_no_crash_route: machine.declares_no_crash_route,
+                    is_public: machine.is_public,
+                },
+                &binders,
+                &[],
+            )
+        };
         self.reading_template = None;
         let (mut signature, mut names) = read?;
         if !synthetic_width_values.is_empty() {

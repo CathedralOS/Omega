@@ -2182,8 +2182,10 @@ fn a_supplier_exports_one_record_without_selecting_it_for_local_calls() {
     std::fs::write(
         tmp.path().join("main.omg"),
         r#"
+        use {omega}/language/core/layout.omg as layout;
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         public data Ticket { number: u64; }
-        public domain Ticket::Issued established by issue;
+        public domain Ticket::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
         public machine issue(ticket: Ticket) -> Ticket in Issued { ticket as +Issued }
         public boundary trait Reading {
             machine value(spare: Ticket, checked: Ticket) -> u64
