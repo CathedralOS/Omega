@@ -318,6 +318,21 @@ pub fn validate_boundary_callable(
                 let preparation = owned_activation::preparation_for(module, boundary)?;
                 owned_activation::resume_shape(module, boundary, preparation)?;
             }
+            ActivationOperation::ParkShared | ActivationOperation::ParkMutable => {
+                owned_activation::lease_park_shape(module, boundary)?;
+            }
+            ActivationOperation::OpenLease => {
+                let preparation = owned_activation::preparation_for(module, boundary)?;
+                owned_activation::open_lease_shape(module, boundary, preparation)?;
+            }
+            ActivationOperation::LeaseGet | ActivationOperation::LeaseGetMutable => {
+                let preparation = owned_activation::preparation_for(module, boundary)?;
+                owned_activation::lease_get_shape(module, boundary, preparation)?;
+            }
+            ActivationOperation::ResumeLease => {
+                let preparation = owned_activation::preparation_for(module, boundary)?;
+                owned_activation::resume_lease_shape(module, boundary, preparation)?;
+            }
         }
     }
     if checked.execution == terminal_psi::CheckedBoundaryExecution::LayoutTargetFacts {

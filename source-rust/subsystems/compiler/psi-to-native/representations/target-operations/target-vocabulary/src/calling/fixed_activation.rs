@@ -58,6 +58,34 @@ pub enum FixedActivationAction {
         /// The unaffected parked owner, permit and proposed value.
         mismatch: FixedCase<3>,
     },
+    ParkLease {
+        mode: u8,
+        anchor: FixedField,
+        payload_type: terminal_psi::TerminalIdentityIndex,
+        reply_type: terminal_psi::TerminalIdentityIndex,
+        reply_bytes: u32,
+    },
+    OpenLease {
+        worker: MachineId,
+        mode: u8,
+        anchor: FixedField,
+        payload_type: terminal_psi::TerminalIdentityIndex,
+        reply_type: terminal_psi::TerminalIdentityIndex,
+        tag: FixedField,
+        leased: FixedCase<1>,
+        mismatch: FixedCase<2>,
+    },
+    LeaseGet {
+        worker: MachineId,
+        mutable_access: bool,
+    },
+    ResumeLease {
+        worker: MachineId,
+        mode: u8,
+        payload_type: terminal_psi::TerminalIdentityIndex,
+        reply_type: terminal_psi::TerminalIdentityIndex,
+        reply_bytes: u32,
+    },
 }
 
 impl FixedActivationAction {
@@ -77,6 +105,18 @@ impl FixedActivationAction {
             Self::Step { .. } => ActivationOperation::StepFixed,
             Self::Park { .. } => ActivationOperation::Park,
             Self::Resume { .. } => ActivationOperation::Resume,
+            Self::ParkLease { mode: 1, .. } => ActivationOperation::ParkShared,
+            Self::ParkLease { .. } => ActivationOperation::ParkMutable,
+            Self::OpenLease { .. } => ActivationOperation::OpenLease,
+            Self::LeaseGet {
+                mutable_access: false,
+                ..
+            } => ActivationOperation::LeaseGet,
+            Self::LeaseGet {
+                mutable_access: true,
+                ..
+            } => ActivationOperation::LeaseGetMutable,
+            Self::ResumeLease { .. } => ActivationOperation::ResumeLease,
         }
     }
 }
@@ -95,6 +135,12 @@ impl FixedActivationBinding {
             ActivationOperation::StepFixed => 1,
             ActivationOperation::Park => 2,
             ActivationOperation::Resume => 3,
+            ActivationOperation::ParkShared => 4,
+            ActivationOperation::ParkMutable => 5,
+            ActivationOperation::OpenLease => 6,
+            ActivationOperation::LeaseGet => 7,
+            ActivationOperation::LeaseGetMutable => 8,
+            ActivationOperation::ResumeLease => 9,
         });
     }
 }
@@ -189,6 +235,62 @@ impl FixedActivationCall {
                 field(bytes, tag);
                 case(bytes, ready);
                 case(bytes, mismatch);
+            }
+            Action::ParkLease {
+                mode,
+                anchor,
+                payload_type,
+                reply_type,
+                reply_bytes,
+            } => {
+                bytes.push(4);
+                bytes.push(mode);
+                field(bytes, anchor);
+                bytes.extend_from_slice(&payload_type.0.to_le_bytes());
+                bytes.extend_from_slice(&reply_type.0.to_le_bytes());
+                bytes.extend_from_slice(&reply_bytes.to_le_bytes());
+            }
+            Action::OpenLease {
+                worker,
+                mode,
+                anchor,
+                payload_type,
+                reply_type,
+                tag,
+                leased,
+                mismatch,
+            } => {
+                bytes.push(5);
+                bytes.extend_from_slice(&worker.get().to_le_bytes());
+                bytes.push(mode);
+                field(bytes, anchor);
+                bytes.extend_from_slice(&payload_type.0.to_le_bytes());
+                bytes.extend_from_slice(&reply_type.0.to_le_bytes());
+                field(bytes, tag);
+                case(bytes, leased);
+                case(bytes, mismatch);
+            }
+            Action::LeaseGet {
+                worker,
+                mutable_access,
+            } => {
+                bytes.push(6);
+                bytes.extend_from_slice(&worker.get().to_le_bytes());
+                bytes.push(u8::from(mutable_access));
+            }
+            Action::ResumeLease {
+                worker,
+                mode,
+                payload_type,
+                reply_type,
+                reply_bytes,
+            } => {
+                bytes.push(7);
+                bytes.extend_from_slice(&worker.get().to_le_bytes());
+                bytes.push(mode);
+                bytes.extend_from_slice(&payload_type.0.to_le_bytes());
+                bytes.extend_from_slice(&reply_type.0.to_le_bytes());
+                bytes.extend_from_slice(&reply_bytes.to_le_bytes());
             }
         }
     }

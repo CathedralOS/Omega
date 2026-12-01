@@ -122,6 +122,12 @@ pub enum ActivationOperation {
     Prepare,
     StepFixed,
     Resume,
+    ParkShared,
+    ParkMutable,
+    OpenLease,
+    LeaseGet,
+    LeaseGetMutable,
+    ResumeLease,
 }
 
 /// The checked packed-integer instructions. Each one is the contract of one
@@ -1152,6 +1158,42 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "resume",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::Resume),
+    ),
+    row(
+        "activation.omg",
+        "park_shared",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::ParkShared),
+    ),
+    row(
+        "activation.omg",
+        "park_mutable",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::ParkMutable),
+    ),
+    row(
+        "activation.omg",
+        "open_lease",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::OpenLease),
+    ),
+    row(
+        "activation.omg",
+        "lease_get",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGet),
+    ),
+    row(
+        "activation.omg",
+        "lease_get_mutable",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGetMutable),
+    ),
+    row(
+        "activation.omg",
+        "resume_lease",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::ResumeLease),
     ),
     row(
         "provider.omg",

@@ -292,29 +292,57 @@ where
         if self.slot_kind == kernel::DescriptorSlotKind::References
             && let abstract_operations::AbstractBoundaryResult::Structural(result) = result
             && let Some(declaration) = self.boundaries.iter().find(|row| row.id == boundary)
-            && declaration.declaration.as_ref().is_some_and(|head| {
+        {
+            if declaration.declaration.as_ref().is_some_and(|head| {
                 head.execution.placement_operation()
                     == Some(terminal_psi::TerminalAccessLifecycleOperation::View)
-            })
-            && let Some((path, carrier)) =
+            }) && let Some((path, carrier)) =
                 terminal_semantics::access_view_reference_slot(self.types, result.structural_type)
-        {
-            self.graph.originations.entry(position).or_default().push((
-                descriptor_location(
-                    self.types,
-                    result.place,
-                    result.structural_type,
-                    &path,
-                    None,
-                )?,
-                kernel::DescriptorCallOrigin::AccessFormation {
-                    machine: self.function.machine,
-                    operation: operation.psi_operation()?,
-                    place: result.place,
-                    carrier,
-                    projection: Projection::new(&[]),
-                },
-            ));
+            {
+                self.graph.originations.entry(position).or_default().push((
+                    descriptor_location(
+                        self.types,
+                        result.place,
+                        result.structural_type,
+                        &path,
+                        None,
+                    )?,
+                    kernel::DescriptorCallOrigin::AccessFormation {
+                        machine: self.function.machine,
+                        operation: operation.psi_operation()?,
+                        place: result.place,
+                        carrier,
+                        projection: Projection::new(&[]),
+                    },
+                ));
+            } else if declaration.declaration.as_ref().is_some_and(|head| {
+                matches!(
+                    head.execution,
+                    terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                        language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                            | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                    )
+                )
+            }) && let Some(terminal_psi::StructuralTypeShape::Reference {
+                referent: carrier,
+                ..
+            }) = self
+                .types
+                .iter()
+                .find(|row| row.id == result.structural_type)
+                .map(|row| &row.shape)
+            {
+                self.graph.originations.entry(position).or_default().push((
+                    DescriptorLocation::whole(result.place),
+                    kernel::DescriptorCallOrigin::AccessFormation {
+                        machine: self.function.machine,
+                        operation: operation.psi_operation()?,
+                        place: result.place,
+                        carrier: *carrier,
+                        projection: Projection::new(&[]),
+                    },
+                ));
+            }
         }
         let mut declarations = self
             .boundaries
@@ -341,7 +369,22 @@ where
             ),
             _ => false,
         };
+        let is_lease_get = self
+            .boundaries
+            .iter()
+            .find(|row| row.id == boundary)
+            .and_then(|decl| decl.declaration.as_ref())
+            .is_some_and(|head| {
+                matches!(
+                    head.execution,
+                    terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                        language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                            | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                    )
+                )
+            });
         let preserved = preserved
+            || is_lease_get
             || (self.slot_kind.tracks_references()
                 && (self.preserves_boundary)(self.function, node));
         if !preserved {
@@ -360,6 +403,13 @@ where
                 && declaration.declaration.as_ref().is_some_and(|head| {
                     head.execution.placement_operation()
                         == Some(terminal_psi::TerminalAccessLifecycleOperation::View)
+                        || matches!(
+                            head.execution,
+                            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                                language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                    | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                            )
+                        )
                 }))
         {
             kernel::insert_invocation(

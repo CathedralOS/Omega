@@ -294,6 +294,28 @@ impl BoundaryNamespace {
                     // The checked case transfer preserves the original backing. A
                     // general provider cannot describe the hidden owner as a result leaf.
                     None
+                } else if matches!(
+                    execution,
+                    terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                        language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                            | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                    )
+                ) {
+                    let access = if execution
+                        == terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                            language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
+                        ) {
+                        terminal_psi::StructuralAccess::MutableBorrow
+                    } else {
+                        terminal_psi::StructuralAccess::SharedBorrow
+                    };
+                    Some(vec![terminal_psi::DeclaredResultLifetime {
+                        inputs: vec![terminal_psi::BoundaryLifetimeDependency::Referent {
+                            argument_index: 0,
+                            access,
+                        }],
+                        results: vec![Vec::new()],
+                    }])
                 } else {
                     Some(
                         reader
@@ -391,14 +413,21 @@ impl BoundaryNamespace {
                             .method_arguments(&mut qualifications.identities),
                     }
                 };
-            let reference_outputs = reader
-                .declared_reference_outputs(
-                    context,
-                    &source.signature,
-                    &module.types.structural_types,
-                    &header.structural_parameters,
-                )
-                .map_err(refusal)?;
+            let reference_outputs = if execution
+                == CheckedBoundaryExecution::OwnedActivation(
+                    language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
+                ) {
+                Vec::new()
+            } else {
+                reader
+                    .declared_reference_outputs(
+                        context,
+                        &source.signature,
+                        &module.types.structural_types,
+                        &header.structural_parameters,
+                    )
+                    .map_err(refusal)?
+            };
             let installation_bound = reader
                 .typed
                 .trait_machine_signature(source.source)

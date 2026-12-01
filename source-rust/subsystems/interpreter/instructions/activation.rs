@@ -93,12 +93,19 @@ pub(crate) fn publication_slot(
     })
 }
 
+pub(crate) struct ParkedLease {
+    pub(crate) mode: terminal_semantics::calls::owned_activation::LeaseMode,
+    pub(crate) payload_type: std::sync::Arc<str>,
+    pub(crate) referent: Option<crate::storage::reference::ReferenceReferent>,
+}
+
 /// Only the execution owner holds this state. Reporting the suspension or
 /// comparing a mismatched permit never consumes the producer or its reply.
 pub(crate) struct ParkedActivation {
     pub(crate) suspension: TerminalSuspension,
     slot: ScalarStorageAddress,
     reply_type: std::sync::Arc<str>,
+    pub(crate) lease: Option<ParkedLease>,
 }
 
 /// Only the driver stepping a child supplies this output. A plain entry
@@ -108,6 +115,7 @@ pub(crate) enum StepControl {
     #[default]
     Running,
     Waiting(Box<ParkedActivation>),
+    Leased(Box<ParkedActivation>),
     Answered(Box<(TerminalSuspension, TransferredReply)>),
 }
 
@@ -125,6 +133,26 @@ impl StepControl {
             suspension,
             slot,
             reply_type,
+            lease: None,
+        }));
+        Ok(())
+    }
+
+    pub(crate) fn park_with_lease(
+        &mut self,
+        suspension: TerminalSuspension,
+        slot: ScalarStorageAddress,
+        reply_type: std::sync::Arc<str>,
+        lease: ParkedLease,
+    ) -> Result<(), TerminalInterpretError> {
+        if !matches!(self, Self::Running) {
+            return Err(crate::boundary::errors::malformed());
+        }
+        *self = Self::Waiting(Box::new(ParkedActivation {
+            suspension,
+            slot,
+            reply_type,
+            lease: Some(lease),
         }));
         Ok(())
     }
@@ -142,7 +170,7 @@ impl StepControl {
         let Self::Waiting(waiting) = self else {
             return Ok(false);
         };
-        if !waiting.accepts(occurrence, slot, reply_type) {
+        if waiting.lease.is_some() || !waiting.accepts(occurrence, slot, reply_type) {
             return Ok(false);
         }
         let answer = transfer(sender)?;
@@ -150,10 +178,59 @@ impl StepControl {
         Ok(true)
     }
 
+    pub(crate) fn open_lease(
+        &mut self,
+        occurrence: &TerminalSuspension,
+        slot: &ScalarStorageAddress,
+        mode: terminal_semantics::calls::owned_activation::LeaseMode,
+        payload_type: &str,
+        reply_type: &str,
+    ) -> bool {
+        let Self::Waiting(waiting) = self else {
+            return false;
+        };
+        let matches = waiting.accepts(occurrence, slot, reply_type)
+            && waiting.lease.as_ref().is_some_and(|lease| {
+                lease.mode == mode && lease.payload_type.as_ref() == payload_type
+            });
+        if !matches {
+            return false;
+        }
+        let Self::Waiting(parked) = std::mem::take(self) else {
+            unreachable!()
+        };
+        *self = Self::Leased(parked);
+        true
+    }
+
+    pub(crate) fn answer_lease<S>(
+        &mut self,
+        mode: terminal_semantics::calls::owned_activation::LeaseMode,
+        payload_type: &str,
+        reply_type: &str,
+        sender: &mut S,
+        transfer: impl FnOnce(&mut S) -> Result<TransferredReply, TerminalInterpretError>,
+    ) -> Result<bool, TerminalInterpretError> {
+        let Self::Leased(leased) = self else {
+            return Ok(false);
+        };
+        let matches = leased.reply_type.as_ref() == reply_type
+            && leased.lease.as_ref().is_some_and(|lease| {
+                lease.mode == mode && lease.payload_type.as_ref() == payload_type
+            });
+        if !matches {
+            return Ok(false);
+        }
+        let occurrence = leased.suspension.clone();
+        let answer = transfer(sender)?;
+        *self = Self::Answered(Box::new((occurrence, answer)));
+        Ok(true)
+    }
+
     pub(crate) fn stopped_at(&self) -> Option<&TerminalEffectWait> {
         match self {
             Self::Running => None,
-            Self::Waiting(parked) => Some(&parked.suspension.site),
+            Self::Waiting(parked) | Self::Leased(parked) => Some(&parked.suspension.site),
             Self::Answered(answer) => Some(&answer.0.site),
         }
     }
@@ -205,6 +282,18 @@ impl crate::engine::execution::TerminalExecution<'_> {
             ActivationOperation::Resume => {
                 return self.answer_activation(operation, boundary_declaration);
             }
+            ActivationOperation::OpenLease => {
+                return self.open_activation_lease(operation, boundary_declaration);
+            }
+            ActivationOperation::LeaseGet | ActivationOperation::LeaseGetMutable => {
+                return self.lease_get_activation(operation, boundary_declaration);
+            }
+            ActivationOperation::ResumeLease => {
+                return self.resume_activation_lease(operation, boundary_declaration);
+            }
+            ActivationOperation::ParkShared | ActivationOperation::ParkMutable => {
+                return self.park_activation_lease(operation, boundary_declaration);
+            }
             ActivationOperation::Park => {}
         }
         let owner =
@@ -221,7 +310,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
         }
         match owner {
             StepControl::Running => {}
-            StepControl::Waiting(_) => return Err(malformed()),
+            StepControl::Waiting(_) | StepControl::Leased(_) => return Err(malformed()),
             StepControl::Answered(_) => {
                 let StepControl::Answered(answer) = std::mem::take(owner) else {
                     unreachable!()

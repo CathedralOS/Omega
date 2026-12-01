@@ -110,7 +110,9 @@ pub(crate) fn provider_invocation_with_write_effect(
             &actual.path,
             None,
         ));
-        invalidates_contents |= slot_kind.may_write_indirect_contents(types, root, actual);
+        if write_effect != ProviderWriteEffect::None {
+            invalidates_contents |= slot_kind.may_write_indirect_contents(types, root, actual);
+        }
     }
     let mut effects = Vec::new();
     for (output_index, output) in declaration.reference_outputs.iter().enumerate() {

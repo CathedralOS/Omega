@@ -230,6 +230,18 @@ pub fn validate_declared_boundary_reference_outputs(
     types: &[StructuralTypeDeclaration],
     boundary: &BoundaryMachineDeclaration,
 ) -> Result<(), &'static str> {
+    if boundary.declaration.as_ref().is_some_and(|decl| {
+        decl.execution
+            == terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
+            )
+    }) {
+        return if boundary.reference_outputs.is_empty() {
+            Ok(())
+        } else {
+            Err("lease_get_mutable cannot declare writable reference outputs")
+        };
+    }
     if !crate::descriptor_results::provider_outputs_cover_writable_slots(types, boundary) {
         return Err("boundary reference parameter contract has incomplete leaf coverage");
     }

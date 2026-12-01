@@ -210,7 +210,11 @@ impl<'a> StructuralLayoutResolver<'a> {
         let mut known = declarations.map(|_, _| None);
         for home in inputs.execution_owners {
             if let Some(declaration) = declarations.get(home.ty())
-                && matches!(declaration.shape, StructuralTypeShape::BorrowingOpaque { lifetime_count } if lifetime_count.get() == 1)
+                && matches!(
+                    declaration.shape,
+                    StructuralTypeShape::BorrowingOpaque { lifetime_count }
+                        if matches!(lifetime_count.get(), 1 | 2)
+                )
                 && declaration.owns_linear_claim
                 && declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
                 && let Some(slot) = known.get_mut(home.ty())
