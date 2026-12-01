@@ -226,6 +226,30 @@ impl TypeRemap<'_, '_> {
             return;
         }
         self.types.push(reference);
+        let lifetimes = self
+            .target
+            .type_reference_table
+            .operand_lifetimes(reference);
+        if !lifetimes.is_empty() {
+            let mut changed = false;
+            let remapped_lifetimes = lifetimes
+                .iter()
+                .map(|region| {
+                    let declaration = remapped(region.declaration, self.symbols);
+                    changed |= declaration != region.declaration;
+                    crate::source_state::type_identity::LifetimeParameterIdentity {
+                        declaration,
+                        ordinal: region.ordinal,
+                    }
+                })
+                .collect::<Vec<_>>();
+            if changed {
+                let _ = self
+                    .target
+                    .type_reference_table
+                    .retain_operand_lifetimes(reference, remapped_lifetimes);
+            }
+        }
         let argument = self
             .target
             .type_reference_table

@@ -62,12 +62,32 @@ pub(super) fn signature_result_lifetimes(
             .map(AsRef::as_ref)
             .ok_or("public structural formal has no original declared type")?;
         let lane = u32::try_from(lane).map_err(|_| "public structural input roster exceeds u32")?;
+        let stored_view_carrier = module
+            .types
+            .structural_types
+            .iter()
+            .find(|decl| decl.id == formal_type)
+            .is_some_and(|decl| {
+                matches!(
+                    decl.shape,
+                    StructuralTypeShape::ElementView {
+                        access: Some(_),
+                        ..
+                    } | StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { access: Some(_) }
+                            | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                access: Some(_),
+                                ..
+                            }
+                    )
+                )
+            });
         for (lifetime, path, access, referent) in occurrences(
             module,
             formal_type,
             declared,
             lifetimes,
-            formal_access != StructuralAccess::Owned,
+            formal_access != StructuralAccess::Owned && !stored_view_carrier,
         )? {
             let input = if referent {
                 if access != formal_access {
@@ -142,6 +162,7 @@ fn occurrences(
         borrowed_formal,
         depth: 0,
         metadata_depth: 0,
+        callable_depth: 0,
         remaining: identity.len().saturating_mul(2),
         stack: Vec::new(),
         path: Vec::new(),
@@ -201,6 +222,7 @@ struct DeclaredTypeWalk<'module> {
     borrowed_formal: bool,
     depth: usize,
     metadata_depth: usize,
+    callable_depth: usize,
     remaining: usize,
     stack: Vec<(TypeForm, usize)>,
     path: Vec<StructuralPathSegment>,
@@ -247,6 +269,7 @@ impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_> {
     fn enter_type(&mut self, form: TypeForm) -> Result<(), TypeIdentityVisitError> {
         let previous = self.path.len();
         if self.metadata_depth == 0
+            && self.callable_depth == 0
             && let Some((parent, _)) = self.stack.last()
         {
             match parent {
@@ -270,6 +293,7 @@ impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_> {
             }
         }
         if self.metadata_depth == 0
+            && self.callable_depth == 0
             && matches!(
                 form,
                 TypeForm::Nominal | TypeForm::Named | TypeForm::Generic
@@ -279,29 +303,50 @@ impl TypeIdentityPackageOwnerVisitor for DeclaredTypeWalk<'_> {
                 self.module.types.structural_types.iter(),
                 self.root,
                 &self.path,
-            )
-            .ok_or(TypeIdentityVisitError::MalformedIdentity)?;
-            // A nominal application's lifetime arguments do not identify
-            // its fields. Missing declaration-owned field correspondence
-            // cannot be interpreted as an empty borrowed frontier, including
-            // behind an outer reference that stops an ordinary leaf walk.
-            if !crate::descriptors::descriptor_results::owned_shape::plain_owned_shape(
-                self.module.types.structural_types.iter(),
-                tip.id,
-            ) {
-                return Err(TypeIdentityVisitError::UnsupportedEmbeddedName);
+            );
+            let is_byte_element = tip.is_none()
+                && self.path.last() == Some(&StructuralPathSegment::AllElements)
+                && crate::runtime_structural_path_tip(
+                    self.module.types.structural_types.iter(),
+                    self.root,
+                    &self.path[..self.path.len() - 1],
+                )
+                .is_some_and(|parent| {
+                    matches!(parent.shape, StructuralTypeShape::ByteSequence(..))
+                });
+            if !is_byte_element {
+                let tip = tip.ok_or(TypeIdentityVisitError::MalformedIdentity)?;
+                // A nominal application's lifetime arguments do not identify
+                // its fields. Missing declaration-owned field correspondence
+                // cannot be interpreted as an empty borrowed frontier, including
+                // behind an outer reference that stops an ordinary leaf walk.
+                if !crate::descriptors::descriptor_results::owned_shape::plain_owned_shape(
+                    self.module.types.structural_types.iter(),
+                    tip.id,
+                ) {
+                    return Err(TypeIdentityVisitError::UnsupportedEmbeddedName);
+                }
             }
+        }
+        if form == TypeForm::Callable {
+            self.callable_depth += 1;
         }
         self.stack.push((form, previous));
         Ok(())
     }
 
-    fn leave_type(&mut self, _: TypeForm) {
+    fn leave_type(&mut self, form: TypeForm) {
+        if form == TypeForm::Callable {
+            self.callable_depth -= 1;
+        }
         let (_, previous) = self.stack.pop().expect("the canonical type walk is nested");
         self.path.truncate(previous);
     }
 
     fn schema_region(&mut self, ordinal: u32) -> Result<(), TypeIdentityVisitError> {
+        if self.callable_depth != 0 {
+            return Ok(());
+        }
         if ordinal >= self.lifetimes {
             return Err(TypeIdentityVisitError::MalformedIdentity);
         }

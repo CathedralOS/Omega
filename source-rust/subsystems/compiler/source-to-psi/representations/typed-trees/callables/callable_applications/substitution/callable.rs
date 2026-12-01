@@ -91,6 +91,18 @@ impl CallableApplication {
                 .copied()
                 .filter(|symbol| !own_symbols.contains(symbol)),
         );
+        let previous_lifetimes = std::mem::take(&mut self.lifetimes);
+        self.lifetimes.extend(
+            previous_lifetimes
+                .iter()
+                .filter(|binding| {
+                    !declared
+                        .signature
+                        .lifetime_parameters
+                        .contains(&binding.parameter)
+                })
+                .cloned(),
+        );
         let previous_owned = self.owned_signature;
         let owner = program.symbols.insert_generated_root_from(
             declared.signature.symbol,
@@ -101,6 +113,11 @@ impl CallableApplication {
         self.owned_signature = owner;
         let destination = program.runtime_callable_contracts.insert(
             crate::source_state::callable_values::RuntimeCallableContract {
+                signature: signature::StateSignature {
+                    symbol: owner,
+                    lifetime_parameters: declared.signature.lifetime_parameters.clone(),
+                    ..Default::default()
+                },
                 lexical_owner: self.symbol(declared.lexical_owner),
                 ..Default::default()
             },
@@ -112,6 +129,7 @@ impl CallableApplication {
         self.static_arguments = previous_static;
         self.symbols = previous_symbols;
         self.runtime_values = previous_runtime;
+        self.lifetimes = previous_lifetimes;
         self.owned_signature = previous_owned;
         program
             .runtime_callable_contracts
@@ -197,7 +215,7 @@ impl CallableApplication {
                     origin: binding.origin,
                 });
             }
-            let (region, substituted) =
+            let (mut region, substituted) =
                 if let Some((environment, preceding_frames)) = &self.trait_region_application {
                     environment
                         .resolved_lifetime_identity(program, region, *preceding_frames)
@@ -205,6 +223,9 @@ impl CallableApplication {
                 } else {
                     (region, false)
                 };
+            if !substituted {
+                region.declaration = self.symbol(region.declaration);
+            }
             if let Some(name) =
                 crate::source_state::type_identity::lifetime_parameter_name(program, region)
             {

@@ -114,6 +114,22 @@ pub(super) fn result_domains_retained(
     let source = accepted.source();
     let table = &source.type_reference_table;
     let mut current = reference;
+    if let TypeReferenceNode::Reference { referee, .. } = table.type_reference(current)
+        && accepted
+            .module()
+            .structural_type(result.structural_type)
+            .is_some_and(|decl| {
+                matches!(
+                    decl.shape,
+                    terminal_psi::StructuralTypeShape::ByteSequence(
+                        terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                            | terminal_psi::ByteSequenceCarrier::BoundedView { .. }
+                    )
+                )
+            })
+    {
+        current = *referee;
+    }
     let mut declared = BTreeSet::new();
     while let TypeReferenceNode::Constrained {
         base_type,

@@ -1,7 +1,9 @@
 // A selected implementation returns one of its Utf8 inputs, and the returned view keeps the Utf8 membership its consumer requires.
 // Place: match join; each row joins both inputs in a match before returning one.
 // Expected exit: 0
-public domain [u8]::Utf8 requires valid_utf8(self);
+use {omega}/language/core/byte_observation/byte_observation.omg;
+public domain [u8]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
+data PayloadWindow = machine<'input>(first: @'input [u8] in Utf8, second: @'input [u8] in Utf8) -> @'input [u8] in Utf8 reaches none;
 trait Payload {
     machine window<'input>(first: @'input [u8] in Utf8, second: @'input [u8] in Utf8) -> @'input [u8] in Utf8;
 }
@@ -24,9 +26,9 @@ Second satisfies Payload {
     }
 }
 machine classify(bytes: @[u8] in Utf8) -> u64 {
-    match bytes == "abc" {
+    match (bytes as -Utf8) == "abc" {
         true -> 3,
-        false -> accented(bytes)
+        false -> accented(bytes as -Utf8)
     }
 }
 machine accented(bytes: @[u8]) -> u64 {
@@ -36,12 +38,12 @@ machine accented(bytes: @[u8]) -> u64 {
     }
 }
 machine main() crashes? Trap {
-    let accent: @[u8] in Utf8 = "é";
-    let word: @[u8] in Utf8 = "abc";
-    let chosen_first: dyn Payload = First as dyn Payload;
-    let chosen_second: dyn Payload = Second as dyn Payload;
-    let first: u64 = classify(Payload::window(chosen_first, accent, word));
-    let second: u64 = classify(Payload::window(chosen_second, accent, word));
+    let accent: @[u8] in Utf8 = "é" as +Utf8;
+    let word: @[u8] in Utf8 = "abc" as +Utf8;
+    let chosen_first: PayloadWindow = First::window;
+    let chosen_second: PayloadWindow = Second::window;
+    let first: u64 = classify(chosen_first(accent, word));
+    let second: u64 = classify(chosen_second(accent, word));
     transition first == 2 && second == 3 {
         true -> done(),
         false -> bad()

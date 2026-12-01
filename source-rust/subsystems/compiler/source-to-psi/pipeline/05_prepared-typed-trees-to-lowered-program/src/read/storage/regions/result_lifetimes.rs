@@ -337,25 +337,6 @@ impl Frontier<'_, '_> {
                         let ValueType::Record(record, _, regions) = *parameter else {
                             return Err("borrowed slice formal lost its descriptor carrier");
                         };
-                        let tuple = self
-                            .program
-                            .region_tuple(regions)
-                            .iter()
-                            .map(|region| self.region(*region, &[]))
-                            .collect::<Checked<Option<Vec<_>>>>()?;
-                        let Some(tuple) = tuple else {
-                            return Ok(None);
-                        };
-                        let Some((outer, nested)) = tuple.split_first() else {
-                            return Err("borrowed slice formal has no declared outer region");
-                        };
-                        inputs.push((
-                            *outer,
-                            BoundaryLifetimeDependency::Referent {
-                                argument_index: lane,
-                                access,
-                            },
-                        ));
                         let source = self
                             .program
                             .data_type(self.machine, record)
@@ -366,7 +347,31 @@ impl Frontier<'_, '_> {
                                 | terminal_psi::ByteSequenceCarrier::BoundedView {
                                     access: None, ..
                                 },
-                            ) if nested.is_empty() => {
+                            ) => {
+                                let tuple = self
+                                    .program
+                                    .region_tuple(regions)
+                                    .iter()
+                                    .map(|region| self.region(*region, &[]))
+                                    .collect::<Checked<Option<Vec<_>>>>()?;
+                                let Some(tuple) = tuple else {
+                                    return Ok(None);
+                                };
+                                let Some((outer, nested)) = tuple.split_first() else {
+                                    return Err(
+                                        "borrowed slice formal has no declared outer region",
+                                    );
+                                };
+                                if !nested.is_empty() {
+                                    return Ok(None);
+                                }
+                                inputs.push((
+                                    *outer,
+                                    BoundaryLifetimeDependency::Referent {
+                                        argument_index: lane,
+                                        access,
+                                    },
+                                ));
                                 slice_handled = true;
                             }
                             StorageShape::ElementView {
@@ -374,6 +379,27 @@ impl Frontier<'_, '_> {
                                 access: None,
                                 ..
                             } => {
+                                let tuple = self
+                                    .program
+                                    .region_tuple(regions)
+                                    .iter()
+                                    .map(|region| self.region(*region, &[]))
+                                    .collect::<Checked<Option<Vec<_>>>>()?;
+                                let Some(tuple) = tuple else {
+                                    return Ok(None);
+                                };
+                                let Some((outer, nested)) = tuple.split_first() else {
+                                    return Err(
+                                        "borrowed slice formal has no declared outer region",
+                                    );
+                                };
+                                inputs.push((
+                                    *outer,
+                                    BoundaryLifetimeDependency::Referent {
+                                        argument_index: lane,
+                                        access,
+                                    },
+                                ));
                                 let mut stored = Vec::new();
                                 let mut path = vec![StructuralPathSegment::AllElements];
                                 if !self.record(*element, nested, &[], &mut path, &mut stored)? {
@@ -391,6 +417,16 @@ impl Frontier<'_, '_> {
                                 }));
                                 slice_handled = true;
                             }
+                            StorageShape::ByteSequence(
+                                terminal_psi::ByteSequenceCarrier::BorrowedView { access: Some(_) }
+                                | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                    access: Some(_),
+                                    ..
+                                },
+                            )
+                            | StorageShape::ElementView {
+                                access: Some(_), ..
+                            } => {}
                             _ => return Ok(None),
                         }
                     }

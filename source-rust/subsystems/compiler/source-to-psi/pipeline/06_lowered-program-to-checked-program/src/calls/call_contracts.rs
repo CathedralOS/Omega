@@ -524,8 +524,11 @@ fn provider_forwards_result_memberships(
             return false;
         }
         let forwarded = boundary.structural_parameters.iter().any(|formal| {
-            formal.access == terminal_psi::StructuralAccess::Owned
-                && formal.structural_type == result.structural_type
+            matches!(
+                formal.access,
+                terminal_psi::StructuralAccess::Owned
+                    | terminal_psi::StructuralAccess::SharedBorrow
+            ) && formal.structural_type == result.structural_type
                 && formal.qualifications.contains(id)
         });
         if forwarded {

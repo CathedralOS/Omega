@@ -23,8 +23,15 @@ pub(crate) fn build(
     environment: &register_environment::ValidatedTargetRegisterEnvironment,
 ) -> Result<SelectedTerminator, SelectedInstructionError> {
     let (place, placement, slot) =
-        if let Some(descriptor) = returned_descriptor(source, &returned.value) {
-            descriptor
+        if let Some((place, placement, slot)) = returned_descriptor(source, &returned.value) {
+            let slot = slot.filter(|slot| {
+                builder
+                    .transport
+                    .local_slots
+                    .iter()
+                    .any(|home| home.id == *slot)
+            });
+            (place, placement, slot)
         } else if let Some((parameter, placement)) = returned_parameter(source, &returned.value) {
             let place = parameter.semantic.place;
             let slot = selected_instructions::LocalStorageSlotId::StructuralParameter { place };
