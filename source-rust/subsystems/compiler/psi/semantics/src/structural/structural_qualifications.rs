@@ -67,6 +67,10 @@ pub enum QualificationViolation {
         machine: MachineId,
         operation: OperationId,
     },
+    Block {
+        machine: MachineId,
+        block: BlockId,
+    },
 }
 
 type Judged<T> = Result<T, StructuralQualificationError>;
@@ -308,6 +312,15 @@ impl DefaultRequirement {
     pub fn same_clause(&self, other: &Self) -> bool {
         self.carrier == other.carrier && self.origin == other.origin
     }
+
+    /// The named domain whose predicate this clause owes, or `None` when the
+    /// clause belongs to the data type's own default `requires`.
+    pub fn domain(&self) -> Option<StructuralDomainId> {
+        match self.origin {
+            DefaultClause::Domain(domain) => Some(domain),
+            DefaultClause::Type(_) => None,
+        }
+    }
 }
 
 /// A routed domain declared on a value that an operation changes in part.
@@ -403,7 +416,9 @@ mod machine_validation;
 mod operation_permissions;
 
 use access_policies::validate_access_policies;
-pub use access_policies::{same_access_policy, validate_access_policy};
+pub use access_policies::{
+    same_access_policy, validate_access_policy, validate_scalar_access_policy,
+};
 pub use caller_matching::caller_matches_machine;
 use caller_matching::{MachineCallerDescription, read_machine_caller_declaration};
 pub(crate) use default_bindings::default_domain_clause;

@@ -911,8 +911,8 @@ pub(crate) use psi_declaration_encoding::terms::proposition as proposition_wire;
 pub(crate) mod scalar_qualification_wire {
     use super::CodecError;
     use super::module_wire::declaration_wire::{
-        decode_establishment_routes, decode_required_memberships, encode_establishment_routes,
-        encode_required_memberships,
+        decode_access_policy, decode_establishment_routes, decode_required_memberships,
+        encode_access_policy, encode_establishment_routes, encode_required_memberships,
     };
     use super::wire::{Reader, Writer, require_increasing, strictly_increasing};
     use super::wire_fields::{
@@ -946,6 +946,8 @@ pub(crate) mod scalar_qualification_wire {
             => encode_required_memberships, decode_required_memberships;
         EstablishmentRoutes: Option<Vec<terminal_psi::ScalarDomainEstablishmentRoute>>
             => encode_establishment_routes, decode_establishment_routes;
+        AccessPolicy: Option<terminal_psi::StructuralDomainAccessPlan>
+            => encode_access_policy, decode_access_policy;
     }
 
     wire_enum! {
@@ -971,6 +973,7 @@ pub(crate) mod scalar_qualification_wire {
             carrier: Scalar,
             predicate: Optional<DomainPredicate>,
             establishment_routes: EstablishmentRoutes,
+            access_policy: AccessPolicy,
         }
         ReturnQualification: ScalarReturnQualification {
             machine: Id,
@@ -1156,6 +1159,7 @@ pub(crate) mod scalar_qualification_wire {
                     identity: TerminalIdentityIndex(1),
                     carrier,
                     establishment_routes: None,
+                    access_policy: None,
                 }],
                 sets: vec![ScalarQualificationSet {
                     id: set,

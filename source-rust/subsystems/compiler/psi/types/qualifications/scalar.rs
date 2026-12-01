@@ -42,6 +42,9 @@ pub struct ScalarDomainDeclaration {
     pub carrier: ScalarType,
     /// None adds no issuer restriction; Some(empty) permits nobody.
     pub establishment_routes: Option<Vec<ScalarDomainEstablishmentRoute>>,
+    /// Whole-subject access policy rules retained on this scalar domain,
+    /// independent of predicates and issuance.
+    pub access_policy: Option<super::StructuralDomainAccessPlan>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

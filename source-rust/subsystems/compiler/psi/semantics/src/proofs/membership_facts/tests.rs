@@ -83,6 +83,7 @@ fn straight_line_length_does_not_change_observations_or_retained_states() {
             predicate: None,
             establishment_routes: None,
             required_memberships: None,
+            access_policy: None,
         });
         catalog.sets.push(ScalarQualificationSet {
             id: set,
@@ -275,6 +276,7 @@ fn scalar_successor_module() -> TerminalModule {
         predicate: None,
         establishment_routes: None,
         required_memberships: Some(Vec::new()),
+        access_policy: None,
     });
     catalog.sets.push(ScalarQualificationSet {
         id: set,
@@ -436,6 +438,7 @@ fn unused_public_headers_require_a_declared_normal_subject() {
             identity: terminal_psi::TerminalIdentityIndex(1),
             carrier,
             establishment_routes: Some(Vec::new()),
+            access_policy: None,
         });
     let mut header =
         terminal_psi::MachineContract::empty(semantic_vocabulary::ContractId::new(1).unwrap());
@@ -515,6 +518,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
                 identity: terminal_psi::TerminalIdentityIndex(id as u32),
                 carrier,
                 establishment_routes: Some(Vec::new()),
+                access_policy: None,
             });
     }
     let set = semantic_vocabulary::ScalarQualificationSetId::new(1);

@@ -285,11 +285,27 @@ fn check_prepared_machine(
             types,
             ranking_bindings,
         );
+        // A call's `DataDomain` obligation asks about the storage contents after
+        // the callee returns (`domain_goal` binds at `AfterOperation`), so the
+        // callee's checked `ensures` are in scope to discharge restoration and
+        // close any open window. Entry `CallRequirement` checks still run at
+        // `row.created_at` before the call.
+        let discharge_point = match row.kind {
+            ObligationKind::DataDomain { operation, .. }
+                if tables
+                    .invocations
+                    .values()
+                    .any(|invocation| invocation.site == InvocationSite::Operation(operation)) =>
+            {
+                ProgramPoint::AfterOperation(operation)
+            }
+            _ => row.created_at,
+        };
         if can_parallelize_obligations
             && let Ok(goal) = &formed_goal
             && !matches!(goal, Proposition::DeclarationIdentity(clause) if !clause.is_float_meaning())
         {
-            parallel_obligations.push((index, obligation, row.created_at, goal.clone()));
+            parallel_obligations.push((index, obligation, discharge_point, goal.clone()));
             continue;
         }
         let verdict = formed_goal.and_then(|goal| {
@@ -301,7 +317,7 @@ fn check_prepared_machine(
                     &mut knowledge,
                     id,
                     obligation,
-                    row.created_at,
+                    discharge_point,
                     goal,
                     unreached,
                     activity,
@@ -326,7 +342,7 @@ fn check_prepared_machine(
                             tables,
                             graph,
                             storage,
-                            row.created_at,
+                            discharge_point,
                             obligation,
                             clause,
                             law_instances.instances,
@@ -341,7 +357,7 @@ fn check_prepared_machine(
                         tables,
                         graph,
                         storage,
-                        row.created_at,
+                        discharge_point,
                         obligation,
                         clause,
                         law_instances.instances,
@@ -357,7 +373,7 @@ fn check_prepared_machine(
                     graph,
                     obligation,
                     &row.kind,
-                    row.created_at,
+                    discharge_point,
                     goal.clone(),
                 )
             {
@@ -738,6 +754,7 @@ fn check_prepared_machine(
             if !earlier.initial
                 && earlier.owner == window.owner
                 && storage.open_before(references, tables, earlier, window.opened_by)?
+                && storage.open_after(references, tables, earlier, window.opened_by)?
             {
                 within = true;
                 break;

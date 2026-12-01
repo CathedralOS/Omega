@@ -245,6 +245,7 @@ fn byte_carrier_copy_refuses_a_named_domain_on_a_scalar_field() {
             required_memberships: None,
             predicate: None,
             establishment_routes: Some(Vec::new()),
+            access_policy: None,
         });
         catalog.sets.push(ScalarQualificationSet {
             id: set,

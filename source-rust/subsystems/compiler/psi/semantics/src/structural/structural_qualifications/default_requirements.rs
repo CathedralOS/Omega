@@ -241,9 +241,15 @@ impl<'a> DefaultRequirements<'a> {
                     {
                         continue;
                     }
-                    return Err(
-                        self.error("a reference display is not a lender's declared default")
-                    );
+                    // Snapshot inventory covers inline lender defaults, never a
+                    // reference display. Restoration on a partial write through
+                    // a qualified mutable reference still owes the displayed
+                    // domain's predicate.
+                    if matches!(demand, DefaultDemand::Snapshot(_)) {
+                        return Err(
+                            self.error("a reference display is not a lender's declared default")
+                        );
+                    }
                 }
                 named.push(domain.id);
             }

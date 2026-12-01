@@ -19,6 +19,7 @@ pub use nodes::{
     ParameterReferenceDescription, SchemaNode, SchemaNodeHandle, SchemaQueryAuthority, SchemaShape,
     TypeParameterDescription,
 };
+pub use symbols::BuiltinTypeAtom;
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SemanticSchemaGraph {

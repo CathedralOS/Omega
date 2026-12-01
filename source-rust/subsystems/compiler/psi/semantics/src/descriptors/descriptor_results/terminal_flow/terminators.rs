@@ -138,8 +138,9 @@ impl FlowAdapter<'_> {
         {
             *self.failure_detail =
                 Some("descriptor case terminator has no checked subject projection");
-            let subject = match self.location(*source, path, None) {
-                Some(location) => DescriptorFlowSource::Location(location),
+            let location = self.location(*source, path, None);
+            let subject = match &location {
+                Some(location) => DescriptorFlowSource::Location(location.clone()),
                 None => DescriptorFlowSource::Contents(
                     super::super::contents::descriptor_contents_query_with(
                         &self.module.types.structural_types,
@@ -151,6 +152,12 @@ impl FlowAdapter<'_> {
                     )?,
                 ),
             };
+            // Matching inspects the sum's discriminant and any bound payload
+            // fields (`domains.md`, "Governed subjects and operations").
+            step.inputs.push((
+                location,
+                Some((access_vocabulary::AccessOperation::Read, subject.clone())),
+            ));
             self.graph.case_successors.insert(
                 position,
                 cases

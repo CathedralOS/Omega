@@ -27,6 +27,9 @@ pub fn validate_access_policy(
     let carrier = module
         .structural_type(domain.carrier)
         .ok_or_else(|| error("domain access rules have no carrier declaration"))?;
+    if let StructuralTypeShape::PrimitiveScalar(scalar_carrier) = carrier.shape {
+        return validate_scalar_access_plan(module, scalar_carrier, plan);
+    }
     let owner = module
         .identities
         .text(carrier.declaration_identity)
@@ -203,6 +206,45 @@ pub fn validate_access_policy(
     for (coordinate, _) in &plan.observations {
         region(coordinate)?;
     }
+    validate_access_callers(module, plan)
+}
+
+fn scalar_type_atom(carrier: ScalarType) -> Option<schema_reflection::BuiltinTypeAtom> {
+    use schema_reflection::BuiltinTypeAtom;
+    use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, IntegerWidth};
+    match carrier {
+        ScalarType::Boolean => Some(BuiltinTypeAtom::Bool),
+        ScalarType::Integer(integer) => {
+            if integer.is_address() {
+                return (integer.sign() == IntegerSign::Unsigned)
+                    .then_some(BuiltinTypeAtom::Address);
+            }
+            let IntegerWidth::Bits(bits) = integer.width()? else {
+                return None;
+            };
+            let sign = match integer.sign() {
+                IntegerSign::Signed => numerics::integer_carrier::IntegerSign::Signed,
+                IntegerSign::Unsigned => numerics::integer_carrier::IntegerSign::Unsigned,
+            };
+            Some(BuiltinTypeAtom::Integer(
+                numerics::integer_carrier::FixedInteger::new(sign, bits.into())?,
+            ))
+        }
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Some(BuiltinTypeAtom::F32),
+        ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Some(BuiltinTypeAtom::F64),
+        ScalarType::Callable(_) => None,
+    }
+}
+
+fn validate_access_callers(
+    module: &TerminalModule,
+    plan: &terminal_psi::StructuralDomainAccessPlan,
+) -> Judged<()> {
+    let error = |detail| StructuralQualificationError {
+        violation: None,
+        machine: None,
+        detail,
+    };
     for (description, route) in plan.issuance.iter().flatten().chain(
         plan.readers
             .iter()
@@ -232,6 +274,79 @@ pub fn validate_access_policy(
         }
     }
     Ok(())
+}
+
+/// Validate a scalar domain's whole-subject access policy against its declared
+/// scalar carrier and canonical caller routes.
+pub fn validate_scalar_access_policy(
+    module: &TerminalModule,
+    domain: &terminal_psi::ScalarDomainDeclaration,
+) -> Judged<()> {
+    let Some(plan) = &domain.access_policy else {
+        return Ok(());
+    };
+    validate_scalar_access_plan(module, domain.carrier, plan)
+}
+
+fn validate_scalar_access_plan(
+    module: &TerminalModule,
+    carrier: ScalarType,
+    plan: &terminal_psi::StructuralDomainAccessPlan,
+) -> Judged<()> {
+    let error = |detail| StructuralQualificationError {
+        violation: None,
+        machine: None,
+        detail,
+    };
+    let projected = plan.clone().try_bind(
+        |(node, _)| Ok::<_, StructuralQualificationError>(node),
+        |(description, _)| Ok(description),
+    )?;
+    let normalized = access_admission::normalize_access_plan(projected.clone()).map_err(|_| {
+        error("domain access rules have invalid semantic coordinates or descriptions")
+    })?;
+    if normalized != projected {
+        return Err(error("domain access rules are not in normalized order"));
+    }
+    let expected = scalar_type_atom(carrier)
+        .ok_or_else(|| error("scalar domain access rules have an unsupported carrier"))?;
+    if plan.schema.declaration().shape != schema_reflection::SchemaShape::Primitive(expected) {
+        return Err(error(
+            "domain access schema describes another subject declaration or application",
+        ));
+    }
+    let governed = plan
+        .schema
+        .governed_fields()
+        .map_err(|_| error("domain access schema lost its complete subject field roster"))?;
+    if !governed.is_empty() || !plan.schema.declaration().members.is_empty() {
+        return Err(error(
+            "scalar domain access schema cannot declare structural members",
+        ));
+    }
+    let whole_only = |(node, path): &(
+        schema_reflection::SchemaNodeHandle,
+        Option<Vec<StructuralPathSegment>>,
+    )|
+     -> Judged<()> {
+        if *node == plan.schema.root() && path.as_deref() == Some(&[]) {
+            Ok(())
+        } else {
+            Err(error(
+                "scalar domain access rule must target only the whole subject",
+            ))
+        }
+    };
+    for (coordinate, _) in plan
+        .readers
+        .iter()
+        .chain(&plan.writers)
+        .map(|(c, _)| (c, ()))
+        .chain(plan.observations.iter().map(|(c, _)| (c, ())))
+    {
+        whole_only(coordinate)?;
+    }
+    validate_access_callers(module, plan)
 }
 
 /// Each module numbers its cases and fields independently. Compare the rules
@@ -303,6 +418,17 @@ pub(super) fn validate_access_policies(module: &TerminalModule) -> Judged<()> {
         // rules are checked below; profile observations and reach still need
         // their actual supply/lifecycle consumers.
         // Description-only plans can still be validated separately.
+        if domain.access_policy.as_ref().is_some_and(|plan| {
+            plan.requires_observation_backing() || plan.reach.services().len() != 0
+        }) {
+            return malformed(
+                None,
+                "memory access checks for these saved rules are not implemented yet",
+            );
+        }
+    }
+    for domain in &module.types.scalar_qualifications.domains {
+        validate_scalar_access_policy(module, domain)?;
         if domain.access_policy.as_ref().is_some_and(|plan| {
             plan.requires_observation_backing() || plan.reach.services().len() != 0
         }) {

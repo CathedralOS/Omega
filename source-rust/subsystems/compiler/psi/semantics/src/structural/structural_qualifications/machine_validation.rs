@@ -781,6 +781,37 @@ pub(super) fn validate_machine(
                 // A reserved home holds nothing until a store fills it; the
                 // store delivers its domains.
                 OperationKind::EstablishStructuralLocal {} => {}
+                OperationKind::EstablishPrimitiveLocal { value, .. } => {
+                    let Some(carrier) = result_type else {
+                        return malformed(id, "primitive local has no declared result carrier");
+                    };
+                    let Some(source) = crate::scalar_qualifications::values(machine)
+                        .find(|declaration| declaration.id == *value)
+                    else {
+                        return malformed(
+                            id,
+                            "primitive initializer lost its exact SSA declaration",
+                        );
+                    };
+                    let Some(expected) = crate::primitive_scalar_memberships(
+                        module.types.structural_types.iter(),
+                        module.types.structural_domains.iter(),
+                        &module.types.scalar_qualifications,
+                        carrier,
+                        source,
+                    ) else {
+                        return malformed(
+                            id,
+                            "primitive initializer lost its exact scalar membership correspondence",
+                        );
+                    };
+                    require_exact(
+                        &places,
+                        &Memberships::of(&expected, &[]),
+                        &produced,
+                        "primitive local does not preserve its initializer's exact domains",
+                    )?;
+                }
                 OperationKind::EstablishZeroedStructural {} => {
                     let carrier = result_type.ok_or(StructuralQualificationError {
                         violation: None,
