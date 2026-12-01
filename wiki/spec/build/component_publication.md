@@ -42,7 +42,11 @@ selects a satisfied requirement as an export root. Derive its export contract
 from that satisfaction and its imports from requirement calls leaving the closure. Concrete-identity edges remain inside, pull in their
 targets when legal, or reject. Duplicable immutable dependencies may be shared or
 copied. Mutable state and linear custody have one owner: fuse them above dependent
-closures or mediate them through a selected service.
+closures or mediate them through a selected service. Foreign-facing C-ABI
+shared libraries instead use `BuildProduct::SharedLibrary` and
+[`Build::export_native`](foreign_bindings.md#foreign-shared-library-exports);
+both share stage 15's PE, ELF, and Mach-O shared-image emitters through
+explicit `FinalImage` export descriptors.
 
 Closure includes implementation/helpers/stubs, constants and relocations,
 unwind/executable metadata, mutable state and continuation/frame pools,

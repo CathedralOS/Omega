@@ -30,8 +30,11 @@ support for that profile. Target-specific entry and calling-plan validation
 belongs to the selected child; [implementation availability](configuration.md#target-recognition-and-implementation-availability)
 is distinct from recognizing a binding. Unknown profiles or slots, a row
 misattributing its slot to another profile, duplicate active bindings, or a
-missing required slot reject with the relevant identity. Package/library products
-bind no roots. An explicitly artifact-only application also binds no executable roots;
+missing required slot reject with the relevant identity. Package/library products bind no roots. A `BuildProduct::SharedLibrary` binds
+Build-declared foreign exports instead of `ProgramEntry`, and each exported
+function or static callback slot enters external-root admission under
+[foreign shared-library exports](foreign_bindings.md#foreign-shared-library-exports).
+An explicitly artifact-only application also binds no executable roots;
 it must instead satisfy [required artifact completion](scoped_execution.md#staged-products-and-failure).
 Runtime-installed slots may remain open until installation validates the
 same shape, portable demands, target supply, authority, and lifecycle.

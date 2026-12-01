@@ -432,3 +432,68 @@ control state. Every hosted `ProgramEntry` ceiling and the
 ordinary boundary `StatePlan` therefore include control state, as the UEFI entry's already does; the
 hosted ABIs make these controls callee-preserved, like the callee-saved general
 registers the ceilings list.
+
+## Foreign shared-library exports
+
+Named decision: `foreign-shared-library-exports`, ratified 2026-12-01.
+
+A `BuildProduct::SharedLibrary { name }` ([project role](declarations.md#project-role))
+builds a foreign-facing shared library (Windows `.dll`, Linux `.so`, or macOS
+`.dylib`) whose exported C-ABI functions and immutable data symbols are declared
+in `build.omg` rather than through source attributes or environment variables.
+Packages keep their existing rule and bind no executable roots
+([entry roots](entry_roots.md#slots)); Omega-to-Omega component libraries keep
+`Build::export_provider` ([component publication](component_publication.md#selection-and-component-closure)).
+
+Build records each target-keyed foreign export with `Build::export_native`,
+mirroring `Build::bind_native`: the Omega side is an exact designated product
+reference, and the foreign side is a closed typed locator carrying exact
+fixed-byte `[u8; N]` wire names rather than bare strings or mangled-name
+matches.
+
+| ForeignExport case | Coordinates |
+| --- | --- |
+| `PeByName` | `export: [u8; SymbolLength]`, optional `section: [u8; SectionLength]`. |
+| `PeByOrdinal` | `ordinal: u16`, optional `export: [u8; SymbolLength]`, optional `section: [u8; SectionLength]`. |
+| `ElfVersioned` | `symbol: [u8; SymbolLength]`, `version: [u8; VersionLength]`, optional `section: [u8; SectionLength]`. |
+| `MachOSymbol` | `symbol: [u8; SymbolLength]`, optional `section: [u8; SectionLength]`. |
+
+Exported symbol names must be non-empty, NUL-free, and unique within the image
+for that target. Reflection does not derive foreign ABI symbol names
+automatically: renaming an Omega declaration must not silently change a
+published C ABI, and target-specific section placement belongs in `build.omg`
+rather than source-level section attributes.
+
+Exported functions bind a boundary requirement that owns the inbound
+[calling policy](calling_plans.md#authorship-and-evaluation),
+[boundary ABI shape](boundary_shapes.md), and [external-root](external_roots.md)
+obligations. Because a foreign host invokes the export without an Omega caller,
+the boundary must not unwind an Omega crash into foreign frames (`crashes none`
+or an explicit boundary abort policy), must establish canonical floating
+control state on entry, and must treat host-supplied pointer arguments under
+[foreign-storage custody](foreign_storage.md).
+
+Exported immutable data uses an ordinary immutable `CLayout<T>` or
+`LayoutStorage<T, Policy>` declaration ([layout plans](../layouts/plans.md#representation-applications)),
+not a new `static` keyword. The compiler evaluates the declaration once, emits
+its bytes into the target's read-only or relro section by default (`.rdata` on
+PE, `.data.rel.ro` on ELF, `__DATA_CONST,__const` on Mach-O) or into the
+Build-specified target section, and adds the symbol to the image's native
+export table (`IMAGE_EXPORT_DIRECTORY`, ELF `.dynsym`/`.gnu.hash`, or Mach-O
+export trie).
+
+When an exported `LayoutStorage` record includes
+[`PrivateCallbackSlot`](private_callbacks.md#declared-native-destinations)
+demands (for example, a C plugin descriptor struct holding function pointers
+such as CLAP's `clap_entry`), Build binds each slot to a checked inbound
+callback implementation. Native emission fills those slots at image-emission
+time with ordinary base relocations (`IMAGE_REL_BASED_DIR64` on PE,
+`R_X86_64_RELATIVE` / `R_AARCH64_RELATIVE` on ELF, chained fixups on Mach-O)
+and pins every referenced callback as a process-lifetime external root.
+
+This contract does not add ambient mutable `static` storage
+([constants](../language/constants.md#materialization)). Per-instance state in
+foreign-loaded libraries travels through the foreign API's explicit context
+pointer or explicitly provisioned capabilities, never an unchecked `.data`/`.bss`
+global slab.
+
