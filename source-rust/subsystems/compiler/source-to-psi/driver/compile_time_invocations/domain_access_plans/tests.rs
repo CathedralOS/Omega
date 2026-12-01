@@ -3323,3 +3323,259 @@ public machine main() -> u64 {
         "{text}"
     );
 }
+
+#[test]
+fn whole_subject_reader_and_writer_rules_enforce_records_sums_and_scalars() {
+    let judge = |source: &str| {
+        let typed = evaluate_domain_plans(source, "main");
+        let entries = [typed.realized_machine_named("main").unwrap().symbol];
+        let prepared = preparation::prepare_typed_trees(typed, &[], &[]).unwrap();
+        judge_lowered_source::judge_terminal_source(
+            prepared,
+            lowered_source_publication::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &entries,
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Portable,
+        )
+    };
+
+    // 1. Whole-subject reader & writer rules on a sum (discriminant match + whole replacement)
+    //    and on a record (field read/write + whole replacement + delegated helper).
+    let sum_and_record = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public data Choice {
+    case First(value: u32);
+    case Second;
+}
+public domain Choice::WholeChoice access ChoicePolicy;
+ChoicePolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(inspect_choice)]);
+        |access|::allow_writers(@mutable plan, schema, [|reflect|::callable(replace_choice)]);
+        plan
+    }
+}
+
+public machine inspect_choice(c: @Choice in WholeChoice) -> u32 {
+    match c {
+        Choice::First { value } -> value,
+        Choice::Second -> 0u32,
+    }
+}
+
+public machine replace_choice(c: @mutable Choice in WholeChoice, next: Choice in WholeChoice) {
+    $c = next;
+}
+
+public machine main() -> u32 {
+    let mutable c: Choice in WholeChoice = Choice::Second as +WholeChoice;
+    replace_choice(@mutable c, Choice::First { value: 19u32 } as +WholeChoice);
+    inspect_choice(@c)
+}
+"#;
+    let accepted = judge(sum_and_record)
+        .expect("whole-subject sum reader and writer rules must accept authorized operations");
+    let received =
+        terminal_codec::decode_module(&terminal_codec::encode_module(accepted.module()).unwrap())
+            .unwrap();
+    terminal_codec::sealing::prepare_received_execution(&received)
+        .expect("wire round-trip must preserve whole-subject sum access enforcement");
+
+    // Negative twin 1a: unauthorized discriminant match on sum rejects.
+    let denied_sum_read = sum_and_record.replace(
+        "inspect_choice(@c)",
+        "match c { Choice::First { value } -> 1u32, Choice::Second -> 0u32 }",
+    );
+    let err =
+        judge(&denied_sum_read).expect_err("unauthorized sum discriminant match must be rejected");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("this function is not allowed to read this value"),
+        "{text}"
+    );
+
+    // Negative twin 1b: unauthorized whole replacement of sum rejects.
+    let denied_sum_write = sum_and_record.replace(
+        "replace_choice(@mutable c, Choice::First { value: 19u32 } as +WholeChoice);",
+        "c = Choice::First { value: 19u32 } as +WholeChoice;",
+    );
+    let err = judge(&denied_sum_write)
+        .expect_err("unauthorized whole replacement of governed sum must be rejected");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("this function is not allowed to write this value"),
+        "{text}"
+    );
+
+    // 2. Whole-subject reader & writer rules on a scalar (`u32 in Protected`):
+    //    record field reads/writes, delegated helper, whole-record overwrite,
+    //    mutable scalar local overwrite, wire round-trip, and tampering refusal.
+    let scalar_whole = r#"
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+public domain u32::Protected access ProtectedPolicy;
+ProtectedPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan {
+        let mutable plan: |layout|::AccessPlan =
+            |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_readers(@mutable plan, schema, [|reflect|::callable(read_vault)]);
+        |access|::allow_writers(
+            @mutable plan,
+            schema,
+            [|reflect|::callable(write_vault), |reflect|::callable(replace_local)],
+        );
+        plan
+    }
+}
+
+public data Vault { secret: u32 in Protected; }
+
+machine read_helper(v: @Vault) -> u32 in Protected { v.secret }
+public machine read_vault(v: @Vault) -> u32 in Protected { read_helper(v) }
+machine write_helper(v: @mutable Vault, next: u32 in Protected) { v.secret = next; }
+public machine write_vault(v: @mutable Vault, next: u32 in Protected) {
+    write_helper(v, next);
+}
+public machine replace_local(a: u32 in Protected, b: u32 in Protected) {
+    let mutable x: u32 in Protected = a;
+    x = b;
+}
+
+public machine main() -> u32 in Protected {
+    let first: u32 in Protected = 7u32 as +Protected;
+    let second: u32 in Protected = 42u32 as +Protected;
+    let mutable vault: Vault = Vault { secret: first };
+    replace_local(first, second);
+    write_vault(@mutable vault, second);
+    read_vault(@vault)
+}
+"#;
+    let accepted = judge(scalar_whole).expect(
+        "whole-subject scalar access policy must accept authorized reads, writes, and delegation",
+    );
+    let bytes = terminal_codec::encode_module(accepted.module()).unwrap();
+    let decoded = terminal_codec::decode_module(&bytes).unwrap();
+    terminal_codec::sealing::prepare_received_execution(&decoded)
+        .expect("wire round-trip must preserve scalar access policy rules");
+
+    // Tampering with saved scalar reader or writer lists must be refused on
+    // both direct validation and received-execution admission.
+    for axis in ["read", "write"] {
+        let mut tampered = accepted.module().clone();
+        let (semantic_domain, plan) = tampered
+            .types
+            .scalar_qualifications
+            .domains
+            .iter_mut()
+            .filter_map(|domain| {
+                domain
+                    .access_policy
+                    .as_mut()
+                    .map(|plan| (domain.semantic_domain, plan))
+            })
+            .find(|(_, plan)| !plan.readers.is_empty() && !plan.writers.is_empty())
+            .expect("scalar domain retains both whole-subject rule lists");
+        let rules = if axis == "read" {
+            &mut plan.readers
+        } else {
+            &mut plan.writers
+        };
+        for (_, callers) in rules {
+            callers.clear();
+        }
+        // Keep any PrimitiveScalar structural mirror in sync with the tampered
+        // scalar policy so the wire correspondence stays intact and the access
+        // check itself refuses the unauthorized read/write.
+        for mirror in tampered
+            .types
+            .structural_domains
+            .iter_mut()
+            .filter(|domain| domain.semantic_domain == semantic_domain)
+        {
+            if let Some(plan) = mirror.access_policy.as_mut() {
+                let rules = if axis == "read" {
+                    &mut plan.readers
+                } else {
+                    &mut plan.writers
+                };
+                for (_, callers) in rules {
+                    callers.clear();
+                }
+            }
+        }
+        let expected = format!("this function is not allowed to {axis} this value");
+        let err = terminal_semantics::structural_qualifications::validate_shape(&tampered)
+            .expect_err("clearing saved scalar callers must reject");
+        assert!(err.detail.contains(&expected), "{err:?}");
+        let received =
+            terminal_codec::decode_module(&terminal_codec::encode_module(&tampered).unwrap())
+                .unwrap();
+        let err = terminal_codec::sealing::prepare_received_execution(&received)
+            .expect_err("received execution must enforce saved scalar access rules");
+        assert!(format!("{err:?}").contains(&expected), "{err:?}");
+    }
+
+    // Negative twin 2a: unauthorized read of scalar field rejects.
+    let denied_scalar_read = scalar_whole.replace("read_vault(@vault)", "vault.secret");
+    let err = judge(&denied_scalar_read)
+        .expect_err("unauthorized read of governed scalar field must reject");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("this function is not allowed to read this value"),
+        "{text}"
+    );
+
+    // Negative twin 2b: unauthorized write of scalar field rejects.
+    let denied_scalar_write = scalar_whole.replace(
+        "write_vault(@mutable vault, second);",
+        "vault.secret = second;",
+    );
+    let err = judge(&denied_scalar_write)
+        .expect_err("unauthorized write to governed scalar field must reject");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("this function is not allowed to write this value"),
+        "{text}"
+    );
+
+    // Negative twin 2c: unauthorized whole-record replacement containing governed scalar rejects.
+    let denied_whole_replace = scalar_whole.replace(
+        "write_vault(@mutable vault, second);",
+        "vault = Vault { secret: second };",
+    );
+    let err = judge(&denied_whole_replace)
+        .expect_err("unauthorized whole-record overwrite of governed scalar field must reject");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("this function is not allowed to write this value"),
+        "{text}"
+    );
+
+    // Negative twin 2d: unauthorized overwrite of mutable scalar local rejects.
+    let denied_local_write = scalar_whole.replace(
+        "let second: u32 in Protected = 42u32 as +Protected;",
+        "let mutable second: u32 in Protected = 42u32 as +Protected;\n    second = first;",
+    );
+    let err = judge(&denied_local_write)
+        .expect_err("unauthorized overwrite of governed scalar local must reject");
+    let text = diagnostics::join_messages(&err);
+    assert!(
+        text.contains("this function is not allowed to write this value"),
+        "{text}"
+    );
+}

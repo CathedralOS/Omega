@@ -232,6 +232,19 @@ pub fn decode_establishment_routes(
     Optional::<List<Route>>::read(reader)
 }
 
+pub fn encode_access_policy(
+    writer: &mut Writer,
+    policy: &Option<terminal_psi::StructuralDomainAccessPlan>,
+) -> Result<(), CodecError> {
+    Optional::<DomainAccess>::write(writer, policy)
+}
+
+pub fn decode_access_policy(
+    reader: &mut Reader<'_>,
+) -> Result<Option<terminal_psi::StructuralDomainAccessPlan>, CodecError> {
+    Optional::<DomainAccess>::read(reader)
+}
+
 /// The complete domain declaration has one encoding for artifact transport
 /// and downstream identity checks. Omitting a rule from an identity would let
 /// a changed permission reuse an earlier checked optimization unit.

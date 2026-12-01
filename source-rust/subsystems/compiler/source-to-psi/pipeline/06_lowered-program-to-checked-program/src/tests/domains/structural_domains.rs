@@ -1770,3 +1770,236 @@ machine entry() -> u32 {
         "{err:?}"
     );
 }
+
+#[test]
+fn repairs_after_partial_writes_to_qualified_locals_and_formals() {
+    // 1. Partial writes + repair on a qualified local.
+    let qualified_local = r#"
+data Pair { left: u32; right: u32; }
+domain Pair::Balanced requires embed(self.left) <= embed(self.right) + 1 && embed(self.right) <= embed(self.left) + 1;
+machine entry() -> u32 {
+    let mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
+    p.left = 10u32;
+    p.right = p.left + 1u32;
+    p.right
+}
+"#;
+    assert_unsigned_invocation(qualified_local, 11);
+    let unrepaired_local =
+        qualified_local.replace("p.right = p.left + 1u32;", "p.right = p.left + 5u32;");
+    assert!(
+        matches!(
+            checked_invocation(&unrepaired_local).unwrap(),
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+        ),
+        "unrepaired partial write on qualified local must reject"
+    );
+
+    // 2. Partial writes + repair on a qualified @mutable formal.
+    let qualified_formal = r#"
+data Pair { left: u32; right: u32; }
+domain Pair::Balanced requires embed(self.left) <= embed(self.right) + 1 && embed(self.right) <= embed(self.left) + 1;
+machine shift(p: @mutable Pair in Balanced)
+requires p.left <= 100u32 && p.right <= 100u32
+{
+    p.left = p.left + 10u32;
+    p.right = p.left + 1u32;
+}
+machine entry() -> u32 {
+    let mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
+    shift(@mutable p);
+    p.right
+}
+"#;
+    assert_unsigned_invocation(qualified_formal, 16);
+    let unrepaired_formal =
+        qualified_formal.replace("p.right = p.left + 1u32;", "p.right = p.left + 5u32;");
+    assert!(
+        matches!(
+            checked_invocation(&unrepaired_formal).unwrap(),
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+        ),
+        "unrepaired partial write on qualified formal must reject"
+    );
+
+    // 3. Partial writes + repair through a qualified local mutable reference.
+    let qualified_local_ref = r#"
+data Pair { left: u32; right: u32; }
+domain Pair::Balanced requires embed(self.left) <= embed(self.right) + 1 && embed(self.right) <= embed(self.left) + 1;
+machine shift(p: @mutable Pair in Balanced)
+requires p.left <= 100u32 && p.right <= 100u32
+{
+    let r: @mutable Pair in Balanced = p;
+    r.left = r.left + 10u32;
+    r.right = r.left + 1u32;
+}
+machine entry() -> u32 {
+    let mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
+    shift(@mutable p);
+    p.right
+}
+"#;
+    assert_unsigned_invocation(qualified_local_ref, 16);
+    let unrepaired_ref =
+        qualified_local_ref.replace("r.right = r.left + 1u32;", "r.right = r.left + 5u32;");
+    assert!(
+        matches!(
+            checked_invocation(&unrepaired_ref).unwrap(),
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+        ),
+        "unrepaired partial write through qualified local reference must reject"
+    );
+
+    // 4. Minimal p1/p2 pair: setting `right = left + 1` proves both the named
+    //    domain `Balanced` and the equivalent direct arithmetic postcondition.
+    let p1_named = r#"
+data Pair { left: u32; right: u32; }
+domain Pair::Balanced requires embed(self.left) <= embed(self.right) + 1 && embed(self.right) <= embed(self.left) + 1;
+machine step_named(p: @mutable Pair)
+requires p.left == p.right && p.left <= 100u32
+ensures p in Balanced
+{
+    p.right = p.left + 1u32;
+}
+machine step_direct(p: @mutable Pair)
+requires p.left == p.right && p.left <= 100u32
+ensures embed(p.left) <= embed(p.right) + 1 && embed(p.right) <= embed(p.left) + 1
+{
+    p.right = p.left + 1u32;
+}
+machine entry() -> u32 {
+    let mutable a: Pair = Pair { left: 5u32, right: 5u32 };
+    let mutable b: Pair = Pair { left: 5u32, right: 5u32 };
+    step_named(@mutable a);
+    step_direct(@mutable b);
+    a.right + b.right
+}
+"#;
+    assert_unsigned_invocation(p1_named, 12);
+
+    // 5. a5 repair-helper composition on both a qualified formal and a qualified
+    //    local, with an unrelated pure `reaches none` call during the open window.
+    let a5_composition = r#"
+data Pair { left: u32; right: u32; }
+domain Pair::Balanced requires embed(self.left) <= embed(self.right) + 1 && embed(self.right) <= embed(self.left) + 1;
+machine break_step(p: @mutable Pair)
+requires p.left <= 100u32
+ensures p.left <= 110u32
+{
+    p.left = p.left + 10u32;
+}
+machine repair_step(p: @mutable Pair)
+requires p.left <= 110u32
+ensures p in Balanced && p.left <= 110u32 && p.right <= 111u32
+{
+    p.right = p.left + 1u32;
+}
+machine pure_side(x: u32) -> u32
+requires x <= 100u32
+ensures result == x + 1u32
+reaches none
+{
+    x + 1u32
+}
+machine compose_formal(p: @mutable Pair in Balanced) -> u32
+requires p.left <= 50u32
+ensures p.left <= 60u32 && p.right <= 61u32 && result == 42u32
+{
+    break_step(p as -Balanced);
+    let side: u32 = pure_side(41u32);
+    repair_step(p as -Balanced);
+    side
+}
+machine entry() -> u32 {
+    let mutable p: Pair in Balanced = Pair { left: 5u32, right: 5u32 } as +Balanced;
+    let s: u32 = compose_formal(@mutable p);
+    break_step(@mutable p as -Balanced);
+    repair_step(@mutable p as -Balanced);
+    s + p.right
+}
+"#;
+    // Wait: make break_step preserve exact upper bound for compose_formal:
+    let a5_composition = a5_composition
+        .replace(
+            "ensures p.left <= 110u32",
+            "ensures p.left == old(p.left) + 10u32",
+        )
+        .replace(
+            "ensures p in Balanced && p.left <= 110u32 && p.right <= 111u32",
+            "ensures p in Balanced && p.left == old(p.left) && p.right == old(p.left) + 1u32",
+        );
+    assert_unsigned_invocation(&a5_composition, 68);
+
+    // Negative twin 5a: repair helper missing `ensures p in Balanced` rejects.
+    let missing_guarantee = a5_composition.replace(
+        "ensures p in Balanced && p.left == old(p.left) && p.right == old(p.left) + 1u32",
+        "ensures p.left == old(p.left)",
+    );
+    let missing_verdict = checked_invocation(&missing_guarantee).unwrap();
+    assert!(
+        matches!(
+            missing_verdict,
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+        ),
+        "repair helper without Balanced guarantee must reject: {missing_verdict:?}"
+    );
+
+    // Negative twin 5b: read-only observer during open window rejects.
+    let read_only_observer = a5_composition.replace(
+        "let side: u32 = pure_side(41u32);",
+        "let side: u32 = observe_pair(p as -Balanced);",
+    ) + "\nmachine observe_pair(p: @Pair) -> u32 reaches none { p.left }\n";
+    assert!(
+        matches!(
+            checked_invocation(&read_only_observer).unwrap(),
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+        ),
+        "read-only observer of broken qualified value during open window must reject"
+    );
+
+    // Negative twin 5c: boundary/capability call during open window rejects.
+    let boundary_during_window = format!(
+        "boundary trait Host {{ machine ping() -> u32 reaches Host; }}\n{}",
+        a5_composition.replace(
+            "let side: u32 = pure_side(41u32);",
+            "let side: u32 = Host::ping();",
+        )
+    );
+    assert!(
+        matches!(
+            checked_invocation(&boundary_during_window).unwrap(),
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+        ),
+        "boundary call during open domain window must reject"
+    );
+
+    // Negative twin 5d: invalid default-domain entry is never bypassed by a repair helper.
+    let default_domain_entry = r#"
+data Strict requires embed(self.left) <= embed(self.right) { left: u32; right: u32; }
+machine repair_strict(s: @mutable Strict)
+ensures embed(s.left) <= embed(s.right)
+{
+    s.right = s.left;
+}
+machine entry() -> u32 {
+    let mutable s: Strict = Strict { left: 2u32, right: 5u32 };
+    s.left = 10u32;
+    repair_strict(@mutable s);
+    s.right
+}
+"#;
+    assert!(
+        matches!(
+            checked_invocation(default_domain_entry).unwrap(),
+            RouteVerdict::Rejected { ref unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::DataDomain { .. }))
+        ),
+        "passing a value with broken default domain to a repair helper must still reject"
+    );
+}

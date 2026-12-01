@@ -249,9 +249,21 @@ impl Program<'_> {
                 let stored = slots[slot].homed
                     || slots[slot].borrowed.is_some()
                     || matches!(value_type, ValueType::Record(..));
-                // An outer scalar written by an arm needs one place visible to
-                // every incoming edge, including the edge which skips the write.
-                let slot_home = if !stored && self.block_floor.is_some_and(|floor| slot < floor) {
+                // An outer scalar written by an arm, or a mutable scalar local
+                // governed by an access policy, needs a storage home so writes
+                // pass through checked storage operations.
+                let mut governed_scalar = false;
+                if !stored {
+                    for domain in value_type.qualification().domains.members() {
+                        if self.domain_theory(id, domain)?.requires_access_retention() {
+                            governed_scalar = true;
+                            break;
+                        }
+                    }
+                }
+                let slot_home = if !stored
+                    && (self.block_floor.is_some_and(|floor| slot < floor) || governed_scalar)
+                {
                     let owner =
                         *terminal_check_tables::row(&self.symbols, id, id, Construct::Machine)?;
                     let (_, state) = self.declaration(id, owner)?;

@@ -77,6 +77,7 @@ fn module() -> TerminalModule {
                 declaration: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
                 machine_identity: TerminalIdentityIndex(3),
             }]),
+            access_policy: None,
         });
     module
         .types

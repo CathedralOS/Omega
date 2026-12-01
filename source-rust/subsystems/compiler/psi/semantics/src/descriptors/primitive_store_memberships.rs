@@ -1,4 +1,5 @@
 pub(crate) mod scalar;
+pub use scalar::lift_scalar_predicate_to_primitive_place;
 
 use crate::exactly_one::exactly_one;
 use semantic_vocabulary::{

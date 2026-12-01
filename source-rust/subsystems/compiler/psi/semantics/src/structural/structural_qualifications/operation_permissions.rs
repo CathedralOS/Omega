@@ -38,6 +38,12 @@ type Caller = (
     StructuralEstablishmentRoute,
 );
 
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum PolicyRequirement {
+    Structural(StructuralDomainId, Vec<StructuralPathSegment>),
+    Scalar(semantic_vocabulary::ScalarDomainId),
+}
+
 struct RuleJudgment<'a> {
     target: &'a Subject,
     allowed: &'a [Caller],
@@ -140,7 +146,8 @@ impl<'a> Permissions<'a> {
         machine: MachineId,
         position: DescriptorPosition,
         query: &DescriptorContentsQuery,
-        requirements: &mut Vec<(StructuralDomainId, Vec<StructuralPathSegment>)>,
+        include_contained_scalars: bool,
+        requirements: &mut Vec<PolicyRequirement>,
     ) -> Judged<()> {
         if query
             .steps
@@ -217,7 +224,114 @@ impl<'a> Permissions<'a> {
             &contract.qualifications,
             contract.projected_qualifications.iter(),
             requirements,
-        )
+        )?;
+        self.scalar_policy_requirements(
+            contract.carrier,
+            &selected,
+            include_contained_scalars,
+            requirements,
+        );
+        Ok(())
+    }
+
+    fn push_scalar_set(
+        &self,
+        set: semantic_vocabulary::ScalarQualificationSetId,
+        requirements: &mut Vec<PolicyRequirement>,
+    ) {
+        if set.is_empty() {
+            return;
+        }
+        let Some(domains) = crate::scalar_qualifications::qualification_domains(self.module, set)
+        else {
+            return;
+        };
+        for id in domains {
+            if scalar_has_operation_rules(self.module, *id) {
+                requirements.push(PolicyRequirement::Scalar(*id));
+            }
+        }
+    }
+
+    fn scalar_policy_requirements(
+        &self,
+        carrier: StructuralTypeId,
+        selected: &[StructuralPathSegment],
+        include_contained_scalars: bool,
+        requirements: &mut Vec<PolicyRequirement>,
+    ) {
+        let types = &self.module.types.structural_types;
+        if let Some(field) = crate::runtime_structural_field(types.iter(), carrier, selected) {
+            self.push_scalar_set(
+                crate::scalar_qualifications::field_qualifications(self.module, field.id),
+                requirements,
+            );
+        } else if let Some(tip) =
+            crate::runtime_structural_path_tip(types.iter(), carrier, selected)
+        {
+            match &tip.shape {
+                StructuralTypeShape::PrimitiveScalar(_) => {
+                    self.push_scalar_set(
+                        crate::scalar_qualifications::primitive_qualifications(self.module, tip.id),
+                        requirements,
+                    );
+                }
+                _ if include_contained_scalars => {
+                    let mut pending = vec![tip.id];
+                    let mut visited = Vec::new();
+                    while let Some(ty_id) = pending.pop() {
+                        if visited.contains(&ty_id) {
+                            continue;
+                        }
+                        visited.push(ty_id);
+                        let Some(ty) = self.module.structural_type(ty_id) else {
+                            continue;
+                        };
+                        match &ty.shape {
+                            StructuralTypeShape::PrimitiveScalar(_) => {
+                                self.push_scalar_set(
+                                    crate::scalar_qualifications::primitive_qualifications(
+                                        self.module,
+                                        ty.id,
+                                    ),
+                                    requirements,
+                                );
+                            }
+                            StructuralTypeShape::FixedArray { element, .. }
+                            | StructuralTypeShape::ElementView { element, .. } => {
+                                pending.push(*element);
+                            }
+                            StructuralTypeShape::Record { .. }
+                            | StructuralTypeShape::Sum { .. }
+                            | StructuralTypeShape::Mixed { .. } => {
+                                for (_, field) in ty.shape.fields_with_case() {
+                                    if field.relevance.is_erased() {
+                                        continue;
+                                    }
+                                    if let terminal_psi::StructuralFieldType::Structural(next) =
+                                        field.field_type
+                                    {
+                                        pending.push(next);
+                                    } else {
+                                        self.push_scalar_set(
+                                            crate::scalar_qualifications::field_qualifications(
+                                                self.module,
+                                                field.id,
+                                            ),
+                                            requirements,
+                                        );
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        requirements.sort();
+        requirements.dedup();
     }
 
     fn policy_requirements<'input>(
@@ -226,7 +340,7 @@ impl<'a> Permissions<'a> {
         selected: &[StructuralPathSegment],
         whole: &[StructuralDomainId],
         projected: impl Iterator<Item = &'input StructuralPathQualification>,
-        requirements: &mut Vec<(StructuralDomainId, Vec<StructuralPathSegment>)>,
+        requirements: &mut Vec<PolicyRequirement>,
     ) -> Judged<()> {
         let mut add = |id, prefix: &[StructuralPathSegment]| -> Judged<()> {
             let row = domain(self.module, id)
@@ -254,7 +368,7 @@ impl<'a> Permissions<'a> {
                     "access through a reference stored inside this value has not been checked yet",
                 ));
             }
-            requirements.push((id, relative));
+            requirements.push(PolicyRequirement::Structural(id, relative));
             Ok(())
         };
         for id in whole {
@@ -600,23 +714,31 @@ impl<'a> Permissions<'a> {
             let callers = self.callers(&subject)?;
             let entry = self.is_entry(&subject)? || callers.is_empty();
             if entry && encountered && !granted {
-                // The unauthorized instruction owns this refusal. An
-                // outer caller ending the search is not that instruction.
+                // The unauthorized instruction or terminator owns this refusal.
+                // An outer caller ending the search is not that site.
                 let at = rule.original;
-                let operation = self
-                    .block(at.machine, at.position.0)?
-                    .operations
-                    .get(at.position.1 as usize)
-                    .ok_or_else(|| {
-                        failure(at.machine, "memory access has no original operation")
-                    })?;
+                let block = self.block(at.machine, at.position.0)?;
+                let violation =
+                    if let Some(operation) = block.operations.get(at.position.1 as usize) {
+                        QualificationViolation::Operation {
+                            machine: at.machine,
+                            operation: operation.id,
+                        }
+                    } else if at.position.1 as usize == block.operations.len() {
+                        QualificationViolation::Block {
+                            machine: at.machine,
+                            block: at.position.0,
+                        }
+                    } else {
+                        return Err(failure(
+                            at.machine,
+                            "memory access has no original operation",
+                        ));
+                    };
                 return Err(StructuralQualificationError {
                     machine: Some(at.machine),
                     detail: rule.denial,
-                    violation: Some(QualificationViolation::Operation {
-                        machine: at.machine,
-                        operation: operation.id,
-                    }),
+                    violation: Some(violation),
                 });
             }
             let mut found = entry && encountered;
@@ -633,7 +755,7 @@ impl<'a> Permissions<'a> {
         original: &Subject,
         subject: &Subject,
         operation: AccessOperation,
-        requirements: Vec<(StructuralDomainId, Vec<StructuralPathSegment>)>,
+        requirements: Vec<PolicyRequirement>,
     ) -> Judged<()> {
         let module = self.module;
         let (read, write) = operation.reads_and_writes();
@@ -656,17 +778,36 @@ impl<'a> Permissions<'a> {
                         terminal_psi::call_structural_argument_variants!(_arguments)
                     )
                 });
-        for (id, selected) in requirements {
-            // The transferred value carries its own domains, including those on
-            // nested members. Removing it from a governed parent still takes a
-            // strict subpath of that parent's subject and needs its permission.
-            if intact_transfer && selected.is_empty() {
-                continue;
-            }
-            let declaration = domain(module, id)
-                .ok_or_else(|| failure(subject.machine, "memory access domain disappeared"))?;
-            let Some(plan) = &declaration.access_policy else {
-                continue;
+        for requirement in requirements {
+            let (plan, selected) = match requirement {
+                PolicyRequirement::Structural(id, selected) => {
+                    // The transferred value carries its own domains, including those on
+                    // nested members. Removing it from a governed parent still takes a
+                    // strict subpath of that parent's subject and needs its permission.
+                    if intact_transfer && selected.is_empty() {
+                        continue;
+                    }
+                    let declaration = domain(module, id).ok_or_else(|| {
+                        failure(subject.machine, "memory access domain disappeared")
+                    })?;
+                    let Some(plan) = &declaration.access_policy else {
+                        continue;
+                    };
+                    (plan, selected)
+                }
+                PolicyRequirement::Scalar(id) => {
+                    if intact_transfer {
+                        continue;
+                    }
+                    let declaration = crate::scalar_qualifications::scalar_domain(module, id)
+                        .ok_or_else(|| {
+                            failure(subject.machine, "memory access domain disappeared")
+                        })?;
+                    let Some(plan) = &declaration.access_policy else {
+                        continue;
+                    };
+                    (plan, Vec::new())
+                }
             };
             let mut enforce = |path: &[StructuralPathSegment], allowed: &[Caller], denied| {
                 if StructuralPathQualification::selected_suffix(path, &selected).is_none()
@@ -730,7 +871,8 @@ impl<'a> Permissions<'a> {
         &mut self,
         original: Subject,
         operation: AccessOperation,
-        requirements: Vec<(StructuralDomainId, Vec<StructuralPathSegment>)>,
+        include_contained_scalars: bool,
+        requirements: Vec<PolicyRequirement>,
     ) -> Judged<()> {
         // Original displayed qualifications apply to every possible
         // backing. Further owners add independent restrictions; neither
@@ -758,7 +900,13 @@ impl<'a> Permissions<'a> {
             let mut requirements = Vec::new();
             if !retained {
                 let query = self.query(subject.machine, &subject.source)?;
-                self.requirements(subject.machine, subject.position, &query, &mut requirements)?;
+                self.requirements(
+                    subject.machine,
+                    subject.position,
+                    &query,
+                    include_contained_scalars,
+                    &mut requirements,
+                )?;
             }
             if let Some(input) = &subject.public_input {
                 let formal = self
@@ -818,8 +966,37 @@ impl<'a> Permissions<'a> {
                 ));
             }
         };
+        let block = self.block(machine, position.0)?;
+        let instruction = block.operations.get(position.1 as usize);
+        let case_match = instruction.is_none()
+            && position.1 as usize == block.operations.len()
+            && matches!(block.terminator, Terminator::StructuralCase { .. });
+        let include_contained_scalars = !case_match;
         let mut requirements = Vec::new();
-        self.requirements(machine, position, &query, &mut requirements)?;
+        self.requirements(
+            machine,
+            position,
+            &query,
+            include_contained_scalars,
+            &mut requirements,
+        )?;
+        if case_match
+            && let Terminator::StructuralCase { cases, .. } =
+                &self.block(machine, position.0)?.terminator
+        {
+            let fields: Vec<_> = cases
+                .iter()
+                .flat_map(|case| case.payload_fields.iter().copied())
+                .collect();
+            for field in fields {
+                self.push_scalar_set(
+                    crate::scalar_qualifications::field_qualifications(self.module, field),
+                    &mut requirements,
+                );
+            }
+            requirements.sort();
+            requirements.dedup();
+        }
         let check_source = |checker: &mut Self, source| {
             checker.subject(
                 Subject {
@@ -830,6 +1007,7 @@ impl<'a> Permissions<'a> {
                     public_input: None,
                 },
                 operation,
+                include_contained_scalars,
                 requirements.clone(),
             )
         };
@@ -919,12 +1097,87 @@ fn has_operation_rules(module: &TerminalModule, id: StructuralDomainId) -> bool 
     })
 }
 
+fn scalar_has_operation_rules(
+    module: &TerminalModule,
+    id: semantic_vocabulary::ScalarDomainId,
+) -> bool {
+    crate::scalar_qualifications::scalar_domain(module, id).is_none_or(|entry| {
+        entry
+            .access_policy
+            .as_ref()
+            .is_some_and(|policy| policy.has_operation_rules())
+    })
+}
+
+fn type_has_governed_scalar(module: &TerminalModule, root: StructuralTypeId) -> bool {
+    let mut pending = vec![root];
+    let mut visited = Vec::new();
+    while let Some(ty_id) = pending.pop() {
+        if visited.contains(&ty_id) {
+            continue;
+        }
+        visited.push(ty_id);
+        let Some(ty) = module.structural_type(ty_id) else {
+            continue;
+        };
+        let set_governed = |set| {
+            crate::scalar_qualifications::qualification_domains(module, set)
+                .is_some_and(|ids| ids.iter().any(|id| scalar_has_operation_rules(module, *id)))
+        };
+        match &ty.shape {
+            StructuralTypeShape::PrimitiveScalar(_) => {
+                if set_governed(crate::scalar_qualifications::primitive_qualifications(
+                    module, ty.id,
+                )) {
+                    return true;
+                }
+            }
+            StructuralTypeShape::Reference { referent, .. }
+            | StructuralTypeShape::FixedArray {
+                element: referent, ..
+            }
+            | StructuralTypeShape::ElementView {
+                element: referent, ..
+            } => pending.push(*referent),
+            StructuralTypeShape::Record { .. }
+            | StructuralTypeShape::Sum { .. }
+            | StructuralTypeShape::Mixed { .. } => {
+                for (_, field) in ty.shape.fields_with_case() {
+                    if field.relevance.is_erased() {
+                        continue;
+                    }
+                    if let terminal_psi::StructuralFieldType::Structural(next) = field.field_type {
+                        pending.push(next);
+                    } else if set_governed(crate::scalar_qualifications::field_qualifications(
+                        module, field.id,
+                    )) {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 pub(super) fn validate(
     rows: &DescriptorRowSource<'_, '_>,
     static_parameters: &[terminal_psi::static_reach::StaticReachParameter],
 ) -> Judged<()> {
     let module = rows.module();
     let has_rules = |id| has_operation_rules(module, id);
+    let any_scalar_rules = module
+        .types
+        .scalar_qualifications
+        .domains
+        .iter()
+        .any(|entry| {
+            entry
+                .access_policy
+                .as_ref()
+                .is_some_and(|policy| policy.has_operation_rules())
+        });
     let mut governed_public_inputs: Vec<_> = module
         .execution
         .declaration_contracts
@@ -938,6 +1191,8 @@ pub(super) fn validate(
                             .iter()
                             .chain(&parameter.additional_input_qualifications)
                             .any(|qualification| has_rules(qualification.domain))
+                        || (any_scalar_rules
+                            && type_has_governed_scalar(module, parameter.structural_type))
                 })
         })
         .map(|contract| contract.id)
@@ -946,9 +1201,10 @@ pub(super) fn validate(
     let mut roots = Vec::new();
     for machine in &module.machines {
         let declarations = Declared::new(machine)?;
-        let governed = declarations.declared.iter().any(|(_, _, row)| {
+        let governed = declarations.declared.iter().any(|(_, ty, row)| {
             row.whole.iter().any(|id| has_rules(*id))
                 || row.projected.iter().any(|row| has_rules(row.domain))
+                || (any_scalar_rules && type_has_governed_scalar(module, *ty))
         }) || machine.operations().any(|operation| {
             matches!(&operation.kind, OperationKind::EstablishByteSequenceLiteral { qualifications, .. }
                 if qualifications.iter().any(|id| has_rules(*id)))

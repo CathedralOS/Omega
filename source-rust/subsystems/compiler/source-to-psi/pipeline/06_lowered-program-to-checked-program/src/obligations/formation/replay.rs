@@ -159,6 +159,12 @@ pub fn prepare_replay<'source>(
                         Construct::Operation(operation),
                         error.detail,
                     ),
+                    QualificationViolation::Block { machine, block } => crate::refusal(
+                        RefusalReason::Violation,
+                        machine,
+                        Construct::Block(block),
+                        error.detail,
+                    ),
                 };
             }
             crate::refusal(

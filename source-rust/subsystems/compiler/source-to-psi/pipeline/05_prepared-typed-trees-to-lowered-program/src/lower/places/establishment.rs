@@ -10,9 +10,27 @@ impl<'a> Lowering<'a> {
         source: SourceOrigin,
     ) -> Checked<PlaceId> {
         let operation = self.operation_identity(source);
+        let value_qualification = self
+            .value_qualifications
+            .get((value.get() - 1) as usize)
+            .copied()
+            .flatten()
+            .unwrap_or(Qualification::NONE);
+        let value_type = if !value_qualification.domains.is_empty() {
+            ValueType::Record(
+                home,
+                Qualification {
+                    domains: value_qualification.domains,
+                    policy: None,
+                },
+                Default::default(),
+            )
+        } else {
+            ValueType::record(home)
+        };
         let (root, exact) = self.produce(
             operation,
-            ValueType::record(home),
+            value_type,
             OperationKind::EstablishPrimitiveLocal {
                 value,
                 range_obligation: None,

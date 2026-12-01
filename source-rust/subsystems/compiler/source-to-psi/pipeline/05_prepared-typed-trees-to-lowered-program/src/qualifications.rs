@@ -170,50 +170,13 @@ pub(crate) fn publish_access_plans(
                 &checked.normalized.schema,
                 &mut identities,
             )?;
-            let mut requested = Vec::new();
-            requested.extend(checked.normalized.issuance.iter().flatten().cloned());
-            for (_, callers) in checked
-                .normalized
-                .readers
-                .iter()
-                .chain(&checked.normalized.writers)
-            {
-                requested.extend(callers.iter().cloned());
-            }
-            requested.sort_unstable();
-            requested.dedup();
-            let bindings =
-                crate::source_state::reflection::construction::callable_description_sources(
-                    typed, &requested,
-                )
-                .map_err(|_| {
-                    unavailable("access caller descriptions lost their exact source applications")
-                })?;
-            let mut callers = Vec::with_capacity(bindings.len());
-            for (description, selected, _) in bindings {
-                let route = crate::declare::access_caller_route(
-                    typed,
-                    &sources,
-                    &selected,
-                    &mut identities,
-                )
-                .map_err(unavailable)?;
-                callers.push((description.clone(), route));
-            }
-            callers.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-            let bound = checked.normalized.clone().try_bind(
-                |node| {
-                    regions
-                        .binary_search_by_key(&node, |(node, _)| *node)
-                        .map(|index| regions[index].clone())
-                        .map_err(|_| unavailable("access rule has no exact canonical region"))
-                },
-                |description| {
-                    callers
-                        .binary_search_by(|(candidate, _)| candidate.cmp(&description))
-                        .map(|index| callers[index].clone())
-                        .map_err(|_| unavailable("access rule has no complete canonical caller"))
-                },
+            let bound = bind_access_plan(
+                typed,
+                &sources,
+                &mut identities,
+                &checked.normalized,
+                &regions,
+                &unavailable,
             )?;
             domain.access_policy = Some(bound);
         }
@@ -221,6 +184,51 @@ pub(crate) fn publish_access_plans(
     })();
     module.identities = identities.build();
     result
+}
+
+fn bind_access_plan(
+    typed: &crate::source_state::TypedTrees,
+    sources: &[(source_text::SourceId, [u8; 32])],
+    identities: &mut TerminalIdentityTableBuilder,
+    normalized: &access_admission::AccessPlan,
+    regions: &[(
+        schema_reflection::SchemaNodeHandle,
+        Option<Vec<terminal_psi::StructuralPathSegment>>,
+    )],
+    unavailable: &impl Fn(&'static str) -> terminal_check_tables::Refusal,
+) -> Checked<terminal_psi::StructuralDomainAccessPlan> {
+    let mut requested = Vec::new();
+    requested.extend(normalized.issuance.iter().flatten().cloned());
+    for (_, callers) in normalized.readers.iter().chain(&normalized.writers) {
+        requested.extend(callers.iter().cloned());
+    }
+    requested.sort_unstable();
+    requested.dedup();
+    let bindings = crate::source_state::reflection::construction::callable_description_sources(
+        typed, &requested,
+    )
+    .map_err(|_| unavailable("access caller descriptions lost their exact source applications"))?;
+    let mut callers = Vec::with_capacity(bindings.len());
+    for (description, selected, _) in bindings {
+        let route = crate::declare::access_caller_route(typed, sources, &selected, identities)
+            .map_err(unavailable)?;
+        callers.push((description.clone(), route));
+    }
+    callers.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    normalized.clone().try_bind(
+        |node| {
+            regions
+                .binary_search_by_key(&node, |(node, _)| *node)
+                .map(|index| regions[index].clone())
+                .map_err(|_| unavailable("access rule has no exact canonical region"))
+        },
+        |description| {
+            callers
+                .binary_search_by(|(candidate, _)| candidate.cmp(&description))
+                .map(|index| callers[index].clone())
+                .map_err(|_| unavailable("access rule has no complete canonical caller"))
+        },
+    )
 }
 
 #[derive(Default)]
@@ -598,15 +606,46 @@ impl Qualifications {
                 .ok_or_else(|| unavailable("scalar domain identity overflow"))?;
             let definition =
                 source.domain_theory_in_scope(diagnostic, symbol, declared.schema_source())?;
-            if definition.access_policy.as_ref().is_some_and(|policy| {
-                policy
-                    .plan_without_supply()
-                    .is_ok_and(|plan| plan.normalized.has_operation_rules())
-            }) {
-                return Err(unavailable(
-                    "scalar domain access rules need retained operation checking",
-                ));
-            }
+            let access_policy = match definition
+                .access_policy
+                .as_ref()
+                .and_then(|policy| policy.plan_without_supply().ok())
+            {
+                Some(checked) if checked.normalized.has_operation_rules() => {
+                    let subject =
+                        crate::source_state::reflection::construction::schema_subject_symbol(
+                            typed,
+                            definition.target_type,
+                        )
+                        .map_err(|_| {
+                            unavailable("access rules have no exact subject declaration")
+                        })?;
+                    let authority =
+                        crate::source_state::reflection::construction::schema_query_authority(
+                            typed,
+                            definition.symbol,
+                            subject,
+                        )
+                        .map_err(|_| {
+                            unavailable("access rules lost their original query author")
+                        })?;
+                    if checked.normalized.schema.authority() != &authority {
+                        return Err(unavailable(
+                            "access rules changed their subject query's original visibility",
+                        ));
+                    }
+                    let regions = vec![(checked.normalized.schema.root(), Some(Vec::new()))];
+                    Some(bind_access_plan(
+                        typed,
+                        &sources,
+                        builder,
+                        &checked.normalized,
+                        &regions,
+                        &unavailable,
+                    )?)
+                }
+                _ => None,
+            };
             let identity =
                 domain_identity(typed, &sources, symbol, builder).map_err(unavailable)?;
             let mut predicate =
@@ -653,8 +692,139 @@ impl Qualifications {
                 identity,
                 carrier,
                 establishment_routes,
+                access_policy,
             });
             result.domains.push((symbol, id));
+        }
+        // An addressable `PrimitiveScalar` storage home carries the same scalar
+        // domains as the SSA values stored in it. Publish a matching structural
+        // domain mirror on each qualified primitive carrier so `EstablishPrimitiveLocal`
+        // and primitive storage checks see the exact same theory, routes and
+        // access policy.
+        for (carrier, record) in source.records.iter() {
+            let crate::StorageShape::PrimitiveScalar {
+                scalar_type,
+                qualification,
+            } = record.shape
+            else {
+                continue;
+            };
+            if qualification.domains.is_empty() {
+                continue;
+            }
+            let carrier_identity = result.identities.intern(&record.identity);
+            let mut needed = Vec::new();
+            for symbol in qualification.domains.members() {
+                let Some(scalar_id) = result.scalar_domain_id(symbol) else {
+                    return Err(unavailable(
+                        "primitive scalar storage lost its scalar domain declaration",
+                    ));
+                };
+                let scalar_row = result
+                    .catalog
+                    .domains
+                    .iter()
+                    .find(|row| row.id == scalar_id)
+                    .ok_or_else(|| {
+                        unavailable("primitive scalar storage lost its scalar domain row")
+                    })?;
+                let closure = scalar_row
+                    .required_domain_closure(&result.catalog.domains)
+                    .ok_or_else(|| {
+                        unavailable("primitive scalar storage lost its required domain closure")
+                    })?;
+                for node in closure {
+                    if !needed.contains(&node.id) {
+                        needed.push(node.id);
+                    }
+                }
+            }
+            for scalar_id in needed {
+                let scalar_row = result
+                    .catalog
+                    .domains
+                    .iter()
+                    .find(|row| row.id == scalar_id)
+                    .cloned()
+                    .ok_or_else(|| {
+                        unavailable("primitive scalar storage lost its scalar domain row")
+                    })?;
+                if scalar_row.carrier != scalar_type {
+                    return Err(unavailable(
+                        "primitive scalar storage has a different scalar carrier",
+                    ));
+                }
+                if result.structural.iter().any(|row| {
+                    row.carrier == carrier && row.semantic_domain == scalar_row.semantic_domain
+                }) {
+                    continue;
+                }
+                let id = StructuralDomainId::new(result.structural.len() as u64 + 1)
+                    .ok_or_else(|| unavailable("primitive scalar domain identity overflow"))?;
+                let identity = crate::lower::places::byte_domain_identity(
+                    &mut result.identities,
+                    scalar_row.identity,
+                    carrier_identity,
+                )
+                .map_err(unavailable)?;
+                let subject = crate::body::self_place()
+                    .ok_or_else(|| unavailable("primitive scalar domain subject identity"))?;
+                let proposition = match &scalar_row.predicate {
+                    Some(predicate) => {
+                        terminal_semantics::lift_scalar_predicate_to_primitive_place(
+                            scalar_type,
+                            predicate.subject,
+                            subject,
+                            &predicate.proposition,
+                        )
+                        .map_err(|_| {
+                            unavailable("primitive scalar domain predicate could not be lifted")
+                        })?
+                    }
+                    None if scalar_row.establishment_routes.is_none()
+                        && scalar_row.has_no_required_memberships() =>
+                    {
+                        semantic_vocabulary::Proposition::Truth
+                    }
+                    None => {
+                        return Err(unavailable(
+                            "primitive scalar domain has no complete predicate theory",
+                        ));
+                    }
+                };
+                result.structural.push(StructuralDomainDeclaration {
+                    subject_identity: carrier_identity,
+                    access_policy: scalar_row.access_policy.clone(),
+                    required_memberships: scalar_row.required_memberships.clone(),
+                    complete_predicate_theory: true,
+                    predicate: Some(StructuralDomainPredicate {
+                        subject,
+                        proposition,
+                    }),
+                    id,
+                    semantic_domain: scalar_row.semantic_domain,
+                    identity,
+                    carrier,
+                    content_projection: None,
+                    byte_predicate: None,
+                    establishment_routes: scalar_row.establishment_routes.clone(),
+                });
+                if let Some(instance) = result
+                    .domains
+                    .iter()
+                    .find(|(_, declared)| *declared == scalar_id)
+                    .map(|(instance, _)| *instance)
+                {
+                    result.structural_domains.push((instance, carrier, id));
+                }
+                let mirrored_issuers: Vec<_> = result
+                    .issuers
+                    .iter()
+                    .filter(|(_, declared, _)| *declared == scalar_id)
+                    .map(|(body, _, ordinal)| (*body, id, *ordinal))
+                    .collect();
+                result.structural_issuers.extend(mirrored_issuers);
+            }
         }
         result.domain_sources =
             arena::IdTable::from_rows(applications.into_iter().map(|(id, application)| {
@@ -1163,6 +1333,7 @@ impl Qualifications {
                         identity: self.identities.intern(identity),
                         carrier,
                         establishment_routes: None,
+                        access_policy: None,
                     });
                     self.policies.push((carrier, policy, id));
                     id

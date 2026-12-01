@@ -322,8 +322,9 @@ pub use access::access_ram_origins::{
 };
 
 pub use descriptors::primitive_store_memberships::{
-    IntrinsicMemberships, primitive_scalar_memberships, primitive_store_byte_predicates,
-    primitive_store_preserves_scalar_memberships, primitive_store_restriction,
+    IntrinsicMemberships, lift_scalar_predicate_to_primitive_place, primitive_scalar_memberships,
+    primitive_store_byte_predicates, primitive_store_preserves_scalar_memberships,
+    primitive_store_restriction,
 };
 
 pub use scalars::unchanged_scalar::{UnchangedScalarOrigin, unchanged_scalar_identity};

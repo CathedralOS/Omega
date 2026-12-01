@@ -123,6 +123,7 @@ fn entry_bytes_must_establish_the_selected_records_own_requirements() {
             required_memberships: None,
             predicate: None,
             establishment_routes: Some(Vec::new()),
+            access_policy: None,
         });
     module
         .types

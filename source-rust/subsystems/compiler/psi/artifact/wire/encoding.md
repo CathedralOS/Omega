@@ -55,6 +55,12 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 318 appends an optional `access_policy` (same `DomainAccess` encoding as
+structural domains) to each `ScalarDomainDeclaration` row in the scalar
+qualification catalog so whole-subject scalar reader and writer rules are
+preserved across artifact encoding and ingress validation. Earlier markers
+reject before reading the payload.
+
 Marker 317 removes the retired target-family fields from the proof scope:
 `source_target` on callable headers and `authored_target`, `source_target`,
 `family_interface`, and `family_members` on proof-scope machine rows. Earlier
@@ -3525,7 +3531,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 317 | yes |
+| semantic module | `PSITERM\0` | 318 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

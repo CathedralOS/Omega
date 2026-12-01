@@ -390,6 +390,32 @@ impl<'a> Storage<'a> {
         )? == Reached::Open)
     }
 
+    /// Whether `window` is still open just after `operation`.
+    pub(crate) fn open_after(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        window: &Window,
+        operation: OperationId,
+    ) -> Checked<bool> {
+        let concerns = Construct::Operation(operation);
+        let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(operation))?;
+        let mut budget = self.budget();
+        budget.used = Some(ProgramPoint::AfterOperation(operation));
+        Ok(self.reaching(
+            references,
+            tables,
+            Asked::Window {
+                backing: &window.backing,
+                by: window.opened_by,
+                restored: &window.restored,
+            },
+            (block, after),
+            &mut budget,
+            concerns,
+        )? == Reached::Open)
+    }
+
     /// Whether `touch` is a consumption point of `window` that the window
     /// reaches open. dependent_values.md, "Invariant windows": "The domain
     /// must be proved again at the next consumption point".
@@ -426,6 +452,366 @@ impl<'a> Storage<'a> {
     /// an established value only after its default-domain obligations
     /// hold." Every read under its root that still observes a leaf the
     /// declaration zeroed consumes it, a field read included.
+    /// Whether `formal` displays `broken_domain` directly or on its referent
+    /// (including through any domain whose prerequisites require `broken_domain`).
+    fn formal_requires_domain(
+        &self,
+        formal: &terminal_psi::StructuralParameterDeclaration,
+        broken_domain: semantic_vocabulary::StructuralDomainId,
+    ) -> bool {
+        let implies_broken = |id: semantic_vocabulary::StructuralDomainId| {
+            id == broken_domain
+                || self
+                    .module
+                    .structural_domain(id)
+                    .and_then(|row| {
+                        row.required_domain_closure(&self.module.types.structural_domains)
+                    })
+                    .is_none_or(|closure| closure.iter().any(|node| node.id == broken_domain))
+        };
+        formal.qualifications.iter().copied().any(implies_broken)
+            || formal
+                .projected_qualifications
+                .iter()
+                .chain(&formal.additional_input_qualifications)
+                .filter(|row| {
+                    row.path.is_empty()
+                        || row.path.as_slice() == [terminal_psi::StructuralPathSegment::Referent]
+                })
+                .any(|row| implies_broken(row.domain))
+    }
+
+    /// Whether `edge` carries a weakening `StructuralQualificationChange` on
+    /// `place` producing an exclusive mutable/write-only reference that no
+    /// longer displays `broken_domain`.
+    fn edge_erases_domain(
+        &self,
+        edge: EdgeId,
+        target: BlockId,
+        place: PlaceId,
+        broken_domain: semantic_vocabulary::StructuralDomainId,
+    ) -> Checked<bool> {
+        use terminal_psi::{StructuralAccess, StructuralTypeShape};
+        let Some(change) = self
+            .module
+            .types
+            .structural_qualification_changes
+            .iter()
+            .find(|row| row.machine == self.machine && row.edge == edge && row.source == place)
+        else {
+            return Ok(false);
+        };
+        let block = self.block(target)?;
+        let Some(dest) = block
+            .structural_parameters
+            .iter()
+            .find(|formal| formal.place == change.destination)
+        else {
+            return Ok(false);
+        };
+        let exclusive = matches!(
+            dest.access,
+            StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+        ) || matches!(
+            self.declaration(dest.structural_type, Construct::Edge(edge))?
+                .shape,
+            StructuralTypeShape::Reference {
+                access: StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow,
+                ..
+            }
+        );
+        Ok(exclusive && !self.formal_requires_domain(dest, broken_domain))
+    }
+
+    /// Whether a weakening reference formation (`@mutable p as -D`), its
+    /// erasure jump, or retiring that temporary weakened reference preserves
+    /// an open named-domain window on `p` without consuming `D` early.
+    fn weakening_cast_preserves_open_window(
+        &self,
+        touch: &Touch<'_>,
+        backings: &TouchBackings,
+        window: &Window,
+    ) -> Checked<bool> {
+        use terminal_psi::{StructuralAccess, StructuralTypeShape};
+        if window.initial
+            || touch.releases
+            || touch.cleanup.is_some()
+            || !backings.relied.is_empty()
+        {
+            return Ok(false);
+        }
+        let Some(broken_domain) = window.owner.requirement.domain() else {
+            return Ok(false);
+        };
+        let watched = &window.backing;
+        match touch.at {
+            Construct::Operation(op_id) => {
+                let operation = self.operation(op_id, touch.at)?;
+                match &operation.kind {
+                    OperationKind::EstablishReference { .. } => {
+                        let Some(produced) = operation.result.structural() else {
+                            return Ok(false);
+                        };
+                        if !matches!(
+                            self.declaration(produced.structural_type, touch.at)?.shape,
+                            StructuralTypeShape::Reference {
+                                access: StructuralAccess::MutableBorrow
+                                    | StructuralAccess::WriteOnlyBorrow,
+                                ..
+                            }
+                        ) {
+                            return Ok(false);
+                        }
+                        if backings
+                            .used
+                            .iter()
+                            .any(|used| overlap(used, watched) && used.strictly_contains(watched))
+                        {
+                            return Ok(false);
+                        }
+                        let block = self.block(touch.block)?;
+                        if block.operations[touch.up_to + 1..].iter().any(|later| {
+                            later.kind.storage_uses().into_iter().any(|(used, _)| {
+                                use terminal_psi::StructuralStorageUse;
+                                matches!(
+                                    used,
+                                    StructuralStorageUse::Place(root)
+                                        | StructuralStorageUse::Canonical { root, .. }
+                                        | StructuralStorageUse::ObservedField { root, .. }
+                                        if root == produced.place
+                                ) || matches!(
+                                    used,
+                                    StructuralStorageUse::Projection(proj)
+                                        | StructuralStorageUse::Element { descriptor: proj, .. }
+                                        if proj.root == produced.place
+                                )
+                            })
+                        }) {
+                            return Ok(false);
+                        }
+                        let Terminator::Jump {
+                            edge,
+                            target,
+                            structural_arguments,
+                            ..
+                        } = &block.terminator
+                        else {
+                            return Ok(false);
+                        };
+                        let passed = structural_arguments
+                            .iter()
+                            .any(|arg| arg.place == produced.place && arg.path.is_empty());
+                        Ok(passed
+                            && self.edge_erases_domain(
+                                *edge,
+                                *target,
+                                produced.place,
+                                broken_domain,
+                            )?)
+                    }
+                    OperationKind::ReleaseReference { source, path } if path.is_empty() => {
+                        if backings
+                            .used
+                            .iter()
+                            .any(|used| overlap(used, watched) && used.strictly_contains(watched))
+                        {
+                            return Ok(false);
+                        }
+                        let StructuralPlaceKind::BlockParameter { block, .. } =
+                            self.root_kind(*source, touch.at)?
+                        else {
+                            return Ok(false);
+                        };
+                        let Some(formal) = self
+                            .block(block)?
+                            .structural_parameters
+                            .iter()
+                            .find(|formal| formal.place == *source)
+                        else {
+                            return Ok(false);
+                        };
+                        let exclusive = matches!(
+                            self.declaration(formal.structural_type, touch.at)?.shape,
+                            StructuralTypeShape::Reference {
+                                access: StructuralAccess::MutableBorrow
+                                    | StructuralAccess::WriteOnlyBorrow,
+                                ..
+                            }
+                        );
+                        Ok(exclusive && !self.formal_requires_domain(formal, broken_domain))
+                    }
+                    _ => Ok(false),
+                }
+            }
+            Construct::Edge(edge) => {
+                let Terminator::Jump {
+                    edge: jump_edge,
+                    target,
+                    structural_arguments,
+                    ..
+                } = &self.block(touch.block)?.terminator
+                else {
+                    return Ok(false);
+                };
+                if *jump_edge != edge || structural_arguments.len() != backings.used.len() {
+                    return Ok(false);
+                }
+                for (arg, used) in structural_arguments.iter().zip(&backings.used) {
+                    if !overlap(used, watched) {
+                        continue;
+                    }
+                    if used.strictly_contains(watched)
+                        || !arg.path.is_empty()
+                        || !self.edge_erases_domain(edge, *target, arg.place, broken_domain)?
+                    {
+                        return Ok(false);
+                    }
+                }
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
+    /// Whether a checked call operation may execute while `window` is open
+    /// without consuming `window` before the call:
+    ///
+    /// - Its complete contract excludes boundary reach, synchronous entries,
+    ///   suspension, blocking, entry claims, callbacks and opaque capabilities
+    ///   (`dependent_values.md`, "Invariant windows").
+    /// - Each argument is either disjoint from `window.backing`, or (only for a
+    ///   named domain window, never a data type's default domain) lends an
+    ///   exclusive mutable/write-only view of `window.backing` (or a subplace)
+    ///   to a formal that does not require the broken domain
+    ///   (`dependent_values.md`, "Contract-based repair").
+    fn call_preserves_open_window(
+        &self,
+        touch: &Touch<'_>,
+        backings: &TouchBackings,
+        window: &Window,
+    ) -> Checked<bool> {
+        use terminal_psi::{StructuralAccess, StructuralTypeShape, TargetMachineCallable};
+
+        if window.initial || !touch.releases || touch.cleanup.is_some() {
+            return Ok(false);
+        }
+        let Construct::Operation(op_id) = touch.at else {
+            return Ok(false);
+        };
+        let operation = self.operation(op_id, touch.at)?;
+        if operation.suspension_crossing.is_some() {
+            return Ok(false);
+        }
+        let Some(call) = operation.declared_invocation() else {
+            return Ok(false);
+        };
+        let TargetMachineCallable::Machine(callee) = call.callee else {
+            return Ok(false);
+        };
+        let Some(contract) = self
+            .module
+            .invocation_machine_contract(callee, call.required_contract)
+        else {
+            return Ok(false);
+        };
+        if !contract.published_service_ceiling.is_empty()
+            || !contract.published_synchronous_entries.is_empty()
+            || contract.published_may_suspend
+            || contract.published_may_block
+            || !contract.entry_claims.is_empty()
+            || !contract.content_entry_claims.is_empty()
+            || contract.closed_reach_application.is_some()
+            || call.structural_arguments.len() != contract.structural_parameters.len()
+            || backings.used.len() != contract.structural_parameters.len()
+        {
+            return Ok(false);
+        }
+        if !backings.relied.is_empty() {
+            return Ok(false);
+        }
+        // Reject opaque/capability/atomic/generic carriers conservatively:
+        // their hidden state or callbacks could observe or expose storage.
+        for formal in &contract.structural_parameters {
+            let mut pending = vec![formal.structural_type];
+            let mut visited = Vec::new();
+            while let Some(ty) = pending.pop() {
+                if visited.contains(&ty) {
+                    continue;
+                }
+                visited.push(ty);
+                let decl = self.declaration(ty, touch.at)?;
+                match &decl.shape {
+                    StructuralTypeShape::Opaque
+                    | StructuralTypeShape::BorrowingOpaque { .. }
+                    | StructuralTypeShape::AtomicCell(_)
+                    | StructuralTypeShape::TypeParameter => return Ok(false),
+                    StructuralTypeShape::Reference { referent, .. }
+                    | StructuralTypeShape::FixedArray {
+                        element: referent, ..
+                    }
+                    | StructuralTypeShape::ElementView {
+                        element: referent, ..
+                    } => pending.push(*referent),
+                    StructuralTypeShape::Record { fields, .. } => {
+                        for field in fields {
+                            if let terminal_psi::StructuralFieldType::Structural(next) =
+                                field.field_type
+                            {
+                                pending.push(next);
+                            }
+                        }
+                    }
+                    StructuralTypeShape::Sum { cases } => {
+                        for case in cases {
+                            for field in &case.fields {
+                                if let terminal_psi::StructuralFieldType::Structural(next) =
+                                    field.field_type
+                                {
+                                    pending.push(next);
+                                }
+                            }
+                        }
+                    }
+                    StructuralTypeShape::Mixed { fields, cases } => {
+                        for field in fields
+                            .iter()
+                            .chain(cases.iter().flat_map(|case| case.fields.iter()))
+                        {
+                            if let terminal_psi::StructuralFieldType::Structural(next) =
+                                field.field_type
+                            {
+                                pending.push(next);
+                            }
+                        }
+                    }
+                    StructuralTypeShape::PrimitiveScalar(_)
+                    | StructuralTypeShape::ByteSequence(_) => {}
+                }
+            }
+        }
+        let watched = &window.backing;
+        for (used, formal) in backings.used.iter().zip(&contract.structural_parameters) {
+            if !overlap(used, watched) {
+                continue;
+            }
+            let Some(broken_domain) = window.owner.requirement.domain() else {
+                // Data type default domains must hold on arrival.
+                return Ok(false);
+            };
+            if !matches!(
+                formal.access,
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow
+            ) || used.strictly_contains(watched)
+            {
+                return Ok(false);
+            }
+            if self.formal_requires_domain(formal, broken_domain) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     pub(in crate::storage::places) fn consumes(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -435,6 +821,11 @@ impl<'a> Storage<'a> {
         window: &Window,
     ) -> Checked<bool> {
         let watched = &window.backing;
+        if self.call_preserves_open_window(touch, backings, window)?
+            || self.weakening_cast_preserves_open_window(touch, backings, window)?
+        {
+            return Ok(false);
+        }
         let released = touch.releases && !window.initial;
         let aimed = released
             || backings.used.iter().any(|used| {

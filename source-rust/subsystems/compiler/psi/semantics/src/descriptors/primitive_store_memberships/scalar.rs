@@ -228,6 +228,7 @@ pub(crate) fn same_theory<'types, 'domain>(
                     .windows(2)
                     .all(|pair| pair[0] < pair[1])
                 || structural.establishment_routes != scalar.establishment_routes
+                || structural.access_policy != scalar.access_policy
             {
                 return false;
             }
@@ -264,4 +265,40 @@ pub(crate) fn same_theory<'types, 'domain>(
             crate::scalar_field_entails(&required, &actual)
                 && crate::scalar_field_entails(&actual, &required)
         })
+}
+
+/// Lift a scalar domain predicate written over an SSA subject value onto an
+/// addressable `PrimitiveScalar` place subject (the inverse of `bind_subject`).
+pub fn lift_scalar_predicate_to_primitive_place(
+    carrier: ScalarType,
+    scalar_subject: semantic_vocabulary::ValueId,
+    place_subject: semantic_vocabulary::PlaceId,
+    proposition: &Proposition,
+) -> Result<Proposition, &'static str> {
+    let field = match carrier {
+        ScalarType::Boolean => ScalarTerm::BooleanField {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
+            root: place_subject,
+            path: Vec::new(),
+        },
+        ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
+            root: place_subject,
+            path: Vec::new(),
+            scalar_type,
+        },
+        ScalarType::IeeeFloat(format) => ScalarTerm::IeeeFloatField {
+            version: semantic_vocabulary::ContentPlaceVersion::Current,
+            root: place_subject,
+            path: Vec::new(),
+            format,
+        },
+        ScalarType::Callable(_) => {
+            return Err("callable scalar domain cannot be lifted to primitive storage");
+        }
+    };
+    Ok(crate::substitution::substitute_proposition_values_with(
+        proposition,
+        &|id| (id == scalar_subject).then_some(&field),
+    ))
 }

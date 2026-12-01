@@ -89,6 +89,7 @@ pub fn matches_arithmetic_policy(
         && module.identities.text(domain.identity) == Some(identity)
         && domain.predicate.is_none()
         && domain.establishment_routes.is_none()
+        && domain.access_policy.is_none()
         && domain
             .required_memberships
             .as_ref()
@@ -1127,6 +1128,14 @@ fn validate_bodies_into(
         {
             return malformed("scalar domain lost an issuer identity");
         }
+        crate::structural_qualifications::validate_scalar_access_policy(module, domain).map_err(
+            |error| ScalarQualificationError::MalformedStructuralFoundation(error.detail),
+        )?;
+        if domain.access_policy.as_ref().is_some_and(|plan| {
+            plan.requires_observation_backing() || plan.reach.services().len() != 0
+        }) {
+            return malformed("memory access checks for these saved rules are not implemented yet");
+        }
     }
     for set in &catalog.sets {
         if set
@@ -1221,6 +1230,14 @@ fn validate_bodies_into(
         let erases = source_domains
             .iter()
             .any(|id| !destination_domains.contains(id));
+        if source_domains.iter().any(|id| {
+            !destination_domains.contains(id)
+                && scalar_domain(module, *id)
+                    .and_then(|row| row.access_policy.as_ref())
+                    .is_some_and(|plan| plan.has_operation_rules())
+        }) {
+            return malformed("removing this domain would lose its memory access rules");
+        }
         for id in destination_domains {
             let domain = scalar_domain(module, *id).ok_or(
                 ScalarQualificationError::MalformedStructuralFoundation(

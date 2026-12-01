@@ -481,7 +481,7 @@ fn a_nested_element_predicate_reaches_each_concrete_storage_path_once() {
 }
 
 #[test]
-fn reference_display_does_not_become_a_lender_default() {
+fn reference_display_owes_restoration_on_write_without_becoming_a_snapshot_default() {
     let mut types = types(2);
     types.push(ty(
         3,
@@ -500,11 +500,27 @@ fn reference_display_does_not_become_a_lender_default() {
         });
     let domains = vec![domain(types[1].id)];
     let defaults = DefaultRequirements::new(&types, &domains, &machine).unwrap();
-    let refused = defaults
+    let owed = defaults
         .declared_operation(&store(vec![
             StructuralPathSegment::Referent,
             StructuralPathSegment::FixedIndex(0),
         ]))
+        .unwrap();
+    assert_eq!(
+        owed,
+        vec![DefaultRequirement {
+            root: machine.structural_parameters[0].place,
+            path: vec![StructuralPathSegment::Referent],
+            carrier: types[1].id,
+            origin: DefaultClause::Domain(domains[0].id),
+        }]
+    );
+    let refused = defaults
+        .snapshot_at(
+            machine.structural_parameters[0].place,
+            &[StructuralPathSegment::Referent],
+            types[1].id,
+        )
         .unwrap_err();
     assert_eq!(
         refused.detail,
