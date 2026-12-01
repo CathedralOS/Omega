@@ -348,9 +348,10 @@ public machine opt_pass_cfg_cleanup(ir: @mutable |fir|::FlatIR, stats: @mutable 
     }
     machine walk_blks_r(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], b: u64, chg: bool, round: u64)
     requires round < 32 terminates? {
-        transition b <= ir.block_count && b < 32 {
-            true -> step_br(ir, reached, b, chg, round),
-            _ -> match chg { true -> mark_reach_rounds(ir, reached, round + 1), _ -> {} }
+        transition {
+            b <= ir.block_count && b < 32 -> step_br(ir, reached, b, chg, round),
+            chg -> mark_reach_rounds(ir, reached, round + 1),
+            _ -> {}
         }
     }
     machine step_br(ir: @|fir|::FlatIR, reached: @mutable [u8; 32], b: u64, chg: bool, round: u64)

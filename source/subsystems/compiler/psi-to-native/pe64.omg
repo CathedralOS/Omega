@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-28)
 
@@ -1976,7 +1977,7 @@ public machine emit_pe64_linked(
         match tgt >= next_ip && tgt <= 16777216 {
             true -> ((tgt - next_ip) & 4294967295) as u32,
             _ -> match next_ip > tgt && next_ip <= 16777216 {
-                true -> ((0u32 as +Wrapping) - ((((next_ip - tgt) & 4294967295) as u32) as +Wrapping)) as -Wrapping,
+                true -> ((0u32 as + |numeric_policy|::Wrapping) - ((((next_ip - tgt) & 4294967295) as u32) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping,
                 _ -> 0
             }
         }

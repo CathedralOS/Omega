@@ -46,15 +46,15 @@ requires bytes.length == 8
 {
     // Each byte lands in its own eight bits, so `+` assembles the word exactly
     // as `|` would; the Wrapping policy declares `+` and no bitwise operator.
-    let word: u64 in |numeric_policy|::Wrapping = (|numeric|::widen_u8_to_u64(bytes[0]) as u64 +Wrapping)
-        + ((|numeric|::widen_u8_to_u64(bytes[1]) as u64 +Wrapping) << 8)
-        + ((|numeric|::widen_u8_to_u64(bytes[2]) as u64 +Wrapping) << 16)
-        + ((|numeric|::widen_u8_to_u64(bytes[3]) as u64 +Wrapping) << 24)
-        + ((|numeric|::widen_u8_to_u64(bytes[4]) as u64 +Wrapping) << 32)
-        + ((|numeric|::widen_u8_to_u64(bytes[5]) as u64 +Wrapping) << 40)
-        + ((|numeric|::widen_u8_to_u64(bytes[6]) as u64 +Wrapping) << 48)
-        + ((|numeric|::widen_u8_to_u64(bytes[7]) as u64 +Wrapping) << 56);
-    |numeric|::narrow_u64_to_i64_wrapping(word as -Wrapping)
+    let word: u64 in |numeric_policy|::Wrapping = (|numeric|::widen_u8_to_u64(bytes[0]) as u64 + |numeric_policy|::Wrapping)
+        + ((|numeric|::widen_u8_to_u64(bytes[1]) as u64 + |numeric_policy|::Wrapping) << 8)
+        + ((|numeric|::widen_u8_to_u64(bytes[2]) as u64 + |numeric_policy|::Wrapping) << 16)
+        + ((|numeric|::widen_u8_to_u64(bytes[3]) as u64 + |numeric_policy|::Wrapping) << 24)
+        + ((|numeric|::widen_u8_to_u64(bytes[4]) as u64 + |numeric_policy|::Wrapping) << 32)
+        + ((|numeric|::widen_u8_to_u64(bytes[5]) as u64 + |numeric_policy|::Wrapping) << 40)
+        + ((|numeric|::widen_u8_to_u64(bytes[6]) as u64 + |numeric_policy|::Wrapping) << 48)
+        + ((|numeric|::widen_u8_to_u64(bytes[7]) as u64 + |numeric_policy|::Wrapping) << 56);
+    |numeric|::narrow_u64_to_i64_wrapping(word as - |numeric_policy|::Wrapping)
 }
 
 // Providers call the exact `PosixFilesystemDarwin` leaves; each

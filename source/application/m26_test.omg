@@ -498,8 +498,8 @@ machine fnv1a_slice(b: @[u8], len: u64) -> u64 terminates? {
     machine step(b: @[u8], len: u64, i: u64, h: u64) -> u64
     requires len <= b.length, i < len terminates? {
         let x: u64 = h ^ (b[i] as u64);
-        let prod: u64 in |numeric_policy|::Wrapping = (x as +Wrapping) * (1099511628211u64 as +Wrapping);
-        transition { _ -> walk(b, len, i + 1, prod as -Wrapping) }
+        let prod: u64 in |numeric_policy|::Wrapping = (x as + |numeric_policy|::Wrapping) * (1099511628211u64 as + |numeric_policy|::Wrapping);
+        transition { _ -> walk(b, len, i + 1, prod as - |numeric_policy|::Wrapping) }
     }
 }
 
