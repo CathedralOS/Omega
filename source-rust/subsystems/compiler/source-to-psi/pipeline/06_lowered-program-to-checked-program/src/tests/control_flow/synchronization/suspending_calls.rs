@@ -30,6 +30,6 @@ fn an_immediate_return_with_the_flag_still_held_reaches_the_wait() {
 #[test]
 fn a_nested_suspending_call_can_reestablish_the_blocking_value() {
     reject_deadlock(&suspending_call(
-        "signal.word.store(0, Publish); suspend reset(signal);",
+        "signal.word.store(0, Publish); suspends? reset(signal);",
     ));
 }

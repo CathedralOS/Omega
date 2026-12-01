@@ -3,18 +3,18 @@ use super::{execute_with_input, expect_unproved_progress, reject_deadlock};
 
 fn program(operation: &str, initial: &str, step: &str, predicate: &str, after: &str) -> String {
     format!("data Counter {{ word: AtomicU32; }}
-        machine await_change(counter: @Counter, step:u32) {{
+        machine await_change(counter: @Counter, step:u32) terminates? {{
             let old:u32 = counter.word.{operation}(step,ReceivePublish);
             transition {predicate} {{true -> await_change(counter,step),false -> done()}}
             machine done() {{}}
         }}
-        machine expect_post(counter:@Counter,blocked:u32) {{
+        machine expect_post(counter:@Counter,blocked:u32) terminates? {{
             let observed:u32=counter.word.load(Receive);
             transition observed==blocked {{true -> expect_post(counter,blocked),false -> complete()}}
-            machine complete() {{}}
+            machine complete() terminates? {{}}
         }}
-        machine forwarded(counter:@Counter, delta:u32) {{ await_change(counter,delta); }}
-        machine build_entry(input:u32) {{
+        machine forwarded(counter:@Counter, delta:u32) terminates? {{ await_change(counter,delta); }}
+        machine build_entry(input:u32) terminates? {{
             let mutable counter:Counter; counter.word.store({initial},Publish);
             forwarded(@counter,{step}); {after}
         }}")
@@ -80,7 +80,7 @@ fn a_shared_entry_cannot_assume_it_is_the_only_writer_of_the_orbit() {
     let source = program("fetch_add", "0", "1", "(old & 1) == 0", "");
     let prefix = source.split_once("machine build_entry").unwrap().0;
     expect_unproved_progress(&format!(
-        "{prefix} machine build_entry(counter:@Counter) {{ await_change(counter,1); }}"
+        "{prefix} machine build_entry(counter:@Counter) terminates? {{ await_change(counter,1); }}"
     ));
 }
 

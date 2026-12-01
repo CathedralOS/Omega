@@ -2288,10 +2288,13 @@ fn changed_boundary_effects_must_match_the_published_call_envelope() {
 
 #[test]
 fn source_boundary_effects_still_require_their_invocation_proof() {
-    for (effect, acknowledgement) in [("suspends", "suspend"), ("blocks", "block")] {
+    for (effect, acknowledgement) in [("suspends?", "suspend"), ("blocks?", "block")] {
         // The source declares the effect; no mutation of the published
         // metadata supplies it. This ordinary call has no operational proof.
-        let text = boundary_source(&format!("reaches none {effect}"), 7);
+        let text = boundary_source(&format!("reaches none {effect}"), 7).replace(
+            "machine entry() -> u32",
+            &format!("machine entry() -> u32 {effect}"),
+        );
         let mut elaboration = invocation(typed(&text))
             .expect("the declared boundary contract reaches invocation checking");
         let published = &elaboration.module.interfaces.boundary_machines[0]
@@ -2299,8 +2302,8 @@ fn source_boundary_effects_still_require_their_invocation_proof() {
             .as_ref()
             .unwrap()
             .source;
-        assert_eq!(published.published_may_suspend, effect == "suspends");
-        assert_eq!(published.published_may_block, effect == "blocks");
+        assert_eq!(published.published_may_suspend, effect == "suspends?");
+        assert_eq!(published.published_may_block, effect == "blocks?");
         let refusal =
             discharge(&mut elaboration, &mut crate::ProofSearchActivity::default()).unwrap_err();
         assert_eq!(refusal.reason, RefusalReason::Violation);
@@ -2339,7 +2342,10 @@ fn source_boundary_effects_still_require_their_invocation_proof() {
         );
         assert_eq!(
             refusal.detail,
-            format!("call may {acknowledgement} and requires a {acknowledgement} acknowledgement")
+            format!(
+                "call may {acknowledgement} and requires a `{effect}` or `{}` acknowledgement",
+                effect.trim_end_matches('?')
+            )
         );
     }
 }
@@ -3444,8 +3450,8 @@ fn an_inherited_termination_promise_does_not_validate_an_unranked_cycle() {
     // The second caller supplies no separate progress obligation. The
     // callee must still keep the promise inherited from its requirement.
     let silent_caller = source.replacen(
-        "machine entry() -> u32 terminates",
         "machine entry() -> u32",
+        "machine entry() -> u32 terminates?",
         1,
     );
     assert_ne!(source, silent_caller);

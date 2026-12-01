@@ -71,7 +71,7 @@ fn a_helper_can_release_the_private_cell_before_the_wait() {
         "release(@signal); await_change(@signal);",
     );
     execute_unit(&format!(
-        "{source} machine release(signal: @Signal) {{ signal.word.store(0, Publish); }}"
+        "{source} machine release(signal: @Signal) terminates? {{ signal.word.store(0, Publish); }}"
     ));
 }
 
@@ -81,8 +81,8 @@ fn wait_after_release(released_field: &str) -> String {
     format!(
         "{AWAIT_CHANGE}
         data Pair {{ first: Signal; second: Signal; }}
-        machine release(signal: @Signal) {{ signal.word.store(0, Publish); }}
-        machine build_entry() {{
+        machine release(signal: @Signal) terminates? {{ signal.word.store(0, Publish); }}
+        machine build_entry() terminates? {{
             let mutable pair: Pair;
             pair.first.word.store(1, Publish);
             release(@pair.{released_field});
@@ -106,7 +106,7 @@ fn a_retry_on_a_different_cell_can_make_progress() {
     execute_unit(
         r#"
         data Signal { word: AtomicU32; }
-        machine wait(first: @Signal, second: @Signal) {
+        machine wait(first: @Signal, second: @Signal) terminates? {
             let value: u32 = first.word.load(Receive);
             transition value == 1 {
                 true -> wait(second, first),
@@ -114,7 +114,7 @@ fn a_retry_on_a_different_cell_can_make_progress() {
             }
             machine done() {}
         }
-        machine build_entry() {
+        machine build_entry() terminates? {
             let mutable held: Signal;
             let mutable ready: Signal;
             held.word.store(1, Publish);
@@ -128,7 +128,7 @@ fn a_retry_on_a_different_cell_can_make_progress() {
 fn a_retry_that_changes_its_own_condition_returns_to_its_caller() {
     let program = format!(
         "{AWAIT_CHANGE}
-        machine set(signal: @Signal) {{
+        machine set(signal: @Signal) terminates? {{
             let previous: u32 = signal.word.swap(1, ReceivePublish);
             transition previous == 0 {{
                 true -> set(signal),
@@ -136,7 +136,7 @@ fn a_retry_that_changes_its_own_condition_returns_to_its_caller() {
             }}
             machine done() {{}}
         }}
-        machine build_entry() {{
+        machine build_entry() terminates? {{
             let mutable signal: Signal;
             set(@signal);
             await_change(@signal);
@@ -152,8 +152,8 @@ fn a_retry_that_changes_its_own_condition_returns_to_its_caller() {
 fn input_wait(requirement: &str, stored: &str) -> String {
     format!(
         "{AWAIT_CHANGE}
-        machine forward(value: u32) -> u32 {{ value }}
-        machine build_entry(input: u32) {requirement} {{
+        machine forward(value: u32) -> u32 terminates? {{ value }}
+        machine build_entry(input: u32) terminates? {requirement} {{
             let mutable signal: Signal;
             signal.word.store({stored}, Publish);
             await_change(@signal);
@@ -291,15 +291,15 @@ fn checked_computation_on_a_constrained_input_can_supply_the_releasing_value() {
 fn wait_after_choice(on_true: u32, on_false: u32, condition: &str) -> String {
     format!(
         "{AWAIT_CHANGE}
-        machine choose(signal: @Signal, first: bool) {{
+        machine choose(signal: @Signal, first: bool) terminates? {{
             transition first {{
                 true -> left(signal),
                 _ -> right(signal)
             }}
-            machine left(signal: @Signal) {{ signal.word.store({on_true}, Publish); }}
-            machine right(signal: @Signal) {{ signal.word.store({on_false}, Publish); }}
+            machine left(signal: @Signal) terminates? {{ signal.word.store({on_true}, Publish); }}
+            machine right(signal: @Signal) terminates? {{ signal.word.store({on_false}, Publish); }}
         }}
-        machine build_entry(input: u32) {{
+        machine build_entry(input: u32) terminates? {{
             let mutable signal: Signal;
             choose(@signal, {condition});
             await_change(@signal);
@@ -358,20 +358,20 @@ fn repeated_joins_reach_the_wait_after_the_last_acquisition() {
 // owned block argument. The unused third case would deadlock if selected.
 const CASE_CHOICE: &str = r#"
     data Choice [copy] { case Early(word: u32); case Late(word: u32); case Never; }
-    machine apply(signal: @Signal, choice: Choice) {
+    machine apply(signal: @Signal, choice: Choice) terminates? {
         transition choice {
             Choice::Early { word } -> put(signal, word),
             Choice::Late { word } -> put(signal, word),
             Choice::Never -> put(signal, 1)
         }
-        machine put(signal: @Signal, word: u32) { signal.word.store(word, Publish); }
+        machine put(signal: @Signal, word: u32) terminates? { signal.word.store(word, Publish); }
     }
 "#;
 
 fn wait_after_cases(early: u32, late: u32) -> String {
     format!(
         "{AWAIT_CHANGE} {CASE_CHOICE}
-         machine build_entry(input: u32) {{
+         machine build_entry(input: u32) terminates? {{
              let mutable signal: Signal;
              let chosen: Choice = match input == 0 {{
                  true -> (Choice::Early {{ word: {early} }}),
@@ -396,7 +396,7 @@ fn joined_cases_keep_their_own_scalar_payloads_and_exclude_an_absent_case() {
 fn an_unknown_sum_visits_every_declared_case_before_the_later_wait() {
     let source = format!(
         "{AWAIT_CHANGE} {CASE_CHOICE}
-         machine build_entry(choice: Choice) {{
+         machine build_entry(choice: Choice) terminates? {{
              let mutable signal: Signal;
              apply(@signal, choice);
              await_change(@signal);
@@ -410,7 +410,7 @@ fn an_unknown_sum_visits_every_declared_case_before_the_later_wait() {
 fn a_zero_initialized_sum_selects_only_its_first_case_and_zeroed_payload() {
     let source = format!(
         "{AWAIT_CHANGE} {CASE_CHOICE}
-         machine build_entry() {{
+         machine build_entry() terminates? {{
              let mutable signal: Signal;
              let chosen: Choice;
              apply(@signal, chosen);
@@ -432,8 +432,8 @@ fn wait_after_unresolved_provider(
 ) -> String {
     format!(
         "{AWAIT_CHANGE}
-        boundary trait Gate {{ machine receive({parameter}) reaches none {termination}; }}
-        machine build_entry() reaches Gate {{
+        boundary trait Gate {{ machine receive({parameter}) reaches none terminates? {termination}; }}
+        machine build_entry() reaches Gate terminates? {{
             let mutable signal: Signal;
             signal.word.store({value}, Publish);
             Gate::receive({argument});
@@ -444,11 +444,11 @@ fn wait_after_unresolved_provider(
 
 #[test]
 fn a_returning_provider_with_no_argument_cannot_release_a_private_cell() {
-    reject_deadlock(&wait_after_unresolved_provider("", "", "terminates", 1));
-    expect_unproved_progress(&wait_after_unresolved_provider("", "", "", 1));
+    reject_deadlock(&wait_after_unresolved_provider("", "", "", 1));
+    expect_unproved_progress(&wait_after_unresolved_provider("", "", "terminates?", 1));
     for source in [
-        wait_after_unresolved_provider("", "", "", 0),
-        wait_after_unresolved_provider("signal: @Signal", "@signal", "terminates", 1),
+        wait_after_unresolved_provider("", "", "terminates?", 0),
+        wait_after_unresolved_provider("signal: @Signal", "@signal", "", 1),
     ] {
         // A supplier that receives the cell may change it. Its selection has
         // to be known before the caller can conclude what that wait observes.
@@ -482,7 +482,7 @@ fn requires_an_external_enabler(source: &str, origin: &str) {
 fn a_selected_entry_that_waits_on_shared_input_owes_an_enabling_action() {
     let source = format!(
         "{AWAIT_CHANGE}
-        machine build_entry(signal: @Signal) {{ await_change(signal); }}"
+        machine build_entry(signal: @Signal) terminates? {{ await_change(signal); }}"
     );
     requires_an_external_enabler(&source, "await_change");
 }
@@ -496,7 +496,7 @@ fn a_wait_selected_as_the_entry_owes_progress_at_its_own_observation() {
 fn a_shared_entry_write_cannot_exclude_another_participants_write() {
     let source = format!(
         "{AWAIT_CHANGE}
-        machine build_entry(signal: @Signal) {{
+        machine build_entry(signal: @Signal) terminates? {{
             signal.word.store(0, Publish);
             await_change(signal);
         }}"
@@ -528,8 +528,8 @@ fn a_wait_that_can_enable_its_own_retry_needs_no_external_releaser() {
 fn a_shared_borrow_of_private_storage_retains_its_known_initial_state() {
     let source = format!(
         "{AWAIT_CHANGE}
-        machine supplied(signal: @Signal) {{ await_change(signal); }}
-        machine build_entry() {{ let mutable signal: Signal; supplied(@signal); }}"
+        machine supplied(signal: @Signal) terminates? {{ await_change(signal); }}
+        machine build_entry() terminates? {{ let mutable signal: Signal; supplied(@signal); }}"
     );
     execute_unit(&source);
 }
@@ -537,7 +537,7 @@ fn a_shared_borrow_of_private_storage_retains_its_known_initial_state() {
 #[test]
 fn an_unselected_public_wait_leaves_its_enabler_to_its_caller() {
     let source = format!(
-        "{} machine build_entry() {{}}",
+        "{} machine build_entry() terminates? {{}}",
         AWAIT_CHANGE
             .replace("data Signal", "public data Signal")
             .replace("machine await_change", "public machine await_change")
@@ -552,7 +552,7 @@ fn an_unselected_public_wait_leaves_its_enabler_to_its_caller() {
 fn an_exclusive_input_needs_its_initial_value_until_a_write_establishes_it() {
     let source = format!(
         "{AWAIT_CHANGE}
-        machine build_entry(signal: @mutable Signal) {{ await_change(signal); }}"
+        machine build_entry(signal: @mutable Signal) terminates? {{ await_change(signal); }}"
     );
     requires_an_external_enabler(&source, "await_change");
     let held = source.replace(

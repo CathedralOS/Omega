@@ -5,7 +5,7 @@ fn selected(left: u32, right: u32, updates: &str) -> String {
     format!(
         "{AWAIT_CHANGE}
         data Choice<'s> {{ signal: @'s Signal; }}
-        machine build_entry(input: u32) {{
+        machine build_entry(input: u32) terminates? {{
             let mutable left: Signal;
             let mutable right: Signal;
             left.word.store({left}, Publish);
@@ -93,7 +93,7 @@ fn each_branch_must_release_the_cell_that_branch_returns() {
     let source = selected(1, 1, "").replace(
         "machine build_entry",
         "
-        machine release<'s>(chosen: @'s Signal, cleared: @Signal) -> Choice<'s> {
+        machine release<'s>(chosen: @'s Signal, cleared: @Signal) -> Choice<'s> terminates? {
             cleared.word.store(0, Publish);
             Choice { signal: chosen }
         }

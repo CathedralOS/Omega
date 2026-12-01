@@ -15,12 +15,12 @@ enum Branch {
 }
 
 const CELL: &str = "data Cell { word:AtomicU32; }";
-const WRITE: &str = "machine write(cell:@Cell, flag:bool) {
+const WRITE: &str = "machine write(cell:@Cell, flag:bool) terminates? {
     transition flag { true -> set(cell), _ -> clear(cell) }
-    machine set(cell:@Cell) { cell.word.store(1,Publish); }
-    machine clear(cell:@Cell) { cell.word.store(0,Publish); }
+    machine set(cell:@Cell) terminates? { cell.word.store(1,Publish); }
+    machine clear(cell:@Cell) terminates? { cell.word.store(0,Publish); }
 }";
-const AWAIT_CLEAR: &str = "machine await_clear(cell:@Cell) {
+const AWAIT_CLEAR: &str = "machine await_clear(cell:@Cell) terminates? {
     let observed:u32=cell.word.load(Receive);
     transition observed == 1 { true -> await_clear(cell), _ -> done() }
     machine done() {}

@@ -7,7 +7,7 @@ data Lock { word: AtomicU32; }
 data Locks { primary: Lock; auxiliary: Lock; }
 data Handler = machine(locks: @Locks) reaches none;
 
-machine acquire(lock: @Lock) {
+machine acquire(lock: @Lock) terminates? {
     let previous: u32 = lock.word.swap(1, ReceivePublish);
     transition previous == 1 {
         true -> acquire(lock),
@@ -16,23 +16,23 @@ machine acquire(lock: @Lock) {
     machine done() {}
 }
 
-machine primary_handler(locks: @Locks) {
+machine primary_handler(locks: @Locks) terminates? {
     acquire(@locks.primary);
     locks.primary.word.store(0, Publish);
 }
 
-machine auxiliary_handler(locks: @Locks) {
+machine auxiliary_handler(locks: @Locks) terminates? {
     acquire(@locks.auxiliary);
     locks.auxiliary.word.store(0, Publish);
 }
 
-machine service(handler: Handler, locks: @Locks) {
+machine service(handler: Handler, locks: @Locks) terminates? {
     acquire(@locks.primary);
     handler(locks);
     locks.primary.word.store(0, Publish);
 }
 
-machine build_entry() {
+machine build_entry() terminates? {
     let mutable locks: Locks;
     locks.primary.word.store(0, Publish);
     locks.auxiliary.word.store(0, Publish);
@@ -84,10 +84,10 @@ fn runtime_choice() -> String {
         .replace("= auxiliary_handler;", "= choose(input);");
     format!(
         "{source}
-        machine choose(input: u32) -> Handler {{
+        machine choose(input: u32) -> Handler terminates? {{
             transition input == 0 {{ true -> first(), _ -> second() }}
-            machine first() -> Handler {{ primary_handler }}
-            machine second() -> Handler {{ auxiliary_handler }}
+            machine first() -> Handler terminates? {{ primary_handler }}
+            machine second() -> Handler terminates? {{ auxiliary_handler }}
         }}"
     )
 }
@@ -137,7 +137,7 @@ fn an_unknown_callback_cannot_discharge_a_later_local_wait() {
         .unwrap();
     let source = format!(
         "{service}
-        machine build_entry(handler: Handler) {{
+        machine build_entry(handler: Handler) terminates? {{
             let mutable locks: Locks;
             locks.primary.word.store(1, Publish);
             handler(@locks);

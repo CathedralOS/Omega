@@ -10,8 +10,8 @@ fn program(loan: &str, after: &str) -> String {
     format!(
         "{AWAIT_CHANGE}
         data Pair {{ first: Signal; second: Signal; }}
-        boundary trait Gate {{ machine receive(signal: @Signal) reaches none; }}
-        machine build_entry() reaches Gate {{
+        boundary trait Gate {{ machine receive(signal: @Signal) reaches none terminates?; }}
+        machine build_entry() reaches Gate terminates? {{
             let mutable pair: Pair;
             pair.first.word.store(1, Publish);
             Gate::receive(@pair.{loan});
@@ -56,8 +56,8 @@ fn a_provider_borrow_preserves_disjoint_cells_and_subsequent_stores() {
 fn lending_supplied_storage_does_not_create_an_external_enabler() {
     let source = format!(
         "{AWAIT_CHANGE}
-        boundary trait Gate {{ machine receive(signal: @Signal) reaches none; }}
-        machine build_entry(signal: @Signal) reaches Gate {{
+        boundary trait Gate {{ machine receive(signal: @Signal) reaches none terminates?; }}
+        machine build_entry(signal: @Signal) reaches Gate terminates? {{
             Gate::receive(signal);
             await_change(signal);
         }}"
@@ -68,7 +68,7 @@ fn lending_supplied_storage_does_not_create_an_external_enabler() {
 #[test]
 fn an_opaque_continuation_only_owes_progress_for_a_wait_that_can_block() {
     let source = format!(
-        "boundary trait Peer {{ machine ping() reaches none; }} {}",
+        "boundary trait Peer {{ machine ping() reaches none terminates?; }} {}",
         program("first", "")
     )
     .replace("reaches none", "reaches Peer")
@@ -94,13 +94,13 @@ fn an_opaque_continuation_only_owes_progress_for_a_wait_that_can_block() {
 fn the_provider_alternative_cannot_erase_the_other_arms_wait() {
     let source = format!(
         "{AWAIT_CHANGE}
-        boundary trait Gate {{ machine receive(signal: @Signal) reaches none; }}
-        machine choose(signal: @Signal, first: bool) reaches Gate {{
+        boundary trait Gate {{ machine receive(signal: @Signal) reaches none terminates?; }}
+        machine choose(signal: @Signal, first: bool) reaches Gate terminates? {{
             transition first {{ true -> lend(signal), _ -> release(signal) }}
-            machine lend(signal: @Signal) reaches Gate {{ Gate::receive(signal); }}
-            machine release(signal: @Signal) {{ signal.word.store(0, Publish); }}
+            machine lend(signal: @Signal) reaches Gate terminates? {{ Gate::receive(signal); }}
+            machine release(signal: @Signal) terminates? {{ signal.word.store(0, Publish); }}
         }}
-        machine build_entry(first: bool) reaches Gate {{
+        machine build_entry(first: bool) reaches Gate terminates? {{
             let mutable local: Signal;
             choose(@local, first);
             await_change(@local);

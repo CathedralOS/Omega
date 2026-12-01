@@ -5,7 +5,7 @@ use super::{execute_with_input, expect_unproved_progress, reject_deadlock};
 const INDEXED: &str = r#"
     data Flag { word: AtomicU32; }
     data Pool { flags: [Flag; 2]; }
-    machine await_change(pool: @Pool, index: u32) requires index < 2 {
+    machine await_change(pool: @Pool, index: u32) requires index < 2 terminates? {
         let prior: u32 = pool.flags[index].word.load(Receive);
         transition prior == 1 { true -> await_change(pool, index), false -> done() }
         machine done() {}
@@ -14,7 +14,7 @@ const INDEXED: &str = r#"
 
 fn program(body: &str) -> String {
     format!(
-        "{INDEXED} machine build_entry(index: u32) requires index < 2 {{
+        "{INDEXED} machine build_entry(index: u32) requires index < 2 terminates? {{
         let mutable pool: Pool; {body}
     }}"
     )
@@ -62,7 +62,7 @@ fn a_borrowed_array_element_survives_a_forwarding_machine() {
     let source = program("pool.flags[0].word.store(1, Publish); await_change(@pool, 0);");
     let code=source.replace(
         "let prior: u32 = pool.flags[index].word.load(Receive);",
-        "wait_flag(@pool.flags[index]); } machine wait_flag(flag: @Flag) { let prior: u32 = flag.word.load(Receive);"
+        "wait_flag(@pool.flags[index]); } machine wait_flag(flag: @Flag) terminates? { let prior: u32 = flag.word.load(Receive);"
     ).replace("true -> await_change(pool, index)","true -> wait_flag(flag)");
     reject_deadlock(&code);
     execute_with_input(

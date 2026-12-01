@@ -487,7 +487,7 @@ use {omega}/language/core/never.omg;
 data InterruptContext { ticks: AtomicU32; }
 
 boundary trait FatalVector {
-    machine enter() -> |never|::Never reaches none;
+    machine enter() -> |never|::Never reaches none terminates?;
 }
 boundary trait TimerVector {
     machine enter(
@@ -497,9 +497,9 @@ boundary trait TimerVector {
     crashes? Trap;
 }
 
-machine halt_forever() -> |never|::Never reaches none { halt_forever() }
+machine halt_forever() -> |never|::Never reaches none terminates? { halt_forever() }
 FatalHandler satisfies FatalVector {
-    machine enter() -> |never|::Never reaches none { halt_forever() }
+    machine enter() -> |never|::Never reaches none terminates? { halt_forever() }
 }
 
 boundary trait SinkAck {
@@ -1072,7 +1072,7 @@ Validator satisfies |static_interrupt|::StaticInterruptTableValidation<Interrupt
         }}
     }}
 }}
-machine halt_forever() -> |never|::Never reaches |assembly|::MachineControl crashes? Trap {{
+machine halt_forever() -> |never|::Never reaches |assembly|::MachineControl crashes? Trap terminates? {{
     asm {{ hlt }}
     halt_forever()
 }}
