@@ -723,9 +723,12 @@ machine build(builder: @mutable BuildPlan) {{
             "handoffs produced under host profile must refuse a different execution profile",
         );
     assert!(
-        profile_err
-            .iter()
-            .any(|d| d.message.contains("execution profile")),
+        profile_err.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }),
         "{profile_err:?}"
     );
 
@@ -734,7 +737,12 @@ machine build(builder: @mutable BuildPlan) {{
         .validate_execution_context(Some(other_target), Some(host))
         .expect_err("handoffs produced for product_target must refuse a different target");
     assert!(
-        target_err.iter().any(|d| d.message.contains("target")),
+        target_err.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }),
         "{target_err:?}"
     );
 
@@ -743,7 +751,15 @@ machine build(builder: @mutable BuildPlan) {{
         .clone()
         .with_compilation_purpose(DependencyPurpose::Build)
         .expect_err("Product-purpose dependency handoffs cannot be relabeled as Build-purpose");
-    assert!(!relabel_err.is_empty());
+    assert!(
+        relabel_err.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }),
+        "{relabel_err:?}"
+    );
 
     // Positive + negative twin for Build-purpose compilation: target must equal
     // the admitted build execution profile (`host`), never `product_target`.
@@ -775,9 +791,12 @@ machine build(builder: @mutable BuildPlan) {{
             "Build-purpose compilation requires target == admitted build execution profile",
         );
     assert!(
-        purpose_err
-            .iter()
-            .any(|d| d.message.contains("admitted build execution profile")),
+        purpose_err.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }),
         "{purpose_err:?}"
     );
 }
