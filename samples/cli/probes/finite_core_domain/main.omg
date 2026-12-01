@@ -18,10 +18,11 @@
 // ProcessExit provider.
 
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main requires ranged >= 0.0 && ranged <= 1.0 {
     direct: f64 in Finite;
     ranged: f32;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

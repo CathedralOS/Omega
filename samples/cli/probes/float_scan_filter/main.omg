@@ -1,6 +1,7 @@
 // Expected exit: 0.
 // Repeat a floating scan without treating unordered comparisons as integer order.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Reading [copy] { address: u64; previous: [u8; 8]; current: [u8; 8]; }
 data RetainPredicate<T> = machine(value: @T) -> bool reaches none;
 trait Retain<T> { machine test(value: @T) -> bool; }
@@ -82,9 +83,9 @@ machine signature(values: @[Reading]) -> u64 terminates? {
     machine read(values: @[Reading], cursor: u64, result: u64) -> u64
     terminates?
     requires cursor < values.length {
-        let accumulated: u64 in Wrapping = (result as +Wrapping) * 100
-            + (values[cursor].address as u64 +Wrapping);
-        transition { _ -> next(values, cursor + 1, accumulated as u64) }
+        let accumulated: u64 in |numeric_policy|::Wrapping = (result as + |numeric_policy|::Wrapping) * 100
+            + (values[cursor].address as u64 + |numeric_policy|::Wrapping);
+        transition { _ -> next(values, cursor + 1, accumulated as - |numeric_policy|::Wrapping) }
     }
 }
 

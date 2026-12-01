@@ -9,6 +9,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public const PKT_CAP: u64 = 131072;
 public const OUT_CAP: u64 = 262144;
@@ -384,14 +385,14 @@ machine emit_struct_base(st: @mutable CompilerState, dst: u8, var_off: u64, var_
 
 machine emit_pop_args(st: @mutable CompilerState, count: u64) terminates? {
     transition count > 0 {
-        true -> emit_pop_arg_one(st, ((count as +Wrapping) - 1) as -Wrapping),
+        true -> emit_pop_arg_one(st, ((count as + |numeric_policy|::Wrapping) - 1) as - |numeric_policy|::Wrapping),
         _ -> {}
     }
 }
 
 machine emit_pop_arg_one(st: @mutable CompilerState, idx: u64) terminates? {
     emit_pop(st, 0);
-    emit_slot_addr(st, 1, ((idx as +Wrapping) * 8) as -Wrapping);
+    emit_slot_addr(st, 1, ((idx as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping);
     emit_rr(st, OP_STORE, 1, 0);
     transition { _ -> emit_pop_args(st, idx) }
 }
@@ -413,10 +414,10 @@ machine span_eq_loop(st: @CompilerState, s1: u64, s2: u64, i: u64, n: u64) -> bo
 }
 
 machine span_eq_step(st: @CompilerState, s1: u64, s2: u64, i: u64, n: u64) -> bool terminates? {
-    let b1: u8 = pkt_at(st, ((s1 as +Wrapping) + i) as -Wrapping);
-    let b2: u8 = pkt_at(st, ((s2 as +Wrapping) + i) as -Wrapping);
+    let b1: u8 = pkt_at(st, ((s1 as + |numeric_policy|::Wrapping) + i) as - |numeric_policy|::Wrapping);
+    let b2: u8 = pkt_at(st, ((s2 as + |numeric_policy|::Wrapping) + i) as - |numeric_policy|::Wrapping);
     transition b1 == b2 {
-        true -> span_eq_loop(st, s1, s2, ((i as +Wrapping) + 1) as -Wrapping, n),
+        true -> span_eq_loop(st, s1, s2, ((i as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping, n),
         _ -> false
     }
 }
@@ -424,82 +425,82 @@ machine span_eq_step(st: @CompilerState, s1: u64, s2: u64, i: u64, n: u64) -> bo
 machine tok_is2(st: @CompilerState, b0: u8, b1: u8) -> bool {
     st.tok_kind == TK_IDENT && st.tok_len == 2
         && pkt_at(st, st.tok_start) == b0
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 1) as -Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
 }
 
 machine tok_is3(st: @CompilerState, b0: u8, b1: u8, b2: u8) -> bool {
     st.tok_kind == TK_IDENT && st.tok_len == 3
         && pkt_at(st, st.tok_start) == b0
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 1) as -Wrapping) == b1
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 2) as -Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
 }
 
 machine tok_is4(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8) -> bool {
     st.tok_kind == TK_IDENT && st.tok_len == 4
         && pkt_at(st, st.tok_start) == b0
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 1) as -Wrapping) == b1
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 2) as -Wrapping) == b2
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 3) as -Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
 }
 
 machine tok_is5(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool {
     st.tok_kind == TK_IDENT && st.tok_len == 5
         && pkt_at(st, st.tok_start) == b0
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 1) as -Wrapping) == b1
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 2) as -Wrapping) == b2
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 3) as -Wrapping) == b3
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 4) as -Wrapping) == b4
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
 }
 
 machine tok_is6(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8) -> bool {
     st.tok_kind == TK_IDENT && st.tok_len == 6
         && pkt_at(st, st.tok_start) == b0
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 1) as -Wrapping) == b1
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 2) as -Wrapping) == b2
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 3) as -Wrapping) == b3
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 4) as -Wrapping) == b4
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 5) as -Wrapping) == b5
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 5) as - |numeric_policy|::Wrapping) == b5
 }
 
 machine tok_is7(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8, b6: u8) -> bool {
     st.tok_kind == TK_IDENT && st.tok_len == 7
         && pkt_at(st, st.tok_start) == b0
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 1) as -Wrapping) == b1
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 2) as -Wrapping) == b2
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 3) as -Wrapping) == b3
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 4) as -Wrapping) == b4
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 5) as -Wrapping) == b5
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 6) as -Wrapping) == b6
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 5) as - |numeric_policy|::Wrapping) == b5
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping) == b6
 }
 
 machine tok_is10(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8, b6: u8, b7: u8, b8: u8, b9: u8) -> bool {
     st.tok_kind == TK_IDENT && st.tok_len == 10
         && pkt_at(st, st.tok_start) == b0
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 1) as -Wrapping) == b1
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 2) as -Wrapping) == b2
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 3) as -Wrapping) == b3
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 4) as -Wrapping) == b4
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 5) as -Wrapping) == b5
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 6) as -Wrapping) == b6
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 7) as -Wrapping) == b7
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 8) as -Wrapping) == b8
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 9) as -Wrapping) == b9
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 5) as - |numeric_policy|::Wrapping) == b5
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping) == b6
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping) == b7
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping) == b8
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 9) as - |numeric_policy|::Wrapping) == b9
 }
 
 machine tok_is12(st: @CompilerState, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8, b5: u8, b6: u8, b7: u8, b8: u8, b9: u8, b10: u8, b11: u8) -> bool {
     st.tok_kind == TK_IDENT && st.tok_len == 12
         && pkt_at(st, st.tok_start) == b0
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 1) as -Wrapping) == b1
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 2) as -Wrapping) == b2
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 3) as -Wrapping) == b3
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 4) as -Wrapping) == b4
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 5) as -Wrapping) == b5
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 6) as -Wrapping) == b6
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 7) as -Wrapping) == b7
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 8) as -Wrapping) == b8
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 9) as -Wrapping) == b9
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 10) as -Wrapping) == b10
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 11) as -Wrapping) == b11
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == b1
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == b2
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 3) as - |numeric_policy|::Wrapping) == b3
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping) == b4
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 5) as - |numeric_policy|::Wrapping) == b5
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping) == b6
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping) == b7
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping) == b8
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 9) as - |numeric_policy|::Wrapping) == b9
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 10) as - |numeric_policy|::Wrapping) == b10
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 11) as - |numeric_policy|::Wrapping) == b11
 }
 
 // --- Lexer (tail-only loops) ---
@@ -529,12 +530,12 @@ machine skip_ws_step(st: @mutable CompilerState) terminates? {
 }
 
 machine skip_ws_adv(st: @mutable CompilerState) terminates? {
-    st.pos = ((st.pos as +Wrapping) + 1) as -Wrapping;
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition { _ -> skip_ws(st) }
 }
 
 machine skip_ws_comment(st: @mutable CompilerState, b: u8) terminates? {
-    let next_p: u64 = ((st.pos as +Wrapping) + 1) as -Wrapping;
+    let next_p: u64 = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     let is_c: bool = b == 47 && next_p < st.src_end && pkt_at(st, next_p) == 47;
     transition is_c {
         true -> skip_line(st),
@@ -550,7 +551,7 @@ machine skip_line(st: @mutable CompilerState) terminates? {
 }
 
 machine skip_line_adv(st: @mutable CompilerState) terminates? {
-    st.pos = ((st.pos as +Wrapping) + 1) as -Wrapping;
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition { _ -> skip_line(st) }
 }
 
@@ -604,12 +605,12 @@ machine lex_ident_loop(st: @mutable CompilerState, start: u64) terminates? {
 }
 
 machine lex_ident_adv(st: @mutable CompilerState, start: u64) terminates? {
-    st.pos = ((st.pos as +Wrapping) + 1) as -Wrapping;
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition { _ -> lex_ident_loop(st, start) }
 }
 
 machine lex_ident_done(st: @mutable CompilerState, start: u64) {
-    st.tok_len = ((st.pos as +Wrapping) - start) as -Wrapping;
+    st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
 }
 
 machine lex_int(st: @mutable CompilerState, start: u64) terminates? {
@@ -629,20 +630,20 @@ machine lex_int_loop(st: @mutable CompilerState, start: u64) terminates? {
 }
 
 machine lex_int_adv(st: @mutable CompilerState, start: u64) terminates? {
-    let d: u64 = (((pkt_at(st, st.pos) as u64) as +Wrapping) - 48) as -Wrapping;
-    st.tok_val = (((st.tok_val as +Wrapping) * 10) + d) as -Wrapping;
-    st.pos = ((st.pos as +Wrapping) + 1) as -Wrapping;
+    let d: u64 = (((pkt_at(st, st.pos) as u64) as + |numeric_policy|::Wrapping) - 48) as - |numeric_policy|::Wrapping;
+    st.tok_val = (((st.tok_val as + |numeric_policy|::Wrapping) * 10) + d) as - |numeric_policy|::Wrapping;
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition { _ -> lex_int_loop(st, start) }
 }
 
 machine lex_int_done(st: @mutable CompilerState, start: u64) {
-    st.tok_len = ((st.pos as +Wrapping) - start) as -Wrapping;
+    st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
 }
 
 machine lex_str(st: @mutable CompilerState, start: u64) terminates? {
     st.tok_kind = TK_STR;
     st.tok_start = start;
-    st.pos = ((start as +Wrapping) + 1) as -Wrapping;
+    st.pos = ((start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     lex_str_loop(st, start);
 }
 
@@ -655,22 +656,22 @@ machine lex_str_loop(st: @mutable CompilerState, start: u64) terminates? {
 }
 
 machine lex_str_adv(st: @mutable CompilerState, start: u64) terminates? {
-    st.pos = ((st.pos as +Wrapping) + 1) as -Wrapping;
+    st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition { _ -> lex_str_loop(st, start) }
 }
 
 machine lex_str_end(st: @mutable CompilerState, start: u64) {
     match st.pos < st.src_end {
         true -> {
-            st.pos = ((st.pos as +Wrapping) + 1) as -Wrapping;
-            st.tok_len = ((st.pos as +Wrapping) - start) as -Wrapping;
+            st.pos = ((st.pos as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+            st.tok_len = ((st.pos as + |numeric_policy|::Wrapping) - start) as - |numeric_policy|::Wrapping;
         },
         _ -> { set_err(st, ERR_LEXICAL); }
     };
 }
 
 machine lex_punct(st: @mutable CompilerState, p: u64, b: u8) {
-    let p1: u64 = ((p as +Wrapping) + 1) as -Wrapping;
+    let p1: u64 = ((p as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     let b2: u8 = pkt_at(st, p1);
     let has2: bool = p1 < st.src_end;
     st.pos = p1;
@@ -694,7 +695,7 @@ machine lex_punct(st: @mutable CompilerState, p: u64, b: u8) {
     match b == 58 {
         true -> {
             match has2 && b2 == 58 {
-                true -> { st.tok_kind = TK_DCOLON; st.pos = ((p1 as +Wrapping) + 1) as -Wrapping; st.tok_len = 2; },
+                true -> { st.tok_kind = TK_DCOLON; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
                 _ -> { st.tok_kind = TK_COLON; }
             };
         },
@@ -703,7 +704,7 @@ machine lex_punct(st: @mutable CompilerState, p: u64, b: u8) {
     match b == 45 {
         true -> {
             match has2 && b2 == 62 {
-                true -> { st.tok_kind = TK_ARROW; st.pos = ((p1 as +Wrapping) + 1) as -Wrapping; st.tok_len = 2; },
+                true -> { st.tok_kind = TK_ARROW; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
                 _ -> { st.tok_kind = TK_MINUS; }
             };
         },
@@ -712,7 +713,7 @@ machine lex_punct(st: @mutable CompilerState, p: u64, b: u8) {
     match b == 61 {
         true -> {
             match has2 && b2 == 61 {
-                true -> { st.tok_kind = TK_EQEQ; st.pos = ((p1 as +Wrapping) + 1) as -Wrapping; st.tok_len = 2; },
+                true -> { st.tok_kind = TK_EQEQ; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
                 _ -> { st.tok_kind = TK_EQ; }
             };
         },
@@ -721,7 +722,7 @@ machine lex_punct(st: @mutable CompilerState, p: u64, b: u8) {
     match b == 33 {
         true -> {
             match has2 && b2 == 61 {
-                true -> { st.tok_kind = TK_NEQ; st.pos = ((p1 as +Wrapping) + 1) as -Wrapping; st.tok_len = 2; },
+                true -> { st.tok_kind = TK_NEQ; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
                 _ -> { st.tok_kind = TK_BANG; }
             };
         },
@@ -730,7 +731,7 @@ machine lex_punct(st: @mutable CompilerState, p: u64, b: u8) {
     match b == 60 {
         true -> {
             match has2 && b2 == 61 {
-                true -> { st.tok_kind = TK_LE; st.pos = ((p1 as +Wrapping) + 1) as -Wrapping; st.tok_len = 2; },
+                true -> { st.tok_kind = TK_LE; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
                 _ -> { st.tok_kind = TK_LT; }
             };
         },
@@ -739,20 +740,20 @@ machine lex_punct(st: @mutable CompilerState, p: u64, b: u8) {
     match b == 62 {
         true -> {
             match has2 && b2 == 61 {
-                true -> { st.tok_kind = TK_GE; st.pos = ((p1 as +Wrapping) + 1) as -Wrapping; st.tok_len = 2; },
+                true -> { st.tok_kind = TK_GE; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
                 _ -> { st.tok_kind = TK_GT; }
             };
         },
         _ -> {}
     };
     match b == 38 && has2 && b2 == 38 {
-        true -> { st.tok_kind = TK_ANDAND; st.pos = ((p1 as +Wrapping) + 1) as -Wrapping; st.tok_len = 2; },
+        true -> { st.tok_kind = TK_ANDAND; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
         _ -> {}
     };
     match b == 124 {
         true -> {
             match has2 && b2 == 124 {
-                true -> { st.tok_kind = TK_OROR; st.pos = ((p1 as +Wrapping) + 1) as -Wrapping; st.tok_len = 2; },
+                true -> { st.tok_kind = TK_OROR; st.pos = ((p1 as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping; st.tok_len = 2; },
                 _ -> { st.tok_kind = TK_PIPE; }
             };
         },
@@ -826,9 +827,9 @@ requires idx < MAX_FIELDS
     st.f_len[idx] = l;
     st.f_off[idx] = st.data_size;
     st.f_kind[idx] = kind;
-    let words: u64 = (((bytes as +Wrapping) + 7) as -Wrapping) / 8;
-    let rounded: u64 = ((words as +Wrapping) * 8) as -Wrapping;
-    st.data_size = ((st.data_size as +Wrapping) + rounded) as -Wrapping;
+    let words: u64 = (((bytes as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping) / 8;
+    let rounded: u64 = ((words as + |numeric_policy|::Wrapping) * 8) as - |numeric_policy|::Wrapping;
+    st.data_size = ((st.data_size as + |numeric_policy|::Wrapping) + rounded) as - |numeric_policy|::Wrapping;
     st.f_count = idx + 1;
 }
 
@@ -935,7 +936,7 @@ requires idx < MAX_VARS
     st.v_len[idx] = l;
     st.v_off[idx] = off;
     st.v_kind[idx] = kind;
-    st.frame_size = ((st.frame_size as +Wrapping) + size) as -Wrapping;
+    st.frame_size = ((st.frame_size as + |numeric_policy|::Wrapping) + size) as - |numeric_policy|::Wrapping;
     st.v_count = idx + 1;
     off
 }
@@ -1016,9 +1017,9 @@ machine parse_array_type(st: @mutable CompilerState) -> u64 terminates? {
     let cnt: u64 = st.tok_val;
     expect(st, TK_INT);
     expect(st, TK_RBRACK);
-    let mutable res: u64 = (((cnt as +Wrapping) * 8) + 4000000) as -Wrapping;
+    let mutable res: u64 = (((cnt as + |numeric_policy|::Wrapping) * 8) + 4000000) as - |numeric_policy|::Wrapping;
     match is_u8 {
-        true -> { res = ((cnt as +Wrapping) + 3000000) as -Wrapping; },
+        true -> { res = ((cnt as + |numeric_policy|::Wrapping) + 3000000) as - |numeric_policy|::Wrapping; },
         _ -> {}
     };
     res
@@ -1030,7 +1031,7 @@ machine parse_named_type(st: @mutable CompilerState) -> u64 terminates? {
         || tok_is4(st, 98, 111, 111, 108);
     let is_pipe: bool = st.tok_kind == TK_PIPE;
     skip_type_path(st);
-    let mutable res: u64 = ((st.data_size as +Wrapping) + 2000000) as -Wrapping;
+    let mutable res: u64 = ((st.data_size as + |numeric_policy|::Wrapping) + 2000000) as - |numeric_policy|::Wrapping;
     match is_scalar || is_pipe {
         true -> { res = 8; },
         _ -> {}
@@ -1706,7 +1707,7 @@ machine expr_field_scalar(st: @mutable CompilerState, base: u64, var_off: u64, v
 
 machine expr_field_index(st: @mutable CompilerState, base: u64, var_off: u64, var_kind: u64, foff: u64, fkind: u64) terminates? {
     expect(st, TK_LBRACK);
-    let packed: u64 = (((var_kind as +Wrapping) * 10) + fkind) as -Wrapping;
+    let packed: u64 = (((var_kind as + |numeric_policy|::Wrapping) * 10) + fkind) as - |numeric_policy|::Wrapping;
     op_push(st, OPK_INDEX, var_off, foff, packed);
     transition { _ -> expr_want_val(st, base) }
 }
@@ -1840,7 +1841,7 @@ requires idx < MAX_OPS
 terminates?
 {
     emit_push(st, 0);
-    let next_argc: u64 = ((argc as +Wrapping) + 1) as -Wrapping;
+    let next_argc: u64 = ((argc as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition st.tok_kind == TK_COMMA {
         true -> expr_call_next_arg(st, base, idx, next_argc),
         _ -> expr_call_finish(st, base, idx, fn_idx, next_argc, is_tail)
@@ -2026,7 +2027,7 @@ machine compile_transition(st: @mutable CompilerState) terminates? {
 
 machine compile_byteread_transition(st: @mutable CompilerState) terminates? {
     let val_off: u64 = st.frame_size;
-    st.frame_size = ((st.frame_size as +Wrapping) + 8) as -Wrapping;
+    st.frame_size = ((st.frame_size as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping;
     emit_slot_addr(st, 1, val_off);
     emit_rr(st, OP_STORE, 1, 0);
     emit_imm(st, 1, 0);
@@ -2395,7 +2396,7 @@ machine parse_param_one(st: @mutable CompilerState, count: u64) -> u64 terminate
         true -> { next_tok(st); },
         _ -> {}
     };
-    transition { _ -> parse_params(st, ((count as +Wrapping) + 1) as -Wrapping) }
+    transition { _ -> parse_params(st, ((count as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) }
 }
 
 machine skip_machine_clauses(st: @mutable CompilerState) terminates? {
@@ -2448,7 +2449,7 @@ machine finish_unit(st: @mutable CompilerState, entry_patch: u64) terminates? {
         },
         _ -> {}
     };
-    let elen: u64 = ((st.entry_end as +Wrapping) - st.entry_start) as -Wrapping;
+    let elen: u64 = ((st.entry_end as + |numeric_policy|::Wrapping) - st.entry_start) as - |numeric_policy|::Wrapping;
     let entry_idx: u64 = find_machine_loop(st, st.entry_start, elen, 0);
     transition entry_idx < MAX_MACHINES && st.err == 0 {
         true -> patch_entry_and_fixups(st, entry_patch, entry_idx),
@@ -2505,7 +2506,7 @@ terminates?
 {
     let taddr: u64 = st.m_addr[fn_idx];
     patch_u64(st, ppos, taddr);
-    transition { _ -> apply_fixups(st, ((i as +Wrapping) + 1) as -Wrapping) }
+    transition { _ -> apply_fixups(st, ((i as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) }
 }
 
 // --- Build environment scanner ---
@@ -2533,7 +2534,7 @@ machine scan_build_loop(st: @mutable CompilerState) terminates? {
 machine scan_build_tok(st: @mutable CompilerState) terminates? {
     match st.tok_kind == TK_IDENT && st.tok_len == 15
         && pkt_at(st, st.tok_start) == 97
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 6) as -Wrapping) == 98 {
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping) == 98 {
         true -> {
             next_tok(st);
             match st.tok_kind == TK_DCOLON {
@@ -2551,19 +2552,19 @@ machine scan_build_tok(st: @mutable CompilerState) terminates? {
     };
     match st.tok_kind == TK_IDENT && st.tok_len == 13
         && pkt_at(st, st.tok_start) == 83
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 8) as -Wrapping) == 73 {
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping) == 73 {
         true -> { st.has_svc_in = 1; },
         _ -> {}
     };
     match st.tok_kind == TK_IDENT && st.tok_len == 14
         && pkt_at(st, st.tok_start) == 83
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 8) as -Wrapping) == 79 {
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping) == 79 {
         true -> { st.has_svc_out = 1; },
         _ -> {}
     };
     match st.tok_kind == TK_IDENT && st.tok_len == 11
         && pkt_at(st, st.tok_start) == 80
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 7) as -Wrapping) == 69 {
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 7) as - |numeric_policy|::Wrapping) == 69 {
         true -> { st.has_svc_exit = 1; },
         _ -> {}
     };
@@ -2573,13 +2574,13 @@ machine scan_build_tok(st: @mutable CompilerState) terminates? {
     };
     match st.tok_kind == TK_IDENT && st.tok_len == 17
         && pkt_at(st, st.tok_start) == 78
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 6) as -Wrapping) == 80 {
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 6) as - |numeric_policy|::Wrapping) == 80 {
         true -> { st.has_alpha_exit = 1; },
         _ -> {}
     };
     match st.tok_kind == TK_STR && st.tok_len == 8
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 1) as -Wrapping) == 115
-        && pkt_at(st, ((st.tok_start as +Wrapping) + 2) as -Wrapping) == 121 {
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) == 115
+        && pkt_at(st, ((st.tok_start as + |numeric_policy|::Wrapping) + 2) as - |numeric_policy|::Wrapping) == 121 {
         true -> {
             st.has_alpha_console = 1;
             st.has_alpha_exit = 1;
@@ -2623,7 +2624,7 @@ blocks?
 terminates?
 {
     pkt_put(st, idx, byte);
-    st.pkt_len = ((idx as +Wrapping) + 1) as -Wrapping;
+    st.pkt_len = ((idx as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     transition { _ -> blocks? read_pkt_loop(st) }
 }
 
@@ -2648,7 +2649,7 @@ machine parse_packet_tables(st: @mutable CompilerState) terminates? {
         true -> {
             st.has_build = 1;
             let bu: u64 = pkt_u32(st, 36);
-            let extra: u64 = (((pkgs as +Wrapping) * 2) + ((bu as +Wrapping) * 5)) as -Wrapping;
+            let extra: u64 = (((pkgs as + |numeric_policy|::Wrapping) * 2) + ((bu as + |numeric_policy|::Wrapping) * 5)) as - |numeric_policy|::Wrapping;
             parse_packet_layout(st, w0, ver, pkgs, edges, units, entry_unit, ename_s, ename_e, buf_len, 40, bu, extra);
         },
         _ -> {
@@ -2676,28 +2677,28 @@ machine parse_packet_layout(
     let ok_hdr: bool = w0 == 0 && (ver == 1 || ver == 2) && pkgs > 0 && pkgs <= 64
         && edges <= 256 && units > 0 && units <= 512 && entry_unit < units
         && ename_s < ename_e && ename_e <= buf_len;
-    let pw: u64 = ((pkgs as +Wrapping) * 3) as -Wrapping;
-    let ew: u64 = ((edges as +Wrapping) * 4) as -Wrapping;
-    let uw: u64 = ((units as +Wrapping) * 5) as -Wrapping;
-    let row_words: u64 = (((((pw as +Wrapping) + ew) + uw) + extra_words)) as -Wrapping;
-    let buf_off: u64 = ((hdr_bytes as +Wrapping) + ((row_words as +Wrapping) * 4)) as -Wrapping;
-    let total: u64 = ((buf_off as +Wrapping) + buf_len) as -Wrapping;
+    let pw: u64 = ((pkgs as + |numeric_policy|::Wrapping) * 3) as - |numeric_policy|::Wrapping;
+    let ew: u64 = ((edges as + |numeric_policy|::Wrapping) * 4) as - |numeric_policy|::Wrapping;
+    let uw: u64 = ((units as + |numeric_policy|::Wrapping) * 5) as - |numeric_policy|::Wrapping;
+    let row_words: u64 = (((((pw as + |numeric_policy|::Wrapping) + ew) + uw) + extra_words)) as - |numeric_policy|::Wrapping;
+    let buf_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((row_words as + |numeric_policy|::Wrapping) * 4)) as - |numeric_policy|::Wrapping;
+    let total: u64 = ((buf_off as + |numeric_policy|::Wrapping) + buf_len) as - |numeric_policy|::Wrapping;
     match ok_hdr && total == st.pkt_len {
         true -> {
-            let euw: u64 = ((entry_unit as +Wrapping) * 5) as -Wrapping;
-            let unit_off: u64 = ((hdr_bytes as +Wrapping) + (((((pw as +Wrapping) + ew) + euw)) * 4)) as -Wrapping;
-            let src_s: u64 = pkt_u32(st, ((unit_off as +Wrapping) + 4) as -Wrapping);
-            let src_e: u64 = pkt_u32(st, ((unit_off as +Wrapping) + 8) as -Wrapping);
+            let euw: u64 = ((entry_unit as + |numeric_policy|::Wrapping) * 5) as - |numeric_policy|::Wrapping;
+            let unit_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + (((((pw as + |numeric_policy|::Wrapping) + ew) + euw)) * 4)) as - |numeric_policy|::Wrapping;
+            let src_s: u64 = pkt_u32(st, ((unit_off as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping);
+            let src_e: u64 = pkt_u32(st, ((unit_off as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping);
             match src_s <= src_e && src_e <= buf_len {
                 true -> {
-                    st.src_start = ((buf_off as +Wrapping) + src_s) as -Wrapping;
-                    st.src_end = ((buf_off as +Wrapping) + src_e) as -Wrapping;
-                    st.entry_start = ((buf_off as +Wrapping) + ename_s) as -Wrapping;
-                    st.entry_end = ((buf_off as +Wrapping) + ename_e) as -Wrapping;
+                    st.src_start = ((buf_off as + |numeric_policy|::Wrapping) + src_s) as - |numeric_policy|::Wrapping;
+                    st.src_end = ((buf_off as + |numeric_policy|::Wrapping) + src_e) as - |numeric_policy|::Wrapping;
+                    st.entry_start = ((buf_off as + |numeric_policy|::Wrapping) + ename_s) as - |numeric_policy|::Wrapping;
+                    st.entry_end = ((buf_off as + |numeric_policy|::Wrapping) + ename_e) as - |numeric_policy|::Wrapping;
                     match st.has_build == 1 {
                         true -> {
-                            let bw: u64 = (((((pw as +Wrapping) + ew) + uw) + ((pkgs as +Wrapping) * 2))) as -Wrapping;
-                            let btable_off: u64 = ((hdr_bytes as +Wrapping) + ((bw as +Wrapping) * 4)) as -Wrapping;
+                            let bw: u64 = (((((pw as + |numeric_policy|::Wrapping) + ew) + uw) + ((pkgs as + |numeric_policy|::Wrapping) * 2))) as - |numeric_policy|::Wrapping;
+                            let btable_off: u64 = ((hdr_bytes as + |numeric_policy|::Wrapping) + ((bw as + |numeric_policy|::Wrapping) * 4)) as - |numeric_policy|::Wrapping;
                             scan_all_build_files(st, btable_off, buf_off, buf_len, 0, build_units);
                         },
                         _ -> {}
@@ -2718,9 +2719,9 @@ machine scan_all_build_files(st: @mutable CompilerState, btable_off: u64, buf_of
 }
 
 machine scan_one_build_file(st: @mutable CompilerState, btable_off: u64, buf_off: u64, buf_len: u64, idx: u64, count: u64) terminates? {
-    let row_off: u64 = ((btable_off as +Wrapping) + ((idx as +Wrapping) * 20)) as -Wrapping;
-    let bs: u64 = pkt_u32(st, ((row_off as +Wrapping) + 4) as -Wrapping);
-    let be: u64 = pkt_u32(st, ((row_off as +Wrapping) + 8) as -Wrapping);
+    let row_off: u64 = ((btable_off as + |numeric_policy|::Wrapping) + ((idx as + |numeric_policy|::Wrapping) * 20)) as - |numeric_policy|::Wrapping;
+    let bs: u64 = pkt_u32(st, ((row_off as + |numeric_policy|::Wrapping) + 4) as - |numeric_policy|::Wrapping);
+    let be: u64 = pkt_u32(st, ((row_off as + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping);
     transition bs <= be && be <= buf_len {
         true -> scan_one_build_next(st, btable_off, buf_off, buf_len, idx, count, bs, be),
         _ -> set_err(st, ERR_MALFORMED)
@@ -2728,8 +2729,8 @@ machine scan_one_build_file(st: @mutable CompilerState, btable_off: u64, buf_off
 }
 
 machine scan_one_build_next(st: @mutable CompilerState, btable_off: u64, buf_off: u64, buf_len: u64, idx: u64, count: u64, bs: u64, be: u64) terminates? {
-    scan_build_env(st, ((buf_off as +Wrapping) + bs) as -Wrapping, ((buf_off as +Wrapping) + be) as -Wrapping);
-    transition { _ -> scan_all_build_files(st, btable_off, buf_off, buf_len, ((idx as +Wrapping) + 1) as -Wrapping, count) }
+    scan_build_env(st, ((buf_off as + |numeric_policy|::Wrapping) + bs) as - |numeric_policy|::Wrapping, ((buf_off as + |numeric_policy|::Wrapping) + be) as - |numeric_policy|::Wrapping);
+    transition { _ -> scan_all_build_files(st, btable_off, buf_off, buf_len, ((idx as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping, count) }
 }
 
 public machine write_out_tape(st: @CompilerState, idx: u64)

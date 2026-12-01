@@ -2,12 +2,13 @@
 // 4096 consumed bytes prevent overflow and unbounded malformed input work.
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Reader {
-    value: i64 in Wrapping;
+    value: i64 in |numeric_policy|::Wrapping;
     status: i32;
-    consumed: i32 in Wrapping;
-    digits: i32 in Wrapping;
+    consumed: i32 in |numeric_policy|::Wrapping;
+    digits: i32 in |numeric_policy|::Wrapping;
 }
 
 public machine next(reader: @mutable Reader) reaches |process_authority|::StandardInput
@@ -15,9 +16,9 @@ invokes |console|::Console
 blocks?
 crashes? Trap
 {
-    reader.value = 0i64 as +Wrapping;
+    reader.value = 0i64 as + |numeric_policy|::Wrapping;
     reader.status = 0;
-    reader.digits = 0i32 as +Wrapping;
+    reader.digits = 0i32 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? scan(reader) }
     machine scan(reader: @mutable Reader) blocks? {
         transition reader.consumed < 4096 {
@@ -53,7 +54,7 @@ crashes? Trap
         }
     }
     machine append(reader: @mutable Reader, value: i32) blocks? {
-        reader.value = reader.value * 10 + ((value as i64 +Wrapping) - 48);
+        reader.value = reader.value * 10 + ((value as i64 + |numeric_policy|::Wrapping) - 48);
         reader.digits = reader.digits + 1;
         transition { _ -> blocks? scan(reader) }
     }

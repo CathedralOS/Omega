@@ -153,21 +153,31 @@ machine build(builder: @mutable BuildPlan) {
 }"#,
     )
     .unwrap();
-    let source = r#"public domain u64::Km;
+    let source = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public domain u64::Km;
 public boundary trait Reader {
-    machine take(first: u64 in Wrapping, second: u64 in Km & Saturating, third: u64 in Trapping) -> u64
+    machine take(first: u64 in |numeric_policy|::Wrapping, second: u64 in Km & |numeric_policy|::Saturating, third: u64 in |numeric_policy|::Trapping) -> u64
     reaches none;
 }
 public LocalReader satisfies Reader {
-    machine take(first: u64 in Wrapping, second: u64 in Km & Saturating, third: u64 in Trapping) -> u64 { 17 }
+    machine take(first: u64 in |numeric_policy|::Wrapping, second: u64 in Km & |numeric_policy|::Saturating, third: u64 in |numeric_policy|::Trapping) -> u64 { 17 }
 }"#;
     let (status, report) = audit_reader(&project, source);
     assert_eq!(status, Some(0), "{report}");
     assert!(report.contains("fresh-analysis complete"), "{report}");
 
     // This declaration shadows core Wrapping; its nominal membership must survive review.
-    let shadow = format!("public domain u64::Wrapping;\n{source}");
-    let (status, report) = audit_reader(&project, &shadow);
+    let shadow = r#"use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public domain u64::Wrapping;
+public domain u64::Km;
+public boundary trait Reader {
+    machine take(first: u64 in Wrapping, second: u64 in Km & |numeric_policy|::Saturating, third: u64 in |numeric_policy|::Trapping) -> u64
+    reaches none;
+}
+public LocalReader satisfies Reader {
+    machine take(first: u64 in Wrapping, second: u64 in Km & |numeric_policy|::Saturating, third: u64 in |numeric_policy|::Trapping) -> u64 { 17 }
+}"#;
+    let (status, report) = audit_reader(&project, shadow);
     assert_eq!(status, Some(0), "{report}");
     assert!(report.contains("domains 2"), "{report}");
 }

@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // A vending machine driven by a stream of case-payload events.
 //
@@ -16,16 +17,16 @@ use {system}/console.omg;
 // Event has the `Idle` representation.
 data Event {
     case Idle;
-    case Insert(cents: i32 in Saturating);
-    case Press(slot: i32 in Saturating);
+    case Insert(cents: i32 in |numeric_policy|::Saturating);
+    case Press(slot: i32 in |numeric_policy|::Saturating);
 }
 
 // The running register. `[copy]` is a verified declared property:
 // every field is a scalar (copy holds) and zero is the empty machine (no
 // balance, nothing dispensed).
 data Register [copy] {
-    balance: i32 in Saturating;
-    dispensed: i32 in Saturating;
+    balance: i32 in |numeric_policy|::Saturating;
+    dispensed: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -36,9 +37,9 @@ data Main {
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("vending_machine: folds insert/insert/press events through a coin register");
     // Three events: insert 50c, insert 25c, press slot 1 (price 75c).
-    apply(main, Event::Insert { cents: 50 as +Saturating });
-    apply(main, Event::Insert { cents: 25 as +Saturating });
-    apply(main, Event::Press { slot: 1 as +Saturating });
+    apply(main, Event::Insert { cents: 50 as + |numeric_policy|::Saturating });
+    apply(main, Event::Insert { cents: 25 as + |numeric_policy|::Saturating });
+    apply(main, Event::Press { slot: 1 as + |numeric_policy|::Saturating });
 
     // After the press the balance should be spent and 75c of product
     // dispensed; encode "balance 0 and dispensed 75" as exit 70.
@@ -56,23 +57,23 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine good_verdict(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: balance spent and 75c dispensed (exit 70)");
-        transition { _ -> blocks? report(main, 70 as +Saturating) }
+        transition { _ -> blocks? report(main, 70 as + |numeric_policy|::Saturating) }
     }
 
     machine bad_balance(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: the balance was not fully spent (exit 71)");
-        transition { _ -> blocks? report(main, 71 as +Saturating) }
+        transition { _ -> blocks? report(main, 71 as + |numeric_policy|::Saturating) }
     }
 
     machine bad_dispensed(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: dispensed total was not 75 cents (exit 72)");
-        transition { _ -> blocks? report(main, 72 as +Saturating) }
+        transition { _ -> blocks? report(main, 72 as + |numeric_policy|::Saturating) }
     }
 
-    machine report(main: @mutable Main, code: i32 in Saturating) blocks? {
+    machine report(main: @mutable Main, code: i32 in |numeric_policy|::Saturating) blocks? {
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(code as i32);
+        |process_exit|::ProcessExit::exit_process(code as - |numeric_policy|::Saturating);
     }
 }
 
@@ -85,21 +86,21 @@ machine apply(main: @mutable Main, event: Event) {
         _ -> idle()
     }
 
-    machine add_balance(main: @mutable Main, cents: i32 in Saturating) {
+    machine add_balance(main: @mutable Main, cents: i32 in |numeric_policy|::Saturating) {
         main.register.balance = main.register.balance + cents;
     }
 
-    machine try_dispense(main: @mutable Main, slot: i32 in Saturating) {
-        let price: i32 in Saturating = price_of(slot);
+    machine try_dispense(main: @mutable Main, slot: i32 in |numeric_policy|::Saturating) {
+        let price: i32 in |numeric_policy|::Saturating = price_of(slot);
         transition main.register.balance >= price {
             true -> dispense(main, price),
             false -> idle()
         }
     }
 
-    machine dispense(main: @mutable Main, price: i32 in Saturating) {
+    machine dispense(main: @mutable Main, price: i32 in |numeric_policy|::Saturating) {
         main.register.dispensed = main.register.dispensed + price;
-        main.register.balance = 0 as +Saturating;
+        main.register.balance = 0 as + |numeric_policy|::Saturating;
     }
 
     machine idle() {
@@ -107,21 +108,21 @@ machine apply(main: @mutable Main, event: Event) {
 }
 
 // Slot 1 costs 75 cents; everything else is free (price 0) for this demo.
-machine price_of(slot: i32 in Saturating) -> i32 in Saturating {
+machine price_of(slot: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
     transition slot == 1 {
         true -> seventy_five(),
         _ -> zero()
     }
 
-    machine seventy_five() -> i32 in Saturating {
+    machine seventy_five() -> i32 in |numeric_policy|::Saturating {
         transition {
-            _ -> 75 as +Saturating
+            _ -> 75 as + |numeric_policy|::Saturating
         }
     }
 
-    machine zero() -> i32 in Saturating {
+    machine zero() -> i32 in |numeric_policy|::Saturating {
         transition {
-            _ -> 0 as +Saturating
+            _ -> 0 as + |numeric_policy|::Saturating
         }
     }
 }

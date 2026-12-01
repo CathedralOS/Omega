@@ -2,9 +2,10 @@ use routing/model/model.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Fixed-width decimal keeps every output field easy to compare as raw bytes.
-machine number(value: i32 in Saturating) reaches |process_authority|::StandardOutput
+machine number(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     |console|::Console::write_byte(((value / 100) % 10 + 48) as i32);
@@ -23,7 +24,7 @@ invokes |console|::Console
         false -> corrupt()
     }
     machine emit(event: u64) {
-        number((event as i32 +Saturating) + 1);
+        number((event as i32 + |numeric_policy|::Saturating) + 1);
     }
     machine corrupt() {
         |console|::Console::write_line("INTERNAL: route event outside 0..3");

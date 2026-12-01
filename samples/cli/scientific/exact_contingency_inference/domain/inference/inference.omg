@@ -1,5 +1,6 @@
 use domain/statistics/statistics.omg;
 use domain/tables/tables.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Enumerate the first two cells; margins determine the remaining four.
 // At most 81 candidates. Structural-zero conditioning renormalizes factorial weights.
 public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
@@ -39,17 +40,17 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
     }
     machine candidate(model: @|tables|::Model, result: |tables|::Inference, first: u64, second: u64) -> |tables|::Inference
     requires first < 9 && second < 9 {
-        let a: u64 in Wrapping = first as +Wrapping;
-        let b: u64 in Wrapping = second as +Wrapping;
+        let a: u64 in |numeric_policy|::Wrapping = first as + |numeric_policy|::Wrapping;
+        let b: u64 in |numeric_policy|::Wrapping = second as + |numeric_policy|::Wrapping;
         transition a + b <= model.rows[0] && a <= model.columns[0] && b <= model.columns[1] {
             true -> construct(model, result, first, second, a, b),
             false -> inner(model, result, first, second + 1)
         }
     }
     machine construct(model: @|tables|::Model, result: |tables|::Inference, first: u64, second: u64,
-        a: u64 in Wrapping, b: u64 in Wrapping) -> |tables|::Inference
+        a: u64 in |numeric_policy|::Wrapping, b: u64 in |numeric_policy|::Wrapping) -> |tables|::Inference
     requires first < 9 && second < 9 {
-        let c: u64 in Wrapping = model.rows[0] - a - b;
+        let c: u64 in |numeric_policy|::Wrapping = model.rows[0] - a - b;
         transition c <= model.columns[2] {
             true -> evaluate(model, result, first, second, |tables|::Table { cells: [a, b, c,
                 model.columns[0] - a, model.columns[1] - b, model.columns[2] - c] }),
@@ -65,8 +66,8 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
     }
     machine accumulate(model: @|tables|::Model, mutable result: |tables|::Inference, first: u64, second: u64, table: |tables|::Table) -> |tables|::Inference
     requires first < 9 && second < 9 {
-        let weight: u64 in Wrapping = |statistics|::table_weight(@table, model.rows[0] + model.rows[1]);
-        let score: u64 in Wrapping = |statistics|::association_score(model, @table);
+        let weight: u64 in |numeric_policy|::Wrapping = |statistics|::table_weight(@table, model.rows[0] + model.rows[1]);
+        let score: u64 in |numeric_policy|::Wrapping = |statistics|::association_score(model, @table);
         result.count = result.count + 1;
         result.partition = result.partition + weight;
         transition weight <= result.observed_weight {
@@ -75,13 +76,13 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
         }
     }
     machine probability(model: @|tables|::Model, mutable result: |tables|::Inference, first: u64, second: u64,
-        weight: u64 in Wrapping, score: u64 in Wrapping) -> |tables|::Inference
+        weight: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) -> |tables|::Inference
     requires first < 9 && second < 9 {
         result.probability_tail = result.probability_tail + weight;
         transition { _ -> association(model, result, first, second, weight, score) }
     }
     machine association(model: @|tables|::Model, result: |tables|::Inference, first: u64, second: u64,
-        weight: u64 in Wrapping, score: u64 in Wrapping) -> |tables|::Inference
+        weight: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) -> |tables|::Inference
     requires first < 9 && second < 9 {
         transition score >= result.score {
             true -> tail(model, result, first, second, weight, score),
@@ -89,7 +90,7 @@ public machine analyze(model: @|tables|::Model) -> |tables|::Inference {
         }
     }
     machine tail(model: @|tables|::Model, mutable result: |tables|::Inference, first: u64, second: u64,
-        weight: u64 in Wrapping, score: u64 in Wrapping) -> |tables|::Inference
+        weight: u64 in |numeric_policy|::Wrapping, score: u64 in |numeric_policy|::Wrapping) -> |tables|::Inference
     requires first < 9 && second < 9 {
         result.association_tail = result.association_tail + weight;
         transition score == result.score {

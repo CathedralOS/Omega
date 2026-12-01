@@ -1,15 +1,16 @@
 // A runtime index below 2 exclusively loans one Room to bump; its count increases once and its neighbor is unchanged.
 // Place: field.
 // Invalid: the selected element already has a live exclusive loan at bump.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Selector { index: u64; }
-data Room { exit_count: u32 in Wrapping; }
+data Room { exit_count: u32 in |numeric_policy|::Wrapping; }
 machine bump(room: @mutable Room) {
     room.exit_count = room.exit_count + 1;
 }
 machine exercise(from_index: u64) -> bool
 requires from_index < 2
 {
-    let mutable rooms: [Room; 2] = [Room { exit_count: 0u32 as +Wrapping }, Room { exit_count: 10u32 as +Wrapping }];
+    let mutable rooms: [Room; 2] = [Room { exit_count: 0u32 as + |numeric_policy|::Wrapping }, Room { exit_count: 10u32 as + |numeric_policy|::Wrapping }];
     let selector: Selector = Selector { index: from_index };
     let held: @mutable Room = @mutable rooms[selector.index];
     bump(@mutable rooms[selector.index]);

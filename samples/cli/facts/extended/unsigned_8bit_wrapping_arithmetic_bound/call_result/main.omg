@@ -1,6 +1,7 @@
 // Fact: 8-bit unsigned wrapping addition lhs +% rhs with bounded interval 50u8 <= sum <= 100u8 establishes 50u8 <= sum <= 100u8 across all nine places so exact subtractions 100u8 - sum and sum - 50u8 are safe.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine verify_sum(sum: u8) -> i32
     requires sum >= 50 && sum <= 100
 {
@@ -11,17 +12,17 @@ machine verify_sum(sum: u8) -> i32
     check
 }
 
-machine produce_sum(lhs: u8 in Wrapping, rhs: u8 in Wrapping) -> u8
-    requires lhs as -Wrapping >= 40 && lhs as -Wrapping <= 80, rhs as -Wrapping >= 10 && rhs as -Wrapping <= 20
+machine produce_sum(lhs: u8 in |numeric_policy|::Wrapping, rhs: u8 in |numeric_policy|::Wrapping) -> u8
+    requires lhs as - |numeric_policy|::Wrapping >= 40 && lhs as - |numeric_policy|::Wrapping <= 80, rhs as - |numeric_policy|::Wrapping >= 10 && rhs as - |numeric_policy|::Wrapping <= 20
     ensures result >= 50 && result <= 100
 {
-    let wrapped: u8 in Wrapping = lhs + rhs;
-    wrapped as u8
+    let wrapped: u8 in |numeric_policy|::Wrapping = lhs + rhs;
+    wrapped as - |numeric_policy|::Wrapping
 }
 
 machine main() crashes? Trap {
-    let lhs: u8 in Wrapping = 60u8 as +Wrapping;
-    let rhs: u8 in Wrapping = 15u8 as +Wrapping;
+    let lhs: u8 in |numeric_policy|::Wrapping = 60u8 as + |numeric_policy|::Wrapping;
+    let rhs: u8 in |numeric_policy|::Wrapping = 15u8 as + |numeric_policy|::Wrapping;
     let sum: u8 = produce_sum(lhs, rhs);
     let check: i32 = verify_sum(sum);
     transition check == 0 {

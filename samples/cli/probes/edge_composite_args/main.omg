@@ -12,34 +12,35 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Pair [copy] {
-    a: i32 in Wrapping;
-    b: i32 in Wrapping;
+    a: i32 in |numeric_policy|::Wrapping;
+    b: i32 in |numeric_policy|::Wrapping;
 }
 
 data Owned {
-    value: i32 in Wrapping;
+    value: i32 in |numeric_policy|::Wrapping;
 }
 
-machine make(counter: @mutable i32 in Wrapping, seed: i32 in Wrapping) -> Pair {
+machine make(counter: @mutable i32 in |numeric_policy|::Wrapping, seed: i32 in |numeric_policy|::Wrapping) -> Pair {
     $counter = $counter + 1;
     Pair { a: seed, b: seed + 50 }
 }
 
-machine settle(n: i32 in Wrapping) -> Owned {
+machine settle(n: i32 in |numeric_policy|::Wrapping) -> Owned {
     Owned { value: n }
 }
 
 data Main {
     pair: Pair;
-    made: i32 in Wrapping;
-    hits: i32 in Wrapping;
+    made: i32 in |numeric_policy|::Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
     main.pair = Pair { a: 10, b: 20 };
-    main.made = (0i32) as +Wrapping;
-    main.hits = (0i32) as +Wrapping;
+    main.made = (0i32) as + |numeric_policy|::Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     transition main.pair.a == 10 {
         true -> take_field(main.pair, main),
         _ -> take_call(make(@mutable main.made, 5), 6, main)
@@ -69,11 +70,11 @@ machine exercise(main: @mutable Main) {
             _ -> fail(main)
         }
     }
-    machine take_call(pair: Pair, extra: i32 in Wrapping, main: @mutable Main) {
-        main.hits = (-7i32) as +Wrapping;
+    machine take_call(pair: Pair, extra: i32 in |numeric_policy|::Wrapping, main: @mutable Main) {
+        main.hits = (-7i32) as + |numeric_policy|::Wrapping;
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Task runner: nested case-payload dispatch through a sub-machine
 // that mutates its subject across multiple calls.
 //
@@ -30,14 +31,14 @@ use {system}/console.omg;
 
 
 data Task {
-    case Compute(value: i32 in Saturating);
+    case Compute(value: i32 in |numeric_policy|::Saturating);
     case Double;
     case Reset;
-    case Clamp(max: i32 in Saturating);
+    case Clamp(max: i32 in |numeric_policy|::Saturating);
 }
 
 data Runner [copy] {
-    score: i32 in Saturating;
+    score: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -55,7 +56,7 @@ machine run_task(main: @mutable Main, task: Task) {
         _ -> done()
     }
 
-    machine do_compute(main: @mutable Main, value: i32 in Saturating) {
+    machine do_compute(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) {
         main.runner.score = main.runner.score + value;
     }
 
@@ -64,17 +65,17 @@ machine run_task(main: @mutable Main, task: Task) {
     }
 
     machine do_reset(main: @mutable Main) {
-        main.runner.score = 0 as +Saturating;
+        main.runner.score = 0 as + |numeric_policy|::Saturating;
     }
 
-    machine do_clamp(main: @mutable Main, max: i32 in Saturating) {
+    machine do_clamp(main: @mutable Main, max: i32 in |numeric_policy|::Saturating) {
         transition main.runner.score > max {
             true -> apply_clamp(main, max),
             _ -> done()
         }
     }
 
-    machine apply_clamp(main: @mutable Main, max: i32 in Saturating) {
+    machine apply_clamp(main: @mutable Main, max: i32 in |numeric_policy|::Saturating) {
         main.runner.score = max;
     }
 
@@ -83,12 +84,12 @@ machine run_task(main: @mutable Main, task: Task) {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("task_runner: nested case-payload dispatch runs a compute/double/clamp script");
-    run_task(main, Task::Compute { value: 10 as +Saturating });
-    run_task(main, Task::Compute { value: 15 as +Saturating });
+    run_task(main, Task::Compute { value: 10 as + |numeric_policy|::Saturating });
+    run_task(main, Task::Compute { value: 15 as + |numeric_policy|::Saturating });
     run_task(main, Task::Double);
-    run_task(main, Task::Compute { value: 5 as +Saturating });
-    run_task(main, Task::Clamp { max: 45 as +Saturating });
-    run_task(main, Task::Compute { value: 25 as +Saturating });
+    run_task(main, Task::Compute { value: 5 as + |numeric_policy|::Saturating });
+    run_task(main, Task::Clamp { max: 45 as + |numeric_policy|::Saturating });
+    run_task(main, Task::Compute { value: 25 as + |numeric_policy|::Saturating });
 
     transition main.runner.score == 70 {
         true -> blocks? good(main),

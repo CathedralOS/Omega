@@ -1,15 +1,16 @@
 // A const write of 41 at grid[1][2] becomes 42 after grid[i][j] = grid[i][j] + 1 with i == 1 and j == 2, and rows[2].data[1] becomes 42 after the same increment while rows[2].tag stays 7.
 // Expected exit: 0
-data Row { tag: i32 in Wrapping; data: [i32 in Wrapping; 2]; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Row { tag: i32 in |numeric_policy|::Wrapping; data: [i32 in |numeric_policy|::Wrapping; 2]; }
 machine main() crashes? Trap {
-    let mutable grid: [[i32 in Wrapping; 4]; 3];
+    let mutable grid: [[i32 in |numeric_policy|::Wrapping; 4]; 3];
     transition { _ -> grid_rmw(@mutable grid, 1, 2) }
-    machine grid_rmw(grid: @mutable [[i32 in Wrapping; 4]; 3], i: u64, j: u64)
+    machine grid_rmw(grid: @mutable [[i32 in |numeric_policy|::Wrapping; 4]; 3], i: u64, j: u64)
     requires i <= 2
     requires j <= 3 {
         grid[1][2] = 41;
         grid[i][j] = grid[i][j] + 1;
-        let got: i32 in Wrapping = grid[1][2];
+        let got: i32 in |numeric_policy|::Wrapping = grid[1][2];
         transition got == 42 {
             true -> prepare_rows(),
             false -> bad()
@@ -25,7 +26,7 @@ machine main() crashes? Trap {
         rows[2].data[1] = 41;
         rows[2].tag = 7;
         rows[i].data[rj] = rows[i].data[rj] + 1;
-        let got: i32 in Wrapping = rows[2].data[1] + rows[2].tag;
+        let got: i32 in |numeric_policy|::Wrapping = rows[2].data[1] + rows[2].tag;
         transition got == 49 {
             true -> done(),
             false -> bad()

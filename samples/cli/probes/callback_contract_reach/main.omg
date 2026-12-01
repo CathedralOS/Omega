@@ -19,6 +19,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public boundary trait Sink {
 }
 
@@ -45,7 +46,7 @@ data Buffer {
 
 data Main {
     buffer: Buffer;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

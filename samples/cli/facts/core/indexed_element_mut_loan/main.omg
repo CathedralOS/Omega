@@ -6,26 +6,27 @@
 //   * The callee's writes (`room.exit_count + 1`)
 //     observe through the loaned element only.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Room {
-    exit_count: u32 in Wrapping;
+    exit_count: u32 in |numeric_policy|::Wrapping;
 }
 
 machine bump(room: @mutable Room) {
     room.exit_count = room.exit_count + 1;
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine check_rooms(main: @mutable Main) crashes? Trap {
-    main.hits = 0i32 as +Wrapping;
-    let mutable rooms: [Room; 2] = [Room { exit_count: 0u32 as +Wrapping }, Room { exit_count: 10u32 as +Wrapping }];
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
+    let mutable rooms: [Room; 2] = [Room { exit_count: 0u32 as + |numeric_policy|::Wrapping }, Room { exit_count: 10u32 as + |numeric_policy|::Wrapping }];
     let from_index: u64 = 1;
     bump(@mutable rooms[from_index]);
     transition rooms[0].exit_count == 0 && rooms[1].exit_count == 11 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
     machine fail(main: @mutable Main) { crash Trap; }
 }
 

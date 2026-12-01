@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Bouncing ball simulation: 1D integer physics, integer velocity, fixed box [0,9].
 //
 // Start: pos=0, vel=3
@@ -27,8 +28,8 @@ use {system}/console.omg;
 
 
 data Sim [copy] {
-    pos: i32 in Wrapping;
-    vel: i32 in Wrapping;
+    pos: i32 in |numeric_policy|::Wrapping;
+    vel: i32 in |numeric_policy|::Wrapping;
 }
 
 data Main {
@@ -39,34 +40,34 @@ data Main {
 // Perform one step of the simulation.
 // Computes new_pos = pos + vel, then applies bounce rules.
 machine step(main: @mutable Main) {
-    let new_pos: i32 in Wrapping = main.s.pos + main.s.vel;
+    let new_pos: i32 in |numeric_policy|::Wrapping = main.s.pos + main.s.vel;
     transition new_pos > 9 {
         true -> upper_bounce(main, new_pos),
         _ -> check_lower(main, new_pos)
     }
 
-    machine upper_bounce(main: @mutable Main, new_pos: i32 in Wrapping) {
+    machine upper_bounce(main: @mutable Main, new_pos: i32 in |numeric_policy|::Wrapping) {
         // Reflect off upper wall: pos = 18 - new_pos, vel = -vel.
         main.s.pos = 18 - new_pos;
-        let old_vel: i32 in Wrapping = main.s.vel;
+        let old_vel: i32 in |numeric_policy|::Wrapping = main.s.vel;
         main.s.vel = 0 - old_vel;
     }
 
-    machine check_lower(main: @mutable Main, new_pos: i32 in Wrapping) {
+    machine check_lower(main: @mutable Main, new_pos: i32 in |numeric_policy|::Wrapping) {
         transition new_pos < 0 {
             true -> lower_bounce(main, new_pos),
             _ -> move_normal(main, new_pos)
         }
     }
 
-    machine lower_bounce(main: @mutable Main, new_pos: i32 in Wrapping) {
+    machine lower_bounce(main: @mutable Main, new_pos: i32 in |numeric_policy|::Wrapping) {
         // Reflect off lower wall: pos = -new_pos, vel = -vel.
         main.s.pos = 0 - new_pos;
-        let old_vel: i32 in Wrapping = main.s.vel;
+        let old_vel: i32 in |numeric_policy|::Wrapping = main.s.vel;
         main.s.vel = 0 - old_vel;
     }
 
-    machine move_normal(main: @mutable Main, new_pos: i32 in Wrapping) {
+    machine move_normal(main: @mutable Main, new_pos: i32 in |numeric_policy|::Wrapping) {
         main.s.pos = new_pos;
     }
 }
@@ -74,8 +75,8 @@ machine step(main: @mutable Main) {
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bouncing_ball: 1D integer physics -- 8 steps in a [0,9] box with wall reflection");
     // Initialize: pos=0, vel=3.
-    main.s.pos = 0 as +Wrapping;
-    main.s.vel = 3 as +Wrapping;
+    main.s.pos = 0 as + |numeric_policy|::Wrapping;
+    main.s.vel = 3 as + |numeric_policy|::Wrapping;
 
     // Run 8 steps.
     step(main);
@@ -89,7 +90,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // After 8 steps: pos=6, vel=3.
     // Exit code = pos + 64 = 70.
-    let code: i32 in Wrapping = main.s.pos + 64;
+    let code: i32 in |numeric_policy|::Wrapping = main.s.pos + 64;
 
     transition code == 70 {
         true -> blocks? good(main),

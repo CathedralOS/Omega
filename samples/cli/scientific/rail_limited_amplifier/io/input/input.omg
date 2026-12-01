@@ -1,10 +1,11 @@
 // Ten signed decimal integers, at most 10000 in magnitude, separated by
 // ASCII spaces, tab, CR or LF. No exponent, partial token or numeric wrap.
 use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Inputs {
     values: [i32; 10];
-    count: i32 in Wrapping;
-    magnitude: i32 in Wrapping;
+    count: i32 in |numeric_policy|::Wrapping;
+    magnitude: i32 in |numeric_policy|::Wrapping;
     negative: bool;
     started: bool;
     digits: bool;
@@ -47,7 +48,7 @@ public machine parse(bytes: @[u8]) -> Inputs {
     }
     machine accumulate(bytes: @[u8], index: u64, input: Inputs, byte: i32) -> Inputs {
         let mutable changed: Inputs = input;
-        changed.magnitude = changed.magnitude * 10 + ((byte as +Wrapping) - 48);
+        changed.magnitude = changed.magnitude * 10 + ((byte as + |numeric_policy|::Wrapping) - 48);
         changed.started = true;
         changed.digits = true;
         transition changed.magnitude <= 10000 {
@@ -92,12 +93,12 @@ machine commit(input: Inputs) -> Inputs {
     }
     machine store(input: Inputs) -> Inputs {
         let mutable changed: Inputs = input;
-        let slot: i32 = changed.count as i32;
-        let value: i32 in Wrapping = match changed.negative {
+        let slot: i32 = changed.count as - |numeric_policy|::Wrapping;
+        let value: i32 in |numeric_policy|::Wrapping = match changed.negative {
             true -> (0 - changed.magnitude),
             false -> (changed.magnitude)
         };
-        changed.values[slot] = value as i32;
+        changed.values[slot] = value as - |numeric_policy|::Wrapping;
         changed.count = changed.count + 1;
         changed.magnitude = 0;
         changed.negative = false;

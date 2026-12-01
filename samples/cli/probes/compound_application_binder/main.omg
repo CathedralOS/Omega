@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public trait Readable<Field> {
     machine read<Value>(field: @Field, value: Value) -> Value;
 }
@@ -5,7 +6,7 @@ public data Reader {}
 machine reader_read<Element, const Width: u32, Value>(
     field: @[Element; Width], value: Value
 ) -> Value satisfies Readable<[Element; Width]>::read { value }
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     let elements: [u8; 2] = [1u8, 2u8];
     let value: i32 = reader_read::<u8, 2, i32>(@elements, 70);

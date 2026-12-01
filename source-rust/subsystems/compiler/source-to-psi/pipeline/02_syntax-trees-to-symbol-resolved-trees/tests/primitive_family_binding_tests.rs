@@ -59,30 +59,14 @@ fn a_compiler_policy_qualifier_is_not_a_declared_home() {
 }
 
 /*
-    `Wrapping` names core's policy only where no declared domain of that name
-    is visible. A package's own `domain u8::Wrapping;` is a declared home for
-    its `+`; the same `+` without the declaration joins the primitive family.
+    A package's own `domain u8::Wrapping;` is a declared home for its `+`;
+    an undeclared bare `Wrapping` has no declaration and joins the primitive family.
 */
 #[test]
 fn a_packages_own_wrapping_domain_is_a_declared_home() {
     let binding = "machine + add(x: u8 in Wrapping, y: u8) -> u8 in Wrapping { x }";
     assert!(diagnostics(&format!("domain u8::Wrapping;\n{binding}")).is_empty());
     assert!(rejects_as_primitive_family(binding));
-
-    // A recast takes a declared domain but never core's policy.
-    let recast = "machine view(value: @u64) -> @u8 { value as @u8 in Wrapping }";
-    let errors = diagnostics(recast);
-    let diagnostic = errors
-        .iter()
-        .find(|error| {
-            error.refusal_kind
-                == Some(RefusalKind::Resolution(
-                    ResolutionRefusalKind::InvalidArithmeticDomain,
-                ))
-        })
-        .unwrap_or_else(|| panic!("expected InvalidArithmeticDomain, got {errors:?}"));
-    let span = diagnostic.source_span.expect("arithmetic domain span").span;
-    assert_eq!(&recast[span.start..span.end], "Wrapping");
 }
 
 #[test]

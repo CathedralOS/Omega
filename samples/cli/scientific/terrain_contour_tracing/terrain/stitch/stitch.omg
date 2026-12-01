@@ -1,4 +1,5 @@
 use terrain/model/model.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Consume segments exactly once. Degree-one starts precede cycles; all scans
 // use increasing canonical edge identity. A closed path repeats its first
 // vertex. Eight segments require at most sixteen stored vertices.
@@ -9,8 +10,8 @@ public data Paths {
     closed: [bool; 8];
     count: u64;
     size: u64;
-    boundary: u64 in Wrapping;
-    loops: u64 in Wrapping;
+    boundary: u64 in |numeric_policy|::Wrapping;
+    loops: u64 in |numeric_policy|::Wrapping;
     valid: bool;
 }
 public machine stitch(graph: @mutable |model|::Contours, paths: @mutable Paths) {

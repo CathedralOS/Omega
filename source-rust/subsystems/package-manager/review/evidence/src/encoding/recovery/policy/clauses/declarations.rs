@@ -139,6 +139,12 @@ pub(in crate::encoding::recovery) fn operator_spelling(
         10 => OperatorSpelling::GreaterEqual,
         11 => OperatorSpelling::Index,
         12 => OperatorSpelling::Range,
+        13 => OperatorSpelling::BitAnd,
+        14 => OperatorSpelling::BitOr,
+        15 => OperatorSpelling::BitXor,
+        16 => OperatorSpelling::BitNot,
+        17 => OperatorSpelling::ShiftLeft,
+        18 => OperatorSpelling::ShiftRight,
     }))
 }
 

@@ -24,10 +24,11 @@
 
 
 use {omega}/language/core/drop.omg;
-data Ticket { value: i32 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Ticket { value: i32 in |numeric_policy|::Wrapping; }
 data Wrap { inner: Ticket; }
 
-data Note<'view> dropped by drop_note { log: @'view mutable i32; value: i32 in Wrapping; }
+data Note<'view> dropped by drop_note { log: @'view mutable i32; value: i32 in |numeric_policy|::Wrapping; }
 machine drop_note(note: Note) { let Note { log, value as _ } = move note; advance(log); }
 
 machine enter(log: @mutable i32) { $log = 1; }
@@ -40,31 +41,31 @@ machine advance(log: @mutable i32) {
     machine wrong(log: @mutable i32) { $log = 9; }
 }
 
-data Receipt [linear] dropped by drop_receipt { code: i32 in Wrapping; }
+data Receipt [linear] dropped by drop_receipt { code: i32 in |numeric_policy|::Wrapping; }
 machine drop_receipt(receipt: Receipt) { let Receipt { code as _ } = move receipt; }
 
 data Shape {
     case Dot;
-    case Box(width: i32 in Wrapping);
+    case Box(width: i32 in |numeric_policy|::Wrapping);
 }
 
-machine make(value: i32 in Wrapping) -> Ticket { Ticket { value: value } }
+machine make(value: i32 in |numeric_policy|::Wrapping) -> Ticket { Ticket { value: value } }
 machine wrap(ticket: Ticket) -> Wrap { Wrap { inner: ticket } }
 machine unwrap(wrap: Wrap) -> Ticket { wrap.inner }
-machine take(ticket: Ticket) -> i32 in Wrapping { ticket.value }
-machine pair(left: @Ticket, right: Ticket) -> i32 in Wrapping { left.value + right.value }
+machine take(ticket: Ticket) -> i32 in |numeric_policy|::Wrapping { ticket.value }
+machine pair(left: @Ticket, right: Ticket) -> i32 in |numeric_policy|::Wrapping { left.value + right.value }
 
-machine note(log: @mutable i32, value: i32 in Wrapping) -> Note {
+machine note(log: @mutable i32, value: i32 in |numeric_policy|::Wrapping) -> Note {
     Note { log: log, value: value }
 }
-machine absorb(note: Note) -> i32 in Wrapping {
+machine absorb(note: Note) -> i32 in |numeric_policy|::Wrapping {
     enter(note.log);
     note.value
 }
 
-machine issue(code: i32 in Wrapping) -> Receipt { Receipt { code: code } }
-machine settle(receipt: Receipt) -> i32 in Wrapping {
-    let code: i32 in Wrapping = receipt.code;
+machine issue(code: i32 in |numeric_policy|::Wrapping) -> Receipt { Receipt { code: code } }
+machine settle(receipt: Receipt) -> i32 in |numeric_policy|::Wrapping {
+    let code: i32 in |numeric_policy|::Wrapping = receipt.code;
     |drop|::drop(receipt);
     code
 }
@@ -74,8 +75,8 @@ data Label { text: [u8; 5] in Utf8; }
 machine label(text: [u8; 5] in Utf8) -> Label { Label { text: text } }
 machine labelled(label: Label) -> bool { label.text == "Owned" }
 
-machine box(width: i32 in Wrapping) -> Shape { Shape::Box { width: width } }
-machine measure(shape: Shape) -> i32 in Wrapping {
+machine box(width: i32 in |numeric_policy|::Wrapping) -> Shape { Shape::Box { width: width } }
+machine measure(shape: Shape) -> i32 in |numeric_policy|::Wrapping {
     transition shape {
         Shape::Box { width } -> (width),
         _ -> 0
@@ -83,24 +84,24 @@ machine measure(shape: Shape) -> i32 in Wrapping {
 }
 
 machine main() crashes? Trap {
-    let affine: i32 in Wrapping = take(make(3));
+    let affine: i32 in |numeric_policy|::Wrapping = take(make(3));
     let mutable log: i32 = 0;
-    let hooked: i32 in Wrapping = absorb(note(@mutable log, 5));
+    let hooked: i32 in |numeric_policy|::Wrapping = absorb(note(@mutable log, 5));
     let observed: i32 = log;
-    let linear: i32 in Wrapping = settle(issue(7));
-    let sum: i32 in Wrapping = measure(box(11));
-    let nested: i32 in Wrapping = take(unwrap(wrap(make(13))));
+    let linear: i32 in |numeric_policy|::Wrapping = settle(issue(7));
+    let sum: i32 in |numeric_policy|::Wrapping = measure(box(11));
+    let nested: i32 in |numeric_policy|::Wrapping = take(unwrap(wrap(make(13))));
     let base: Ticket = make(17);
-    let mixed: i32 in Wrapping = pair(@base, make(19));
+    let mixed: i32 in |numeric_policy|::Wrapping = pair(@base, make(19));
     let named: bool = labelled(label("Owned"));
-    let total: i32 in Wrapping = affine + hooked + linear + sum + nested + mixed;
+    let total: i32 in |numeric_policy|::Wrapping = affine + hooked + linear + sum + nested + mixed;
     transition total == 75 && observed == 2 && named {
         true -> later(make(23)),
         false -> bad()
     }
 
     machine later(ticket: Ticket) {
-        let carried: i32 in Wrapping = take(ticket) + take(make(24));
+        let carried: i32 in |numeric_policy|::Wrapping = take(ticket) + take(make(24));
         transition carried == 47 {
             true -> done(),
             false -> bad()

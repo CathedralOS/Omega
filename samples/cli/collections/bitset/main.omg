@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // A bitset: a set of small integers stored as bits of a single u32 (bit k set <=> k is in the set).
 // Insert is `bits |= 1 << k`; membership is `(bits >> k) & 1`. We insert {3, 5, 7} (one mask built
@@ -10,21 +11,21 @@ use {system}/console.omg;
 
 
 data Main {
-    vals: [u32 in Wrapping; 3];
-    bits: u32 in Wrapping;
-    i: u32 in Wrapping;
-    mask: u32 in Wrapping;
-    test: u32 in Wrapping;
+    vals: [u32 in |numeric_policy|::Wrapping; 3];
+    bits: u32 in |numeric_policy|::Wrapping;
+    i: u32 in |numeric_policy|::Wrapping;
+    mask: u32 in |numeric_policy|::Wrapping;
+    test: u32 in |numeric_policy|::Wrapping;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bitset: insert {3, 5, 7} into a u32 bitset via runtime shifts, then test membership of 5, 4, 7");
-    main.vals[0] = 3u32 as +Wrapping;
-    main.vals[1] = 5u32 as +Wrapping;
-    main.vals[2] = 7u32 as +Wrapping;
-    main.bits = 0u32 as +Wrapping;
-    main.i = 0u32 as +Wrapping;
+    main.vals[0] = 3u32 as + |numeric_policy|::Wrapping;
+    main.vals[1] = 5u32 as + |numeric_policy|::Wrapping;
+    main.vals[2] = 7u32 as + |numeric_policy|::Wrapping;
+    main.bits = 0u32 as + |numeric_policy|::Wrapping;
+    main.i = 0u32 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? ins_step(main) }
 
     // Insert each value: bits |= 1 << vals[i].
@@ -35,8 +36,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine insert(main: @mutable Main) blocks? {
-        main.mask = 1u32 as +Wrapping;
-        main.mask = main.mask << main.vals[main.i as -Wrapping];
+        main.mask = 1u32 as + |numeric_policy|::Wrapping;
+        main.mask = main.mask << main.vals[main.i as - |numeric_policy|::Wrapping];
         main.bits = main.bits | main.mask;
         main.i = main.i + 1;
         transition { _ -> blocks? ins_step(main) }

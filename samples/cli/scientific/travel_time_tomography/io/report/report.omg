@@ -4,12 +4,13 @@ use domain/model/model.omg;
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Output { }
 public machine write_scaled(output: @mutable Output, value: f64) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    let converted: i64 in Saturating = |float_operations|::I64::from_f64(value * 1000000.0);
-    let units: i64 = (converted as i64) % 2000000000000000;
+    let converted: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0);
+    let units: i64 = (converted as - |numeric_policy|::Saturating) % 2000000000000000;
     transition units < 0 { true -> negative(output, units), false -> positive(output, units) }
     machine negative(output: @mutable Output, units: i64) requires units > -2000000000000000 requires units < 0 {
         |console|::Console::write("-");

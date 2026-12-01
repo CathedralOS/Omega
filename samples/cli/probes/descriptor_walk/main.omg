@@ -1,5 +1,6 @@
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // DESCRIPTOR WALK -- the Cathedral M2 memory-map pattern, in-tree: a byte
 // buffer holding firmware-style descriptors is walked at a RUNTIME stride
 // (`off + main.descriptor_size`, never sizeof), each entry re-viewed
@@ -24,7 +25,7 @@ requires self.descriptor_size <= 16
 {
     buf: [u8; 48];
     descriptor_size: u32;
-    total: u32 in Wrapping;
+    total: u32 in |numeric_policy|::Wrapping;
 }
 machine walk_descriptors(main: @mutable Main) reaches |process_exit|::ProcessExit crashes? Trap {
     // Descriptor 0: kind 3, pages 10.
@@ -50,8 +51,8 @@ machine walk_descriptors(main: @mutable Main) reaches |process_exit|::ProcessExi
         }
     }
     machine tally(main: @mutable Main, off: u32, pages: u64) requires off <= 32 reaches |process_exit|::ProcessExit crashes? Trap {
-        let counted: u32 in Wrapping =
-            |numeric_conversion|::narrow_u64_to_u32_wrapping(pages) as u32 +Wrapping;
+        let counted: u32 in |numeric_policy|::Wrapping =
+            |numeric_conversion|::narrow_u64_to_u32_wrapping(pages) as u32 + |numeric_policy|::Wrapping;
         main.total = main.total + counted;
         transition { _ -> step(main, off) }
     }
@@ -70,7 +71,7 @@ machine walk_descriptors(main: @mutable Main) reaches |process_exit|::ProcessExi
         }
     }
     machine done(main: @mutable Main) reaches |process_exit|::ProcessExit crashes? Trap {
-        let code: i32 = |numeric_conversion|::narrow_u32_to_i32_trapping(main.total as u32);
+        let code: i32 = |numeric_conversion|::narrow_u32_to_i32_trapping(main.total as - |numeric_policy|::Wrapping);
         |process_exit|::ProcessExit::exit_process(code);
     }
 }

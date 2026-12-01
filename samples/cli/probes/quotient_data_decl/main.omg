@@ -12,6 +12,7 @@
 // dependency, no ProcessExit provider.
 
 use {omega}/language/core/relation.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Representative {
     case Zero;
@@ -62,7 +63,7 @@ ensures (a as EquivalenceClass) == (b as EquivalenceClass)
 }
 
 data Main {
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

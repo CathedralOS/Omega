@@ -2,12 +2,13 @@
 // Place: match join. The difference is synthesized across conditional match branches.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine subtract_match_join(lhs: i64, rhs: i64, choose: bool) -> i32
     requires lhs >= 80i64 && lhs <= 120i64
     requires rhs >= 20i64 && rhs <= 40i64
 {
-    let a: i64 in Saturating = lhs as +Saturating;
-    let b: i64 in Saturating = rhs as +Saturating;
+    let a: i64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+    let b: i64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
     let diff: i64 = match choose {
         true -> (a - b) as i64,
         false -> (a - b) as i64

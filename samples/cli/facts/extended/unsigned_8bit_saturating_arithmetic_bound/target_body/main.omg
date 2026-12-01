@@ -2,6 +2,7 @@
 // Place: another target body. Target-scoped implementations across all four platforms verify the bounds.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes? Trap;
 }
@@ -32,10 +33,10 @@ X86AddTarget satisfies SelectedAddTarget {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires lhs >= 40u8 && lhs <= 80u8 requires rhs >= 10u8 && rhs <= 20u8
     {
         SelectedBodyCheck::require_tag(17u64);
-        let a: u8 in Saturating = lhs as +Saturating;
-        let b: u8 in Saturating = rhs as +Saturating;
-        let s_sat: u8 in Saturating = a + b;
-        let sum: u8 = s_sat as u8;
+        let a: u8 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+        let b: u8 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+        let s_sat: u8 in |numeric_policy|::Saturating = a + b;
+        let sum: u8 = s_sat as - |numeric_policy|::Saturating;
         let headroom: u8 = 100u8 - sum;
         let margin: u8 = sum - 50u8;
         transition sum == 75u8 && headroom + margin == 50u8 {
@@ -52,10 +53,10 @@ ArmAddTarget satisfies SelectedAddTarget {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires lhs >= 40u8 && lhs <= 80u8 requires rhs >= 10u8 && rhs <= 20u8
     {
         SelectedBodyCheck::require_tag(29u64);
-        let a: u8 in Saturating = lhs as +Saturating;
-        let b: u8 in Saturating = rhs as +Saturating;
-        let s_sat: u8 in Saturating = a + b;
-        let sum: u8 = s_sat as u8;
+        let a: u8 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+        let b: u8 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+        let s_sat: u8 in |numeric_policy|::Saturating = a + b;
+        let sum: u8 = s_sat as - |numeric_policy|::Saturating;
         let headroom: u8 = 100u8 - sum;
         let margin: u8 = sum - 50u8;
         transition sum == 75u8 && headroom + margin == 50u8 {

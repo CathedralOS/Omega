@@ -1,5 +1,6 @@
 use generation/maze_builder.omg;
 use rooms/rooms.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data DungeonGenerator {
     maze: |maze_builder|::MazeBuilder;
@@ -7,7 +8,7 @@ data DungeonGenerator {
 
 machine generate(
     dungeon_generator: @mutable DungeonGenerator,
-    seed: u64 in Wrapping,
+    seed: u64 in |numeric_policy|::Wrapping,
     out_level: @mutable |rooms|::Level
 ) {
     |maze_builder|::build(@mutable dungeon_generator.maze, seed, out_level);

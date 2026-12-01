@@ -2,6 +2,7 @@ use enemies/enemies.omg;
 use rng/random.omg;
 use rng/random_state.omg;
 use text/buffer.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data EnemyTables {
     rng: |random|::Random;
@@ -9,7 +10,7 @@ data EnemyTables {
 
 machine roll_enemy(
     enemy_tables: @mutable EnemyTables,
-    depth: u32 in Wrapping,
+    depth: u32 in |numeric_policy|::Wrapping,
     random: @mutable |random_state|::RandomState,
     enemy: @mutable |enemies|::Enemy
 ) {
@@ -17,7 +18,7 @@ machine roll_enemy(
 
 }
 
-machine tier_for_depth(depth: u32 in Wrapping) -> |enemies|::EnemyTier {
+machine tier_for_depth(depth: u32 in |numeric_policy|::Wrapping) -> |enemies|::EnemyTier {
     let is_bat_depth: bool = depth <= 1;
     let is_spider_depth: bool = depth <= 2;
     let is_skeleton_depth: bool = depth <= 4;
@@ -36,7 +37,7 @@ machine tier_for_depth(depth: u32 in Wrapping) -> |enemies|::EnemyTier {
 
 machine roll_enemy_kind(
     enemy_tables: @mutable EnemyTables,
-    depth: u32 in Wrapping,
+    depth: u32 in |numeric_policy|::Wrapping,
     random: @mutable |random_state|::RandomState,
     enemy: @mutable |enemies|::Enemy
 ) {
@@ -57,12 +58,12 @@ machine roll_enemy_kind(
     ) {
         enemy.kind = |enemies|::EnemyKind::Bat;
         |buffer|::enemy_name_set(@mutable enemy.name, "Cave Bat" as + |buffer|::Ascii);
-        enemy.depth = 0u32 as +Wrapping;
-        enemy.max_health = 6 + (|random|::range(@mutable enemy_tables.rng, random, 3u32 as +Wrapping) as i32 +Wrapping);
+        enemy.depth = 0u32 as + |numeric_policy|::Wrapping;
+        enemy.max_health = 6 + (|random|::range(@mutable enemy_tables.rng, random, 3u32 as + |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping);
         enemy.health = enemy.max_health;
-        enemy.attack = 2i32 as +Wrapping;
-        enemy.defense = 0i32 as +Wrapping;
-        enemy.xp_reward = 3u32 as +Wrapping;
+        enemy.attack = 2i32 as + |numeric_policy|::Wrapping;
+        enemy.defense = 0i32 as + |numeric_policy|::Wrapping;
+        enemy.xp_reward = 3u32 as + |numeric_policy|::Wrapping;
     }
 
     machine spider(
@@ -72,12 +73,12 @@ machine roll_enemy_kind(
     ) {
         enemy.kind = |enemies|::EnemyKind::Spider;
         |buffer|::enemy_name_set(@mutable enemy.name, "Gloom Spider" as + |buffer|::Ascii);
-        enemy.depth = 2u32 as +Wrapping;
-        enemy.max_health = 10 + (|random|::range(@mutable enemy_tables.rng, random, 5u32 as +Wrapping) as i32 +Wrapping);
+        enemy.depth = 2u32 as + |numeric_policy|::Wrapping;
+        enemy.max_health = 10 + (|random|::range(@mutable enemy_tables.rng, random, 5u32 as + |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping);
         enemy.health = enemy.max_health;
-        enemy.attack = 4i32 as +Wrapping;
-        enemy.defense = 1i32 as +Wrapping;
-        enemy.xp_reward = 6u32 as +Wrapping;
+        enemy.attack = 4i32 as + |numeric_policy|::Wrapping;
+        enemy.defense = 1i32 as + |numeric_policy|::Wrapping;
+        enemy.xp_reward = 6u32 as + |numeric_policy|::Wrapping;
     }
 
     machine skeleton(
@@ -87,12 +88,12 @@ machine roll_enemy_kind(
     ) {
         enemy.kind = |enemies|::EnemyKind::Skeleton;
         |buffer|::enemy_name_set(@mutable enemy.name, "Restless Skeleton" as + |buffer|::Ascii);
-        enemy.depth = 4u32 as +Wrapping;
-        enemy.max_health = 18 + (|random|::range(@mutable enemy_tables.rng, random, 8u32 as +Wrapping) as i32 +Wrapping);
+        enemy.depth = 4u32 as + |numeric_policy|::Wrapping;
+        enemy.max_health = 18 + (|random|::range(@mutable enemy_tables.rng, random, 8u32 as + |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping);
         enemy.health = enemy.max_health;
-        enemy.attack = 6i32 as +Wrapping;
-        enemy.defense = 2i32 as +Wrapping;
-        enemy.xp_reward = 12u32 as +Wrapping;
+        enemy.attack = 6i32 as + |numeric_policy|::Wrapping;
+        enemy.defense = 2i32 as + |numeric_policy|::Wrapping;
+        enemy.xp_reward = 12u32 as + |numeric_policy|::Wrapping;
     }
 
     machine cultist(
@@ -102,12 +103,12 @@ machine roll_enemy_kind(
     ) {
         enemy.kind = |enemies|::EnemyKind::Cultist;
         |buffer|::enemy_name_set(@mutable enemy.name, "Ashen Cultist" as + |buffer|::Ascii);
-        enemy.depth = 6u32 as +Wrapping;
-        enemy.max_health = 26 + (|random|::range(@mutable enemy_tables.rng, random, 12u32 as +Wrapping) as i32 +Wrapping);
+        enemy.depth = 6u32 as + |numeric_policy|::Wrapping;
+        enemy.max_health = 26 + (|random|::range(@mutable enemy_tables.rng, random, 12u32 as + |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping);
         enemy.health = enemy.max_health;
-        enemy.attack = 9i32 as +Wrapping;
-        enemy.defense = 3i32 as +Wrapping;
-        enemy.xp_reward = 20u32 as +Wrapping;
+        enemy.attack = 9i32 as + |numeric_policy|::Wrapping;
+        enemy.defense = 3i32 as + |numeric_policy|::Wrapping;
+        enemy.xp_reward = 20u32 as + |numeric_policy|::Wrapping;
     }
 
     machine hellhound(
@@ -117,12 +118,12 @@ machine roll_enemy_kind(
     ) {
         enemy.kind = |enemies|::EnemyKind::Hellhound;
         |buffer|::enemy_name_set(@mutable enemy.name, "Hellhound" as + |buffer|::Ascii);
-        enemy.depth = 8u32 as +Wrapping;
-        enemy.max_health = 42 + (|random|::range(@mutable enemy_tables.rng, random, 20u32 as +Wrapping) as i32 +Wrapping);
+        enemy.depth = 8u32 as + |numeric_policy|::Wrapping;
+        enemy.max_health = 42 + (|random|::range(@mutable enemy_tables.rng, random, 20u32 as + |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping);
         enemy.health = enemy.max_health;
-        enemy.attack = 14i32 as +Wrapping;
-        enemy.defense = 5i32 as +Wrapping;
-        enemy.xp_reward = 36u32 as +Wrapping;
+        enemy.attack = 14i32 as + |numeric_policy|::Wrapping;
+        enemy.defense = 5i32 as + |numeric_policy|::Wrapping;
+        enemy.xp_reward = 36u32 as + |numeric_policy|::Wrapping;
     }
 
     machine pit_fiend(
@@ -132,11 +133,11 @@ machine roll_enemy_kind(
     ) {
         enemy.kind = |enemies|::EnemyKind::PitFiend;
         |buffer|::enemy_name_set(@mutable enemy.name, "Pit Fiend" as + |buffer|::Ascii);
-        enemy.depth = 10u32 as +Wrapping;
-        enemy.max_health = 80 + (|random|::range(@mutable enemy_tables.rng, random, 40u32 as +Wrapping) as i32 +Wrapping);
+        enemy.depth = 10u32 as + |numeric_policy|::Wrapping;
+        enemy.max_health = 80 + (|random|::range(@mutable enemy_tables.rng, random, 40u32 as + |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping);
         enemy.health = enemy.max_health;
-        enemy.attack = 24i32 as +Wrapping;
-        enemy.defense = 8i32 as +Wrapping;
-        enemy.xp_reward = 80u32 as +Wrapping;
+        enemy.attack = 24i32 as + |numeric_policy|::Wrapping;
+        enemy.defense = 8i32 as + |numeric_policy|::Wrapping;
+        enemy.xp_reward = 80u32 as + |numeric_policy|::Wrapping;
     }
 }

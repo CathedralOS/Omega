@@ -4,10 +4,11 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 64 (empty stdin); valid orbital fixtures exit 0 or collision 2.
 // Expected output contains: ERROR syntax
 
-data Main { protocol: |protocol|::Protocol; orbit: |orbit|::Orbit; step: i32 in Wrapping; steps: i32 in Wrapping; time: f64; }
+data Main { protocol: |protocol|::Protocol; orbit: |orbit|::Orbit; step: i32 in |numeric_policy|::Wrapping; steps: i32 in |numeric_policy|::Wrapping; time: f64; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let valid: bool = blocks? |protocol|::read(@mutable main.protocol);
     transition valid { true -> validate(main), false -> syntax(main) }
@@ -37,7 +38,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition |float_operations|::F64::from_i32(steps) == count { true -> configure(main, steps), false -> range(main) }
     }
     machine configure(main: @mutable Main, steps: i32) {
-        main.steps = steps as i32 +Wrapping;
+        main.steps = steps as i32 + |numeric_policy|::Wrapping;
         main.step = 0; main.time = 0.0;
         main.orbit.parameter = main.protocol.fields[0];
         main.orbit.x = main.protocol.fields[1]; main.orbit.y = main.protocol.fields[2];

@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Uppercase ASCII a..z until a dot or EOF, and exit with the emitted byte count.
 // ByteRead::Eof is distinct from a zero-valued Byte payload.
 // Expected exit: 0.
@@ -15,9 +16,9 @@ use {system}/console.omg;
 
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    transition { _ -> blocks? read_next_byte(0 as +Wrapping) }
+    transition { _ -> blocks? read_next_byte(0 as + |numeric_policy|::Wrapping) }
 
-    machine read_next_byte(count: i32 in Wrapping) blocks? {
+    machine read_next_byte(count: i32 in |numeric_policy|::Wrapping) blocks? {
         let read_result: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition read_result {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
@@ -26,37 +27,37 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine stop_at_dot_or_classify(count: i32 in Wrapping, value: i32)
+    machine stop_at_dot_or_classify(count: i32 in |numeric_policy|::Wrapping, value: i32)
     requires value >= 0 && value <= 0xFF blocks? {
-        let byte: i32 in Wrapping = value as +Wrapping;
+        let byte: i32 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
         transition byte == 0x2E {
             true -> exit_with_count(count),
             _ -> blocks? branch_on_lowercase(count, byte)
         }
     }
 
-    machine branch_on_lowercase(count: i32 in Wrapping, byte: i32 in Wrapping) blocks? {
+    machine branch_on_lowercase(count: i32 in |numeric_policy|::Wrapping, byte: i32 in |numeric_policy|::Wrapping) blocks? {
         transition byte >= 0x61 && byte <= 0x7A {
             true -> blocks? write_uppercase_byte(count + 1, byte),
             _ -> blocks? write_unchanged_byte(count + 1, byte)
         }
     }
 
-    machine write_uppercase_byte(count: i32 in Wrapping, byte: i32 in Wrapping) blocks? {
-        let uppercase_byte: i32 in Wrapping = byte - 0x20;
-        let output: i32 = uppercase_byte as i32;
+    machine write_uppercase_byte(count: i32 in |numeric_policy|::Wrapping, byte: i32 in |numeric_policy|::Wrapping) blocks? {
+        let uppercase_byte: i32 in |numeric_policy|::Wrapping = byte - 0x20;
+        let output: i32 = uppercase_byte as - |numeric_policy|::Wrapping;
         |console|::Console::write_byte(output);
         transition { _ -> blocks? read_next_byte(count) }
     }
 
-    machine write_unchanged_byte(count: i32 in Wrapping, byte: i32 in Wrapping) blocks? {
-        let output: i32 = byte as i32;
+    machine write_unchanged_byte(count: i32 in |numeric_policy|::Wrapping, byte: i32 in |numeric_policy|::Wrapping) blocks? {
+        let output: i32 = byte as - |numeric_policy|::Wrapping;
         |console|::Console::write_byte(output);
         transition { _ -> blocks? read_next_byte(count) }
     }
 
-    machine exit_with_count(count: i32 in Wrapping) {
-        |process_exit|::ProcessExit::exit_process(count as i32);
+    machine exit_with_count(count: i32 in |numeric_policy|::Wrapping) {
+        |process_exit|::ProcessExit::exit_process(count as - |numeric_policy|::Wrapping);
     }
 }
 

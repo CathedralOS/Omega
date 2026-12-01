@@ -1,7 +1,8 @@
 // Fact: 8-bit unsigned wrapping addition lhs +% rhs with bounded interval 50u8 <= sum <= 100u8 establishes 50u8 <= sum <= 100u8 across all nine places so exact subtractions 100u8 - sum and sum - 50u8 are safe.
 // Invalid: widened inputs produce sum of 105u8, failing verify_sum requires contract.
 
-machine compute_wrap(lhs: u8 in Wrapping, rhs: u8 in Wrapping) -> u8 in Wrapping {
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine compute_wrap(lhs: u8 in |numeric_policy|::Wrapping, rhs: u8 in |numeric_policy|::Wrapping) -> u8 in |numeric_policy|::Wrapping {
     lhs + rhs
 }
 
@@ -16,10 +17,10 @@ machine verify_sum(sum: u8) -> i32
 }
 
 machine main() crashes? Trap {
-    let lhs: u8 in Wrapping = 85u8 as +Wrapping;
-    let rhs: u8 in Wrapping = 20u8 as +Wrapping;
-    let sum_wrapped: u8 in Wrapping = compute_wrap(lhs, rhs);
-    let sum: u8 = sum_wrapped as -Wrapping;
+    let lhs: u8 in |numeric_policy|::Wrapping = 85u8 as + |numeric_policy|::Wrapping;
+    let rhs: u8 in |numeric_policy|::Wrapping = 20u8 as + |numeric_policy|::Wrapping;
+    let sum_wrapped: u8 in |numeric_policy|::Wrapping = compute_wrap(lhs, rhs);
+    let sum: u8 = sum_wrapped as - |numeric_policy|::Wrapping;
     let joined: u8 = match true {
         true -> sum,
         _ -> sum

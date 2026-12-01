@@ -1,5 +1,6 @@
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Emit decimal digits through the standard byte writer. No fabricated UTF-8
 // domain or host-side formatter is required. All callers pass nonnegative sums.
@@ -8,34 +9,34 @@ invokes |console|::Console
 {
     transition { _ -> scale(value, value, 1) }
     machine scale(value: i32,
-                remaining: i32, place: i32 in Wrapping) {
+                remaining: i32, place: i32 in |numeric_policy|::Wrapping) {
         transition remaining >= 10 {
             true -> grow(value, remaining, place),
             _ -> emit(value, place)
         }
     }
     machine grow(value: i32,
-               remaining: i32, place: i32 in Wrapping) {
+               remaining: i32, place: i32 in |numeric_policy|::Wrapping) {
         // An i32 has at most ten decimal digits, so place never exceeds 10^9.
         transition { _ -> scale(value, remaining / 10, place * 10) }
     }
-    machine emit(value: i32, place: i32 in Wrapping) {
+    machine emit(value: i32, place: i32 in |numeric_policy|::Wrapping) {
         transition place > 0 {
             true -> digit(value, place),
             _ -> done()
         }
     }
-    machine digit(value: i32, place: i32 in Wrapping)
+    machine digit(value: i32, place: i32 in |numeric_policy|::Wrapping)
     requires place > 0 {
-        |console|::Console::write_byte((((value as +Wrapping) / place) + 48) as i32);
+        |console|::Console::write_byte((((value as + |numeric_policy|::Wrapping) / place) + 48) as - |numeric_policy|::Wrapping);
         transition place > 1 {
             true -> rest(value, place),
             _ -> done()
         }
     }
-    machine rest(value: i32, place: i32 in Wrapping)
+    machine rest(value: i32, place: i32 in |numeric_policy|::Wrapping)
     requires place > 1 {
-        transition { _ -> emit(((value as +Wrapping) % place) as i32, place / 10) }
+        transition { _ -> emit(((value as + |numeric_policy|::Wrapping) % place) as - |numeric_policy|::Wrapping, place / 10) }
     }
     machine done() { }
 }

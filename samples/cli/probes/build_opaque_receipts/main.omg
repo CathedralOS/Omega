@@ -4,11 +4,12 @@
 
 use seal.omg;
 use token.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main {
     held: |token|::Token;
     sealed: |seal|::Seal;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine relay(input: |token|::Token) -> |token|::Token {
@@ -20,10 +21,10 @@ machine reseal(input: |seal|::Seal) -> |seal|::Seal {
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     let token_value: |token|::Token;
     main.held = relay(token_value);
     let seal_value: |seal|::Seal;
     main.sealed = reseal(seal_value);
-    main.hits = 1i32 as +Wrapping;
+    main.hits = 1i32 as + |numeric_policy|::Wrapping;
 }

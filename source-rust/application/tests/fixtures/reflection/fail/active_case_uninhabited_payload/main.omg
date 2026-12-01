@@ -2,6 +2,7 @@
 // Expected exit: 0
 use {omega}/language/core/never.omg;
 use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Outcome<T, E> {
     case Value(value: T);
@@ -9,14 +10,14 @@ data Outcome<T, E> {
 }
 
 machine report_case(calls: @mutable u64, selected: @|reflect|::CaseInfo) {
-    $calls = (($calls as u64 +Wrapping) + (1u64 as u64 +Wrapping)) as -Wrapping;
+    $calls = (($calls as u64 + |numeric_policy|::Wrapping) + (1u64 as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
 }
 
 machine edit_field<Kind>(calls: @mutable u64, field: @|reflect|::FieldInfo, value: @mutable Kind)
 requires Kind == u64
 {
-    $value = (($value as u64 +Wrapping) + (17u64 as u64 +Wrapping)) as -Wrapping;
-    $calls = (($calls as u64 +Wrapping) + (1u64 as u64 +Wrapping)) as -Wrapping;
+    $value = (($value as u64 + |numeric_policy|::Wrapping) + (17u64 as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+    $calls = (($calls as u64 + |numeric_policy|::Wrapping) + (1u64 as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
 }
 
 machine main() crashes? Trap {

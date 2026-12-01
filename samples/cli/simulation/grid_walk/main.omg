@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Grid walk: a direction enum maps to a 2D step vector via a value-call whose
 // transition arms return STRUCT LITERALS (`Dir::E -> Vec2 { dx: 1, dy: 0 }`), and a
 // scripted sequence of moves accumulates a position. This showcases the natural
@@ -20,23 +21,23 @@ data Dir {
 }
 
 data Vec2 [copy] {
-    dx: i32 in Saturating;
-    dy: i32 in Saturating;
+    dx: i32 in |numeric_policy|::Saturating;
+    dy: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
-    px: i32 in Saturating;
-    py: i32 in Saturating;
+    px: i32 in |numeric_policy|::Saturating;
+    py: i32 in |numeric_policy|::Saturating;
     pause: [u8; 256];
 }
 
 // Dispatch on the direction, returning the unit step as a struct literal per arm.
 machine delta(d: Dir) -> Vec2 {
     transition d {
-        Dir::N -> Vec2 { dx: 0 as +Saturating, dy: (0 - 1) as +Saturating },
-        Dir::S -> Vec2 { dx: 0 as +Saturating, dy: 1 as +Saturating },
-        Dir::E -> Vec2 { dx: 1 as +Saturating, dy: 0 as +Saturating },
-        Dir::W -> Vec2 { dx: (0 - 1) as +Saturating, dy: 0 as +Saturating }
+        Dir::N -> Vec2 { dx: 0 as + |numeric_policy|::Saturating, dy: (0 - 1) as + |numeric_policy|::Saturating },
+        Dir::S -> Vec2 { dx: 0 as + |numeric_policy|::Saturating, dy: 1 as + |numeric_policy|::Saturating },
+        Dir::E -> Vec2 { dx: 1 as + |numeric_policy|::Saturating, dy: 0 as + |numeric_policy|::Saturating },
+        Dir::W -> Vec2 { dx: (0 - 1) as + |numeric_policy|::Saturating, dy: 0 as + |numeric_policy|::Saturating }
     }
 }
 
@@ -49,8 +50,8 @@ machine step(main: @mutable Main, d: Dir) {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("grid_walk: an enum-dispatched walk (E,E,E,S,S) accumulating a 2D position");
-    main.px = 0 as +Saturating;
-    main.py = 0 as +Saturating;
+    main.px = 0 as + |numeric_policy|::Saturating;
+    main.py = 0 as + |numeric_policy|::Saturating;
 
     step(main, Dir::E);
     step(main, Dir::E);
@@ -67,7 +68,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("result: x*10+y, 32 for this walk (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.px as i32);
+        |process_exit|::ProcessExit::exit_process(main.px as - |numeric_policy|::Saturating);
     }
 }
 

@@ -1,6 +1,7 @@
 // Element-by-element clone through a cycle of `-> Cell` states: `each`
 // walks `position`, `store` writes one indexed member under
 // `requires position < 2`, and the false arm returns the finished copy.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Cell { values: [i32; 2]; count: u64; }
 machine new() -> Cell { Cell { count: 0 } }
 machine copy(source: @Cell) -> Cell {
@@ -23,11 +24,11 @@ machine clone(source: @Cell) -> Cell {
         transition { _ -> each(copied, source, position + 1) }
     }
 }
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     let c: Cell = Cell { values: [4, 9], count: 7 };
     let d: Cell = clone(@c);
-    main.hits = main.hits + (d.values[1] as i32 +Wrapping);
+    main.hits = main.hits + (d.values[1] as i32 + |numeric_policy|::Wrapping);
 }
 
 // The entry owns ordinary local state; selection supplies no context.

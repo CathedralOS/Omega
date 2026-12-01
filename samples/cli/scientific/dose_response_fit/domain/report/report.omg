@@ -4,6 +4,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Fixed six-decimal reporting; bounded input makes all scaled values fit i64.
 // Round magnitude half upward and retain the sign separately.
@@ -15,29 +16,29 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     }
     machine negative(bytes: @mutable [u8; 21], value: f64) {
         bytes[0] = 45;
-        let scaled: i64 in Saturating = |float_operations|::I64::from_f64((0.0 - value) * 1000000.0 + 0.5);
-        transition { _ -> digits(bytes, scaled as -Saturating +Wrapping, 20) }
+        let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64((0.0 - value) * 1000000.0 + 0.5);
+        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20) }
     }
     machine positive(bytes: @mutable [u8; 21], value: f64) {
-        let scaled: i64 in Saturating = |float_operations|::I64::from_f64(value * 1000000.0 + 0.5);
-        transition { _ -> digits(bytes, scaled as -Saturating +Wrapping, 20) }
+        let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0 + 0.5);
+        transition { _ -> digits(bytes, scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, 20) }
     }
     machine digits(bytes: @mutable [u8; 21],
-                 remaining: i64 in Wrapping, position: i32 in Wrapping) {
+                 remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
         transition position > 0 && position < 21 {
             true -> separator(bytes, remaining, position),
             _ -> emit(bytes)
         }
     }
     machine separator(bytes: @mutable [u8; 21],
-                    remaining: i64 in Wrapping, position: i32 in Wrapping) {
+                    remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
         transition position == 14 {
             true -> digits(bytes, remaining, position - 1),
             _ -> store(bytes, remaining, position)
         }
     }
     machine store(bytes: @mutable [u8; 21],
-                remaining: i64 in Wrapping, position: i32 in Wrapping) {
+                remaining: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
         let digit: i32 = |numeric_conversion|::narrow_i64_to_i32_trapping((remaining % 10 + 48) as i64);
         bytes[position] = |numeric_conversion|::narrow_i32_to_u8_trapping(digit);
         transition { _ -> digits(bytes, remaining / 10, position - 1) }
@@ -86,24 +87,24 @@ crashes? Trap
         |console|::Console::write("half_dose_upper="); number(|mathematics|::exponential(fit.upper[2]));
         transition { _ -> endpoints(observations, fit, 0) }
     }
-    machine endpoints(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in Wrapping) {
+    machine endpoints(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
         transition position >= 0 && position < 8 {
             true -> endpoint(observations, fit, position),
             _ -> samples(observations, fit, 0)
         }
     }
-    machine endpoint(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in Wrapping) {
+    machine endpoint(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write("profile_endpoint_sse_"); |console|::Console::write_byte((position + 48) as i32); |console|::Console::write("=");
         number(fit.endpoint_sse[position]);
         transition { _ -> endpoints(observations, fit, position + 1) }
     }
-    machine samples(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in Wrapping) {
+    machine samples(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
         transition position >= 0 && position < 32 && position < observations.count {
             true -> sample(observations, fit, position),
             _ -> done()
         }
     }
-    machine sample(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in Wrapping) {
+    machine sample(observations: @|model|::Observations, fit: @|model|::Fit, position: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write("prediction_"); |console|::Console::write_byte((position / 10 + 48) as i32);
         |console|::Console::write_byte((position % 10 + 48) as i32); |console|::Console::write("=");
         number(fit.reconstruction[position]);

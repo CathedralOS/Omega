@@ -1,41 +1,41 @@
 machine sum_i13(x: i13, y: i13) -> i13 {
-    ((x as +Saturating) + y) as -Saturating
+    (x +| y)
 }
 
 machine difference_i13(x: i13, y: i13) -> i13 {
-    ((x as +Saturating) - y) as -Saturating
+    (x -| y)
 }
 
 machine product_i13(x: i13, y: i13) -> i13 {
-    ((x as +Saturating) * y) as -Saturating
+    (x *| y)
 }
 
 machine quotient_i13(x: i13, y: i13) -> i13 requires y != 0i13 {
-    ((x as +Saturating) / y) as -Saturating
+    (x /| y)
 }
 
 machine remainder_i13(x: i13, y: i13) -> i13 requires y != 0i13 {
-    ((x as +Saturating) % y) as -Saturating
+    (x %| y)
 }
 
 machine sum_u48(x: u48, y: u48) -> u48 {
-    ((x as +Saturating) + y) as -Saturating
+    (x +| y)
 }
 
 machine difference_u48(x: u48, y: u48) -> u48 {
-    ((x as +Saturating) - y) as -Saturating
+    (x -| y)
 }
 
 machine product_u48(x: u48, y: u48) -> u48 {
-    ((x as +Saturating) * y) as -Saturating
+    (x *| y)
 }
 
 machine quotient_u48(x: u48, y: u48) -> u48 requires y != 0u48 {
-    ((x as +Saturating) / y) as -Saturating
+    (x /| y)
 }
 
 machine remainder_u48(x: u48, y: u48) -> u48 requires y != 0u48 {
-    ((x as +Saturating) % y) as -Saturating
+    (x %| y)
 }
 
 machine main() crashes? Trap {

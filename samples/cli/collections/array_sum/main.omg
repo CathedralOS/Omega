@@ -2,6 +2,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Overflow-safe reduction: sum a [i32; N] array into an i64 accumulator so a
 // total that would overflow i32 is still correct. 2_000_000_000 + 200_000_000 =
 // 2_200_000_000 exceeds i32's max (2_147_483_647); widening each element to i64
@@ -22,7 +23,7 @@ requires
 {
     nums: [i32; 2];
     i: i32;
-    sum: i64 in Wrapping; // Wrapping DECLARED: sums array elements, which carry no range facts yet.
+    sum: i64 in |numeric_policy|::Wrapping; // Wrapping DECLARED: sums array elements, which carry no range facts yet.
     pause: [u8; 256];
 }
 
@@ -31,7 +32,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.nums[0] = 0x7735_9400;
     main.nums[1] = 0x0BEB_C200;
     main.i = 0;
-    main.sum = 0i64 as +Wrapping;
+    main.sum = 0i64 as + |numeric_policy|::Wrapping;
 
     transition {
         _ -> blocks? step(main)
@@ -47,7 +48,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine add(main: @mutable Main) blocks? {
         main.sum =
             main.sum
-            + (|numeric_conversion|::widen_i32_to_i64(main.nums[main.i]) as i64 +Wrapping);
+            + (|numeric_conversion|::widen_i32_to_i64(main.nums[main.i]) as i64 + |numeric_policy|::Wrapping);
         main.i = main.i + 1;
         transition {
             _ -> blocks? step(main)

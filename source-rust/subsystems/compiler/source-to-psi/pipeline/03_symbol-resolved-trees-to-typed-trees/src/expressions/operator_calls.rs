@@ -84,6 +84,18 @@ pub(crate) fn forms(
                 [Some(both), None]
             }
         }
+        ExpressionNode::Unary(unary)
+            if unary.operator == crate::source_state::expression::UnaryOperator::BitwiseNot =>
+        {
+            [
+                Some(OperatorForm::new(
+                    OperatorSpelling::BitNot,
+                    &[unary.operand],
+                    false,
+                )),
+                None,
+            ]
+        }
         ExpressionNode::Indexed(indexed) => {
             let table = &program.expression_table;
             let form = match table.range_node(indexed.index) {
@@ -157,7 +169,7 @@ pub(crate) fn selection_for_operands(
     if operands.iter().all(Option::is_none) {
         return Ok(None);
     }
-    let candidates = if form.indexed {
+    let mut candidates = if form.indexed {
         crate::source_state::operator::resolve_indexed_spelling_for_operands(
             program, spelling, operands, span,
         )
@@ -166,6 +178,40 @@ pub(crate) fn selection_for_operands(
             program, spelling, operands, span,
         )
     };
+    if candidates.len() > 1
+        && matches!(
+            spelling,
+            language_core::operator_spelling::OperatorSpelling::ShiftLeft
+                | language_core::operator_spelling::OperatorSpelling::ShiftRight
+        )
+    {
+        // An anonymous shift operand lands to the typed partner's carrier
+        // (numeric_values.md, "Policy operators"). Narrow shift candidates
+        // whose parameter for the anonymous slot matches that carrier.
+        let (known_operand, anonymous_slot) = match operands {
+            [Some(left), None] => (Some(*left), 1usize),
+            [None, Some(right)] => (Some(*right), 0usize),
+            _ => (None, 0usize),
+        };
+        if let Some(known) = known_operand
+            && let Some(carrier) = program.primitive_type_reference(known)
+        {
+            let narrowed = candidates
+                .iter()
+                .copied()
+                .filter(|candidate| {
+                    program
+                        .operator_parameters(candidate.operator)
+                        .get(anonymous_slot)
+                        .and_then(|param| program.primitive_type_reference(param.type_reference))
+                        == Some(carrier)
+                })
+                .collect::<Vec<_>>();
+            if narrowed.len() == 1 {
+                candidates = narrowed;
+            }
+        }
+    }
     let bound = crate::source_state::operator::bound_trait_operator_meanings(
         program, owner, spelling, operands,
     );
@@ -473,6 +519,7 @@ fn declared_domains(
 enum SelectedMeaning {
     Declaration((SelectedOperator, OperatorForm)),
     Core(numerics::intrinsics::CoreIntegerOperatorSignature),
+    Builtin,
     PolicyOperands([numerics::integer_carrier::FixedInteger; 2]),
 }
 
@@ -489,6 +536,30 @@ fn core_application(
         types.get(program, owner, binary.left),
         types.get(program, owner, binary.right),
     ];
+    if binary.policy == ArithmeticDomain::Exact
+        && matches!(
+            binary.operator,
+            crate::source_state::expression::BinaryOperator::Equal
+                | crate::source_state::expression::BinaryOperator::NotEqual
+        )
+        && references.iter().all(|reference| {
+            reference.is_some_and(|r| {
+                program.primitive_type_reference(r)
+                    == Some(crate::source_state::types::PrimitiveType::Bool)
+                    && crate::source_state::operator::operator_operand_is_qualified(program, r)
+                        == Some(false)
+            })
+        })
+    {
+        let spelling = crate::source_state::operator::binary_operator_spelling(binary.operator)?;
+        return (!crate::source_state::operator::has_scoped_operator_meaning(
+            program,
+            owner,
+            spelling,
+            &references,
+        ))
+        .then_some(SelectedMeaning::Builtin);
+    }
     let read = |reference, expression| match reference {
         Some(reference) => {
             let (_, symbols::BuiltinTypeAtom::Integer(carrier), policy) =
@@ -534,23 +605,32 @@ fn core_application(
                 right.carrier,
             ]));
     }
-    let application = CoreIntegerOperatorSignature::select(operation, operands)?;
     let spelling = crate::source_state::operator::binary_operator_spelling(binary.operator)?;
-    (!crate::source_state::operator::has_scoped_operator_meaning(
+    if crate::source_state::operator::has_scoped_operator_meaning(
         program,
         owner,
         spelling,
         &references,
-    ))
-    .then_some(SelectedMeaning::Core(application))
+    ) {
+        return None;
+    }
+    if let Some(application) = CoreIntegerOperatorSignature::select(operation, operands) {
+        return Some(SelectedMeaning::Core(application));
+    }
+    let [left, right] = operands;
+    let is_comparison =
+        crate::source_state::operator::comparison_operator_spelling(binary.operator).is_some();
+    (left.policy == ArithmeticDomain::Exact
+        && right.policy == ArithmeticDomain::Exact
+        && (binary.operator.is_shift() || is_comparison || left.carrier == right.carrier))
+        .then_some(SelectedMeaning::Builtin)
 }
 
-fn retain_core_application(
+fn retain_intrinsic_application(
     program: &mut TypedTrees,
     handle: crate::source_state::expression::ExpressionHandle,
-    application: numerics::intrinsics::CoreIntegerOperatorSignature,
+    intrinsic: crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic,
 ) -> Result<(), Diagnostic> {
-    use crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic as Intrinsic;
     let span = program.expression_table.source_span(handle);
     let occurrences = program
         .expression_table
@@ -576,11 +656,7 @@ fn retain_core_application(
         .target();
     match target {
         Target::LateBound(Late::CheckedOperator) => program
-            .finalize_authored_intrinsic_selection(
-                *occurrence,
-                Late::CheckedOperator,
-                Intrinsic::CoreIntegerOperator(application),
-            )
+            .finalize_authored_intrinsic_selection(*occurrence, Late::CheckedOperator, intrinsic)
             .map_err(|error| {
                 Diagnostic::error(format!(
                     "core operator selection cannot be retained: {error:?}"
@@ -588,9 +664,7 @@ fn retain_core_application(
                 .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
                 .with_source_span(span)
             }),
-        Target::Intrinsic(Intrinsic::CoreIntegerOperator(previous)) if previous == application => {
-            Ok(())
-        }
+        Target::Intrinsic(previous) if previous == intrinsic => Ok(()),
         _ => Err(
             Diagnostic::error("core operator conflicts with its selected declaration")
                 .with_refusal_kind(TypingRefusalKind::OperatorSelectionConflict)
@@ -651,7 +725,20 @@ pub(crate) fn prepare_site(
             return Ok(());
         }
         SelectedMeaning::Core(application) => {
-            return retain_core_application(program, handle, application);
+            return retain_intrinsic_application(
+                program,
+                handle,
+                crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic::CoreIntegerOperator(
+                    application,
+                ),
+            );
+        }
+        SelectedMeaning::Builtin => {
+            return retain_intrinsic_application(
+                program,
+                handle,
+                crate::declaration_selection::AuthoredDeclarationSelectionIntrinsic::BuiltinOperator,
+            );
         }
         SelectedMeaning::Declaration(selected) => selected,
     };

@@ -2,15 +2,16 @@ use domain/process/process.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main {
     process: |process|::Process;
     input: [u8; 4];
-    variant: u64 in Wrapping;
-    horizon: u64 in Wrapping;
-    step: u64 in Wrapping;
-    number: u64 in Wrapping;
-    divisor: u64 in Wrapping;
+    variant: u64 in |numeric_policy|::Wrapping;
+    horizon: u64 in |numeric_policy|::Wrapping;
+    step: u64 in |numeric_policy|::Wrapping;
+    number: u64 in |numeric_policy|::Wrapping;
+    divisor: u64 in |numeric_policy|::Wrapping;
 }
 // First line: two ASCII digits followed by LF, variant 0..5 and horizon 0..8.
 // Processing ends after this line; trailing input is ignored.
@@ -31,8 +32,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine setup(main: @mutable Main) {
-        main.variant = (main.input[0] as u64 +Wrapping) - 48;
-        main.horizon = (main.input[1] as u64 +Wrapping) - 48;
+        main.variant = (main.input[0] as u64 + |numeric_policy|::Wrapping) - 48;
+        main.horizon = (main.input[1] as u64 + |numeric_policy|::Wrapping) - 48;
         |process|::initialize(@mutable main.process, main.variant);
         main.step = 0;
         |console|::Console::write_line("step healthy degraded failed survival denominator");
@@ -46,12 +47,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine emit(main: @mutable Main) {
         // Stage copied scalars before borrowing the formatter context mutably.
-        let step: u64 in Wrapping = main.step;
-        let healthy: u64 in Wrapping = main.process.healthy;
-        let degraded: u64 in Wrapping = main.process.degraded;
-        let failed: u64 in Wrapping = main.process.failed;
-        let survival: u64 in Wrapping = main.process.healthy + main.process.degraded;
-        let denominator: u64 in Wrapping = main.process.denominator;
+        let step: u64 in |numeric_policy|::Wrapping = main.step;
+        let healthy: u64 in |numeric_policy|::Wrapping = main.process.healthy;
+        let degraded: u64 in |numeric_policy|::Wrapping = main.process.degraded;
+        let failed: u64 in |numeric_policy|::Wrapping = main.process.failed;
+        let survival: u64 in |numeric_policy|::Wrapping = main.process.healthy + main.process.degraded;
+        let denominator: u64 in |numeric_policy|::Wrapping = main.process.denominator;
         decimal(main, step);
         |console|::Console::write_byte(32);
         decimal(main, healthy);
@@ -72,8 +73,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> row(main) }
     }
     machine finish(main: @mutable Main) {
-        let lifetime: u64 in Wrapping = main.process.lifetime;
-        let denominator: u64 in Wrapping = main.process.denominator;
+        let lifetime: u64 in |numeric_policy|::Wrapping = main.process.lifetime;
+        let denominator: u64 in |numeric_policy|::Wrapping = main.process.denominator;
         |console|::Console::write("expected_min_lifetime ");
         decimal(main, lifetime);
         |console|::Console::write_byte(32);
@@ -91,7 +92,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 }
 // Private decimal formatting over the established byte console provider.
-machine decimal(main: @mutable Main, number: u64 in Wrapping) reaches |process_authority|::StandardOutput {
+machine decimal(main: @mutable Main, number: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     main.number = number;
     main.divisor = 1;
     transition { _ -> scale(main) }
@@ -109,7 +110,7 @@ machine decimal(main: @mutable Main, number: u64 in Wrapping) reaches |process_a
         transition main.divisor != 0 { true -> write(main), _ -> done() }
     }
     machine write(main: @mutable Main) {
-        let digit: u64 in Wrapping = (main.number / main.divisor) % 10;
+        let digit: u64 in |numeric_policy|::Wrapping = (main.number / main.divisor) % 10;
         |console|::Console::write_byte((digit as i32) + 48);
         main.divisor = main.divisor / 10;
         transition { _ -> digit(main) }

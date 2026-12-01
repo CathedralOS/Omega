@@ -2,11 +2,12 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Signed fixed-point text: one numeric value per line in micro-units.
 public data Reporter { }
 public machine number(reporter: @mutable Reporter,value: f64) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
-    let converted: i32 in Trapping = |float_operations|::I32::from_f64(value*1000000.0);
-    let scaled: i32 = converted as i32;
+    let converted: i32 in |numeric_policy|::Trapping = |float_operations|::I32::from_f64(value*1000000.0);
+    let scaled: i32 = converted as - |numeric_policy|::Trapping;
     transition scaled >= -1000000000 && scaled <= 1000000000 {
         true -> sign(reporter,scaled),
         false -> out_of_range(reporter)

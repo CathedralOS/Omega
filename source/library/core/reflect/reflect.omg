@@ -1,4 +1,5 @@
 use {omega}/language/core/option.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // An explicitly retained, immutable graph in this program's own constant data.
 // Its bytes contain descriptive identities, never compiler pointers or access
@@ -106,7 +107,7 @@ machine graph_node<'graph>(graph: @'graph [u8], handle: u64) -> SchemaNode<'grap
         }
     }
     machine read(graph: @'graph [u8], handle: u64) -> SchemaNode<'graph> crashes? Trap {
-        let offset: u64 = ((64u64 as +Trapping) + (handle as +Trapping) * 16u64) as -Trapping;
+        let offset: u64 = ((64u64 as + |numeric_policy|::Trapping) + (handle as + |numeric_policy|::Trapping) * 16u64) as - |numeric_policy|::Trapping;
         let storage: @'graph [u8] = schema_span(graph, offset);
         SchemaNode { graph: graph, storage: storage }
     }
@@ -154,7 +155,7 @@ public machine node_retired_number<'graph>(node: @SchemaNode<'graph>, index: u64
         false -> bad()
     }
     machine read(numbers: @'graph [u8], index: u64) -> u64 crashes? Trap {
-        let offset: u64 = ((index as +Trapping) * 8u64) as -Trapping;
+        let offset: u64 = ((index as + |numeric_policy|::Trapping) * 8u64) as - |numeric_policy|::Trapping;
         schema_word(numbers, offset)
     }
     machine bad() -> u64 crashes Trap { crash Trap; }
@@ -203,7 +204,7 @@ public machine members_count<'graph>(members: @SchemaMembers<'graph>) -> u64 cra
             // Each increment consumes eight bytes from a finite slice. The
             // total is bounded by its original byte length divided by eight;
             // the defined arithmetic never reaches its wrap point.
-            true -> scan(graph, tail, role, ((count as +Wrapping) + 1u64) as -Wrapping),
+            true -> scan(graph, tail, role, ((count as + |numeric_policy|::Wrapping) + 1u64) as - |numeric_policy|::Wrapping),
             false -> scan(graph, tail, role, count)
         }
     }

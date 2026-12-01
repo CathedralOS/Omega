@@ -14,25 +14,26 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data DivResult {
-    case Ok(value: i32 in Wrapping);
-    case Err(code: i32 in Wrapping);
+    case Ok(value: i32 in |numeric_policy|::Wrapping);
+    case Err(code: i32 in |numeric_policy|::Wrapping);
 }
 
 data Main {
     aa: [i32; 3];
     bb: [i32; 3];
-    a: i32 in Wrapping;
-    b: i32 in Wrapping;
+    a: i32 in |numeric_policy|::Wrapping;
+    b: i32 in |numeric_policy|::Wrapping;
     result: DivResult;
-    i: i32 in Wrapping;
-    acc: i32 in Wrapping;
-    errs: i32 in Wrapping;
-    hits: i32 in Wrapping;
+    i: i32 in |numeric_policy|::Wrapping;
+    acc: i32 in |numeric_policy|::Wrapping;
+    errs: i32 in |numeric_policy|::Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.aa = [10, 7, 20];
     main.bb = [2, 0, 4];
     transition { _ -> loop(main) }
@@ -44,8 +45,8 @@ machine exercise(main: @mutable Main) {
         }
     }
     machine compute(main: @mutable Main) {
-        main.a = main.aa[main.i] as i32 +Wrapping;
-        main.b = main.bb[main.i] as i32 +Wrapping;
+        main.a = main.aa[main.i] as i32 + |numeric_policy|::Wrapping;
+        main.b = main.bb[main.i] as i32 + |numeric_policy|::Wrapping;
         transition main.b != 0 {
             true -> ok(main),
             _ -> err(main)
@@ -65,7 +66,7 @@ machine exercise(main: @mutable Main) {
             DivResult::Err { code } -> h_err(main)
         }
     }
-    machine h_ok(main: @mutable Main, v: i32 in Wrapping) {
+    machine h_ok(main: @mutable Main, v: i32 in |numeric_policy|::Wrapping) {
         main.acc = main.acc + v;
         main.i = main.i + 1;
         transition { _ -> loop(main) }
@@ -81,8 +82,8 @@ machine exercise(main: @mutable Main) {
             _ -> fail(main)
         }
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

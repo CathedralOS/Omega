@@ -16,6 +16,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 trait Logger<T> {
     machine write(subject: @mutable T) suspends? blocks?;
     machine flush(subject: @mutable T);
@@ -38,7 +39,7 @@ machine sink_flush(sink: @mutable Sink) satisfies Logger<Sink>::flush {
     sink.pending = 0;
 }
 
-data Main { sink: Sink; hits: i32 in Wrapping; }
+data Main { sink: Sink; hits: i32 in |numeric_policy|::Wrapping; }
 
 SinkLogger satisfies Logger<Sink> {
     machine write(subject: @mutable Sink) suspends? blocks? { sink_write(subject) }
@@ -46,14 +47,14 @@ SinkLogger satisfies Logger<Sink> {
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     main.sink.pending = 9;
     transition main.sink.pending == 9 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

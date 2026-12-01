@@ -1,13 +1,14 @@
 use rng/random_state.omg;
 use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Random {
 }
 
-machine seed(value: u64 in Wrapping,
+machine seed(value: u64 in |numeric_policy|::Wrapping,
     state: @mutable |random_state|::RandomState) {
     state.seed = value;
-    state.calls = 0u64 as +Wrapping;
+    state.calls = 0u64 as + |numeric_policy|::Wrapping;
 }
 
 machine next_u32(state: @mutable |random_state|::RandomState) -> u32 {
@@ -15,34 +16,34 @@ machine next_u32(state: @mutable |random_state|::RandomState) -> u32 {
     state.calls = state.calls + 1;
 
     transition {
-        _ -> (|numeric_conversion|::narrow_u64_to_u32_wrapping((state.seed >> 32) as -Wrapping))
+        _ -> (|numeric_conversion|::narrow_u64_to_u32_wrapping((state.seed >> 32) as - |numeric_policy|::Wrapping))
     }
 }
 
 machine range(
     random: @mutable Random,
     state: @mutable |random_state|::RandomState,
-    exclusive_max: u32 in Wrapping
+    exclusive_max: u32 in |numeric_policy|::Wrapping
     ) -> u32
 requires exclusive_max > 0
 ensures result < exclusive_max
 {
-    let raw: u32 in Wrapping = next_u32(state) as +Wrapping;
+    let raw: u32 in |numeric_policy|::Wrapping = next_u32(state) as + |numeric_policy|::Wrapping;
 
     transition {
-        _ -> ((raw % exclusive_max) as -Wrapping)
+        _ -> ((raw % exclusive_max) as - |numeric_policy|::Wrapping)
     }
 }
 
 machine chance(
     random: @mutable Random,
     state: @mutable |random_state|::RandomState,
-    numerator: u32 in Wrapping,
-    denominator: u32 in Wrapping
+    numerator: u32 in |numeric_policy|::Wrapping,
+    denominator: u32 in |numeric_policy|::Wrapping
     ) -> bool
 requires denominator > 0
 {
-    let roll: u32 in Wrapping = range(random, state, denominator) as +Wrapping;
+    let roll: u32 in |numeric_policy|::Wrapping = range(random, state, denominator) as + |numeric_policy|::Wrapping;
 
     transition {
         _ -> (roll < numerator)

@@ -13,6 +13,7 @@
 //
 // The machine combines 3 + 4 = 7 under proof, reads it back, and accepts
 // on 7. Compile-checked only: no standard-library dependency.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Quantity {
     value: i32;
 }
@@ -25,7 +26,7 @@ machine + Quantity::Additive::add(left: Quantity, right: Quantity) -> Quantity
 requires
     right in Quantity::Additive
 {
-    Quantity { value: ((left.value as i32 +Wrapping) + (right.value as i32 +Wrapping)) as i32 }
+    Quantity { value: ((left.value as i32 + |numeric_policy|::Wrapping) + (right.value as i32 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping }
 }
 
 machine combine(a: Quantity, b: Quantity) -> Quantity

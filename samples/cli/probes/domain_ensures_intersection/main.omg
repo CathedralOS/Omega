@@ -13,10 +13,11 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Password [copy] {
     length: i32;
     score: i32;
-    salt: i32 in Wrapping;
+    salt: i32 in |numeric_policy|::Wrapping;
 }
 
 domain Password::Valid
@@ -53,32 +54,32 @@ requires
 
 data Main {
     password: Password;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
     mark_valid(@mutable main.password);
     mark_secure(@mutable main.password);
     touch_salt(@mutable main.password);
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     transition main.password.length > 0 {
         true -> one(main),
         _ -> other(main)
     }
     machine one(main: @mutable Main) {
-        main.hits = 1i32 as +Wrapping;
+        main.hits = 1i32 as + |numeric_policy|::Wrapping;
         transition main.password.score >= 8 {
             true -> two(main),
             _ -> other(main)
         }
     }
     machine two(main: @mutable Main) {
-        main.hits = 2i32 as +Wrapping;
+        main.hits = 2i32 as + |numeric_policy|::Wrapping;
         accept(main.password);
-        main.hits = 3i32 as +Wrapping;
+        main.hits = 3i32 as + |numeric_policy|::Wrapping;
     }
     machine other(main: @mutable Main) {
-        main.hits = (-1i32) as +Wrapping;
+        main.hits = (-1i32) as + |numeric_policy|::Wrapping;
     }
 }
 

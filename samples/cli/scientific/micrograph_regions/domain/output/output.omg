@@ -2,30 +2,31 @@ use domain/input/input.omg;
 use domain/regions/regions.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // All printed values are nonnegative and <= 448. Centroids are exact
 // unreduced fractions sum/area, avoiding rounding and floating tolerances.
-machine number(value: i32 in Wrapping) reaches |process_authority|::StandardOutput {
+machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     transition value >= 100 {
         true -> hundreds(value),
         false -> tens(value)
     }
-    machine hundreds(value: i32 in Wrapping) {
+    machine hundreds(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte((value / 100 + 48) as i32);
         |console|::Console::write_byte((value / 10 % 10 + 48) as i32);
         |console|::Console::write_byte((value % 10 + 48) as i32);
     }
-    machine tens(value: i32 in Wrapping) {
+    machine tens(value: i32 in |numeric_policy|::Wrapping) {
         transition value >= 10 {
             true -> two(value),
             false -> one(value)
         }
     }
-    machine two(value: i32 in Wrapping) {
+    machine two(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte((value / 10 + 48) as i32);
         |console|::Console::write_byte((value % 10 + 48) as i32);
     }
-    machine one(value: i32 in Wrapping) {
+    machine one(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte((value + 48) as i32);
     }
 }
@@ -38,31 +39,31 @@ reaches |process_authority|::StandardOutput {
     number(image.width); |console|::Console::write(" "); number(image.height); |console|::Console::write_line("");
     |console|::Console::write_line("64");
     transition { _ -> pixel(image, 0) }
-    machine pixel(image: @|input|::Image, position: i32 in Wrapping) {
+    machine pixel(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
         transition position >= 0 && position < 64 && position < image.length {
             true -> emit(image, position),
             false -> heading(image)
         }
     }
-    machine emit(image: @|input|::Image, position: i32 in Wrapping) {
+    machine emit(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
         transition image.width > 0 {
             true -> emit_pixel(image, position),
             false -> stopped()
         }
     }
-    machine emit_pixel(image: @|input|::Image, position: i32 in Wrapping) {
-        let label: i32 in Wrapping = image.labels[position] as i32 +Wrapping;
+    machine emit_pixel(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
+        let label: i32 in |numeric_policy|::Wrapping = image.labels[position] as i32 + |numeric_policy|::Wrapping;
         number(label);
         transition (position + 1) % image.width == 0 {
             true -> newline(image, position),
             false -> space(image, position)
         }
     }
-    machine newline(image: @|input|::Image, position: i32 in Wrapping) {
+    machine newline(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_line("");
         transition { _ -> pixel(image, position + 1) }
     }
-    machine space(image: @|input|::Image, position: i32 in Wrapping) {
+    machine space(image: @|input|::Image, position: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write(" ");
         transition { _ -> pixel(image, position + 1) }
     }
@@ -71,13 +72,13 @@ reaches |process_authority|::StandardOutput {
         |console|::Console::write_line("label area centroid_x centroid_y min_x min_y max_x max_y");
         transition { _ -> region(image, 1) }
     }
-    machine region(image: @|input|::Image, label: i32 in Wrapping) {
+    machine region(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping) {
         transition label <= image.components {
             true -> report(image, label),
             false -> stopped()
         }
     }
-    machine report(image: @|input|::Image, label: i32 in Wrapping) {
+    machine report(image: @|input|::Image, label: i32 in |numeric_policy|::Wrapping) {
         let mutable measured: |regions|::Region;
         |regions|::measure(image, label, @mutable measured);
         number(label); |console|::Console::write(" "); number(measured.area);

@@ -4,6 +4,7 @@ use validation/validation.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0 (input: 2 0\n).
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
@@ -22,41 +23,41 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine parse(main: @mutable Main, input: @[u8; 8]) {
         transition input[0] >= 48 && input[0] <= 53 && input[1] == 32 &&
                    input[2] >= 48 && input[2] <= 49 && input[3] == 10 {
-            true -> plan(main, (input[0] as i64 +Wrapping) - 48,
-                         (input[2] as i32 +Wrapping) - 48),
+            true -> plan(main, (input[0] as i64 + |numeric_policy|::Wrapping) - 48,
+                         (input[2] as i32 + |numeric_policy|::Wrapping) - 48),
             false -> invalid(main)
         }
     }
-    machine plan(main: @mutable Main, radius: i64 in Wrapping, variant: i32 in Wrapping) {
+    machine plan(main: @mutable Main, radius: i64 in |numeric_policy|::Wrapping, variant: i32 in |numeric_policy|::Wrapping) {
         let mutable scene: |fixtures|::Scene;
         |fixtures|::load(@mutable scene, variant);
         |console|::Console::write_line("clearance_route_planner");
         |console|::Console::write("radius="); number(main, radius); |console|::Console::write_line("");
-        |console|::Console::write("scene="); number(main, variant as -Wrapping as i64 +Wrapping); |console|::Console::write_line("");
-        let start: i64 in Wrapping = |graph|::edge(@scene, 0, 0, radius);
-        let goal: i64 in Wrapping = |graph|::edge(@scene, 1, 1, radius);
+        |console|::Console::write("scene="); number(main, variant as - |numeric_policy|::Wrapping as i64 + |numeric_policy|::Wrapping); |console|::Console::write_line("");
+        let start: i64 in |numeric_policy|::Wrapping = |graph|::edge(@scene, 0, 0, radius);
+        let goal: i64 in |numeric_policy|::Wrapping = |graph|::edge(@scene, 1, 1, radius);
         transition start >= 0 && goal >= 0 {
             true -> search(main, @scene, radius),
             false -> blocked(main, @scene, radius, start)
         }
     }
-    machine blocked(main: @mutable Main, scene: @|fixtures|::Scene, radius: i64 in Wrapping,
-                  start: i64 in Wrapping) {
+    machine blocked(main: @mutable Main, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping,
+                  start: i64 in |numeric_policy|::Wrapping) {
         transition start < 0 {
             true -> endpoint(main, scene, 0),
             false -> endpoint(main, scene, 1)
         }
     }
-    machine endpoint(main: @mutable Main, scene: @|fixtures|::Scene, node: i32 in Wrapping)
+    machine endpoint(main: @mutable Main, scene: @|fixtures|::Scene, node: i32 in |numeric_policy|::Wrapping)
     requires node >= 0 && node < 6
     {
         |console|::Console::write_line("status=endpoint_blocked");
-        |console|::Console::write("node="); number(main, node as -Wrapping as i64 +Wrapping); |console|::Console::write_line("");
+        |console|::Console::write("node="); number(main, node as - |numeric_policy|::Wrapping as i64 + |numeric_policy|::Wrapping); |console|::Console::write_line("");
         |console|::Console::write("minimum_clearance_milli=");
         number(main, |graph|::edge(scene, node, node, 0)); |console|::Console::write_line("");
         |process_exit|::ProcessExit::exit_process(2);
     }
-    machine search(main: @mutable Main, scene: @|fixtures|::Scene, radius: i64 in Wrapping) {
+    machine search(main: @mutable Main, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping) {
         let mutable planner: |graph|::Planner;
         |graph|::build(@mutable planner, scene, radius);
         let found: bool = |graph|::solve(@mutable planner);
@@ -65,7 +66,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> infeasible(main, scene, radius, @planner)
         }
     }
-    machine certify(main: @mutable Main, scene: @|fixtures|::Scene, radius: i64 in Wrapping,
+    machine certify(main: @mutable Main, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping,
                   planner: @|graph|::Planner) {
         let valid: bool = |validation|::route(scene, planner, radius);
         transition valid {
@@ -81,21 +82,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> coordinates(main, scene, planner, planner.route_count - 1) }
     }
     machine coordinates(main: @mutable Main, scene: @|fixtures|::Scene, planner: @|graph|::Planner,
-                      position: i32 in Wrapping) {
+                      position: i32 in |numeric_policy|::Wrapping) {
         transition position >= 0 && position < 6 {
             true -> coordinate_node(main, scene, planner, position, planner.route[position]),
             false -> finish(main)
         }
     }
     machine coordinate_node(main: @mutable Main, scene: @|fixtures|::Scene, planner: @|graph|::Planner,
-                          position: i32 in Wrapping, node: i32 in Wrapping) {
+                          position: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping) {
         transition node >= 0 && node < 6 {
             true -> coordinate_emit(main, scene, planner, position, node),
             false -> failure(main)
         }
     }
     machine coordinate_emit(main: @mutable Main, scene: @|fixtures|::Scene, planner: @|graph|::Planner,
-                          position: i32 in Wrapping, node: i32 in Wrapping)
+                          position: i32 in |numeric_policy|::Wrapping, node: i32 in |numeric_policy|::Wrapping)
     requires node >= 0 && node < 6
     {
         number(main, scene.x[node]); |console|::Console::write(","); number(main, scene.y[node]);
@@ -105,14 +106,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine separator(main: @mutable Main, scene: @|fixtures|::Scene, planner: @|graph|::Planner,
-                    position: i32 in Wrapping) {
+                    position: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write(";");
         transition { _ -> coordinates(main, scene, planner, position - 1) }
     }
     machine finish(main: @mutable Main) {
         |console|::Console::write_line(""); |console|::Console::write_line("validated=1"); |process_exit|::ProcessExit::exit_process(0);
     }
-    machine infeasible(main: @mutable Main, scene: @|fixtures|::Scene, radius: i64 in Wrapping,
+    machine infeasible(main: @mutable Main, scene: @|fixtures|::Scene, radius: i64 in |numeric_policy|::Wrapping,
                      planner: @|graph|::Planner) {
         let valid: bool = |validation|::cut(scene, planner, radius);
         transition valid {
@@ -122,7 +123,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine witness(main: @mutable Main, planner: @|graph|::Planner) {
         |console|::Console::write_line("status=infeasible");
-        |console|::Console::write("reachable_mask="); number(main, planner.witness as i64 +Wrapping);
+        |console|::Console::write("reachable_mask="); number(main, planner.witness as i64 + |numeric_policy|::Wrapping);
         |console|::Console::write_line(""); |console|::Console::write_line("cut_validated=1"); |process_exit|::ProcessExit::exit_process(2);
     }
     machine invalid(main: @mutable Main) {
@@ -133,32 +134,32 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("FAIL: planner certificate"); |process_exit|::ProcessExit::exit_process(1);
     }
 }
-machine number(main: @mutable Main, value: i64 in Wrapping) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
+machine number(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition value >= 0 && value < 1000000 {
         true -> divisor(main, value, 1),
         false -> bad(main)
     }
-    machine divisor(main: @mutable Main, value: i64 in Wrapping, scale: i64 in Wrapping) {
+    machine divisor(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, scale: i64 in |numeric_policy|::Wrapping) {
         transition scale > 0 && value / scale >= 10 {
             true -> divisor(main, value, scale * 10),
             false -> digit(main, value, scale)
         }
     }
-    machine digit(main: @mutable Main, value: i64 in Wrapping, scale: i64 in Wrapping) {
+    machine digit(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, scale: i64 in |numeric_policy|::Wrapping) {
         transition scale > 0 {
             true -> character(main, value, scale, value / scale + 48),
             false -> bad(main)
         }
     }
-    machine character(main: @mutable Main, value: i64 in Wrapping, scale: i64 in Wrapping,
-                    byte: i64 in Wrapping) {
+    machine character(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, scale: i64 in |numeric_policy|::Wrapping,
+                    byte: i64 in |numeric_policy|::Wrapping) {
         transition byte >= 48 && byte <= 57 && scale > 0 {
             true -> emit(main, value, scale, byte),
             false -> bad(main)
         }
     }
-    machine emit(main: @mutable Main, value: i64 in Wrapping, scale: i64 in Wrapping,
-               byte: i64 in Wrapping)
+    machine emit(main: @mutable Main, value: i64 in |numeric_policy|::Wrapping, scale: i64 in |numeric_policy|::Wrapping,
+               byte: i64 in |numeric_policy|::Wrapping)
     requires byte >= 48 && byte <= 57 && scale > 0
     {
         |console|::Console::write_byte(byte as i32);

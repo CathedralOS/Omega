@@ -6,6 +6,7 @@ use {omega}/language/core/math.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Expected exit: 0.
 // Expected output contains: trace rows ambiguous plateaus reversals max_width 0 0 0 0 0
@@ -48,18 +49,18 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
             |input|::Input::Invalid -> invalid(instrument)
         }
     }
-    machine validate(instrument: @mutable Instrument, stimulus: i32 in Wrapping, observed: i32 in Wrapping) blocks? {
+    machine validate(instrument: @mutable Instrument, stimulus: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping) blocks? {
         transition stimulus <= 100 && observed <= 200000 && instrument.trace.rows < 256 {
             true -> blocks? analyze(instrument, stimulus, observed),
             false -> range_error(instrument)
         }
     }
-    machine analyze(instrument: @mutable Instrument, stimulus: i32 in Wrapping, observed: i32 in Wrapping) blocks? {
-        let forward: i32 in Wrapping = |calibration|::interpolate(@instrument.calibration.forward[..], stimulus);
-        let reverse: i32 in Wrapping = |calibration|::interpolate(@instrument.calibration.reverse[..], stimulus);
-        let width: i32 in Wrapping = reverse - forward;
+    machine analyze(instrument: @mutable Instrument, stimulus: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping) blocks? {
+        let forward: i32 in |numeric_policy|::Wrapping = |calibration|::interpolate(@instrument.calibration.forward[..], stimulus);
+        let reverse: i32 in |numeric_policy|::Wrapping = |calibration|::interpolate(@instrument.calibration.reverse[..], stimulus);
+        let width: i32 in |numeric_policy|::Wrapping = reverse - forward;
         |trace|::identify(@mutable instrument.trace, stimulus);
-        instrument.trace.width_max = |math|::max_i32(instrument.trace.width_max as -Wrapping, width as -Wrapping) as +Wrapping;
+        instrument.trace.width_max = |math|::max_i32(instrument.trace.width_max as - |numeric_policy|::Wrapping, width as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
         |report|::number(instrument.trace.rows);
         |report|::field(stimulus);
         transition instrument.trace.branch {
@@ -68,8 +69,8 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
             _ -> blocks? ambiguous(instrument, observed, width)
         }
     }
-    machine calibrated(instrument: @mutable Instrument, prediction: i32 in Wrapping, observed: i32 in Wrapping, width: i32 in Wrapping, branch: @[u8]) blocks? {
-        let residual: i32 in Wrapping = observed - prediction;
+    machine calibrated(instrument: @mutable Instrument, prediction: i32 in |numeric_policy|::Wrapping, observed: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping, branch: @[u8]) blocks? {
+        let residual: i32 in |numeric_policy|::Wrapping = observed - prediction;
         |trace|::residual_statistics(@mutable instrument.trace, residual);
         |console|::Console::write(" ");
         |console|::Console::write(branch);
@@ -80,7 +81,7 @@ machine run(instrument: @mutable Instrument) reaches |process_exit|::ProcessExit
         |console|::Console::write_line("");
         transition { _ -> blocks? read(instrument) }
     }
-    machine ambiguous(instrument: @mutable Instrument, observed: i32 in Wrapping, width: i32 in Wrapping) blocks? {
+    machine ambiguous(instrument: @mutable Instrument, observed: i32 in |numeric_policy|::Wrapping, width: i32 in |numeric_policy|::Wrapping) blocks? {
         |console|::Console::write(" ambiguous NA");
         |report|::field(observed);
         |console|::Console::write(" NA");

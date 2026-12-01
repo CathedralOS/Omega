@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // Minimal miscompile probe: 5-arm case dispatch with payload variants first,
 // then no-payload variants. Tests that the no-payload Trigger arm (position 3)
@@ -11,15 +12,15 @@ use {system}/console.omg;
 
 
 data AlarmEvent {
-    case Set(hour: i32 in Saturating, minute: i32 in Saturating);
-    case Snooze(minutes: i32 in Saturating);
+    case Set(hour: i32 in |numeric_policy|::Saturating, minute: i32 in |numeric_policy|::Saturating);
+    case Snooze(minutes: i32 in |numeric_policy|::Saturating);
     case Cancel;
     case Trigger;
     case Dismiss;
 }
 
 data Main {
-    fire_count: i32 in Saturating;
+    fire_count: i32 in |numeric_policy|::Saturating;
     pause: [u8; 256];
 }
 
@@ -33,8 +34,8 @@ machine dispatch(main: @mutable Main, event: AlarmEvent) {
         _ -> done()
     }
 
-    machine do_set(hour: i32 in Saturating, minute: i32 in Saturating) {}
-    machine do_snooze(minutes: i32 in Saturating) {}
+    machine do_set(hour: i32 in |numeric_policy|::Saturating, minute: i32 in |numeric_policy|::Saturating) {}
+    machine do_snooze(minutes: i32 in |numeric_policy|::Saturating) {}
     machine do_cancel() {}
     machine do_trigger(main: @mutable Main) { main.fire_count = main.fire_count + 1; }
     machine do_dismiss() {}

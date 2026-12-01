@@ -7,6 +7,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 2. Empty stdin is invalid; valid problems return 0.
 // Expected output contains: INVALID quantum input
 data Main { reader: |input|::Reader; problem: |model|::Problem; }
@@ -15,10 +16,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     let spacing: |input|::Number = blocks? |input|::number(@mutable main.reader);
     let timestep: |input|::Number = blocks? |input|::number(@mutable main.reader);
     let steps: |input|::Number = blocks? |input|::number(@mutable main.reader);
-    let cells: i32 in Saturating = |float_operations|::I32::from_f64(count.value);
-    main.problem.cells = cells as i32;
-    let iterations: i32 in Saturating = |float_operations|::I32::from_f64(steps.value);
-    main.problem.steps = iterations as i32;
+    let cells: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(count.value);
+    main.problem.cells = cells as - |numeric_policy|::Saturating;
+    let iterations: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(steps.value);
+    main.problem.steps = iterations as - |numeric_policy|::Saturating;
     main.problem.spacing = spacing.value;
     main.problem.timestep = timestep.value;
     transition count.valid && count.integer && spacing.valid && timestep.valid && steps.valid && steps.integer && count.value == |float_operations|::F64::from_i32(main.problem.cells) && steps.value == |float_operations|::F64::from_i32(main.problem.steps) && main.problem.cells >= 8 && main.problem.cells <= 32 && main.problem.steps >= 0 && main.problem.steps <= 256 && spacing.value > 0.0 && timestep.value > 0.0 {

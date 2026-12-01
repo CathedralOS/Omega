@@ -1,6 +1,7 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data StepAction = machine(counter: @mutable Counter) reaches none;
 trait Step<T> { machine apply(counter: @mutable T); }
-data Counter { value: i32 in Wrapping; }
+data Counter { value: i32 in |numeric_policy|::Wrapping; }
 Increment satisfies Step<Counter> {
     machine apply(counter: @mutable Counter) {
         counter.value = counter.value + 1;

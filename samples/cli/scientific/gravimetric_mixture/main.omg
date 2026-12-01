@@ -3,6 +3,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Runtime input: g003g005g0011 LF (three 3-digit readings, units, model).
 // Empty stdin is a malformed record; nominal.txt has authored exit 0.
 // Expected exit: 2.
@@ -21,8 +22,8 @@ machine reading(hundreds: u8, tens: u8, ones: u8) -> f64 {
 // the emitted numbers separately, within one displayed unit; no expected values
 // are embedded in the application. Ten digits cover all nonnegative i32 values.
 machine emit_positive(main: @mutable Main, value: f64) reaches |process_authority|::StandardOutput {
-    let rounded: i32 in Saturating = |float_operations|::I32::from_f64(value + 0.5);
-    let integer: i32 = rounded as i32;
+    let rounded: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value + 0.5);
+    let integer: i32 = rounded as - |numeric_policy|::Saturating;
     |console|::Console::write_byte(integer / 1000000000 % 10 + 48);
     |console|::Console::write_byte(integer / 100000000 % 10 + 48);
     |console|::Console::write_byte(integer / 10000000 % 10 + 48);

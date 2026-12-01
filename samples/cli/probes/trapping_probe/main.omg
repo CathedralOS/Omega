@@ -1,4 +1,5 @@
 use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // THE EXPLICIT TRAPPING SAMPLE -- the one place in samples/ where `in Trapping`
 // is the feature under test, not a convenience. Everywhere else the corpus
 // posture is: PROVE bounds (Exact, no annotation) or DECLARE wrap semantics
@@ -13,9 +14,9 @@ use {omega}/language/core/process_exit.omg;
 // not merely a nonzero exit or another crash. See README.md for running this
 // sample; it deliberately has no ordinary exit-code oracle.
 // Warnings that this computation always overflows are expected.
-data Main { x: i32 in Trapping; }
+data Main { x: i32 in |numeric_policy|::Trapping; }
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit {
-    main.x = (2147483647i32) as +Trapping;
+    main.x = (2147483647i32) as + |numeric_policy|::Trapping;
     main.x = main.x + 1;
     // unreachable: the increment above traps.
     |process_exit|::ProcessExit::exit_process(70);

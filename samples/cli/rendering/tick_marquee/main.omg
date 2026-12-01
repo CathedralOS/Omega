@@ -4,6 +4,7 @@ use {system}/clock.omg;
 use {system}/console.omg;
 use {system}/time.omg;
 use {system}/time_host.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A tick-PACED marquee -- the first render loop verified against REAL elapsed time. A '#'
 // sweeps across a carrier line for 24 frames at ~15ms each (write_line + Clock.sleep), and
 // the loop's wall-clock cost is then ASSERTED through system `elapsed_since`: elapsed >=
@@ -15,15 +16,15 @@ use {system}/time_host.omg;
 // Expected output contains: #
 data Main {
     line: [u8; 12];
-    frame: u32 in Wrapping;
-    pos: u32 in Wrapping;
+    frame: u32 in |numeric_policy|::Wrapping;
+    pos: u32 in |numeric_policy|::Wrapping;
     t_start: |time|::Instant;
     pause: [u8; 256];
 }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput + |time_host|::TimeHost {
     |console|::Console::write_line("tick_marquee: a # sweeps 24 frames, then real elapsed time is asserted");
     main.t_start = |time|::instant_now();
-    main.frame = 0u32 as +Wrapping;
+    main.frame = 0u32 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? frame_loop(main) }
     machine frame_loop(main: @mutable Main) blocks? {
         transition main.frame < 24 { true -> blocks? draw(main), _ -> blocks? finish(main) }
@@ -37,7 +38,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
     requires main.pos < 12
     blocks?
     {
-        main.line[main.pos as -Wrapping] = 35;
+        main.line[main.pos as - |numeric_policy|::Wrapping] = 35;
         |console|::Console::write_line(@main.line[..]);
         blocks? |clock|::Clock::sleep(15);
         main.frame = main.frame + 1;

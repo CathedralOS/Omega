@@ -4,6 +4,7 @@ use physics/model/model.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 64 with empty stdin.
 // Expected output contains: ERROR input:
 // Valid requests in data/*.stdin exit 0 and emit the wave/voltage/energy records.
@@ -17,31 +18,31 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         true -> start(request.identifier, request.horizon),
         false -> invalid()
     }
-    machine start(identifier: u64 in Saturating, horizon: u64 in Saturating) {
-        let model: |model|::LineModel = |model|::preset(identifier as u64);
+    machine start(identifier: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) {
+        let model: |model|::LineModel = |model|::preset(identifier as - |numeric_policy|::Saturating);
         let mutable tree: |model|::ReflectionTree;
         |console|::Console::write_line("transmission_line_reflections v1 micro-units");
         transition { _ -> simulate(@mutable tree, @model, 0, horizon) }
     }
-    machine simulate(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in Saturating, horizon: u64 in Saturating) {
+    machine simulate(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating) {
         transition tick < horizon && tick < 24 {
             true -> step(tree, model, tick, horizon),
             false -> finish()
         }
     }
-    machine step(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in Saturating, horizon: u64 in Saturating)
+    machine step(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating)
     requires tick < 24
     {
-        let okay: bool = |model|::propagate(tree, model, tick as u64);
+        let okay: bool = |model|::propagate(tree, model, tick as - |numeric_policy|::Saturating);
         transition okay {
             true -> emit(tree, model, tick, horizon),
             false -> failed()
         }
     }
-    machine emit(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in Saturating, horizon: u64 in Saturating)
+    machine emit(tree: @mutable |model|::ReflectionTree, model: @|model|::LineModel, tick: u64 in |numeric_policy|::Saturating, horizon: u64 in |numeric_policy|::Saturating)
     requires tick < 24
     {
-        |report|::report(tick as u64, tree);
+        |report|::report(tick as - |numeric_policy|::Saturating, tree);
         let residual: f64 = tree.supplied - tree.source_heat - tree.load_heat - tree.travelling;
         transition residual >= -0.000000001 && residual <= 0.000000001 {
             true -> simulate(tree, model, tick + 1, horizon),

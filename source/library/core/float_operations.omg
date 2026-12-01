@@ -1,6 +1,7 @@
 use {omega}/language/core/foundation.omg as proof;
 use float_format.omg;
 use float_meaning.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Public floating-point operations.
 //
@@ -710,13 +711,13 @@ requires
 ensures
     result == FloatSemantics::to_i8(Float::meaning32(value));
 
-public boundary machine I8::from_f32(value: f32) -> i8 in Trapping
+public boundary machine I8::from_f32(value: f32) -> i8 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_i8(Float::meaning32(value))
 crashes? Trap
     value != value || value <= -129.0f32 || value >= 128.0f32;
 
-public boundary machine I8::from_f32(value: f32) -> i8 in Saturating
+public boundary machine I8::from_f32(value: f32) -> i8 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_i8_saturating(Float::meaning32(value));
 
@@ -726,13 +727,13 @@ requires
 ensures
     result == FloatSemantics::to_i8(Float::meaning64(value));
 
-public boundary machine I8::from_f64(value: f64) -> i8 in Trapping
+public boundary machine I8::from_f64(value: f64) -> i8 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_i8(Float::meaning64(value))
 crashes? Trap
     value != value || value <= -129.0 || value >= 128.0;
 
-public boundary machine I8::from_f64(value: f64) -> i8 in Saturating
+public boundary machine I8::from_f64(value: f64) -> i8 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_i8_saturating(Float::meaning64(value));
 
@@ -742,13 +743,13 @@ requires
 ensures
     result == FloatSemantics::to_i16(Float::meaning32(value));
 
-public boundary machine I16::from_f32(value: f32) -> i16 in Trapping
+public boundary machine I16::from_f32(value: f32) -> i16 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_i16(Float::meaning32(value))
 crashes? Trap
     value != value || value <= -32769.0f32 || value >= 32768.0f32;
 
-public boundary machine I16::from_f32(value: f32) -> i16 in Saturating
+public boundary machine I16::from_f32(value: f32) -> i16 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_i16_saturating(Float::meaning32(value));
 
@@ -758,13 +759,13 @@ requires
 ensures
     result == FloatSemantics::to_i16(Float::meaning64(value));
 
-public boundary machine I16::from_f64(value: f64) -> i16 in Trapping
+public boundary machine I16::from_f64(value: f64) -> i16 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_i16(Float::meaning64(value))
 crashes? Trap
     value != value || value <= -32769.0 || value >= 32768.0;
 
-public boundary machine I16::from_f64(value: f64) -> i16 in Saturating
+public boundary machine I16::from_f64(value: f64) -> i16 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_i16_saturating(Float::meaning64(value));
 
@@ -774,13 +775,13 @@ requires
 ensures
     result == FloatSemantics::to_i32(Float::meaning32(value));
 
-public boundary machine I32::from_f32(value: f32) -> i32 in Trapping
+public boundary machine I32::from_f32(value: f32) -> i32 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_i32(Float::meaning32(value))
 crashes? Trap
     value != value || value < -2147483648.0f32 || value >= 2147483648.0f32;
 
-public boundary machine I32::from_f32(value: f32) -> i32 in Saturating
+public boundary machine I32::from_f32(value: f32) -> i32 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_i32_saturating(Float::meaning32(value));
 
@@ -790,13 +791,13 @@ requires
 ensures
     result == FloatSemantics::to_i32(Float::meaning64(value));
 
-public boundary machine I32::from_f64(value: f64) -> i32 in Trapping
+public boundary machine I32::from_f64(value: f64) -> i32 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_i32(Float::meaning64(value))
 crashes? Trap
     value != value || value <= -2147483649.0 || value >= 2147483648.0;
 
-public boundary machine I32::from_f64(value: f64) -> i32 in Saturating
+public boundary machine I32::from_f64(value: f64) -> i32 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_i32_saturating(Float::meaning64(value));
 
@@ -806,13 +807,13 @@ requires
 ensures
     result == FloatSemantics::to_i64(Float::meaning32(value));
 
-public boundary machine I64::from_f32(value: f32) -> i64 in Trapping
+public boundary machine I64::from_f32(value: f32) -> i64 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_i64(Float::meaning32(value))
 crashes? Trap
     value != value || value < -9223372036854775808.0f32 || value >= 9223372036854775808.0f32;
 
-public boundary machine I64::from_f32(value: f32) -> i64 in Saturating
+public boundary machine I64::from_f32(value: f32) -> i64 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_i64_saturating(Float::meaning32(value));
 
@@ -822,13 +823,13 @@ requires
 ensures
     result == FloatSemantics::to_i64(Float::meaning64(value));
 
-public boundary machine I64::from_f64(value: f64) -> i64 in Trapping
+public boundary machine I64::from_f64(value: f64) -> i64 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_i64(Float::meaning64(value))
 crashes? Trap
     value != value || value < -9223372036854775808.0 || value >= 9223372036854775808.0;
 
-public boundary machine I64::from_f64(value: f64) -> i64 in Saturating
+public boundary machine I64::from_f64(value: f64) -> i64 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_i64_saturating(Float::meaning64(value));
 
@@ -838,13 +839,13 @@ requires
 ensures
     result == FloatSemantics::to_u8(Float::meaning32(value));
 
-public boundary machine U8::from_f32(value: f32) -> u8 in Trapping
+public boundary machine U8::from_f32(value: f32) -> u8 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_u8(Float::meaning32(value))
 crashes? Trap
     value != value || value <= -1.0f32 || value >= 256.0f32;
 
-public boundary machine U8::from_f32(value: f32) -> u8 in Saturating
+public boundary machine U8::from_f32(value: f32) -> u8 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_u8_saturating(Float::meaning32(value));
 
@@ -854,13 +855,13 @@ requires
 ensures
     result == FloatSemantics::to_u8(Float::meaning64(value));
 
-public boundary machine U8::from_f64(value: f64) -> u8 in Trapping
+public boundary machine U8::from_f64(value: f64) -> u8 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_u8(Float::meaning64(value))
 crashes? Trap
     value != value || value <= -1.0 || value >= 256.0;
 
-public boundary machine U8::from_f64(value: f64) -> u8 in Saturating
+public boundary machine U8::from_f64(value: f64) -> u8 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_u8_saturating(Float::meaning64(value));
 
@@ -870,13 +871,13 @@ requires
 ensures
     result == FloatSemantics::to_u16(Float::meaning32(value));
 
-public boundary machine U16::from_f32(value: f32) -> u16 in Trapping
+public boundary machine U16::from_f32(value: f32) -> u16 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_u16(Float::meaning32(value))
 crashes? Trap
     value != value || value <= -1.0f32 || value >= 65536.0f32;
 
-public boundary machine U16::from_f32(value: f32) -> u16 in Saturating
+public boundary machine U16::from_f32(value: f32) -> u16 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_u16_saturating(Float::meaning32(value));
 
@@ -886,13 +887,13 @@ requires
 ensures
     result == FloatSemantics::to_u16(Float::meaning64(value));
 
-public boundary machine U16::from_f64(value: f64) -> u16 in Trapping
+public boundary machine U16::from_f64(value: f64) -> u16 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_u16(Float::meaning64(value))
 crashes? Trap
     value != value || value <= -1.0 || value >= 65536.0;
 
-public boundary machine U16::from_f64(value: f64) -> u16 in Saturating
+public boundary machine U16::from_f64(value: f64) -> u16 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_u16_saturating(Float::meaning64(value));
 
@@ -902,13 +903,13 @@ requires
 ensures
     result == FloatSemantics::to_u32(Float::meaning32(value));
 
-public boundary machine U32::from_f32(value: f32) -> u32 in Trapping
+public boundary machine U32::from_f32(value: f32) -> u32 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_u32(Float::meaning32(value))
 crashes? Trap
     value != value || value <= -1.0f32 || value >= 4294967296.0f32;
 
-public boundary machine U32::from_f32(value: f32) -> u32 in Saturating
+public boundary machine U32::from_f32(value: f32) -> u32 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_u32_saturating(Float::meaning32(value));
 
@@ -918,13 +919,13 @@ requires
 ensures
     result == FloatSemantics::to_u32(Float::meaning64(value));
 
-public boundary machine U32::from_f64(value: f64) -> u32 in Trapping
+public boundary machine U32::from_f64(value: f64) -> u32 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_u32(Float::meaning64(value))
 crashes? Trap
     value != value || value <= -1.0 || value >= 4294967296.0;
 
-public boundary machine U32::from_f64(value: f64) -> u32 in Saturating
+public boundary machine U32::from_f64(value: f64) -> u32 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_u32_saturating(Float::meaning64(value));
 
@@ -934,13 +935,13 @@ requires
 ensures
     result == FloatSemantics::to_u64(Float::meaning32(value));
 
-public boundary machine U64::from_f32(value: f32) -> u64 in Trapping
+public boundary machine U64::from_f32(value: f32) -> u64 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_u64(Float::meaning32(value))
 crashes? Trap
     value != value || value <= -1.0f32 || value >= 18446744073709551616.0f32;
 
-public boundary machine U64::from_f32(value: f32) -> u64 in Saturating
+public boundary machine U64::from_f32(value: f32) -> u64 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_u64_saturating(Float::meaning32(value));
 
@@ -950,13 +951,13 @@ requires
 ensures
     result == FloatSemantics::to_u64(Float::meaning64(value));
 
-public boundary machine U64::from_f64(value: f64) -> u64 in Trapping
+public boundary machine U64::from_f64(value: f64) -> u64 in |numeric_policy|::Trapping
 ensures
     result == FloatSemantics::to_u64(Float::meaning64(value))
 crashes? Trap
     value != value || value <= -1.0 || value >= 18446744073709551616.0;
 
-public boundary machine U64::from_f64(value: f64) -> u64 in Saturating
+public boundary machine U64::from_f64(value: f64) -> u64 in |numeric_policy|::Saturating
 ensures
     result == FloatSemantics::to_u64_saturating(Float::meaning64(value));
 

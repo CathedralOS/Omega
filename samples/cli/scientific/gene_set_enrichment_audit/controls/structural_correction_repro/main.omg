@@ -2,15 +2,16 @@ use exact/exact.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main { }
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition byte {
         |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
         |console|::ByteRead::Eof -> calculate(context, 0),
-        |console|::ByteRead::Byte { value } -> calculate(context, value as u64 +Wrapping)
+        |console|::ByteRead::Byte { value } -> calculate(context, value as u64 + |numeric_policy|::Wrapping)
     }
-    machine calculate(context: @mutable Main, value: u64 in Wrapping) {
+    machine calculate(context: @mutable Main, value: u64 in |numeric_policy|::Wrapping) {
         let probability: |exact|::Fraction = |exact|::Fraction { numerator: value, denominator: 252 };
         let adjusted: |exact|::Fraction = correction(probability, 1, probability, 2, probability, 3);
         transition adjusted.denominator > 0 { true -> done(context), false -> bad(context) }
@@ -18,12 +19,12 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     machine done(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(0); }
     machine bad(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(1); }
 }
-machine correction(value: |exact|::Fraction, rank: u64 in Wrapping, other: |exact|::Fraction, other_rank: u64 in Wrapping, last: |exact|::Fraction, last_rank: u64 in Wrapping) -> |exact|::Fraction {
+machine correction(value: |exact|::Fraction, rank: u64 in |numeric_policy|::Wrapping, other: |exact|::Fraction, other_rank: u64 in |numeric_policy|::Wrapping, last: |exact|::Fraction, last_rank: u64 in |numeric_policy|::Wrapping) -> |exact|::Fraction {
     let initial: |exact|::Fraction = |exact|::scaled(value, rank);
     transition other_rank > rank { true -> finish(initial, last, rank, last_rank, |exact|::scaled(other, other_rank)),
  false -> finish(initial, last, rank, last_rank, initial)
  }
-    machine finish(initial: |exact|::Fraction, last: |exact|::Fraction, rank: u64 in Wrapping, last_rank: u64 in Wrapping, candidate: |exact|::Fraction) -> |exact|::Fraction {
+    machine finish(initial: |exact|::Fraction, last: |exact|::Fraction, rank: u64 in |numeric_policy|::Wrapping, last_rank: u64 in |numeric_policy|::Wrapping, candidate: |exact|::Fraction) -> |exact|::Fraction {
         let current: |exact|::Fraction = |exact|::minimum(initial, candidate);
         transition last_rank > rank { true -> |exact|::minimum(current, |exact|::scaled(last, last_rank)),
  false -> current

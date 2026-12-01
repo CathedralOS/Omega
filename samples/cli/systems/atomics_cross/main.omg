@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // Cross-platform atomics smoke test: exercises atomic read-modify-write plus
 // every legal load/store ordering family so each target's real instructions
@@ -28,7 +29,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     |console|::Console::write_line("atomics_cross: real LOCK xadd + LOCK cmpxchg -- store(10), fetch_add(5), compare_exchange(15,99)");
     main.counter.store(10, NoOrdering);
 
-    let old1: u32 in Wrapping = main.counter.fetch_add(5, NoOrdering);
+    let old1: u32 in |numeric_policy|::Wrapping = main.counter.fetch_add(5, NoOrdering);
     transition old1 == 10 {
         true -> blocks? after_add(main),
         _ -> blocks? bad(main)
@@ -36,7 +37,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine after_add(main: @mutable Main) blocks? {
         // counter is now 15 (a field, so it survived the transition).
-        let prior: u32 in Wrapping = main.counter.compare_exchange(15, 99, ReceivePublish, Receive);
+        let prior: u32 in |numeric_policy|::Wrapping = main.counter.compare_exchange(15, 99, ReceivePublish, Receive);
         transition prior == 15 {
             true -> blocks? after_cas(main),
             _ -> blocks? bad(main)

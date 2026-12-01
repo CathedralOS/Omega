@@ -3,15 +3,16 @@
 // Invalid control: lhs upper bound widened to 85u8, allowing sum up to 105u8 and failing exact headroom subtraction.
 // Expected rejection: may overflow `u8`
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine compute_sat_sum(l: u8, r: u8) -> u8
     requires l >= 40u8 && l <= 85u8
     requires r >= 10u8 && r <= 20u8
     ensures result >= 50u8 && result <= 105u8
 {
-    let a: u8 in Saturating = l as +Saturating;
-    let b: u8 in Saturating = r as +Saturating;
-    let s: u8 in Saturating = a + b;
-    s as u8
+    let a: u8 in |numeric_policy|::Saturating = l as + |numeric_policy|::Saturating;
+    let b: u8 in |numeric_policy|::Saturating = r as + |numeric_policy|::Saturating;
+    let s: u8 in |numeric_policy|::Saturating = a + b;
+    s as - |numeric_policy|::Saturating
 }
 
 machine add_call_result(lhs: u8, rhs: u8) -> i32

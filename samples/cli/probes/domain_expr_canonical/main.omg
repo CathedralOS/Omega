@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 const SIZE: u64 = 1;
 domain<T, const N: u64> T::Indexed<N>;
 data Root {
@@ -7,7 +8,7 @@ data Root {
 }
 machine copy(named: u64 in Indexed<SIZE>) -> u64 in Indexed<SIZE + 0> { named }
 machine forward(next: u64 in Indexed<SIZE + 1>) -> u64 in Indexed<2> { next }
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     main.hits = main.hits + 1;
 }

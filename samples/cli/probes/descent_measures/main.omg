@@ -15,7 +15,8 @@
 // countdown(4, 0) == 10 and climb(4, 0, 0) == 4. Compile-checked only:
 // no standard-library dependency, no ProcessExit provider.
 
-machine countdown(n: u64 in Wrapping, acc: u64 in Wrapping) -> u64 in Wrapping
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine countdown(n: u64 in |numeric_policy|::Wrapping, acc: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping
 terminates by n
 ensures
     result * 2 == acc * 2 + n * (n + 1)
@@ -42,7 +43,7 @@ ensures
 }
 
 machine descent_measures() {
-    let down: u64 in Wrapping = countdown(4, 0);
+    let down: u64 in |numeric_policy|::Wrapping = countdown(4, 0);
     transition down == 10 {
         true -> check_climb(),
         _ -> done(71)

@@ -1,4 +1,5 @@
 use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // 3x3 MATRIX MULTIPLY over invocation-local 2D arrays -- the double-indexed
 // access family end to end: both-runtime reads (`a[i][k]`, `b[k][j]`), a
 // both-runtime write (`c[i][j] = acc`), and state-transition loops
@@ -18,31 +19,31 @@ use {omega}/language/core/process_exit.omg;
 data Main {
 }
 data Matrices {
-    a: [[i32 in Wrapping; 3]; 3];
-    b: [[i32 in Wrapping; 3]; 3];
-    c: [[i32 in Wrapping; 3]; 3];
+    a: [[i32 in |numeric_policy|::Wrapping; 3]; 3];
+    b: [[i32 in |numeric_policy|::Wrapping; 3]; 3];
+    c: [[i32 in |numeric_policy|::Wrapping; 3]; 3];
 }
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {
     let mutable matrices: Matrices;
-    matrices.a = [[1i32 as +Wrapping, 2i32 as +Wrapping, 3i32 as +Wrapping], [4i32 as +Wrapping, 5i32 as +Wrapping, 6i32 as +Wrapping], [7i32 as +Wrapping, 8i32 as +Wrapping, 9i32 as +Wrapping]];
-    matrices.b = [[9i32 as +Wrapping, 8i32 as +Wrapping, 7i32 as +Wrapping], [6i32 as +Wrapping, 5i32 as +Wrapping, 4i32 as +Wrapping], [3i32 as +Wrapping, 2i32 as +Wrapping, 1i32 as +Wrapping]];
+    matrices.a = [[1i32 as + |numeric_policy|::Wrapping, 2i32 as + |numeric_policy|::Wrapping, 3i32 as + |numeric_policy|::Wrapping], [4i32 as + |numeric_policy|::Wrapping, 5i32 as + |numeric_policy|::Wrapping, 6i32 as + |numeric_policy|::Wrapping], [7i32 as + |numeric_policy|::Wrapping, 8i32 as + |numeric_policy|::Wrapping, 9i32 as + |numeric_policy|::Wrapping]];
+    matrices.b = [[9i32 as + |numeric_policy|::Wrapping, 8i32 as + |numeric_policy|::Wrapping, 7i32 as + |numeric_policy|::Wrapping], [6i32 as + |numeric_policy|::Wrapping, 5i32 as + |numeric_policy|::Wrapping, 4i32 as + |numeric_policy|::Wrapping], [3i32 as + |numeric_policy|::Wrapping, 2i32 as + |numeric_policy|::Wrapping, 1i32 as + |numeric_policy|::Wrapping]];
     transition { _ -> col(context, @mutable matrices, 0, 0) }
     machine col(context: @mutable Main, matrices: @mutable Matrices, i: u64, j: u64)
     requires i <= 2 requires j <= 2 {
-        transition { _ -> dot(context, matrices, i, j, 0, 0i32 as +Wrapping) }
+        transition { _ -> dot(context, matrices, i, j, 0, 0i32 as + |numeric_policy|::Wrapping) }
     }
-    machine dot(context: @mutable Main, matrices: @mutable Matrices, i: u64, j: u64, k: u64, acc: i32 in Wrapping)
+    machine dot(context: @mutable Main, matrices: @mutable Matrices, i: u64, j: u64, k: u64, acc: i32 in |numeric_policy|::Wrapping)
     requires i <= 2
     requires j <= 2
     requires k <= 2 {
         let next_k: u64 = k + 1;
-        let accumulated: i32 in Wrapping = acc + matrices.a[i][k] * matrices.b[k][j];
+        let accumulated: i32 in |numeric_policy|::Wrapping = acc + matrices.a[i][k] * matrices.b[k][j];
         transition next_k <= 2 {
             true -> dot(context, matrices, i, j, next_k, accumulated),
             false -> store(context, matrices, i, j, accumulated)
         }
     }
-    machine store(context: @mutable Main, matrices: @mutable Matrices, i: u64, j: u64, acc: i32 in Wrapping)
+    machine store(context: @mutable Main, matrices: @mutable Matrices, i: u64, j: u64, acc: i32 in |numeric_policy|::Wrapping)
     requires i <= 2
     requires j <= 2 {
         matrices.c[i][j] = acc;
@@ -60,9 +61,9 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {
         }
     }
     machine checksum(context: @mutable Main, matrices: @Matrices) {
-        let total: i32 in Wrapping = matrices.c[0][0] + matrices.c[1][1] + matrices.c[2][2];
-        let code: i32 in Wrapping = total % 256;
-        |process_exit|::ProcessExit::exit_process(code as i32);
+        let total: i32 in |numeric_policy|::Wrapping = matrices.c[0][0] + matrices.c[1][1] + matrices.c[2][2];
+        let code: i32 in |numeric_policy|::Wrapping = total % 256;
+        |process_exit|::ProcessExit::exit_process(code as - |numeric_policy|::Wrapping);
     }
 }
 

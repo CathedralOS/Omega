@@ -2,6 +2,7 @@ use {omega}/language/core/fixed_vec.omg;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/reflect/reflect.omg;
 use {omega}/language/core/wire.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // The compact binary grammar is implemented by ordinary checked library
 // machines. Reflection supplies typed member calls; these machines own byte
@@ -70,7 +71,7 @@ public machine read_unsigned(bytes: @[u8], start: u64) -> |wire|::UnsignedRead {
     machine accept(bytes: @[u8], cursor: u64, value: u64, shift: u64, remaining_steps: u64, byte: u8, payload: u64) -> |wire|::UnsignedRead
     requires cursor < bytes.length && remaining_steps > 0u64 && shift <= 63u64
     {
-        let combined: u64 = ((value as +Wrapping) | ((payload as +Wrapping) << shift)) as -Wrapping;
+        let combined: u64 = ((value as + |numeric_policy|::Wrapping) | ((payload as + |numeric_policy|::Wrapping) << shift)) as - |numeric_policy|::Wrapping;
         transition {
             byte < 128u8 && (shift == 0u64 || payload != 0u64) -> |wire|::UnsignedRead::Read { value: combined, next: cursor + 1u64 },
             byte < 128u8 -> |wire|::UnsignedRead::Invalid,
@@ -254,7 +255,7 @@ requires count <= fields.length && remaining_steps > 0u64
 machine compact_signed_word(value: i64) -> u64 {
     let bits: u64 = |numeric_conversion|::narrow_i64_to_u64_wrapping(value);
     let sign: u64 = |numeric_conversion|::narrow_i64_to_u64_wrapping(value >> 63u64);
-    let zigzag: u64 = (((bits as +Wrapping) << 1u64) ^ (sign as +Wrapping)) as -Wrapping;
+    let zigzag: u64 = (((bits as + |numeric_policy|::Wrapping) << 1u64) ^ (sign as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     zigzag
 }
 
@@ -947,7 +948,7 @@ requires remaining_steps > 0u64
 
 // Signed interpretation consumes an already validated unsigned wire word.
 public machine signed_from_word(word: u64) -> i64 {
-    let sign: u64 = ((0u64 as +Wrapping) - ((word & 1u64) as +Wrapping)) as -Wrapping;
+    let sign: u64 = ((0u64 as + |numeric_policy|::Wrapping) - ((word & 1u64) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     let bits: u64 = (word >> 1u64) ^ sign;
     |numeric_conversion|::narrow_u64_to_i64_wrapping(bits)
 }

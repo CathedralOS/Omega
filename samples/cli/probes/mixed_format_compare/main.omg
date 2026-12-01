@@ -16,6 +16,7 @@
 // ProcessExit provider.
 
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Observations {
     widened: bool;
     rounded: bool;
@@ -26,25 +27,25 @@ machine widen(value: f32) -> f64 { value as f64 }
 machine identity(value: f32) -> f32 { value }
 
 machine compare(calls: @mutable u64) -> Observations {
-    $calls = (($calls as u64 +Wrapping) + 1) as u64;
+    $calls = (($calls as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     Observations {
         widened: widen(1.5f32) == 1.5,
         rounded: identity(16777216.0f32) == 16777216.0 + 1.0
     }
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let mutable calls: u64 = 0;
     let seen: Observations = compare(@mutable calls);
     transition seen.widened && !seen.rounded && calls == 1 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

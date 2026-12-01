@@ -2,6 +2,7 @@
 // A rolling packet checksum reads borrowed fragments without flattening them.
 // Missing segments and empty windows contribute no bytes. Original offsets and
 // order survive a case payload, fixed-array storage and nested state loops.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Segment<'input> {
     case Missing;
     case Bytes(values: @'input [u8]);
@@ -9,41 +10,41 @@ data Segment<'input> {
 
 data Packet<'input> { sequence: u64; segments: [Segment<'input>; 4]; }
 
-machine fold_bytes(values: @[u8], checksum: u32 in Wrapping) -> u32 in Wrapping {
+machine fold_bytes(values: @[u8], checksum: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping {
     transition { _ -> scan(values, 0, checksum) }
-    machine scan(values: @[u8], cursor: u64, checksum: u32 in Wrapping) -> u32 in Wrapping
+    machine scan(values: @[u8], cursor: u64, checksum: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
     requires cursor <= values.length {
         transition cursor < values.length {
             true -> read(values, cursor, checksum),
             false -> checksum
         }
     }
-    machine read(values: @[u8], cursor: u64, checksum: u32 in Wrapping) -> u32 in Wrapping
+    machine read(values: @[u8], cursor: u64, checksum: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
     requires cursor < values.length {
-        let next: u32 in Wrapping = checksum * 31 + (values[cursor] as u32 +Wrapping);
+        let next: u32 in |numeric_policy|::Wrapping = checksum * 31 + (values[cursor] as u32 + |numeric_policy|::Wrapping);
         transition { _ -> scan(values, cursor + 1, next) }
     }
 }
 
-machine fold_segment(segment: @Segment, checksum: u32 in Wrapping) -> u32 in Wrapping {
+machine fold_segment(segment: @Segment, checksum: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping {
     transition segment {
         Segment::Missing -> checksum,
         Segment::Bytes { values } -> fold_bytes(values, checksum)
     }
 }
 
-machine checksum(packet: @Packet) -> u32 in Wrapping {
-    transition { _ -> scan(packet, 0, 0u32 as +Wrapping) }
-    machine scan(packet: @Packet, cursor: u64, accumulated: u32 in Wrapping) -> u32 in Wrapping
+machine checksum(packet: @Packet) -> u32 in |numeric_policy|::Wrapping {
+    transition { _ -> scan(packet, 0, 0u32 as + |numeric_policy|::Wrapping) }
+    machine scan(packet: @Packet, cursor: u64, accumulated: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
     requires cursor <= 4 {
         transition cursor < 4 {
             true -> read(packet, cursor, accumulated),
             false -> accumulated
         }
     }
-    machine read(packet: @Packet, cursor: u64, accumulated: u32 in Wrapping) -> u32 in Wrapping
+    machine read(packet: @Packet, cursor: u64, accumulated: u32 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
     requires cursor < 4 {
-        let next: u32 in Wrapping = fold_segment(@packet.segments[cursor], accumulated);
+        let next: u32 in |numeric_policy|::Wrapping = fold_segment(@packet.segments[cursor], accumulated);
         transition { _ -> scan(packet, cursor + 1, next) }
     }
 }
@@ -60,9 +61,9 @@ machine main() crashes? Trap {
         ]
     };
     let empty: Packet;
-    let first: u32 in Wrapping = checksum(@packet);
-    let repeated: u32 in Wrapping = checksum(@packet);
-    let empty_result: u32 in Wrapping = checksum(@empty);
+    let first: u32 in |numeric_policy|::Wrapping = checksum(@packet);
+    let repeated: u32 in |numeric_policy|::Wrapping = checksum(@packet);
+    let empty_result: u32 in |numeric_policy|::Wrapping = checksum(@empty);
     transition first == 986115 && repeated == first && empty_result == 0
         && packet.sequence == 18446744073709551615
         && storage[0] == 99 && storage[6] == 77 {

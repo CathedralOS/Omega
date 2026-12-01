@@ -2,14 +2,15 @@
 // Place: call_result. A function call returns the wrapping difference before discharging subtraction bounds.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine sub_wrapping(lhs: u64, rhs: u64) -> u64
 requires lhs >= 80u64 && lhs <= 120u64 && rhs >= 20u64 && rhs <= 40u64
 ensures result >= 40u64 && result <= 100u64
 {
-    let w_lhs: u64 in Wrapping = lhs as +Wrapping;
-    let w_rhs: u64 in Wrapping = rhs as +Wrapping;
-    let diff_wrap: u64 in Wrapping = w_lhs - w_rhs;
-    diff_wrap as u64
+    let w_lhs: u64 in |numeric_policy|::Wrapping = lhs as + |numeric_policy|::Wrapping;
+    let w_rhs: u64 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
+    let diff_wrap: u64 in |numeric_policy|::Wrapping = w_lhs - w_rhs;
+    diff_wrap as - |numeric_policy|::Wrapping
 }
 
 machine compute_call(lhs: u64, rhs: u64) -> i32

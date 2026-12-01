@@ -11,6 +11,7 @@
 // Compile-checked only: declaration surface (proposition
 // contracts aren't callable), no standard-library dependency.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 trait Evidence {
 }
 
@@ -47,7 +48,7 @@ TokenProducer satisfies Producer<Token> {
 }
 
 data Main {
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

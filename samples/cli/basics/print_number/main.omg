@@ -3,6 +3,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Compute a value and PRINT it as text -- the read/compute/print pipeline a real
 // CLI app needs. It sums an array with a runtime-indexed loop, then converts the
 // total to decimal digits and writes them to stdout (a fixed-width 3-digit
@@ -28,25 +29,25 @@ requires self.i >= 0 && self.i <= 5
     // which carry no range facts yet, and Decision 17 forbids mixing domains in
     // one expression. The loop index stays Exact: its increment is guard-proven
     // by the `i < 5` edge into add().
-    nums: [i32 in Wrapping; 5];
+    nums: [i32 in |numeric_policy|::Wrapping; 5];
     i: i32;
-    elem: i32 in Wrapping;
-    sum: i32 in Wrapping;
+    elem: i32 in |numeric_policy|::Wrapping;
+    sum: i32 in |numeric_policy|::Wrapping;
     out: [u8; 3] in Utf8 & Ascii;
-    digit: i32 in Wrapping;
+    digit: i32 in |numeric_policy|::Wrapping;
     ch: u8;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("print_number: summing [10..50] and printing the total as decimal text");
-    main.nums[0] = 10i32 as +Wrapping;
-    main.nums[1] = 20i32 as +Wrapping;
-    main.nums[2] = 30i32 as +Wrapping;
-    main.nums[3] = 40i32 as +Wrapping;
-    main.nums[4] = 50i32 as +Wrapping;
+    main.nums[0] = 10i32 as + |numeric_policy|::Wrapping;
+    main.nums[1] = 20i32 as + |numeric_policy|::Wrapping;
+    main.nums[2] = 30i32 as + |numeric_policy|::Wrapping;
+    main.nums[3] = 40i32 as + |numeric_policy|::Wrapping;
+    main.nums[4] = 50i32 as + |numeric_policy|::Wrapping;
     main.i = 0;
-    main.sum = 0i32 as +Wrapping;
+    main.sum = 0i32 as + |numeric_policy|::Wrapping;
 
     transition {
         _ -> blocks? step(main)
@@ -75,7 +76,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.out = "000" as +Utf8 +Ascii;
         main.digit = main.sum / 100;
         main.digit = main.digit + 0x30;
-        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as -Wrapping);
+        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as - |numeric_policy|::Wrapping);
         transition main.ch < 0x80 { true -> blocks? hundreds(main), _ -> blocks? bad(main) }
     }
     machine hundreds(main: @mutable Main) blocks? {
@@ -83,14 +84,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.digit = main.sum / 10;
         main.digit = main.digit % 10;
         main.digit = main.digit + 0x30;
-        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as -Wrapping);
+        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as - |numeric_policy|::Wrapping);
         transition main.ch < 0x80 { true -> blocks? tens(main), _ -> blocks? bad(main) }
     }
     machine tens(main: @mutable Main) blocks? {
         (@mutable main.out as -Utf8 -Ascii)[1] = main.ch;
         main.digit = main.sum % 10;
         main.digit = main.digit + 0x30;
-        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as -Wrapping);
+        main.ch = |numeric_conversion|::narrow_i32_to_u8_trapping(main.digit as - |numeric_policy|::Wrapping);
         transition main.ch < 0x80 { true -> blocks? ones(main), _ -> blocks? bad(main) }
     }
     machine ones(main: @mutable Main) blocks? {

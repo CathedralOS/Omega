@@ -3,6 +3,7 @@
 
 // This fixture explicitly assumes finite, normal completion of one byte write
 // from its reviewed external provider. It does not strengthen Console in {system}/console.omg.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public boundary trait Console {
     machine write_byte(byte: i32)
     reaches Console
@@ -22,18 +23,18 @@ boundary trait WindowsConsoleIo {
 ;
 }
 
-data Transcript { first: i32; second: i32; length: u32 in Saturating; }
+data Transcript { first: i32; second: i32; length: u32 in |numeric_policy|::Saturating; }
 machine append(log: @mutable Transcript, byte: i32) {
  log.first = log.second;
  log.second = byte;
  log.length = log.length + 1;
 }
-data Room<'log> dropped by drop_room { count: u32 in Wrapping; output: @'log mutable Transcript; }
+data Room<'log> dropped by drop_room { count: u32 in |numeric_policy|::Wrapping; output: @'log mutable Transcript; }
 machine drop_room<'log>(mutable room: Room<'log>)
 requires room.count == 10
 {
  append(room.output, 68);
- room.count = 99u32 as +Wrapping;
+ room.count = 99u32 as + |numeric_policy|::Wrapping;
  let Room { count, output } = move room;
 }
 boundary trait SelectedScope {
@@ -42,7 +43,7 @@ boundary trait SelectedScope {
 CheckedScope satisfies SelectedScope {
     machine scope<'log>(log: @'log mutable Transcript) reaches Console crashes? Trap
 {
- let mutable room: Room<'log> = Room { count: 11u32 as +Wrapping, output: log };
+ let mutable room: Room<'log> = Room { count: 11u32 as + |numeric_policy|::Wrapping, output: log };
  transition { _ -> observe(@mutable room) }
  machine observe(room: @mutable Room<'log>)
  ensures room.count == old(room.count) {
@@ -57,7 +58,7 @@ CheckedScope satisfies SelectedScope {
 
 data Main {}
 machine exercise(main: @mutable Main) reaches Console crashes? Trap {
- let mutable log: Transcript = Transcript { first: 0, second: 0, length: 0u32 as +Saturating };
+ let mutable log: Transcript = Transcript { first: 0, second: 0, length: 0u32 as + |numeric_policy|::Saturating };
  SelectedScope::scope(@mutable log);
  transition log.length == 2 {
   true -> flush(@log), false -> bad()

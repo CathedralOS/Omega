@@ -1,20 +1,21 @@
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Image {
-    width: i32 in Wrapping;
-    height: i32 in Wrapping;
-    threshold: i32 in Wrapping;
-    connectivity: i32 in Wrapping;
-    length: i32 in Wrapping;
+    width: i32 in |numeric_policy|::Wrapping;
+    height: i32 in |numeric_policy|::Wrapping;
+    threshold: i32 in |numeric_policy|::Wrapping;
+    connectivity: i32 in |numeric_policy|::Wrapping;
+    length: i32 in |numeric_policy|::Wrapping;
     pixels: [i32; 64];
     labels: [i32; 64];
     queue: [i32; 64];
-    head: i32 in Wrapping;
-    tail: i32 in Wrapping;
-    components: i32 in Wrapping;
+    head: i32 in |numeric_policy|::Wrapping;
+    tail: i32 in |numeric_policy|::Wrapping;
+    components: i32 in |numeric_policy|::Wrapping;
 }
-data Token { value: i32 in Wrapping; valid: bool; }
+data Token { value: i32 in |numeric_policy|::Wrapping; valid: bool; }
 
 // Strict unsigned decimal scanner, bounded to three digits. EOF after a
 // number is accepted; EOF before a required number is invalid. Only ASCII
@@ -38,17 +39,17 @@ reaches |process_authority|::StandardInput {
             false -> digit(token, character, 0)
         }
     }
-    machine digit(token: @mutable Token, character: i32, count: i32 in Wrapping) {
+    machine digit(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) {
         transition character >= 48 && character <= 57 && count < 3 {
             true -> accumulate(token, character, count),
             false -> stopped()
         }
     }
-    machine accumulate(token: @mutable Token, character: i32, count: i32 in Wrapping) {
-        token.value = token.value * 10 + (character as +Wrapping) - 48;
+    machine accumulate(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) {
+        token.value = token.value * 10 + (character as + |numeric_policy|::Wrapping) - 48;
         transition { _ -> next(token, count + 1) }
     }
-    machine next(token: @mutable Token, count: i32 in Wrapping) blocks? {
+    machine next(token: @mutable Token, count: i32 in |numeric_policy|::Wrapping) blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> stopped(),
@@ -56,7 +57,7 @@ reaches |process_authority|::StandardInput {
             |console|::ByteRead::Byte { value } -> separator(token, value, count)
         }
     }
-    machine separator(token: @mutable Token, character: i32, count: i32 in Wrapping) {
+    machine separator(token: @mutable Token, character: i32, count: i32 in |numeric_policy|::Wrapping) {
         transition character == 32 || character == 9 || character == 10 || character == 13 {
             true -> complete(token),
             false -> digit(token, character, count)
@@ -107,13 +108,13 @@ crashes? Trap
             false -> false
         }
     }
-    machine pixels(image: @mutable Image, position: i32 in Wrapping) -> bool {
+    machine pixels(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping) -> bool {
         transition position >= 0 && position < 64 && position < image.length {
             true -> store(image, position),
             false -> trailing()
         }
     }
-    machine store(image: @mutable Image, position: i32 in Wrapping) -> bool blocks? {
+    machine store(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping) -> bool blocks? {
         let mutable number: Token;
         blocks? token(@mutable number);
         transition number.valid && number.value <= 255 {
@@ -121,8 +122,8 @@ crashes? Trap
             false -> false
         }
     }
-    machine accepted(image: @mutable Image, position: i32 in Wrapping, value: i32 in Wrapping) -> bool {
-        image.pixels[position] = value as i32;
+    machine accepted(image: @mutable Image, position: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> bool {
+        image.pixels[position] = value as - |numeric_policy|::Wrapping;
         image.labels[position] = 0;
         transition { _ -> pixels(image, position + 1) }
     }

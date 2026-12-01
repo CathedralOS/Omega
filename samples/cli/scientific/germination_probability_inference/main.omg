@@ -5,6 +5,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Independent Bernoulli germination assays with a common unknown probability.
 // Expected exit: 0.
 // Expected output contains: status=ok
@@ -15,15 +16,15 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     let mutable input: |input|::Input;
     let valid: bool = blocks? |input|::read_input(@mutable main.reader, @mutable input);
     transition valid { true -> batches(main, @input, 4, input.values[0], input.values[1]), _ -> invalid(main) }
-    machine batches(main: @mutable Main, input: @|input|::Input, position: i32 in Wrapping, alpha: i32 in Wrapping, beta: i32 in Wrapping) {
+    machine batches(main: @mutable Main, input: @|input|::Input, position: i32 in |numeric_policy|::Wrapping, alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping) {
         transition position >= 4 && position < 19 && position < input.count { true -> update(main, input, position, alpha, beta), _ -> prediction(main, input, alpha, beta) }
     }
-    machine update(main: @mutable Main, input: @|input|::Input, position: i32 in Wrapping, alpha: i32 in Wrapping, beta: i32 in Wrapping) {
-        let next_alpha: i32 in Wrapping = alpha + input.values[position];
-        let next_beta: i32 in Wrapping = beta + input.values[position + 1] - input.values[position];
+    machine update(main: @mutable Main, input: @|input|::Input, position: i32 in |numeric_policy|::Wrapping, alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping) {
+        let next_alpha: i32 in |numeric_policy|::Wrapping = alpha + input.values[position];
+        let next_beta: i32 in |numeric_policy|::Wrapping = beta + input.values[position + 1] - input.values[position];
         let result: |inference|::Posterior = |inference|::posterior(next_alpha, next_beta);
-        |report|::field(@mutable main.reader, "alpha=", |float_operations|::F64::from_i32(next_alpha as i32));
-        |report|::field(@mutable main.reader, "beta=", |float_operations|::F64::from_i32(next_beta as i32));
+        |report|::field(@mutable main.reader, "alpha=", |float_operations|::F64::from_i32(next_alpha as - |numeric_policy|::Wrapping));
+        |report|::field(@mutable main.reader, "beta=", |float_operations|::F64::from_i32(next_beta as - |numeric_policy|::Wrapping));
         |report|::field(@mutable main.reader, "mean_pico=", result.mean * 1000000000000.0);
         |report|::field(@mutable main.reader, "variance_pico=", result.variance * 1000000000000.0);
         |report|::field(@mutable main.reader, "lower_pico=", result.lower * 1000000000000.0);
@@ -31,15 +32,15 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |report|::field(@mutable main.reader, "above_half_pico=", result.above_half * 1000000000000.0);
         transition { _ -> batches(main, input, position + 2, next_alpha, next_beta) }
     }
-    machine prediction(main: @mutable Main, input: @|input|::Input, alpha: i32 in Wrapping, beta: i32 in Wrapping) {
+    machine prediction(main: @mutable Main, input: @|input|::Input, alpha: i32 in |numeric_policy|::Wrapping, beta: i32 in |numeric_policy|::Wrapping) {
         |inference|::predict(alpha, beta, input.values[3], @mutable main.bins);
         transition { _ -> bins(main, input.values[3], 0) }
     }
-    machine bins(main: @mutable Main, future: i32 in Wrapping, position: i32 in Wrapping) {
+    machine bins(main: @mutable Main, future: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
         transition position >= 0 && position < 33 && position <= future { true -> emit(main, future, position), _ -> done(main) }
     }
-    machine emit(main: @mutable Main, future: i32 in Wrapping, position: i32 in Wrapping) {
-        |report|::field(@mutable main.reader, "bin=", |float_operations|::F64::from_i32(position as i32));
+    machine emit(main: @mutable Main, future: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
+        |report|::field(@mutable main.reader, "bin=", |float_operations|::F64::from_i32(position as - |numeric_policy|::Wrapping));
         |report|::field(@mutable main.reader, "probability_pico=", main.bins[position] * 1000000000000.0);
         transition { _ -> bins(main, future, position + 1) }
     }

@@ -5,8 +5,9 @@ use io/report/report.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-data Main { input: [u8; 19]; digits: [u64 in Wrapping; 17]; }
+data Main { input: [u8; 19]; digits: [u64 in |numeric_policy|::Wrapping; 17]; }
 // One bounded record: 17 ASCII digits followed by LF, or exact-length EOF.
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let read: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable main.input[..]);
@@ -47,7 +48,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine store(main: @mutable Main, position: u64, byte: u8)
     requires position < 17 {
-        main.digits[position] = (byte as u64 +Wrapping) - 48;
+        main.digits[position] = (byte as u64 + |numeric_policy|::Wrapping) - 48;
         transition { _ -> parse(main, position + 1) }
     }
     machine calculate(main: @mutable Main) {

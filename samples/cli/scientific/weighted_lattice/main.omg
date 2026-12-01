@@ -4,6 +4,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Exact weighted finite binary lattice partition and occupancy moments.
 // Expected exit: 0.
 
@@ -46,8 +47,8 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
     machine calculate(sites: i32, activity: i32, bond: i32, topology: i32) {
         let mutable lattice: |enumeration|::Lattice;
         lattice.sites = |numeric_conversion|::narrow_i32_to_u64_trapping(sites - 48);
-        lattice.activity = |numeric_conversion|::narrow_i32_to_u64_trapping(activity - 48) as u64 +Trapping;
-        lattice.bond = |numeric_conversion|::narrow_i32_to_u64_trapping(bond - 48) as u64 +Trapping;
+        lattice.activity = |numeric_conversion|::narrow_i32_to_u64_trapping(activity - 48) as u64 + |numeric_policy|::Trapping;
+        lattice.bond = |numeric_conversion|::narrow_i32_to_u64_trapping(bond - 48) as u64 + |numeric_policy|::Trapping;
         lattice.periodic = topology == 114;
         |enumeration|::enumerate(@mutable lattice);
         |console|::Console::write_line("weighted_lattice v1");

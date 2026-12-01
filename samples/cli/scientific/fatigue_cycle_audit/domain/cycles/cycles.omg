@@ -1,4 +1,5 @@
 use domain/input/input.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Declared synthetic four-point rule: close b,c when its range is no larger
 // than either enclosing range a,b or c,d; remove b,c and re-examine the tail.
@@ -10,19 +11,19 @@ use domain/input/input.omg;
 // Wrapping value carriers accommodate array reads without element refinements;
 // these validated magnitudes cannot wrap. Storage indices remain Exact.
 public data Audit {
-    turning: [u64; 16] in Wrapping;
-    stack: [u64; 16] in Wrapping;
-    ranges: [u64; 16] in Wrapping;
-    weights: [u64; 16] in Wrapping;
-    exponent: u64 in Wrapping;
-    denominator: u64 in Wrapping;
-    total: u64 in Wrapping;
-    current: u64 in Wrapping;
-    left: u64 in Wrapping;
-    middle: u64 in Wrapping;
-    right: u64 in Wrapping;
-    range: u64 in Wrapping;
-    weight: u64 in Wrapping;
+    turning: [u64; 16] in |numeric_policy|::Wrapping;
+    stack: [u64; 16] in |numeric_policy|::Wrapping;
+    ranges: [u64; 16] in |numeric_policy|::Wrapping;
+    weights: [u64; 16] in |numeric_policy|::Wrapping;
+    exponent: u64 in |numeric_policy|::Wrapping;
+    denominator: u64 in |numeric_policy|::Wrapping;
+    total: u64 in |numeric_policy|::Wrapping;
+    current: u64 in |numeric_policy|::Wrapping;
+    left: u64 in |numeric_policy|::Wrapping;
+    middle: u64 in |numeric_policy|::Wrapping;
+    right: u64 in |numeric_policy|::Wrapping;
+    range: u64 in |numeric_policy|::Wrapping;
+    weight: u64 in |numeric_policy|::Wrapping;
     turning_count: u64;
     stack_count: u64;
     cycle_count: u64;
@@ -103,10 +104,10 @@ public machine prepare(audit: @mutable Audit, input: @|input|::Input) {
     machine done() {}
 }
 
-machine distance(left: u64 in Wrapping, right: u64 in Wrapping) -> u64 in Wrapping {
+machine distance(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     transition left >= right { true -> descending(left, right), false -> ascending(left, right) }
-    machine descending(left: u64 in Wrapping, right: u64 in Wrapping) -> u64 in Wrapping { left - right }
-    machine ascending(left: u64 in Wrapping, right: u64 in Wrapping) -> u64 in Wrapping { right - left }
+    machine descending(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping { left - right }
+    machine ascending(left: u64 in |numeric_policy|::Wrapping, right: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping { right - left }
 }
 
 machine record(audit: @mutable Audit) {

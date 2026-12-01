@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-28)
 
@@ -481,7 +482,7 @@ machine is_non_decimal_prefix(src: @[u8], start: u64, end: u64) -> bool terminat
 }
 
 machine shl_w(x: u64, k: u64) -> u64 terminates? {
-    let xw: u64 in Wrapping = x as +Wrapping;
+    let xw: u64 in |numeric_policy|::Wrapping = x as +Wrapping;
     transition k < 64 {
         true -> ((xw << k) as -Wrapping),
         _ -> 0
@@ -489,8 +490,8 @@ machine shl_w(x: u64, k: u64) -> u64 terminates? {
 }
 
 machine add_w(a: u64, b: u64) -> u64 terminates? {
-    let aw: u64 in Wrapping = a as +Wrapping;
-    let bw: u64 in Wrapping = b as +Wrapping;
+    let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as +Wrapping;
     (aw + bw) as -Wrapping
 }
 

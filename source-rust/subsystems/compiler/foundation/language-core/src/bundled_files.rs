@@ -33,6 +33,7 @@ macro_rules! bundled_library_files {
             CoreNativeExecutionAuthority => "core/native_execution_authority.omg",
             CoreNetworkAuthority => "core/network_authority.omg",
             CoreNever => "core/never.omg",
+            CoreNumericPolicy => "core/numeric_policy/numeric_policy.omg",
             CoreProcessAuthority => "core/process_authority.omg",
             CoreProcessExit => "core/process_exit.omg",
             CoreProcessExitNative => "core/process_exit_native.omg",

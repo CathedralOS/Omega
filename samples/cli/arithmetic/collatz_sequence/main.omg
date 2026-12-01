@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Collatz ("hailstone") sequence length. Starting at N = 27, count the steps to
 // reach 1, where each step is `n/2` when n is even and `3n+1` when n is odd. 27
 // is the famous small seed: it takes 111 steps and peaks at 9232 before falling
@@ -15,11 +16,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     |console|::Console::write_line("collatz_sequence: count hailstone steps from 27 down to 1");
 
     transition {
-        _ -> blocks? step(27 as +Wrapping, 0 as +Wrapping)
+        _ -> blocks? step(27 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
     }
 
     // One hailstone step, or stop once the sequence has collapsed to 1.
-    machine step(value: i32 in Wrapping, steps: i32 in Wrapping) blocks? {
+    machine step(value: i32 in |numeric_policy|::Wrapping, steps: i32 in |numeric_policy|::Wrapping) blocks? {
         transition value == 1 {
             true -> blocks? done(steps),
             _ -> blocks? advance(value, steps)
@@ -27,8 +28,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     // Count this step, then branch on parity.
-    machine advance(value: i32 in Wrapping, steps: i32 in Wrapping) blocks? {
-        let next_steps: i32 in Wrapping = steps + 1;
+    machine advance(value: i32 in |numeric_policy|::Wrapping, steps: i32 in |numeric_policy|::Wrapping) blocks? {
+        let next_steps: i32 in |numeric_policy|::Wrapping = steps + 1;
         let remainder: i32 = (value % 2) as i32;
         transition remainder == 0 {
             true -> blocks? halve(value, next_steps),
@@ -36,26 +37,26 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine halve(value: i32 in Wrapping, steps: i32 in Wrapping) blocks? {
-        let next: i32 in Wrapping = value / 2;
+    machine halve(value: i32 in |numeric_policy|::Wrapping, steps: i32 in |numeric_policy|::Wrapping) blocks? {
+        let next: i32 in |numeric_policy|::Wrapping = value / 2;
         transition {
             _ -> blocks? step(next, steps)
         }
     }
 
-    machine climb(value: i32 in Wrapping, steps: i32 in Wrapping) blocks? {
-        let next: i32 in Wrapping = value * 3 + 1;
+    machine climb(value: i32 in |numeric_policy|::Wrapping, steps: i32 in |numeric_policy|::Wrapping) blocks? {
+        let next: i32 in |numeric_policy|::Wrapping = value * 3 + 1;
         transition {
             _ -> blocks? step(next, steps)
         }
     }
 
-    machine done(steps: i32 in Wrapping) blocks? {
+    machine done(steps: i32 in |numeric_policy|::Wrapping) blocks? {
         |console|::Console::write_line("result: the step count, 111 for seed 27 (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
-        |process_exit|::ProcessExit::exit_process(steps as i32);
+        |process_exit|::ProcessExit::exit_process(steps as - |numeric_policy|::Wrapping);
     }
 }
 

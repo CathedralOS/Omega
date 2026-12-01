@@ -1,6 +1,7 @@
 use events/events.omg;
 use rooms/map.omg;
 use text/buffer.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Exit [copy] {
     command: |buffer|::ExitCommand;
@@ -10,12 +11,12 @@ data Exit [copy] {
 
 data Room [copy] {
     cell: |map|::CellId;
-    depth: u32 in Wrapping;
-    branch: u32 in Wrapping;
+    depth: u32 in |numeric_policy|::Wrapping;
+    branch: u32 in |numeric_policy|::Wrapping;
     label: |buffer|::RoomLabel;
     description: |buffer|::RoomDescription;
     exits: [Exit; 4];
-    exit_count: u64 in Wrapping;
+    exit_count: u64 in |numeric_policy|::Wrapping;
     event: |events|::RoomEvent;
     discovered: bool;
 }
@@ -26,7 +27,7 @@ requires self.room_count <= 16
     rooms: [Room; 16];
     room_count: u64;
     start_cell: |map|::CellId;
-    deepest_depth: u32 in Wrapping;
+    deepest_depth: u32 in |numeric_policy|::Wrapping;
 }
 
 // Appending an exit is the room's own business. Keeping it here rather than on
@@ -59,7 +60,7 @@ requires command.length <= 8
         |buffer|::exit_command_set(@mutable room.exits[0].command, command);
         room.exits[0].direction = direction;
         room.exits[0].destination = destination;
-        room.exit_count = 1u64 as +Wrapping;
+        room.exit_count = 1u64 as + |numeric_policy|::Wrapping;
     }
 
     machine append_exit_slot_1(
@@ -73,7 +74,7 @@ requires command.length <= 8
         |buffer|::exit_command_set(@mutable room.exits[1].command, command);
         room.exits[1].direction = direction;
         room.exits[1].destination = destination;
-        room.exit_count = 2u64 as +Wrapping;
+        room.exit_count = 2u64 as + |numeric_policy|::Wrapping;
     }
 
     machine append_exit_slot_2(
@@ -87,7 +88,7 @@ requires command.length <= 8
         |buffer|::exit_command_set(@mutable room.exits[2].command, command);
         room.exits[2].direction = direction;
         room.exits[2].destination = destination;
-        room.exit_count = 3u64 as +Wrapping;
+        room.exit_count = 3u64 as + |numeric_policy|::Wrapping;
     }
 
     machine append_exit_slot_3(
@@ -101,7 +102,7 @@ requires command.length <= 8
         |buffer|::exit_command_set(@mutable room.exits[3].command, command);
         room.exits[3].direction = direction;
         room.exits[3].destination = destination;
-        room.exit_count = 4u64 as +Wrapping;
+        room.exit_count = 4u64 as + |numeric_policy|::Wrapping;
     }
 }
 

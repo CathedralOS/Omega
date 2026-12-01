@@ -2,6 +2,7 @@ use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/clock.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A multi-particle bouncing simulation: four particles, each an entry in an ARRAY OF
 // STRUCTS (position + velocity), bounce around a 20x10 box, animated in place. Distinct
 // from bouncing_ball_2d (a single ball under float gravity) -- this is an ENTITY SYSTEM,
@@ -20,43 +21,43 @@ use {system}/console.omg;
 
 
 data Particle {
-    x: i32 in Wrapping;
-    y: i32 in Wrapping;
-    vx: i32 in Wrapping;
-    vy: i32 in Wrapping;
+    x: i32 in |numeric_policy|::Wrapping;
+    y: i32 in |numeric_policy|::Wrapping;
+    vx: i32 in |numeric_policy|::Wrapping;
+    vy: i32 in |numeric_policy|::Wrapping;
 }
 
 data Main {
     ps: [Particle; 4];
-    grid: [i32 in Wrapping; 200]; // 20 x 10
+    grid: [i32 in |numeric_policy|::Wrapping; 200]; // 20 x 10
     line: [u8; 20];
     chars: [u8; 2];       // " *"  empty / particle
     home: [u8; 3];
-    gen: i32 in Wrapping;
-    pi: i32 in Wrapping;   // particle index
-    k: i32 in Wrapping;    // grid clear index
-    ry: i32 in Wrapping;   // render row
-    cx: i32 in Wrapping;   // render col
-    a: i32 in Wrapping;    // scratch: a component
-    b: i32 in Wrapping;    // scratch: its velocity
-    n: i32 in Wrapping;    // scratch: integrated component
+    gen: i32 in |numeric_policy|::Wrapping;
+    pi: i32 in |numeric_policy|::Wrapping;   // particle index
+    k: i32 in |numeric_policy|::Wrapping;    // grid clear index
+    ry: i32 in |numeric_policy|::Wrapping;   // render row
+    cx: i32 in |numeric_policy|::Wrapping;   // render col
+    a: i32 in |numeric_policy|::Wrapping;    // scratch: a component
+    b: i32 in |numeric_policy|::Wrapping;    // scratch: its velocity
+    n: i32 in |numeric_policy|::Wrapping;    // scratch: integrated component
     glyph: u8;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bouncing_particles: 4 particles (array-of-structs) bouncing in a 20x10 box for 60 frames");
-    main.ps[0].x = 2 as +Wrapping;  main.ps[0].y = 2 as +Wrapping;  main.ps[0].vx = 1 as +Wrapping;  main.ps[0].vy = 1 as +Wrapping;
-    main.ps[1].x = 17 as +Wrapping; main.ps[1].y = 3 as +Wrapping;  main.ps[1].vx = (0i32 - 1) as +Wrapping; main.ps[1].vy = 1 as +Wrapping;
-    main.ps[2].x = 8 as +Wrapping;  main.ps[2].y = 8 as +Wrapping;  main.ps[2].vx = 1 as +Wrapping;  main.ps[2].vy = (0i32 - 1) as +Wrapping;
-    main.ps[3].x = 13 as +Wrapping; main.ps[3].y = 5 as +Wrapping;  main.ps[3].vx = (0i32 - 1) as +Wrapping; main.ps[3].vy = (0i32 - 1) as +Wrapping;
+    main.ps[0].x = 2 as + |numeric_policy|::Wrapping;  main.ps[0].y = 2 as + |numeric_policy|::Wrapping;  main.ps[0].vx = 1 as + |numeric_policy|::Wrapping;  main.ps[0].vy = 1 as + |numeric_policy|::Wrapping;
+    main.ps[1].x = 17 as + |numeric_policy|::Wrapping; main.ps[1].y = 3 as + |numeric_policy|::Wrapping;  main.ps[1].vx = (0i32 - 1) as + |numeric_policy|::Wrapping; main.ps[1].vy = 1 as + |numeric_policy|::Wrapping;
+    main.ps[2].x = 8 as + |numeric_policy|::Wrapping;  main.ps[2].y = 8 as + |numeric_policy|::Wrapping;  main.ps[2].vx = 1 as + |numeric_policy|::Wrapping;  main.ps[2].vy = (0i32 - 1) as + |numeric_policy|::Wrapping;
+    main.ps[3].x = 13 as + |numeric_policy|::Wrapping; main.ps[3].y = 5 as + |numeric_policy|::Wrapping;  main.ps[3].vx = (0i32 - 1) as + |numeric_policy|::Wrapping; main.ps[3].vy = (0i32 - 1) as + |numeric_policy|::Wrapping;
     main.chars = " *";
     main.home = "XXX";
     main.home[0] = 27;
     main.home[1] = 91;
     main.home[2] = 72;
     main.line = "                    ";
-    main.gen = 0 as +Wrapping;
+    main.gen = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? frame_loop(main) }
 
     machine frame_loop(main: @mutable Main) blocks? {
@@ -65,21 +66,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
 
     // --- clear the grid ---
     machine clear_init(main: @mutable Main) blocks? {
-        main.k = 0 as +Wrapping;
+        main.k = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? clear_loop(main) }
     }
     machine clear_loop(main: @mutable Main) blocks? {
         transition main.k >= 0 && main.k < 200 { true -> blocks? clear_cell(main), _ -> blocks? plot_init(main) }
     }
     machine clear_cell(main: @mutable Main) blocks? {
-        main.grid[main.k] = 0 as +Wrapping;
+        main.grid[main.k] = 0 as + |numeric_policy|::Wrapping;
         main.k = main.k + 1;
         transition { _ -> blocks? clear_loop(main) }
     }
 
     // --- plot every particle ---
     machine plot_init(main: @mutable Main) blocks? {
-        main.pi = 0 as +Wrapping;
+        main.pi = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? plot_loop(main) }
     }
     machine plot_loop(main: @mutable Main) blocks? {
@@ -91,7 +92,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.b * 20 + main.a >= 0 && main.b * 20 + main.a < 200 { true -> blocks? plot_set(main), _ -> blocks? bad(main) }
     }
     machine plot_set(main: @mutable Main) blocks? {
-        main.grid[main.b * 20 + main.a] = 1 as +Wrapping;
+        main.grid[main.b * 20 + main.a] = 1 as + |numeric_policy|::Wrapping;
         main.pi = main.pi + 1;
         transition { _ -> blocks? plot_loop(main) }
     }
@@ -99,14 +100,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
     // --- render the grid in place ---
     machine render_init(main: @mutable Main) blocks? {
         |console|::Console::write(@main.home[..]);
-        main.ry = 0 as +Wrapping;
+        main.ry = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? render_row(main) }
     }
     machine render_row(main: @mutable Main) blocks? {
         transition main.ry >= 0 && main.ry < 10 { true -> blocks? render_col_init(main), _ -> blocks? after_render(main) }
     }
     machine render_col_init(main: @mutable Main) blocks? {
-        main.cx = 0 as +Wrapping;
+        main.cx = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? render_col(main) }
     }
     machine render_col(main: @mutable Main) blocks? {
@@ -137,7 +138,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
 
     // --- integrate pos += vel for every particle, bouncing off the walls ---
     machine update_init(main: @mutable Main) blocks? {
-        main.pi = 0 as +Wrapping;
+        main.pi = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? update_loop(main) }
     }
     machine update_loop(main: @mutable Main) blocks? {
@@ -150,7 +151,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.n < 0 { true -> blocks? x_lo(main), _ -> blocks? x_hi_check(main) }
     }
     machine x_lo(main: @mutable Main) blocks? {
-        main.n = 0 as +Wrapping;
+        main.n = 0 as + |numeric_policy|::Wrapping;
         main.b = 0 - main.b;
         transition { _ -> blocks? store_x(main) }
     }
@@ -158,7 +159,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.n > 19 { true -> blocks? x_hi(main), _ -> blocks? store_x(main) }
     }
     machine x_hi(main: @mutable Main) blocks? {
-        main.n = 19 as +Wrapping;
+        main.n = 19 as + |numeric_policy|::Wrapping;
         main.b = 0 - main.b;
         transition { _ -> blocks? store_x(main) }
     }
@@ -177,7 +178,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.n < 0 { true -> blocks? y_lo(main), _ -> blocks? y_hi_check(main) }
     }
     machine y_lo(main: @mutable Main) blocks? {
-        main.n = 0 as +Wrapping;
+        main.n = 0 as + |numeric_policy|::Wrapping;
         main.b = 0 - main.b;
         transition { _ -> blocks? store_y(main) }
     }
@@ -185,7 +186,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
         transition main.n > 9 { true -> blocks? y_hi(main), _ -> blocks? store_y(main) }
     }
     machine y_hi(main: @mutable Main) blocks? {
-        main.n = 9 as +Wrapping;
+        main.n = 9 as + |numeric_policy|::Wrapping;
         main.b = 0 - main.b;
         transition { _ -> blocks? store_y(main) }
     }

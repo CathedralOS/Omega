@@ -11,6 +11,7 @@
 
 
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Receipt [linear] dropped by drop_receipt { code: i32; }
 machine drop_receipt(receipt: Receipt) { let Receipt { code as _ } = move receipt; }
 
@@ -31,7 +32,7 @@ machine spin(receipt: Receipt, left: i32) -> i32 {
     }
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
     main.hits = 0;

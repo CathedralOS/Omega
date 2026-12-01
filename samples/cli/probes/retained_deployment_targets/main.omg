@@ -1,6 +1,7 @@
 // Unselected named implementations are checked and retained without supplying
 // execution demand, and an unrequested cyclic helper remains checked in the
 // package.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Helper { seed: u32; }
 trait Value<T> { machine unrealized(helper: @T) -> u32; }
 boundary trait Unused {
@@ -39,7 +40,7 @@ machine helper_cycle(helper: @Helper) -> u32 {
     }
 }
 
-data Main { helper: Helper; hits: i32 in Wrapping; }
+data Main { helper: Helper; hits: i32 in |numeric_policy|::Wrapping; }
 machine run_main(main: @mutable Main) {
     main.helper = Helper { seed: 7 };
     main.hits = main.hits + 1;

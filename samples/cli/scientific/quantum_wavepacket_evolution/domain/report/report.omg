@@ -2,6 +2,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Decimal integer mantissa and exponent retain about 18 significant digits
 // without saturating large energy or small amplitudes into the integer range.
@@ -13,22 +14,22 @@ reaches |process_authority|::StandardOutput {
         |console|::Console::write("-");
         transition { _ -> normalize(0.0 - value, 0) }
     }
-    machine normalize(value: f64, exponent: i32 in Wrapping) {
+    machine normalize(value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         transition {
             value > 1.0 -> shrink(value, exponent),
             value > 0.0 && value < 0.1 -> grow(value, exponent),
             _ -> emit(value, exponent)
         }
     }
-    machine shrink(value: f64, exponent: i32 in Wrapping) {
+    machine shrink(value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         transition { _ -> normalize(value / 10.0, exponent + 1) }
     }
-    machine grow(value: f64, exponent: i32 in Wrapping) {
+    machine grow(value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
         transition { _ -> normalize(value * 10.0, exponent - 1) }
     }
-    machine emit(value: f64, exponent: i32 in Wrapping) {
-        let mantissa: i64 in Saturating = |float_operations|::I64::from_f64(value * 1000000000000000000.0);
-        integer64(mantissa as i64); |console|::Console::write("e");
+    machine emit(value: f64, exponent: i32 in |numeric_policy|::Wrapping) {
+        let mantissa: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000000000000000.0);
+        integer64(mantissa as - |numeric_policy|::Saturating); |console|::Console::write("e");
         integer((exponent - 18) as i32);
     }
 }
@@ -48,8 +49,8 @@ reaches |process_authority|::StandardOutput {
         |console|::Console::write("-");
         // Unsigned modular negation also handles the full signed minimum.
         let bits: u64 = |numeric_conversion|::narrow_i64_to_u64_wrapping(value);
-        let magnitude: u64 in Wrapping = 0 - (bits as +Wrapping);
-        unsigned(magnitude as u64);
+        let magnitude: u64 in |numeric_policy|::Wrapping = 0 - (bits as + |numeric_policy|::Wrapping);
+        unsigned(magnitude as - |numeric_policy|::Wrapping);
     }
     machine positive(value: i64) {
         unsigned(|numeric_conversion|::narrow_i64_to_u64_wrapping(value));
@@ -71,8 +72,8 @@ reaches |process_authority|::StandardOutput {
     machine emit(value: u64, divisor: u64, digit: u64)
     requires divisor > 0
     {
-        let byte: u64 in Wrapping = (digit as +Wrapping) + 48;
-        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_saturating(byte as u64));
+        let byte: u64 in |numeric_policy|::Wrapping = (digit as + |numeric_policy|::Wrapping) + 48;
+        |console|::Console::write_byte(|numeric_conversion|::narrow_u64_to_i32_saturating(byte as - |numeric_policy|::Wrapping));
         transition divisor >= 10 {
             true -> digits(value, divisor / 10, true),
             false -> done()

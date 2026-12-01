@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Binary-search guessing game (scripted, no stdin).
 //
 // The secret number is 42. The game uses binary search over [1, 100] to
@@ -23,11 +24,11 @@ use {system}/console.omg;
 
 
 data Search [copy] {
-    lo: i32 in Saturating;
-    hi: i32 in Saturating;
-    mid: i32 in Saturating;
-    guesses: i32 in Saturating;
-    found: i32 in Saturating;   // 1 when the target has been located
+    lo: i32 in |numeric_policy|::Saturating;
+    hi: i32 in |numeric_policy|::Saturating;
+    mid: i32 in |numeric_policy|::Saturating;
+    guesses: i32 in |numeric_policy|::Saturating;
+    found: i32 in |numeric_policy|::Saturating;   // 1 when the target has been located
 }
 
 data Main {
@@ -37,8 +38,8 @@ data Main {
 
 // Perform one binary-search step: compute mid = (lo+hi)/2, compare to target.
 // Updates lo or hi, increments guesses, sets found=1 if matched.
-machine step(main: @mutable Main, target: i32 in Saturating) {
-    let mid: i32 in Saturating = (main.search.lo + main.search.hi) / 2;
+machine step(main: @mutable Main, target: i32 in |numeric_policy|::Saturating) {
+    let mid: i32 in |numeric_policy|::Saturating = (main.search.lo + main.search.hi) / 2;
     main.search.mid = mid;
     main.search.guesses = main.search.guesses + 1;
     transition mid == target {
@@ -47,21 +48,21 @@ machine step(main: @mutable Main, target: i32 in Saturating) {
     }
 
     machine found(main: @mutable Main) {
-        main.search.found = 1 as +Saturating;
+        main.search.found = 1 as + |numeric_policy|::Saturating;
     }
 
-    machine not_found(main: @mutable Main, mid: i32 in Saturating, target: i32 in Saturating) {
+    machine not_found(main: @mutable Main, mid: i32 in |numeric_policy|::Saturating, target: i32 in |numeric_policy|::Saturating) {
         transition mid < target {
             true -> move_lo(main, mid),
             _ -> move_hi(main, mid)
         }
     }
 
-    machine move_lo(main: @mutable Main, mid: i32 in Saturating) {
+    machine move_lo(main: @mutable Main, mid: i32 in |numeric_policy|::Saturating) {
         main.search.lo = mid + 1;
     }
 
-    machine move_hi(main: @mutable Main, mid: i32 in Saturating) {
+    machine move_hi(main: @mutable Main, mid: i32 in |numeric_policy|::Saturating) {
         main.search.hi = mid - 1;
     }
 }
@@ -69,11 +70,11 @@ machine step(main: @mutable Main, target: i32 in Saturating) {
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("number_guess: binary-searching [1,100] for the secret number 42");
     // Initialize search range [1, 100].
-    main.search.lo = 1 as +Saturating;
-    main.search.hi = 100 as +Saturating;
+    main.search.lo = 1 as + |numeric_policy|::Saturating;
+    main.search.hi = 100 as + |numeric_policy|::Saturating;
 
     // Secret number to find.
-    let target: i32 in Saturating = 42 as +Saturating;
+    let target: i32 in |numeric_policy|::Saturating = 42 as + |numeric_policy|::Saturating;
 
     // Seven unrolled binary-search steps.
     step(main, target);   // guess 1: mid=50 > 42, hi=49

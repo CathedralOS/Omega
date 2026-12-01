@@ -6,12 +6,13 @@ use {omega}/language/core/math.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 
 data Application {
     reader: |input|::Reader; kernel: [f64; 5]; measurements: [f64; 32];
     solution: [f64; 32]; residual: [f64; 32]; direction: [f64; 32]; product: [f64; 32]; temporary: [f64; 32]; right: [f64; 32];
-    length: i32 in Wrapping; width: i32 in Wrapping; index: i32 in Wrapping; iterations: i32 in Wrapping;
+    length: i32 in |numeric_policy|::Wrapping; width: i32 in |numeric_policy|::Wrapping; index: i32 in |numeric_policy|::Wrapping; iterations: i32 in |numeric_policy|::Wrapping;
     regularization: f64; kernel_sum: f64; sum: f64; squared: f64; previous: f64; scale: f64; residual_norm: f64; roughness: f64;
 }
 machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
@@ -23,11 +24,11 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         _ -> invalid(application)
     }
     machine configure(application: @mutable Application, length: f64, width: f64, regularization: f64) blocks? {
-        let count: i32 in Saturating = |float_operations|::I32::from_f64(length);
-        let taps: i32 in Saturating = |float_operations|::I32::from_f64(width);
-        application.length = count as -Saturating +Wrapping; application.width = taps as -Saturating +Wrapping; application.regularization = regularization;
+        let count: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(length);
+        let taps: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(width);
+        application.length = count as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping; application.width = taps as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping; application.regularization = regularization;
         application.index = 0; application.kernel_sum = 0.0;
-        let recovered: f64 = |float_operations|::F64::from_i32(count as i32);
+        let recovered: f64 = |float_operations|::F64::from_i32(count as - |numeric_policy|::Saturating);
         transition recovered == length { true -> blocks? kernel(application), _ -> invalid(application) }
     }
     machine kernel(application: @mutable Application) blocks? {
@@ -70,7 +71,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         transition application.index >= 0 && application.index < application.length && application.index < 32 { true -> initial_value(application), _ -> iterate_start(application) }
     }
     machine initial_value(application: @mutable Application) {
-        let mean: f64 = application.sum / |float_operations|::F64::from_i32(application.length as i32) / (application.kernel_sum * application.kernel_sum);
+        let mean: f64 = application.sum / |float_operations|::F64::from_i32(application.length as - |numeric_policy|::Wrapping) / (application.kernel_sum * application.kernel_sum);
         let value: f64 = application.right[application.index] - mean * application.kernel_sum * application.kernel_sum;
         application.solution[application.index] = mean; application.residual[application.index] = value; application.direction[application.index] = value;
         application.squared = application.squared + value * value; application.index = application.index + 1;
@@ -94,11 +95,11 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine neighbors(application: @mutable Application)
     requires application.length >= 8 && application.length <= 32 {
-        let before: i32 in Wrapping = (application.index + application.length - 1) % application.length;
-        let after: i32 in Wrapping = (application.index + 1) % application.length;
+        let before: i32 in |numeric_policy|::Wrapping = (application.index + application.length - 1) % application.length;
+        let after: i32 in |numeric_policy|::Wrapping = (application.index + 1) % application.length;
         transition before >= 0 && before < 32 && after >= 0 && after < 32 { true -> laplacian(application, before, after), _ -> failed(application) }
     }
-    machine laplacian(application: @mutable Application, before: i32 in Wrapping, after: i32 in Wrapping)
+    machine laplacian(application: @mutable Application, before: i32 in |numeric_policy|::Wrapping, after: i32 in |numeric_policy|::Wrapping)
     requires before >= 0 && before < 32 && after >= 0 && after < 32 {
         let value: f64 = application.product[application.index] + application.regularization * (2.0 * application.direction[application.index] - application.direction[before] - application.direction[after]);
         application.product[application.index] = value;
@@ -145,10 +146,10 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine report_position(application: @mutable Application)
     requires application.length >= 8 && application.length <= 32 {
-        let after: i32 in Wrapping = (application.index + 1) % application.length;
+        let after: i32 in |numeric_policy|::Wrapping = (application.index + 1) % application.length;
         transition after >= 0 && after < 32 { true -> report_value(application, after), _ -> failed(application) }
     }
-    machine report_value(application: @mutable Application, after: i32 in Wrapping)
+    machine report_value(application: @mutable Application, after: i32 in |numeric_policy|::Wrapping)
     requires after >= 0 && after < 32 {
         |report|::field(@mutable application.reader, "reconstruction=", application.solution[application.index]);
         |report|::field(@mutable application.reader, "reconvolution=", application.temporary[application.index]);

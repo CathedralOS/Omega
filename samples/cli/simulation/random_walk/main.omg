@@ -2,6 +2,7 @@ use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/clock.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A procedurally-generated random walk: a walker (shown '@') wanders a 24x12 grid, each
 // step picking a random direction from the xorshift32 PRNG (state % 4) and leaving a trail
 // ('*'), re-rendered in place. The first PROCEDURAL sample -- every other animation is a
@@ -26,21 +27,21 @@ domain [u8; 2]::Utf8
 requires
     valid_utf8(self);
 data Main {
-    grid: [i32; 288] in Wrapping; // 24 x 12 visited trail
+    grid: [i32; 288] in |numeric_policy|::Wrapping; // 24 x 12 visited trail
     home: [u8; 3] in Utf8;
     line: [u8; 24] in Utf8;
     chars: [u8; 2] in Utf8;       // " *" empty / trail
-    st: u32 in Wrapping;          // xorshift state
-    sc: u32 in Wrapping;          // shift scratch
-    dir: u32 in Wrapping;         // 0=up 1=down 2=left 3=right
-    px: i32 in Wrapping;
-    py: i32 in Wrapping;
-    flat: i32 in Wrapping;
-    k: i32 in Wrapping;
-    gen: i32 in Wrapping;
-    ry: i32 in Wrapping;
-    cx: i32 in Wrapping;
-    v: i32 in Wrapping;
+    st: u32 in |numeric_policy|::Wrapping;          // xorshift state
+    sc: u32 in |numeric_policy|::Wrapping;          // shift scratch
+    dir: u32 in |numeric_policy|::Wrapping;         // 0=up 1=down 2=left 3=right
+    px: i32 in |numeric_policy|::Wrapping;
+    py: i32 in |numeric_policy|::Wrapping;
+    flat: i32 in |numeric_policy|::Wrapping;
+    k: i32 in |numeric_policy|::Wrapping;
+    gen: i32 in |numeric_policy|::Wrapping;
+    ry: i32 in |numeric_policy|::Wrapping;
+    cx: i32 in |numeric_policy|::Wrapping;
+    v: i32 in |numeric_policy|::Wrapping;
     glyph: u8;
     pause: [u8; 256];
 }

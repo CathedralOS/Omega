@@ -3,10 +3,11 @@
 // only after a complete token; malformed, truncated and over-budget input reject.
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 
 public data Reader { consumed: i32; }
-public data Number [copy] { valid: bool; value: i64 in Wrapping; }
+public data Number [copy] { valid: bool; value: i64 in |numeric_policy|::Wrapping; }
 
 machine character(reader: @mutable Reader) -> i32 reaches |process_authority|::StandardInput {
     transition reader.consumed >= 0 && reader.consumed < 4096 {
@@ -44,34 +45,34 @@ crashes? Trap
         let value: i32 = blocks? character(reader);
         transition { _ -> blocks? digit(reader, value, -1, 0, 0, 0, false, 1) }
     }
-    machine digit(reader: @mutable Reader, value: i32, sign: i64 in Wrapping, accumulated: i64 in Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in Wrapping) -> Number blocks? {
+    machine digit(reader: @mutable Reader, value: i32, sign: i64 in |numeric_policy|::Wrapping, accumulated: i64 in |numeric_policy|::Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in |numeric_policy|::Wrapping) -> Number blocks? {
         transition value >= 48 && value <= 57 && digits >= 0 && digits < 13 && fraction >= 0 && fraction < 9 {
             true -> blocks? append(reader, value, sign, accumulated, digits, fraction, decimal, divisor),
             _ -> blocks? punctuation(reader, value, sign, accumulated, digits, fraction, decimal, divisor)
         }
     }
-    machine append(reader: @mutable Reader, value: i32, sign: i64 in Wrapping, accumulated: i64 in Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in Wrapping) -> Number
+    machine append(reader: @mutable Reader, value: i32, sign: i64 in |numeric_policy|::Wrapping, accumulated: i64 in |numeric_policy|::Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in |numeric_policy|::Wrapping) -> Number
     requires value >= 48 && value <= 57 && digits >= 0 && digits < 13 && fraction >= 0 && fraction < 9
     blocks?
     {
-        let numeric: i64 in Wrapping = (value - 48) as i64 +Wrapping;
-        let next_divisor: i64 in Wrapping = match decimal { true -> divisor * 10, _ -> divisor };
-        let next: i64 in Wrapping = accumulated * 10 + numeric;
+        let numeric: i64 in |numeric_policy|::Wrapping = (value - 48) as i64 + |numeric_policy|::Wrapping;
+        let next_divisor: i64 in |numeric_policy|::Wrapping = match decimal { true -> divisor * 10, _ -> divisor };
+        let next: i64 in |numeric_policy|::Wrapping = accumulated * 10 + numeric;
         let next_fraction: i32 = match decimal { true -> fraction + 1, _ -> fraction };
         let observed: i32 = blocks? character(reader);
         transition { _ -> blocks? digit(reader, observed, sign, next, digits + 1, next_fraction, decimal, next_divisor) }
     }
-    machine punctuation(reader: @mutable Reader, value: i32, sign: i64 in Wrapping, accumulated: i64 in Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in Wrapping) -> Number blocks? {
+    machine punctuation(reader: @mutable Reader, value: i32, sign: i64 in |numeric_policy|::Wrapping, accumulated: i64 in |numeric_policy|::Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in |numeric_policy|::Wrapping) -> Number blocks? {
         transition value == 46 && !decimal && digits > 0 {
             true -> blocks? point(reader, sign, accumulated, digits),
             _ -> finish(value, sign, accumulated, digits, fraction, decimal, divisor)
         }
     }
-    machine point(reader: @mutable Reader, sign: i64 in Wrapping, accumulated: i64 in Wrapping, digits: i32) -> Number blocks? {
+    machine point(reader: @mutable Reader, sign: i64 in |numeric_policy|::Wrapping, accumulated: i64 in |numeric_policy|::Wrapping, digits: i32) -> Number blocks? {
         let observed: i32 = blocks? character(reader);
         transition { _ -> blocks? digit(reader, observed, sign, accumulated, digits, 0, true, 1) }
     }
-    machine finish(value: i32, sign: i64 in Wrapping, accumulated: i64 in Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in Wrapping) -> Number {
+    machine finish(value: i32, sign: i64 in |numeric_policy|::Wrapping, accumulated: i64 in |numeric_policy|::Wrapping, digits: i32, fraction: i32, decimal: bool, divisor: i64 in |numeric_policy|::Wrapping) -> Number {
         transition divisor > 0 && digits > 0 && accumulated <= 1000 * divisor && (!decimal || fraction > 0) && (whitespace(value) || value == -1) {
             true -> Number { valid: true, value: sign * accumulated * (1000000000 / divisor) },
             _ -> Number { valid: false, value: 0 }

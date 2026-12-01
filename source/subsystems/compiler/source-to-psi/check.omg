@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-28)
 
@@ -846,8 +847,8 @@ machine sm_mul_checked(a: SmInt, b: SmInt) -> SmOpt terminates? {
         _ -> SmOpt { ok: false, val: SmInt { neg: 0, mag: 0 } }
     }
     machine do_mul(am: u64, bm: u64, rneg: u8) -> SmOpt terminates? {
-        let wa: u64 in Wrapping = am as +Wrapping;
-        let wb: u64 in Wrapping = bm as +Wrapping;
+        let wa: u64 in |numeric_policy|::Wrapping = am as +Wrapping;
+        let wb: u64 in |numeric_policy|::Wrapping = bm as +Wrapping;
         SmOpt { ok: true, val: sm_make(rneg, (wa * wb) as -Wrapping) }
     }
 }
@@ -6563,7 +6564,7 @@ machine float_const_in_int_range(bits: u64, is_f64: bool, dst_ty: u16) -> bool t
     requires e < 64, w >= 1, w <= 64 terminates? {
         let fbits: u64 = match is_f64 { true -> 52, _ -> 23 };
         let sig_val: u64 = (1u64 << fbits) | frac;
-        let sw: u64 in Wrapping = sig_val as +Wrapping;
+        let sw: u64 in |numeric_policy|::Wrapping = sig_val as +Wrapping;
         let mag: u64 = match e >= fbits {
             true -> match e - fbits < 64 { true -> ((sw << (e - fbits)) as -Wrapping), _ -> 0 },
             _ -> (sig_val >> (fbits - e))

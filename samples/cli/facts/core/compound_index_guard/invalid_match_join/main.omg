@@ -1,12 +1,13 @@
 // The live fact 0 <= b * 20 + a < 200 permits storing 7 at grid[b * 20 + a].
 // Expected exit: 0
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main {
-    hits: i32 in Wrapping;
-    a: i32 in Wrapping;
-    b: i32 in Wrapping;
-    grid: [i32; 200] in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
+    a: i32 in |numeric_policy|::Wrapping;
+    b: i32 in |numeric_policy|::Wrapping;
+    grid: [i32; 200] in |numeric_policy|::Wrapping;
 }
-machine mark_coordinate(value: i32 in Wrapping, route: @mutable u64, tag: u64) -> i32 in Wrapping
+machine mark_coordinate(value: i32 in |numeric_policy|::Wrapping, route: @mutable u64, tag: u64) -> i32 in |numeric_policy|::Wrapping
 ensures result == value
 {
     $route = tag;
@@ -28,14 +29,14 @@ machine guarded_store(main: @mutable Main) crashes? Trap {
     }
     machine put(main: @mutable Main) {
         let mutable route: u64 = 0;
-        let a: i32 in Wrapping = match main.hits == 0 {
+        let a: i32 in |numeric_policy|::Wrapping = match main.hits == 0 {
             true -> mark_coordinate(main.a, @mutable route, 17),
             false -> mark_coordinate(main.a, @mutable route, 23)
         };
         main.grid[main.b * 20 + a] = 7;
         let first_route: u64 = route;
-        let first_written: i32 in Wrapping = main.grid[75];
-        let second_a: i32 in Wrapping = match main.hits != 0 {
+        let first_written: i32 in |numeric_policy|::Wrapping = main.grid[75];
+        let second_a: i32 in |numeric_policy|::Wrapping = match main.hits != 0 {
             true -> mark_coordinate(main.a, @mutable route, 17),
             false -> mark_coordinate(main.a, @mutable route, 23)
         };

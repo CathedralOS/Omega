@@ -2,11 +2,12 @@
 // 256 input bytes and 51 tokens, so malformed input cannot grow storage.
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Tokens {
-    values: [i32; 51] in Saturating;
-    count: i32 in Saturating;
-    value: i32 in Saturating;
-    bytes: i32 in Saturating;
+    values: [i32; 51] in |numeric_policy|::Saturating;
+    count: i32 in |numeric_policy|::Saturating;
+    value: i32 in |numeric_policy|::Saturating;
+    bytes: i32 in |numeric_policy|::Saturating;
     digits: bool;
     valid: bool;
 }
@@ -46,7 +47,7 @@ crashes? Trap
         }
     }
     machine accumulate(tokens: @mutable Tokens, byte: i32) {
-        tokens.value = tokens.value * 10 + (byte as +Saturating) - 48;
+        tokens.value = tokens.value * 10 + (byte as + |numeric_policy|::Saturating) - 48;
         tokens.digits = true;
         transition { _ -> scan(tokens) }
     }
@@ -94,12 +95,12 @@ crashes? Trap
     machine done(tokens: @mutable Tokens) { }
     machine reject(tokens: @mutable Tokens) { tokens.valid = false; }
 }
-public machine at(tokens: @Tokens, index: i32 in Saturating) -> i32 in Saturating {
+public machine at(tokens: @Tokens, index: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
     transition index >= 0 && index < 51 {
         true -> read(tokens, index),
         _ -> (-1)
     }
-    machine read(tokens: @Tokens, index: i32 in Saturating) -> i32 in Saturating
+    machine read(tokens: @Tokens, index: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating
     requires index >= 0 && index < 51
     { tokens.values[index] }
 }

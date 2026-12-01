@@ -1,7 +1,8 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Frame {
     bytes: [u8; 12];
-    frame: u32 in Wrapping;
-    position: u32 in Wrapping;
+    frame: u32 in |numeric_policy|::Wrapping;
+    position: u32 in |numeric_policy|::Wrapping;
 }
 
 machine main() crashes? Trap {
@@ -16,7 +17,7 @@ machine main() crashes? Trap {
 }
 
 machine render(state: @mutable Frame) {
-    state.frame = 0u32 as +Wrapping;
+    state.frame = 0u32 as + |numeric_policy|::Wrapping;
     transition { _ -> repeat(state) }
 
     machine repeat(state: @mutable Frame) {
@@ -32,7 +33,7 @@ machine render(state: @mutable Frame) {
     {
         state.frame = state.frame + 1;
         state.bytes[state.position] = 35;
-        state.position = 11u32 as +Wrapping;
+        state.position = 11u32 as + |numeric_policy|::Wrapping;
         state.bytes[state.position] = 71;
         transition { _ -> repeat(state) }
     }

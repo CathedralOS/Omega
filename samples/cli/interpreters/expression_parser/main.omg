@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 9.
 // An infix expression evaluator: "2*(3+4)-5" is parsed with operator
 // precedence and parentheses and evaluated to 9, the exit code.
@@ -31,7 +32,7 @@ data Main {
     byte: u8;
     // Wrapping DECLARED: values round-trip through array elements, which
     // carry no range facts.
-    values: [i32 in Wrapping; 16];
+    values: [i32 in |numeric_policy|::Wrapping; 16];
     value_count: u64;
     operators: [u8; 16];
     operator_count: u64;
@@ -108,7 +109,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine store_digit(main: @mutable Main) {
-        let digit: i32 in Wrapping = main.byte as i32 +Wrapping;
+        let digit: i32 in |numeric_policy|::Wrapping = main.byte as i32 + |numeric_policy|::Wrapping;
         main.values[main.value_count] = digit - 48;
         main.value_count = main.value_count + 1;
         main.position = main.position + 1;
@@ -222,8 +223,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine reduce(main: @mutable Main) {
-        let right: i32 in Wrapping = main.values[main.value_count - 1];
-        let left: i32 in Wrapping = main.values[main.value_count - 2];
+        let right: i32 in |numeric_policy|::Wrapping = main.values[main.value_count - 1];
+        let left: i32 in |numeric_policy|::Wrapping = main.values[main.value_count - 2];
         let operator: u8 = main.operators[main.operator_count - 1];
         main.operator_count = main.operator_count - 1;
         main.value_count = main.value_count - 1;
@@ -233,21 +234,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine additive_result(main: @mutable Main, operator: u8, left: i32 in Wrapping, right: i32 in Wrapping) {
+    machine additive_result(main: @mutable Main, operator: u8, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) {
         transition operator == 43 {
             true -> store_result(main, left + right),
             _ -> store_result(main, left - right)
         }
     }
 
-    machine store_result(main: @mutable Main, result: i32 in Wrapping) {
+    machine store_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping) {
         transition main.value_count >= 1 && main.value_count <= 16 {
             true -> write_result(main, result),
             _ -> malformed()
         }
     }
 
-    machine write_result(main: @mutable Main, result: i32 in Wrapping) {
+    machine write_result(main: @mutable Main, result: i32 in |numeric_policy|::Wrapping) {
         main.values[main.value_count - 1] = result;
         transition main.resume {
             Resume::Close -> close(main),
@@ -265,8 +266,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine report(main: @mutable Main) {
         |console|::Console::write_line("expression_parser: 2*(3+4)-5");
-        let result: i32 in Wrapping = main.values[0];
-        |process_exit|::ProcessExit::exit_process(result as i32);
+        let result: i32 in |numeric_policy|::Wrapping = main.values[0];
+        |process_exit|::ProcessExit::exit_process(result as - |numeric_policy|::Wrapping);
     }
 
     machine malformed() {

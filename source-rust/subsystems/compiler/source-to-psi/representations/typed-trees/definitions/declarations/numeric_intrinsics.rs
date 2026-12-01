@@ -112,7 +112,7 @@ impl TypedTrees {
         let intrinsic = crate::source_state::numeric_declarations::resolve(
             namespace,
             name,
-            self.type_reference_table.arithmetic_domain(return_type),
+            self.return_arithmetic_domain(return_type),
         )?;
         let result = match self.primitive_type_reference(return_type) {
             Some(PrimitiveType::Bool) => Some(NumericResult::Boolean),
@@ -130,6 +130,51 @@ impl TypedTrees {
                 result,
             )
             .then_some(intrinsic.execution)
+    }
+
+    fn return_arithmetic_domain(
+        &self,
+        return_type: TypeReferenceHandle,
+    ) -> numerics::arithmetic::ArithmeticDomain {
+        use numerics::arithmetic::ArithmeticDomain;
+        let legacy = self.type_reference_table.arithmetic_domain(return_type);
+        if legacy != ArithmeticDomain::Exact {
+            return legacy;
+        }
+        let crate::source_state::types::TypeReferenceNode::Constrained { constraints, .. } =
+            self.type_reference_table.type_reference(return_type)
+        else {
+            return ArithmeticDomain::Exact;
+        };
+        let Some(nodes) = self.type_reference_table.constraint_span(*constraints) else {
+            return ArithmeticDomain::Exact;
+        };
+        let mut policy = ArithmeticDomain::Exact;
+        for node in nodes {
+            let crate::source_state::types::TypeConstraintNode::Domain(domain) = node else {
+                continue;
+            };
+            if domain.subject != crate::source_state::types::DomainConstraintSubject::Declared {
+                continue;
+            }
+            let found = match self.core_vocabulary(domain.symbol) {
+                Some(language_core::core_vocabulary::CoreVocabulary::WrappingPolicy) => {
+                    ArithmeticDomain::Wrapping
+                }
+                Some(language_core::core_vocabulary::CoreVocabulary::SaturatingPolicy) => {
+                    ArithmeticDomain::Saturating
+                }
+                Some(language_core::core_vocabulary::CoreVocabulary::TrappingPolicy) => {
+                    ArithmeticDomain::Trapping
+                }
+                _ => continue,
+            };
+            if policy != ArithmeticDomain::Exact && policy != found {
+                return ArithmeticDomain::Exact;
+            }
+            policy = found;
+        }
+        policy
     }
 
     fn numeric_token_execution(&self, operator: &OperatorDefinition) -> Option<NumericIntrinsic> {

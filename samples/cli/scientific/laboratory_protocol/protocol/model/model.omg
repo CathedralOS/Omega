@@ -1,23 +1,24 @@
 // One vessel has one lease. An abort retains that lease until explicit recovery;
 // cancellation can never make the vessel available to a competing owner.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Laboratory [copy] {
     owner: i32;
     phase: i32;
     closed: bool;
-    elapsed: i32 in Saturating;
-    completed: i32 in Saturating;
-    aborted: i32 in Saturating;
+    elapsed: i32 in |numeric_policy|::Saturating;
+    completed: i32 in |numeric_policy|::Saturating;
+    aborted: i32 in |numeric_policy|::Saturating;
 }
 
 // Decisions: 0 acquired, 1 loaded, 2 started, 3 advanced, 4 completed,
 // 5 cancelled, 6 recovered, 7 lid changed, 8 conflict, 9 wrong phase,
 // 10 open interlock, 11 timeout, 12 invalid input, 13 emergency interlock.
-public machine apply(laboratory: @mutable Laboratory, operation: i32, argument: i32 in Saturating) -> i32 {
+public machine apply(laboratory: @mutable Laboratory, operation: i32, argument: i32 in |numeric_policy|::Saturating) -> i32 {
     transition argument >= 0 && argument <= 9 {
         true -> dispatch(laboratory, operation, argument),
         false -> invalid()
     }
-    machine dispatch(laboratory: @mutable Laboratory, operation: i32, argument: i32 in Saturating) -> i32 {
+    machine dispatch(laboratory: @mutable Laboratory, operation: i32, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         transition operation {
             79 -> lid(laboratory, argument),
             84 -> tick(laboratory, argument),
@@ -30,31 +31,31 @@ public machine apply(laboratory: @mutable Laboratory, operation: i32, argument: 
             _ -> invalid()
         }
     }
-    machine acquire(laboratory: @mutable Laboratory, argument: i32 in Saturating) -> i32 {
+    machine acquire(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         transition argument == 1 || argument == 2 {
             true -> available(laboratory, argument),
             false -> invalid()
         }
     }
-    machine available(laboratory: @mutable Laboratory, argument: i32 in Saturating) -> i32 {
+    machine available(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         transition laboratory.owner == 0 {
             true -> reserve(laboratory, argument),
             false -> conflict()
         }
     }
-    machine reserve(laboratory: @mutable Laboratory, argument: i32 in Saturating) -> i32 {
-        laboratory.owner = argument as i32;
+    machine reserve(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
+        laboratory.owner = argument as - |numeric_policy|::Saturating;
         laboratory.phase = 1;
-        laboratory.elapsed = 0 as +Saturating;
+        laboratory.elapsed = 0 as + |numeric_policy|::Saturating;
         transition { _ -> 0 }
     }
-    machine owned(laboratory: @mutable Laboratory, operation: i32, argument: i32 in Saturating) -> i32 {
+    machine owned(laboratory: @mutable Laboratory, operation: i32, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         transition argument == 1 || argument == 2 {
             true -> owner_check(laboratory, operation, argument),
             false -> invalid()
         }
     }
-    machine owner_check(laboratory: @mutable Laboratory, operation: i32, argument: i32 in Saturating) -> i32 {
+    machine owner_check(laboratory: @mutable Laboratory, operation: i32, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         transition laboratory.owner == argument {
             true -> action(laboratory, operation),
             false -> conflict()
@@ -93,7 +94,7 @@ public machine apply(laboratory: @mutable Laboratory, operation: i32, argument: 
     }
     machine running(laboratory: @mutable Laboratory) -> i32 {
         laboratory.phase = 3;
-        laboratory.elapsed = 0 as +Saturating;
+        laboratory.elapsed = 0 as + |numeric_policy|::Saturating;
         transition { _ -> 2 }
     }
     machine finish(laboratory: @mutable Laboratory) -> i32 {
@@ -123,22 +124,22 @@ public machine apply(laboratory: @mutable Laboratory, operation: i32, argument: 
     machine recovered(laboratory: @mutable Laboratory) -> i32 {
         laboratory.owner = 0;
         laboratory.phase = 0;
-        laboratory.elapsed = 0 as +Saturating;
+        laboratory.elapsed = 0 as + |numeric_policy|::Saturating;
         transition { _ -> 6 }
     }
-    machine tick(laboratory: @mutable Laboratory, argument: i32 in Saturating) -> i32 {
+    machine tick(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         transition argument >= 1 && argument <= 9 {
             true -> ticking(laboratory, argument),
             false -> invalid()
         }
     }
-    machine ticking(laboratory: @mutable Laboratory, argument: i32 in Saturating) -> i32 {
+    machine ticking(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         transition laboratory.phase == 3 {
             true -> advance(laboratory, argument),
             false -> wrong_phase()
         }
     }
-    machine advance(laboratory: @mutable Laboratory, argument: i32 in Saturating) -> i32 {
+    machine advance(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         laboratory.elapsed = laboratory.elapsed + argument;
         transition laboratory.elapsed >= 5 {
             true -> expire(laboratory),
@@ -147,16 +148,16 @@ public machine apply(laboratory: @mutable Laboratory, operation: i32, argument: 
     }
     machine expire(laboratory: @mutable Laboratory) -> i32 {
         // Time is clipped at the exact deadline, even for a nine-tick command.
-        laboratory.elapsed = 5 as +Saturating;
+        laboratory.elapsed = 5 as + |numeric_policy|::Saturating;
         transition { _ -> abort(laboratory, 11) }
     }
-    machine lid(laboratory: @mutable Laboratory, argument: i32 in Saturating) -> i32 {
+    machine lid(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         transition argument == 0 || argument == 1 {
             true -> set_lid(laboratory, argument),
             false -> invalid()
         }
     }
-    machine set_lid(laboratory: @mutable Laboratory, argument: i32 in Saturating) -> i32 {
+    machine set_lid(laboratory: @mutable Laboratory, argument: i32 in |numeric_policy|::Saturating) -> i32 {
         laboratory.closed = argument == 1;
         transition argument == 0 && laboratory.phase == 3 {
             true -> abort(laboratory, 13),

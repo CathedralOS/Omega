@@ -2,6 +2,7 @@ use model/kriging/kriging.omg;
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Raw { values: [f64; 45]; count: u64; }
 // Finite decimal syntax; no NaN/infinity spellings or exponents. The byte and
 // digit caps bound execution even on an unterminated hostile stream.
@@ -54,13 +55,13 @@ public machine read(raw: @mutable Raw) -> bool reaches |process_authority|::Stan
 }
 machine sign(accumulator: f64, negative: bool) -> f64 { transition negative { true -> minus(accumulator), false -> plus(accumulator) } machine minus(accumulator: f64) -> f64 { 0.0 - accumulator } machine plus(accumulator: f64) -> f64 { accumulator } }
 public machine decode(raw: @Raw, problem: @mutable |kriging|::Problem) -> bool {
-    let count: u64 in Saturating = |float_operations|::U64::from_f64(raw.values[0]);
-    let queries: u64 in Saturating = |float_operations|::U64::from_f64(raw.values[1]);
+    let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[0]);
+    let queries: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[1]);
     transition raw.count >= 5 && count >= 2 && count <= 8 && queries >= 1 && queries <= 8
-        && |float_operations|::F64::from_u64(count as u64) == raw.values[0] && |float_operations|::F64::from_u64(queries as u64) == raw.values[1]
-        && raw.count == 5 + (count as u64) * 3 + (queries as u64) * 2
+        && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == raw.values[0] && |float_operations|::F64::from_u64(queries as - |numeric_policy|::Saturating) == raw.values[1]
+        && raw.count == 5 + (count as - |numeric_policy|::Saturating) * 3 + (queries as - |numeric_policy|::Saturating) * 2
         && raw.values[2] > 0.0 && raw.values[3] > 0.0 && raw.values[4] >= 0.0 {
-        true -> start(raw, problem, count as u64, queries as u64), false -> bad()
+        true -> start(raw, problem, count as - |numeric_policy|::Saturating, queries as - |numeric_policy|::Saturating), false -> bad()
     }
     machine start(raw: @Raw, problem: @mutable |kriging|::Problem, count: u64, queries: u64) -> bool requires count <= 8, queries <= 8 {
         problem.count = count; problem.queries = queries;

@@ -6,6 +6,7 @@ use spectrometer/regions/regions.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 2 (empty stdin).
 // Expected output contains: invalid spectrum input
 // Valid spectrum/catalog fixtures exit 0 and emit regions and catalog matches.
@@ -18,20 +19,20 @@ blocks?
 crashes? Trap
 {
     transition { _ -> blocks? input(application, 0) }
-    machine input(application: @mutable |model|::Spectrometer, index: i32 in Wrapping) blocks? {
+    machine input(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? {
         transition index >= 0 && index < 27 {
             true -> blocks? token(application, index),
             false -> blocks? trailing(application)
         }
     }
-    machine token(application: @mutable |model|::Spectrometer, index: i32 in Wrapping) blocks? {
+    machine token(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping) blocks? {
         transition blocks? |input|::read_integer(application) {
             |model|::IntegerRead::Value { value } -> blocks? store(application, index, value),
             _ -> invalid(application)
         }
     }
-    machine store(application: @mutable |model|::Spectrometer, index: i32 in Wrapping,
-                value: i32 in Wrapping) blocks? {
+    machine store(application: @mutable |model|::Spectrometer, index: i32 in |numeric_policy|::Wrapping,
+                value: i32 in |numeric_policy|::Wrapping) blocks? {
         application.raw[index] = value;
         transition { _ -> blocks? input(application, index + 1) }
     }

@@ -4,6 +4,7 @@ use io/output/output.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // NEW034: runtime-configured discrete rail-limited feedback amplifier.
 // Only this project owns its model, bounded parser and report implementation.
 
@@ -19,9 +20,9 @@ data Main {
     drive: f64;
     switch_step: i32;
     steps: i32;
-    step: i32 in Wrapping;
-    last_bad: i32 in Wrapping;
-    overload_count: i32 in Wrapping;
+    step: i32 in |numeric_policy|::Wrapping;
+    last_bad: i32 in |numeric_policy|::Wrapping;
+    overload_count: i32 in |numeric_policy|::Wrapping;
     first_recovered: i32;
 }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
@@ -109,14 +110,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> loop(main) }
     }
     machine finish(main: @mutable Main) {
-        let settled: i32 in Wrapping = match main.equilibrium.unique && main.equilibrium.stable && main.last_bad < main.steps {
+        let settled: i32 in |numeric_policy|::Wrapping = match main.equilibrium.unique && main.equilibrium.stable && main.last_bad < main.steps {
             true -> (main.last_bad + 1),
             false -> (-1)
         };
         |console|::Console::write("M,");
-        |output|::integer(settled as i32);
+        |output|::integer(settled as - |numeric_policy|::Wrapping);
         |console|::Console::write(",");
-        |output|::integer(main.overload_count as i32);
+        |output|::integer(main.overload_count as - |numeric_policy|::Wrapping);
         |console|::Console::write(",");
         |output|::integer(main.first_recovered);
         |console|::Console::write_line("");
@@ -160,7 +161,7 @@ machine flag(main: @mutable Main, flag: bool) reaches |process_authority|::Stand
 }
 machine trace_row(main: @mutable Main) reaches |process_authority|::StandardOutput {
     |console|::Console::write("T,");
-    |output|::integer(main.step as i32);
+    |output|::integer(main.step as - |numeric_policy|::Wrapping);
     |console|::Console::write(",");
     |output|::voltage(main.drive);
     |console|::Console::write(",");
@@ -189,7 +190,7 @@ machine measure(main: @mutable Main) {
         }
     }
     machine recovered(main: @mutable Main) {
-        main.first_recovered = main.step as i32;
+        main.first_recovered = main.step as - |numeric_policy|::Wrapping;
         transition { _ -> settling(main) }
     }
     machine settling(main: @mutable Main) {

@@ -3,6 +3,7 @@
 // Invalid control: lhs upper bound widened to 21u64, allowing prod up to 210u64 and failing exact headroom subtraction.
 // Expected rejection: may overflow `u64`
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes? Trap;
 }
@@ -33,10 +34,10 @@ X86MultiplyTarget satisfies SelectedMultiplyTarget {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires lhs >= 10u64 && lhs <= 21u64 requires rhs >= 5u64 && rhs <= 10u64
     {
         SelectedBodyCheck::require_tag(17u64);
-        let a: u64 in Saturating = lhs as +Saturating;
-        let b: u64 in Saturating = rhs as +Saturating;
-        let p_sat: u64 in Saturating = a * b;
-        let prod: u64 = p_sat as u64;
+        let a: u64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+        let b: u64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+        let p_sat: u64 in |numeric_policy|::Saturating = a * b;
+        let prod: u64 = p_sat as - |numeric_policy|::Saturating;
         let headroom: u64 = 200u64 - prod;
         let margin: u64 = prod - 50u64;
         transition prod == 120u64 && headroom + margin == 150u64 {
@@ -53,10 +54,10 @@ ArmMultiplyTarget satisfies SelectedMultiplyTarget {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires lhs >= 10u64 && lhs <= 21u64 requires rhs >= 5u64 && rhs <= 10u64
     {
         SelectedBodyCheck::require_tag(29u64);
-        let a: u64 in Saturating = lhs as +Saturating;
-        let b: u64 in Saturating = rhs as +Saturating;
-        let p_sat: u64 in Saturating = a * b;
-        let prod: u64 = p_sat as u64;
+        let a: u64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+        let b: u64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+        let p_sat: u64 in |numeric_policy|::Saturating = a * b;
+        let prod: u64 = p_sat as - |numeric_policy|::Saturating;
         let headroom: u64 = 200u64 - prod;
         let margin: u64 = prod - 50u64;
         transition prod == 120u64 && headroom + margin == 150u64 {

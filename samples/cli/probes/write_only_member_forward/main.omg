@@ -11,6 +11,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Pair { left: i32; right: i32; }
 
 machine replace(destination: @write i32, value: i32) {
@@ -30,7 +31,7 @@ machine forward(destination: @write Pair, choose_left: bool, value: i32) {
     }
 }
 
-data Main { pair: Pair; hits: i32 in Wrapping; }
+data Main { pair: Pair; hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
     main.hits = 0;

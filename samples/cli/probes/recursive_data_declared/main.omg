@@ -1,9 +1,10 @@
 // Direct and mutual recursive data are legal to declare; the proof-only
 // classification fences runtime consumption, not declaration.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Nat { case Zero; case Succ(prev: Nat); }
 data Tree { case Leaf; case Node(forest: Forest); }
 data Forest { case Empty; case Grow(tree: Tree, rest: Forest); }
-data Main { out: i32 in Wrapping; }
+data Main { out: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     main.out = main.out + 70;
 }

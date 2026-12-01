@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // Alarm scheduler: 5-arm case dispatch stress test.
 //
@@ -35,18 +36,18 @@ use {system}/console.omg;
 
 
 data AlarmEvent {
-    case Set(hour: i32 in Saturating, minute: i32 in Saturating);
-    case Snooze(minutes: i32 in Saturating);
+    case Set(hour: i32 in |numeric_policy|::Saturating, minute: i32 in |numeric_policy|::Saturating);
+    case Snooze(minutes: i32 in |numeric_policy|::Saturating);
     case Cancel;
     case Trigger;
     case Dismiss;
 }
 
 data Alarm [copy] {
-    hour: i32 in Saturating;
-    minute: i32 in Saturating;
-    active: i32 in Saturating;
-    fire_count: i32 in Saturating;
+    hour: i32 in |numeric_policy|::Saturating;
+    minute: i32 in |numeric_policy|::Saturating;
+    active: i32 in |numeric_policy|::Saturating;
+    fire_count: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -63,18 +64,18 @@ machine dispatch(alarm: @mutable Alarm, event: AlarmEvent) {
         _ -> done()
     }
 
-    machine do_set(alarm: @mutable Alarm, hour: i32 in Saturating, minute: i32 in Saturating) {
+    machine do_set(alarm: @mutable Alarm, hour: i32 in |numeric_policy|::Saturating, minute: i32 in |numeric_policy|::Saturating) {
         alarm.hour = hour;
         alarm.minute = minute;
-        alarm.active = 1 as +Saturating;
+        alarm.active = 1 as + |numeric_policy|::Saturating;
     }
 
-    machine do_snooze(alarm: @mutable Alarm, minutes: i32 in Saturating) {
+    machine do_snooze(alarm: @mutable Alarm, minutes: i32 in |numeric_policy|::Saturating) {
         alarm.minute = alarm.minute + minutes;
     }
 
     machine do_cancel(alarm: @mutable Alarm) {
-        alarm.active = 0 as +Saturating;
+        alarm.active = 0 as + |numeric_policy|::Saturating;
     }
 
     machine do_trigger(alarm: @mutable Alarm) {
@@ -82,7 +83,7 @@ machine dispatch(alarm: @mutable Alarm, event: AlarmEvent) {
     }
 
     machine do_dismiss(alarm: @mutable Alarm) {
-        alarm.active = 0 as +Saturating;
+        alarm.active = 0 as + |numeric_policy|::Saturating;
     }
 
     machine done() {}
@@ -91,18 +92,18 @@ machine dispatch(alarm: @mutable Alarm, event: AlarmEvent) {
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("alarm_scheduler: 5-arm case dispatch over a scripted alarm sequence (set/snooze/trigger/dismiss/cancel)");
     let mutable alarm: Alarm;
-    dispatch(@mutable alarm, AlarmEvent::Set { hour: 6 as +Saturating, minute: 30 as +Saturating });
-    dispatch(@mutable alarm, AlarmEvent::Snooze { minutes: 5 as +Saturating });
-    dispatch(@mutable alarm, AlarmEvent::Snooze { minutes: 5 as +Saturating });
+    dispatch(@mutable alarm, AlarmEvent::Set { hour: 6 as + |numeric_policy|::Saturating, minute: 30 as + |numeric_policy|::Saturating });
+    dispatch(@mutable alarm, AlarmEvent::Snooze { minutes: 5 as + |numeric_policy|::Saturating });
+    dispatch(@mutable alarm, AlarmEvent::Snooze { minutes: 5 as + |numeric_policy|::Saturating });
     dispatch(@mutable alarm, AlarmEvent::Trigger);
     dispatch(@mutable alarm, AlarmEvent::Dismiss);
-    dispatch(@mutable alarm, AlarmEvent::Set { hour: 7 as +Saturating, minute: 0 as +Saturating });
+    dispatch(@mutable alarm, AlarmEvent::Set { hour: 7 as + |numeric_policy|::Saturating, minute: 0 as + |numeric_policy|::Saturating });
     dispatch(@mutable alarm, AlarmEvent::Trigger);
     dispatch(@mutable alarm, AlarmEvent::Cancel);
 
     // fire_count == 2, active == 0, hour == 7, minute == 0
     // Verification: fire_count * 35 == 70
-    let score: i32 in Saturating = alarm.fire_count * 35;
+    let score: i32 in |numeric_policy|::Saturating = alarm.fire_count * 35;
 
     transition score == 70 {
         true -> blocks? check_active(main, @alarm),

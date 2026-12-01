@@ -300,6 +300,21 @@ impl Program<'_> {
         self.value_type(id, handle)
     }
 
+    pub(crate) fn is_core_policy_marker(&self, domain: crate::body::DomainInstance) -> bool {
+        self.typed
+            .domain_definition(domain.declaration)
+            .is_some_and(|definition| {
+                matches!(
+                    self.typed.core_vocabulary(definition.symbol),
+                    Some(
+                        language_core::core_vocabulary::CoreVocabulary::WrappingPolicy
+                            | language_core::core_vocabulary::CoreVocabulary::SaturatingPolicy
+                            | language_core::core_vocabulary::CoreVocabulary::TrappingPolicy
+                    )
+                )
+            })
+    }
+
     /// Read a scalar domain cast's result without forming a new domain or
     /// storage representation. Its carrier and retained domains must come
     /// from the already checked operand; additions need establishment proof.
@@ -316,11 +331,9 @@ impl Program<'_> {
                 Unserved::Typing("domain cast entry that changes the carrier"),
             ));
         }
-        if !after
-            .qualification()
-            .domains
-            .is_subset_of(&before.qualification().domains)
-        {
+        if after.qualification().domains.members().any(|domain| {
+            !before.qualification().domains.contains(domain) && !self.is_core_policy_marker(domain)
+        }) {
             return Err(refuse_at(
                 id,
                 Unserved::Contract("domain establishment in a clause term"),

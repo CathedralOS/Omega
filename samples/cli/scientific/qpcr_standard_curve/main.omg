@@ -5,12 +5,13 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0 for input.txt; numerical oracle: validation/oracles.json.
 
 data Application {
     reader: |input|::Reader;
     logarithms: [f64; 8]; cycles: [f64; 8]; residual_values: [f64; 8]; unknowns: [f64; 8]; margins: [f64; 8];
-    standards: i32 in Wrapping; unknown_count: i32 in Wrapping; index: i32 in Wrapping;
+    standards: i32 in |numeric_policy|::Wrapping; unknown_count: i32 in |numeric_policy|::Wrapping; index: i32 in |numeric_policy|::Wrapping;
     mean_x: f64; mean_y: f64; variance_x: f64; variance_y: f64; covariance: f64;
     slope: f64; intercept: f64; residual_square: f64; minimum_x: f64; maximum_x: f64; minimum_y: f64; maximum_y: f64;
 }
@@ -30,13 +31,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         |console|::Console::write_line("ERROR nonrepresentable calibration or inversion"); |process_exit|::ProcessExit::exit_process(12);
     }
     machine counts(application: @mutable Application, standards: f64, unknowns: f64) blocks? {
-        let count: i32 in Saturating = |float_operations|::I32::from_f64(standards);
-        let unknown_count: i32 in Saturating = |float_operations|::I32::from_f64(unknowns);
+        let count: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(standards);
+        let unknown_count: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(unknowns);
         transition |float_operations|::F64::from_i32(count as i32) == standards && |float_operations|::F64::from_i32(unknown_count as i32) == unknowns {
-            true -> blocks? configure(application, count as i32 +Wrapping, unknown_count as i32 +Wrapping), _ -> invalid(application)
+            true -> blocks? configure(application, count as i32 + |numeric_policy|::Wrapping, unknown_count as i32 + |numeric_policy|::Wrapping), _ -> invalid(application)
         }
     }
-    machine configure(application: @mutable Application, count: i32 in Wrapping, unknowns: i32 in Wrapping) blocks? {
+    machine configure(application: @mutable Application, count: i32 in |numeric_policy|::Wrapping, unknowns: i32 in |numeric_policy|::Wrapping) blocks? {
         application.standards = count; application.unknown_count = unknowns;
         application.index = 0; application.mean_x = 0.0; application.mean_y = 0.0;
         application.minimum_x = 6.0; application.maximum_x = 0.0;
@@ -78,7 +79,7 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         transition complete { true -> center(application), _ -> invalid(application) }
     }
     machine center(application: @mutable Application) {
-        let count: f64 = |float_operations|::F64::from_i32(application.standards as i32);
+        let count: f64 = |float_operations|::F64::from_i32(application.standards as - |numeric_policy|::Wrapping);
         application.mean_x = application.mean_x / count; application.mean_y = application.mean_y / count;
         application.variance_x = 0.0; application.variance_y = 0.0; application.covariance = 0.0;
         application.index = 0; transition { _ -> moments(application) }

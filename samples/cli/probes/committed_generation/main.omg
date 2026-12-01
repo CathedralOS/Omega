@@ -1,4 +1,5 @@
 use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // One step of a 4-cell line, installed back onto the live board, then
 // stepped again.
 //
@@ -67,7 +68,7 @@ machine seed(context: @mutable Main) {
 machine step(context: @mutable Main) {
     cell_is_bit(@context.g.board, 1);
     cell_is_bit(@context.g.board, 2);
-    let neighbours: i32 in Wrapping = (context.g.board[1] + context.g.board[2]) as i32 +Wrapping;
+    let neighbours: i32 in |numeric_policy|::Wrapping = (context.g.board[1] + context.g.board[2]) as i32 + |numeric_policy|::Wrapping;
     transition neighbours == 2 {
         true -> live(context),
         _ -> die(context)

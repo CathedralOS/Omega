@@ -1,12 +1,13 @@
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // The parser bounds bytes, tokens and magnitudes before arithmetic/storage.
 public data Input {
-    values: [u64; 19] in Wrapping;
+    values: [u64; 19] in |numeric_policy|::Wrapping;
     count: u64;
     bytes: u64;
-    number: u64 in Wrapping;
+    number: u64 in |numeric_policy|::Wrapping;
     active: bool;
     valid: bool;
     index: u64;
@@ -47,7 +48,7 @@ public machine read(input: @mutable Input) reaches |process_authority|::Standard
         }
     }
     machine digit(input: @mutable Input, value: i32) {
-        input.number = input.number * 10 + ((value - 48) as u64 +Wrapping);
+        input.number = input.number * 10 + ((value - 48) as u64 + |numeric_policy|::Wrapping);
         input.active = true;
         transition input.number <= 1000 {
             true -> scan(input),

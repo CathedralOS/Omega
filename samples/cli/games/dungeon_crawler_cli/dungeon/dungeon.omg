@@ -11,6 +11,7 @@ use rooms/room_lookup.omg;
 use rooms/rooms.omg;
 use text/buffer.omg;
 use {omega}/language/core/math.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Dungeon {
     generator: |dungeon_generator|::DungeonGenerator;
@@ -83,7 +84,7 @@ machine dungeon_use_event(
         dungeon: @mutable Dungeon,
         line: @mutable |buffer|::TextBuffer
     ) {
-        dungeon.player.health = |math|::min_i32(dungeon.player.max_health as -Wrapping, (dungeon.player.health + 12) as -Wrapping) as +Wrapping;
+        dungeon.player.health = |math|::min_i32(dungeon.player.max_health as - |numeric_policy|::Wrapping, (dungeon.player.health + 12) as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
         dungeon.fountain_used = true;
         |buffer|::text_buffer_set(line, "The fountain heals your wounds." as + |buffer|::Ascii);
     }
@@ -194,7 +195,7 @@ machine dungeon_game_over(dungeon: @mutable Dungeon) {
 
 machine dungeon_initialize(
     dungeon: @mutable Dungeon,
-    seed: u64 in Wrapping
+    seed: u64 in |numeric_policy|::Wrapping
 ) {
     |player|::create(@mutable dungeon.player_system, "Wanderer" as + |buffer|::Ascii, @mutable dungeon.player);
     |random|::seed(seed, @mutable dungeon.random);

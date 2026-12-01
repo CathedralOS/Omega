@@ -2,32 +2,33 @@
 // wrapping arithmetic domain is explicit and the application bounds guarantee
 // every actual product is small (squared distances <= 3200).
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Problem {
-    values: [i32 in Wrapping; 17];
+    values: [i32 in |numeric_policy|::Wrapping; 17];
 }
 
-public machine distance_squared(x: i32 in Wrapping, y: i32 in Wrapping,
-    anchor_x: i32 in Wrapping, anchor_y: i32 in Wrapping) -> i32 in Wrapping {
-    let horizontal: i32 in Wrapping = x - anchor_x;
-    let vertical: i32 in Wrapping = y - anchor_y;
+public machine distance_squared(x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping,
+    anchor_x: i32 in |numeric_policy|::Wrapping, anchor_y: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    let horizontal: i32 in |numeric_policy|::Wrapping = x - anchor_x;
+    let vertical: i32 in |numeric_policy|::Wrapping = y - anchor_y;
     horizontal * horizontal + vertical * vertical
 }
 
-public machine feasible(problem: @Problem, x: i32 in Wrapping, y: i32 in Wrapping) -> bool {
+public machine feasible(problem: @Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping) -> bool {
     transition { _ -> observation(problem, x, y, 0) }
-    machine observation(problem: @Problem, x: i32 in Wrapping, y: i32 in Wrapping, index: u64) -> bool {
+    machine observation(problem: @Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, index: u64) -> bool {
         transition index < 3 {
             true -> inspect(problem, x, y, index),
             false -> (true)
         }
     }
-    machine inspect(problem: @Problem, x: i32 in Wrapping, y: i32 in Wrapping, index: u64) -> bool
+    machine inspect(problem: @Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, index: u64) -> bool
     requires index < 3
     {
         let offset: u64 = 5 + index * 4;
-        let squared: i32 in Wrapping = distance_squared(x, y, problem.values[offset], problem.values[offset + 1]);
-        let lower: i32 in Wrapping = problem.values[offset + 2];
-        let upper: i32 in Wrapping = problem.values[offset + 3];
+        let squared: i32 in |numeric_policy|::Wrapping = distance_squared(x, y, problem.values[offset], problem.values[offset + 1]);
+        let lower: i32 in |numeric_policy|::Wrapping = problem.values[offset + 2];
+        let upper: i32 in |numeric_policy|::Wrapping = problem.values[offset + 3];
         transition squared >= lower * lower && squared <= upper * upper {
             true -> observation(problem, x, y, index + 1),
             false -> (false)

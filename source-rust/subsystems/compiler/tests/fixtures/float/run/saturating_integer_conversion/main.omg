@@ -1,25 +1,26 @@
 // Expected exit: 0
 // Saturating conversions keep their result policy until explicitly removed.
 use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine signed32(value: f32) -> i32
 requires true {
-    let converted: i32 in Saturating = |float_operations|::I32::from_f32(value);
-    converted as -Saturating
+    let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f32(value);
+    converted as - |numeric_policy|::Saturating
 }
 machine signed64(value: f64) -> i32
 requires true {
-    let converted: i32 in Saturating = |float_operations|::I32::from_f64(value);
-    converted as -Saturating
+    let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value);
+    converted as - |numeric_policy|::Saturating
 }
 machine unsigned32(value: f32) -> u32
 requires true {
-    let converted: u32 in Saturating = |float_operations|::U32::from_f32(value);
-    converted as -Saturating
+    let converted: u32 in |numeric_policy|::Saturating = |float_operations|::U32::from_f32(value);
+    converted as - |numeric_policy|::Saturating
 }
 machine unsigned64(value: f64) -> u32
 requires true {
-    let converted: u32 in Saturating = |float_operations|::U32::from_f64(value);
-    converted as -Saturating
+    let converted: u32 in |numeric_policy|::Saturating = |float_operations|::U32::from_f64(value);
+    converted as - |numeric_policy|::Saturating
 }
 machine main() crashes? Trap {
     let nan32: f32 = 0.0f32 / 0.0f32;

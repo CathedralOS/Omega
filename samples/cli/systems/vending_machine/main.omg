@@ -1,4 +1,5 @@
 use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // vending_machine: a coin-and-change vending flow written in the VALUE-CALL
 // style the compiler now supports end to end (all shapes below are also
 // pinned by discriminating canaries; this sample keeps them exercised as
@@ -17,63 +18,63 @@ use {omega}/language/core/process_exit.omg;
 
 
 data Change {
-    quarters: i32 in Wrapping;
-    remainder: i32 in Wrapping;
+    quarters: i32 in |numeric_policy|::Wrapping;
+    remainder: i32 in |numeric_policy|::Wrapping;
 }
 
 data Main {
-    sales_count: i32 in Wrapping;
-    a: i32 in Wrapping;
-    b: i32 in Wrapping;
+    sales_count: i32 in |numeric_policy|::Wrapping;
+    a: i32 in |numeric_policy|::Wrapping;
+    b: i32 in |numeric_policy|::Wrapping;
     change: Change;
 }
 
 // A value machine with a runtime-selected arm ladder. The sales_count bump
 // lives in the ENTRY: it runs once per call no matter which arm is selected.
-machine price_of(context: @mutable Main, item: i32 in Wrapping) -> i32 in Wrapping {
+machine price_of(context: @mutable Main, item: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
     context.sales_count = context.sales_count + 1;
     transition item == 0 {
         true -> cheap(),
         _ -> upper(item)
     }
-    machine cheap() -> i32 in Wrapping { 35 as +Wrapping }
-    machine upper(item: i32 in Wrapping) -> i32 in Wrapping {
+    machine cheap() -> i32 in |numeric_policy|::Wrapping { 35 as + |numeric_policy|::Wrapping }
+    machine upper(item: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition item == 1 {
             true -> mid(),
             _ -> dear()
         }
     }
-    machine mid() -> i32 in Wrapping { 50 as +Wrapping }
-    machine dear() -> i32 in Wrapping { 65 as +Wrapping }
+    machine mid() -> i32 in |numeric_policy|::Wrapping { 50 as + |numeric_policy|::Wrapping }
+    machine dear() -> i32 in |numeric_policy|::Wrapping { 65 as + |numeric_policy|::Wrapping }
 }
 
 // A dispatch-bodied STRUCT result: quarters greedily, arms are PURE (bare
 // constructor terminals) -- the sound shape for value-position arms.
-machine make_change(paid: i32 in Wrapping, price: i32 in Wrapping) -> Change {
-    let owed: i32 in Wrapping = paid - price;
+machine make_change(paid: i32 in |numeric_policy|::Wrapping, price: i32 in |numeric_policy|::Wrapping) -> Change {
+    let owed: i32 in |numeric_policy|::Wrapping = paid - price;
     transition owed >= 25 {
         true -> coin(owed),
         _ -> rest(owed)
     }
-    machine coin(owed: i32 in Wrapping) -> Change {
-        Change { quarters: 1 as +Wrapping, remainder: owed - 25 }
+    machine coin(owed: i32 in |numeric_policy|::Wrapping) -> Change {
+        Change { quarters: 1 as + |numeric_policy|::Wrapping, remainder: owed - 25 }
     }
-    machine rest(owed: i32 in Wrapping) -> Change {
-        Change { quarters: 0 as +Wrapping, remainder: owed }
+    machine rest(owed: i32 in |numeric_policy|::Wrapping) -> Change {
+        Change { quarters: 0 as + |numeric_policy|::Wrapping, remainder: owed }
     }
 }
 
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {
     // Same callee, two sites in one state: each site keeps ITS call's result.
-    context.a = price_of(context, 0 as +Wrapping);
-    context.b = price_of(context, 1 as +Wrapping);
+    context.a = price_of(context, 0 as + |numeric_policy|::Wrapping);
+    context.b = price_of(context, 1 as + |numeric_policy|::Wrapping);
 
     // A value call directly in the guard subject.
-    transition price_of(context, 1 as +Wrapping) == 50 { true -> buy(context), _ -> bad(context, 90) }
+    transition price_of(context, 1 as + |numeric_policy|::Wrapping) == 50 { true -> buy(context), _ -> bad(context, 90) }
 
     machine buy(context: @mutable Main) {
         // Struct result delivered straight into a field.
-        context.change = make_change(100 as +Wrapping, 65 as +Wrapping);
+        context.change = make_change(100 as + |numeric_policy|::Wrapping, 65 as + |numeric_policy|::Wrapping);
         transition context.change.quarters == 1 { true -> chk_rem(context), _ -> bad(context, 91) }
     }
 
@@ -83,12 +84,12 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit {
 
     machine handoff(context: @mutable Main) {
         // Value calls as transition arguments (different + repeated callees).
-        transition context.a == 35 { true -> report(context, make_change(100 as +Wrapping, 55 as +Wrapping), 17 as +Wrapping), _ -> bad(context, 93) }
+        transition context.a == 35 { true -> report(context, make_change(100 as + |numeric_policy|::Wrapping, 55 as + |numeric_policy|::Wrapping), 17 as + |numeric_policy|::Wrapping), _ -> bad(context, 93) }
     }
 
-    machine report(context: @mutable Main, extra: Change, bonus: i32 in Wrapping) {
+    machine report(context: @mutable Main, extra: Change, bonus: i32 in |numeric_policy|::Wrapping) {
         // 35 + 50 - 65 + 40 + 10 - 20 + 3 + 17 = 70
-        let sum: i32 in Wrapping = context.a + context.b - 65
+        let sum: i32 in |numeric_policy|::Wrapping = context.a + context.b - 65
             + context.change.quarters * 40
             + context.change.remainder
             - extra.remainder

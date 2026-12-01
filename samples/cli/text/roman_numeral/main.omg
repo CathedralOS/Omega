@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // Roman numeral -> integer. Scan left to right, adding each symbol's value.
 // When a symbol exceeds its predecessor, subtract the predecessor twice:
@@ -17,11 +18,11 @@ requires
 
 data RomanParse {
     case Invalid;
-    case Parsed(total: i32 in Wrapping);
+    case Parsed(total: i32 in |numeric_policy|::Wrapping);
 }
 
 // Zero means an unknown symbol; every Roman symbol has a positive value.
-machine symbol_value(byte: u8) -> i32 in Wrapping {
+machine symbol_value(byte: u8) -> i32 in |numeric_policy|::Wrapping {
     transition byte {
         77 -> (1000),
         68 -> (500),
@@ -36,9 +37,9 @@ machine symbol_value(byte: u8) -> i32 in Wrapping {
 
 // Wrapping is deliberate: arbitrary input can overflow the accumulator,
 // and the subtractive-pair correction can dip below zero.
-machine accumulate(total: i32 in Wrapping, previous: i32 in Wrapping,
-                   value: i32 in Wrapping) -> i32 in Wrapping {
-    let added: i32 in Wrapping = total + value;
+machine accumulate(total: i32 in |numeric_policy|::Wrapping, previous: i32 in |numeric_policy|::Wrapping,
+                   value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+    let added: i32 in |numeric_policy|::Wrapping = total + value;
     transition previous < value {
         true -> (added - previous - previous),
         false -> (added)
@@ -49,7 +50,7 @@ machine parse_roman(text: @[u8; 7] in Utf8) -> RomanParse {
     transition { _ -> step(text, 0, 0, 0) }
 
     machine step(text: @[u8; 7] in Utf8, index: i32,
-               previous: i32 in Wrapping, total: i32 in Wrapping) -> RomanParse
+               previous: i32 in |numeric_policy|::Wrapping, total: i32 in |numeric_policy|::Wrapping) -> RomanParse
     requires index >= 0
     {
         transition index < text.length {
@@ -59,11 +60,11 @@ machine parse_roman(text: @[u8; 7] in Utf8) -> RomanParse {
     }
 
     machine read(text: @[u8; 7] in Utf8, index: i32,
-               previous: i32 in Wrapping, total: i32 in Wrapping) -> RomanParse
+               previous: i32 in |numeric_policy|::Wrapping, total: i32 in |numeric_policy|::Wrapping) -> RomanParse
     requires index >= 0
     {
         let byte: u8 = text[index];
-        let value: i32 in Wrapping = symbol_value(byte);
+        let value: i32 in |numeric_policy|::Wrapping = symbol_value(byte);
         transition value == 0 {
             true -> (RomanParse::Invalid),
             false -> advance(text, index, value, accumulate(total, previous, value))
@@ -71,7 +72,7 @@ machine parse_roman(text: @[u8; 7] in Utf8) -> RomanParse {
     }
 
     machine advance(text: @[u8; 7] in Utf8, index: i32,
-                  previous: i32 in Wrapping, total: i32 in Wrapping) -> RomanParse
+                  previous: i32 in |numeric_policy|::Wrapping, total: i32 in |numeric_policy|::Wrapping) -> RomanParse
     requires index >= 0
     {
         // Keep the original capacity guard on the Exact cursor increment.
@@ -82,7 +83,7 @@ machine parse_roman(text: @[u8; 7] in Utf8) -> RomanParse {
     }
 
     machine bump(text: @[u8; 7] in Utf8, index: i32,
-               previous: i32 in Wrapping, total: i32 in Wrapping) -> RomanParse
+               previous: i32 in |numeric_policy|::Wrapping, total: i32 in |numeric_policy|::Wrapping) -> RomanParse
     requires index >= 0 && index < 16
     {
         let next_index: i32 = index + 1;
@@ -99,7 +100,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         RomanParse::Invalid -> blocks? bad()
     }
 
-    machine check(total: i32 in Wrapping) blocks? {
+    machine check(total: i32 in |numeric_policy|::Wrapping) blocks? {
         transition total == 1994 { true -> blocks? ok(), false -> blocks? mismatch() }
     }
     machine ok() blocks? {

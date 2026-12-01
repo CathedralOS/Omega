@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: PASS
 //
@@ -26,9 +27,9 @@ requires
     self == 65 || self == 66 || self == 67 || self == 68 || self == 82;
 
 data TreeNode [copy] {
-    weight: u32 in Wrapping;
-    parent: u64 in Wrapping;
-    parent_bit: u8 in Wrapping;
+    weight: u32 in |numeric_policy|::Wrapping;
+    parent: u64 in |numeric_policy|::Wrapping;
+    parent_bit: u8 in |numeric_policy|::Wrapping;
     active: bool;
     kind: data Kind [copy]
         requires (self in TreeNode::Kind::Empty) || (self in TreeNode::Kind::Leaf) || ((self in TreeNode::Kind::Branch) && (self.left < 9 && self.right < 9))
@@ -42,20 +43,20 @@ data TreeNode [copy] {
 data Main {
     alphabet: [u8; 5];
     input: [u8; 16];
-    frequencies: [u32 in Wrapping; 5];
+    frequencies: [u32 in |numeric_policy|::Wrapping; 5];
     nodes: [TreeNode; 9];
     code_lengths: [u64; 5];
     code_bits: [u8; 40];
-    packed: [u8 in Wrapping; 4];
+    packed: [u8 in |numeric_policy|::Wrapping; 4];
     decoded: [u8; 16];
     expected_lengths: [u64; 5];
-    expected_packed: [u8 in Wrapping; 4];
+    expected_packed: [u8 in |numeric_policy|::Wrapping; 4];
     cursor: u64;
     scan: u64;
     step: u64;
     first_min: u64;
     second_min: u64;
-    best_weight: u32 in Wrapping;
+    best_weight: u32 in |numeric_policy|::Wrapping;
     walk_node: u64;
     walk_depth: u64;
     rev_index: u64;
@@ -82,7 +83,7 @@ machine lookup_symbol(alphabet: @[u8; 5], target: u8 in HuffmanSymbol) -> u64 {
     }
 }
 
-machine record_frequency(frequencies: @mutable [u32 in Wrapping; 5], slot: u64 in SymbolSlot) {
+machine record_frequency(frequencies: @mutable [u32 in |numeric_policy|::Wrapping; 5], slot: u64 in SymbolSlot) {
     frequencies[slot] = frequencies[slot] + 1;
 }
 
@@ -257,8 +258,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine find_first_loop(main: @mutable Main) {
-        let limit: u64 in Wrapping = (5 as u64 +Wrapping) + (main.step as u64 +Wrapping);
-        transition main.scan < (limit as u64) && main.scan < 9 {
+        let limit: u64 in |numeric_policy|::Wrapping = (5 as u64 + |numeric_policy|::Wrapping) + (main.step as u64 + |numeric_policy|::Wrapping);
+        transition main.scan < (limit as - |numeric_policy|::Wrapping) && main.scan < 9 {
             true -> check_first_candidate(main),
             _ -> after_find_first(main)
         }
@@ -267,14 +268,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine check_first_candidate(main: @mutable Main)
     requires main.scan < 9 {
         let active: bool = main.nodes[main.scan].active;
-        let w: u32 in Wrapping = main.nodes[main.scan].weight;
+        let w: u32 in |numeric_policy|::Wrapping = main.nodes[main.scan].weight;
         transition active && w < main.best_weight {
             true -> take_first_candidate(main, w),
             _ -> next_first_candidate(main)
         }
     }
 
-    machine take_first_candidate(main: @mutable Main, w: u32 in Wrapping) {
+    machine take_first_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping) {
         main.first_min = main.scan;
         main.best_weight = w;
         main.scan = main.scan + 1;
@@ -303,8 +304,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine find_second_loop(main: @mutable Main) {
-        let limit: u64 in Wrapping = (5 as u64 +Wrapping) + (main.step as u64 +Wrapping);
-        transition main.scan < (limit as u64) && main.scan < 9 {
+        let limit: u64 in |numeric_policy|::Wrapping = (5 as u64 + |numeric_policy|::Wrapping) + (main.step as u64 + |numeric_policy|::Wrapping);
+        transition main.scan < (limit as - |numeric_policy|::Wrapping) && main.scan < 9 {
             true -> check_second_candidate(main),
             _ -> after_find_second(main)
         }
@@ -313,14 +314,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine check_second_candidate(main: @mutable Main)
     requires main.scan < 9 {
         let active: bool = main.nodes[main.scan].active;
-        let w: u32 in Wrapping = main.nodes[main.scan].weight;
+        let w: u32 in |numeric_policy|::Wrapping = main.nodes[main.scan].weight;
         transition active && w < main.best_weight {
             true -> take_second_candidate(main, w),
             _ -> next_second_candidate(main)
         }
     }
 
-    machine take_second_candidate(main: @mutable Main, w: u32 in Wrapping) {
+    machine take_second_candidate(main: @mutable Main, w: u32 in |numeric_policy|::Wrapping) {
         main.second_min = main.scan;
         main.best_weight = w;
         main.scan = main.scan + 1;
@@ -333,8 +334,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine after_find_second(main: @mutable Main) {
-        let branch_wrap: u64 in Wrapping = (5 as u64 +Wrapping) + (main.step as u64 +Wrapping);
-        let branch_idx: u64 = branch_wrap as u64;
+        let branch_wrap: u64 in |numeric_policy|::Wrapping = (5 as u64 + |numeric_policy|::Wrapping) + (main.step as u64 + |numeric_policy|::Wrapping);
+        let branch_idx: u64 = branch_wrap as - |numeric_policy|::Wrapping;
         transition main.first_min < 9 && main.second_min < 9 && branch_idx < 9 {
             true -> create_branch(main, branch_idx),
             _ -> fail(main)
@@ -344,11 +345,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine create_branch(main: @mutable Main, branch_idx: u64)
     requires main.first_min < 9 && main.second_min < 9 && branch_idx < 9 {
         main.nodes[main.second_min].active = false;
-        main.nodes[main.first_min].parent = branch_idx as +Wrapping;
+        main.nodes[main.first_min].parent = branch_idx as + |numeric_policy|::Wrapping;
         main.nodes[main.first_min].parent_bit = 0;
-        main.nodes[main.second_min].parent = branch_idx as +Wrapping;
+        main.nodes[main.second_min].parent = branch_idx as + |numeric_policy|::Wrapping;
         main.nodes[main.second_min].parent_bit = 1;
-        let combined: u32 in Wrapping = main.nodes[main.first_min].weight + main.nodes[main.second_min].weight;
+        let combined: u32 in |numeric_policy|::Wrapping = main.nodes[main.first_min].weight + main.nodes[main.second_min].weight;
         main.nodes[branch_idx] = TreeNode {
             weight: combined,
             parent: 9,
@@ -359,8 +360,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
                 right: main.second_min,
             },
         };
-        let next_step: u64 in Wrapping = (main.step as u64 +Wrapping) + 1;
-        main.step = next_step as u64;
+        let next_step: u64 in |numeric_policy|::Wrapping = (main.step as u64 + |numeric_policy|::Wrapping) + 1;
+        main.step = next_step as - |numeric_policy|::Wrapping;
         transition { _ -> merge_loop(main) }
     }
 
@@ -412,8 +413,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine step_walk_depth(main: @mutable Main)
     requires main.walk_node < 8 && main.walk_depth < 8 {
-        let p: u64 in Wrapping = main.nodes[main.walk_node].parent;
-        main.walk_node = p as u64;
+        let p: u64 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent;
+        main.walk_node = p as - |numeric_policy|::Wrapping;
         main.walk_depth = main.walk_depth + 1;
         transition { _ -> walk_depth_loop(main) }
     }
@@ -452,10 +453,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine commit_symbol_bit(main: @mutable Main, table_idx: u64)
     requires table_idx < 40 && main.walk_node < 8 && main.rev_index > 0 {
-        let b: u8 in Wrapping = main.nodes[main.walk_node].parent_bit;
-        main.code_bits[table_idx] = b as u8;
-        let p: u64 in Wrapping = main.nodes[main.walk_node].parent;
-        main.walk_node = p as u64;
+        let b: u8 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent_bit;
+        main.code_bits[table_idx] = b as - |numeric_policy|::Wrapping;
+        let p: u64 in |numeric_policy|::Wrapping = main.nodes[main.walk_node].parent;
+        main.walk_node = p as - |numeric_policy|::Wrapping;
         main.rev_index = main.rev_index - 1;
         transition { _ -> fill_symbol_bits_loop(main) }
     }
@@ -546,8 +547,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine set_packed_bit(main: @mutable Main, byte_idx: u64, bit_offset: u64)
     requires byte_idx < 4 && bit_offset < 8 {
-        let shift_amt: u8 in Wrapping = (7 - bit_offset) as u8 +Wrapping;
-        let mask: u8 in Wrapping = (1 as u8 +Wrapping) << shift_amt;
+        let shift_amt: u8 in |numeric_policy|::Wrapping = (7 - bit_offset) as u8 + |numeric_policy|::Wrapping;
+        let mask: u8 in |numeric_policy|::Wrapping = (1 as u8 + |numeric_policy|::Wrapping) << shift_amt;
         main.packed[byte_idx] = main.packed[byte_idx] | mask;
         transition { _ -> advance_bit_cursor(main) }
     }
@@ -559,8 +560,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine next_encode_byte(main: @mutable Main) {
-        let next_cur: u64 in Wrapping = (main.cursor as u64 +Wrapping) + 1;
-        main.cursor = next_cur as u64;
+        let next_cur: u64 in |numeric_policy|::Wrapping = (main.cursor as u64 + |numeric_policy|::Wrapping) + 1;
+        main.cursor = next_cur as - |numeric_policy|::Wrapping;
         transition { _ -> encode_byte_loop(main) }
     }
 
@@ -617,9 +618,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine read_stream_bit(main: @mutable Main, left: u64, right: u64, byte_idx: u64, bit_offset: u64)
     requires left < 9 && right < 9 && byte_idx < 4 && bit_offset < 8 {
-        let shift_amt: u8 in Wrapping = (7 - bit_offset) as u8 +Wrapping;
-        let byte_val: u8 in Wrapping = main.packed[byte_idx];
-        let bit: u8 in Wrapping = (byte_val >> shift_amt) & 1;
+        let shift_amt: u8 in |numeric_policy|::Wrapping = (7 - bit_offset) as u8 + |numeric_policy|::Wrapping;
+        let byte_val: u8 in |numeric_policy|::Wrapping = main.packed[byte_idx];
+        let bit: u8 in |numeric_policy|::Wrapping = (byte_val >> shift_amt) & 1;
         main.bit_cursor = main.bit_cursor + 1;
         transition bit == 0 {
             true -> move_to_child(main, left),

@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Caesar cipher: shift each byte of a string by a fixed key and print the result.
 // A real string TRANSFORMATION -- read a carrier, compute a new byte per position,
 // write a new carrier, output it. The shift reads cleanly now that a carrier
@@ -46,8 +47,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine shift(text: @[u8; 5] in Utf8, output: @mutable [u8; 5], position: i32)
         requires 0 <= position && position < 5
     {
-        let shifted: u8 in Wrapping = (text[position] as u8 +Wrapping) + 3;
-        output[position] = shifted as u8;
+        let shifted: u8 in |numeric_policy|::Wrapping = (text[position] as u8 + |numeric_policy|::Wrapping) + 3;
+        output[position] = shifted as - |numeric_policy|::Wrapping;
         transition {
             _ -> blocks? step(text, output, position + 1)
         }

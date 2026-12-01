@@ -1,25 +1,26 @@
 use domain/tables/tables.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
-machine decimal(value: u64 in Wrapping) reaches |process_authority|::StandardOutput {
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine decimal(value: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     transition { _ -> scale(value, 1) }
-    machine scale(value: u64 in Wrapping, divisor: u64 in Wrapping) {
+    machine scale(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) {
         transition divisor <= value / 10 {
             true -> scale(value, divisor * 10),
             false -> emit(value, divisor)
         }
     }
-    machine emit(value: u64 in Wrapping, divisor: u64 in Wrapping) {
+    machine emit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) {
         transition divisor > 0 { true -> digit(value, divisor), false -> done() }
     }
-    machine digit(value: u64 in Wrapping, divisor: u64 in Wrapping)
+    machine digit(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping)
     requires divisor > 0 {
         |console|::Console::write_byte((value / divisor % 10 + 48) as i32);
         transition { _ -> emit(value % divisor, divisor / 10) }
     }
     machine done() {}
 }
-machine field(name: @[u8], value: u64 in Wrapping) reaches |process_authority|::StandardOutput {
+machine field(name: @[u8], value: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write(name);
     decimal(value);
     |console|::Console::write_line("");

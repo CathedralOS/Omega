@@ -2,6 +2,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0
 // Expected output contains: zero float case rounds -1 and 1
 // A copy record whose first case carries f64 is zero-constructed as +0.0.
@@ -25,28 +26,28 @@ public data Main {
     table: Table;
 }
 
-machine round_away(value: f64) -> i32 in Wrapping {
+machine round_away(value: f64) -> i32 in |numeric_policy|::Wrapping {
     transition value < 0.0 {
         true -> negative(value),
         false -> positive(value)
     }
-    machine negative(value: f64) -> i32 in Wrapping {
-        let converted: i32 in Saturating = |float_operations|::I32::from_f64(value - 0.5);
-        converted as -Saturating +Wrapping
+    machine negative(value: f64) -> i32 in |numeric_policy|::Wrapping {
+        let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value - 0.5);
+        converted as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping
     }
-    machine positive(value: f64) -> i32 in Wrapping {
-        let converted: i32 in Saturating = |float_operations|::I32::from_f64(value + 0.5);
-        converted as -Saturating +Wrapping
+    machine positive(value: f64) -> i32 in |numeric_policy|::Wrapping {
+        let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value + 0.5);
+        converted as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping
     }
 }
 
-machine ratio(table: @Table, index: i32 in Wrapping) -> f64
+machine ratio(table: @Table, index: i32 in |numeric_policy|::Wrapping) -> f64
 requires index >= 0 && index < 2
 {
     table.moment[index] / table.area[index]
 }
 
-machine arm(application: @mutable Main, index: i32 in Wrapping)
+machine arm(application: @mutable Main, index: i32 in |numeric_policy|::Wrapping)
 requires index >= 0 && index < 2
 {
     application.slots[index].ready = true;
@@ -67,9 +68,9 @@ invokes |console|::Console
         _ -> mismatch(application)
     }
     machine observe(application: @mutable Main, amount: f64) {
-        let zero: i32 in Wrapping = round_away(amount);
-        let negative: i32 in Wrapping = round_away(ratio(@application.table, 0));
-        let positive: i32 in Wrapping = round_away(ratio(@application.table, 1));
+        let zero: i32 in |numeric_policy|::Wrapping = round_away(amount);
+        let negative: i32 in |numeric_policy|::Wrapping = round_away(ratio(@application.table, 0));
+        let positive: i32 in |numeric_policy|::Wrapping = round_away(ratio(@application.table, 1));
         transition zero == 0 && negative == -1 && positive == 1 && application.slots[0].ready && !application.slots[1].ready {
             true -> second(application),
             false -> mismatch(application)

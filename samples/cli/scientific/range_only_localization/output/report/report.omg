@@ -1,17 +1,18 @@
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Decimal {
-    value: i32 in Wrapping;
-    divisor: i32 in Wrapping;
+    value: i32 in |numeric_policy|::Wrapping;
+    divisor: i32 in |numeric_policy|::Wrapping;
     bytes: [u8; 11];
     count: u64;
 }
 
 // Prepare signed decimal bytes before invoking Console. A nonpositive
 // working value represents i32::MIN exactly; eleven bytes include its sign.
-public machine number(value: i32 in Wrapping)
+public machine number(value: i32 in |numeric_policy|::Wrapping)
 reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
@@ -21,13 +22,13 @@ invokes |console|::Console
         true -> negative(value, @mutable decimal),
         false -> positive(value, @mutable decimal)
     }
-    machine negative(value: i32 in Wrapping, decimal: @mutable Decimal) {
+    machine negative(value: i32 in |numeric_policy|::Wrapping, decimal: @mutable Decimal) {
         decimal.value = value;
         decimal.bytes[0] = 45;
         decimal.count = 1;
         transition { _ -> scale(decimal) }
     }
-    machine positive(value: i32 in Wrapping, decimal: @mutable Decimal) {
+    machine positive(value: i32 in |numeric_policy|::Wrapping, decimal: @mutable Decimal) {
         decimal.value = -value;
         transition { _ -> scale(decimal) }
     }

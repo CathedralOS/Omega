@@ -2,6 +2,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A month calendar -- the kind of formatted, laid-out output a real application produces.
 // Renders a 30-day month that starts on a Wednesday: a weekday header, then the dates in a
 // 7-column grid, the first week indented past the leading blank days. Each date is a
@@ -21,13 +22,13 @@ requires
 data Main {
     header: [u8; 21] in Utf8;
     line: [u8; 21] in Utf8;
-    col: i32 in Wrapping;  // 0=Sun .. 6=Sat
-    d: i32 in Wrapping;    // date 1..30
-    o: i32 in Wrapping;    // col * 3
-    o1: i32 in Wrapping;   // o + 1
-    tens: i32 in Wrapping;
-    ones: i32 in Wrapping;
-    k: i32 in Wrapping;    // clear index
+    col: i32 in |numeric_policy|::Wrapping;  // 0=Sun .. 6=Sat
+    d: i32 in |numeric_policy|::Wrapping;    // date 1..30
+    o: i32 in |numeric_policy|::Wrapping;    // col * 3
+    o1: i32 in |numeric_policy|::Wrapping;   // o + 1
+    tens: i32 in |numeric_policy|::Wrapping;
+    ones: i32 in |numeric_policy|::Wrapping;
+    k: i32 in |numeric_policy|::Wrapping;    // clear index
     tc: u8;
     oc: u8;
     pause: [u8; 256];

@@ -2,6 +2,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Classify a UTF-8 byte by its high bits -- the natural home for shifts and casts
 // used DIRECTLY in transition guards (both recently supported). A UTF-8 byte's
 // shape is entirely in its leading bits:
@@ -19,13 +20,13 @@ use {system}/console.omg;
 
 
 data Main {
-    byte: u8 in Wrapping;
+    byte: u8 in |numeric_policy|::Wrapping;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("utf8_byte_class: classify a byte by its leading bits using shift/cast guards");
-    main.byte = 226 as +Wrapping; // 0xE2 = 11100010, a 3-byte-sequence lead
+    main.byte = 226 as + |numeric_policy|::Wrapping; // 0xE2 = 11100010, a 3-byte-sequence lead
 
     // High bit clear -> ASCII (0xxxxxxx). Unsigned `>>` in a guard subject.
     transition main.byte >> 7 == 0 { true -> blocks? ascii(main), _ -> blocks? high_bit_set(main) }
@@ -33,7 +34,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     // Every non-ASCII byte has its high bit set: as an i8 it is negative. A CAST
     // in a guard subject confirms the branch we are on before classifying further.
     machine high_bit_set(main: @mutable Main) blocks? {
-        transition |numeric_conversion|::narrow_u8_to_i8_wrapping(main.byte as u8) < 0 {
+        transition |numeric_conversion|::narrow_u8_to_i8_wrapping(main.byte as - |numeric_policy|::Wrapping) < 0 {
             true -> blocks? multibyte(main),
             _ -> blocks? unreachable(main)
         }

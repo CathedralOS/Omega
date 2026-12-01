@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Topological order via iterative source removal over a directed graph held
 // in CSR (offsets + targets) form. Each pass scans all nodes and emits every
 // node whose in-degree reached zero, decrementing its successors' in-degrees
@@ -27,8 +28,8 @@ data Graph requires node_count <= 8 {
 }
 
 data Topo requires emitted_count <= 8 {
-    indeg: [u64 in Wrapping; 8];
-    emitted: [u64 in Wrapping; 8];
+    indeg: [u64 in |numeric_policy|::Wrapping; 8];
+    emitted: [u64 in |numeric_policy|::Wrapping; 8];
     order: [u64; 8];
     emitted_count: u64;
 }
@@ -50,8 +51,8 @@ machine init(t: @mutable Topo) {
 
     machine body(t: @mutable Topo, index: u64)
     requires index < 8 {
-        t.indeg[index] = 0u64 as +Wrapping;
-        t.emitted[index] = 0u64 as +Wrapping;
+        t.indeg[index] = 0u64 as + |numeric_policy|::Wrapping;
+        t.emitted[index] = 0u64 as + |numeric_policy|::Wrapping;
         transition { _ -> loop_(t, index + 1) }
     }
 
@@ -125,7 +126,7 @@ machine sort(t: @mutable Topo, g: @Graph) {
     machine record(t: @mutable Topo, g: @Graph, pass_index: u64, n: u64)
     requires n < 8 && t.emitted_count < 8 {
         t.order[t.emitted_count] = n;
-        t.emitted[n] = 1u64 as +Wrapping;
+        t.emitted[n] = 1u64 as + |numeric_policy|::Wrapping;
         t.emitted_count = t.emitted_count + 1;
         transition { _ -> edges(t, g, pass_index, n, g.offsets[n], g.offsets[n + 1]) }
     }

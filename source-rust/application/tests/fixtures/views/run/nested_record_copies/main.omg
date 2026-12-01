@@ -1,24 +1,25 @@
 // Nested states pass a copyable record on unchanged; native code keeps it in
 // the first state's parameter instead of copying it on every transition. A
 // state that changes its record still sees its own copy.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Span [copy] { s: u64; n: u64; step: u64; }
 
 machine sum_row(raw: @[u8], r: Span) -> u64 {
     transition { _ -> walk(raw, r, 0u64, 0u64) }
 
     machine walk(raw: @[u8], r: Span, i: u64, acc: u64) -> u64 requires true {
-        let at: u64 in Wrapping = (r.s as +Wrapping) + (i as +Wrapping);
-        transition i < r.n && (at as -Wrapping) < raw.length && acc < 100000 {
-            true -> add(raw, r, i, at as -Wrapping, acc),
+        let at: u64 in |numeric_policy|::Wrapping = (r.s as + |numeric_policy|::Wrapping) + (i as + |numeric_policy|::Wrapping);
+        transition i < r.n && (at as - |numeric_policy|::Wrapping) < raw.length && acc < 100000 {
+            true -> add(raw, r, i, at as - |numeric_policy|::Wrapping, acc),
             false -> acc,
         }
     }
 
     machine add(raw: @[u8], r: Span, i: u64, at: u64, acc: u64) -> u64
     requires at < raw.length && acc < 100000 {
-        let next: u64 in Wrapping = (i as +Wrapping) + (r.step as +Wrapping);
-        let total: u64 in Wrapping = (acc as +Wrapping) + ((raw[at] as u64) as +Wrapping);
-        transition { _ -> walk(raw, r, next as -Wrapping, total as -Wrapping) }
+        let next: u64 in |numeric_policy|::Wrapping = (i as + |numeric_policy|::Wrapping) + (r.step as + |numeric_policy|::Wrapping);
+        let total: u64 in |numeric_policy|::Wrapping = (acc as + |numeric_policy|::Wrapping) + ((raw[at] as u64) as + |numeric_policy|::Wrapping);
+        transition { _ -> walk(raw, r, next as - |numeric_policy|::Wrapping, total as - |numeric_policy|::Wrapping) }
     }
 }
 

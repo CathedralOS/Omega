@@ -1,6 +1,7 @@
 // Expected exit: 0
 // A consuming recoverable result restores its exact borrowed place and preserves disjoint storage.
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Token [linear] dropped by drop_token { value: u64; }
 machine drop_token(token: Token) { let Token { value as _ } = move token; }
 data Outcome { case Success(token: Token); case Failure(token: Token); }
@@ -13,7 +14,7 @@ machine attempt(token: Token, succeed: bool, observed: u64) -> Outcome {
     machine success(token: Token) -> Outcome {
         let value: u64 = token.value;
         |drop|::drop(token);
-        Outcome::Success { token: Token { value: ((value as +Wrapping) + 1) as u64 } }
+        Outcome::Success { token: Token { value: ((value as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping } }
     }
 }
 machine recover(outcome: Outcome) -> Token {

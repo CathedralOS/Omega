@@ -9,6 +9,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Packet [carry(
     suspension: allowed,
     cpu: any,
@@ -38,7 +39,7 @@ data Envelope [carry(
 }
 
 data Main {
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

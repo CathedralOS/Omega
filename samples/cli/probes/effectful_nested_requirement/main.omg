@@ -1,6 +1,7 @@
 // An effectful call may sit as the argument of a requires-bearing call: the
 // writes to `counter` complete before `accept`'s requires is judged.
-data Counter { hits: u32 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Counter { hits: u32 in |numeric_policy|::Wrapping; }
 machine produce(value: u32, counter: @mutable Counter) -> u32
 requires value <= 20
 ensures result <= 20 {

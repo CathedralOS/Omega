@@ -3,16 +3,17 @@
 //
 // Reject control: k <= 4 allows index + 1 == 5 out of bounds for length 5.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 const LIMIT: u64 = 4;
 
 data Main requires 0 <= k, k <= LIMIT {
-    arr: [i32 in Wrapping; 5];
+    arr: [i32 in |numeric_policy|::Wrapping; 5];
     k: u64;
-    r: i32 in Wrapping;
-    hits: i32 in Wrapping;
+    r: i32 in |numeric_policy|::Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
-machine read(main: @Main) -> i32 in Wrapping
+machine read(main: @Main) -> i32 in |numeric_policy|::Wrapping
 requires true
 {
     main.arr[main.k + 1]

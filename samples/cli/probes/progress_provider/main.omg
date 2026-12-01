@@ -10,6 +10,7 @@
 
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data SchedulerHandle [copy] { identity: u64; }
 
 public domain SchedulerHandle::WeakFair
@@ -28,13 +29,13 @@ public data SchedulerProvider { grant: address; notify: address; }
 
 data Main {
     provider: SchedulerProvider;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine run_main(main: @mutable Main)
 reaches Scheduler
 {
-    main.hits = 1i32 as +Wrapping;
+    main.hits = 1i32 as + |numeric_policy|::Wrapping;
     Scheduler::notify(@main.provider, 65);
 }
 

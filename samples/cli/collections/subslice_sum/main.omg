@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // Subslice sum: subslices + indexing combined with a loop-like dispatch chain.
 //
@@ -26,34 +27,34 @@ use {system}/console.omg;
 data Adder {}
 
 data Main {
-    arr: [i32 in Wrapping; 6];
+    arr: [i32 in |numeric_policy|::Wrapping; 6];
     adder: Adder;
     pause: [u8; 256];
 }
 
 // Looping value-returning machine: acc + s[0] at each step, recurse on s[1..].
-machine walk(s: @[i32 in Wrapping], acc: i32 in Wrapping) -> i32
+machine walk(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32
 terminates by s -> Slice::Length
 {
     transition s.length > 0 {
         true -> walk(s[1..], acc + s[0]),
-        false -> (acc as i32)
+        false -> (acc as - |numeric_policy|::Wrapping)
     }
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("subslice_sum: shrinking-window recursion sums [3, 7, 12, 18, 5, 25]");
     // Initialize the array.
-    main.arr[0] = 3i32 as +Wrapping;
-    main.arr[1] = 7i32 as +Wrapping;
-    main.arr[2] = 12i32 as +Wrapping;
-    main.arr[3] = 18i32 as +Wrapping;
-    main.arr[4] = 5i32 as +Wrapping;
-    main.arr[5] = 25i32 as +Wrapping;
+    main.arr[0] = 3i32 as + |numeric_policy|::Wrapping;
+    main.arr[1] = 7i32 as + |numeric_policy|::Wrapping;
+    main.arr[2] = 12i32 as + |numeric_policy|::Wrapping;
+    main.arr[3] = 18i32 as + |numeric_policy|::Wrapping;
+    main.arr[4] = 5i32 as + |numeric_policy|::Wrapping;
+    main.arr[5] = 25i32 as + |numeric_policy|::Wrapping;
 
     // Sum all 6 elements via shrinking-window recursion: 3+7+12+18+5+25 = 70.
-    let s: @[i32 in Wrapping] = @main.arr[..];
-    let t: i32 = walk(s, 0i32 as +Wrapping);
+    let s: @[i32 in |numeric_policy|::Wrapping] = @main.arr[..];
+    let t: i32 = walk(s, 0i32 as + |numeric_policy|::Wrapping);
 
     transition t == 70 {
         true -> blocks? good(main),

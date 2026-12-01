@@ -11,6 +11,7 @@
 //     arm's contributed equality.
 //   * `hits` records the reached arm.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Interval
     requires (self in Interval::Empty) || ((self in Interval::Point) && (self.lo == self.hi))
 {
@@ -21,7 +22,7 @@ data Interval
 data Main {
     interval: Interval;
     left_guard: u64; width: u64; right_guard: u64;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine run_main(main: @mutable Main) crashes? Trap {

@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data ItemKind [copy] {
     case RustedDagger;
     case CrackedBuckler;
@@ -8,11 +9,11 @@ data ItemKind [copy] {
 
 data InventoryItem [copy] {
     kind: ItemKind;
-    count: u32 in Wrapping;
+    count: u32 in |numeric_policy|::Wrapping;
 }
 
 data Inventory [copy] {
     items: [InventoryItem; 32];
-    item_count: u64 in Wrapping;
-    gold: u32 in Wrapping;
+    item_count: u64 in |numeric_policy|::Wrapping;
+    gold: u32 in |numeric_policy|::Wrapping;
 }

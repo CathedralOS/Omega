@@ -94,6 +94,12 @@ pub(crate) const fn operator_spelling_tag(spelling: OperatorSpelling) -> u8 {
         OperatorSpelling::GreaterEqual => 10,
         OperatorSpelling::Index => 11,
         OperatorSpelling::Range => 12,
+        OperatorSpelling::BitAnd => 13,
+        OperatorSpelling::BitOr => 14,
+        OperatorSpelling::BitXor => 15,
+        OperatorSpelling::BitNot => 16,
+        OperatorSpelling::ShiftLeft => 17,
+        OperatorSpelling::ShiftRight => 18,
     }
 }
 
@@ -112,6 +118,12 @@ pub(crate) const fn operator_spelling_name(spelling: OperatorSpelling) -> &'stat
         OperatorSpelling::GreaterEqual => "greater_equal",
         OperatorSpelling::Index => "index",
         OperatorSpelling::Range => "range",
+        OperatorSpelling::BitAnd => "bit_and",
+        OperatorSpelling::BitOr => "bit_or",
+        OperatorSpelling::BitXor => "bit_xor",
+        OperatorSpelling::BitNot => "bit_not",
+        OperatorSpelling::ShiftLeft => "shift_left",
+        OperatorSpelling::ShiftRight => "shift_right",
     }
 }
 

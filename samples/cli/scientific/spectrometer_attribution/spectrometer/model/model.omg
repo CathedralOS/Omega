@@ -1,7 +1,8 @@
 // Fixed capacities bound memory and work: sixteen bins and four reference lines.
 // Zero initialization means no open region and no matching candidates.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Spectrometer {
-    raw: [i32 in Wrapping; 27];
+    raw: [i32 in |numeric_policy|::Wrapping; 27];
     spectrum: Spectrum;
     regions: Regions;
 }
@@ -17,18 +18,18 @@ public data Spectrum {
     tolerance: f64;
 }
 public data Regions {
-    starts: [i32 in Wrapping; 8];
-    ends: [i32 in Wrapping; 8];
+    starts: [i32 in |numeric_policy|::Wrapping; 8];
+    ends: [i32 in |numeric_policy|::Wrapping; 8];
     area_fifteenths: [f64; 8];
     moment_fifteenths: [f64; 8];
     centroids: [f64; 8];
-    candidates: [i32 in Wrapping; 8];
-    nearest: [i32 in Wrapping; 8];
-    count: i32 in Wrapping;
+    candidates: [i32 in |numeric_policy|::Wrapping; 8];
+    nearest: [i32 in |numeric_policy|::Wrapping; 8];
+    count: i32 in |numeric_policy|::Wrapping;
     open: bool;
 }
 public data IntegerRead {
     case Invalid;
     case End;
-    case Value(value: i32 in Wrapping);
+    case Value(value: i32 in |numeric_policy|::Wrapping);
 }

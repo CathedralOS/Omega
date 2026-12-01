@@ -4,8 +4,8 @@ machine mul(x: i13, y: i13) -> i13 { x *% y }
 machine bits(x: u13, y: u13) -> u13 { (x & y) ^ (x | y) }
 machine invert(x: u13) -> u13 { ~x }
 machine invert_signed(x: i13) -> i13 { ~x }
-machine quotient(x: i13) -> i13 { ((x as +Wrapping) / -1i13) as -Wrapping }
-machine remainder(x: u13) -> u13 { ((x as +Wrapping) % 5u13) as -Wrapping }
+machine quotient(x: i13) -> i13 { (x /% -1i13) }
+machine remainder(x: u13) -> u13 { (x %% 5u13) }
 machine halve(x: i13) -> i13 { x / 2i13 }
 machine modulo(x: i13) -> i13 { x % 5i13 }
 

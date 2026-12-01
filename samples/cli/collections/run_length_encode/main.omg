@@ -3,6 +3,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Run-length encode -- scans the fixed 20-byte record "AAAABBBCCDDDDDEEEEEE"
 // and prints one "run: <value> x<count>" line per run boundary, then exits
 // with the number of runs (4 A, 3 B, 2 C, 5 D, 6 E = 5). Output streams
@@ -23,10 +24,10 @@ requires
 data Main {
     record: [u8; 20] in Utf8;
     i: u64;
-    runs: i32 in Wrapping;
+    runs: i32 in |numeric_policy|::Wrapping;
     b: u8;
     prev: u8;
-    count: u32 in Wrapping;
+    count: u32 in |numeric_policy|::Wrapping;
     chi: i32;
     pause: [u8; 256];
 }
@@ -35,9 +36,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     |console|::Console::write_line("run_length_encode: 20 bytes -> one line per run, exit = number of runs");
     main.record = "AAAABBBCCDDDDDEEEEEE" as +Utf8;
     main.prev = (@main.record as -Utf8)[0];
-    main.count = 1 as +Wrapping;
+    main.count = 1 as + |numeric_policy|::Wrapping;
     main.i = 1;
-    main.runs = 0 as +Wrapping;
+    main.runs = 0 as + |numeric_policy|::Wrapping;
     transition {
         _ -> blocks? step(main)
     }
@@ -69,12 +70,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write("run: ");
         |console|::Console::write_byte(|numeric_conversion|::widen_u8_to_i32(main.prev));
         |console|::Console::write(" x");
-        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.count + 48) as -Wrapping);
+        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.count + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_byte(main.chi);
         |console|::Console::write_line("");
         main.runs = main.runs + 1;
         main.prev = main.b;
-        main.count = 1 as +Wrapping;
+        main.count = 1 as + |numeric_policy|::Wrapping;
         main.i = main.i + 1;
         transition {
             _ -> blocks? step(main)
@@ -85,7 +86,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write("run: ");
         |console|::Console::write_byte(|numeric_conversion|::widen_u8_to_i32(main.prev));
         |console|::Console::write(" x");
-        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.count + 48) as -Wrapping);
+        main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.count + 48) as - |numeric_policy|::Wrapping);
         |console|::Console::write_byte(main.chi);
         |console|::Console::write_line("");
         main.runs = main.runs + 1;
@@ -97,7 +98,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine finish(main: @mutable Main) blocks? {
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.runs as -Wrapping);
+        |process_exit|::ProcessExit::exit_process(main.runs as - |numeric_policy|::Wrapping);
     }
 }
 

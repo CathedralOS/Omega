@@ -1,29 +1,30 @@
 use planner/solver/solver.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Fixed signed four-digit objective keeps the table machine-readable. All
 // digit output is through the ordinary selected Console provider.
-public machine emit_integer(value: i32 in Wrapping) reaches |process_authority|::StandardOutput
+public machine emit_integer(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     transition value < 0 {
         true -> negative(0 - value),
         false -> positive(value)
     }
-    machine negative(value: i32 in Wrapping) {
+    machine negative(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
         transition { _ -> digits(value, 1000) }
     }
-    machine positive(value: i32 in Wrapping) {
+    machine positive(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(43);
         transition { _ -> digits(value, 1000) }
     }
-    machine digits(value: i32 in Wrapping, divisor: i32 in Wrapping)
+    machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
     requires divisor > 0
     {
-        let digit: i32 in Wrapping = value / divisor % 10 + 48;
-        |console|::Console::write_byte(digit as i32);
+        let digit: i32 in |numeric_policy|::Wrapping = value / divisor % 10 + 48;
+        |console|::Console::write_byte(digit as - |numeric_policy|::Wrapping);
         transition divisor >= 10 {
             true -> digits(value, divisor / 10),
             false -> finish()
@@ -43,8 +44,8 @@ invokes |console|::Console
         }
     }
     machine write_cell(plan: @|solver|::TransportPlan, index: u64) {
-        let digit: i32 in Wrapping = (plan.shipments[index] as i32 +Wrapping) + 48;
-        |console|::Console::write_byte(digit as i32);
+        let digit: i32 in |numeric_policy|::Wrapping = (plan.shipments[index] as i32 + |numeric_policy|::Wrapping) + 48;
+        |console|::Console::write_byte(digit as - |numeric_policy|::Wrapping);
         transition index % 3 == 2 {
             true -> newline(plan, index),
             false -> space(plan, index)

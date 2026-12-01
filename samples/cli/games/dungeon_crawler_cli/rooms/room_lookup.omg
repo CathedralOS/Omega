@@ -1,6 +1,7 @@
 use rooms/map.omg;
 use rooms/rooms.omg;
 use text/buffer.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data RoomLookup {
 }
@@ -15,7 +16,7 @@ ensures
     let rooms: @[|rooms|::Room] = @level.rooms[..];
 
     transition level.room_count > 0 {
-        true -> find_room_at(rooms, level.room_count, cell, out_room, 0u64 as +Wrapping),
+        true -> find_room_at(rooms, level.room_count, cell, out_room, 0u64 as + |numeric_policy|::Wrapping),
         false -> {}
     }
 
@@ -24,17 +25,17 @@ ensures
         room_count: u64,
         cell: |map|::CellId,
         out_room: @mutable |rooms|::Room,
-        index: u64 in Wrapping)
+        index: u64 in |numeric_policy|::Wrapping)
     requires room_count <= 16, index < 16, rooms.length == 16
     {
-        let found: bool = rooms[index as -Wrapping].cell == cell;
-        let next_index: u64 in Wrapping = index + 1;
+        let found: bool = rooms[index as - |numeric_policy|::Wrapping].cell == cell;
+        let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
         let has_next: bool = next_index < room_count;
 
         // A level holds at most 16 rooms, so `next_index < 16` whenever
         // has_next holds; the conjunct admits it into the index contract.
         transition {
-            found -> apply_room(rooms[index as -Wrapping], out_room),
+            found -> apply_room(rooms[index as - |numeric_policy|::Wrapping], out_room),
             has_next && next_index < 16 -> find_room_at(rooms, room_count, cell, out_room, next_index),
             _ -> {}
         }
@@ -69,7 +70,7 @@ machine find_room_mut(level: @mutable |rooms|::Level,
     let rooms: @mutable [|rooms|::Room] = @mutable level.rooms[..];
 
     transition level.room_count > 0 {
-        true -> find_room_mut_at(rooms, level.room_count, cell, 0u64 as +Wrapping),
+        true -> find_room_mut_at(rooms, level.room_count, cell, 0u64 as + |numeric_policy|::Wrapping),
         false -> @mutable rooms[0]
     }
 
@@ -77,15 +78,15 @@ machine find_room_mut(level: @mutable |rooms|::Level,
     machine find_room_mut_at(rooms: @mutable [|rooms|::Room],
         room_count: u64,
         cell: |map|::CellId,
-        index: u64 in Wrapping) -> @mutable |rooms|::Room
+        index: u64 in |numeric_policy|::Wrapping) -> @mutable |rooms|::Room
     requires room_count <= 16, index < 16, rooms.length == 16
     {
-        let found: bool = rooms[index as -Wrapping].cell == cell;
-        let next_index: u64 in Wrapping = index + 1;
+        let found: bool = rooms[index as - |numeric_policy|::Wrapping].cell == cell;
+        let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
         let has_next: bool = next_index < room_count;
 
         transition {
-            found -> @mutable rooms[index as -Wrapping],
+            found -> @mutable rooms[index as - |numeric_policy|::Wrapping],
             has_next && next_index < 16 -> find_room_mut_at(rooms, room_count, cell, next_index),
             _ -> @mutable rooms[0]
         }

@@ -5,6 +5,7 @@ use demography/report/report.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // The ordinary sample harness supplies empty stdin; reject that input honestly.
 // Expected exit: 2.
 // Expected output contains: ERROR invalid input
@@ -36,16 +37,16 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine invalid() { |console|::Console::write_line("ERROR invalid input"); |process_exit|::ProcessExit::exit_process(2); }
-    machine forecast(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in Wrapping) {
+    machine forecast(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in |numeric_policy|::Wrapping) {
         |console|::Console::write_line("year,newborn,juvenile,adult,total,births,deaths,migration");
-        let initial: |model|::Balance = |model|::Balance { births: 0i64 as +Wrapping, deaths: 0i64 as +Wrapping, migration: 0i64 as +Wrapping, before: |model|::total(@census), after: |model|::total(@census) };
-        |report|::row(0i64 as +Wrapping, @census, @initial);
-        transition { _ -> cycle(census, schedule, steps, 0i64 as +Wrapping) }
+        let initial: |model|::Balance = |model|::Balance { births: 0i64 as + |numeric_policy|::Wrapping, deaths: 0i64 as + |numeric_policy|::Wrapping, migration: 0i64 as + |numeric_policy|::Wrapping, before: |model|::total(@census), after: |model|::total(@census) };
+        |report|::row(0i64 as + |numeric_policy|::Wrapping, @census, @initial);
+        transition { _ -> cycle(census, schedule, steps, 0i64 as + |numeric_policy|::Wrapping) }
     }
-    machine cycle(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in Wrapping, year: i64 in Wrapping) {
+    machine cycle(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in |numeric_policy|::Wrapping, year: i64 in |numeric_policy|::Wrapping) {
         transition year < steps { true -> step(census, schedule, steps, year), false -> done() }
     }
-    machine step(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in Wrapping, year: i64 in Wrapping) {
+    machine step(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in |numeric_policy|::Wrapping, year: i64 in |numeric_policy|::Wrapping) {
         let mutable next: |model|::Census = census;
         let balance: |model|::Balance = |model|::advance(@mutable next, @schedule);
         transition |model|::valid_census(@next) && balance.after == balance.before + balance.births - balance.deaths + balance.migration {
@@ -53,7 +54,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> infeasible()
         }
     }
-    machine publish(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in Wrapping, year: i64 in Wrapping, balance: |model|::Balance) {
+    machine publish(census: |model|::Census, schedule: |model|::Schedule, steps: i64 in |numeric_policy|::Wrapping, year: i64 in |numeric_policy|::Wrapping, balance: |model|::Balance) {
         |report|::row(year, @census, @balance);
         transition { _ -> cycle(census, schedule, steps, year) }
     }

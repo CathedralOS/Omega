@@ -1,5 +1,6 @@
 // An affine case temporary retains zero common fields and ordered payload/common values through its shared consumer, then follows its normal cleanup edge.
 // Expected exit: 0
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Bonus [copy] { value: u64; }
 data Event {
     omitted: u64;
@@ -10,7 +11,7 @@ data Event {
 }
 
 machine tick(count: @mutable u64) -> Bonus {
-    $count = (($count as u64 +Wrapping) + 1) as u64;
+    $count = (($count as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     Bonus { value: $count }
 }
 

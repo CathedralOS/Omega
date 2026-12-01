@@ -13,6 +13,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 trait Sink<S, T> {
     machine put(sink: @mutable S, value: T);
 }
@@ -32,17 +33,17 @@ machine counter_put(counter: @mutable Counter, value: i32) satisfies Sink<Counte
     counter.value = value;
 }
 
-data Main { counter: Counter; hits: i32 in Wrapping; }
+data Main { counter: Counter; hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     counter_put(@mutable main.counter, 7);
     transition main.counter.value == 7 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

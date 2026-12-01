@@ -13,6 +13,7 @@
 // Compile-check this probe with its bundled system dependency.
 
 use {omega}/language/core/format_lineage.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data CounterDisk {
 }
@@ -45,10 +46,10 @@ machine network_counter_v1_to_current(
     out.timestamp = 1;
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let old: CounterV1 = CounterV1 { counter: 9 };
     let mutable migrated: Counter;
     counter_v1_to_current(old, @mutable migrated);
@@ -56,8 +57,8 @@ machine exercise(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

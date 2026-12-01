@@ -1,5 +1,6 @@
 
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Token [linear] dropped by drop_token { value: u64; }
 machine drop_token(token: Token) {
     let { value } = move token;
@@ -15,7 +16,7 @@ machine change(token: Token, increment: bool) -> Choice {
     machine replace(token: Token) -> Choice {
         let value: u64 = token.value;
         |drop|::drop(token);
-        Choice::Success { token: Token { value: ((value as +Wrapping) + 1) as u64 } }
+        Choice::Success { token: Token { value: ((value as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping } }
     }
 }
 

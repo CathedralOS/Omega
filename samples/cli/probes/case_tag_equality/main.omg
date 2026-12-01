@@ -13,6 +13,7 @@
 // provider.
 
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Command {
     case None;
     case Move(dx: i32);
@@ -22,7 +23,7 @@ CommandEquality satisfies Equatable<Command> { }
 
 data Main {
     cmd: Command;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

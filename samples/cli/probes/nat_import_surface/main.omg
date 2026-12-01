@@ -10,17 +10,18 @@
 // ProcessExit provider.
 
 use {omega}/language/core/nat.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 machine relay(total: |nat|::Nat, used: |nat|::Nat) -> |nat|::Nat {
     transition { _ -> (total) }
 }
 
 data Main {
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (1i32) as +Wrapping;
+    main.hits = (1i32) as + |numeric_policy|::Wrapping;
 }
 
 // The entry owns ordinary local state; selection supplies no context.

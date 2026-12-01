@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Streaming FIPS 180-4 SHA-256 over arbitrary request byte spans (up to 65,536 bytes).
 
 public data Digest32 [copy] {
@@ -15,8 +16,8 @@ public data Sha256Ctx {
 machine rotr32(x: u32, n: u8) -> u32
 requires n >= 1, n < 32 {
     let r: u32 = x >> n;
-    let xw: u32 in Wrapping = x as +Wrapping;
-    let lw: u32 in Wrapping = xw << (32 - n);
+    let xw: u32 in |numeric_policy|::Wrapping = x as +Wrapping;
+    let lw: u32 in |numeric_policy|::Wrapping = xw << (32 - n);
     r | (lw as -Wrapping)
 }
 
@@ -80,7 +81,7 @@ terminates?
         let wm2: u32  = ctx.w[i - 2];
         let s0: u32 = rotr32(wm15, 7) ^ rotr32(wm15, 18) ^ (wm15 >> 3);
         let s1: u32 = rotr32(wm2, 17) ^ rotr32(wm2, 19) ^ (wm2 >> 10);
-        let sum: u32 in Wrapping = (ctx.w[i - 16] as +Wrapping) + (s0 as +Wrapping) + (ctx.w[i - 7] as +Wrapping) + (s1 as +Wrapping);
+        let sum: u32 in |numeric_policy|::Wrapping = (ctx.w[i - 16] as +Wrapping) + (s0 as +Wrapping) + (ctx.w[i - 7] as +Wrapping) + (s1 as +Wrapping);
         ctx.w[i] = sum as -Wrapping;
         transition { _ -> expand_w(ctx, i + 1) }
     }
@@ -95,12 +96,12 @@ terminates?
     terminates? {
         let s1: u32 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
         let ch: u32 = (e & f) ^ ((~e) & g);
-        let t1: u32 in Wrapping = (hh as +Wrapping) + (s1 as +Wrapping) + (ch as +Wrapping) + (sha256_k(i) as +Wrapping) + (ctx.w[i] as +Wrapping);
+        let t1: u32 in |numeric_policy|::Wrapping = (hh as +Wrapping) + (s1 as +Wrapping) + (ch as +Wrapping) + (sha256_k(i) as +Wrapping) + (ctx.w[i] as +Wrapping);
         let s0: u32 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
         let maj: u32 = (a & b) ^ (a & c) ^ (b & c);
-        let t2: u32 in Wrapping = (s0 as +Wrapping) + (maj as +Wrapping);
-        let nd: u32 in Wrapping = (d as +Wrapping) + t1;
-        let na: u32 in Wrapping = t1 + t2;
+        let t2: u32 in |numeric_policy|::Wrapping = (s0 as +Wrapping) + (maj as +Wrapping);
+        let nd: u32 in |numeric_policy|::Wrapping = (d as +Wrapping) + t1;
+        let na: u32 in |numeric_policy|::Wrapping = t1 + t2;
         transition { _ -> rounds(ctx, i + 1, na as -Wrapping, a, b, c, nd as -Wrapping, e, f, g) }
     }
     machine finish(ctx: @mutable Sha256Ctx, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) {

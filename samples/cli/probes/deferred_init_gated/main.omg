@@ -10,6 +10,7 @@
 //     without hiding the record from establishment.
 //
 // The entry traps if the local or the zero-filled record has the wrong value.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Session requires retries <= 3 {
     retries: u64;
     score: i32;
@@ -19,8 +20,8 @@ data Registry { session: Session; }
 
 machine deferred_init_gated() crashes? Trap {
     let registry: Registry = Registry { .. };
-    let mutable total: i32 in Wrapping;
-    total = 10i32 as +Wrapping;
+    let mutable total: i32 in |numeric_policy|::Wrapping;
+    total = 10i32 as + |numeric_policy|::Wrapping;
     total += 60;
     transition total == 70 && registry.session.retries == 0 && registry.session.score == 0 {
         true -> done(),

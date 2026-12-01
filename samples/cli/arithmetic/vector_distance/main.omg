@@ -3,6 +3,7 @@ use {omega}/language/core/math.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Euclidean magnitude with ordinary standard-library math: for a classic
 // 3-4-5 right triangle, |(3, 4)| = sqrt(3*3 + 4*4) = sqrt(25) = 5. The legs
 // come from `abs` (distance is direction-agnostic, so a negative delta gives
@@ -36,8 +37,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     // Magnitude = sqrt(ax*ax + ay*ay) = sqrt(9 + 16) = sqrt(25) = 5.
     main.mag = |math|::sqrt_f64(main.ax * main.ax + main.ay * main.ay);
     // A named saturating conversion truncates the float, then the policy erases.
-    let converted: i32 in Saturating = |float_operations|::I32::from_f64(main.mag);
-    main.magi = converted as i32;
+    let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(main.mag);
+    main.magi = converted as - |numeric_policy|::Saturating;
 
     // A clamped display value (the magnitude pinned to a [0, 255] band, as a
     // colour or coordinate would be): clamp(5, 0, 255) = 5.

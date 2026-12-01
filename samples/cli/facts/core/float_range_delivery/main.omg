@@ -4,7 +4,8 @@
 // one, and entry contracts.
 //
 //   * machine admit(value: f64) -> f64 requires value >= 0.0 && value <= 0.5
-//   * orward(value: f64) -> f64 requires value >= 0.0 && value <= 0.25
+//   * use {omega}/language/core/numeric_policy/numeric_policy.omg;
+orward(value: f64) -> f64 requires value >= 0.0 && value <= 0.25
 //     delivers to dmit — narrower contract satisfies wider.
 //   * let bounded: f64 = value — local delivery.
 //
@@ -22,17 +23,17 @@ requires value >= 0.0 && value <= 0.25
     admit(bounded)
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) crashes? Trap {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let forwarded: f64 = forward(0.25);
     let literal: f64 = admit(0.125);
     transition forwarded == 0.25 && literal == 0.125 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
     machine fail(main: @mutable Main) { crash Trap; }
 }
 

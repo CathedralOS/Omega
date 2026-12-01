@@ -11,6 +11,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Counter { value: u64; }
 
 machine inspect() -> bool {
@@ -20,16 +21,16 @@ machine inspect() -> bool {
     value == 18446744073709551615u64 && observed == value
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) crashes? Trap {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     let correct: bool = inspect();
     transition correct {
         true -> passed(main),
         false -> failed(main)
     }
-    machine passed(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine passed(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
     machine failed(main: @mutable Main) { crash Trap; }
 }
 

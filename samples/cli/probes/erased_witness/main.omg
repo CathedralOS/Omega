@@ -12,6 +12,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Evidence { case Only; }
 data Certified {
     case Pending;
@@ -33,7 +34,7 @@ requires
 
 data Main {
     record: Certified;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

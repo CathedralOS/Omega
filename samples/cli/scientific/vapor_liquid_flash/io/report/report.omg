@@ -3,14 +3,15 @@ use model/flash/flash.omg;
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Fifteen fractional digits; computation and displayed reconstruction are
 // separately checked against the frozen oracle. Values are nonnegative <= 1.
 machine number(value: f64) reaches |process_authority|::StandardOutput {
-    let integer: i32 in Saturating = |float_operations|::I32::from_f64(value);
-    let character: i32 in Saturating = integer + 48;
-    |console|::Console::write_byte(character as i32);
+    let integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value);
+    let character: i32 in |numeric_policy|::Saturating = integer + 48;
+    |console|::Console::write_byte(character as - |numeric_policy|::Saturating);
     |console|::Console::write_byte(46);
-    transition { _ -> digit(value - ((integer as i32) as f64), 0) }
+    transition { _ -> digit(value - ((integer as - |numeric_policy|::Saturating) as f64), 0) }
     machine digit(remainder: f64, position: u32) {
         transition position < 15 {
             true -> write(remainder, position),
@@ -19,10 +20,10 @@ machine number(value: f64) reaches |process_authority|::StandardOutput {
     }
     machine write(remainder: f64, position: u32) {
         let expanded: f64 = remainder * 10.0;
-        let integer: i32 in Saturating = |float_operations|::I32::from_f64(expanded);
-        let character: i32 in Saturating = integer + 48;
-    |console|::Console::write_byte(character as i32);
-        transition { _ -> digit(expanded - ((integer as i32) as f64), position + 1) }
+        let integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(expanded);
+        let character: i32 in |numeric_policy|::Saturating = integer + 48;
+    |console|::Console::write_byte(character as - |numeric_policy|::Saturating);
+        transition { _ -> digit(expanded - ((integer as - |numeric_policy|::Saturating) as f64), position + 1) }
     }
     machine done() { }
 }

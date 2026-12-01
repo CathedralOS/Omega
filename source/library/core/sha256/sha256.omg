@@ -12,50 +12,51 @@
 // sets `bad` and leaves `out32` all zero.
 
 use {omega}/language/core/numeric_conversion.omg as convert;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Sha256 {
     bad: bool;
-    h: [u32 in Wrapping; 8];
-    w: [u32 in Wrapping; 64];
+    h: [u32 in |numeric_policy|::Wrapping; 8];
+    w: [u32 in |numeric_policy|::Wrapping; 64];
     block: [u8; 64];
     msg: [u8; 8192];
     tail: [u8; 128];
     out32: [u8; 32];
-    i: u64 in Wrapping;
-    j0: u64 in Wrapping;
-    j1: u64 in Wrapping;
-    j2: u64 in Wrapping;
-    j3: u64 in Wrapping;
-    e0: u64 in Wrapping;
-    e1: u64 in Wrapping;
-    e2: u64 in Wrapping;
-    e3: u64 in Wrapping;
-    o0: u64 in Wrapping;
-    o1: u64 in Wrapping;
-    o2: u64 in Wrapping;
-    o3: u64 in Wrapping;
-    q0: u64 in Wrapping;
-    q2: u64 in Wrapping;
-    w0: u64 in Wrapping;
-    p0: u64 in Wrapping;
-    base: u64 in Wrapping;
-    msg_n: u64 in Wrapping;
-    tail_n: u64 in Wrapping;
-    block_i: u64 in Wrapping;
-    bit_len: u64 in Wrapping;
-    a: u32 in Wrapping;
-    b: u32 in Wrapping;
-    c: u32 in Wrapping;
-    d: u32 in Wrapping;
-    e: u32 in Wrapping;
-    f: u32 in Wrapping;
-    g: u32 in Wrapping;
-    hh: u32 in Wrapping;
+    i: u64 in |numeric_policy|::Wrapping;
+    j0: u64 in |numeric_policy|::Wrapping;
+    j1: u64 in |numeric_policy|::Wrapping;
+    j2: u64 in |numeric_policy|::Wrapping;
+    j3: u64 in |numeric_policy|::Wrapping;
+    e0: u64 in |numeric_policy|::Wrapping;
+    e1: u64 in |numeric_policy|::Wrapping;
+    e2: u64 in |numeric_policy|::Wrapping;
+    e3: u64 in |numeric_policy|::Wrapping;
+    o0: u64 in |numeric_policy|::Wrapping;
+    o1: u64 in |numeric_policy|::Wrapping;
+    o2: u64 in |numeric_policy|::Wrapping;
+    o3: u64 in |numeric_policy|::Wrapping;
+    q0: u64 in |numeric_policy|::Wrapping;
+    q2: u64 in |numeric_policy|::Wrapping;
+    w0: u64 in |numeric_policy|::Wrapping;
+    p0: u64 in |numeric_policy|::Wrapping;
+    base: u64 in |numeric_policy|::Wrapping;
+    msg_n: u64 in |numeric_policy|::Wrapping;
+    tail_n: u64 in |numeric_policy|::Wrapping;
+    block_i: u64 in |numeric_policy|::Wrapping;
+    bit_len: u64 in |numeric_policy|::Wrapping;
+    a: u32 in |numeric_policy|::Wrapping;
+    b: u32 in |numeric_policy|::Wrapping;
+    c: u32 in |numeric_policy|::Wrapping;
+    d: u32 in |numeric_policy|::Wrapping;
+    e: u32 in |numeric_policy|::Wrapping;
+    f: u32 in |numeric_policy|::Wrapping;
+    g: u32 in |numeric_policy|::Wrapping;
+    hh: u32 in |numeric_policy|::Wrapping;
 }
 
 // The round constant for round `i`. SHA-256 has exactly 64 rounds, so the
 // caller must prove `i < 64`; there is no fallback constant for a bad index.
-machine sha256_round_k(i: u64 in Wrapping) -> u32 in Wrapping
+machine sha256_round_k(i: u64 in |numeric_policy|::Wrapping) -> u32 in |numeric_policy|::Wrapping
 requires i < 64
 {
     // First 32 bits of the fractional parts of the cube roots of the
@@ -78,24 +79,24 @@ requires i < 64
         1955562222, 2024104815, 2227730452, 2361852424,
         2428436474, 2756734187, 3204031479, 3329325298
     ];
-    table[i as u64] as +Wrapping
+    table[i as - |numeric_policy|::Wrapping] as + |numeric_policy|::Wrapping
 }
 
 machine reset(sha256: @mutable Sha256) {
-    sha256.h[0] = 1779033703u32 as +Wrapping;
-    sha256.h[1] = 3144134277u32 as +Wrapping;
-    sha256.h[2] = 1013904242u32 as +Wrapping;
-    sha256.h[3] = 2773480762u32 as +Wrapping;
-    sha256.h[4] = 1359893119u32 as +Wrapping;
-    sha256.h[5] = 2600822924u32 as +Wrapping;
-    sha256.h[6] = 528734635u32 as +Wrapping;
-    sha256.h[7] = 1541459225u32 as +Wrapping;
+    sha256.h[0] = 1779033703u32 as + |numeric_policy|::Wrapping;
+    sha256.h[1] = 3144134277u32 as + |numeric_policy|::Wrapping;
+    sha256.h[2] = 1013904242u32 as + |numeric_policy|::Wrapping;
+    sha256.h[3] = 2773480762u32 as + |numeric_policy|::Wrapping;
+    sha256.h[4] = 1359893119u32 as + |numeric_policy|::Wrapping;
+    sha256.h[5] = 2600822924u32 as + |numeric_policy|::Wrapping;
+    sha256.h[6] = 528734635u32 as + |numeric_policy|::Wrapping;
+    sha256.h[7] = 1541459225u32 as + |numeric_policy|::Wrapping;
 }
 
 // Fill `block` from `msg[base .. base+64]`; the chunk_check guard has already
 // established `base + 64 <= msg_n`.
 machine stage_block(sha256: @mutable Sha256) {
-    sha256.i = 0u64 as +Wrapping;
+    sha256.i = 0u64 as + |numeric_policy|::Wrapping;
     transition { _ -> copy(sha256, 64u64) }
 
     machine copy(sha256: @mutable Sha256, remaining: u64)
@@ -118,7 +119,7 @@ machine stage_block(sha256: @mutable Sha256) {
     machine apply(sha256: @mutable Sha256, remaining: u64)
     requires sha256.p0 < 8192, sha256.q0 < 64, remaining > 0u64
     terminates by remaining {
-        sha256.block[sha256.q0 as u64] = sha256.msg[sha256.p0 as u64];
+        sha256.block[sha256.q0 as - |numeric_policy|::Wrapping] = sha256.msg[sha256.p0 as - |numeric_policy|::Wrapping];
         sha256.i = sha256.i + 1;
         transition { _ -> copy(sha256, remaining - 1u64) }
     }
@@ -131,7 +132,7 @@ machine stage_block(sha256: @mutable Sha256) {
 
 // Compress the staged `block`.
 machine compress(sha256: @mutable Sha256) {
-    sha256.i = 0u64 as +Wrapping;
+    sha256.i = 0u64 as + |numeric_policy|::Wrapping;
     transition { _ -> load_w(sha256, 16u64) }
 
     machine load_w(sha256: @mutable Sha256, remaining: u64)
@@ -157,15 +158,15 @@ machine compress(sha256: @mutable Sha256) {
     machine apply_w(sha256: @mutable Sha256, remaining: u64)
     requires sha256.j0 < 64, sha256.j1 < 64, sha256.j2 < 64, sha256.j3 < 64, sha256.w0 < 64, remaining > 0u64
     terminates by remaining {
-        sha256.w[sha256.w0 as u64] = ((sha256.block[sha256.j0 as u64] as u32 +Wrapping) << 24)
-            | ((sha256.block[sha256.j1 as u64] as u32 +Wrapping) << 16)
-            | ((sha256.block[sha256.j2 as u64] as u32 +Wrapping) << 8)
-            | (sha256.block[sha256.j3 as u64] as u32 +Wrapping);
+        sha256.w[sha256.w0 as - |numeric_policy|::Wrapping] = ((sha256.block[sha256.j0 as - |numeric_policy|::Wrapping] as u32 + |numeric_policy|::Wrapping) << 24)
+            | ((sha256.block[sha256.j1 as - |numeric_policy|::Wrapping] as u32 + |numeric_policy|::Wrapping) << 16)
+            | ((sha256.block[sha256.j2 as - |numeric_policy|::Wrapping] as u32 + |numeric_policy|::Wrapping) << 8)
+            | (sha256.block[sha256.j3 as - |numeric_policy|::Wrapping] as u32 + |numeric_policy|::Wrapping);
         sha256.i = sha256.i + 1;
         transition { _ -> load_w(sha256, remaining - 1u64) }
     }
     machine extend(sha256: @mutable Sha256) {
-        sha256.i = 16u64 as +Wrapping;
+        sha256.i = 16u64 as + |numeric_policy|::Wrapping;
         transition { _ -> extend_loop(sha256, 48u64) }
     }
     machine extend_loop(sha256: @mutable Sha256, remaining: u64)
@@ -191,11 +192,11 @@ machine compress(sha256: @mutable Sha256) {
     machine apply_e(sha256: @mutable Sha256, remaining: u64)
     requires sha256.e0 < 64, sha256.e1 < 64, sha256.e2 < 64, sha256.e3 < 64, sha256.w0 < 64, remaining > 0u64
     terminates by remaining {
-        let x: u32 in Wrapping = sha256.w[sha256.e2 as u64];
-        let y: u32 in Wrapping = sha256.w[sha256.e3 as u64];
-        let s0: u32 in Wrapping = ((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14)) ^ (x >> 3);
-        let s1: u32 in Wrapping = ((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13)) ^ (y >> 10);
-        sha256.w[sha256.w0 as u64] = sha256.w[sha256.e0 as u64] + s0 + sha256.w[sha256.e1 as u64] + s1;
+        let x: u32 in |numeric_policy|::Wrapping = sha256.w[sha256.e2 as - |numeric_policy|::Wrapping];
+        let y: u32 in |numeric_policy|::Wrapping = sha256.w[sha256.e3 as - |numeric_policy|::Wrapping];
+        let s0: u32 in |numeric_policy|::Wrapping = ((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14)) ^ (x >> 3);
+        let s1: u32 in |numeric_policy|::Wrapping = ((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13)) ^ (y >> 10);
+        sha256.w[sha256.w0 as - |numeric_policy|::Wrapping] = sha256.w[sha256.e0 as - |numeric_policy|::Wrapping] + s0 + sha256.w[sha256.e1 as - |numeric_policy|::Wrapping] + s1;
         sha256.i = sha256.i + 1;
         transition { _ -> extend_loop(sha256, remaining - 1u64) }
     }
@@ -208,7 +209,7 @@ machine compress(sha256: @mutable Sha256) {
         sha256.f = sha256.h[5];
         sha256.g = sha256.h[6];
         sha256.hh = sha256.h[7];
-        sha256.i = 0u64 as +Wrapping;
+        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
         transition { _ -> round_loop(sha256, 64u64) }
     }
     machine round_loop(sha256: @mutable Sha256, remaining: u64)
@@ -230,15 +231,15 @@ machine compress(sha256: @mutable Sha256) {
     machine apply_r(sha256: @mutable Sha256, remaining: u64)
     requires sha256.w0 < 64, remaining > 0u64
     terminates by remaining {
-        let s1: u32 in Wrapping = ((sha256.e >> 6) | (sha256.e << 26))
+        let s1: u32 in |numeric_policy|::Wrapping = ((sha256.e >> 6) | (sha256.e << 26))
             ^ ((sha256.e >> 11) | (sha256.e << 21)) ^ ((sha256.e >> 25) | (sha256.e << 7));
-        let ch: u32 in Wrapping = sha256.g ^ (sha256.e & (sha256.f ^ sha256.g));
-        let k: u32 in Wrapping = sha256_round_k(sha256.w0);
-        let t1: u32 in Wrapping = sha256.hh + s1 + ch + k + sha256.w[sha256.w0 as u64];
-        let s0: u32 in Wrapping = ((sha256.a >> 2) | (sha256.a << 30))
+        let ch: u32 in |numeric_policy|::Wrapping = sha256.g ^ (sha256.e & (sha256.f ^ sha256.g));
+        let k: u32 in |numeric_policy|::Wrapping = sha256_round_k(sha256.w0);
+        let t1: u32 in |numeric_policy|::Wrapping = sha256.hh + s1 + ch + k + sha256.w[sha256.w0 as - |numeric_policy|::Wrapping];
+        let s0: u32 in |numeric_policy|::Wrapping = ((sha256.a >> 2) | (sha256.a << 30))
             ^ ((sha256.a >> 13) | (sha256.a << 19)) ^ ((sha256.a >> 22) | (sha256.a << 10));
-        let maj: u32 in Wrapping = (sha256.a & sha256.b) ^ (sha256.a & sha256.c) ^ (sha256.b & sha256.c);
-        let t2: u32 in Wrapping = s0 + maj;
+        let maj: u32 in |numeric_policy|::Wrapping = (sha256.a & sha256.b) ^ (sha256.a & sha256.c) ^ (sha256.b & sha256.c);
+        let t2: u32 in |numeric_policy|::Wrapping = s0 + maj;
         sha256.hh = sha256.g;
         sha256.g = sha256.f;
         sha256.f = sha256.e;
@@ -278,7 +279,7 @@ public machine digest(sha256: @mutable Sha256) {
 
     machine begin(sha256: @mutable Sha256) {
         reset(sha256);
-        sha256.base = 0u64 as +Wrapping;
+        sha256.base = 0u64 as + |numeric_policy|::Wrapping;
         transition { _ -> chunk_check(sha256, 128u64) }
     }
     machine chunk_check(sha256: @mutable Sha256, remaining: u64)
@@ -297,7 +298,7 @@ public machine digest(sha256: @mutable Sha256) {
         transition { _ -> chunk_check(sha256, remaining - 1u64) }
     }
     machine tail_begin(sha256: @mutable Sha256) {
-        sha256.i = 0u64 as +Wrapping;
+        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
         transition { _ -> tail_copy(sha256, 64u64) }
     }
     machine tail_copy(sha256: @mutable Sha256, remaining: u64)
@@ -320,7 +321,7 @@ public machine digest(sha256: @mutable Sha256) {
     machine apply_t(sha256: @mutable Sha256, remaining: u64)
     requires sha256.q2 < 128, sha256.p0 < 8192, remaining > 0u64
     terminates by remaining {
-        sha256.tail[sha256.q2 as u64] = sha256.msg[sha256.p0 as u64];
+        sha256.tail[sha256.q2 as - |numeric_policy|::Wrapping] = sha256.msg[sha256.p0 as - |numeric_policy|::Wrapping];
         sha256.i = sha256.i + 1;
         transition { _ -> tail_copy(sha256, remaining - 1u64) }
     }
@@ -340,7 +341,7 @@ public machine digest(sha256: @mutable Sha256) {
     }
     machine apply_mark(sha256: @mutable Sha256)
     requires sha256.q2 < 128 {
-        sha256.tail[sha256.q2 as u64] = 128;
+        sha256.tail[sha256.q2 as - |numeric_policy|::Wrapping] = 128;
         sha256.i = sha256.i + 1;
         transition { _ -> tail_zero(sha256, 128u64) }
     }
@@ -363,7 +364,7 @@ public machine digest(sha256: @mutable Sha256) {
     machine apply_z(sha256: @mutable Sha256, remaining: u64)
     requires sha256.q2 < 128, remaining > 0u64
     terminates by remaining {
-        sha256.tail[sha256.q2 as u64] = 0;
+        sha256.tail[sha256.q2 as - |numeric_policy|::Wrapping] = 0;
         sha256.i = sha256.i + 1;
         transition { _ -> tail_zero(sha256, remaining - 1u64) }
     }
@@ -375,15 +376,15 @@ public machine digest(sha256: @mutable Sha256) {
         }
     }
     machine len_at_56(sha256: @mutable Sha256) {
-        sha256.block_i = 56u64 as +Wrapping;
+        sha256.block_i = 56u64 as + |numeric_policy|::Wrapping;
         transition { _ -> write_len(sha256) }
     }
     machine len_at_120(sha256: @mutable Sha256) {
-        sha256.block_i = 120u64 as +Wrapping;
+        sha256.block_i = 120u64 as + |numeric_policy|::Wrapping;
         transition { _ -> write_len(sha256) }
     }
     machine write_len(sha256: @mutable Sha256) {
-        sha256.i = 0u64 as +Wrapping;
+        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
         transition { _ -> write_len_loop(sha256, 8u64) }
     }
     machine write_len_loop(sha256: @mutable Sha256, remaining: u64)
@@ -406,12 +407,12 @@ public machine digest(sha256: @mutable Sha256) {
     machine apply_l(sha256: @mutable Sha256, remaining: u64)
     requires sha256.q0 < 128, sha256.q2 <= 56, remaining > 0u64
     terminates by remaining {
-        sha256.tail[sha256.q0 as u64] = |convert|::narrow_u64_to_u8_wrapping((sha256.bit_len >> sha256.q2) as u64);
+        sha256.tail[sha256.q0 as - |numeric_policy|::Wrapping] = |convert|::narrow_u64_to_u8_wrapping((sha256.bit_len >> sha256.q2) as - |numeric_policy|::Wrapping);
         sha256.i = sha256.i + 1;
         transition { _ -> write_len_loop(sha256, remaining - 1u64) }
     }
     machine tail_blocks(sha256: @mutable Sha256) {
-        sha256.i = 0u64 as +Wrapping;
+        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
         transition { _ -> stage_first(sha256, 64u64) }
     }
     machine stage_first(sha256: @mutable Sha256, remaining: u64)
@@ -434,7 +435,7 @@ public machine digest(sha256: @mutable Sha256) {
     machine apply_f(sha256: @mutable Sha256, remaining: u64)
     requires sha256.q0 < 64, sha256.q2 < 128, remaining > 0u64
     terminates by remaining {
-        sha256.block[sha256.q0 as u64] = sha256.tail[sha256.q2 as u64];
+        sha256.block[sha256.q0 as - |numeric_policy|::Wrapping] = sha256.tail[sha256.q2 as - |numeric_policy|::Wrapping];
         sha256.i = sha256.i + 1;
         transition { _ -> stage_first(sha256, remaining - 1u64) }
     }
@@ -446,7 +447,7 @@ public machine digest(sha256: @mutable Sha256) {
         }
     }
     machine stage_second(sha256: @mutable Sha256) {
-        sha256.i = 0u64 as +Wrapping;
+        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
         transition { _ -> stage_second_loop(sha256, 64u64) }
     }
     machine stage_second_loop(sha256: @mutable Sha256, remaining: u64)
@@ -469,7 +470,7 @@ public machine digest(sha256: @mutable Sha256) {
     machine apply_s(sha256: @mutable Sha256, remaining: u64)
     requires sha256.q0 < 64, sha256.q2 < 128, remaining > 0u64
     terminates by remaining {
-        sha256.block[sha256.q0 as u64] = sha256.tail[sha256.q2 as u64];
+        sha256.block[sha256.q0 as - |numeric_policy|::Wrapping] = sha256.tail[sha256.q2 as - |numeric_policy|::Wrapping];
         sha256.i = sha256.i + 1;
         transition { _ -> stage_second_loop(sha256, remaining - 1u64) }
     }
@@ -486,7 +487,7 @@ public machine digest(sha256: @mutable Sha256) {
         }
     }
     machine write_begin(sha256: @mutable Sha256) {
-        sha256.i = 0u64 as +Wrapping;
+        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
         transition { _ -> write_loop(sha256, 8u64) }
     }
     machine write_loop(sha256: @mutable Sha256, remaining: u64)
@@ -512,11 +513,11 @@ public machine digest(sha256: @mutable Sha256) {
     machine apply_o(sha256: @mutable Sha256, remaining: u64)
     requires sha256.o0 < 32, sha256.o1 < 32, sha256.o2 < 32, sha256.o3 < 32, sha256.w0 < 8, remaining > 0u64
     terminates by remaining {
-        let word: u32 in Wrapping = sha256.h[sha256.w0 as u64];
-        sha256.out32[sha256.o0 as u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 24) as u32);
-        sha256.out32[sha256.o1 as u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 16) as u32);
-        sha256.out32[sha256.o2 as u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 8) as u32);
-        sha256.out32[sha256.o3 as u64] = |convert|::narrow_u32_to_u8_wrapping(word as u32);
+        let word: u32 in |numeric_policy|::Wrapping = sha256.h[sha256.w0 as - |numeric_policy|::Wrapping];
+        sha256.out32[sha256.o0 as - |numeric_policy|::Wrapping] = |convert|::narrow_u32_to_u8_wrapping((word >> 24) as - |numeric_policy|::Wrapping);
+        sha256.out32[sha256.o1 as - |numeric_policy|::Wrapping] = |convert|::narrow_u32_to_u8_wrapping((word >> 16) as - |numeric_policy|::Wrapping);
+        sha256.out32[sha256.o2 as - |numeric_policy|::Wrapping] = |convert|::narrow_u32_to_u8_wrapping((word >> 8) as - |numeric_policy|::Wrapping);
+        sha256.out32[sha256.o3 as - |numeric_policy|::Wrapping] = |convert|::narrow_u32_to_u8_wrapping(word as - |numeric_policy|::Wrapping);
         sha256.i = sha256.i + 1;
         transition { _ -> write_loop(sha256, remaining - 1u64) }
     }
@@ -527,7 +528,7 @@ public machine digest(sha256: @mutable Sha256) {
     }
     machine refuse(sha256: @mutable Sha256) {
         sha256.bad = true;
-        sha256.i = 0u64 as +Wrapping;
+        sha256.i = 0u64 as + |numeric_policy|::Wrapping;
         transition { _ -> clear_loop(sha256, 32u64) }
     }
     machine clear_loop(sha256: @mutable Sha256, remaining: u64)
@@ -549,7 +550,7 @@ public machine digest(sha256: @mutable Sha256) {
     machine apply_c(sha256: @mutable Sha256, remaining: u64)
     requires sha256.o0 < 32, remaining > 0u64
     terminates by remaining {
-        sha256.out32[sha256.o0 as u64] = 0;
+        sha256.out32[sha256.o0 as - |numeric_policy|::Wrapping] = 0;
         sha256.i = sha256.i + 1;
         transition { _ -> clear_loop(sha256, remaining - 1u64) }
     }

@@ -3,6 +3,7 @@ use io/output/output.omg;
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Problem {
     count: u64; wavelength: f64; tolerance: f64;
     angles: [f64; 6]; vectors: [f64; 6]; lines: [u64; 8];
@@ -11,11 +12,11 @@ public data Problem {
     scale: f64; lattice: f64;
 }
 public machine decode(raw: @|input|::Raw, problem: @mutable Problem) -> bool {
-    let count: u64 in Saturating = |float_operations|::U64::from_f64(raw.values[1]);
+    let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[1]);
     transition raw.count >= 6 && raw.count <= 9 && count >= 3 && count <= 6
-        && |float_operations|::F64::from_u64(count as u64) == raw.values[1] && raw.count == 3 + (count as u64)
+        && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == raw.values[1] && raw.count == 3 + (count as - |numeric_policy|::Saturating)
         && raw.values[0] >= 0.5 && raw.values[0] <= 2.5 && raw.values[2] > 0.0 && raw.values[2] <= 1.0 {
-        true -> initialize(raw, problem, count as u64), false -> bad()
+        true -> initialize(raw, problem, count as - |numeric_policy|::Saturating), false -> bad()
     }
     machine initialize(raw: @|input|::Raw, problem: @mutable Problem, count: u64) -> bool {
         problem.count = count; problem.wavelength = raw.values[0]; problem.tolerance = raw.values[2];

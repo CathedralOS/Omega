@@ -624,12 +624,14 @@ impl Program<'_> {
             match entry.kind {
                 CastEntryKind::Add => {
                     // A clause cannot assume its own assertion to establish a
-                    // predicate domain or attach Trapping arithmetic. Pure
-                    // total policy tags (`+Saturating`, `+Wrapping`) carry no
-                    // proof obligation.
+                    // predicate domain or attach legacy Trapping arithmetic.
+                    // Pure total policy tags (`+Wrapping`, `+Saturating`) and
+                    // core policy markers carry no value predicate.
                     if matches!(context, CastContext::Clause)
-                        && (!output.is_subset_of(&input)
-                            || after.qualification().policy == Some(crate::body::Policy::Trapping))
+                        && (output.members().any(|domain| {
+                            !input.contains(domain) && !self.is_core_policy_marker(domain)
+                        }) || after.qualification().policy
+                            == Some(crate::body::Policy::Trapping))
                     {
                         return Err(refuse_at(
                             id,

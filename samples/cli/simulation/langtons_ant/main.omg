@@ -2,6 +2,7 @@ use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/clock.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Langton's Ant -- a famous (Turing-complete!) cellular automaton in which a single agent
 // following a trivial local rule produces emergent structure. The ant sits on a cell of a
 // two-color grid: on a WHITE cell it turns right, paints the cell black, and steps forward;
@@ -27,20 +28,20 @@ domain [u8; 2]::Utf8
 requires
     valid_utf8(self);
 data Main {
-    grid: [i32; 336] in Wrapping; // 24 x 14 cell colors (0=white, 1=black)
+    grid: [i32; 336] in |numeric_policy|::Wrapping; // 24 x 14 cell colors (0=white, 1=black)
     home: [u8; 3] in Utf8;
     line: [u8; 24] in Utf8;
     chars: [u8; 2] in Utf8;       // " #" white / black
-    ax: i32 in Wrapping;          // ant column
-    ay: i32 in Wrapping;          // ant row
-    ad: i32 in Wrapping;          // ant direction 0=up 1=right 2=down 3=left
-    flat: i32 in Wrapping;
-    c: i32 in Wrapping;           // current cell color
-    k: i32 in Wrapping;
-    gen: i32 in Wrapping;
-    ry: i32 in Wrapping;
-    cx: i32 in Wrapping;
-    v: i32 in Wrapping;
+    ax: i32 in |numeric_policy|::Wrapping;          // ant column
+    ay: i32 in |numeric_policy|::Wrapping;          // ant row
+    ad: i32 in |numeric_policy|::Wrapping;          // ant direction 0=up 1=right 2=down 3=left
+    flat: i32 in |numeric_policy|::Wrapping;
+    c: i32 in |numeric_policy|::Wrapping;           // current cell color
+    k: i32 in |numeric_policy|::Wrapping;
+    gen: i32 in |numeric_policy|::Wrapping;
+    ry: i32 in |numeric_policy|::Wrapping;
+    cx: i32 in |numeric_policy|::Wrapping;
+    v: i32 in |numeric_policy|::Wrapping;
     glyph: u8;
     pause: [u8; 256];
 }

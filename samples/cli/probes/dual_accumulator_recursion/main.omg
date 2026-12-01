@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Dual-accumulator recursion: exercises TWO independent tail-recursive
 // value-returning machines with different accumulator arithmetic,
 // both called sequentially and their results combined in an expression.
@@ -40,13 +41,13 @@ use {system}/console.omg;
 data Recursor {}
 
 data Main {
-    items: [i32 in Wrapping; 5];
+    items: [i32 in |numeric_policy|::Wrapping; 5];
     r: Recursor;
     pause: [u8; 256];
 }
 
 // Recursive: sum all elements (linear accumulator: acc + s[0]).
-machine sum(s: @[i32 in Wrapping], acc: i32 in Wrapping) -> i32 in Wrapping
+machine sum(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
 terminates by s -> Slice::Length
 {
     transition s.length > 0 {
@@ -56,7 +57,7 @@ terminates by s -> Slice::Length
 }
 
 // Recursive: sum of squares (quadratic accumulator: acc + s[0]*s[0]).
-machine sum_sq(s: @[i32 in Wrapping], acc: i32 in Wrapping) -> i32 in Wrapping
+machine sum_sq(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
 terminates by s -> Slice::Length
 {
     transition s.length > 0 {
@@ -68,19 +69,19 @@ terminates by s -> Slice::Length
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("dual_accumulator_recursion: two recursive reductions over [1..5] -- sum 15 + sum of squares 55");
     // Populate the array: [1, 2, 3, 4, 5]
-    main.items[0] = 1i32 as +Wrapping;
-    main.items[1] = 2i32 as +Wrapping;
-    main.items[2] = 3i32 as +Wrapping;
-    main.items[3] = 4i32 as +Wrapping;
-    main.items[4] = 5i32 as +Wrapping;
+    main.items[0] = 1i32 as + |numeric_policy|::Wrapping;
+    main.items[1] = 2i32 as + |numeric_policy|::Wrapping;
+    main.items[2] = 3i32 as + |numeric_policy|::Wrapping;
+    main.items[3] = 4i32 as + |numeric_policy|::Wrapping;
+    main.items[4] = 5i32 as + |numeric_policy|::Wrapping;
 
     // First recursive value-returning call: compute sum.
-    let s: @[i32 in Wrapping] = @main.items[..];
-    let sum_result: i32 in Wrapping = sum(s, 0i32 as +Wrapping);
+    let s: @[i32 in |numeric_policy|::Wrapping] = @main.items[..];
+    let sum_result: i32 in |numeric_policy|::Wrapping = sum(s, 0i32 as + |numeric_policy|::Wrapping);
 
     // Second recursive value-returning call: compute sum of squares.
-    let s2: @[i32 in Wrapping] = @main.items[..];
-    let sum_sq_result: i32 in Wrapping = sum_sq(s2, 0i32 as +Wrapping);
+    let s2: @[i32 in |numeric_policy|::Wrapping] = @main.items[..];
+    let sum_sq_result: i32 in |numeric_policy|::Wrapping = sum_sq(s2, 0i32 as + |numeric_policy|::Wrapping);
 
     // Verify sum = 15.
     transition sum_result == 15 {
@@ -95,7 +96,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine check_sum_sq(main: @mutable Main, sum_sq_result: i32 in Wrapping, sum_result: i32 in Wrapping) blocks? {
+    machine check_sum_sq(main: @mutable Main, sum_sq_result: i32 in |numeric_policy|::Wrapping, sum_result: i32 in |numeric_policy|::Wrapping) blocks? {
         // Verify sum_sq = 55.
         transition sum_sq_result == 55 {
             true -> blocks? compute_final(main, sum_result, sum_sq_result),
@@ -110,7 +111,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         |process_exit|::ProcessExit::exit_process(72);
     }
 
-    machine compute_final(main: @mutable Main, sum_result: i32 in Wrapping, sum_sq_result: i32 in Wrapping) blocks? {
+    machine compute_final(main: @mutable Main, sum_result: i32 in |numeric_policy|::Wrapping, sum_sq_result: i32 in |numeric_policy|::Wrapping) blocks? {
         // Re-check sum_result is still 15 in this state.
         transition sum_result == 15 {
             true -> blocks? check_sq_in_final(main, sum_sq_result, sum_result),
@@ -125,7 +126,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         |process_exit|::ProcessExit::exit_process(74);
     }
 
-    machine check_sq_in_final(main: @mutable Main, sum_sq_result: i32 in Wrapping, sum_result: i32 in Wrapping) blocks? {
+    machine check_sq_in_final(main: @mutable Main, sum_sq_result: i32 in |numeric_policy|::Wrapping, sum_result: i32 in |numeric_policy|::Wrapping) blocks? {
         // Re-check sum_sq_result is still 55 in this state.
         transition sum_sq_result == 55 {
             true -> blocks? do_total(main, sum_result, sum_sq_result),
@@ -140,11 +141,11 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         |process_exit|::ProcessExit::exit_process(75);
     }
 
-    machine do_total(main: @mutable Main, sum_result: i32 in Wrapping, sum_sq_result: i32 in Wrapping) blocks? {
+    machine do_total(main: @mutable Main, sum_result: i32 in |numeric_policy|::Wrapping, sum_sq_result: i32 in |numeric_policy|::Wrapping) blocks? {
         // total = sum_result + sum_sq_result = 15 + 55 = 70.
         // MISCOMPILE: both values pass individual guards above yet their
         // binary sum yields the wrong result here.
-        let total: i32 in Wrapping = sum_result + sum_sq_result;
+        let total: i32 in |numeric_policy|::Wrapping = sum_result + sum_sq_result;
         transition total == 70 {
             true -> blocks? good(main),
             _ -> blocks? bad_final(main)

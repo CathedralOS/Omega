@@ -2,6 +2,7 @@
 // Place: another state. A successor state receives bounded 64-bit operands before wrapping multiplication and interval discharge.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine verify_prod(value: i64) -> i64 requires value >= 50i64 && value <= 200i64 {
     let headroom: i64 = 200i64 - value;
     let margin: i64 = value - 50i64;
@@ -17,10 +18,10 @@ requires lhs >= 10 && lhs <= 20 && rhs >= 5 && rhs <= 10
     machine step(l: i64, r: i64) -> i64
     requires l >= 10 && l <= 20 && r >= 5 && r <= 10
     {
-        let a: i64 in Wrapping = l as +Wrapping;
-        let b: i64 in Wrapping = r as +Wrapping;
-        let wrap_prod: i64 in Wrapping = a * b;
-        let prod: i64 = wrap_prod as i64;
+        let a: i64 in |numeric_policy|::Wrapping = l as + |numeric_policy|::Wrapping;
+        let b: i64 in |numeric_policy|::Wrapping = r as + |numeric_policy|::Wrapping;
+        let wrap_prod: i64 in |numeric_policy|::Wrapping = a * b;
+        let prod: i64 = wrap_prod as - |numeric_policy|::Wrapping;
         verify_prod(prod)
     }
 }

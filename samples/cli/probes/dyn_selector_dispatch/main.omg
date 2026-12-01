@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // dyn_selector_dispatch: runtime implementation selection as sample code —
 // passing selected conformance members as machine values through an ordinary
 // parameter.
@@ -44,7 +45,7 @@ machine dyn_selector_dispatch() {
     let mutable item: Item = Item { sides: 4 };
     let a: i32 = pick(CircleShape::code, @mutable item);
     let b: i32 = pick(SquareShape::code, @mutable item);
-    let n: i32 in Wrapping = (a as +Wrapping) * 10 + (b as +Wrapping);
+    let n: i32 in |numeric_policy|::Wrapping = (a as +Wrapping) * 10 + (b as +Wrapping);
     transition n == 94 {
         true -> done(70),
         _ -> done(71)

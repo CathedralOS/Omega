@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Extract and checksum the payload of a framed message. The frame is
 // [header, b0, b1, b2, trailer]; the payload is the middle three bytes, obtained
 // with the TWO-BOUND subslice `full[1..4]` (the `Slice::range` operator, distinct
@@ -14,12 +15,12 @@ use {system}/console.omg;
 // Wrapping DECLARED: the checksum sums slice elements, which carry no range
 // facts yet (the elements share the domain so the accumulation is single-domain).
 data Frame {
-    bytes: [i32 in Wrapping; 5];
+    bytes: [i32 in |numeric_policy|::Wrapping; 5];
 }
 
 // The payload may borrow this frame's bytes. A read-only sum must not request
 // exclusive access to the enclosing frame while that shared view is live.
-machine sum(s: @[i32 in Wrapping], acc: i32 in Wrapping) -> i32 in Wrapping {
+machine sum(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
     transition s.length > 0 {
         true -> sum(s[1..], acc + s[0]),
         false -> (acc)
@@ -33,15 +34,15 @@ data Main {
 
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("framed_payload: subslicing the payload out of a framed message and summing it");
-    main.frame.bytes[0] = 255i32 as +Wrapping;
-    main.frame.bytes[1] = 10i32 as +Wrapping;
-    main.frame.bytes[2] = 20i32 as +Wrapping;
-    main.frame.bytes[3] = 30i32 as +Wrapping;
-    main.frame.bytes[4] = 0i32 as +Wrapping;
+    main.frame.bytes[0] = 255i32 as + |numeric_policy|::Wrapping;
+    main.frame.bytes[1] = 10i32 as + |numeric_policy|::Wrapping;
+    main.frame.bytes[2] = 20i32 as + |numeric_policy|::Wrapping;
+    main.frame.bytes[3] = 30i32 as + |numeric_policy|::Wrapping;
+    main.frame.bytes[4] = 0i32 as + |numeric_policy|::Wrapping;
 
-    let full: @[i32 in Wrapping] = @main.frame.bytes[..];
-    let sum_result: i32 in Wrapping = sum(full[1..4], 0i32 as +Wrapping);
-    let checksum: i32 = sum_result as -Wrapping;
+    let full: @[i32 in |numeric_policy|::Wrapping] = @main.frame.bytes[..];
+    let sum_result: i32 in |numeric_policy|::Wrapping = sum(full[1..4], 0i32 as + |numeric_policy|::Wrapping);
+    let checksum: i32 = sum_result as - |numeric_policy|::Wrapping;
     |console|::Console::write_line("result: the payload checksum, 60 for this frame (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);

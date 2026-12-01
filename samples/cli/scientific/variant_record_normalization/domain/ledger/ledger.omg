@@ -1,33 +1,34 @@
 use domain/normalization/normalization.omg;
 use domain/sequence/sequence.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // First-seen canonical ordering is stable. Equal rows merge provenance masks.
 // Different rows conflict when their closed reference intervals intersect.
 // This deliberately conservative synthetic conflict model includes insertions
 // at deletion endpoints; no diploidy or biological pathogenicity is inferred.
 public data Ledger {
     variants: [|normalization|::Variant; 32];
-    count: u64 in Wrapping;
-    conflicts: u64 in Wrapping;
-    merged: u64 in Wrapping;
+    count: u64 in |numeric_policy|::Wrapping;
+    conflicts: u64 in |numeric_policy|::Wrapping;
+    merged: u64 in |numeric_policy|::Wrapping;
 }
-public machine source_mask(source: u64 in Wrapping) -> u64 in Wrapping {
+public machine source_mask(source: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     transition { _ -> double(source, 0, 1) }
-    machine double(source: u64 in Wrapping, index: u64 in Wrapping, value: u64 in Wrapping) -> u64 in Wrapping {
+    machine double(source: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition index < source && index < 8 {
             true -> double(source, index + 1, value * 2),
             _ -> value
         }
     }
 }
-public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) -> u64 in Wrapping {
+public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) -> u64 in |numeric_policy|::Wrapping {
     transition { _ -> search(ledger, variant, 0) }
-    machine search(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in Wrapping) -> u64 in Wrapping {
+    machine search(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition index < ledger.count && index < 32 {
             true -> compare(ledger, variant, index),
             _ -> capacity(ledger, variant)
         }
     }
-    machine compare(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in Wrapping) -> u64 in Wrapping {
+    machine compare(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         let previous: |normalization|::Variant = ledger.variants[index];
         let same: bool = |sequence|::equal(@previous.inserted, @variant.inserted);
         transition previous.contig == variant.contig && previous.position == variant.position
@@ -36,7 +37,7 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
             _ -> search(ledger, variant, index + 1)
         }
     }
-    machine merge(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in Wrapping) -> u64 in Wrapping {
+    machine merge(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         let previous: |normalization|::Variant = ledger.variants[index];
         let mutable combined: |normalization|::Variant = previous;
         combined.provenance = previous.provenance | variant.provenance;
@@ -44,19 +45,19 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
         ledger.merged = ledger.merged + 1;
         (1)
     }
-    machine capacity(ledger: @mutable Ledger, variant: @|normalization|::Variant) -> u64 in Wrapping {
+    machine capacity(ledger: @mutable Ledger, variant: @|normalization|::Variant) -> u64 in |numeric_policy|::Wrapping {
         transition ledger.count < 32 {
             true -> conflicts(ledger, variant, 0),
             _ -> 2
         }
     }
-    machine conflicts(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in Wrapping) -> u64 in Wrapping {
+    machine conflicts(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition index < ledger.count && index < 32 {
             true -> overlap(ledger, variant, index),
             _ -> store(ledger, variant)
         }
     }
-    machine overlap(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in Wrapping) -> u64 in Wrapping {
+    machine overlap(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         let previous: |normalization|::Variant = ledger.variants[index];
         transition previous.contig == variant.contig
             && previous.position <= variant.position + variant.removed
@@ -65,18 +66,18 @@ public machine add(ledger: @mutable Ledger, variant: @|normalization|::Variant) 
             _ -> conflicts(ledger, variant, index + 1)
         }
     }
-    machine conflict(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in Wrapping) -> u64 in Wrapping {
+    machine conflict(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         ledger.conflicts = ledger.conflicts + 1;
         transition { _ -> conflicts(ledger, variant, index + 1) }
     }
-    machine store(ledger: @mutable Ledger, variant: @|normalization|::Variant) -> u64 in Wrapping {
-        let index: u64 in Wrapping = ledger.count;
+    machine store(ledger: @mutable Ledger, variant: @|normalization|::Variant) -> u64 in |numeric_policy|::Wrapping {
+        let index: u64 in |numeric_policy|::Wrapping = ledger.count;
         transition index < 32 {
             true -> write(ledger, variant, index),
             _ -> 2
         }
     }
-    machine write(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in Wrapping) -> u64 in Wrapping {
+    machine write(ledger: @mutable Ledger, variant: @|normalization|::Variant, index: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         ledger.variants[index] = |normalization|::Variant {
             contig: variant.contig, position: variant.position, removed: variant.removed,
             inserted: variant.inserted, provenance: variant.provenance

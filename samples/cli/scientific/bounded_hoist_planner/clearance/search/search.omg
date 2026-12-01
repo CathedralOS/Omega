@@ -3,18 +3,19 @@
 // each hoist step to four units, and ends at the required height. The word code
 // orders profiles lexicographically; retain the first tied optimum.
 use clearance/model/model.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Each extracted digit is below ten; the guard before the Exact narrowing to
 // i32 authorizes the conversion, matching the route-event convention.
-machine digit(code: u64 in Wrapping, divisor: u64 in Wrapping) -> i32 in Saturating {
+machine digit(code: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Saturating {
     transition divisor > 0 {
         true -> divide(code, divisor),
         false -> undefined()
     }
-    machine divide(code: u64 in Wrapping, divisor: u64 in Wrapping) -> i32 in Saturating {
-        ((code / divisor) % 10) as i32 +Saturating
+    machine divide(code: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Saturating {
+        ((code / divisor) % 10) as i32 + |numeric_policy|::Saturating
     }
-    machine undefined() -> i32 in Saturating { 0 }
+    machine undefined() -> i32 in |numeric_policy|::Saturating { 0 }
 }
 
 public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certificate) {
@@ -29,10 +30,10 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
     }
     machine candidate(plan: @|model|::Plan, certificate: @mutable |model|::Certificate, code: u64) {
         let mutable travel: |model|::Travel;
-        travel.heights[0] = digit(code as u64 +Wrapping, 1000);
-        travel.heights[1] = digit(code as u64 +Wrapping, 100);
-        travel.heights[2] = digit(code as u64 +Wrapping, 10);
-        travel.heights[3] = digit(code as u64 +Wrapping, 1);
+        travel.heights[0] = digit(code as u64 + |numeric_policy|::Wrapping, 1000);
+        travel.heights[1] = digit(code as u64 + |numeric_policy|::Wrapping, 100);
+        travel.heights[2] = digit(code as u64 + |numeric_policy|::Wrapping, 10);
+        travel.heights[3] = digit(code as u64 + |numeric_policy|::Wrapping, 1);
         let valid: bool = evaluate(plan, @mutable travel);
         transition valid {
             true -> feasible(plan, certificate, code, @travel),
@@ -77,31 +78,31 @@ public machine solve(plan: @|model|::Plan, certificate: @mutable |model|::Certif
 
 machine evaluate(plan: @|model|::Plan, travel: @mutable |model|::Travel) -> bool {
     transition { _ -> admit(plan, travel, 0, plan.start, 0) }
-    machine admit(plan: @|model|::Plan, travel: @mutable |model|::Travel, index: u64, previous: i32 in Saturating, cost: i32 in Saturating) -> bool {
+    machine admit(plan: @|model|::Plan, travel: @mutable |model|::Travel, index: u64, previous: i32 in |numeric_policy|::Saturating, cost: i32 in |numeric_policy|::Saturating) -> bool {
         transition index < 4 {
             true -> span(plan, travel, index, previous, cost),
             false -> finish(plan, travel, cost)
         }
     }
-    machine span(plan: @|model|::Plan, travel: @mutable |model|::Travel, index: u64, previous: i32 in Saturating, cost: i32 in Saturating) -> bool {
-        let height: i32 in Saturating = travel.heights[index];
+    machine span(plan: @|model|::Plan, travel: @mutable |model|::Travel, index: u64, previous: i32 in |numeric_policy|::Saturating, cost: i32 in |numeric_policy|::Saturating) -> bool {
+        let height: i32 in |numeric_policy|::Saturating = travel.heights[index];
         let inside: bool = plan.floors[index] <= height && height <= plan.ceilings[index];
-        let step: i32 in Saturating = difference(height, previous);
+        let step: i32 in |numeric_policy|::Saturating = difference(height, previous);
         transition inside && step <= 4 {
             true -> admit(plan, travel, index + 1, height, cost + step),
             false -> false
         }
     }
-    machine finish(plan: @|model|::Plan, travel: @mutable |model|::Travel, cost: i32 in Saturating) -> bool {
+    machine finish(plan: @|model|::Plan, travel: @mutable |model|::Travel, cost: i32 in |numeric_policy|::Saturating) -> bool {
         travel.cost = cost;
         travel.heights[3] == plan.end
     }
 }
 
-machine difference(a: i32 in Saturating, b: i32 in Saturating) -> i32 in Saturating {
+machine difference(a: i32 in |numeric_policy|::Saturating, b: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
     transition a > b {
         true -> result(a - b),
         false -> result(b - a)
     }
-    machine result(value: i32 in Saturating) -> i32 in Saturating { value }
+    machine result(value: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating { value }
 }

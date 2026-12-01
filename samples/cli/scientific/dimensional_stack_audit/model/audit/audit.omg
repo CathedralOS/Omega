@@ -3,35 +3,36 @@
 // Saturating arithmetic is explicit; validated bounds keep all operations exact:
 // three contributors, |nominal|<=1000, tolerance<=100, |coefficients|<=10,
 // |temperature|<=100, |offset|<=10 imply |any endpoint|<=7200.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Contributor [copy] {
-    nominal: i32 in Saturating;
-    tolerance: i32 in Saturating;
-    thermal: i32 in Saturating;
-    gauge_a: i32 in Saturating;
-    gauge_b: i32 in Saturating;
+    nominal: i32 in |numeric_policy|::Saturating;
+    tolerance: i32 in |numeric_policy|::Saturating;
+    thermal: i32 in |numeric_policy|::Saturating;
+    gauge_a: i32 in |numeric_policy|::Saturating;
+    gauge_b: i32 in |numeric_policy|::Saturating;
 }
 public data Assembly [copy] {
     contributors: [Contributor; 3];
-    temperature_low: i32 in Saturating;
-    temperature_high: i32 in Saturating;
-    gauge_a_low: i32 in Saturating;
-    gauge_a_high: i32 in Saturating;
-    gauge_b_low: i32 in Saturating;
-    gauge_b_high: i32 in Saturating;
-    fit_low: i32 in Saturating;
-    fit_high: i32 in Saturating;
+    temperature_low: i32 in |numeric_policy|::Saturating;
+    temperature_high: i32 in |numeric_policy|::Saturating;
+    gauge_a_low: i32 in |numeric_policy|::Saturating;
+    gauge_a_high: i32 in |numeric_policy|::Saturating;
+    gauge_b_low: i32 in |numeric_policy|::Saturating;
+    gauge_b_high: i32 in |numeric_policy|::Saturating;
+    fit_low: i32 in |numeric_policy|::Saturating;
+    fit_high: i32 in |numeric_policy|::Saturating;
 }
 public data Audit [copy] {
-    nominal: i32 in Saturating;
-    radius: i32 in Saturating;
-    thermal: i32 in Saturating;
-    gauge_a: i32 in Saturating;
-    gauge_b: i32 in Saturating;
-    low: i32 in Saturating;
-    high: i32 in Saturating;
+    nominal: i32 in |numeric_policy|::Saturating;
+    radius: i32 in |numeric_policy|::Saturating;
+    thermal: i32 in |numeric_policy|::Saturating;
+    gauge_a: i32 in |numeric_policy|::Saturating;
+    gauge_b: i32 in |numeric_policy|::Saturating;
+    low: i32 in |numeric_policy|::Saturating;
+    high: i32 in |numeric_policy|::Saturating;
     status: i32;
 }
-public machine bounded(value: i32 in Saturating, limit: i32 in Saturating) -> bool {
+public machine bounded(value: i32 in |numeric_policy|::Saturating, limit: i32 in |numeric_policy|::Saturating) -> bool {
     value >= 0 - limit && value <= limit
 }
 public machine valid(assembly: @Assembly) -> bool {
@@ -58,7 +59,7 @@ public machine valid(assembly: @Assembly) -> bool {
         }
     }
 }
-public machine lower_choice(coefficient: i32 in Saturating, low: i32 in Saturating, high: i32 in Saturating) -> i32 in Saturating {
+public machine lower_choice(coefficient: i32 in |numeric_policy|::Saturating, low: i32 in |numeric_policy|::Saturating, high: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
     transition coefficient >= 0 { true -> (low), false -> (high) }
 }
 // The contributor row is a fixed array of three. Its length is a collection
@@ -77,7 +78,7 @@ requires embed(contributors.length) == 3
     let accepted: bool = observe_span(count);
     transition accepted { true -> (3), false -> (0) }
 }
-public machine upper_choice(coefficient: i32 in Saturating, low: i32 in Saturating, high: i32 in Saturating) -> i32 in Saturating {
+public machine upper_choice(coefficient: i32 in |numeric_policy|::Saturating, low: i32 in |numeric_policy|::Saturating, high: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
     transition coefficient >= 0 { true -> (high), false -> (low) }
 }
 public machine calculate(assembly: @Assembly, audit: @mutable Audit) {
@@ -105,12 +106,12 @@ public machine calculate(assembly: @Assembly, audit: @mutable Audit) {
         transition { _ -> scan(assembly, audit, index + 1) }
     }
     machine endpoints(assembly: @Assembly, audit: @mutable Audit) {
-        let temperature_low: i32 in Saturating = lower_choice(audit.thermal, assembly.temperature_low, assembly.temperature_high);
-        let temperature_high: i32 in Saturating = upper_choice(audit.thermal, assembly.temperature_low, assembly.temperature_high);
-        let a_low: i32 in Saturating = lower_choice(audit.gauge_a, assembly.gauge_a_low, assembly.gauge_a_high);
-        let a_high: i32 in Saturating = upper_choice(audit.gauge_a, assembly.gauge_a_low, assembly.gauge_a_high);
-        let b_low: i32 in Saturating = lower_choice(audit.gauge_b, assembly.gauge_b_low, assembly.gauge_b_high);
-        let b_high: i32 in Saturating = upper_choice(audit.gauge_b, assembly.gauge_b_low, assembly.gauge_b_high);
+        let temperature_low: i32 in |numeric_policy|::Saturating = lower_choice(audit.thermal, assembly.temperature_low, assembly.temperature_high);
+        let temperature_high: i32 in |numeric_policy|::Saturating = upper_choice(audit.thermal, assembly.temperature_low, assembly.temperature_high);
+        let a_low: i32 in |numeric_policy|::Saturating = lower_choice(audit.gauge_a, assembly.gauge_a_low, assembly.gauge_a_high);
+        let a_high: i32 in |numeric_policy|::Saturating = upper_choice(audit.gauge_a, assembly.gauge_a_low, assembly.gauge_a_high);
+        let b_low: i32 in |numeric_policy|::Saturating = lower_choice(audit.gauge_b, assembly.gauge_b_low, assembly.gauge_b_high);
+        let b_high: i32 in |numeric_policy|::Saturating = upper_choice(audit.gauge_b, assembly.gauge_b_low, assembly.gauge_b_high);
         audit.low = audit.nominal - audit.radius + audit.thermal * temperature_low + audit.gauge_a * a_low + audit.gauge_b * b_low;
         audit.high = audit.nominal + audit.radius + audit.thermal * temperature_high + audit.gauge_a * a_high + audit.gauge_b * b_high;
         transition audit.low >= assembly.fit_low && audit.high <= assembly.fit_high {

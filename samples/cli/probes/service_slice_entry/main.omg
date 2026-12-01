@@ -14,6 +14,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public boundary trait Ping {
     machine ping() reaches none;
 }
@@ -43,7 +44,7 @@ data Main {
     worker: Worker;
     items: [u64; 3];
     filter: Filter;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

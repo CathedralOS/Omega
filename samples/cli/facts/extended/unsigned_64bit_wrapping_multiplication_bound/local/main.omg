@@ -2,15 +2,16 @@
 // Place: local. Bounded wrapping product is computed and held in a local variable before subtraction.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine compute_prod(lhs: u64, rhs: u64) -> u64
 requires lhs >= 10u64 && lhs <= 20u64
     && rhs >= 5u64 && rhs <= 10u64
 ensures result >= 50u64 && result <= 200u64
 {
-    let wrap_lhs: u64 in Wrapping = lhs as +Wrapping;
-    let wrap_rhs: u64 in Wrapping = rhs as +Wrapping;
-    let wrap_prod: u64 in Wrapping = wrap_lhs * wrap_rhs;
-    wrap_prod as u64
+    let wrap_lhs: u64 in |numeric_policy|::Wrapping = lhs as + |numeric_policy|::Wrapping;
+    let wrap_rhs: u64 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
+    let wrap_prod: u64 in |numeric_policy|::Wrapping = wrap_lhs * wrap_rhs;
+    wrap_prod as - |numeric_policy|::Wrapping
 }
 
 machine verify_prod(prod: u64) -> u64 crashes? Trap

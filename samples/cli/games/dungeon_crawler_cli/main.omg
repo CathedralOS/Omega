@@ -1,6 +1,7 @@
 use game/game.omg;
 use {omega}/language/core/process_authority.omg as streams;
 use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Interactive dungeon crawler. With closed stdin (the runtime harness, EOF on the
 // first prompt) the game loop reads an empty command and exits cleanly via
@@ -13,7 +14,7 @@ data Main {
 }
 
 machine main(main: @mutable Main) terminates? blocks? {
-    |game|::game_initialize(@mutable main.game, 7u64 as +Wrapping);
+    |game|::game_initialize(@mutable main.game, 7u64 as + |numeric_policy|::Wrapping);
 
     transition {
         _ -> blocks? running(main)

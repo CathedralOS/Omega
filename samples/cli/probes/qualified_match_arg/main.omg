@@ -11,6 +11,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain<const Axis: u64> i64::Coordinate<Axis>;
 
 machine mark(value: i64) -> i64 in Coordinate<7> {
@@ -29,7 +30,7 @@ machine choose(select_left: bool, left: i64, right: i64) -> i64 in Coordinate<7>
 }
 
 data Main {
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {

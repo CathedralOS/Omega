@@ -7,6 +7,7 @@ use posix_filesystem_host.omg as raw_fs;
 use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/math.omg;
 use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Complete macos_arm64 `PosixFilesystemHost` provider over libSystem.
 // Each operation is an ordinary checked adapter: it terminates paths into
@@ -45,7 +46,7 @@ requires bytes.length == 8
 {
     // Each byte lands in its own eight bits, so `+` assembles the word exactly
     // as `|` would; the Wrapping policy declares `+` and no bitwise operator.
-    let word: u64 in Wrapping = (|numeric|::widen_u8_to_u64(bytes[0]) as u64 +Wrapping)
+    let word: u64 in |numeric_policy|::Wrapping = (|numeric|::widen_u8_to_u64(bytes[0]) as u64 +Wrapping)
         + ((|numeric|::widen_u8_to_u64(bytes[1]) as u64 +Wrapping) << 8)
         + ((|numeric|::widen_u8_to_u64(bytes[2]) as u64 +Wrapping) << 16)
         + ((|numeric|::widen_u8_to_u64(bytes[3]) as u64 +Wrapping) << 24)

@@ -1,12 +1,13 @@
 // Stable sum-case and structured payload identities are data metadata:
 // `#N` on cases and payload members plus `retired #N` reservations at both
 // levels. They do not select or alter the runtime discriminant.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Lookup<T> {
     #1 case Found(#1 value: T, retired #2);
     #2 case Missing;
     retired #3;
 }
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     let hit: Lookup<u64> = Lookup::Found { value: 3 };
     transition hit {
@@ -14,7 +15,7 @@ machine exercise(main: @mutable Main) {
         Lookup::Missing -> bad(main)
     }
     machine good(main: @mutable Main, value: u64) {
-        main.hits = main.hits + (value as i32 +Wrapping);
+        main.hits = main.hits + (value as i32 + |numeric_policy|::Wrapping);
     }
     machine bad(main: @mutable Main) { }
 }

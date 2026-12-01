@@ -209,19 +209,18 @@ fn binary_operator_spelling(operator: BinaryOperator) -> Option<OperatorSpelling
         BinaryOperator::Multiply => OperatorSpelling::Multiply,
         BinaryOperator::Divide => OperatorSpelling::Divide,
         BinaryOperator::Modulo => OperatorSpelling::Modulo,
+        BinaryOperator::BitwiseAnd => OperatorSpelling::BitAnd,
+        BinaryOperator::BitwiseOr => OperatorSpelling::BitOr,
+        BinaryOperator::BitwiseXor => OperatorSpelling::BitXor,
+        BinaryOperator::ShiftLeft => OperatorSpelling::ShiftLeft,
+        BinaryOperator::ShiftRight => OperatorSpelling::ShiftRight,
         BinaryOperator::Equal => OperatorSpelling::Equal,
         BinaryOperator::NotEqual => OperatorSpelling::NotEqual,
         BinaryOperator::Less => OperatorSpelling::Less,
         BinaryOperator::LessOrEqual => OperatorSpelling::LessEqual,
         BinaryOperator::Greater => OperatorSpelling::Greater,
         BinaryOperator::GreaterOrEqual => OperatorSpelling::GreaterEqual,
-        BinaryOperator::And
-        | BinaryOperator::Or
-        | BinaryOperator::BitwiseAnd
-        | BinaryOperator::BitwiseOr
-        | BinaryOperator::BitwiseXor
-        | BinaryOperator::ShiftLeft
-        | BinaryOperator::ShiftRight => return None,
+        BinaryOperator::And | BinaryOperator::Or => return None,
     })
 }
 

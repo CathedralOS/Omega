@@ -13,6 +13,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine replace(destination: @write i32, value: i32) {
     $destination = value;
 }
@@ -28,7 +29,7 @@ machine forward(destination: @write i32, value: i32) {
 data Main {
     value: i32;
     neighbor: i32;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {

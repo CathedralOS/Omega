@@ -4,6 +4,7 @@
 //
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine echo(scale: u64) -> u64
 requires scale <= 5
 {
@@ -22,22 +23,22 @@ machine carry() -> u64 {
     }
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine check_result(main: @mutable Main) crashes? Trap {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
 
     let r: u64 = carry();
     transition r == 4 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
     machine fail(main: @mutable Main) { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes? Trap {
-    let mutable entry_storage: Main = Main { hits: 0i32 as +Wrapping };
+    let mutable entry_storage: Main = Main { hits: 0i32 as + |numeric_policy|::Wrapping };
     check_result(@mutable entry_storage);
 }

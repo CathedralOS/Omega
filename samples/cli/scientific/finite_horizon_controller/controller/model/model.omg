@@ -1,26 +1,27 @@
 // Storage is invocation-local. Accepted costs are at most 3501; the unused
 // plan-cost sentinel is 10000. All arithmetic fits its explicit i32 carrier.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Problem {
-    horizon: i32 in Wrapping;
-    initial: i32 in Wrapping;
-    target: i32 in Wrapping;
-    lower: i32 in Wrapping;
-    upper: i32 in Wrapping;
-    action_lower: i32 in Wrapping;
-    action_upper: i32 in Wrapping;
-    state_weight: i32 in Wrapping;
-    action_weight: i32 in Wrapping;
-    terminal_weight: i32 in Wrapping;
-    drift: i32 in Wrapping;
+    horizon: i32 in |numeric_policy|::Wrapping;
+    initial: i32 in |numeric_policy|::Wrapping;
+    target: i32 in |numeric_policy|::Wrapping;
+    lower: i32 in |numeric_policy|::Wrapping;
+    upper: i32 in |numeric_policy|::Wrapping;
+    action_lower: i32 in |numeric_policy|::Wrapping;
+    action_upper: i32 in |numeric_policy|::Wrapping;
+    state_weight: i32 in |numeric_policy|::Wrapping;
+    action_weight: i32 in |numeric_policy|::Wrapping;
+    terminal_weight: i32 in |numeric_policy|::Wrapping;
+    drift: i32 in |numeric_policy|::Wrapping;
     exact_terminal: bool;
 }
 public data Plan {
-    candidates: i32 in Wrapping;
-    feasible: i32 in Wrapping;
-    boundary_rejected: i32 in Wrapping;
-    terminal_rejected: i32 in Wrapping;
-    code: i32 in Wrapping;
-    cost: i32 in Wrapping;
+    candidates: i32 in |numeric_policy|::Wrapping;
+    feasible: i32 in |numeric_policy|::Wrapping;
+    boundary_rejected: i32 in |numeric_policy|::Wrapping;
+    terminal_rejected: i32 in |numeric_policy|::Wrapping;
+    code: i32 in |numeric_policy|::Wrapping;
+    cost: i32 in |numeric_policy|::Wrapping;
 }
 public machine valid_problem(problem: @Problem) -> bool {
     problem.horizon >= 1 && problem.horizon <= 5
@@ -34,9 +35,9 @@ public machine valid_problem(problem: @Problem) -> bool {
         && problem.action_weight >= 0 && problem.action_weight <= 9
         && problem.terminal_weight >= 0 && problem.terminal_weight <= 9
 }
-public machine power_three(exponent: i32 in Wrapping) -> i32 in Wrapping {
+public machine power_three(exponent: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
     transition { _ -> multiply(exponent, 1) }
-    machine multiply(exponent: i32 in Wrapping, value: i32 in Wrapping) -> i32 in Wrapping {
+    machine multiply(exponent: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition exponent > 0 {
             true -> multiply(exponent - 1, value * 3),
             _ -> (value)

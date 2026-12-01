@@ -167,10 +167,10 @@ machine evaluate_compact_binary_plan(compact_binary: @mutable AuthoredCompactBin
 requires 1 <= remaining_steps
 requires remaining_steps <= 128
 {
-    transition { _ -> fill(compact_binary, schema, remaining_steps, 0 as +Wrapping) }
+    transition { _ -> fill(compact_binary, schema, remaining_steps, 0) }
 
     // The remaining_steps witness belongs to the recursive fill/place component.
-    machine fill(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema, remaining_steps: u64, index: i64 in Wrapping) -> Plan
+    machine fill(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema, remaining_steps: u64, index: i64) -> Plan
     requires 1 <= remaining_steps
     requires remaining_steps <= 128
     terminates by remaining_steps
@@ -180,13 +180,13 @@ requires remaining_steps <= 128
             _ -> done(compact_binary, schema)
         }
     }
-    machine place(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema, remaining_steps: u64, index: i64 in Wrapping) -> Plan
+    machine place(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema, remaining_steps: u64, index: i64) -> Plan
     requires 1 <= remaining_steps
     requires remaining_steps <= 128
     requires index >= 0 && index < 32 && index < schema.field_count
     {
-        compact_binary.tag = schema.fields[index as -Wrapping].number;
-        compact_binary.plans[index as -Wrapping] = field_plan(@schema.fields[index as -Wrapping].kind, compact_binary.tag);
+        compact_binary.tag = schema.fields[index].number;
+        compact_binary.plans[index] = field_plan(@schema.fields[index].kind, compact_binary.tag);
         transition remaining_steps > 1 { true -> fill(compact_binary, schema, remaining_steps - 1, index + 1), _ -> done(compact_binary, schema) }
     }
     machine done(compact_binary: @mutable AuthoredCompactBinary, schema: WireSchema) -> Plan {

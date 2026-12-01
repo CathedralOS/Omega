@@ -5,6 +5,7 @@ use domain/verify/verify.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Complete IND02 entrypoint: finite stdin -> validated model -> exact schedule
 // -> independent invariant walk -> machine-readable output. No closing pause.
 // The sample sweep feeds `input.txt` and scores the `expected_*` files; this
@@ -24,11 +25,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine length(main: @mutable Main, input: @|input|::Input, count: u64) {
         transition count <= 256 {
-            true -> parse_request(main, input, count as i32 +Wrapping),
+            true -> parse_request(main, input, count as i32 + |numeric_policy|::Wrapping),
             _ -> invalid(main)
         }
     }
-    machine parse_request(main: @mutable Main, input: @|input|::Input, count: i32 in Wrapping) {
+    machine parse_request(main: @mutable Main, input: @|input|::Input, count: i32 in |numeric_policy|::Wrapping) {
         let mutable tokens: |input|::Tokens;
         let accepted: bool = |input|::parse(input, count, @mutable tokens);
         transition accepted {
@@ -60,14 +61,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine render(main: @mutable Main, problem: @|model|::Problem, result: @|model|::Schedule,
-                  index: i32 in Wrapping) {
+                  index: i32 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < problem.count && index < 4 {
             true -> row(main, problem, result, index),
             _ -> finish(main, result)
         }
     }
     machine row(main: @mutable Main, problem: @|model|::Problem, result: @|model|::Schedule,
-               index: i32 in Wrapping) {
+               index: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write("TASK ");
         print_number(main, index);
         |console|::Console::write(" START ");
@@ -98,7 +99,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 // The public caller prints only IDs and verified times (0..20). Two digits
 // make output comparisons unambiguous without a shared formatting dependency.
-machine print_number(main: @mutable Main, value: i32 in Wrapping) reaches |process_authority|::StandardOutput {
+machine print_number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((48 + value / 10) as i32);
     |console|::Console::write_byte((48 + value % 10) as i32);
 }

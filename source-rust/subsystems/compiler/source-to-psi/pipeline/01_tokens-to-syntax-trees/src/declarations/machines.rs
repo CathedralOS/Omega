@@ -27,7 +27,10 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     language: BodyLanguage,
 ) -> ParseResult<'tokens, 'source, Machine> {
     let declaration_start = input;
-    let (spelling, input) = if !input.at_path_head()
+    let file_qualified_head = input.at_punctuation(PunctuationKind::Pipe)
+        && input.tokens.get(2).and_then(|token| token.punctuation()) == Some(PunctuationKind::Pipe);
+    let (spelling, input) = if !input.at_name_like()
+        && !file_qualified_head
         && input.tokens.first().is_some_and(|token| {
             token.punctuation().is_some() && token.punctuation() != Some(PunctuationKind::Semicolon)
         }) {

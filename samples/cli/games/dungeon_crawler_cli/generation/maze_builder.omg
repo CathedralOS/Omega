@@ -9,6 +9,7 @@ use rooms/map.omg;
 use rooms/rooms.omg;
 use text/buffer.omg;
 use {omega}/language/core/math.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data MazeBuilder {
     events: |room_events|::RoomEvents;
@@ -17,7 +18,7 @@ data MazeBuilder {
 
 machine build(
     maze_builder: @mutable MazeBuilder,
-    seed: u64 in Wrapping,
+    seed: u64 in |numeric_policy|::Wrapping,
     level: @mutable |rooms|::Level
 ) {
     let mutable random: |random_state|::RandomState;
@@ -26,11 +27,11 @@ machine build(
 
     level.start_cell = |map|::CellId::R00;
     level.room_count = 0;
-    level.deepest_depth = 0u32 as +Wrapping;
+    level.deepest_depth = 0u32 as + |numeric_policy|::Wrapping;
 
     // The crawl begins at the bottom of the dungeon, in the bottomless dark
     // room near the dungeon heart; the maze climbs outward toward the surface.
-    carve_room(maze_builder, level, @mutable random, |map|::CellId::R00, 9u32 as +Wrapping, 0u32 as +Wrapping);
+    carve_room(maze_builder, level, @mutable random, |map|::CellId::R00, 9u32 as + |numeric_policy|::Wrapping, 0u32 as + |numeric_policy|::Wrapping);
     force_quiet_room(maze_builder, level, |map|::CellId::R00);
     transition {
         _ -> build_main_hall_1(maze_builder, level, @mutable random)
@@ -42,7 +43,7 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        build_segment(maze_builder, level, random, |map|::CellId::R00, |map|::CellId::R01, 1u32 as +Wrapping, 0u32 as +Wrapping, |map|::Direction::North);
+        build_segment(maze_builder, level, random, |map|::CellId::R00, |map|::CellId::R01, 1u32 as + |numeric_policy|::Wrapping, 0u32 as + |numeric_policy|::Wrapping, |map|::Direction::North);
 
         transition {
             _ -> maybe_side_room_1(maze_builder, level, random)
@@ -54,7 +55,7 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        transition should_carve(maze_builder, random, 2u32 as +Wrapping) {
+        transition should_carve(maze_builder, random, 2u32 as + |numeric_policy|::Wrapping) {
             true -> build_side_room_1(maze_builder, level, random),
             false -> build_main_hall_2(maze_builder, level, random)
         }
@@ -65,7 +66,7 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        build_segment(maze_builder, level, random, |map|::CellId::R01, |map|::CellId::R05, 2u32 as +Wrapping, 10u32 as +Wrapping, |map|::Direction::East);
+        build_segment(maze_builder, level, random, |map|::CellId::R01, |map|::CellId::R05, 2u32 as + |numeric_policy|::Wrapping, 10u32 as + |numeric_policy|::Wrapping, |map|::Direction::East);
 
         transition {
             _ -> build_main_hall_2(maze_builder, level, random)
@@ -77,7 +78,7 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        build_segment(maze_builder, level, random, |map|::CellId::R01, |map|::CellId::R02, 2u32 as +Wrapping, 0u32 as +Wrapping, |map|::Direction::North);
+        build_segment(maze_builder, level, random, |map|::CellId::R01, |map|::CellId::R02, 2u32 as + |numeric_policy|::Wrapping, 0u32 as + |numeric_policy|::Wrapping, |map|::Direction::North);
 
         transition {
             _ -> maybe_side_room_2(maze_builder, level, random)
@@ -89,7 +90,7 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        transition should_carve(maze_builder, random, 3u32 as +Wrapping) {
+        transition should_carve(maze_builder, random, 3u32 as + |numeric_policy|::Wrapping) {
             true -> build_side_room_2(maze_builder, level, random),
             false -> build_main_hall_3(maze_builder, level, random)
         }
@@ -100,7 +101,7 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        build_segment(maze_builder, level, random, |map|::CellId::R02, |map|::CellId::R06, 3u32 as +Wrapping, 11u32 as +Wrapping, |map|::Direction::West);
+        build_segment(maze_builder, level, random, |map|::CellId::R02, |map|::CellId::R06, 3u32 as + |numeric_policy|::Wrapping, 11u32 as + |numeric_policy|::Wrapping, |map|::Direction::West);
 
         transition {
             _ -> build_main_hall_3(maze_builder, level, random)
@@ -112,7 +113,7 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        build_segment(maze_builder, level, random, |map|::CellId::R02, |map|::CellId::R03, 3u32 as +Wrapping, 0u32 as +Wrapping, |map|::Direction::North);
+        build_segment(maze_builder, level, random, |map|::CellId::R02, |map|::CellId::R03, 3u32 as + |numeric_policy|::Wrapping, 0u32 as + |numeric_policy|::Wrapping, |map|::Direction::North);
 
         transition {
             _ -> maybe_side_room_3(maze_builder, level, random)
@@ -124,7 +125,7 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        transition should_carve(maze_builder, random, 4u32 as +Wrapping) {
+        transition should_carve(maze_builder, random, 4u32 as + |numeric_policy|::Wrapping) {
             true -> build_side_room_3(maze_builder, level, random),
             false -> build_main_hall_4(maze_builder, level, random)
         }
@@ -135,7 +136,7 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        build_segment(maze_builder, level, random, |map|::CellId::R03, |map|::CellId::R07, 4u32 as +Wrapping, 12u32 as +Wrapping, |map|::Direction::East);
+        build_segment(maze_builder, level, random, |map|::CellId::R03, |map|::CellId::R07, 4u32 as + |numeric_policy|::Wrapping, 12u32 as + |numeric_policy|::Wrapping, |map|::Direction::East);
 
         transition {
             _ -> build_main_hall_4(maze_builder, level, random)
@@ -147,9 +148,9 @@ machine build(
         level: @mutable |rooms|::Level,
         random: @mutable |random_state|::RandomState
     ) {
-        build_segment(maze_builder, level, random, |map|::CellId::R03, |map|::CellId::R04, 4u32 as +Wrapping, 0u32 as +Wrapping, |map|::Direction::North);
+        build_segment(maze_builder, level, random, |map|::CellId::R03, |map|::CellId::R04, 4u32 as + |numeric_policy|::Wrapping, 0u32 as + |numeric_policy|::Wrapping, |map|::Direction::North);
         level.room_count = 8;
-        level.deepest_depth = |math|::max_u32(level.deepest_depth as -Wrapping, 4) as +Wrapping;
+        level.deepest_depth = |math|::max_u32(level.deepest_depth as - |numeric_policy|::Wrapping, 4) as + |numeric_policy|::Wrapping;
     }
 }
 
@@ -159,8 +160,8 @@ machine build_segment(
     random: @mutable |random_state|::RandomState,
     from: |map|::CellId,
     target: |map|::CellId,
-    depth: u32 in Wrapping,
-    branch_id: u32 in Wrapping,
+    depth: u32 in |numeric_policy|::Wrapping,
+    branch_id: u32 in |numeric_policy|::Wrapping,
     direction: |map|::Direction
 ) {
     carve_room(maze_builder, level, random, target, depth, branch_id);
@@ -205,11 +206,11 @@ machine clear_room(
     cell: |map|::CellId
 ) {
     room.cell = cell;
-    room.depth = 0u32 as +Wrapping;
-    room.branch = 0u32 as +Wrapping;
+    room.depth = 0u32 as + |numeric_policy|::Wrapping;
+    room.branch = 0u32 as + |numeric_policy|::Wrapping;
     |buffer|::room_label_set(@mutable room.label, "" as + |buffer|::Ascii);
     |buffer|::room_description_set(@mutable room.description, "" as + |buffer|::Ascii);
-    room.exit_count = 0u64 as +Wrapping;
+    room.exit_count = 0u64 as + |numeric_policy|::Wrapping;
     room.discovered = false;
     clear_exits(maze_builder, room);
     clear_event(maze_builder, @mutable room.event);
@@ -248,12 +249,12 @@ machine empty_enemy() -> |enemies|::Enemy {
     let mutable enemy: |enemies|::Enemy;
     enemy.kind = |enemies|::EnemyKind::Bat;
     |buffer|::enemy_name_set(@mutable enemy.name, "" as + |buffer|::Ascii);
-    enemy.max_health = 1i32 as +Wrapping;
-    enemy.health = 1i32 as +Wrapping;
-    enemy.attack = 1i32 as +Wrapping;
-    enemy.defense = 0i32 as +Wrapping;
-    enemy.xp_reward = 0u32 as +Wrapping;
-    enemy.depth = 0u32 as +Wrapping;
+    enemy.max_health = 1i32 as + |numeric_policy|::Wrapping;
+    enemy.health = 1i32 as + |numeric_policy|::Wrapping;
+    enemy.attack = 1i32 as + |numeric_policy|::Wrapping;
+    enemy.defense = 0i32 as + |numeric_policy|::Wrapping;
+    enemy.xp_reward = 0u32 as + |numeric_policy|::Wrapping;
+    enemy.depth = 0u32 as + |numeric_policy|::Wrapping;
 
     transition {
         _ -> enemy
@@ -263,7 +264,7 @@ machine empty_enemy() -> |enemies|::Enemy {
 machine maze_builder_empty_reward() -> |rewards|::Reward {
     |rewards|::Reward {
         kind: |rewards|::RewardKind::None,
-        gold: 0u32 as +Wrapping,
+        gold: 0u32 as + |numeric_policy|::Wrapping,
         item: |items|::ItemKind::RustedDagger
     }
 }
@@ -271,10 +272,10 @@ machine maze_builder_empty_reward() -> |rewards|::Reward {
 machine should_carve(
     maze_builder: @mutable MazeBuilder,
     random: @mutable |random_state|::RandomState,
-    depth: u32 in Wrapping
+    depth: u32 in |numeric_policy|::Wrapping
     ) -> bool {
-    let carve_probability: u32 in Wrapping = |math|::max_u32(15, (80 - depth * 6) as -Wrapping) as +Wrapping;
-    let rolled: bool = |random|::chance(@mutable maze_builder.rng, random, carve_probability, 100u32 as +Wrapping);
+    let carve_probability: u32 in |numeric_policy|::Wrapping = |math|::max_u32(15, (80 - depth * 6) as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
+    let rolled: bool = |random|::chance(@mutable maze_builder.rng, random, carve_probability, 100u32 as + |numeric_policy|::Wrapping);
 
     transition {
         _ -> rolled
@@ -286,8 +287,8 @@ machine carve_room(
     level: @mutable |rooms|::Level,
     random: @mutable |random_state|::RandomState,
     cell: |map|::CellId,
-    depth: u32 in Wrapping,
-    branch_id: u32 in Wrapping
+    depth: u32 in |numeric_policy|::Wrapping,
+    branch_id: u32 in |numeric_policy|::Wrapping
 ) {
     // `room` borrows all of `level` until its last use, so the start cell is
     // read before it forms.
@@ -299,11 +300,11 @@ machine carve_room(
     room.branch = branch_id;
     |buffer|::room_label_set(@mutable room.label, room_label(cell));
     |buffer|::room_description_set(@mutable room.description, room_description(depth, branch_id));
-    room.exit_count = 0u64 as +Wrapping;
+    room.exit_count = 0u64 as + |numeric_policy|::Wrapping;
     room.discovered = cell == start_cell;
     |room_events|::roll_event(@mutable maze_builder.events, depth, random, @mutable room.event);
     level.room_count = |math|::max_u64(level.room_count, index + 1);
-    level.deepest_depth = |math|::max_u32(level.deepest_depth as -Wrapping, depth as -Wrapping) as +Wrapping;
+    level.deepest_depth = |math|::max_u32(level.deepest_depth as - |numeric_policy|::Wrapping, depth as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
 }
 
 machine connect(
@@ -374,8 +375,8 @@ ensures result.length <= 16
     }
 }
 
-machine room_description(depth: u32 in Wrapping,
-    branch_id: u32 in Wrapping) -> @[u8] in |buffer|::Ascii
+machine room_description(depth: u32 in |numeric_policy|::Wrapping,
+    branch_id: u32 in |numeric_policy|::Wrapping) -> @[u8] in |buffer|::Ascii
 ensures result.length <= 64
 {
     transition {

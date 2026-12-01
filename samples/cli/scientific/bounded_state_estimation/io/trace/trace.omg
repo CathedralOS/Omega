@@ -2,6 +2,7 @@ use domain/filter/filter.omg;
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Decimal integer fields represent millionths, truncated toward zero. The
 // external oracle allows 2e-6 output quantization, independently of f64 checks.
 // Scan at most nineteen decimal places with state transfers. Only the final
@@ -53,9 +54,9 @@ machine print_integer(value: i64) reaches |process_authority|::StandardOutput {
     machine finished() { }
 }
 machine print_number(value: f64) reaches |process_authority|::StandardOutput {
-    let integer: i64 in Saturating = |float_operations|::I64::from_f64(value * 1000000.0);
+    let integer: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0);
     |console|::Console::write(" ");
-    print_integer(integer as i64);
+    print_integer(integer as - |numeric_policy|::Saturating);
 }
 public machine emit(filter: @|filter|::Filter, step: u64) reaches |process_authority|::StandardOutput requires step <= 8 {
     |console|::Console::write("TRACE ");

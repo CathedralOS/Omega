@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Nested dispatch: outer case-payload dispatch feeds a sub-machine
 // that performs a second (integer-keyed) dispatch from within a sub-state.
 //
@@ -38,12 +39,12 @@ use {system}/console.omg;
 
 
 data Command {
-    case Run(op: i32 in Saturating, n: i32 in Saturating);
+    case Run(op: i32 in |numeric_policy|::Saturating, n: i32 in |numeric_policy|::Saturating);
     case Noop;
 }
 
 data State [copy] {
-    acc: i32 in Saturating;
+    acc: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -52,28 +53,28 @@ data Main {
 }
 
 // Inner dispatcher: interpret op code on accumulator with value n.
-machine apply_op(main: @mutable Main, op: i32 in Saturating, n: i32 in Saturating) {
+machine apply_op(main: @mutable Main, op: i32 in |numeric_policy|::Saturating, n: i32 in |numeric_policy|::Saturating) {
     transition op == 0 {
         true -> do_add(main, n),
         _ -> try_sub(main, op, n)
     }
 
-    machine do_add(main: @mutable Main, n: i32 in Saturating) {
+    machine do_add(main: @mutable Main, n: i32 in |numeric_policy|::Saturating) {
         main.st.acc = main.st.acc + n;
     }
 
-    machine try_sub(main: @mutable Main, op: i32 in Saturating, n: i32 in Saturating) {
+    machine try_sub(main: @mutable Main, op: i32 in |numeric_policy|::Saturating, n: i32 in |numeric_policy|::Saturating) {
         transition op == 1 {
             true -> do_sub(main, n),
             _ -> do_scale(main, n)
         }
     }
 
-    machine do_sub(main: @mutable Main, n: i32 in Saturating) {
+    machine do_sub(main: @mutable Main, n: i32 in |numeric_policy|::Saturating) {
         main.st.acc = main.st.acc - n;
     }
 
-    machine do_scale(main: @mutable Main, n: i32 in Saturating) {
+    machine do_scale(main: @mutable Main, n: i32 in |numeric_policy|::Saturating) {
         main.st.acc = main.st.acc * n;
     }
 }
@@ -86,7 +87,7 @@ machine apply_command(main: @mutable Main, cmd: Command) {
         _ -> done(main)
     }
 
-    machine do_run(main: @mutable Main, op: i32 in Saturating, n: i32 in Saturating) {
+    machine do_run(main: @mutable Main, op: i32 in |numeric_policy|::Saturating, n: i32 in |numeric_policy|::Saturating) {
         // Second-level dispatch: interpret the operation.
         apply_op(main, op, n);
     }
@@ -96,14 +97,14 @@ machine apply_command(main: @mutable Main, cmd: Command) {
 
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("nested_case_payload: case-payload commands feeding a nested integer dispatch");
-    apply_command(main, Command::Run { op: 0i32 as +Saturating, n: 10i32 as +Saturating });
+    apply_command(main, Command::Run { op: 0i32 as + |numeric_policy|::Saturating, n: 10i32 as + |numeric_policy|::Saturating });
     apply_command(main, Command::Noop);
-    apply_command(main, Command::Run { op: 2i32 as +Saturating, n: 3i32 as +Saturating });
-    apply_command(main, Command::Run { op: 0i32 as +Saturating, n: 15i32 as +Saturating });
-    apply_command(main, Command::Run { op: 1i32 as +Saturating, n: 45i32 as +Saturating });
-    apply_command(main, Command::Run { op: 0i32 as +Saturating, n: 5i32 as +Saturating });
-    apply_command(main, Command::Run { op: 2i32 as +Saturating, n: 13i32 as +Saturating });
-    apply_command(main, Command::Run { op: 0i32 as +Saturating, n: 5i32 as +Saturating });
+    apply_command(main, Command::Run { op: 2i32 as + |numeric_policy|::Saturating, n: 3i32 as + |numeric_policy|::Saturating });
+    apply_command(main, Command::Run { op: 0i32 as + |numeric_policy|::Saturating, n: 15i32 as + |numeric_policy|::Saturating });
+    apply_command(main, Command::Run { op: 1i32 as + |numeric_policy|::Saturating, n: 45i32 as + |numeric_policy|::Saturating });
+    apply_command(main, Command::Run { op: 0i32 as + |numeric_policy|::Saturating, n: 5i32 as + |numeric_policy|::Saturating });
+    apply_command(main, Command::Run { op: 2i32 as + |numeric_policy|::Saturating, n: 13i32 as + |numeric_policy|::Saturating });
+    apply_command(main, Command::Run { op: 0i32 as + |numeric_policy|::Saturating, n: 5i32 as + |numeric_policy|::Saturating });
 
     transition main.st.acc == 70 {
         true -> blocks? good(main),

@@ -6,6 +6,7 @@ use {omega}/language/core/math.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Expected exit: 0.
 // Selector and phase-reduction ladders use explicit exhaustive dispatches.
@@ -23,8 +24,8 @@ data Main {
     symmetry: f64;
 }
 machine number(main: @mutable Main, value: f64) reaches |process_authority|::StandardOutput {
-    let converted: i32 in Saturating = |float_operations|::I32::from_f64(value);
-    let integer: i32 = converted as -Saturating;
+    let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value);
+    let integer: i32 = converted as - |numeric_policy|::Saturating;
     transition { _ -> digits(main, integer, 1000000000) }
     machine digits(main: @mutable Main, integer: i32, divisor: i32)
     requires divisor >= 1

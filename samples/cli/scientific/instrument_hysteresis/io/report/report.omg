@@ -1,27 +1,28 @@
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // All authored output integers have magnitude <= 51200000 (256 rows).
-public machine number(value: i32 in Wrapping) reaches |process_authority|::StandardOutput {
+public machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(value),
-        false -> digits(value, 100000000 as i32 +Wrapping, false)
+        false -> digits(value, 100000000 as i32 + |numeric_policy|::Wrapping, false)
     }
-    machine negative(value: i32 in Wrapping) {
+    machine negative(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
-        transition { _ -> digits(0 - value, 100000000 as i32 +Wrapping, false) }
+        transition { _ -> digits(0 - value, 100000000 as i32 + |numeric_policy|::Wrapping, false) }
     }
-    machine digits(value: i32 in Wrapping, divisor: i32 in Wrapping, started: bool) requires divisor > 0 {
-        let digit: i32 in Wrapping = value / divisor;
+    machine digits(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) requires divisor > 0 {
+        let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         transition digit != 0 || started || divisor == 1 {
             true -> emit(value, divisor, digit),
             false -> next(value, divisor, false)
         }
     }
-    machine emit(value: i32 in Wrapping, divisor: i32 in Wrapping, digit: i32 in Wrapping) requires divisor > 0 {
-        |console|::Console::write_byte((digit + 48) as -Wrapping);
+    machine emit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping) requires divisor > 0 {
+        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> next(value % divisor, divisor, true) }
     }
-    machine next(value: i32 in Wrapping, divisor: i32 in Wrapping, started: bool) requires divisor > 0 {
+    machine next(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) requires divisor > 0 {
         transition divisor >= 10 {
             true -> digits(value, divisor / 10, started),
             false -> done()
@@ -29,7 +30,7 @@ public machine number(value: i32 in Wrapping) reaches |process_authority|::Stand
     }
     machine done() { }
 }
-public machine field(value: i32 in Wrapping) reaches |process_authority|::StandardOutput {
+public machine field(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte(32);
     number(value);
 }

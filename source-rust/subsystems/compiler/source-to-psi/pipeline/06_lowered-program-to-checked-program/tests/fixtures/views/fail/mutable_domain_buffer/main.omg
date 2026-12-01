@@ -1,22 +1,23 @@
 // Expected exit: 0
 // A plain byte view preserves Utf8 and the storage beside its changed byte.
 use {omega}/language/core/byte_observation/byte_observation.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 domain [u8; 28]::Utf8 requires |byte_observation|::valid_utf8(@self[..]);
 data Packet {
     before: u8;
     line: [u8; 28] in Utf8;
-    index: i32 in Wrapping;
+    index: i32 in |numeric_policy|::Wrapping;
     after: u8;
 }
 machine main() crashes? Trap {
     let mutable packet: Packet = Packet {
         before: 11,
         line: "ABCDEFGHIJKLMNOPQRSTUVWXYZ!?" as +Utf8,
-        index: 13 as +Wrapping,
+        index: 13 as + |numeric_policy|::Wrapping,
         after: 37
     };
-    (@mutable packet.line as -Utf8)[packet.index as -Wrapping] = 128;
+    (@mutable packet.line as -Utf8)[packet.index as - |numeric_policy|::Wrapping] = 128;
     let view: @[u8] = (@packet.line as -Utf8)[..];
     transition view.length == 28 && view[12] == 77 && view[13] == 48 && view[14] == 79
         && packet.before == 11 && packet.after == 37 {

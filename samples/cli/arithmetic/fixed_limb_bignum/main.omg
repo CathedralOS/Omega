@@ -2,6 +2,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Fixed-limb unsigned bignum arithmetic (8 x u32 little-endian limbs in a record).
 //
 // Exercises per-node arithmetic-policy semantics (Wrapping limb arithmetic,
@@ -30,7 +31,7 @@ use {system}/console.omg;
 
 
 data Bignum [copy] {
-    limbs: [u32 in Wrapping; 8];
+    limbs: [u32 in |numeric_policy|::Wrapping; 8];
 }
 
 machine bignum_zero(out: @mutable Bignum) {
@@ -44,7 +45,7 @@ machine bignum_zero(out: @mutable Bignum) {
     }
 
     machine clear(out: @mutable Bignum, index: u64) {
-        out.limbs[index] = 0u32 as +Wrapping;
+        out.limbs[index] = 0u32 as + |numeric_policy|::Wrapping;
         transition { _ -> loop_(out, index + 1) }
     }
 
@@ -80,8 +81,8 @@ machine bignum_equals(left: @Bignum, right: @Bignum) -> bool {
     }
 
     machine check_limb(left: @Bignum, right: @Bignum, index: u64) -> bool {
-        let l: u32 = left.limbs[index] as -Wrapping;
-        let r: u32 = right.limbs[index] as -Wrapping;
+        let l: u32 = left.limbs[index] as - |numeric_policy|::Wrapping;
+        let r: u32 = right.limbs[index] as - |numeric_policy|::Wrapping;
         transition l == r {
             true -> loop_(left, right, index + 1),
             _ -> (false)
@@ -103,8 +104,8 @@ machine bignum_compare(left: @Bignum, right: @Bignum) -> i32 {
 
     machine inspect(left: @Bignum, right: @Bignum, index: u64) -> i32
     requires index < 8 {
-        let l: u32 = left.limbs[index] as -Wrapping;
-        let r: u32 = right.limbs[index] as -Wrapping;
+        let l: u32 = left.limbs[index] as - |numeric_policy|::Wrapping;
+        let r: u32 = right.limbs[index] as - |numeric_policy|::Wrapping;
         transition l < r {
             true -> (-1),
             _ -> check_greater(left, right, index, l, r)
@@ -132,14 +133,14 @@ machine bignum_add(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32 {
     }
 
     machine step(left: @Bignum, right: @Bignum, out: @mutable Bignum, index: u64, carry: u32) -> u32 {
-        let l_wrap: u32 in Wrapping = left.limbs[index];
-        let r_wrap: u32 in Wrapping = right.limbs[index];
-        let c_wrap: u32 in Wrapping = carry as u32 +Wrapping;
-        let low_sum_64: u64 = ((l_wrap + r_wrap + c_wrap) as -Wrapping) as u64;
-        out.limbs[index] = (low_sum_64 as u32) as u32 +Wrapping;
+        let l_wrap: u32 in |numeric_policy|::Wrapping = left.limbs[index];
+        let r_wrap: u32 in |numeric_policy|::Wrapping = right.limbs[index];
+        let c_wrap: u32 in |numeric_policy|::Wrapping = carry as u32 + |numeric_policy|::Wrapping;
+        let low_sum_64: u64 = ((l_wrap + r_wrap + c_wrap) as - |numeric_policy|::Wrapping) as u64;
+        out.limbs[index] = (low_sum_64 as u32) as u32 + |numeric_policy|::Wrapping;
 
-        let l64: u64 = (l_wrap as -Wrapping) as u64;
-        let r64: u64 = (r_wrap as -Wrapping) as u64;
+        let l64: u64 = (l_wrap as - |numeric_policy|::Wrapping) as u64;
+        let r64: u64 = (r_wrap as - |numeric_policy|::Wrapping) as u64;
         let c64: u64 = carry as u64;
         let wide_sum: u64 = l64 + r64 + c64;
         let next_carry64: u64 = wide_sum >> 32;
@@ -161,17 +162,17 @@ machine bignum_sub(left: @Bignum, right: @Bignum, out: @mutable Bignum) -> u32 {
     }
 
     machine step(left: @Bignum, right: @Bignum, out: @mutable Bignum, index: u64, borrow: u32) -> u32 {
-        let l_wrap: u32 in Wrapping = left.limbs[index];
-        let r_wrap: u32 in Wrapping = right.limbs[index];
-        let b_wrap: u32 in Wrapping = borrow as +Wrapping;
-        let low_diff: u32 in Wrapping = l_wrap - r_wrap - b_wrap;
+        let l_wrap: u32 in |numeric_policy|::Wrapping = left.limbs[index];
+        let r_wrap: u32 in |numeric_policy|::Wrapping = right.limbs[index];
+        let b_wrap: u32 in |numeric_policy|::Wrapping = borrow as + |numeric_policy|::Wrapping;
+        let low_diff: u32 in |numeric_policy|::Wrapping = l_wrap - r_wrap - b_wrap;
         out.limbs[index] = low_diff;
 
-        let l64: u64 in Wrapping = |numeric_conversion|::widen_u32_to_u64(l_wrap as -Wrapping) as u64 +Wrapping;
-        let r64: u64 in Wrapping = |numeric_conversion|::widen_u32_to_u64(r_wrap as -Wrapping) as u64 +Wrapping;
-        let b64: u64 in Wrapping = |numeric_conversion|::widen_u32_to_u64(borrow) as u64 +Wrapping;
-        let need64: u64 in Wrapping = r64 + b64;
-        transition (l64 as -Wrapping) < (need64 as -Wrapping) {
+        let l64: u64 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_u32_to_u64(l_wrap as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping;
+        let r64: u64 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_u32_to_u64(r_wrap as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping;
+        let b64: u64 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_u32_to_u64(borrow) as u64 + |numeric_policy|::Wrapping;
+        let need64: u64 in |numeric_policy|::Wrapping = r64 + b64;
+        transition (l64 as - |numeric_policy|::Wrapping) < (need64 as - |numeric_policy|::Wrapping) {
             true -> loop_(left, right, out, index + 1, 1),
             _ -> loop_(left, right, out, index + 1, 0)
         }
@@ -199,12 +200,12 @@ machine bignum_mul_schoolbook(left: @Bignum, right: @Bignum, out: @mutable Bignu
 
     machine mul_step(left: @Bignum, right: @Bignum, out: @mutable Bignum, i: u64, j: u64, carry: u64) {
         let pos: u64 = i + j;
-        let a64: u64 = (left.limbs[i] as -Wrapping) as u64;
-        let b64: u64 = (right.limbs[j] as -Wrapping) as u64;
-        let cur64: u64 = (out.limbs[pos] as -Wrapping) as u64;
+        let a64: u64 = (left.limbs[i] as - |numeric_policy|::Wrapping) as u64;
+        let b64: u64 = (right.limbs[j] as - |numeric_policy|::Wrapping) as u64;
+        let cur64: u64 = (out.limbs[pos] as - |numeric_policy|::Wrapping) as u64;
         let prod: u64 = a64 * b64 + cur64 + carry;
         let low: u32 = (prod & 4294967295) as u32;
-        out.limbs[pos] = low as +Wrapping;
+        out.limbs[pos] = low as + |numeric_policy|::Wrapping;
         let next_carry: u64 = prod >> 32;
         transition { _ -> inner(left, right, out, i, j + 1, next_carry) }
     }
@@ -218,8 +219,8 @@ machine bignum_mul_schoolbook(left: @Bignum, right: @Bignum, out: @mutable Bignu
 
     machine store_row_carry(left: @Bignum, right: @Bignum, out: @mutable Bignum, i: u64, carry: u64) {
         let tail: u64 = i + 4;
-        let cur: u32 in Wrapping = out.limbs[tail];
-        let c32: u32 in Wrapping = (carry as u32) as u32 +Wrapping;
+        let cur: u32 in |numeric_policy|::Wrapping = out.limbs[tail];
+        let c32: u32 in |numeric_policy|::Wrapping = (carry as u32) as u32 + |numeric_policy|::Wrapping;
         out.limbs[tail] = cur + c32;
         transition { _ -> outer(left, right, out, i + 1) }
     }
@@ -255,12 +256,12 @@ requires
 
     machine step(dividend: @Bignum, d64: u64, quotient: @mutable Bignum, index: u64, rem: u64) -> u32
     requires index < 8 && d64 > 0 && d64 <= 4294967295 && rem < d64 {
-        let limb64: u64 = (dividend.limbs[index] as -Wrapping) as u64;
+        let limb64: u64 = (dividend.limbs[index] as - |numeric_policy|::Wrapping) as u64;
         let combined: u64 = (rem << 32) | limb64;
         let q_limb64: u64 = combined / d64;
         let next_rem: u64 = combined % d64;
         let q_limb32: u32 = |numeric_conversion|::narrow_u64_to_u32_wrapping(q_limb64);
-        quotient.limbs[index] = q_limb32 as +Wrapping;
+        quotient.limbs[index] = q_limb32 as + |numeric_policy|::Wrapping;
         transition { _ -> loop_(dividend, d64, quotient, index, next_rem) }
     }
 }
@@ -269,26 +270,26 @@ requires
 machine bignum_render_decimal(value: @Bignum, digits: @mutable [u8; 40]) {
     let mutable work: Bignum = Bignum {
         limbs: [
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping)
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping)
         ]
     };
     let mutable next_work: Bignum = Bignum {
         limbs: [
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping)
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping)
         ]
     };
     bignum_copy(value, @mutable work);
@@ -305,8 +306,8 @@ machine bignum_render_decimal(value: @Bignum, digits: @mutable [u8; 40]) {
     requires pos < 40 {
         let rem: u32 = bignum_divmod_small(work, 10, next_work);
         bignum_copy(next_work, work);
-        let ascii_u32: u32 in Wrapping = (rem as u32 +Wrapping) + 48;
-        digits[pos] = |numeric_conversion|::narrow_u32_to_u8_wrapping(ascii_u32 as -Wrapping);
+        let ascii_u32: u32 in |numeric_policy|::Wrapping = (rem as u32 + |numeric_policy|::Wrapping) + 48;
+        digits[pos] = |numeric_conversion|::narrow_u32_to_u8_wrapping(ascii_u32 as - |numeric_policy|::Wrapping);
         transition { _ -> loop_(work, next_work, digits, pos) }
     }
 
@@ -355,81 +356,81 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     // A = 2^65 - 1 = [0xFFFFFFFF, 0xFFFFFFFF, 1, 0, 0, 0, 0, 0]
     main.a = Bignum {
         limbs: [
-            (4294967295u32 as u32 +Wrapping),
-            (4294967295u32 as u32 +Wrapping),
-            (1u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping)
+            (4294967295u32 as u32 + |numeric_policy|::Wrapping),
+            (4294967295u32 as u32 + |numeric_policy|::Wrapping),
+            (1u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping)
         ]
     };
 
     // B = 3 * 2^64 + 3 * 2^32 - 1 = [0xFFFFFFFF, 2, 3, 0, 0, 0, 0, 0]
     main.b = Bignum {
         limbs: [
-            (4294967295u32 as u32 +Wrapping),
-            (2u32 as u32 +Wrapping),
-            (3u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping)
+            (4294967295u32 as u32 + |numeric_policy|::Wrapping),
+            (2u32 as u32 + |numeric_policy|::Wrapping),
+            (3u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping)
         ]
     };
 
     // Hand-computed constants for verification.
     main.expected_sum = Bignum {
         limbs: [
-            (4294967294u32 as u32 +Wrapping),
-            (2u32 as u32 +Wrapping),
-            (5u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping)
+            (4294967294u32 as u32 + |numeric_policy|::Wrapping),
+            (2u32 as u32 + |numeric_policy|::Wrapping),
+            (5u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping)
         ]
     };
 
     main.expected_diff = Bignum {
         limbs: [
-            (0u32 as u32 +Wrapping),
-            (3u32 as u32 +Wrapping),
-            (1u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping)
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (3u32 as u32 + |numeric_policy|::Wrapping),
+            (1u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping)
         ]
     };
 
     main.expected_prod = Bignum {
         limbs: [
-            (1u32 as u32 +Wrapping),
-            (4294967293u32 as u32 +Wrapping),
-            (4294967290u32 as u32 +Wrapping),
-            (5u32 as u32 +Wrapping),
-            (6u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping)
+            (1u32 as u32 + |numeric_policy|::Wrapping),
+            (4294967293u32 as u32 + |numeric_policy|::Wrapping),
+            (4294967290u32 as u32 + |numeric_policy|::Wrapping),
+            (5u32 as u32 + |numeric_policy|::Wrapping),
+            (6u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping)
         ]
     };
 
     main.expected_quot = Bignum {
         limbs: [
-            (198321098u32 as u32 +Wrapping),
-            (116451454u32 as u32 +Wrapping),
-            (3306282068u32 as u32 +Wrapping),
-            (25u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping),
-            (0u32 as u32 +Wrapping)
+            (198321098u32 as u32 + |numeric_policy|::Wrapping),
+            (116451454u32 as u32 + |numeric_policy|::Wrapping),
+            (3306282068u32 as u32 + |numeric_policy|::Wrapping),
+            (25u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping),
+            (0u32 as u32 + |numeric_policy|::Wrapping)
         ]
     };
 

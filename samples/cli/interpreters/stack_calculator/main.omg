@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Stack calculator: evaluate (3 + 4) * 5 with an explicit operand stack -- the core
 // of a bytecode VM / RPN evaluator. Demonstrates a bounded mutable stack pointer
 // driving runtime-indexed reads and writes:
@@ -25,11 +26,11 @@ requires self.sp >= 0 && self.sp <= 8
 {
     // Wrapping DECLARED (stack/a/b/acc): the operands round-trip through array
     // elements, which carry no range facts yet.
-    stack: [i32 in Wrapping; 8];
+    stack: [i32 in |numeric_policy|::Wrapping; 8];
     sp: i32;
-    a: i32 in Wrapping;
-    b: i32 in Wrapping;
-    acc: i32 in Wrapping;
+    a: i32 in |numeric_policy|::Wrapping;
+    b: i32 in |numeric_policy|::Wrapping;
+    acc: i32 in |numeric_policy|::Wrapping;
     pause: [u8; 256];
 }
 
@@ -43,13 +44,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine push_three(main: @mutable Main) blocks? {
-        main.stack[main.sp] = 3i32 as +Wrapping;
+        main.stack[main.sp] = 3i32 as + |numeric_policy|::Wrapping;
         main.sp = main.sp + 1;
         transition main.sp >= 0 && main.sp < 8 { true -> blocks? push_four(main), _ -> blocks? bad(main) }
     }
 
     machine push_four(main: @mutable Main) blocks? {
-        main.stack[main.sp] = 4i32 as +Wrapping;
+        main.stack[main.sp] = 4i32 as + |numeric_policy|::Wrapping;
         main.sp = main.sp + 1;
         transition main.sp >= 2 && main.sp <= 8 { true -> blocks? add_pop_b(main), _ -> blocks? bad(main) }
     }
@@ -75,7 +76,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine push_five(main: @mutable Main) blocks? {
-        main.stack[main.sp] = 5i32 as +Wrapping;
+        main.stack[main.sp] = 5i32 as + |numeric_policy|::Wrapping;
         main.sp = main.sp + 1;
         transition main.sp >= 2 && main.sp <= 8 { true -> blocks? mul_pop_b(main), _ -> blocks? bad(main) }
     }

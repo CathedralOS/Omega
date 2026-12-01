@@ -1,15 +1,16 @@
 use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Intended-invalid control for topological_order: marking a node outside the
 // 0..=7 node domain as emitted must be rejected at compile time.
 
 
 data Topo {
-    emitted: [u64 in Wrapping; 8];
+    emitted: [u64 in |numeric_policy|::Wrapping; 8];
 }
 
 machine mark_emitted(t: @mutable Topo, node: u64)
 requires node < 8 {
-    t.emitted[node] = 1u64 as +Wrapping;
+    t.emitted[node] = 1u64 as + |numeric_policy|::Wrapping;
 }
 
 data Main {

@@ -2,6 +2,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Sieve of Eratosthenes -> the primes below 50, printed as a formatted row. A "compute,
 // then report" tool: it runs a real algorithm (cross out every multiple of each prime it
 // finds) and then renders the results as NUMERIC TEXT (building on multiplication_table's
@@ -14,15 +15,15 @@ use {system}/console.omg;
 // Expected output contains: 47
 
 data Main {
-    marked: [i32 in Wrapping; 50]; // 0 = prime candidate, 1 = composite (zero-init)
+    marked: [i32 in |numeric_policy|::Wrapping; 50]; // 0 = prime candidate, 1 = composite (zero-init)
     line: [u8; 48];
-    i: i32 in Wrapping;
-    j: i32 in Wrapping;
-    pos: i32 in Wrapping;  // running write offset into line
-    mi: i32 in Wrapping;   // marked[i] read into a field
-    tens: i32 in Wrapping;
-    ones: i32 in Wrapping;
-    p1: i32 in Wrapping;   // pos + 1 (a computed index must be a field, not inline)
+    i: i32 in |numeric_policy|::Wrapping;
+    j: i32 in |numeric_policy|::Wrapping;
+    pos: i32 in |numeric_policy|::Wrapping;  // running write offset into line
+    mi: i32 in |numeric_policy|::Wrapping;   // marked[i] read into a field
+    tens: i32 in |numeric_policy|::Wrapping;
+    ones: i32 in |numeric_policy|::Wrapping;
+    p1: i32 in |numeric_policy|::Wrapping;   // pos + 1 (a computed index must be a field, not inline)
     tc: u8;
     oc: u8;
     pause: [u8; 256];
@@ -31,15 +32,15 @@ data Main {
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("prime_sieve: sieve of Eratosthenes printing the primes below 50");
     main.line = "                                                ";
-    main.pos = 0 as +Wrapping;
-    main.i = 2 as +Wrapping;
+    main.pos = 0 as + |numeric_policy|::Wrapping;
+    main.i = 2 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? outer(main) }
 
     machine outer(main: @mutable Main) blocks? {
         transition main.i >= 2 && main.i < 50 { true -> blocks? read_marked(main), _ -> blocks? write_out(main) }
     }
     machine read_marked(main: @mutable Main) blocks? {
-        main.mi = main.marked[main.i as -Wrapping];
+        main.mi = main.marked[main.i as - |numeric_policy|::Wrapping];
         transition main.mi == 0 { true -> blocks? mark_init(main), _ -> blocks? next_i(main) }
     }
     // i is prime: cross out its multiples starting at i*i
@@ -51,7 +52,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition main.j >= 0 && main.j < 50 { true -> blocks? mark_set(main), _ -> blocks? append(main) }
     }
     machine mark_set(main: @mutable Main) blocks? {
-        main.marked[main.j as -Wrapping] = 1i32 as +Wrapping;
+        main.marked[main.j as - |numeric_policy|::Wrapping] = 1i32 as + |numeric_policy|::Wrapping;
         main.j = main.j + main.i;
         transition { _ -> blocks? mark_loop(main) }
     }
@@ -59,11 +60,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine append(main: @mutable Main) blocks? {
         main.tens = main.i / 10;
         main.ones = main.i % 10;
-        main.oc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.ones + 48) as -Wrapping);
+        main.oc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.ones + 48) as - |numeric_policy|::Wrapping);
         transition main.tens > 0 { true -> blocks? append_tens(main), _ -> blocks? append_space(main) }
     }
     machine append_tens(main: @mutable Main) blocks? {
-        main.tc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.tens + 48) as -Wrapping);
+        main.tc = |numeric_conversion|::narrow_i32_to_u8_trapping((main.tens + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> blocks? append_write(main) }
     }
     machine append_space(main: @mutable Main) blocks? {
@@ -78,8 +79,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine append_store(main: @mutable Main) blocks? {
-        main.line[main.pos as -Wrapping] = main.tc;
-        main.line[main.p1 as -Wrapping] = main.oc;
+        main.line[main.pos as - |numeric_policy|::Wrapping] = main.tc;
+        main.line[main.p1 as - |numeric_policy|::Wrapping] = main.oc;
         main.pos = main.pos + 3;
         transition { _ -> blocks? next_i(main) }
     }

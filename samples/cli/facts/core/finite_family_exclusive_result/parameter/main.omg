@@ -1,10 +1,11 @@
 // A finite-family result retains its exclusive input counter through storage and forwarding, and consuming that result increments the counter once.
 // Expected exit: 0
 // Place: parameter.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Token<'counter> [linear] dropped by drop_token { drops: @'counter mutable [u64; 1]; }
 machine drop_token<'counter>(token: Token<'counter>) {
     let Token { drops } = move token;
-    drops[0] = ((drops[0] as u64 +Wrapping) + 1) as u64;
+    drops[0] = ((drops[0] as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
 }
 data Ticket<'counter> { token: Token<'counter>; marker: u32; }
 data Delivery<'counter> { case Narrow(ticket: Ticket<'counter>); case Wide(ticket: Ticket<'counter>); }

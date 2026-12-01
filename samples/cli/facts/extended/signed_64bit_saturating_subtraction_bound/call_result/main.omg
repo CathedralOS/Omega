@@ -2,15 +2,16 @@
 // Place: call result. The difference is received from a helper call returning the saturating subtraction result.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine compute_sat_diff(l: i64, r: i64) -> i64
     requires l >= 80i64 && l <= 120i64
     requires r >= 20i64 && r <= 40i64
     ensures result >= 40i64 && result <= 100i64
 {
-    let a: i64 in Saturating = l as +Saturating;
-    let b: i64 in Saturating = r as +Saturating;
-    let d_sat: i64 in Saturating = a - b;
-    d_sat as i64
+    let a: i64 in |numeric_policy|::Saturating = l as + |numeric_policy|::Saturating;
+    let b: i64 in |numeric_policy|::Saturating = r as + |numeric_policy|::Saturating;
+    let d_sat: i64 in |numeric_policy|::Saturating = a - b;
+    d_sat as - |numeric_policy|::Saturating
 }
 
 machine subtract_call_result(lhs: i64, rhs: i64) -> i32

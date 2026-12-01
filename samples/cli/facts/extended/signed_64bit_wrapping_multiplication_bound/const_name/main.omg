@@ -2,6 +2,7 @@
 // Place: const name. Named constants supply bounded 64-bit operands before wrapping multiplication and interval discharge.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine verify_prod(value: i64) -> i64 requires value >= 50i64 && value <= 200i64 {
     let headroom: i64 = 200i64 - value;
     let margin: i64 = value - 50i64;
@@ -12,10 +13,10 @@ const LHS_VAL: i64 = 15i64;
 const RHS_VAL: i64 = 8i64;
 
 machine sat_const() -> i64 {
-    let a: i64 in Wrapping = LHS_VAL as +Wrapping;
-    let b: i64 in Wrapping = RHS_VAL as +Wrapping;
-    let wrap_prod: i64 in Wrapping = a * b;
-    let prod: i64 = wrap_prod as i64;
+    let a: i64 in |numeric_policy|::Wrapping = LHS_VAL as + |numeric_policy|::Wrapping;
+    let b: i64 in |numeric_policy|::Wrapping = RHS_VAL as + |numeric_policy|::Wrapping;
+    let wrap_prod: i64 in |numeric_policy|::Wrapping = a * b;
+    let prod: i64 = wrap_prod as - |numeric_policy|::Wrapping;
     verify_prod(prod)
 }
 

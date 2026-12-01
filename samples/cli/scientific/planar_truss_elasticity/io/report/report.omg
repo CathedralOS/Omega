@@ -3,6 +3,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Decimal output separates the integer part from twelve fractional digits.
 // This retains picounit resolution for small displacements without overflowing
 // a scaled i64 when strain energy or work is large.
@@ -15,14 +16,14 @@ public machine write_scaled(output: @mutable Output, value: f64) reaches |proces
     }
     machine negative(output: @mutable Output, value: f64) { |console|::Console::write("-"); transition { _ -> positive(output, -value) } }
     machine positive(output: @mutable Output, value: f64) {
-        let converted: i64 in Saturating = |float_operations|::I64::from_f64(value);
-        let integral: i64 = converted as i64;
+        let converted: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value);
+        let integral: i64 = converted as - |numeric_policy|::Saturating;
         transition integral >= 0 && integral < 1000000000000 { true -> parts(output, value, integral), false -> overflow(output) }
     }
     machine parts(output: @mutable Output, value: f64, integral: i64) requires integral >= 0 requires integral < 1000000000000 {
         let fraction: f64 = (value - (integral as f64)) * 1000000000000.0;
-        let converted_fraction: i64 in Saturating = |float_operations|::I64::from_f64(fraction);
-        let fractional: i64 = converted_fraction as i64;
+        let converted_fraction: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(fraction);
+        let fractional: i64 = converted_fraction as - |numeric_policy|::Saturating;
         transition integral >= 0 && integral < 1000000000000 && fractional >= 0 && fractional < 1000000000000 {
             true -> digits(output, integral, fractional, 100000000000, false),
             false -> overflow(output)

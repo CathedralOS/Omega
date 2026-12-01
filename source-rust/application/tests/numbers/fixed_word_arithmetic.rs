@@ -10,7 +10,7 @@ fn partial_word_operations_keep_their_signed_and_unsigned_results() {
 #[test]
 fn a_wrapping_quotient_still_requires_a_nonzero_divisor() {
     let (output, report) = program::invoke(
-        "machine quotient(x: i13, y: i13) -> i13 { ((x as +Wrapping) / y) as -Wrapping }
+        "machine quotient(x: i13, y: i13) -> i13 { (x /% y) }
          machine main() crashes Trap {
              match quotient(4i13, 0i13) == 2i13 { true -> {}, false -> { crash Trap; }, }
          }",

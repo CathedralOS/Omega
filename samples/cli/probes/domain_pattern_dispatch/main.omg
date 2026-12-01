@@ -12,6 +12,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain i32::Ten
 requires
     0 <= self && self <= 10;
@@ -41,7 +42,7 @@ requires
 data Main {
     player: Player;
     gauge: Gauge;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {
@@ -54,7 +55,7 @@ machine main(main: @mutable Main) {
     }
     // Gauge literals grant i32::Ten at construction (7 <= 10);
     // refusing 11 here is the negative twin of this probe.
-    main.hits = main.hits + (main.gauge.level as i32 +Wrapping);
+    main.hits = main.hits + (main.gauge.level as i32 + |numeric_policy|::Wrapping);
 }
 
 machine alive(main: @mutable Main) {
