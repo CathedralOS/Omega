@@ -383,21 +383,24 @@ pub fn runtime_projection(
     )
 }
 
-pub fn runtime_borrowed_projection(
+pub fn runtime_borrowed_projection_at(
     root: StructuralTypeId,
+    formal: Option<&terminal_psi::StructuralParameterDeclaration>,
     path: &[StructuralPathSegment],
     access: terminal_psi::StructuralAccess,
     expected: Option<StructuralTypeId>,
     declarations: &NativeGeometry<'_>,
 ) -> Option<(StructuralTypeId, u32, Vec<RuntimeElement>)> {
     let expected = expected.and_then(|expected| find_structural_type(declarations, expected));
-    let geometry = reference_geometry(root, path, declarations, |root, path| {
-        runtime_projection_with_leaf_type(
-            root,
-            path,
-            declarations,
-            borrowed_leaf_type(access, expected),
-        )
+    let geometry = projection_at(root, formal, path, declarations, Some, |root, path| {
+        reference_geometry(root, path, declarations, |root, path| {
+            runtime_projection_with_leaf_type(
+                root,
+                path,
+                declarations,
+                borrowed_leaf_type(access, expected),
+            )
+        })
     })?;
     let selected = expected
         .filter(|expected| {
@@ -409,6 +412,16 @@ pub fn runtime_borrowed_projection(
         })
         .map_or(geometry.selected, |expected| expected.id);
     Some((selected, geometry.byte_offset, geometry.elements))
+}
+
+pub fn runtime_borrowed_projection(
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+    access: terminal_psi::StructuralAccess,
+    expected: Option<StructuralTypeId>,
+    declarations: &NativeGeometry<'_>,
+) -> Option<(StructuralTypeId, u32, Vec<RuntimeElement>)> {
+    runtime_borrowed_projection_at(root, None, path, access, expected, declarations)
 }
 
 pub(super) fn runtime_projection_with_leaf_type(

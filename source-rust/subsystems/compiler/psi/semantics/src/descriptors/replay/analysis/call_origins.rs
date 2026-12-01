@@ -15,8 +15,14 @@ impl DescriptorAnalysis<'_> {
         result: PlaceId,
     ) -> Result<Vec<DescriptorCallOrigin>, &'static str> {
         self.replay
-            .prepare_states(identity)
-            .ok_or("caller descriptor snapshots could not be reconstructed")?;
+            .prepare_states_checked(identity)
+            .map_err(|error| match error {
+                DescriptorGraphError::IncompleteMachine {
+                    detail: Some(detail),
+                    ..
+                } => detail,
+                _ => "caller descriptor snapshots could not be reconstructed",
+            })?;
         let machine = self
             .replay
             .machine(identity)

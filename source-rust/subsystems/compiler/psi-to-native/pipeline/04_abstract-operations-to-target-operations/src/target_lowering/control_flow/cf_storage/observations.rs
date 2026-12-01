@@ -581,7 +581,10 @@ pub(crate) fn scalar_values(
         }
     }
     for (value, parameter) in &live.scalar_block_parameters {
-        if matches!(parameter.scalar_type, ScalarType::IeeeFloat(_)) {
+        if matches!(
+            parameter.scalar_type,
+            ScalarType::IeeeFloat(_) | ScalarType::Callable(_)
+        ) {
             continue;
         }
         if parameter.scalar_type != ScalarType::Boolean || parameter.value != value {

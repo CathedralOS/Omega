@@ -1,3 +1,4 @@
+data StepAction = machine(counter: @mutable Counter) reaches none;
 trait Step<T> { machine apply(counter: @mutable T); }
 data Counter { value: i32 in Wrapping; }
 Increment satisfies Step<Counter> {
@@ -12,15 +13,15 @@ Double satisfies Step<Counter> {
 }
 data Main { counter: Counter; double: bool; }
 machine main(main: @mutable Main) {
-    main.counter.value = 5;
+    main.counter.value = 5 as +Wrapping;
     main.double = true;
     transition main.double {
-        (true) -> run(main, Double as dyn Step<Counter>),
-        _ -> run(main, Increment as dyn Step<Counter>)
+        (true) -> run(main, Double::apply),
+        _ -> run(main, Increment::apply)
     }
-    machine run(main: @mutable Main, step: dyn Step<Counter>) {
-        Step::apply(step, @mutable main.counter);
-        transition main.counter.value == 10 {
+    machine run(main: @mutable Main, step: StepAction) invokes step {
+        step(@mutable main.counter);
+        transition (main.counter.value as -Wrapping) == 10 {
             (true) -> good(main),
             _ -> bad(main)
         }

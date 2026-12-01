@@ -53,8 +53,8 @@ use projections::{
 };
 pub use projections::{
     ReferenceProjection, collection_projection, leaf_copy_projection, project,
-    reference_projection, runtime_borrowed_projection, runtime_projection,
-    runtime_projection_elements,
+    reference_projection, runtime_borrowed_projection, runtime_borrowed_projection_at,
+    runtime_projection, runtime_projection_elements,
 };
 pub use reference_geometry::{
     PointerSlot, ReferenceSourceGeometry, descriptor_source_geometry,
