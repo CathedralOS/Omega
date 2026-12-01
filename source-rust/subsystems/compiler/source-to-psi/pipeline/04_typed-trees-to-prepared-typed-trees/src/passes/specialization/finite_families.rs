@@ -25,7 +25,7 @@ use crate::source_state::expression::{
     StaticMachineArgument, TableCallExpression, TableMatchArm, TableMatchExpression,
     TableMemberExpression, TableStructLiteral, TableStructLiteralField,
 };
-use crate::source_state::machine::{Machine, MachineBodyStatus, MachinePurpose};
+use crate::source_state::machine::{Machine, MachineBodyStatus};
 use crate::source_state::name::Identifier;
 use crate::source_state::signature::StateParameter;
 use crate::source_state::state::State;
@@ -830,7 +830,6 @@ fn ensure_dispatch_machine(
     }
     let states = program.machine_states.insert_many([entry]);
     program.push_machine(Machine {
-        purpose: MachinePurpose::User,
         symbol: machine_symbol,
         name: machine_name.clone(),
         body_is_present: true,
@@ -842,7 +841,6 @@ fn ensure_dispatch_machine(
         blocks: substituted.blocks,
         suspend_modality: substituted.suspend_modality,
         block_modality: substituted.block_modality,
-        termination_plan: substituted.termination_plan,
         states,
         ..Default::default()
     });
