@@ -1088,3 +1088,58 @@ machine build_entry() {}
         "{unrelated:?}"
     );
 }
+
+#[test]
+fn structural_default_domain_invariants_establish_contract_clause_totality() {
+    const OWNED_AND_NESTED: &str = r#"
+data Operands requires 0 <= left && left <= 50 && 0 <= right && right <= 50 {
+    left: i32;
+    right: i32;
+}
+data Wrapper { inner: Operands; }
+machine sum(operands: Operands) -> i32
+ensures result == operands.left + operands.right
+{ operands.left + operands.right }
+machine sum_nested(wrapper: Wrapper) -> i32
+ensures result == wrapper.inner.left + wrapper.inner.right
+{ wrapper.inner.left + wrapper.inner.right }
+machine sum_ref(operands: @Operands) -> i32
+ensures result == operands.left + operands.right
+{ operands.left + operands.right }
+machine make_operands() -> Operands
+ensures result.left + result.right == 42
+{ Operands { left: 20, right: 22 } }
+machine build_entry() {
+    let operands: Operands = make_operands();
+    let _a: i32 = sum_ref(@operands);
+    let _b: i32 = sum(operands);
+    let _c: i32 = sum_nested(Wrapper { inner: Operands { left: 10, right: 20 } });
+}
+"#;
+    executed_source(OWNED_AND_NESTED);
+
+    // Negative twin: omitting the upper bound on `right` leaves `operands.left + operands.right`
+    // unproved total in `ensures`, and must be rejected.
+    const UNBOUNDED_RIGHT: &str = r#"
+data Operands requires 0 <= left && left <= 50 && 0 <= right {
+    left: i32;
+    right: i32;
+}
+machine sum(operands: Operands) -> i32
+ensures result == operands.left + operands.right
+{ 0 }
+machine build_entry() {
+    let _a: i32 = sum(Operands { left: 20, right: 22 });
+}
+"#;
+    let verdict = source_result(UNBOUNDED_RIGHT);
+    let RouteVerdict::Rejected { violations, .. } = verdict else {
+        panic!("unbounded record field addition in ensures must be rejected: {verdict:?}");
+    };
+    assert!(
+        violations.iter().any(|row| row
+            .statement
+            .contains("contract arithmetic is not proved total before its condition")),
+        "{violations:?}"
+    );
+}
