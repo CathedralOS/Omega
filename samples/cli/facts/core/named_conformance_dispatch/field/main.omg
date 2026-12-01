@@ -46,5 +46,5 @@ machine main() blocks? crashes? Trap {
     let result: i32 = blocks? probe(operands);
     transition result == 42 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

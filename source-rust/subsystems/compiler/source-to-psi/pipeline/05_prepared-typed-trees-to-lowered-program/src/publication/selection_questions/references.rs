@@ -112,6 +112,8 @@ impl TypedReferences for Capture<'_> {
                     signature.symbol.arena_index(),
                     signature.symbol.generation(),
                 );
+                let parent = self.typed.symbols.get(signature.symbol).parent;
+                let parent_key = (parent.arena_index(), parent.generation());
                 let order = |symbol: &SymbolHandle| (symbol.arena_index(), symbol.generation());
                 self.closed_signature_templates
                     .binary_search_by_key(&key, order)
@@ -119,6 +121,10 @@ impl TypedReferences for Capture<'_> {
                     && self
                         .template_requirements
                         .binary_search_by_key(&key, order)
+                        .is_err()
+                    && self
+                        .template_requirements
+                        .binary_search_by_key(&parent_key, order)
                         .is_err()
             }
         }

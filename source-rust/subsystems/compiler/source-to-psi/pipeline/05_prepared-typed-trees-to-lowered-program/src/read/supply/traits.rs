@@ -411,19 +411,41 @@ impl<'program> Program<'program> {
             // binders of its own is a template. Its open signature is checked
             // once in its own check form, never in this module, whose uses are
             // requirement instances at their actual arguments and regions.
-            let template = if self.checked_as_template(signature) {
-                Some(signature.symbol)
-            } else if !owns_binders
+            // Likewise, a trait schema requirement whose clauses depend on
+            // the trait's own const/value parameters or rigid type-parameter
+            // formals/results cannot be lowered uninstantiated here; its
+            // concrete applied requirement instances carry the substituted
+            // contracts.
+            let has_const_parameters = parameters.iter().any(|parameter| {
+                matches!(
+                    parameter.kind,
+                    crate::source_state::data::TypeParameterKind::Const { .. }
+                        | crate::source_state::data::TypeParameterKind::Value { .. }
+                )
+            });
+            let has_clauses = !signature.contracts.is_empty();
+            let formal_or_result_is_rigid = !scope.source.rigid_parameters.is_empty()
                 && formals
                     .iter()
                     .map(|formal| formal.type_reference)
                     .chain([signature.return_type])
                     .any(|reference| {
-                        self.schema_needs_parameter_storage(
-                            reference,
-                            &scope.source.rigid_parameters,
-                        )
-                    })
+                        typed.type_reference_mentions_any(reference, &scope.source.rigid_parameters)
+                    });
+            let template = if self.checked_as_template(signature) {
+                Some(signature.symbol)
+            } else if ((has_const_parameters || formal_or_result_is_rigid) && has_clauses)
+                || (!owns_binders
+                    && formals
+                        .iter()
+                        .map(|formal| formal.type_reference)
+                        .chain([signature.return_type])
+                        .any(|reference| {
+                            self.schema_needs_parameter_storage(
+                                reference,
+                                &scope.source.rigid_parameters,
+                            )
+                        }))
             {
                 Some(declaration.symbol)
             } else {
