@@ -119,10 +119,11 @@ impl<'a> Analysis<'a> {
                     return Some(Err(unresolved()));
                 };
                 // A reference into a view's window, such as
-                // `@mutable row[a..b] as @mutable [T; N]`, names no static
-                // path of the lender. Only a move leaves a vacancy, and a
-                // move needs one exact backing, so a window has none here.
-                if projection.window.is_some() {
+                // `@mutable row[a..b] as @mutable [T; N]`, or a `WithinRegion`
+                // callable result, names no static path of the lender. Only a
+                // move leaves a vacancy, and a move needs one exact backing, so
+                // it has none here.
+                if projection.window.is_some() || projection.is_within_region_enclosing_storage() {
                     return None;
                 }
                 Some(

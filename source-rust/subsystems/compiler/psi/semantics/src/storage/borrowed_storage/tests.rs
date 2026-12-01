@@ -372,6 +372,7 @@ fn structural_decl(
         nominal_cleanup: None,
         quotient_carrier: None,
         scalar_restriction: None,
+        has_erased_lifetimes: false,
         requires: Vec::new(),
     }
 }
