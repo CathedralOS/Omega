@@ -218,7 +218,7 @@ public const CHK_KERNEL_STRICT_POS: u8        = 170;
 public const CHK_KERNEL_STEP_CEILING: u8      = 171;
 public const CHK_PSI_ADMISSION: u8            = 172;
 public const CHK_STRUCT_PRED_CANON: u8        = 173;
-// M25 Core Psi Opts, Static Deadlock Soundness, Build Eval & Published-Object Verification (182..=195):
+// M25 Core Psi Opts, Static Deadlock Soundness, Build Eval & Published-Object Verification (189..=202):
 public const CHK_OPT_UNSUPPORTED: u8           = 189;
 public const CHK_OPT_DEFECT: u8                = 190;
 public const CHK_DEADLOCK_SELF_LOOP: u8        = 191;
@@ -233,6 +233,19 @@ public const CHK_OBJ_HEADER: u8                = 199;
 public const CHK_OBJ_SECTION_OVERLAP: u8       = 200;
 public const CHK_OBJ_WX_VIOLATION: u8          = 201;
 public const CHK_OBJ_ENTRY_OR_RELOC: u8        = 202;
+// M28 Bounded Affine/Float Proofs, --floor-only, Counterexamples, Default Args, Backend Verifiers & Pkg Txns (221..=232):
+public const CHK_PROOF_FLOOR_ONLY: u8          = 221;
+public const CHK_AFFINE_UNPROVED: u8           = 222;
+public const CHK_FLOAT_ORDER_EMPTY: u8         = 223;
+public const CHK_FLOAT_EXACTNESS: u8           = 224;
+public const CHK_FLOAT_NEG_ZERO_TRANSP: u8     = 225;
+public const CHK_DEFAULT_ARG_MISMATCH: u8      = 226;
+public const CHK_INSTALL_ADMISSION: u8         = 227;
+public const CHK_PROVIDER_ADMISSION: u8        = 228;
+public const CHK_PROVIDER_CORRESP: u8          = 229;
+public const CHK_BUILD_EDIT_UNSUPPORTED: u8    = 230;
+public const CHK_TXN_JOURNAL_INVALID: u8       = 231;
+public const CHK_SNAPSHOT_DRIFT: u8            = 232;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8  = 1;
@@ -403,6 +416,12 @@ public data CheckState {
     classicality_ok: u8;
     m19_dirty: u8;
 
+    // M28 bounded-proof / --floor-only control (4 scalar bytes; 0 bytes added to CfgStates!):
+    floor_only_mode: u8;       // 1 = --floor-only active (refuse beyond-floor proof steps)
+    proof_tier_used: u8;       // 0 = floor, 1 = bounded-affine, 2 = ieee-float, 3 = cex
+    cex_synthesized: u8;       // 1 = concrete counterexample witness synthesized
+    m28_dirty: u8;
+
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -490,6 +509,15 @@ public machine reset_check_state(cs: @mutable CheckState) {
             cs.cert_assumption_mask = 0;
             cs.classicality_ok = 0;
             cs.m19_dirty = 0;
+        },
+        _ -> {}
+    };
+    match cs.m28_dirty != 0 {
+        true -> {
+            cs.floor_only_mode = 0;
+            cs.proof_tier_used = 0;
+            cs.cex_synthesized = 0;
+            cs.m28_dirty = 0;
         },
         _ -> {}
     };

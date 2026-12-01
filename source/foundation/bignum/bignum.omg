@@ -1,0 +1,1301 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-01)
+
+Zero-heap `[copy]` arbitrary-precision numerics (`omega_bignum`) matching
+`source-rust/foundation/bignum/src/lib.rs`:
+  - `BigInt` (136 B): 16-limb (1024-bit) little-endian sign-magnitude integer.
+    Exceeding 16 limbs sets `overflow = 1` fail-closed (never silently wraps).
+  - `BigRational` (276 B): gcd-reduced exact rational `num / den` (`den > 0`),
+    preserving IEEE `-0.0` via `neg_zero`.
+  - `ExactFloat` (280 B): format-independent exact IEEE-754 value (`Finite`,
+    `Infinity`, `NaN`) with exact `binary32`/`binary64` bit decoding and
+    exact rounding (`RNE`, `RTZ`, `RTP`, `RTN`).
+*/
+
+public const BI_MAX_LIMBS: u64 = 16;
+
+public const IEEE_RNE: u8 = 0; // NearestTiesToEven
+public const IEEE_RTZ: u8 = 1; // TowardZero
+public const IEEE_RTP: u8 = 2; // TowardPositive
+public const IEEE_RTN: u8 = 3; // TowardNegative
+
+public const EF_FINITE: u8 = 0;
+public const EF_INF: u8    = 1;
+public const EF_NAN: u8    = 2;
+
+public const CMP_LT: u8        = 0;
+public const CMP_EQ: u8        = 1;
+public const CMP_GT: u8        = 2;
+public const CMP_UNORDERED: u8 = 3;
+
+public data BigInt [copy] {
+    limbs: [u64; 16]; // 128 B
+    len: u16;         // 2 B (0..=16; 0 => zero)
+    neg: u8;          // 1 B (0 or 1; always 0 when len == 0)
+    overflow: u8;     // 1 B (1 => overflowed 1024 bits, fail-closed)
+    _pad: u32;        // 4 B -> 136 B total
+}
+
+public data BigDivRem [copy] {
+    q: BigInt;
+    r: BigInt;
+    ok: bool;
+}
+
+public data BigRational [copy] {
+    num: BigInt;      // 136 B
+    den: BigInt;      // 136 B (strictly positive when valid == 1)
+    neg_zero: u8;     // 1 B (1 iff -0.0)
+    valid: u8;        // 1 B (1 iff well-formed)
+    _pad: u16;        // 2 B -> 276 B total
+}
+
+public data ExactFloat [copy] {
+    val: BigRational; // 276 B
+    kind: u8;         // 1 B: EF_FINITE / EF_INF / EF_NAN
+    neg: u8;          // 1 B: sign bit
+    _pad: u16;        // 2 B -> 280 B total
+}
+
+data Mul64Pair [copy] {
+    lo: u64;
+    hi: u64;
+}
+
+// --- Wrapping u64 primitives for multi-limb carry arithmetic ---
+
+machine u64_wrap_add(a: u64, b: u64) -> u64 {
+    let aw: u64 in Wrapping = a as +Wrapping;
+    let bw: u64 in Wrapping = b as +Wrapping;
+    let sw: u64 in Wrapping = aw + bw;
+    sw as u64
+}
+
+machine u64_wrap_sub(a: u64, b: u64) -> u64 {
+    let aw: u64 in Wrapping = a as +Wrapping;
+    let bw: u64 in Wrapping = b as +Wrapping;
+    let dw: u64 in Wrapping = aw - bw;
+    dw as u64
+}
+
+machine u64_wrap_shl(a: u64, s: u64) -> u64
+requires s < 64 {
+    let aw: u64 in Wrapping = a as +Wrapping;
+    let rw: u64 in Wrapping = aw << (s as u8);
+    rw as u64
+}
+
+// Exact 64x64 -> 128-bit multiply using 32-bit half products (zero overflow).
+machine u64_mul_wide(a: u64, b: u64) -> Mul64Pair {
+    let a_lo: u64 = a & 4294967295u64;
+    let a_hi: u64 = a >> 32;
+    let b_lo: u64 = b & 4294967295u64;
+    let b_hi: u64 = b >> 32;
+
+    let p0: u64 = a_lo * b_lo;
+    let p1: u64 = a_lo * b_hi;
+    let p2: u64 = a_hi * b_lo;
+    let p3: u64 = a_hi * b_hi;
+
+    let mid1: u64 = (p0 >> 32) + (p1 & 4294967295u64);
+    let mid2: u64 = mid1 + (p2 & 4294967295u64);
+
+    let lo: u64 = (p0 & 4294967295u64) | ((mid2 & 4294967295u64) << 32);
+    let hi: u64 = p3 + (p1 >> 32) + (p2 >> 32) + (mid2 >> 32);
+    Mul64Pair { lo: lo, hi: hi }
+}
+
+machine clz64(x: u64) -> u64 {
+    transition x == 0 {
+        true -> 64,
+        _ -> count(x, 63, 0)
+    }
+    machine count(x: u64, bit: u64, acc: u64) -> u64
+    requires bit < 64, acc < 64 {
+        let m: u64 = 1u64 << (bit as u8);
+        transition (x & m) != 0 {
+            true -> acc,
+            _ -> next(x, bit, acc)
+        }
+    }
+    machine next(x: u64, bit: u64, acc: u64) -> u64
+    requires bit < 64, acc < 64 {
+        transition bit == 0 || acc >= 63 {
+            true -> (acc + 1),
+            _ -> count(x, bit - 1, acc + 1)
+        }
+    }
+}
+
+// --- BigInt constructors & predicates ---
+
+public machine bi_zero() -> BigInt {
+    BigInt {
+        limbs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        len: 0,
+        neg: 0,
+        overflow: 0,
+        _pad: 0
+    }
+}
+
+public machine bi_overflow() -> BigInt {
+    BigInt {
+        limbs: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        len: 0,
+        neg: 0,
+        overflow: 1,
+        _pad: 0
+    }
+}
+
+public machine bi_from_u64(v: u64) -> BigInt {
+    let mutable r: BigInt = bi_zero();
+    match v != 0 {
+        true -> {
+            r.limbs[0] = v;
+            r.len = 1;
+        },
+        _ -> {}
+    };
+    r
+}
+
+public machine bi_one() -> BigInt {
+    bi_from_u64(1)
+}
+
+public machine bi_from_i64(v: i64) -> BigInt {
+    transition v < 0 {
+        true -> mk_neg(v),
+        _ -> bi_from_u64(v as u64)
+    }
+    machine mk_neg(v: i64) -> BigInt
+    requires v < 0 {
+        let mag: u64 = match v == -9223372036854775808i64 {
+            true -> 9223372036854775808u64,
+            _ -> (0 - v) as u64
+        };
+        let mutable r: BigInt = bi_from_u64(mag);
+        r.neg = 1;
+        r
+    }
+}
+
+public machine bi_from_u128_parts(lo: u64, hi: u64) -> BigInt {
+    let mutable r: BigInt = bi_zero();
+    match hi != 0 {
+        true -> {
+            r.limbs[0] = lo;
+            r.limbs[1] = hi;
+            r.len = 2;
+        },
+        _ -> {
+            match lo != 0 {
+                true -> {
+                    r.limbs[0] = lo;
+                    r.len = 1;
+                },
+                _ -> {}
+            };
+        }
+    };
+    r
+}
+
+machine bi_normalize(a: @mutable BigInt) {
+    let start: u64 = a.len as u64;
+    let capped: u64 = match start <= 16 { true -> start, _ -> 16 };
+    let new_len: u64 = trim(a, capped);
+    a.len = new_len as u16;
+    match new_len == 0 {
+        true -> { a.neg = 0; },
+        _ -> {}
+    };
+
+    machine trim(a: @mutable BigInt, n: u64) -> u64
+    requires n <= 16 {
+        transition n == 0 {
+            true -> 0,
+            _ -> check_top(a, n)
+        }
+    }
+    machine check_top(a: @mutable BigInt, n: u64) -> u64
+    requires n >= 1, n <= 16 {
+        transition a.limbs[n - 1] != 0 {
+            true -> n,
+            _ -> trim(a, n - 1)
+        }
+    }
+}
+
+public machine bi_is_zero(a: BigInt) -> bool {
+    a.overflow == 0 && a.len == 0
+}
+
+public machine bi_is_neg(a: BigInt) -> bool {
+    a.overflow == 0 && a.len > 0 && a.neg != 0
+}
+
+public machine bi_negate(a: BigInt) -> BigInt {
+    let mutable r: BigInt = a;
+    match r.len > 0 && r.overflow == 0 {
+        true -> {
+            r.neg = match r.neg != 0 { true -> 0, _ -> 1 };
+        },
+        _ -> {}
+    };
+    r
+}
+
+public machine bi_abs(a: BigInt) -> BigInt {
+    let mutable r: BigInt = a;
+    r.neg = 0;
+    r
+}
+
+public machine bi_bit_length(a: BigInt) -> u64 {
+    let n: u64 = a.len as u64;
+    transition a.overflow == 0 && n >= 1 && n <= 16 {
+        true -> calc(a, n),
+        _ -> 0
+    }
+    machine calc(a: BigInt, n: u64) -> u64
+    requires n >= 1, n <= 16 {
+        let top: u64 = a.limbs[n - 1];
+        let lz: u64 = clz64(top);
+        let top_bits: u64 = 64 - lz;
+        (n - 1) * 64 + top_bits
+    }
+}
+
+public machine bi_to_u64(a: BigInt, out: @mutable u64) -> bool {
+    transition a.overflow == 0 && a.neg == 0 && a.len <= 1 {
+        true -> {
+            $out = match a.len == 1 { true -> a.limbs[0], _ -> 0 };
+            true
+        },
+        _ -> {
+            $out = 0;
+            false
+        }
+    }
+}
+
+// --- BigInt comparison ---
+
+public machine bi_cmp_mag(a: BigInt, b: BigInt) -> u8 {
+    let la: u64 = a.len as u64;
+    let lb: u64 = b.len as u64;
+    transition la < lb {
+        true -> CMP_LT,
+        _ -> check_gt(a, b, la, lb)
+    }
+    machine check_gt(a: BigInt, b: BigInt, la: u64, lb: u64) -> u8 {
+        transition la > lb {
+            true -> CMP_GT,
+            _ -> check_limbs(a, b, la)
+        }
+    }
+    machine check_limbs(a: BigInt, b: BigInt, n: u64) -> u8 {
+        transition n <= 16 {
+            true -> walk(a, b, n),
+            _ -> CMP_EQ
+        }
+    }
+    machine walk(a: BigInt, b: BigInt, n: u64) -> u8
+    requires n <= 16 {
+        transition n == 0 {
+            true -> CMP_EQ,
+            _ -> step(a, b, n - 1)
+        }
+    }
+    machine step(a: BigInt, b: BigInt, idx: u64) -> u8
+    requires idx < 16 {
+        let va: u64 = a.limbs[idx];
+        let vb: u64 = b.limbs[idx];
+        transition va < vb {
+            true -> CMP_LT,
+            _ -> cmp2(a, b, idx, va, vb)
+        }
+    }
+    machine cmp2(a: BigInt, b: BigInt, idx: u64, va: u64, vb: u64) -> u8
+    requires idx < 16 {
+        transition va > vb {
+            true -> CMP_GT,
+            _ -> walk(a, b, idx)
+        }
+    }
+}
+
+public machine bi_cmp(a: BigInt, b: BigInt) -> u8 {
+    transition a.overflow != 0 || b.overflow != 0 {
+        true -> CMP_UNORDERED,
+        _ -> cmp_signs(a, b)
+    }
+    machine cmp_signs(a: BigInt, b: BigInt) -> u8 {
+        let an: bool = a.len > 0 && a.neg != 0;
+        let bn: bool = b.len > 0 && b.neg != 0;
+        transition an && !bn {
+            true -> CMP_LT,
+            _ -> cmp_s2(a, b, an, bn)
+        }
+    }
+    machine cmp_s2(a: BigInt, b: BigInt, an: bool, bn: bool) -> u8 {
+        transition !an && bn {
+            true -> CMP_GT,
+            _ -> cmp_same(a, b, an)
+        }
+    }
+    machine cmp_same(a: BigInt, b: BigInt, both_neg: bool) -> u8 {
+        let m: u8 = bi_cmp_mag(a, b);
+        transition both_neg {
+            true -> flip(m),
+            _ -> m
+        }
+    }
+    machine flip(m: u8) -> u8 {
+        transition m {
+            0 -> CMP_GT,
+            2 -> CMP_LT,
+            _ -> CMP_EQ
+        }
+    }
+}
+
+public machine bi_eq(a: BigInt, b: BigInt) -> bool {
+    bi_cmp(a, b) == CMP_EQ
+}
+
+// --- BigInt magnitude add/sub ---
+
+machine bi_add_mag(a: BigInt, b: BigInt) -> BigInt {
+    let mutable r: BigInt = bi_zero();
+    let la: u64 = match (a.len as u64) <= 16 { true -> a.len as u64, _ -> 16 };
+    let lb: u64 = match (b.len as u64) <= 16 { true -> b.len as u64, _ -> 16 };
+    let max_l: u64 = match la >= lb { true -> la, _ -> lb };
+    let carry: u64 = walk(a, b, @mutable r, 0, max_l, 0);
+    match carry != 0 {
+        true -> {
+            match max_l < 16 {
+                true -> set_top(@mutable r, max_l, carry),
+                _ -> { r.overflow = 1; }
+            };
+        },
+        _ -> { r.len = max_l as u16; }
+    };
+    bi_normalize(@mutable r);
+    r
+
+    machine set_top(r: @mutable BigInt, idx: u64, c: u64)
+    requires idx < 16 {
+        r.limbs[idx] = c;
+        r.len = (idx + 1) as u16;
+    }
+    machine walk(a: BigInt, b: BigInt, r: @mutable BigInt, i: u64, lim: u64, carry: u64) -> u64
+    requires lim <= 16, i <= lim {
+        transition i < lim {
+            true -> step(a, b, r, i, lim, carry),
+            _ -> carry
+        }
+    }
+    machine step(a: BigInt, b: BigInt, r: @mutable BigInt, i: u64, lim: u64, carry: u64) -> u64
+    requires lim <= 16, i < lim {
+        let va: u64 = match i < (a.len as u64) { true -> a.limbs[i], _ -> 0 };
+        let vb: u64 = match i < (b.len as u64) { true -> b.limbs[i], _ -> 0 };
+        let s1: u64 = u64_wrap_add(va, vb);
+        let c1: u64 = match s1 < va { true -> 1, _ -> 0 };
+        let s2: u64 = u64_wrap_add(s1, carry);
+        let c2: u64 = match s2 < s1 { true -> 1, _ -> 0 };
+        r.limbs[i] = s2;
+        transition { _ -> walk(a, b, r, i + 1, lim, c1 + c2) }
+    }
+}
+
+// Precondition: |a| >= |b|
+machine bi_sub_mag(a: BigInt, b: BigInt) -> BigInt {
+    let mutable r: BigInt = bi_zero();
+    let la: u64 = match (a.len as u64) <= 16 { true -> a.len as u64, _ -> 16 };
+    walk(a, b, @mutable r, 0, la, 0);
+    r.len = la as u16;
+    bi_normalize(@mutable r);
+    r
+
+    machine walk(a: BigInt, b: BigInt, r: @mutable BigInt, i: u64, lim: u64, borrow: u64)
+    requires lim <= 16, i <= lim {
+        transition i < lim {
+            true -> step(a, b, r, i, lim, borrow),
+            _ -> {}
+        }
+    }
+    machine step(a: BigInt, b: BigInt, r: @mutable BigInt, i: u64, lim: u64, borrow: u64)
+    requires lim <= 16, i < lim {
+        let va: u64 = a.limbs[i];
+        let vb: u64 = match i < (b.len as u64) { true -> b.limbs[i], _ -> 0 };
+        let d1: u64 = u64_wrap_sub(va, vb);
+        let b1: u64 = match va < vb { true -> 1, _ -> 0 };
+        let d2: u64 = u64_wrap_sub(d1, borrow);
+        let b2: u64 = match d1 < borrow { true -> 1, _ -> 0 };
+        r.limbs[i] = d2;
+        transition { _ -> walk(a, b, r, i + 1, lim, b1 + b2) }
+    }
+}
+
+// --- BigInt signed add, sub, mul ---
+
+public machine bi_add(a: BigInt, b: BigInt) -> BigInt {
+    transition a.overflow != 0 || b.overflow != 0 {
+        true -> bi_overflow(),
+        _ -> dispatch(a, b)
+    }
+    machine dispatch(a: BigInt, b: BigInt) -> BigInt {
+        transition a.neg == b.neg {
+            true -> {
+                let mutable r: BigInt = bi_add_mag(a, b);
+                match r.len > 0 && r.overflow == 0 {
+                    true -> { r.neg = a.neg; },
+                    _ -> {}
+                };
+                r
+            },
+            _ -> diff(a, b)
+        }
+    }
+    machine diff(a: BigInt, b: BigInt) -> BigInt {
+        let c: u8 = bi_cmp_mag(a, b);
+        transition c {
+            1 -> bi_zero(),
+            2 -> {
+                let mutable r: BigInt = bi_sub_mag(a, b);
+                match r.len > 0 { true -> { r.neg = a.neg; }, _ -> {} };
+                r
+            },
+            _ -> {
+                let mutable r: BigInt = bi_sub_mag(b, a);
+                match r.len > 0 { true -> { r.neg = b.neg; }, _ -> {} };
+                r
+            }
+        }
+    }
+}
+
+public machine bi_sub(a: BigInt, b: BigInt) -> BigInt {
+    bi_add(a, bi_negate(b))
+}
+
+public machine bi_mul(a: BigInt, b: BigInt) -> BigInt {
+    transition a.overflow != 0 || b.overflow != 0 {
+        true -> bi_overflow(),
+        _ -> check_zero(a, b)
+    }
+    machine check_zero(a: BigInt, b: BigInt) -> BigInt {
+        transition a.len == 0 || b.len == 0 {
+            true -> bi_zero(),
+            _ -> mul_body(a, b)
+        }
+    }
+    machine mul_body(a: BigInt, b: BigInt) -> BigInt {
+        let mutable r: BigInt = bi_zero();
+        let la: u64 = match (a.len as u64) <= 16 { true -> a.len as u64, _ -> 16 };
+        let lb: u64 = match (b.len as u64) <= 16 { true -> b.len as u64, _ -> 16 };
+        let ov: bool = outer(a, b, @mutable r, 0, la, lb);
+        match ov {
+            true -> bi_overflow(),
+            _ -> {
+                r.len = 16;
+                bi_normalize(@mutable r);
+                match r.len > 0 {
+                    true -> { r.neg = match a.neg != b.neg { true -> 1, _ -> 0 }; },
+                    _ -> {}
+                };
+                r
+            }
+        }
+    }
+    machine outer(a: BigInt, b: BigInt, r: @mutable BigInt, i: u64, la: u64, lb: u64) -> bool
+    requires la <= 16, lb <= 16, i <= la {
+        transition i < la {
+            true -> step_i(a, b, r, i, la, lb),
+            _ -> false
+        }
+    }
+    machine step_i(a: BigInt, b: BigInt, r: @mutable BigInt, i: u64, la: u64, lb: u64) -> bool
+    requires la <= 16, lb <= 16, i < la {
+        let ov1: bool = inner(a.limbs[i], b, r, i, 0, lb, 0);
+        transition ov1 {
+            true -> true,
+            _ -> outer(a, b, r, i + 1, la, lb)
+        }
+    }
+    machine inner(ai: u64, b: BigInt, r: @mutable BigInt, i: u64, j: u64, lb: u64, carry: u64) -> bool
+    requires i < 16, lb <= 16, j <= lb {
+        transition j < lb {
+            true -> step_j(ai, b, r, i, j, lb, carry),
+            _ -> store_carry(r, i + lb, carry)
+        }
+    }
+    machine store_carry(r: @mutable BigInt, pos: u64, carry: u64) -> bool {
+        transition carry == 0 {
+            true -> false,
+            _ -> add_c(r, pos, carry)
+        }
+    }
+    machine add_c(r: @mutable BigInt, pos: u64, carry: u64) -> bool {
+        transition pos < 16 {
+            true -> do_add_c(r, pos, carry),
+            _ -> true
+        }
+    }
+    machine do_add_c(r: @mutable BigInt, pos: u64, carry: u64) -> bool
+    requires pos < 16 {
+        let cur: u64 = r.limbs[pos];
+        let s: u64 = u64_wrap_add(cur, carry);
+        r.limbs[pos] = s;
+        transition s < cur {
+            true -> add_c(r, pos + 1, 1),
+            _ -> false
+        }
+    }
+    machine step_j(ai: u64, b: BigInt, r: @mutable BigInt, i: u64, j: u64, lb: u64, carry: u64) -> bool
+    requires i < 16, lb <= 16, j < lb {
+        let prod: Mul64Pair = u64_mul_wide(ai, b.limbs[j]);
+        let pos: u64 = i + j;
+        transition pos >= 16 {
+            true -> (prod.lo != 0 || prod.hi != 0 || carry != 0),
+            _ -> acc(ai, b, r, i, j, lb, pos, prod.lo, prod.hi, carry)
+        }
+    }
+    machine acc(ai: u64, b: BigInt, r: @mutable BigInt, i: u64, j: u64, lb: u64, pos: u64, plo: u64, phi: u64, carry: u64) -> bool
+    requires i < 16, lb <= 16, j < lb, pos < 16 {
+        let cur: u64 = r.limbs[pos];
+        let s1: u64 = u64_wrap_add(cur, plo);
+        let c1: u64 = match s1 < cur { true -> 1, _ -> 0 };
+        let s2: u64 = u64_wrap_add(s1, carry);
+        let c2: u64 = match s2 < s1 { true -> 1, _ -> 0 };
+        r.limbs[pos] = s2;
+        let next_carry: u64 = u64_wrap_add(phi, c1 + c2);
+        transition { _ -> inner(ai, b, r, i, j + 1, lb, next_carry) }
+    }
+}
+
+// --- BigInt bit shifts ---
+
+public machine bi_shl_bits(a: BigInt, bits: u64) -> BigInt {
+    transition a.overflow != 0 {
+        true -> bi_overflow(),
+        _ -> check_z(a, bits)
+    }
+    machine check_z(a: BigInt, bits: u64) -> BigInt {
+        transition a.len == 0 || bits == 0 {
+            true -> a,
+            _ -> check_range(a, bits)
+        }
+    }
+    machine check_range(a: BigInt, bits: u64) -> BigInt {
+        let bl0: u64 = bi_bit_length(a);
+        let bl: u64 = match bl0 <= 1024 { true -> bl0, _ -> 1024 };
+        transition bits > 1024 || bl + bits > 1024 {
+            true -> bi_overflow(),
+            _ -> do_shl(a, bits)
+        }
+    }
+    machine do_shl(a: BigInt, bits: u64) -> BigInt
+    requires bits <= 1024 {
+        let mutable r: BigInt = bi_zero();
+        let ws: u64 = bits / 64;
+        let bs: u64 = bits % 64;
+        let la: u64 = match (a.len as u64) <= 16 { true -> a.len as u64, _ -> 16 };
+        let carry: u64 = walk(a, @mutable r, 0, la, ws, bs, 0);
+        match carry != 0 {
+            true -> {
+                let top_idx: u64 = ws + la;
+                match top_idx < 16 {
+                    true -> put_top(@mutable r, top_idx, carry),
+                    _ -> { r.overflow = 1; }
+                };
+            },
+            _ -> {}
+        };
+        r.len = 16;
+        bi_normalize(@mutable r);
+        match r.len > 0 && r.overflow == 0 { true -> { r.neg = a.neg; }, _ -> {} };
+        r
+    }
+    machine put_top(r: @mutable BigInt, idx: u64, c: u64)
+    requires idx < 16 {
+        r.limbs[idx] = c;
+    }
+    machine walk(a: BigInt, r: @mutable BigInt, i: u64, la: u64, ws: u64, bs: u64, carry: u64) -> u64
+    requires la <= 16, i <= la, ws <= 16, bs < 64 {
+        transition i < la {
+            true -> step(a, r, i, la, ws, bs, carry),
+            _ -> carry
+        }
+    }
+    machine step(a: BigInt, r: @mutable BigInt, i: u64, la: u64, ws: u64, bs: u64, carry: u64) -> u64
+    requires la <= 16, i < la, ws <= 16, bs < 64 {
+        let limb: u64 = a.limbs[i];
+        let dst: u64 = i + ws;
+        let out_v: u64 = match bs == 0 {
+            true -> limb,
+            _ -> u64_wrap_shl(limb, bs) | carry
+        };
+        let next_c: u64 = match bs == 0 {
+            true -> 0,
+            _ -> shr_comp(limb, bs)
+        };
+        match dst < 16 {
+            true -> put_top(r, dst, out_v),
+            _ -> {}
+        };
+        transition { _ -> walk(a, r, i + 1, la, ws, bs, next_c) }
+    }
+    machine shr_comp(limb: u64, bs: u64) -> u64
+    requires bs >= 1, bs < 64 {
+        limb >> ((64 - bs) as u8)
+    }
+}
+
+public machine bi_shr_bits_mag(a: BigInt, bits: u64) -> BigInt {
+    transition a.overflow != 0 {
+        true -> bi_overflow(),
+        _ -> check_z(a, bits)
+    }
+    machine check_z(a: BigInt, bits: u64) -> BigInt {
+        transition a.len == 0 || bits == 0 {
+            true -> bi_abs(a),
+            _ -> do_shr(a, bits)
+        }
+    }
+    machine do_shr(a: BigInt, bits: u64) -> BigInt {
+        let ws: u64 = bits / 64;
+        let bs: u64 = bits % 64;
+        let la: u64 = match (a.len as u64) <= 16 { true -> a.len as u64, _ -> 16 };
+        transition ws >= la {
+            true -> bi_zero(),
+            _ -> run_shr(a, ws, bs, la)
+        }
+    }
+    machine run_shr(a: BigInt, ws: u64, bs: u64, la: u64) -> BigInt
+    requires la <= 16, ws < la, bs < 64 {
+        let mutable r: BigInt = bi_zero();
+        let cnt: u64 = la - ws;
+        walk(a, @mutable r, 0, cnt, ws, bs, la);
+        r.len = cnt as u16;
+        bi_normalize(@mutable r);
+        r
+    }
+    machine walk(a: BigInt, r: @mutable BigInt, i: u64, cnt: u64, ws: u64, bs: u64, la: u64)
+    requires la <= 16, cnt <= 16, ws < 16, i <= cnt, ws + cnt == la, bs < 64 {
+        transition i < cnt {
+            true -> step(a, r, i, cnt, ws, bs, la),
+            _ -> {}
+        }
+    }
+    machine step(a: BigInt, r: @mutable BigInt, i: u64, cnt: u64, ws: u64, bs: u64, la: u64)
+    requires la <= 16, cnt <= 16, ws < 16, i < cnt, ws + cnt == la, bs < 64 {
+        let src: u64 = i + ws;
+        let lo: u64 = match src < 16 { true -> rd_shr(a, src, bs), _ -> 0 };
+        let hi: u64 = match bs != 0 && src + 1 < la && src + 1 < 16 {
+            true -> shl_comp(a, src + 1, bs),
+            _ -> 0
+        };
+        r.limbs[i] = lo | hi;
+        transition { _ -> walk(a, r, i + 1, cnt, ws, bs, la) }
+    }
+    machine rd_shr(a: BigInt, src: u64, bs: u64) -> u64
+    requires src < 16, bs < 64 {
+        a.limbs[src] >> (bs as u8)
+    }
+    machine shl_comp(a: BigInt, idx: u64, bs: u64) -> u64
+    requires idx < 16, bs >= 1, bs < 64 {
+        u64_wrap_shl(a.limbs[idx], 64 - bs)
+    }
+}
+
+// --- BigInt exact binary long division & GCD ---
+
+machine bi_get_bit(a: BigInt, bit: u64) -> u64
+requires bit < 1024 {
+    let w: u64 = bit / 64;
+    let b: u64 = bit % 64;
+    transition w < (a.len as u64) && w < 16 {
+        true -> rd(a, w, b),
+        _ -> 0
+    }
+    machine rd(a: BigInt, w: u64, b: u64) -> u64
+    requires w < 16, b < 64 {
+        (a.limbs[w] >> (b as u8)) & 1
+    }
+}
+
+machine bi_set_bit(a: @mutable BigInt, bit: u64)
+requires bit < 1024 {
+    let w: u64 = bit / 64;
+    let b: u64 = bit % 64;
+    let m: u64 = 1u64 << (b as u8);
+    a.limbs[w] = a.limbs[w] | m;
+    match (w + 1) > (a.len as u64) {
+        true -> { a.len = (w + 1) as u16; },
+        _ -> {}
+    };
+}
+
+public machine bi_div_rem(a: BigInt, b: BigInt) -> BigDivRem {
+    transition a.overflow != 0 || b.overflow != 0 || b.len == 0 {
+        true -> BigDivRem { q: bi_zero(), r: bi_zero(), ok: false },
+        _ -> check_mag(a, b)
+    }
+    machine check_mag(a: BigInt, b: BigInt) -> BigDivRem {
+        let c: u8 = bi_cmp_mag(a, b);
+        transition c == CMP_LT {
+            true -> BigDivRem { q: bi_zero(), r: a, ok: true },
+            _ -> run_div(a, b)
+        }
+    }
+    machine run_div(a: BigInt, b: BigInt) -> BigDivRem {
+        let abs_a: BigInt = bi_abs(a);
+        let abs_b: BigInt = bi_abs(b);
+        let bits: u64 = bi_bit_length(abs_a);
+        let mutable q: BigInt = bi_zero();
+        let mutable rem: BigInt = bi_zero();
+        match bits >= 1 && bits <= 1024 {
+            true -> div_loop(abs_a, abs_b, @mutable q, @mutable rem, bits - 1),
+            _ -> {}
+        };
+        bi_normalize(@mutable q);
+        bi_normalize(@mutable rem);
+        match q.len > 0 && a.neg != b.neg { true -> { q.neg = 1; }, _ -> {} };
+        match rem.len > 0 && a.neg != 0 { true -> { rem.neg = 1; }, _ -> {} };
+        BigDivRem { q: q, r: rem, ok: true }
+    }
+    machine div_loop(a: BigInt, b: BigInt, q: @mutable BigInt, rem: @mutable BigInt, bit: u64)
+    requires bit < 1024 {
+        let shifted: BigInt = bi_shl_bits($rem, 1);
+        $rem = shifted;
+        let bt: u64 = bi_get_bit(a, bit);
+        match bt != 0 {
+            true -> {
+                rem.limbs[0] = rem.limbs[0] | 1;
+                match rem.len == 0 { true -> { rem.len = 1; }, _ -> {} };
+            },
+            _ -> {}
+        };
+        match bi_cmp_mag($rem, b) != CMP_LT {
+            true -> {
+                $rem = bi_sub_mag($rem, b);
+                bi_set_bit(q, bit);
+            },
+            _ -> {}
+        };
+        transition bit > 0 {
+            true -> div_loop(a, b, q, rem, bit - 1),
+            _ -> {}
+        }
+    }
+}
+
+public machine bi_gcd(a: BigInt, b: BigInt) -> BigInt {
+    let aa: BigInt = bi_abs(a);
+    let bb: BigInt = bi_abs(b);
+    step(aa, bb, 0)
+    machine step(x: BigInt, y: BigInt, guard: u64) -> BigInt {
+        transition y.len == 0 || guard >= 2048 {
+            true -> x,
+            _ -> next(x, y, guard)
+        }
+    }
+    machine next(x: BigInt, y: BigInt, guard: u64) -> BigInt
+    requires guard < 2048 {
+        let dr: BigDivRem = bi_div_rem(x, y);
+        transition dr.ok {
+            true -> step(y, dr.r, guard + 1),
+            _ -> x
+        }
+    }
+}
+
+// --- BigRational (276 B, gcd-reduced, preserves -0.0) ---
+
+public machine br_invalid() -> BigRational {
+    BigRational { num: bi_zero(), den: bi_zero(), neg_zero: 0, valid: 0, _pad: 0 }
+}
+
+public machine br_signed_zero(neg: bool) -> BigRational {
+    BigRational {
+        num: bi_zero(),
+        den: bi_one(),
+        neg_zero: match neg { true -> 1, _ -> 0 },
+        valid: 1,
+        _pad: 0
+    }
+}
+
+public machine br_zero() -> BigRational {
+    br_signed_zero(false)
+}
+
+public machine br_from_bigint(n: BigInt) -> BigRational {
+    transition n.overflow != 0 {
+        true -> br_invalid(),
+        _ -> BigRational { num: n, den: bi_one(), neg_zero: 0, valid: 1, _pad: 0 }
+    }
+}
+
+public machine br_from_i64(v: i64) -> BigRational {
+    br_from_bigint(bi_from_i64(v))
+}
+
+public machine br_new(num: BigInt, den: BigInt) -> BigRational {
+    transition num.overflow != 0 || den.overflow != 0 || den.len == 0 {
+        true -> br_invalid(),
+        _ -> reduce(num, den)
+    }
+    machine reduce(num: BigInt, den: BigInt) -> BigRational {
+        transition num.len == 0 {
+            true -> br_signed_zero(den.neg != 0),
+            _ -> norm_sign(num, den)
+        }
+    }
+    machine norm_sign(num: BigInt, den: BigInt) -> BigRational {
+        let n2: BigInt = match den.neg != 0 { true -> bi_negate(num), _ -> num };
+        let d2: BigInt = bi_abs(den);
+        let g: BigInt = bi_gcd(n2, d2);
+        let rn: BigDivRem = bi_div_rem(n2, g);
+        let rd: BigDivRem = bi_div_rem(d2, g);
+        transition rn.ok && rd.ok {
+            true -> BigRational { num: rn.q, den: rd.q, neg_zero: 0, valid: 1, _pad: 0 },
+            _ -> br_invalid()
+        }
+    }
+}
+
+public machine br_is_zero(r: BigRational) -> bool {
+    r.valid != 0 && r.num.len == 0
+}
+
+public machine br_is_neg(r: BigRational) -> bool {
+    r.valid != 0 && (bi_is_neg(r.num) || (r.num.len == 0 && r.neg_zero != 0))
+}
+
+public machine br_is_integer(r: BigRational) -> bool {
+    r.valid != 0 && r.den.len == 1 && r.den.limbs[0] == 1 && r.den.neg == 0
+}
+
+public machine br_negate(r: BigRational) -> BigRational {
+    transition r.valid == 0 {
+        true -> br_invalid(),
+        _ -> {
+            match r.num.len == 0 {
+                true -> br_signed_zero(r.neg_zero == 0),
+                _ -> BigRational { num: bi_negate(r.num), den: r.den, neg_zero: 0, valid: 1, _pad: 0 }
+            }
+        }
+    }
+}
+
+public machine br_cmp(a: BigRational, b: BigRational) -> u8 {
+    transition a.valid == 0 || b.valid == 0 {
+        true -> CMP_UNORDERED,
+        _ -> {
+            let lhs: BigInt = bi_mul(a.num, b.den);
+            let rhs: BigInt = bi_mul(b.num, a.den);
+            bi_cmp(lhs, rhs)
+        }
+    }
+}
+
+public machine br_eq(a: BigRational, b: BigRational) -> bool {
+    br_cmp(a, b) == CMP_EQ
+}
+
+public machine br_add(a: BigRational, b: BigRational) -> BigRational {
+    transition a.valid == 0 || b.valid == 0 {
+        true -> br_invalid(),
+        _ -> {
+            let n1: BigInt = bi_mul(a.num, b.den);
+            let n2: BigInt = bi_mul(b.num, a.den);
+            let num: BigInt = bi_add(n1, n2);
+            let den: BigInt = bi_mul(a.den, b.den);
+            br_new(num, den)
+        }
+    }
+}
+
+public machine br_sub(a: BigRational, b: BigRational) -> BigRational {
+    br_add(a, br_negate(b))
+}
+
+public machine br_mul(a: BigRational, b: BigRational) -> BigRational {
+    transition a.valid == 0 || b.valid == 0 {
+        true -> br_invalid(),
+        _ -> {
+            let neg_sign: bool = br_is_neg(a) != br_is_neg(b);
+            let num: BigInt = bi_mul(a.num, b.num);
+            let den: BigInt = bi_mul(a.den, b.den);
+            match num.len == 0 && num.overflow == 0 && den.overflow == 0 {
+                true -> br_signed_zero(neg_sign),
+                _ -> br_new(num, den)
+            }
+        }
+    }
+}
+
+public machine br_div(a: BigRational, b: BigRational) -> BigRational {
+    transition a.valid == 0 || b.valid == 0 || b.num.len == 0 {
+        true -> br_invalid(),
+        _ -> {
+            let neg_sign: bool = br_is_neg(a) != br_is_neg(b);
+            let num: BigInt = bi_mul(a.num, b.den);
+            let den: BigInt = bi_mul(a.den, b.num);
+            match num.len == 0 && num.overflow == 0 && den.overflow == 0 {
+                true -> br_signed_zero(neg_sign),
+                _ -> br_new(num, den)
+            }
+        }
+    }
+}
+
+// --- Exact BigRational -> IEEE binary32 / binary64 rounding ---
+
+machine rounding_overflows_to_inf(negative: bool, rounding: u8) -> bool {
+    transition rounding {
+        0 -> true,
+        1 -> false,
+        2 -> (!negative),
+        _ -> negative
+    }
+}
+
+machine rounded_scaled_quotient(num: BigInt, den: BigInt, bin_shift: i64, negative: bool, rounding: u8) -> u64 {
+    let s_num: BigInt = match bin_shift >= 0 {
+        true -> bi_shl_bits(num, bin_shift as u64),
+        _ -> num
+    };
+    let s_den: BigInt = match bin_shift < 0 && bin_shift >= -4096 {
+        true -> bi_shl_bits(den, (0 - bin_shift) as u64),
+        _ -> den
+    };
+    let dr: BigDivRem = bi_div_rem(s_num, s_den);
+    let mutable q: u64 = 0;
+    let _ok: bool = bi_to_u64(dr.q, @mutable q);
+    let twice_r: BigInt = bi_add(dr.r, dr.r);
+    let r_nz: bool = dr.r.len > 0;
+    let cmp_2r: u8 = bi_cmp(twice_r, s_den);
+    let inc: bool = match rounding {
+        0 -> (cmp_2r == CMP_GT || (cmp_2r == CMP_EQ && (q & 1) == 1)),
+        1 -> false,
+        2 -> (!negative && r_nz),
+        _ -> (negative && r_nz)
+    };
+    match inc && q < 18446744073709551615u64 {
+        true -> q + 1,
+        _ -> q
+    }
+}
+
+// Compute floor(log2(|num| / den)) as i64 for positive num, den.
+machine br_floor_log2(num: BigInt, den: BigInt) -> i64 {
+    let nb0: u64 = bi_bit_length(num);
+    let db0: u64 = bi_bit_length(den);
+    let nb: i64 = (match nb0 <= 1024 { true -> nb0, _ -> 1024 }) as i64;
+    let db: i64 = (match db0 <= 1024 { true -> db0, _ -> 1024 }) as i64;
+    let est: i64 = nb - db;
+    // Compare num vs den * 2^est
+    let lhs: BigInt = match est < 0 {
+        true -> bi_shl_bits(num, (0 - est) as u64),
+        _ -> num
+    };
+    let rhs: BigInt = match est > 0 {
+        true -> bi_shl_bits(den, est as u64),
+        _ -> den
+    };
+    let c: u8 = bi_cmp_mag(lhs, rhs);
+    transition c == CMP_LT {
+        true -> (est - 1),
+        _ -> est
+    }
+}
+
+machine br_to_ieee_bits(r: BigRational, exp_bits: u64, frac_bits: u64, rounding: u8) -> u64
+requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63 {
+    let sign_shift: u64 = exp_bits + frac_bits;
+    let neg: bool = br_is_neg(r);
+    let sign: u64 = match neg { true -> 1u64 << (sign_shift as u8), _ -> 0 };
+    transition r.valid == 0 {
+        true -> ((((1u64 << (exp_bits as u8)) - 1) << (frac_bits as u8)) | (1u64 << ((frac_bits - 1) as u8))),
+        _ -> check_zero(r, exp_bits, frac_bits, rounding, neg, sign)
+    }
+    machine check_zero(r: BigRational, exp_bits: u64, frac_bits: u64, rounding: u8, neg: bool, sign: u64) -> u64
+    requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52 {
+        transition r.num.len == 0 {
+            true -> sign,
+            _ -> convert(r, exp_bits, frac_bits, rounding, neg, sign)
+        }
+    }
+    machine convert(r: BigRational, exp_bits: u64, frac_bits: u64, rounding: u8, neg: bool, sign: u64) -> u64
+    requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52 {
+        let bias_u: u64 = (1u64 << ((exp_bits - 1) as u8)) - 1;
+        let bias: i64 = (match bias_u <= 1023 { true -> bias_u, _ -> 1023 }) as i64;
+        let min_exp: i64 = 1 - bias;
+        let max_exp: i64 = bias;
+        let prec: i64 = (frac_bits + 1) as i64;
+        let abs_n: BigInt = bi_abs(r.num);
+        let exp: i64 = br_floor_log2(abs_n, r.den);
+        let subnormal: bool = exp < min_exp;
+        let shift: i64 = match subnormal {
+            true -> (frac_bits as i64) - min_exp,
+            _ -> prec - 1 - exp
+        };
+        let sig: u64 = rounded_scaled_quotient(abs_n, r.den, shift, neg, rounding);
+        transition subnormal {
+            true -> finish_sub(sig, frac_bits, sign),
+            _ -> finish_norm(sig, exp, max_exp, bias, exp_bits, frac_bits, neg, rounding, sign)
+        }
+    }
+    machine finish_sub(sig: u64, frac_bits: u64, sign: u64) -> u64
+    requires frac_bits >= 1, frac_bits <= 52 {
+        let min_norm: u64 = 1u64 << (frac_bits as u8);
+        transition sig == 0 {
+            true -> sign,
+            _ -> {
+                match sig >= min_norm {
+                    true -> sign | min_norm,
+                    _ -> sign | sig
+                }
+            }
+        }
+    }
+    machine finish_norm(sig0: u64, exp0: i64, max_exp: i64, bias: i64, exp_bits: u64, frac_bits: u64, neg: bool, rounding: u8, sign: u64) -> u64
+    requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp0 >= -2048, exp0 <= 2048, bias >= 0, bias <= 1023 {
+        let carry_bit: u64 = 1u64 << ((frac_bits + 1) as u8);
+        let sig: u64 = match sig0 == carry_bit { true -> sig0 >> 1, _ -> sig0 };
+        let exp: i64 = match sig0 == carry_bit { true -> exp0 + 1, _ -> exp0 };
+        let all_exp: u64 = (1u64 << (exp_bits as u8)) - 1;
+        let max_fin_exp: u64 = match all_exp >= 1 { true -> all_exp - 1, _ -> 0 };
+        transition exp > max_exp {
+            true -> {
+                match rounding_overflows_to_inf(neg, rounding) {
+                    true -> sign | u64_wrap_shl(all_exp, frac_bits),
+                    _ -> sign | u64_wrap_shl(max_fin_exp, frac_bits) | ((1u64 << (frac_bits as u8)) - 1)
+                }
+            },
+            _ -> {
+                let ef_s: i64 = exp + bias;
+                let ef: u64 = match ef_s >= 0 { true -> ef_s as u64, _ -> 0 };
+                let imp: u64 = 1u64 << (frac_bits as u8);
+                let frac: u64 = match sig >= imp { true -> sig - imp, _ -> 0 };
+                sign | u64_wrap_shl(ef, frac_bits) | frac
+            }
+        }
+    }
+}
+
+public machine br_to_f32_bits(r: BigRational, rounding: u8) -> u32 {
+    (br_to_ieee_bits(r, 8, 23, rounding) & 4294967295u64) as u32
+}
+
+public machine br_to_f64_bits(r: BigRational, rounding: u8) -> u64 {
+    br_to_ieee_bits(r, 11, 52, rounding)
+}
+
+// --- ExactFloat (280 B) ---
+
+public machine ef_nan() -> ExactFloat {
+    ExactFloat { val: br_zero(), kind: EF_NAN, neg: 0, _pad: 0 }
+}
+
+public machine ef_inf(neg: bool) -> ExactFloat {
+    ExactFloat { val: br_zero(), kind: EF_INF, neg: match neg { true -> 1, _ -> 0 }, _pad: 0 }
+}
+
+public machine ef_finite(r: BigRational) -> ExactFloat {
+    transition r.valid == 0 {
+        true -> ef_nan(),
+        _ -> ExactFloat { val: r, kind: EF_FINITE, neg: match br_is_neg(r) { true -> 1, _ -> 0 }, _pad: 0 }
+    }
+}
+
+machine ef_from_ieee_bits(bits: u64, exp_bits: u64, frac_bits: u64) -> ExactFloat
+requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52, exp_bits + frac_bits <= 63 {
+    let sign_shift: u64 = exp_bits + frac_bits;
+    let neg: bool = ((bits >> (sign_shift as u8)) & 1) != 0;
+    let exp_mask: u64 = (1u64 << (exp_bits as u8)) - 1;
+    let exp_field: u64 = (bits >> (frac_bits as u8)) & exp_mask;
+    let frac_mask: u64 = (1u64 << (frac_bits as u8)) - 1;
+    let frac: u64 = bits & frac_mask;
+
+    transition exp_field == exp_mask {
+        true -> {
+            match frac == 0 {
+                true -> ef_inf(neg),
+                _ -> ef_nan()
+            }
+        },
+        _ -> check_zero(exp_field, frac, neg, exp_bits, frac_bits)
+    }
+    machine check_zero(exp_field: u64, frac: u64, neg: bool, exp_bits: u64, frac_bits: u64) -> ExactFloat
+    requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52 {
+        transition exp_field == 0 && frac == 0 {
+            true -> ef_finite(br_signed_zero(neg)),
+            _ -> decode_finite(exp_field, frac, neg, exp_bits, frac_bits)
+        }
+    }
+    machine decode_finite(exp_field: u64, frac: u64, neg: bool, exp_bits: u64, frac_bits: u64) -> ExactFloat
+    requires exp_bits >= 2, exp_bits <= 11, frac_bits >= 1, frac_bits <= 52 {
+        let bias_u: u64 = (1u64 << ((exp_bits - 1) as u8)) - 1;
+        let bias: i64 = (match bias_u <= 1023 { true -> bias_u, _ -> 1023 }) as i64;
+        let ef_c: i64 = (match exp_field <= 2047 { true -> exp_field, _ -> 2047 }) as i64;
+        let sig: u64 = match exp_field == 0 {
+            true -> frac,
+            _ -> (1u64 << (frac_bits as u8)) | frac
+        };
+        let bin_exp: i64 = match exp_field == 0 {
+            true -> 1 - bias - (frac_bits as i64),
+            _ -> ef_c - bias - (frac_bits as i64)
+        };
+        let n0: BigInt = match neg { true -> bi_negate(bi_from_u64(sig)), _ -> bi_from_u64(sig) };
+        let num: BigInt = match bin_exp >= 0 {
+            true -> bi_shl_bits(n0, bin_exp as u64),
+            _ -> n0
+        };
+        let den: BigInt = match bin_exp < 0 {
+            true -> bi_shl_bits(bi_one(), (0 - bin_exp) as u64),
+            _ -> bi_one()
+        };
+        ef_finite(br_new(num, den))
+    }
+}
+
+public machine ef_from_f32_bits(bits: u32) -> ExactFloat {
+    ef_from_ieee_bits(bits as u64, 8, 23)
+}
+
+public machine ef_from_f64_bits(bits: u64) -> ExactFloat {
+    ef_from_ieee_bits(bits, 11, 52)
+}
+
+public machine ef_negate(a: ExactFloat) -> ExactFloat {
+    transition a.kind {
+        2 -> ef_nan(),
+        1 -> ef_inf(a.neg == 0),
+        _ -> ef_finite(br_negate(a.val))
+    }
+}
+
+public machine ef_add(a: ExactFloat, b: ExactFloat, rounding: u8) -> ExactFloat {
+    transition a.kind == EF_NAN || b.kind == EF_NAN {
+        true -> ef_nan(),
+        _ -> check_inf(a, b, rounding)
+    }
+    machine check_inf(a: ExactFloat, b: ExactFloat, rounding: u8) -> ExactFloat {
+        transition a.kind == EF_INF && b.kind == EF_INF {
+            true -> {
+                match a.neg != b.neg { true -> ef_nan(), _ -> a }
+            },
+            _ -> check_one_inf(a, b, rounding)
+        }
+    }
+    machine check_one_inf(a: ExactFloat, b: ExactFloat, rounding: u8) -> ExactFloat {
+        transition a.kind == EF_INF {
+            true -> a,
+            _ -> {
+                match b.kind == EF_INF {
+                    true -> b,
+                    _ -> add_fin(a, b, rounding)
+                }
+            }
+        }
+    }
+    machine add_fin(a: ExactFloat, b: ExactFloat, rounding: u8) -> ExactFloat {
+        let sum: BigRational = br_add(a.val, b.val);
+        transition br_is_zero(sum) {
+            true -> {
+                let neg_z: bool = match br_is_neg(a.val) == br_is_neg(b.val) {
+                    true -> br_is_neg(a.val),
+                    _ -> rounding == IEEE_RTN
+                };
+                ef_finite(br_signed_zero(neg_z))
+            },
+            _ -> ef_finite(sum)
+        }
+    }
+}
+
+public machine ef_sub(a: ExactFloat, b: ExactFloat, rounding: u8) -> ExactFloat {
+    ef_add(a, ef_negate(b), rounding)
+}
+
+public machine ef_mul(a: ExactFloat, b: ExactFloat) -> ExactFloat {
+    transition a.kind == EF_NAN || b.kind == EF_NAN {
+        true -> ef_nan(),
+        _ -> check_inf(a, b)
+    }
+    machine check_inf(a: ExactFloat, b: ExactFloat) -> ExactFloat {
+        let neg_r: bool = a.neg != b.neg;
+        transition a.kind == EF_INF {
+            true -> {
+                match b.kind == EF_FINITE && br_is_zero(b.val) {
+                    true -> ef_nan(),
+                    _ -> ef_inf(neg_r)
+                }
+            },
+            _ -> {
+                match b.kind == EF_INF {
+                    true -> {
+                        match br_is_zero(a.val) {
+                            true -> ef_nan(),
+                            _ -> ef_inf(neg_r)
+                        }
+                    },
+                    _ -> ef_finite(br_mul(a.val, b.val))
+                }
+            }
+        }
+    }
+}
+
+public machine ef_cmp_value(a: ExactFloat, b: ExactFloat) -> u8 {
+    transition a.kind == EF_NAN || b.kind == EF_NAN {
+        true -> CMP_UNORDERED,
+        _ -> check_inf(a, b)
+    }
+    machine check_inf(a: ExactFloat, b: ExactFloat) -> u8 {
+        transition a.kind == EF_INF && b.kind == EF_INF {
+            true -> {
+                match a.neg == b.neg {
+                    true -> CMP_EQ,
+                    _ -> match a.neg != 0 { true -> CMP_LT, _ -> CMP_GT }
+                }
+            },
+            _ -> check_one(a, b)
+        }
+    }
+    machine check_one(a: ExactFloat, b: ExactFloat) -> u8 {
+        transition (a.kind == EF_INF && a.neg != 0) || (b.kind == EF_INF && b.neg == 0) {
+            true -> CMP_LT,
+            _ -> {
+                match (a.kind == EF_INF && a.neg == 0) || (b.kind == EF_INF && b.neg != 0) {
+                    true -> CMP_GT,
+                    _ -> br_cmp(a.val, b.val)
+                }
+            }
+        }
+    }
+}
+
+public machine ef_to_f32_bits(a: ExactFloat, rounding: u8) -> u32 {
+    transition a.kind {
+        2 -> 2143289344u32, // 0x7FC0_0000 canonical qNaN
+        1 -> (match a.neg != 0 { true -> 4286578688u32, _ -> 2139095040u32 }),
+        _ -> br_to_f32_bits(a.val, rounding)
+    }
+}
+
+public machine ef_to_f64_bits(a: ExactFloat, rounding: u8) -> u64 {
+    transition a.kind {
+        2 -> 9221120237041090560u64, // 0x7FF8_0000_0000_0000 canonical qNaN
+        1 -> (match a.neg != 0 { true -> 18442240474082181120u64, _ -> 9218868437227405312u64 }),
+        _ -> br_to_f64_bits(a.val, rounding)
+    }
+}

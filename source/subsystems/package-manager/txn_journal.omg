@@ -1,0 +1,444 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-01)
+
+M28 crash-safe v2 package transaction journal
+(`source/subsystems/package-manager/txn_journal.omg`), matching
+`source-rust/subsystems/package-manager/lockfile/publication/journal.rs`:
+  - Byte-exact envelope:
+      `omega-package-transaction 2\n`
+      `(install|update) <64-lowercase-hex-digest>\n`
+      `before-build <decimal-len>\n<bytes>\n`
+      `after-build <decimal-len>\n<bytes>\n`
+      (`before-lock absent\n` | `before-lock <decimal-len>\n<bytes>\n`)
+      `after-lock <decimal-len>\n<bytes>\n`
+  - Rejects non-canonical lengths (leading zeros), bad hex, truncated payloads,
+    trailing bytes, or byte-limit overflow (`CHK_TXN_JOURNAL_INVALID` = 231).
+  - Forward-completing `--resume` with concurrent-edit detection, plus
+    `--discard-review` refusal if a commit is already in flight.
+*/
+
+use package_key.omg as pkey;
+
+public const CHK_TXN_JOURNAL_INVALID: u8 = 231;
+
+public const TXN_CMD_INSTALL: u8 = 1;
+public const TXN_CMD_UPDATE: u8  = 2;
+
+public const RESUME_FORWARD_COMPLETE: u8 = 1; // apply after_build + after_lock
+public const RESUME_ALREADY_APPLIED: u8  = 2; // live == after_*; remove journal
+public const RESUME_CONFLICT: u8         = 3; // concurrent external edit -> refuse
+
+public data JournalRecord {
+    cmd_kind: u8;               // TXN_CMD_INSTALL or TXN_CMD_UPDATE
+    proposal_digest: |pkey|::Digest32;
+    before_build: [u8; 512];
+    before_build_len: u64;
+    after_build: [u8; 512];
+    after_build_len: u64;
+    has_before_lock: bool;
+    before_lock: [u8; 512];
+    before_lock_len: u64;
+    after_lock: [u8; 512];
+    after_lock_len: u64;
+}
+
+public machine reset_journal_record(rec: @mutable JournalRecord) {
+    rec.cmd_kind = 0;
+    rec.before_build_len = 0;
+    rec.after_build_len = 0;
+    rec.has_before_lock = false;
+    rec.before_lock_len = 0;
+    rec.after_lock_len = 0;
+    clr_d(rec, 0);
+    machine clr_d(rec: @mutable JournalRecord, i: u64) {
+        transition i < 32 { true -> step(rec, i), _ -> {} }
+    }
+    machine step(rec: @mutable JournalRecord, i: u64)
+    requires i < 32 {
+        rec.proposal_digest.bytes[i] = 0;
+        transition { _ -> clr_d(rec, i + 1) }
+    }
+}
+
+machine j_append_bytes(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, src: @[u8], s_len: u64) -> bool {
+    let p: u64 = $pos;
+    transition s_len <= src.length && lim <= 2560 && p <= lim && s_len <= lim - p && s_len <= 2560 - p {
+        true -> {
+            walk(dst, p, src, 0, s_len);
+            $pos = p + s_len;
+            true
+        },
+        _ -> false
+    }
+    machine walk(dst: @mutable [u8; 2560], p: u64, src: @[u8], i: u64, n: u64)
+    requires p <= 2560, n <= 2560 - p, n <= src.length, i <= n {
+        transition i < n { true -> step(dst, p, src, i, n), _ -> {} }
+    }
+    machine step(dst: @mutable [u8; 2560], p: u64, src: @[u8], i: u64, n: u64)
+    requires p <= 2560, n <= 2560 - p, n <= src.length, i < n {
+        dst[p + i] = src[i];
+        transition { _ -> walk(dst, p, src, i + 1, n) }
+    }
+}
+
+machine j_append_byte(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, b: u8) -> bool {
+    let p: u64 = $pos;
+    transition lim <= 2560 && p < lim {
+        true -> {
+            dst[p] = b;
+            $pos = p + 1;
+            true
+        },
+        _ -> false
+    }
+}
+
+machine j_append_dec(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, val: u64) -> bool {
+    let mutable tmp: [u8; 20] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let cnt: u64 = fill_rev(@mutable tmp, val, 0);
+    emit_rev(dst, pos, lim, @tmp, cnt)
+
+    machine fill_rev(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
+    requires k <= 20 {
+        transition k == 0 && v == 0 {
+            true -> { tmp[0] = 48; 1 },
+            _ -> loop_d(tmp, v, k)
+        }
+    }
+    machine loop_d(tmp: @mutable [u8; 20], v: u64, k: u64) -> u64
+    requires k <= 20 {
+        transition v > 0 && k < 20 {
+            true -> {
+                tmp[k] = (48 + (v % 10)) as u8;
+                loop_d(tmp, v / 10, k + 1)
+            },
+            _ -> k
+        }
+    }
+    machine emit_rev(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, tmp: @[u8; 20], k: u64) -> bool
+    requires k <= 20 {
+        transition k == 0 {
+            true -> true,
+            _ -> step_e(dst, pos, lim, tmp, k - 1)
+        }
+    }
+    machine step_e(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, tmp: @[u8; 20], idx: u64) -> bool
+    requires idx < 20 {
+        let ok: bool = j_append_byte(dst, pos, lim, tmp[idx]);
+        transition ok {
+            true -> emit_rev(dst, pos, lim, tmp, idx),
+            _ -> false
+        }
+    }
+}
+
+machine j_append_hex64(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32) -> bool {
+    walk(dst, pos, lim, d, 0)
+    machine hx(n: u8) -> u8
+    requires n < 16 {
+        transition n < 10 { true -> (48 + n), _ -> (87 + n) }
+    }
+    machine walk(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32, i: u64) -> bool {
+        transition i < 32 { true -> step(dst, pos, lim, d, i), _ -> true }
+    }
+    machine step(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, d: |pkey|::Digest32, i: u64) -> bool
+    requires i < 32 {
+        let b: u8 = d.bytes[i];
+        let ok1: bool = j_append_byte(dst, pos, lim, hx((b >> 4) & 15));
+        let ok2: bool = ok1 && j_append_byte(dst, pos, lim, hx(b & 15));
+        transition ok2 { true -> walk(dst, pos, lim, d, i + 1), _ -> false }
+    }
+}
+
+machine j_append_row(dst: @mutable [u8; 2560], pos: @mutable u64, lim: u64, max_file: u64, label: @[u8], data: @[u8], d_len: u64) -> bool {
+    transition d_len <= max_file && d_len <= data.length {
+        true -> {
+            let ok1: bool = j_append_bytes(dst, pos, lim, label, label.length);
+            let ok2: bool = ok1 && j_append_dec(dst, pos, lim, d_len);
+            let ok3: bool = ok2 && j_append_byte(dst, pos, lim, 10);
+            let ok4: bool = ok3 && j_append_bytes(dst, pos, lim, data, d_len);
+            ok4 && j_append_byte(dst, pos, lim, 10)
+        },
+        _ -> false
+    }
+}
+
+public machine txn_journal_encode(
+    rec: @JournalRecord,
+    max_file_bytes: u64,
+    max_journal_bytes: u64,
+    out_buf: @mutable [u8; 2560],
+    out_len: @mutable u64
+) -> u8 {
+    $out_len = 0;
+    let lim: u64 = match max_journal_bytes <= 2560 { true -> max_journal_bytes, _ -> 2560 };
+    let mutable p: u64 = 0;
+    let ok_hdr: bool = j_append_bytes(out_buf, @mutable p, lim, "omega-package-transaction 2\n", 28);
+    let ok_cmd: bool = match rec.cmd_kind {
+        1 -> ok_hdr && j_append_bytes(out_buf, @mutable p, lim, "install ", 8),
+        2 -> ok_hdr && j_append_bytes(out_buf, @mutable p, lim, "update ", 7),
+        _ -> false
+    };
+    let ok_dig: bool = ok_cmd && j_append_hex64(out_buf, @mutable p, lim, rec.proposal_digest) && j_append_byte(out_buf, @mutable p, lim, 10);
+    let ok_bb: bool = ok_dig && j_append_row(out_buf, @mutable p, lim, max_file_bytes, "before-build ", @rec.before_build[..], rec.before_build_len);
+    let ok_ab: bool = ok_bb && j_append_row(out_buf, @mutable p, lim, max_file_bytes, "after-build ", @rec.after_build[..], rec.after_build_len);
+    let ok_bl: bool = match rec.has_before_lock {
+        true -> ok_ab && j_append_row(out_buf, @mutable p, lim, max_file_bytes, "before-lock ", @rec.before_lock[..], rec.before_lock_len),
+        _ -> ok_ab && j_append_bytes(out_buf, @mutable p, lim, "before-lock absent\n", 19)
+    };
+    let ok_al: bool = ok_bl && j_append_row(out_buf, @mutable p, lim, max_file_bytes, "after-lock ", @rec.after_lock[..], rec.after_lock_len);
+    transition ok_al {
+        true -> { $out_len = p; 0 },
+        _ -> CHK_TXN_JOURNAL_INVALID
+    }
+}
+
+// --- Byte-exact v2 journal decoder ---
+
+machine j_consume(buf: @[u8], lim: u64, pos: @mutable u64, lit: @[u8]) -> bool {
+    let p: u64 = $pos;
+    transition lim <= buf.length && p <= lim && lit.length <= lim - p && lit.length <= buf.length - p {
+        true -> check(buf, p, pos, lit, 0),
+        _ -> false
+    }
+    machine check(buf: @[u8], p: u64, pos: @mutable u64, lit: @[u8], i: u64) -> bool
+    requires p <= buf.length, lit.length <= buf.length - p {
+        transition i < lit.length {
+            true -> step(buf, p, pos, lit, i),
+            _ -> { $pos = p + lit.length; true }
+        }
+    }
+    machine step(buf: @[u8], p: u64, pos: @mutable u64, lit: @[u8], i: u64) -> bool
+    requires p <= buf.length, lit.length <= buf.length - p, i < lit.length {
+        transition buf[p + i] == lit[i] {
+            true -> check(buf, p, pos, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine j_hex_nibble(b: u8) -> u8 {
+    transition b >= 48 && b <= 57 {
+        true -> (b - 48),
+        _ -> {
+            match b >= 97 && b <= 102 {
+                true -> (b - 87),
+                _ -> 255
+            }
+        }
+    }
+}
+
+machine j_read_hex64(buf: @[u8], lim: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32) -> bool {
+    let p: u64 = $pos;
+    transition lim <= buf.length && p <= lim && p <= 2560 && 64 <= lim - p && 64 <= buf.length - p {
+        true -> walk(buf, p, pos, out_d, 0),
+        _ -> false
+    }
+    machine walk(buf: @[u8], p: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32, i: u64) -> bool
+    requires p <= buf.length, p <= 2560, 64 <= buf.length - p {
+        transition i < 32 {
+            true -> step(buf, p, pos, out_d, i),
+            _ -> { $pos = p + 64; true }
+        }
+    }
+    machine step(buf: @[u8], p: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32, i: u64) -> bool
+    requires p <= buf.length, p <= 2560, 64 <= buf.length - p, i < 32 {
+        let off: u64 = p + i * 2;
+        transition off + 1 < buf.length {
+            true -> rd_pair(buf, p, off, pos, out_d, i),
+            _ -> false
+        }
+    }
+    machine rd_pair(buf: @[u8], p: u64, off: u64, pos: @mutable u64, out_d: @mutable |pkey|::Digest32, i: u64) -> bool
+    requires p <= buf.length, p <= 2560, 64 <= buf.length - p, i < 32, off <= 2624, off + 1 < buf.length {
+        let hi: u8 = j_hex_nibble(buf[off]);
+        let lo: u8 = j_hex_nibble(buf[off + 1]);
+        transition hi < 16 && lo < 16 {
+            true -> {
+                out_d.bytes[i] = (hi << 4) | lo;
+                walk(buf, p, pos, out_d, i + 1)
+            },
+            _ -> false
+        }
+    }
+}
+
+machine j_read_payload(
+    buf: @[u8],
+    lim: u64,
+    pos: @mutable u64,
+    max_file: u64,
+    dst: @mutable [u8; 512],
+    dst_len: @mutable u64
+) -> bool {
+    let p: u64 = $pos;
+    transition lim <= buf.length && p < lim {
+        true -> parse_len(buf, lim, p, pos, max_file, dst, dst_len),
+        _ -> false
+    }
+    machine parse_len(buf: @[u8], lim: u64, p: u64, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
+    requires lim <= buf.length, p < lim {
+        let first: u8 = buf[p];
+        transition first < 48 || first > 57 {
+            true -> false,
+            _ -> scan_digits(buf, lim, p, p, 0, first == 48, pos, max_file, dst, dst_len)
+        }
+    }
+    machine scan_digits(buf: @[u8], lim: u64, p0: u64, cur: u64, acc: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
+    requires lim <= buf.length, p0 <= cur, cur <= lim {
+        transition cur >= lim {
+            true -> false,
+            _ -> step_d(buf, lim, p0, cur, acc, lead_zero, pos, max_file, dst, dst_len)
+        }
+    }
+    machine step_d(buf: @[u8], lim: u64, p0: u64, cur: u64, acc: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
+    requires lim <= buf.length, p0 <= cur, cur < lim {
+        let b: u8 = buf[cur];
+        transition b == 10 {
+            true -> finish_len(buf, lim, p0, cur, acc, lead_zero, pos, max_file, dst, dst_len),
+            _ -> {
+                // Reject non-digits or non-canonical leading zero (`01`, `00`)
+                match b >= 48 && b <= 57 && !lead_zero && acc <= 1000000 {
+                    true -> scan_digits(buf, lim, p0, cur + 1, acc * 10 + ((b - 48) as u64), false, pos, max_file, dst, dst_len),
+                    _ -> false
+                }
+            }
+        }
+    }
+    machine finish_len(buf: @[u8], lim: u64, p0: u64, nl_pos: u64, plen: u64, lead_zero: bool, pos: @mutable u64, max_file: u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
+    requires lim <= buf.length, p0 <= nl_pos, nl_pos < lim {
+        let d_start: u64 = nl_pos + 1;
+        let ok_bounds: bool = plen <= max_file && plen <= 512 && d_start <= lim && plen < lim - d_start && plen < buf.length - d_start;
+        transition ok_bounds {
+            true -> copy_p(buf, lim, d_start, plen, pos, dst, dst_len),
+            _ -> false
+        }
+    }
+    machine copy_p(buf: @[u8], lim: u64, d_start: u64, plen: u64, pos: @mutable u64, dst: @mutable [u8; 512], dst_len: @mutable u64) -> bool
+    requires lim <= buf.length, d_start <= lim, plen <= 512, plen < lim - d_start, plen < buf.length - d_start {
+        transition buf[d_start + plen] == 10 {
+            true -> {
+                copy_loop(buf, d_start, 0, plen, dst);
+                $dst_len = plen;
+                $pos = d_start + plen + 1;
+                true
+            },
+            _ -> false
+        }
+    }
+    machine copy_loop(buf: @[u8], d_start: u64, i: u64, plen: u64, dst: @mutable [u8; 512])
+    requires d_start <= buf.length, plen <= buf.length - d_start, plen <= 512, i <= plen {
+        transition i < plen { true -> cstep(buf, d_start, i, plen, dst), _ -> {} }
+    }
+    machine cstep(buf: @[u8], d_start: u64, i: u64, plen: u64, dst: @mutable [u8; 512])
+    requires d_start <= buf.length, plen <= buf.length - d_start, plen <= 512, i < plen {
+        dst[i] = buf[d_start + i];
+        transition { _ -> copy_loop(buf, d_start, i + 1, plen, dst) }
+    }
+}
+
+public machine txn_journal_decode(
+    bytes: @[u8],
+    bytes_len: u64,
+    max_file_bytes: u64,
+    max_journal_bytes: u64,
+    out_rec: @mutable JournalRecord
+) -> u8 {
+    reset_journal_record(out_rec);
+    transition bytes_len > max_journal_bytes || bytes_len > bytes.length {
+        true -> CHK_TXN_JOURNAL_INVALID,
+        _ -> parse(bytes, bytes_len, max_file_bytes, out_rec)
+    }
+    machine parse(bytes: @[u8], lim: u64, max_file: u64, rec: @mutable JournalRecord) -> u8 {
+        let mutable pos: u64 = 0;
+        let ok_hdr: bool = j_consume(bytes, lim, @mutable pos, "omega-package-transaction 2\n");
+        let is_inst: bool = ok_hdr && j_consume(bytes, lim, @mutable pos, "install ");
+        let is_upd: bool  = ok_hdr && !is_inst && j_consume(bytes, lim, @mutable pos, "update ");
+        let ok_cmd: bool  = is_inst || is_upd;
+        rec.cmd_kind = match is_inst { true -> TXN_CMD_INSTALL, _ -> match is_upd { true -> TXN_CMD_UPDATE, _ -> 0 } };
+        let ok_dig: bool = ok_cmd && j_read_hex64(bytes, lim, @mutable pos, @mutable rec.proposal_digest) && j_consume(bytes, lim, @mutable pos, "\n");
+        let ok_bb: bool  = ok_dig && j_consume(bytes, lim, @mutable pos, "before-build ") && j_read_payload(bytes, lim, @mutable pos, max_file, @mutable rec.before_build, @mutable rec.before_build_len);
+        let ok_ab: bool  = ok_bb && j_consume(bytes, lim, @mutable pos, "after-build ") && j_read_payload(bytes, lim, @mutable pos, max_file, @mutable rec.after_build, @mutable rec.after_build_len);
+        let ok_bl_lbl: bool = ok_ab && j_consume(bytes, lim, @mutable pos, "before-lock ");
+        let bl_abs: bool = ok_bl_lbl && j_consume(bytes, lim, @mutable pos, "absent\n");
+        let ok_bl: bool = match bl_abs {
+            true -> { rec.has_before_lock = false; rec.before_lock_len = 0; true },
+            _ -> {
+                rec.has_before_lock = true;
+                ok_bl_lbl && j_read_payload(bytes, lim, @mutable pos, max_file, @mutable rec.before_lock, @mutable rec.before_lock_len)
+            }
+        };
+        let ok_al: bool = ok_bl && j_consume(bytes, lim, @mutable pos, "after-lock ") && j_read_payload(bytes, lim, @mutable pos, max_file, @mutable rec.after_lock, @mutable rec.after_lock_len);
+        // Reject trailing bytes
+        transition ok_al && pos == lim {
+            true -> 0,
+            _ -> CHK_TXN_JOURNAL_INVALID
+        }
+    }
+}
+
+// --- Forward-completing `--resume` & `--discard-review` ---
+
+machine bytes_eq_len(a: @[u8], alen: u64, b: @[u8], blen: u64) -> bool {
+    transition alen == blen && alen <= a.length && blen <= b.length {
+        true -> walk(a, b, 0, alen),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64, n: u64) -> bool
+    requires n <= a.length, n <= b.length, i <= n {
+        transition i < n { true -> step(a, b, i, n), _ -> true }
+    }
+    machine step(a: @[u8], b: @[u8], i: u64, n: u64) -> bool
+    requires n <= a.length, n <= b.length, i < n {
+        transition a[i] == b[i] { true -> walk(a, b, i + 1, n), _ -> false }
+    }
+}
+
+public machine txn_resume_forward(
+    rec: @JournalRecord,
+    live_build: @[u8],
+    live_build_len: u64,
+    live_has_lock: bool,
+    live_lock: @[u8],
+    live_lock_len: u64,
+    out_action: @mutable u8
+) -> u8 {
+    let b_is_before: bool = bytes_eq_len(live_build, live_build_len, @rec.before_build[..], rec.before_build_len);
+    let b_is_after: bool  = bytes_eq_len(live_build, live_build_len, @rec.after_build[..], rec.after_build_len);
+    let l_is_before: bool = match rec.has_before_lock {
+        true -> live_has_lock && bytes_eq_len(live_lock, live_lock_len, @rec.before_lock[..], rec.before_lock_len),
+        _ -> !live_has_lock
+    };
+    let l_is_after: bool = live_has_lock && bytes_eq_len(live_lock, live_lock_len, @rec.after_lock[..], rec.after_lock_len);
+
+    transition b_is_after && l_is_after {
+        true -> { $out_action = RESUME_ALREADY_APPLIED; 0 },
+        _ -> {
+            match (b_is_before && l_is_before) || (b_is_after && l_is_before) {
+                true -> { $out_action = RESUME_FORWARD_COMPLETE; 0 },
+                _ -> { $out_action = RESUME_CONFLICT; CHK_TXN_JOURNAL_INVALID }
+            }
+        }
+    }
+}
+
+public machine txn_discard_review(
+    rec: @JournalRecord,
+    live_build: @[u8],
+    live_build_len: u64,
+    live_has_lock: bool,
+    live_lock: @[u8],
+    live_lock_len: u64
+) -> u8 {
+    let b_is_before: bool = bytes_eq_len(live_build, live_build_len, @rec.before_build[..], rec.before_build_len);
+    let l_is_before: bool = match rec.has_before_lock {
+        true -> live_has_lock && bytes_eq_len(live_lock, live_lock_len, @rec.before_lock[..], rec.before_lock_len),
+        _ -> !live_has_lock
+    };
+    // Only safe to discard if neither file has moved away from before_*
+    transition b_is_before && l_is_before {
+        true -> 0,
+        _ -> CHK_TXN_JOURNAL_INVALID
+    }
+}

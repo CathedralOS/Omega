@@ -8,4 +8,7 @@ machine build(builder: @mutable BuildPlan) {
     let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
         location: "../foundation"
     }));
+    let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
+        location: "../../../foundation/bignum"
+    }));
 }

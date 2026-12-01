@@ -1,0 +1,401 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-01)
+
+M28 format-preserving `build.omg` dependency editor
+(`source/subsystems/package-manager/editable_build.omg`):
+  - Projects both canonical `Build::dependency` forms:
+      1. Unaliased 1-stmt form:
+         `let <name>: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(<src>));`
+      2. Aliased 3-stmt form:
+         `let <name>: DependencyDescription = |dependency|::from_source(<src>);`
+         followed by `_ = |dependency|::add(builder, <name>, ...);`
+  - `editable_build_install`: inserts a canonical unaliased dependency line
+    immediately before the closing `}` of `machine build(...)`, preserving all
+    other bytes verbatim. Rejects duplicate names or non-canonical files.
+  - `editable_build_update`: replaces ONLY the `Source::...` span of an
+    existing canonical dependency (either unaliased or aliased), preserving all
+    surrounding bytes verbatim.
+
+Fails closed with `CHK_BUILD_EDIT_UNSUPPORTED` (230).
+*/
+
+public const CHK_BUILD_EDIT_UNSUPPORTED: u8 = 230;
+
+public const DEP_FORM_UNALIASED: u8 = 1;
+public const DEP_FORM_ALIASED: u8   = 2;
+
+public data EditableBuildView {
+    dep_count: u8;           // 0..=8
+    dep_form: [u8; 8];
+    name_start: [u16; 8];
+    name_len: [u16; 8];
+    src_start: [u16; 8];
+    src_len: [u16; 8];
+    insert_pos: u16;         // byte offset of closing `}` of `machine build`
+    ok: bool;
+    err_code: u8;
+}
+
+machine eb_match_at(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> bool {
+    transition lim <= buf.length && pos <= lim && lit.length <= lim - pos && lit.length <= buf.length - pos {
+        true -> walk(buf, pos, lit, 0),
+        _ -> false
+    }
+    machine walk(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    requires pos <= buf.length, lit.length <= buf.length - pos {
+        transition i < lit.length {
+            true -> step(buf, pos, lit, i),
+            _ -> true
+        }
+    }
+    machine step(buf: @[u8], pos: u64, lit: @[u8], i: u64) -> bool
+    requires pos <= buf.length, lit.length <= buf.length - pos, i < lit.length {
+        transition buf[pos + i] == lit[i] {
+            true -> walk(buf, pos, lit, i + 1),
+            _ -> false
+        }
+    }
+}
+
+machine eb_find_from(buf: @[u8], lim: u64, start: u64, lit: @[u8]) -> u64 {
+    transition lim <= buf.length && lit.length > 0 && start <= lim && lit.length <= lim - start {
+        true -> walk(buf, lim, start, lit),
+        _ -> lim
+    }
+    machine walk(buf: @[u8], lim: u64, pos: u64, lit: @[u8]) -> u64
+    requires lim <= buf.length, lit.length > 0, lit.length <= lim {
+        transition pos <= lim - lit.length {
+            true -> {
+                match eb_match_at(buf, lim, pos, lit) {
+                    true -> pos,
+                    _ -> walk(buf, lim, pos + 1, lit)
+                }
+            },
+            _ -> lim
+        }
+    }
+}
+
+machine eb_find_last_rbrace(buf: @[u8], lim: u64) -> u64 {
+    transition lim <= buf.length && lim > 0 {
+        true -> walk(buf, lim, lim - 1),
+        _ -> lim
+    }
+    machine walk(buf: @[u8], lim: u64, pos: u64) -> u64
+    requires lim <= buf.length, pos < lim {
+        transition buf[pos] == 125 { // '}'
+            true -> pos,
+            _ -> {
+                match pos == 0 {
+                    true -> lim,
+                    _ -> walk(buf, lim, pos - 1)
+                }
+            }
+        }
+    }
+}
+
+machine eb_eq_span(buf: @[u8], lim: u64, start: u64, len: u64, target: @[u8]) -> bool {
+    transition lim <= buf.length && start <= lim && len <= lim - start && len == target.length {
+        true -> eb_match_at(buf, lim, start, target),
+        _ -> false
+    }
+}
+
+machine eb_is_ident_char(b: u8) -> bool {
+    (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95
+}
+
+machine eb_scan_ident_end(buf: @[u8], lim: u64, pos: u64) -> u64
+requires lim <= buf.length, pos <= lim {
+    transition pos < lim {
+        true -> step(buf, lim, pos),
+        _ -> pos
+    }
+    machine step(buf: @[u8], lim: u64, pos: u64) -> u64
+    requires lim <= buf.length, pos < lim {
+        transition eb_is_ident_char(buf[pos]) {
+            true -> eb_scan_ident_end(buf, lim, pos + 1),
+            _ -> pos
+        }
+    }
+}
+
+// Find matching ')' starting from the character right after '(' (depth = 1).
+machine eb_find_matching_rparen(buf: @[u8], lim: u64, pos: u64, depth: u64) -> u64
+requires lim <= buf.length, pos <= lim {
+    transition pos < lim {
+        true -> step(buf, lim, pos, depth),
+        _ -> lim
+    }
+    machine step(buf: @[u8], lim: u64, pos: u64, depth: u64) -> u64
+    requires lim <= buf.length, pos < lim {
+        let ch: u8 = buf[pos];
+        transition ch == 40 && depth < 64 { // '('
+            true -> eb_find_matching_rparen(buf, lim, pos + 1, depth + 1),
+            _ -> chk_close(buf, lim, pos, depth, ch)
+        }
+    }
+    machine chk_close(buf: @[u8], lim: u64, pos: u64, depth: u64, ch: u8) -> u64
+    requires lim <= buf.length, pos < lim {
+        transition ch == 41 { // ')'
+            true -> {
+                match depth <= 1 {
+                    true -> pos,
+                    _ -> eb_find_matching_rparen(buf, lim, pos + 1, depth - 1)
+                }
+            },
+            _ -> eb_find_matching_rparen(buf, lim, pos + 1, depth)
+        }
+    }
+}
+
+public machine reset_editable_view(v: @mutable EditableBuildView) {
+    v.dep_count = 0;
+    v.insert_pos = 0;
+    v.ok = false;
+    v.err_code = 0;
+    clr(v, 0);
+    machine clr(v: @mutable EditableBuildView, i: u64) {
+        transition i < 8 { true -> step(v, i), _ -> {} }
+    }
+    machine step(v: @mutable EditableBuildView, i: u64)
+    requires i < 8 {
+        v.dep_form[i] = 0;
+        v.name_start[i] = 0;
+        v.name_len[i] = 0;
+        v.src_start[i] = 0;
+        v.src_len[i] = 0;
+        transition { _ -> clr(v, i + 1) }
+    }
+}
+
+public machine editable_build_project(buf: @[u8], lim: u64, v: @mutable EditableBuildView) -> u8 {
+    reset_editable_view(v);
+    transition lim <= buf.length && lim <= 4096 && lim >= 20 {
+        true -> check_hdr(buf, lim, v),
+        _ -> fail(v)
+    }
+    machine fail(v: @mutable EditableBuildView) -> u8 {
+        v.ok = false;
+        v.err_code = CHK_BUILD_EDIT_UNSUPPORTED;
+        CHK_BUILD_EDIT_UNSUPPORTED
+    }
+    machine check_hdr(buf: @[u8], lim: u64, v: @mutable EditableBuildView) -> u8
+    requires lim <= buf.length, lim <= 4096 {
+        let mpos: u64 = eb_find_from(buf, lim, 0, "machine build(");
+        let rbrace: u64 = eb_find_last_rbrace(buf, lim);
+        transition mpos < lim && rbrace < lim && rbrace > mpos {
+            true -> {
+                v.insert_pos = rbrace as u16;
+                scan_deps(buf, lim, mpos, v)
+            },
+            _ -> fail(v)
+        }
+    }
+    machine scan_deps(buf: @[u8], lim: u64, pos: u64, v: @mutable EditableBuildView) -> u8
+    requires lim <= buf.length, lim <= 4096, pos <= lim {
+        let lp: u64 = eb_find_from(buf, lim, pos, "let ");
+        transition lp >= lim {
+            true -> {
+                v.ok = true;
+                v.err_code = 0;
+                0
+            },
+            _ -> parse_let(buf, lim, lp, v)
+        }
+    }
+    machine parse_let(buf: @[u8], lim: u64, lp: u64, v: @mutable EditableBuildView) -> u8
+    requires lim <= buf.length, lim <= 4096, lp < lim {
+        let ns: u64 = lp + 4;
+        transition ns >= lim {
+            true -> scan_deps(buf, lim, lim, v),
+            _ -> parse_ident(buf, lim, ns, v)
+        }
+    }
+    machine parse_ident(buf: @[u8], lim: u64, ns: u64, v: @mutable EditableBuildView) -> u8
+    requires lim <= buf.length, lim <= 4096, ns < lim {
+        let ne0: u64 = eb_scan_ident_end(buf, lim, ns);
+        let ne: u64 = match ne0 <= lim { true -> ne0, _ -> lim };
+        let nlen: u64 = match ne >= ns { true -> ne - ns, _ -> 0 };
+        let is_unaliased: bool = eb_match_at(buf, lim, ne, ": DependencyRegistration = Build::dependency(builder, |dependency|::from_source(");
+        let is_aliased: bool   = eb_match_at(buf, lim, ne, ": DependencyDescription = |dependency|::from_source(");
+        transition nlen > 0 && is_unaliased {
+            true -> record_dep(buf, lim, ns, nlen, ne + 80, DEP_FORM_UNALIASED, v),
+            _ -> {
+                match nlen > 0 && is_aliased {
+                    true -> record_dep(buf, lim, ns, nlen, ne + 52, DEP_FORM_ALIASED, v),
+                    _ -> scan_deps(buf, lim, ns + 1, v)
+                }
+            }
+        }
+    }
+    machine record_dep(buf: @[u8], lim: u64, ns: u64, nlen: u64, src_s: u64, form: u8, v: @mutable EditableBuildView) -> u8
+    requires lim <= buf.length, lim <= 4096, ns <= lim, nlen <= lim {
+        let idx: u64 = v.dep_count as u64;
+        transition src_s < lim && idx < 8 {
+            true -> finish_dep(buf, lim, ns, nlen, src_s, form, idx, v),
+            _ -> fail(v)
+        }
+    }
+    machine finish_dep(buf: @[u8], lim: u64, ns: u64, nlen: u64, src_s: u64, form: u8, idx: u64, v: @mutable EditableBuildView) -> u8
+    requires lim <= buf.length, lim <= 4096, ns <= lim, nlen <= lim, src_s < lim, idx < 8 {
+        let rp: u64 = eb_find_matching_rparen(buf, lim, src_s, 1);
+        transition rp < lim && rp > src_s {
+            true -> {
+                // For aliased form, verify a matching `|dependency|::add(builder, ` exists after rp
+                let add_ok: bool = match form == DEP_FORM_ALIASED {
+                    true -> eb_find_from(buf, lim, rp, "|dependency|::add(builder, ") < lim,
+                    _ -> true
+                };
+                match add_ok {
+                    true -> {
+                        v.dep_form[idx] = form;
+                        v.name_start[idx] = ns as u16;
+                        v.name_len[idx] = nlen as u16;
+                        v.src_start[idx] = src_s as u16;
+                        v.src_len[idx] = (rp - src_s) as u16;
+                        v.dep_count = (idx + 1) as u8;
+                        scan_deps(buf, lim, rp + 1, v)
+                    },
+                    _ -> fail(v)
+                }
+            },
+            _ -> fail(v)
+        }
+    }
+}
+
+machine eb_append_slice(dst: @mutable [u8; 2048], pos: @mutable u64, src: @[u8], s_start: u64, s_len: u64) -> bool {
+    let p: u64 = $pos;
+    transition s_start <= src.length && s_len <= src.length - s_start && p <= 2048 && s_len <= 2048 - p {
+        true -> {
+            walk(dst, p, src, s_start, 0, s_len);
+            $pos = p + s_len;
+            true
+        },
+        _ -> false
+    }
+    machine walk(dst: @mutable [u8; 2048], p: u64, src: @[u8], s_start: u64, i: u64, s_len: u64)
+    requires p <= 2048, s_len <= 2048 - p, s_start <= src.length, s_len <= src.length - s_start, i <= s_len {
+        transition i < s_len {
+            true -> step(dst, p, src, s_start, i, s_len),
+            _ -> {}
+        }
+    }
+    machine step(dst: @mutable [u8; 2048], p: u64, src: @[u8], s_start: u64, i: u64, s_len: u64)
+    requires p <= 2048, s_len <= 2048 - p, s_start <= src.length, s_len <= src.length - s_start, i < s_len {
+        dst[p + i] = src[s_start + i];
+        transition { _ -> walk(dst, p, src, s_start, i + 1, s_len) }
+    }
+}
+
+machine eb_find_dep_idx(buf: @[u8], lim: u64, v: @EditableBuildView, name: @[u8]) -> u64 {
+    let cnt: u64 = v.dep_count as u64;
+    transition cnt <= 8 {
+        true -> walk(buf, lim, v, name, 0, cnt),
+        _ -> 8
+    }
+    machine walk(buf: @[u8], lim: u64, v: @EditableBuildView, name: @[u8], i: u64, cnt: u64) -> u64
+    requires cnt <= 8, i <= cnt {
+        transition i < cnt {
+            true -> step(buf, lim, v, name, i, cnt),
+            _ -> 8
+        }
+    }
+    machine step(buf: @[u8], lim: u64, v: @EditableBuildView, name: @[u8], i: u64, cnt: u64) -> u64
+    requires cnt <= 8, i < cnt {
+        let hit: bool = eb_eq_span(buf, lim, v.name_start[i] as u64, v.name_len[i] as u64, name);
+        transition hit {
+            true -> i,
+            _ -> walk(buf, lim, v, name, i + 1, cnt)
+        }
+    }
+}
+
+// Format-preserving `install`: inserts a canonical unaliased `Build::dependency(...)` before `}`.
+public machine editable_build_install(
+    src: @[u8],
+    src_len: u64,
+    dep_name: @[u8],
+    new_src_expr: @[u8],
+    out_buf: @mutable [u8; 2048],
+    out_len: @mutable u64
+) -> u8 {
+    let mutable v: EditableBuildView;
+    let rc: u8 = editable_build_project(src, src_len, @mutable v);
+    $out_len = 0;
+    transition rc != 0 || dep_name.length == 0 || new_src_expr.length == 0 {
+        true -> CHK_BUILD_EDIT_UNSUPPORTED,
+        _ -> check_dup(src, src_len, @v, dep_name, new_src_expr, out_buf, out_len)
+    }
+    machine check_dup(src: @[u8], src_len: u64, v: @EditableBuildView, dep_name: @[u8], new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8 {
+        let existing: u64 = eb_find_dep_idx(src, src_len, v, dep_name);
+        let ipos: u64 = v.insert_pos as u64;
+        transition existing < 8 || ipos > src_len || src_len > src.length {
+            true -> CHK_BUILD_EDIT_UNSUPPORTED,
+            _ -> emit(src, src_len, ipos, dep_name, new_src_expr, out_buf, out_len)
+        }
+    }
+    machine emit(src: @[u8], src_len: u64, ipos: u64, dep_name: @[u8], new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8
+    requires ipos <= src_len, src_len <= src.length {
+        let mutable p: u64 = 0;
+        let ok1: bool = eb_append_slice(out_buf, @mutable p, src, 0, ipos);
+        let ok2: bool = ok1 && eb_append_slice(out_buf, @mutable p, "    let ", 0, 8);
+        let ok3: bool = ok2 && eb_append_slice(out_buf, @mutable p, dep_name, 0, dep_name.length);
+        let ok4: bool = ok3 && eb_append_slice(out_buf, @mutable p, ": DependencyRegistration = Build::dependency(builder, |dependency|::from_source(", 0, 80);
+        let ok5: bool = ok4 && eb_append_slice(out_buf, @mutable p, new_src_expr, 0, new_src_expr.length);
+        let ok6: bool = ok5 && eb_append_slice(out_buf, @mutable p, "));\n", 0, 3);
+        let ok7: bool = ok6 && eb_append_slice(out_buf, @mutable p, src, ipos, src_len - ipos);
+        transition ok7 {
+            true -> { $out_len = p; 0 },
+            _ -> CHK_BUILD_EDIT_UNSUPPORTED
+        }
+    }
+}
+
+// Format-preserving `update`: replaces ONLY the `Source::...` span of `dep_name`.
+public machine editable_build_update(
+    src: @[u8],
+    src_len: u64,
+    dep_name: @[u8],
+    new_src_expr: @[u8],
+    out_buf: @mutable [u8; 2048],
+    out_len: @mutable u64
+) -> u8 {
+    let mutable v: EditableBuildView;
+    let rc: u8 = editable_build_project(src, src_len, @mutable v);
+    $out_len = 0;
+    transition rc != 0 || dep_name.length == 0 || new_src_expr.length == 0 {
+        true -> CHK_BUILD_EDIT_UNSUPPORTED,
+        _ -> locate(src, src_len, @v, dep_name, new_src_expr, out_buf, out_len)
+    }
+    machine locate(src: @[u8], src_len: u64, v: @EditableBuildView, dep_name: @[u8], new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8 {
+        let idx: u64 = eb_find_dep_idx(src, src_len, v, dep_name);
+        transition idx < 8 {
+            true -> do_splice(src, src_len, v, idx, new_src_expr, out_buf, out_len),
+            _ -> CHK_BUILD_EDIT_UNSUPPORTED
+        }
+    }
+    machine do_splice(src: @[u8], src_len: u64, v: @EditableBuildView, idx: u64, new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8
+    requires idx < 8 {
+        let s0: u64 = v.src_start[idx] as u64;
+        let sl: u64 = v.src_len[idx] as u64;
+        transition src_len <= src.length && s0 <= src_len && sl <= src_len - s0 {
+            true -> splice_ok(src, src_len, s0, sl, new_src_expr, out_buf, out_len),
+            _ -> CHK_BUILD_EDIT_UNSUPPORTED
+        }
+    }
+    machine splice_ok(src: @[u8], src_len: u64, s0: u64, sl: u64, new_src_expr: @[u8], out_buf: @mutable [u8; 2048], out_len: @mutable u64) -> u8
+    requires src_len <= src.length, s0 <= src_len, sl <= src_len - s0 {
+        let s1: u64 = s0 + sl;
+        let mutable p: u64 = 0;
+        let ok1: bool = eb_append_slice(out_buf, @mutable p, src, 0, s0);
+        let ok2: bool = ok1 && eb_append_slice(out_buf, @mutable p, new_src_expr, 0, new_src_expr.length);
+        let ok3: bool = ok2 && eb_append_slice(out_buf, @mutable p, src, s1, src_len - s1);
+        transition ok3 {
+            true -> { $out_len = p; 0 },
+            _ -> CHK_BUILD_EDIT_UNSUPPORTED
+        }
+    }
+}

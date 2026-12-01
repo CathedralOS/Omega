@@ -1,0 +1,69 @@
+/*
+Mechanism (Notes Last Updated: 2026-12-01)
+
+IEEE binary32 / binary64 bit transport preserving NaN sign and payload,
+matching `source-rust/foundation/bignum/src/float_bits.rs`.
+*/
+
+use bignum.omg as bn;
+
+public machine f32_is_nan_bits(bits: u32) -> bool {
+    let exp: u32 = (bits >> 23) & 255u32;
+    let frac: u32 = bits & 8388607u32; // 0x007f_ffff
+    exp == 255u32 && frac != 0u32
+}
+
+public machine f64_is_nan_bits(bits: u64) -> bool {
+    let exp: u64 = (bits >> 52) & 2047u64;
+    let frac: u64 = bits & 4503599627370495u64; // 0x000f_ffff_ffff_ffff
+    exp == 2047u64 && frac != 0u64
+}
+
+public machine f32_is_neg_zero_bits(bits: u32) -> bool {
+    bits == 2147483648u32 // 0x8000_0000
+}
+
+public machine f64_is_neg_zero_bits(bits: u64) -> bool {
+    bits == 9223372036854775808u64 // 0x8000_0000_0000_0000
+}
+
+public machine f32_nan_payload(bits: u32) -> u32 {
+    bits & 8388607u32
+}
+
+public machine f64_nan_payload(bits: u64) -> u64 {
+    bits & 4503599627370495u64
+}
+
+// Widen IEEE binary32 bits to binary64 bits, preserving NaN sign & payload
+// (`(bits & 0x007f_ffff) << 29`), matching `float_bits.rs::binary32_from_bits`.
+public machine binary32_from_bits(bits: u32) -> u64 {
+    transition f32_is_nan_bits(bits) {
+        true -> {
+            let sign: u64 = ((bits as u64) >> 31) << 63;
+            let payload: u64 = ((bits as u64) & 8388607u64) << 29;
+            sign | 9218868437227405312u64 | payload // 0x7ff0_0000_0000_0000
+        },
+        _ -> {
+            let ef: |bn|::ExactFloat = |bn|::ef_from_f32_bits(bits);
+            |bn|::ef_to_f64_bits(ef, |bn|::IEEE_RNE)
+        }
+    }
+}
+
+// Narrow IEEE binary64 bits to binary32 bits, preserving NaN sign & payload
+// (canonicalizing zero payload to `0x0040_0000`), matching `float_bits.rs::binary32_to_bits`.
+public machine binary32_to_bits(bits: u64) -> u32 {
+    transition f64_is_nan_bits(bits) {
+        true -> {
+            let sign: u32 = ((bits >> 63) as u32) << 31;
+            let p0: u32 = (((bits & 4503599627370495u64) >> 29) as u32) & 8388607u32;
+            let payload: u32 = match p0 == 0u32 { true -> 4194304u32, _ -> p0 }; // 0x0040_0000
+            sign | 2139095040u32 | payload // 0x7f80_0000
+        },
+        _ -> {
+            let ef: |bn|::ExactFloat = |bn|::ef_from_f64_bits(bits);
+            |bn|::ef_to_f32_bits(ef, |bn|::IEEE_RNE)
+        }
+    }
+}

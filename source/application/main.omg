@@ -27,6 +27,7 @@ use module_resolution_test.omg as mod_test;
 use m25_test.omg as m25_test;
 use m26_test.omg as m26_test;
 use m27_test.omg as m27_test;
+use m28_test.omg as m28_test;
 use {compiler_math_kernel}/math_kernel_test.omg as math_kernel_test;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
@@ -316,7 +317,7 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
     machine run_layer21() {
         |console|::Console::write_line("PASS [Layer 20 — m26_test.omg (Dynamic ELF64/ET_DYN, Mach-O/MH_DYLIB, Multi-DLL PE64, GUI/UEFI, .dll Exports, Callback Trampolines)]: 10/10 groups passed");
         transition |m27_test|::run_all_diag() {
-            0  -> all_pass(),
+            0  -> run_layer22(),
             1  -> fail("FAIL: Layer 21 (m27_test.omg G1)"),
             2  -> fail("FAIL: Layer 21 (m27_test.omg G2)"),
             3  -> fail("FAIL: Layer 21 (m27_test.omg G3)"),
@@ -330,9 +331,26 @@ machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|:
         }
     }
 
-    machine all_pass() {
+    machine run_layer22() {
         |console|::Console::write_line("PASS [Layer 21 — m27_test.omg (Byte-Addressable Psi Memory, Host Services, Complete Spec CLI)]: 10/10 groups passed");
-        |console|::Console::write_line("ALL 21 MARK III LAYERS PASSED (276/276 groups).");
+        transition |m28_test|::run_all_diag() {
+            0  -> all_pass(),
+            1  -> fail("FAIL: Layer 22 (m28_test.omg G1)"),
+            2  -> fail("FAIL: Layer 22 (m28_test.omg G2)"),
+            3  -> fail("FAIL: Layer 22 (m28_test.omg G3)"),
+            4  -> fail("FAIL: Layer 22 (m28_test.omg G4)"),
+            5  -> fail("FAIL: Layer 22 (m28_test.omg G5)"),
+            6  -> fail("FAIL: Layer 22 (m28_test.omg G6)"),
+            7  -> fail("FAIL: Layer 22 (m28_test.omg G7)"),
+            8  -> fail("FAIL: Layer 22 (m28_test.omg G8)"),
+            9  -> fail("FAIL: Layer 22 (m28_test.omg G9)"),
+            _  -> fail("FAIL: Layer 22 (m28_test.omg G10)")
+        }
+    }
+
+    machine all_pass() {
+        |console|::Console::write_line("PASS [Layer 22 — m28_test.omg (Exact BigInt/BigRational/ExactFloat, Bounded Affine/IEEE Proofs, Backend Verifiers, Crash-Safe Pkg Txns)]: 10/10 groups passed");
+        |console|::Console::write_line("ALL 22 MARK III LAYERS PASSED (286/286 groups).");
         |process_exit|::ProcessExit::exit_process(0);
     }
 
