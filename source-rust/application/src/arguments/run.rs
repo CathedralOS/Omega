@@ -190,6 +190,9 @@ pub(super) fn parse_arguments(
     if !build_directories.is_empty() && saved {
         return Err("Build directory mappings require a source Build".into());
     }
+    if build_inputs.is_some() && saved {
+        return Err("Build source inputs require a source Build".into());
+    }
     if trusted_artifact.is_some() && !saved {
         return Err("--trusted-artifact applies to a saved .psi program".into());
     }
@@ -378,5 +381,13 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn saved_psi_run_rejects_build_source_inputs() {
+        for flag in ["--build-input", "--optional-build-input"] {
+            let error = parse(&[flag, "main.omg", "product.psi"]).err().unwrap();
+            assert_eq!(error, "Build source inputs require a source Build");
+        }
     }
 }

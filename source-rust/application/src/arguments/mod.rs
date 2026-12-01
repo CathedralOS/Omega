@@ -150,6 +150,15 @@ fn parse_command(arguments: &mut Arguments) -> Result<Invocation, UsageError> {
                             "use omega --check to check source without building an artifact".into(),
                         );
                     }
+                    if arguments
+                        .root_path
+                        .extension()
+                        .is_some_and(|ext| ext.eq_ignore_ascii_case("psi"))
+                    {
+                        return Err(
+                            "omega build requires an Omega source Build; compile a saved .psi program with omega --trusted-artifact <manifest-id> <program.psi>".into(),
+                        );
+                    }
                     arguments.staged_build = true;
                 }
                 Ok(request)
@@ -777,5 +786,24 @@ mod tests {
     fn inspect_reports_specific_errors() {
         let error = parse_slice(&["psi", "inspect", "--unknown"]).err().unwrap();
         assert!(error.contains("unrecognized option `--unknown`"), "{error}");
+    }
+
+    #[test]
+    fn build_subcommand_rejects_saved_psi_inputs() {
+        let manifest = "a".repeat(64);
+        for invocation in [
+            vec!["build", "product.psi"],
+            vec!["build", "--trusted-artifact", &manifest, "product.psi"],
+        ] {
+            let error = parse_slice(&invocation).err().unwrap();
+            assert!(
+                error.contains("omega build requires an Omega source Build"),
+                "{invocation:?}: {error}"
+            );
+        }
+        assert!(matches!(
+            parse_slice(&["--trusted-artifact", &manifest, "product.psi"]).unwrap(),
+            Invocation::Compile(_)
+        ));
     }
 }
