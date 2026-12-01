@@ -474,18 +474,22 @@ impl<'a> Lowering<'a> {
         expression: &Expression,
         access: language_core::ReferenceAccess,
     ) -> Evaluation<(PlaceId, Vec<Step>, ExactPlaceId, ValueType)> {
-        if access == language_core::ReferenceAccess::Shared
-            && let ExpressionKind::Referent(descriptor) = &expression.kind
+        if matches!(
+            access,
+            language_core::ReferenceAccess::Shared | language_core::ReferenceAccess::Mutable
+        ) && let ExpressionKind::Referent(descriptor) = &expression.kind
             && let ExpressionKind::Borrow {
-                access: language_core::ReferenceAccess::Shared,
+                access: inner_access,
                 place,
                 ..
             } = &descriptor.kind
+            && *inner_access == access
             && let Some(ValueType::Record(reference, qualification, _)) = descriptor.result
             && let StorageShape::Reference {
                 referent,
-                access: StructuralAccess::SharedBorrow,
+                access: declared_access,
             } = self.record_type(reference)?.shape
+            && declared_access == borrowed_access(access)
             && place.result.map(ValueType::erased)
                 == Some(self.storage_value_type(referent, qualification)?.erased())
             && expression.result.map(ValueType::erased) == place.result.map(ValueType::erased)

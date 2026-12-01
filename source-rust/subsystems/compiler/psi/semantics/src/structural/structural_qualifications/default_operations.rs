@@ -263,6 +263,10 @@ impl<'a> DefaultRequirements<'a> {
                 before,
                 references,
             )? {
+                let stripped_view = matches!(
+                    selected.last(),
+                    Some(StructuralPathSegment::RepresentationView { .. })
+                );
                 while matches!(
                     selected.last(),
                     Some(StructuralPathSegment::RepresentationView { .. })
@@ -270,13 +274,15 @@ impl<'a> DefaultRequirements<'a> {
                     selected.pop();
                 }
                 if replaces_whole {
-                    visit(Changed::Replaced {
-                        displayed_root: root,
-                        displayed_path: &path,
-                        root: owner,
-                        path: selected.clone(),
-                        call_argument: None,
-                    })?;
+                    if !stripped_view || self.carrier(owner, &selected).is_ok() {
+                        visit(Changed::Replaced {
+                            displayed_root: root,
+                            displayed_path: &path,
+                            root: owner,
+                            path: selected.clone(),
+                            call_argument: None,
+                        })?;
+                    }
                     if selected.pop().is_none() {
                         continue;
                     }
@@ -304,21 +310,27 @@ impl<'a> DefaultRequirements<'a> {
                 before,
                 references,
             )? {
+                let stripped_view = matches!(
+                    path.last(),
+                    Some(StructuralPathSegment::RepresentationView { .. })
+                );
                 while matches!(
                     path.last(),
                     Some(StructuralPathSegment::RepresentationView { .. })
                 ) {
                     path.pop();
                 }
-                // The callee maintains its displayed domains. Each possible
-                // lender still owes its own hidden and enclosing rules.
-                visit(Changed::Replaced {
-                    displayed_root: argument.place,
-                    displayed_path: &argument.path,
-                    root,
-                    path: path.clone(),
-                    call_argument: Some(argument_index),
-                })?;
+                if !stripped_view || self.carrier(root, &path).is_ok() {
+                    // The callee maintains its displayed domains. Each possible
+                    // lender still owes its own hidden and enclosing rules.
+                    visit(Changed::Replaced {
+                        displayed_root: argument.place,
+                        displayed_path: &argument.path,
+                        root,
+                        path: path.clone(),
+                        call_argument: Some(argument_index),
+                    })?;
+                }
                 if path.pop().is_some() {
                     visit(Changed::Containing { root, path })?;
                 }
@@ -764,13 +776,27 @@ impl<'a> DefaultRequirements<'a> {
                     })
                     .filter_map(|argument| {
                         let mut path = argument.path.clone();
+                        while matches!(
+                            path.last(),
+                            Some(StructuralPathSegment::RepresentationView { .. })
+                        ) {
+                            path.pop();
+                        }
                         path.pop().map(|_| (argument.place, path))
                     })
                     .collect();
             }
         };
-        if strict && path.pop().is_none() {
-            return Vec::new();
+        if strict {
+            while matches!(
+                path.last(),
+                Some(StructuralPathSegment::RepresentationView { .. })
+            ) {
+                path.pop();
+            }
+            if path.pop().is_none() {
+                return Vec::new();
+            }
         }
         vec![(root, path)]
     }

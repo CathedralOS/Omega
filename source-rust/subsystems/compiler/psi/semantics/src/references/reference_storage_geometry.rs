@@ -612,10 +612,7 @@ where
                 let StructuralTypeShape::PrimitiveScalar(source) = source_shape else {
                     return false;
                 };
-                (byte_endpoint
-                    || source == logical
-                    || crate::scalar_reference_view_is_total(*source, *logical))
-                    && crate::reference_storage_view_is_compatible(stored, *logical)
+                Self::scalar_source_representation_compatible(*source, *logical, stored)
             }
             (None, terminal_psi::record_or_fixed_array_shape_pattern!())
             | (None, StructuralTypeShape::Sum { .. }) => {
@@ -655,6 +652,24 @@ where
             }
             _ => false,
         }
+    }
+
+    fn scalar_source_representation_compatible(
+        source: ScalarType,
+        logical: ScalarType,
+        stored: ScalarType,
+    ) -> bool {
+        let byte_endpoint = matches!(
+            source,
+            ScalarType::Integer(integer)
+                if !integer.is_address()
+                    && integer.bits() == Some(8)
+                    && integer.sign() == semantic_vocabulary::IntegerSign::Unsigned
+        );
+        (byte_endpoint
+            || source == logical
+            || crate::scalar_reference_view_is_total(source, logical))
+            && crate::reference_storage_view_is_compatible(stored, logical)
     }
 
     pub fn view_source_compatible(
@@ -709,7 +724,21 @@ where
             .or_else(|| crate::primitive_projection_declaration(self.types.clone(), source, path));
         // The checked root and byte offset establish this address's
         // alignment even when the selected field has a lower minimum.
-        tip.is_some_and(|tip| self.source_representation_compatible(tip, reference, stored, true))
+        if let Some(tip) = tip {
+            return self.source_representation_compatible(tip, reference, stored, true);
+        }
+        if let Some(stored) = stored
+            && let Some(scalar) = region.scalar
+            && let Some(StructuralTypeShape::PrimitiveScalar(logical)) =
+                crate::structural_shape(self.types.clone(), *referent)
+        {
+            return Self::scalar_source_representation_compatible(
+                scalar.logical_scalar,
+                *logical,
+                stored,
+            );
+        }
+        false
     }
 
     pub(crate) fn region_source_compatible(

@@ -137,6 +137,89 @@ impl Held<'_, '_> {
                     .ok_or(crate::Unbound::Unproved(
                         "the scalar observation has no local indexed store correspondence",
                     ))?;
+                if let (Some(written), Some(selected)) =
+                    (row.backing.single_place(), backed.single_place())
+                    && written.root == selected.root
+                    && let Some((
+                        Segment::RepresentationView {
+                            structural_type,
+                            stored_scalar: Some(stored_scalar),
+                        },
+                        prefix,
+                    )) = written.segments.split_last()
+                    && prefix == selected.segments.as_slice()
+                    && *stored_scalar == scalar_type
+                    && let Ok(decl) = storage.declaration(*structural_type, self.concerns)
+                    && decl.shape == StructuralTypeShape::PrimitiveScalar(ScalarType::Boolean)
+                    && let Some(terminal_semantics::ScalarRepresentationViewPair::ByteBoolean {
+                        integer,
+                    }) = terminal_semantics::ScalarRepresentationViewPair::classify(
+                        *stored_scalar,
+                        ScalarType::Boolean,
+                    )
+                {
+                    let zero = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 0)
+                        .map_err(|_| {
+                            crate::Unbound::Unsupported("boolean byte view has no zero carrier")
+                        })?;
+                    let one = semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 1)
+                        .map_err(|_| {
+                            crate::Unbound::Unsupported("boolean byte view has no unit carrier")
+                        })?;
+                    let zero_term = ScalarTerm::Integer {
+                        scalar_type: integer,
+                        value: zero,
+                    };
+                    let one_term = ScalarTerm::Integer {
+                        scalar_type: integer,
+                        value: one,
+                    };
+                    match row.stored {
+                        Stored::Value(value) => {
+                            let stored_type = self
+                                .tables
+                                .values
+                                .checked(value, storage.machine, self.concerns)
+                                .map_err(crate::Unbound::Refused)?
+                                .scalar_type;
+                            if stored_type == ScalarType::Boolean {
+                                let literal = self
+                                    .tables
+                                    .values
+                                    .get(value)
+                                    .and_then(|entry| match entry.origin {
+                                        terminal_check_tables::values::ValueOrigin::Operation(
+                                            id,
+                                        ) => storage.operation(id, self.concerns).ok(),
+                                        _ => None,
+                                    })
+                                    .and_then(|op| match op.kind {
+                                        OperationKind::BooleanConstant { value } => Some(value),
+                                        _ => None,
+                                    });
+                                match literal {
+                                    Some(false) => alternatives.push(zero_term),
+                                    Some(true) => alternatives.push(one_term),
+                                    None => {
+                                        alternatives.push(zero_term);
+                                        alternatives.push(one_term);
+                                    }
+                                }
+                                alternatives.sort();
+                                alternatives.dedup();
+                                return Ok(alternatives);
+                            }
+                        }
+                        Stored::MayChange { .. } | Stored::Established => {
+                            alternatives.push(zero_term);
+                            alternatives.push(one_term);
+                            alternatives.sort();
+                            alternatives.dedup();
+                            return Ok(alternatives);
+                        }
+                        _ => {}
+                    }
+                }
                 let Stored::Value(value) = row.stored else {
                     return Err(crate::Unbound::Unproved(
                         "the last overlapping store supplies no scalar operand",
