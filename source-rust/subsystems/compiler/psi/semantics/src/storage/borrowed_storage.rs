@@ -349,6 +349,9 @@ pub struct Projection {
     /// This storage bounds the lifetime of a native borrow; its static layout
     /// need not describe the address or type used to access the native value.
     native_enclosing_storage: bool,
+    /// This storage bounds a `WithinRegion` public call result to its enclosing
+    /// input descriptor without asserting an exact inline sub-field address.
+    within_region_enclosing_storage: bool,
     pub path: Vec<StructuralPathSegment>,
     pub exact: bool,
     pub indirect: bool,
@@ -436,6 +439,7 @@ impl Projection {
         Self {
             upgraded_mutability: false,
             native_enclosing_storage: false,
+            within_region_enclosing_storage: false,
             descriptor: if length == path.len() {
                 DescriptorPrefix::Open(path.to_vec())
             } else {
@@ -467,6 +471,7 @@ impl Projection {
         Self {
             upgraded_mutability: false,
             native_enclosing_storage: false,
+            within_region_enclosing_storage: false,
             descriptor: DescriptorPrefix::Unknown,
             address: Some(vec![AddressStep::ErasedElement { captured: false }]),
             path: Vec::new(),
@@ -500,6 +505,19 @@ impl Projection {
 
     pub fn is_native_enclosing_storage(&self) -> bool {
         self.native_enclosing_storage
+    }
+
+    pub(crate) fn into_within_region_enclosing_storage(mut self) -> Self {
+        self.within_region_enclosing_storage = true;
+        self
+    }
+
+    /// True when this projection bounds a `WithinRegion` public call result to
+    /// its enclosing input descriptor path (`!indirect && !exact`).
+    pub fn is_within_region_enclosing_storage(&self) -> bool {
+        self.within_region_enclosing_storage
+            && self.address.is_none()
+            && self.original_descriptor_path().is_some()
     }
 
     pub fn at(mut self, position: Position) -> Self {
@@ -1218,6 +1236,7 @@ impl Projection {
             return composed;
         }
         composed.native_enclosing_storage |= suffix.native_enclosing_storage;
+        composed.within_region_enclosing_storage |= suffix.within_region_enclosing_storage;
         composed.upgraded_mutability |= suffix.upgraded_mutability;
         composed.descriptor = match (
             self.original_descriptor_path(),

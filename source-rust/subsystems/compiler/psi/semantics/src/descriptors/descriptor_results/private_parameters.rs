@@ -13,6 +13,10 @@ pub struct PrivateStorage {
     pub(crate) unexposed_locals: Vec<PlaceId>,
     pub(crate) case_tags: Vec<DescriptorLocation>,
     pub(crate) typed_memory: bool,
+    /// True when the machine's published service ceiling excludes both
+    /// `BorrowMutabilityUpgrade` and `RawMemoryWrite`. Defaults to `false`
+    /// (fail-closed) when no contract ceiling was computed.
+    pub(crate) no_native_write_reach: bool,
 }
 
 impl PrivateStorage {
@@ -164,6 +168,7 @@ pub(super) fn across_closed_observations(
         unexposed_locals: Vec::new(),
         case_tags: Vec::new(),
         typed_memory: false,
+        no_native_write_reach: false,
     }
 }
 

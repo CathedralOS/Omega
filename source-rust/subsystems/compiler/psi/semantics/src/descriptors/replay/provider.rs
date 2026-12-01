@@ -21,6 +21,7 @@ impl<Dependency> DescriptorProviderOrigin<Dependency> {
                     })
                 })
                 .collect::<Option<_>>()?,
+            is_access_view: self.is_access_view,
         })
     }
 }
@@ -120,6 +121,7 @@ impl Replay<'_> {
                 invocations,
                 projection: provider.projection.clone(),
                 lifetime_dependencies,
+                is_access_view: provider.is_access_view,
             },
         )]))
     }

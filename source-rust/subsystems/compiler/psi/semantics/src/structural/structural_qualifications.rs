@@ -409,7 +409,7 @@ use caller_matching::{MachineCallerDescription, read_machine_caller_declaration}
 pub(crate) use default_bindings::default_domain_clause;
 use default_bindings::{
     Rerooted, displayed, domain, field_segments, judged_elsewhere, require_exact,
-    type_has_defaults, validate_declared, zero_admits, zero_defaults_supported,
+    type_has_defaults, validate_declared, zero_active_path, zero_admits, zero_defaults_supported,
 };
 use default_requirements::{call_restored_domains, push_routed};
 use machine_validation::{byte_change_judgment, validate_machine};

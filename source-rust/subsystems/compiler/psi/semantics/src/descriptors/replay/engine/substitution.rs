@@ -228,6 +228,7 @@ impl<'a> Replay<'a> {
         {
             let mut region = Projection::new(&[]);
             region.forget_address();
+            let region = region.into_within_region_enclosing_storage();
             self.project(machine, value, Some(&region))
         } else {
             value

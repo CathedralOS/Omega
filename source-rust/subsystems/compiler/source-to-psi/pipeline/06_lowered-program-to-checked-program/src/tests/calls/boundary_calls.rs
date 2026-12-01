@@ -5211,3 +5211,87 @@ machine entry() -> u64 reaches CallbackApply invokes CallbackApply crashes none 
         "a different callback machine identity must not match the calling ABI"
     );
 }
+
+#[test]
+fn plain_boundary_call_preserves_disjoint_domain_facts_across_recursive_step() {
+    let source = |call_expr: &str| {
+        format!(
+            r#"
+data Tag [copy] {{ value: u64; }}
+domain Tag::Valid requires self.value == 1;
+data Scratch [copy] {{ words: [u64; 4]; }}
+data Pair [copy] {{ scratch: Scratch; tag: Tag; }}
+boundary trait Views {{
+    machine touch(slot: @mutable u64) reaches none crashes none;
+    machine touch_tag(tag: @mutable Tag) reaches none crashes none;
+}}
+machine entry(pair: @mutable Pair, remaining: u64)
+reaches none
+requires pair.tag in Tag::Valid
+ensures pair.tag in Tag::Valid
+crashes none {{
+    transition remaining == 0u64 {{
+        true -> finish(),
+        false -> step(pair, remaining),
+    }}
+    machine finish() {{}}
+    machine step(pair: @mutable Pair, remaining: u64)
+    reaches none
+    requires remaining > 0u64 && pair.tag in Tag::Valid
+    ensures pair.tag in Tag::Valid
+    crashes none {{
+        {call_expr}
+        transition {{ _ -> entry(pair, remaining - 1u64) }}
+    }}
+}}
+"#
+        )
+    };
+    let positive = source("Views::touch(@mutable pair.scratch.words[0]);");
+    let accepted = judge(invocation(typed(&positive)));
+    assert!(
+        matches!(accepted, Ok(RouteVerdict::Accepted(_))),
+        "reaches-none disjoint mutation across recursive call must preserve pair.tag in Valid: {accepted:?}"
+    );
+
+    let overlapping = source("Views::touch_tag(@mutable pair.tag);");
+    let refused_overlap = judge(invocation(typed(&overlapping)));
+    assert!(
+        !matches!(refused_overlap, Ok(RouteVerdict::Accepted(_))),
+        "boundary call mutating pair.tag must invalidate pair.tag in Valid: {refused_overlap:?}"
+    );
+}
+
+#[test]
+fn provider_returned_record_view_supports_fixed_array_and_address_fields() {
+    let source = |index: &str| {
+        format!(
+            r#"
+data Frame [copy] {{
+    words: [u64; 4];
+    base: address;
+}}
+boundary trait FrameAccess {{
+    machine borrow() -> @Frame reaches none crashes none;
+}}
+machine entry(expected: address) -> bool
+reaches none
+crashes none {{
+    let view: @Frame = FrameAccess::borrow();
+    view.words[{index}] == 42u64 && view.base == expected
+}}
+"#
+        )
+    };
+    let positive = judge(invocation(typed(&source("2"))));
+    assert!(
+        matches!(positive, Ok(RouteVerdict::Accepted(_))),
+        "in-bounds fixed-array and address reads through provider view must be accepted: {positive:?}"
+    );
+
+    let negative = judge(invocation(typed(&source("4"))));
+    assert!(
+        !matches!(negative, Ok(RouteVerdict::Accepted(_))),
+        "out-of-bounds index through provider view must be rejected: {negative:?}"
+    );
+}

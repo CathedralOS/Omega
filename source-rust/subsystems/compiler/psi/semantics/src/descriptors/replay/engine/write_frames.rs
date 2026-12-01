@@ -174,6 +174,132 @@ impl<'a> Replay<'a> {
         (!targets.is_empty()).then_some(targets)
     }
 
+    fn argument_is_access_view_provider(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        call: &DescriptorInvocation,
+        position: usize,
+    ) -> bool {
+        let Some(query) = call
+            .argument_contents
+            .get(position)
+            .and_then(Option::as_ref)
+        else {
+            return false;
+        };
+        let mut prefix = Vec::new();
+        let mut last_referent = None;
+        for step in &query.steps {
+            match step {
+                DescriptorContentsStep::Address(segment) => {
+                    if *segment == DescriptorPathSegment::Referent {
+                        last_referent = Some(prefix.len());
+                    }
+                    prefix.push(*segment);
+                }
+                DescriptorContentsStep::Element { .. } => break,
+            }
+        }
+        let carrier = match last_referent {
+            Some(index) => DescriptorLocation {
+                root: query.root,
+                path: prefix[..index].to_vec(),
+            },
+            None => DescriptorLocation::whole(query.root),
+        };
+        let Some(origins) = self
+            .read(machine, before, &carrier)
+            .and_then(|value| self.symbolic(machine, value))
+        else {
+            return false;
+        };
+        !origins.is_empty()
+            && origins.iter().all(|origin| {
+                matches!(
+                    origin,
+                    DescriptorSourceOrigin::Provider(provider) if provider.is_access_view
+                )
+            })
+    }
+
+    fn provider_call_has_no_descriptor_writes(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        call: &DescriptorInvocation,
+        write_effect: ProviderWriteEffect,
+    ) -> bool {
+        match write_effect {
+            ProviderWriteEffect::Opaque => false,
+            ProviderWriteEffect::None => true,
+            ProviderWriteEffect::AccessViewWrite => {
+                self.argument_is_access_view_provider(machine, before, call, 0)
+            }
+        }
+    }
+
+    /// Conservative write ceiling for a callee whose narrow per-field frame is
+    /// unavailable (for example, a recursive helper state). When the callee has
+    /// no native-write reach (`RawMemoryWrite` / `BorrowMutabilityUpgrade`) and
+    /// none of its owned or writable parameters carry nested references, it can
+    /// only mutate the storage passed to its writable structural parameters; an
+    /// `AccessView` provider argument addresses external/resident memory rather
+    /// than ordinary Omega descriptor storage.
+    fn append_callee_parameter_write_ceiling(
+        &self,
+        machine: &DescriptorMachine,
+        before: &State,
+        call: &DescriptorInvocation,
+        callee: &DescriptorMachine,
+        located: &mut Vec<StorageWriteTarget>,
+    ) -> bool {
+        if !callee.private_storage.no_native_write_reach
+            || !call.native_address_arguments.is_empty()
+        {
+            return false;
+        }
+        for place in &callee.places {
+            let DescriptorDefinition::Parameter {
+                position,
+                access,
+                structural_type,
+            } = place.definition
+            else {
+                continue;
+            };
+            match access {
+                StructuralAccess::SharedBorrow => continue,
+                StructuralAccess::Owned => {
+                    if !plain_owned_shape(self.types.iter(), structural_type) {
+                        return false;
+                    }
+                }
+                StructuralAccess::MutableBorrow | StructuralAccess::WriteOnlyBorrow => {
+                    if !plain_owned_shape(self.types.iter(), structural_type) {
+                        return false;
+                    }
+                    if self.argument_is_access_view_provider(machine, before, call, position) {
+                        continue;
+                    }
+                    let Some(actual) = self.actual_slot(call, position, &[]) else {
+                        return false;
+                    };
+                    if let Some(targets) = self.native_write_targets(machine, before, &actual) {
+                        located.extend(targets);
+                    } else if let Some(storage) =
+                        self.canonical_storage(machine, before, &actual, None)
+                    {
+                        located.push(StorageWriteTarget::Storage(storage));
+                    } else {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     pub(super) fn write_targets(
         &mut self,
         identity: MachineId,
@@ -215,6 +341,10 @@ impl<'a> Replay<'a> {
                     effects_machine: Some(callee),
                     ..
                 } if is_direct_call => *callee,
+                DescriptorInvocationTarget::Provider {
+                    write_effect: ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
+                    ..
+                } => continue,
                 _ => return Ok(None),
             };
             self.prepare_write_frame(callee)?;
@@ -321,8 +451,22 @@ impl<'a> Replay<'a> {
                     effects_machine: Some(callee),
                     ..
                 } if is_direct_call => *callee,
+                DescriptorInvocationTarget::Provider { write_effect, .. } => {
+                    if self.provider_call_has_no_descriptor_writes(
+                        machine,
+                        before,
+                        call,
+                        *write_effect,
+                    ) {
+                        continue;
+                    }
+                    return Ok(None);
+                }
                 _ => return Ok(None),
             };
+            let callee_body = self
+                .machine(callee)
+                .ok_or("write frame call has no callee")?;
             let Some(frame) = self
                 .summaries
                 .get(&callee)
@@ -330,11 +474,18 @@ impl<'a> Replay<'a> {
                 .and_then(|summary| summary.storage_frame.writes.as_ref())
                 .and_then(|writes| writes.as_ref().as_ref())
             else {
+                if self.append_callee_parameter_write_ceiling(
+                    machine,
+                    before,
+                    call,
+                    callee_body,
+                    &mut located,
+                ) {
+                    continue;
+                }
                 return Ok(None);
             };
-            let callee = self
-                .machine(callee)
-                .ok_or("write frame call has no callee")?;
+            let callee = callee_body;
             for written in frame {
                 let StorageWriteTarget::Storage(written) = written else {
                     let StorageWriteTarget::NativeAddress(formal) = written else {
@@ -936,6 +1087,11 @@ impl<'a> Replay<'a> {
                             effects_machine: Some(callee),
                             ..
                         } if is_direct_call => *callee,
+                        DescriptorInvocationTarget::Provider {
+                            write_effect:
+                                ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
+                            ..
+                        } => continue,
                         _ => return Ok(RawDirectWriteFrameDependency::opaque()),
                     };
                     callees.push(callee);
@@ -1022,6 +1178,17 @@ impl<'a> Replay<'a> {
                         effects_machine: Some(callee),
                         ..
                     } if is_direct_call => *callee,
+                    DescriptorInvocationTarget::Provider { write_effect, .. } => {
+                        if self.provider_call_has_no_descriptor_writes(
+                            machine,
+                            before,
+                            call,
+                            *write_effect,
+                        ) {
+                            continue;
+                        }
+                        return Ok(RawDirectWriteFrameDependency::opaque());
+                    }
                     _ => return Ok(RawDirectWriteFrameDependency::opaque()),
                 };
                 let Some(frame) = self

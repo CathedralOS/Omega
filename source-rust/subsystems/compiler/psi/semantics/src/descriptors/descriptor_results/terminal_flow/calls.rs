@@ -533,9 +533,11 @@ impl FlowAdapter<'_> {
             )?),
             _ => None,
         };
+        let write_effect = boundary_call_write_effect(self.module, self.machine, operation);
         if preparation.is_none()
             && !is_access_view_formation
             && !preserves_access_token
+            && write_effect == ProviderWriteEffect::Opaque
             && !boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
         {
             self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
@@ -589,14 +591,15 @@ impl FlowAdapter<'_> {
                 insert_invocation(
                     &mut self.graph.calls,
                     position,
-                    provider_invocation(
+                    provider_invocation_with_write_effect(
                         operation.id,
                         &self.module.types.structural_types,
                         self.slot_kind,
                         declaration,
                         structural_arguments,
                         result,
-                        &self.graph.place_types,
+                        |place| self.graph.place_types.get(&place).copied(),
+                        write_effect,
                     )?,
                 )?;
             }

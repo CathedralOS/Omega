@@ -58,6 +58,7 @@ pub(super) fn direct_target_summary(target: &DescriptorInvocationTarget) -> Opti
             results,
             effects,
             invalidates_contents,
+            ..
         } => Some(Summary {
             result: ResultObservations::Observed {
                 slots: Some(results.clone()),

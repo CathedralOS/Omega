@@ -806,6 +806,34 @@ impl<'a> Storage<'a> {
                     Err(unbound) => return Err(unbound.refusal(self.machine, concerns)),
                 }
             }
+            for predicate in self.declared_domain_predicates(&owner, structural_type, concerns)? {
+                let mut bindings = Observed {
+                    held: Held {
+                        point: None,
+                        storage: self,
+                        references,
+                        tables,
+                        place: &owner,
+                        block,
+                        up_to: before,
+                        concerns,
+                    },
+                    selected: selected.as_ref(),
+                    leaf: &arrived,
+                    result: ScalarTerm::value(observed, scalar_type),
+                    scalar_type,
+                };
+                let mut adapted = super::super::establishment::SubjectBindings {
+                    subject: predicate.subject,
+                    inner: &mut bindings,
+                };
+                match crate::substitute_observed_premise(&predicate.proposition, &mut adapted) {
+                    Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                    Ok(premise) => premises.push(premise),
+                    Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                    Err(crate::Unbound::Refused(refused)) => return Err(refused),
+                }
+            }
         }
         Ok(premises)
     }
@@ -1036,6 +1064,108 @@ impl<'a> Storage<'a> {
                 Construct::Edge(bound.edge),
             )? {
                 premises.push((bound.edge, bound.leaf.clone(), premise));
+            }
+        }
+        // Selecting a sum case makes its structural payload fields active on
+        // that edge, so their standing data-type and declared domain clauses
+        // hold of the storage reached at the dispatch.
+        if let Terminator::StructuralCase {
+            source,
+            path,
+            cases,
+        } = &block.terminator
+        {
+            let block_concerns = Construct::Block(block.id);
+            let subject = self.stored_at(*source, path, block_concerns)?;
+            if let Shape::Typed(sum_type) = self.shape(&subject, block_concerns)?
+                && let StructuralTypeShape::Sum { cases: decl_cases } =
+                    &self.declaration(sum_type, block_concerns)?.shape
+            {
+                for edge in cases {
+                    let Some(case_decl) = decl_cases.iter().find(|decl| decl.id == edge.case)
+                    else {
+                        continue;
+                    };
+                    let edge_concerns = Construct::Edge(edge.edge);
+                    let mut stack = Vec::new();
+                    for field in &case_decl.fields {
+                        if field.relevance.is_erased() {
+                            continue;
+                        }
+                        if let StructuralFieldType::Structural(field_ty) = field.field_type {
+                            let mut field_place = subject.clone();
+                            field_place.segments.push(Segment::Case(edge.case));
+                            field_place.segments.push(Segment::Field(field.id));
+                            stack.push((field_place, field_ty, Vec::<StructuralTypeId>::new()));
+                        }
+                    }
+                    while let Some((owner, data, mut seen)) = stack.pop() {
+                        if seen.contains(&data) {
+                            continue;
+                        }
+                        seen.push(data);
+                        for clause in self.clauses_of(data, edge_concerns)? {
+                            let mut held = Held {
+                                point: None,
+                                storage: self,
+                                references,
+                                tables,
+                                place: &owner,
+                                block: block.id,
+                                up_to: usize::MAX,
+                                concerns: edge_concerns,
+                            };
+                            match crate::substitute(clause, &mut held) {
+                                Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                                Ok(premise) => premises.push((edge.edge, owner.clone(), premise)),
+                                Err(
+                                    crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_),
+                                ) => {}
+                                Err(crate::Unbound::Refused(refused)) => return Err(refused),
+                            }
+                        }
+                        for predicate in
+                            self.declared_domain_predicates(&owner, data, edge_concerns)?
+                        {
+                            let mut held = Held {
+                                point: None,
+                                storage: self,
+                                references,
+                                tables,
+                                place: &owner,
+                                block: block.id,
+                                up_to: usize::MAX,
+                                concerns: edge_concerns,
+                            };
+                            let mut adapted = super::super::establishment::SubjectBindings {
+                                subject: predicate.subject,
+                                inner: &mut held,
+                            };
+                            match crate::substitute(&predicate.proposition, &mut adapted) {
+                                Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                                Ok(premise) => premises.push((edge.edge, owner.clone(), premise)),
+                                Err(
+                                    crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_),
+                                ) => {}
+                                Err(crate::Unbound::Refused(refused)) => return Err(refused),
+                            }
+                        }
+                        if let StructuralTypeShape::Record { fields, .. } =
+                            &self.declaration(data, edge_concerns)?.shape
+                        {
+                            for field in fields {
+                                if field.relevance.is_erased() {
+                                    continue;
+                                }
+                                if let StructuralFieldType::Structural(nested) = field.field_type {
+                                    let mut child = owner.clone();
+                                    child.segments.push(Segment::Field(field.id));
+                                    stack.push((child, nested, seen.clone()));
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         Ok(premises)

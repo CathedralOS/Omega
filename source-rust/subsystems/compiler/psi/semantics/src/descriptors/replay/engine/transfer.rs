@@ -545,6 +545,22 @@ impl<'a> Replay<'a> {
         // it cannot be expressed as a descriptor-slot location. Forward
         // that address before installing the destination header.
         let storage_origin = |source: &DescriptorLocation| {
+            let carrier = if source.path.last() == Some(&DescriptorPathSegment::Referent) {
+                DescriptorLocation {
+                    root: source.root,
+                    path: source.path[..source.path.len() - 1].to_vec(),
+                }
+            } else {
+                source.clone()
+            };
+            if let Some(origins) = self.read_with_depth(machine, before, &carrier, reads)
+                && !origins.is_empty()
+                && origins
+                    .iter()
+                    .all(|origin| matches!(origin, Origin::Provider(_)))
+            {
+                return Some(origins);
+            }
             Some(
                 self.captured_storage_origins(self.resolve_storage(machine, before, source, None)?),
             )

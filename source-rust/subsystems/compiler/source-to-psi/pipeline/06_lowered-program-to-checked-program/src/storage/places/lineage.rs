@@ -264,11 +264,14 @@ pub(in crate::storage::places) fn is_shared_view(shape: &StructuralTypeShape) ->
 }
 
 pub(in crate::storage::places) fn provider_value_scalar(scalar: ScalarType) -> bool {
-    !matches!(scalar, ScalarType::Callable(_))
-        && matches!(
+    match scalar {
+        ScalarType::Integer(integer) if integer.is_address() => true,
+        ScalarType::Callable(_) => false,
+        _ => matches!(
             terminal_semantics::reference_storage_byte_width(scalar),
             Some(1..=8)
-        )
+        ),
+    }
 }
 
 pub(in crate::storage::places) fn asked_root(asked: Asked<'_>) -> PlaceId {
