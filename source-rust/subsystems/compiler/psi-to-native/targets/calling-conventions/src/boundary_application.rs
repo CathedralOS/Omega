@@ -217,6 +217,112 @@ mod projection_tests {
         parameters.pop();
         assert!(NativeCallProjection::new(&parameters, 3, Some(1)).is_err());
     }
+
+    #[test]
+    fn candidate_validation_rejects_malformed_or_duplicate_opaque_applications() {
+        use crate::{
+            BoundaryCallingApplication, BoundaryCallingApplicationCandidate,
+            BoundaryOpaqueApplication, BoundarySignatureGeometry, BoundaryValueClass,
+            BoundaryValueShape, CallSignature, CallingPolicy, ValueShape,
+            evaluate_ordinary_boundary_entry_plan,
+        };
+        let plan = evaluate_ordinary_boundary_entry_plan(
+            CallingPolicy::MicrosoftX64,
+            &CallSignature {
+                parameters: Vec::new(),
+                result: Some(ValueShape::integer(4, 4)),
+            },
+        )
+        .unwrap();
+        let valid_row = BoundaryOpaqueApplication {
+            shape_root: 0,
+            application_report_fingerprint: 42,
+            selected_application_commitment: [0x11; 32],
+            conformance_application_commitment: [0x22; 32],
+            representation_schema_version: 1,
+            checked_semantic_copy: false,
+        };
+        let build = |rows: Vec<BoundaryOpaqueApplication>| {
+            let app = BoundaryCallingApplication {
+                abi: semantic_vocabulary::CallingAbiIdentity {
+                    requirement_identity: "pkg::Api::make".into(),
+                    declaring_application: "pkg::Api".into(),
+                    operands: Vec::new(),
+                },
+                calling_owner_application: None,
+                requirement_identity: "pkg::Api::make".into(),
+                target: target::NativeTarget::windows_x64(),
+                report_fingerprint: 7,
+                commitment: [0; 32],
+                plan: plan.clone(),
+                dispatch_only_formal: None,
+                signature: BoundarySignatureGeometry {
+                    shapes: vec![BoundaryValueShape {
+                        class: BoundaryValueClass::Integer,
+                        byte_size: 4,
+                        alignment: 4,
+                    }],
+                    fields: Vec::new(),
+                    parameters: Vec::new(),
+                    result: Some(0),
+                    native_parameters: Default::default(),
+                    native_parameter_rows: Default::default(),
+                    callback_layouts: Default::default(),
+                    callback_layout_rows: Default::default(),
+                    callback_bindings: Default::default(),
+                    callback_binding_rows: Default::default(),
+                },
+                opaque_applications: rows,
+                callback_context: Default::default(),
+                callback_context_closed: false,
+            };
+            let commitment = app.recomputed_commitment().unwrap();
+            BoundaryCallingApplicationCandidate {
+                abi: app.abi,
+                calling_owner_application: app.calling_owner_application,
+                requirement_identity: app.requirement_identity,
+                target: app.target,
+                report_fingerprint: app.report_fingerprint,
+                commitment,
+                plan: app.plan.plan().clone(),
+                dispatch_only_formal: app.dispatch_only_formal,
+                signature: app.signature,
+                opaque_applications: app.opaque_applications,
+                callback_context: app.callback_context,
+                callback_context_closed: app.callback_context_closed,
+            }
+        };
+
+        // Positive: valid opaque row validates cleanly.
+        build(vec![valid_row.clone()]).validate().unwrap();
+
+        // Negative 1: out-of-range shape_root rejects.
+        let mut out_of_range = valid_row.clone();
+        out_of_range.shape_root = 1;
+        assert!(build(vec![out_of_range]).validate().is_err());
+
+        // Negative 2: zero selected_application_commitment rejects.
+        let mut zero_selected = valid_row.clone();
+        zero_selected.selected_application_commitment = [0; 32];
+        assert!(build(vec![zero_selected]).validate().is_err());
+
+        // Negative 3: zero conformance_application_commitment rejects.
+        let mut zero_conformance = valid_row.clone();
+        zero_conformance.conformance_application_commitment = [0; 32];
+        assert!(build(vec![zero_conformance]).validate().is_err());
+
+        // Negative 4: zero schema_version rejects.
+        let mut zero_version = valid_row.clone();
+        zero_version.representation_schema_version = 0;
+        assert!(build(vec![zero_version]).validate().is_err());
+
+        // Negative 5: duplicate row rejects.
+        assert!(
+            build(vec![valid_row.clone(), valid_row])
+                .validate()
+                .is_err()
+        );
+    }
 }
 
 impl BoundaryCallingApplication {
@@ -601,6 +707,28 @@ impl BoundaryCallingApplicationCandidate {
         .map_err(|error| format!("recovered boundary calling plan: {error}"))?;
         if validated.plan() != &plan {
             return Err("recovered boundary calling plan is not canonical".to_owned());
+        }
+        for (index, representation) in opaque_applications.iter().enumerate() {
+            if usize::from(representation.shape_root) >= signature.shapes.len() {
+                return Err(
+                    "recovered calling application names an out-of-range opaque shape root"
+                        .to_owned(),
+                );
+            }
+            if representation.selected_application_commitment == [0; 32]
+                || representation.conformance_application_commitment == [0; 32]
+                || representation.representation_schema_version == 0
+            {
+                return Err(
+                    "recovered calling application has an incomplete opaque representation commitment"
+                        .to_owned(),
+                );
+            }
+            if opaque_applications[index + 1..].contains(representation) {
+                return Err(
+                    "recovered calling application repeats an opaque representation row".to_owned(),
+                );
+            }
         }
         let application = BoundaryCallingApplication {
             abi,
