@@ -286,6 +286,29 @@ fn admit_provider_selections(
                     candidate: selection.candidate,
                 });
             };
+            let Some(boundary) = module.boundary_machine(candidate.boundary) else {
+                return Err(ProviderInstallationError::SemanticDecode(
+                    terminal_codec::CodecError::MalformedStructuralFoundation(
+                        "selected provider requirement is missing",
+                    ),
+                ));
+            };
+            let Some(machine) = module.machine(candidate.candidate) else {
+                return Err(ProviderInstallationError::SemanticDecode(
+                    terminal_codec::CodecError::MalformedStructuralFoundation(
+                        "selected provider candidate body is missing",
+                    ),
+                ));
+            };
+            if boundary.unconditional_termination
+                && machine.contract.termination != semantic_vocabulary::Termination::Terminates
+            {
+                return Err(ProviderInstallationError::SemanticDecode(
+                    terminal_codec::CodecError::MalformedStructuralFoundation(
+                        "selected provider lacks the boundary's termination guarantee",
+                    ),
+                ));
+            }
             terminal_semantics::provider_candidates::conservation::verify(module, candidate)
                 .map_err(|reason| {
                     ProviderInstallationError::SemanticDecode(
@@ -309,4 +332,151 @@ fn admit_provider_selections(
         providers: installed,
         folded_constant_target: None,
     })
+}
+
+#[cfg(test)]
+mod termination_tests {
+    use super::*;
+    use semantic_vocabulary::{BlockId, ContractId, Termination};
+    use terminal_psi::{
+        BoundaryCompletion, BoundaryDeclarationRole, BoundaryMachineDeclaration,
+        BoundaryMachineResult, BoundaryRequirementKind, MachineContract,
+        NominalDeclarationIdentity, ProviderCandidateConformance, ProviderRefinement,
+        ProviderSignature, RegisterTargetApplicability, TerminalIdentityTableBuilder,
+        TerminalMachine, TerminalModule, TerminalPsiIdentity,
+    };
+
+    fn fixture_module(
+        boundary_terminates: bool,
+        candidate_termination: Termination,
+    ) -> (TerminalModule, ProviderInstallationSelection) {
+        let boundary_id = BoundaryMachineId::new(1).unwrap();
+        let machine_id = MachineId::new(1).unwrap();
+        let mut module = TerminalModule::for_entry(machine_id);
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let req_id = identities.intern("pkg::Work::run");
+        let prov_id = identities.intern("pkg::Impl::run");
+        let prov_decl = identities.intern("pkg::Impl");
+        let owner_id = identities.intern("pkg::Work");
+        module.identities = identities.build();
+
+        module
+            .interfaces
+            .boundary_machines
+            .push(BoundaryMachineDeclaration {
+                id: boundary_id,
+                identity: req_id,
+                owner: NominalDeclarationIdentity::new(owner_id),
+                role: BoundaryDeclarationRole::Callable,
+                kind: BoundaryRequirementKind::Trait,
+                completion: BoundaryCompletion::NormalReturn,
+                unconditional_termination: boundary_terminates,
+                attachment: None,
+                parameter_order: Vec::new(),
+                scalar_parameters: Vec::new(),
+                crash_routes: Vec::new(),
+                structural_parameters: Vec::new(),
+                result: BoundaryMachineResult::Unit,
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+                requires: Vec::new(),
+                normal_qualifications: Vec::new(),
+                scalar_domain_requirements: Vec::new(),
+                membership_requires: Vec::new(),
+                membership_ensures: Vec::new(),
+                scalar_requires: Vec::new(),
+                scalar_ensures: Vec::new(),
+                reference_outputs: Vec::new(),
+                program_local_root_introductions: Vec::new(),
+                content_guarantees: Vec::new(),
+                fixed_service_reach: Vec::new(),
+                service_reach_is_installation_bound: false,
+                owning_service: None,
+                published_service_ceiling: Vec::new(),
+                published_synchronous_entries: Vec::new(),
+                declaration: None,
+                numeric_intrinsic: None,
+            });
+
+        let mut contract = MachineContract::empty(ContractId::new(1).unwrap());
+        contract.termination = candidate_termination;
+        module.machines.push(TerminalMachine {
+            id: machine_id,
+            entry: BlockId::new(1).unwrap(),
+            blocks: Vec::new(),
+            contract,
+            assembly_target_requirement: RegisterTargetApplicability::Any,
+            attachment: None,
+            ranked_scc: None,
+            call_formations: Vec::new(),
+            structural_places: Vec::new(),
+            block_entry_claims: Vec::new(),
+            loan_completions: Vec::new(),
+            content_identity_reshuffles: Vec::new(),
+            content_partition_compositions: Vec::new(),
+        });
+
+        module
+            .interfaces
+            .provider_candidates
+            .push(ProviderCandidateConformance {
+                boundary: boundary_id,
+                requirement_identity: req_id,
+                source_requirement_identity: req_id,
+                declaration_application: Default::default(),
+                receiving_application: Default::default(),
+                receiving_region_arguments: Vec::new(),
+                provider_identity: prov_id,
+                provider_declaration: NominalDeclarationIdentity::new(prov_decl),
+                candidate_identity: prov_id,
+                source_candidate_identity: prov_id,
+                source_candidate_package_identity: None,
+                candidate: machine_id,
+                signature: ProviderSignature {
+                    parameters: Vec::new(),
+                },
+                refinement: ProviderRefinement {
+                    positional_parameters: Vec::new(),
+                    required_domains: Vec::new(),
+                    realized_service_ceiling: Vec::new(),
+                },
+            });
+
+        let selection = ProviderInstallationSelection {
+            boundary: boundary_id,
+            provider_identity: "pkg::Impl::run".to_owned(),
+            provider_declaration: "pkg::Impl".to_owned(),
+            candidate: machine_id,
+        };
+        (module, selection)
+    }
+
+    #[test]
+    fn provider_admission_enforces_boundary_termination_guarantee() {
+        let identity = terminal_codec::TerminalExecutionIdentity::portable(TerminalPsiIdentity {
+            vocabulary_marker: terminal_psi::VocabularyMarker::CURRENT,
+            program_fingerprint: terminal_psi::SemanticFingerprint::from_bytes([0; 32]),
+        });
+
+        // Terminating candidate satisfies terminating boundary.
+        let (module, selection) = fixture_module(true, Termination::Terminates);
+        assert!(admit_provider_selections(&module, identity.clone(), &[selection]).is_ok());
+
+        // Non-terminating candidate is refused for terminating boundary.
+        let (module, selection) = fixture_module(true, Termination::NoGuarantee);
+        let err = admit_provider_selections(&module, identity.clone(), &[selection]).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ProviderInstallationError::SemanticDecode(
+                    terminal_codec::CodecError::MalformedStructuralFoundation(reason)
+                ) if reason.contains("termination guarantee")
+            ),
+            "unexpected error: {err:?}"
+        );
+
+        // Terminating candidate satisfies a terminates? boundary.
+        let (module, selection) = fixture_module(false, Termination::Terminates);
+        assert!(admit_provider_selections(&module, identity, &[selection]).is_ok());
+    }
 }
