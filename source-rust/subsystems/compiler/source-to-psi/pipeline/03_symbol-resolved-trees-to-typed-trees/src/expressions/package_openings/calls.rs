@@ -69,6 +69,7 @@ fn closed_call_signature(program: &TypedTrees, ty: TypeReferenceHandle) -> Optio
     let reach = signature.service_reach_row;
     if signature.blocks
         || signature.suspends
+        || signature.contract_axes.reaches.is_open()
         || signature.service_reach_is_installation_bound
         || reach.0 == 0
         || reach.0 as usize > program.service_reach_rows.len()

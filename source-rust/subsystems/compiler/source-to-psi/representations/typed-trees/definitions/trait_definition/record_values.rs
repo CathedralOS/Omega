@@ -2,7 +2,6 @@
 
 use super::{AppliedTraitScope, TraitDefinition};
 use crate::source_state::expression::ExpressionNode;
-use crate::source_state::signature::SignatureContractKind;
 use crate::source_state::{TypedTrees, constant::ConstDeclaration};
 use application_identity::const_value::CanonicalConstValue;
 use symbols::SymbolHandle;
@@ -72,44 +71,15 @@ impl TypedTrees {
         &self,
         signature: &crate::source_state::signature::StateSignature,
     ) -> Result<(), &'static str> {
-        let mut current = signature.symbol;
-        let mut has_reaches = false;
-        let mut visited = Vec::new();
-        while self.symbols.symbols().nodes().is_valid(current) && !visited.contains(&current) {
-            visited.push(current);
-            if self
-                .authored_service_reach_rows_for(current)
-                .next()
-                .is_some()
-            {
-                has_reaches = true;
-                break;
-            }
-            if let Some(application) = self.closed_requirement_application(current) {
-                current = application.template;
-            } else {
-                break;
-            }
-        }
-        if !has_reaches {
-            return Err(
+        match signature.contract_axes.require_closed() {
+            Ok(()) => Ok(()),
+            Err(language_core::OpenContractAxis::Reaches) => Err(
                 "leaves `reaches` open; write an explicit `reaches` ceiling (or `reaches none`)",
-            );
-        }
-        let clauses = self
-            .signature_contracts
-            .span(signature.contracts)
-            .unwrap_or_default();
-        let has_crashes = signature.declares_no_crash_route
-            || clauses
-                .iter()
-                .any(|clause| matches!(clause.kind, SignatureContractKind::Crashes { .. }));
-        if !has_crashes {
-            return Err(
+            ),
+            Err(language_core::OpenContractAxis::Crashes) => Err(
                 "leaves `crashes` open; write an explicit `crashes` ceiling (or `crashes none`)",
-            );
+            ),
         }
-        Ok(())
     }
 
     /// Verify that every requirement inherited from an ordinary parent trait

@@ -744,7 +744,16 @@ impl TypedTrees {
                     }
                     _ => source_declarations::TerminationGuarantee::NoGuarantee,
                 },
-                declares_no_crash_route: machine.declares_no_crash_route,
+                contract_axes: language_core::CallableContractAxes::from_clauses(
+                    self.authored_service_reach_rows_for(machine.symbol)
+                        .next()
+                        .is_some(),
+                    machine.declares_no_crash_route,
+                    self.machine_contracts(machine)
+                        .iter()
+                        .any(|contract| contract.is_crashes()),
+                )
+                .unwrap_or(language_core::CallableContractAxes::OPEN),
                 ..Default::default()
             },
         ))

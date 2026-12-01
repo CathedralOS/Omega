@@ -1104,7 +1104,12 @@ mod header_reading_tests {
             return_type: unit,
             contracts,
             service_reach_row: no_services,
-            declares_no_crash_route: true,
+            contract_axes: language_core::CallableContractAxes::from_clauses(
+                selected.is_some(),
+                true,
+                false,
+            )
+            .unwrap(),
             ..Default::default()
         }];
         if let Some(selected) = selected {
@@ -1156,7 +1161,7 @@ mod header_reading_tests {
                 return_type: unit,
                 contracts,
                 service_reach_row: no_services,
-                declares_no_crash_route: true,
+                contract_axes: language_core::CallableContractAxes::CLOSED_NONE,
                 ..Default::default()
             });
         }

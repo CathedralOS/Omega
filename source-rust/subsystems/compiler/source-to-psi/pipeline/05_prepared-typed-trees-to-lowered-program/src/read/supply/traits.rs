@@ -1643,7 +1643,7 @@ mod parent_contract_tests {
         );
         let signature = typed.trait_machine_signatures.get_mut(machines.start());
         signature.service_reach_row = no_services;
-        signature.declares_no_crash_route = true;
+        signature.contract_axes = language_core::CallableContractAxes::CLOSED_NONE;
         let mut program = Program::new(&typed, false);
         program.selected_declarations(context, &[boundary]).unwrap();
         assert_eq!(program.services.len(), 1);

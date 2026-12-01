@@ -66,7 +66,7 @@ macro_rules! copied_state_signature {
                     nested_machines: $self.copy_nested_machines($other, body.nested_machines),
                 }),
             terminates_guarantee: $signature.terminates_guarantee,
-            declares_no_crash_route: $signature.declares_no_crash_route,
+            contract_axes: $signature.contract_axes,
         }
     }};
 }

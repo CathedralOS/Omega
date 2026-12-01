@@ -19,7 +19,7 @@ fn requirements_with_crash_routes(source: &str) -> Vec<String> {
             // Every host operation here completes or the host refuses the
             // whole activation; neither is a crash route of the Build
             // program, so each writes `crashes none`.
-            if !requirement.declares_no_crash_route {
+            if !requirement.contract_axes.declares_no_crash_route() {
                 open.push(format!(
                     "{}::{}",
                     definition.name.as_str(syntax),

@@ -160,22 +160,20 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 "`native callback ... from ...` is permitted only on a bodyless boundary-trait requirement",
             ));
         }
-        if is_boundary && clauses.service_reach_keyword_source_spans.is_empty() {
-            return Err(rest.error_here(format!(
-                "boundary-trait machine requirement `{}::{}` must declare an explicit `reaches` ceiling; write `reaches none` for empty reach",
-                name.as_str(syntax_trees),
-                signature.name.as_str(syntax_trees),
-            )));
-        }
-        // effects.md: every boundary-trait machine requirement "must
-        // likewise write `crashes`". It has no body to infer routes from,
-        // so an omitted clause would publish nothing a caller can use.
-        if is_boundary && !clauses.writes_crash_clause {
-            return Err(rest.error_here(format!(
-                "boundary-trait machine requirement `{}::{}` must declare its crash ceiling; write `crashes none` when it has no crash route",
-                name.as_str(syntax_trees),
-                signature.name.as_str(syntax_trees),
-            )));
+        if is_boundary && let Err(open_axis) = clauses.contract_axes.require_closed() {
+            let message = match open_axis {
+                language_core::OpenContractAxis::Reaches => format!(
+                    "boundary-trait machine requirement `{}::{}` must declare an explicit `reaches` ceiling; write `reaches none` for empty reach",
+                    name.as_str(syntax_trees),
+                    signature.name.as_str(syntax_trees),
+                ),
+                language_core::OpenContractAxis::Crashes => format!(
+                    "boundary-trait machine requirement `{}::{}` must declare its crash ceiling; write `crashes none` when it has no crash route",
+                    name.as_str(syntax_trees),
+                    signature.name.as_str(syntax_trees),
+                ),
+            };
+            return Err(rest.error_here(message));
         }
         if clauses.service_reach_is_installation_bound && (!is_boundary || is_default) {
             return Err(rest.error_here(
@@ -193,7 +191,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
         signature.admitted_same_stack_bytes = clauses.admitted_same_stack_bytes;
         signature.contracts = clauses.contracts;
         signature.terminates_guarantee = clauses.terminates_guarantee;
-        signature.declares_no_crash_route = clauses.declares_no_crash_route;
+        signature.contract_axes = clauses.contract_axes;
         let (default_body, next) =
             parse_body(syntax_trees, rest, signature.return_type.is_valid())?;
         signature.default_body = default_body;
@@ -331,6 +329,7 @@ fn parse_refinement_clause<'tokens, 'source>(
             signature.service_reaches = syntax_trees
                 .type_references
                 .insert_type_reference_handles(reaches);
+            signature.contract_axes.reaches = language_core::ReachAxis::Closed;
             continue;
         }
         if input.at_contextual("suspends") {

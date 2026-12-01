@@ -297,7 +297,12 @@ impl Fixture {
             symbol: requirement,
             name: Identifier::generated("read"),
             return_type: unit,
-            declares_no_crash_route,
+            contract_axes: language_core::CallableContractAxes::from_clauses(
+                true,
+                declares_no_crash_route,
+                false,
+            )
+            .unwrap(),
             suspends,
             blocks,
             ..Default::default()
@@ -682,9 +687,13 @@ fn selected_native_schemas_still_require_their_complete_contract() {
     let refused = program
         .selected_declarations(app, &[fixture.owner, fixture.requirement])
         .unwrap_err();
-    assert_eq!(
-        refused.detail,
-        "boundary requirement has an open crash ceiling; write crashes"
+    assert!(
+        refused
+            .detail
+            .contains("boundary requirement has an open crash ceiling")
+            && refused.detail.contains("crashes none"),
+        "{}",
+        refused.detail
     );
     assert!(program.boundaries.rows.is_empty());
 }

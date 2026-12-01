@@ -173,8 +173,10 @@ fn a_generic_alias_supplies_an_open_static_machine_contract() {
         panic!("Test must be a structural callable binder");
     };
     assert_eq!(signature.name.as_str(&syntax), "Test");
-    assert!(signature.service_reach_keyword_source_spans.is_empty());
-    assert!(!signature.declares_no_crash_route);
+    assert_eq!(
+        signature.contract_axes,
+        language_core::CallableContractAxes::OPEN
+    );
     let argument = syntax.items.state_parameters(signature.parameters)[0];
     let reference = syntax.items.state_parameter(argument).type_reference;
     let TypeReferenceNode::Named(name) = syntax.type_references.type_reference(reference) else {

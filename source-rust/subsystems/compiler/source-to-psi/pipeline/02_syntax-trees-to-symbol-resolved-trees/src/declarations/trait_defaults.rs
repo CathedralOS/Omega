@@ -651,7 +651,7 @@ fn synthesized_equality_member(
             .unwrap_or_default();
         signature.service_reach_keyword_source_spans = vec![site];
         signature.service_reaches = HandleSpan::empty();
-        signature.declares_no_crash_route = true;
+        signature.contract_axes = language_core::CallableContractAxes::CLOSED_NONE;
         signature.terminates_guarantee = true;
     }
     let [left, right] = [*left, *right].map(|parameter| {
@@ -893,7 +893,7 @@ fn machine_from_signature(
         blocks: signature.blocks,
         blocks_keyword_source_spans: signature.blocks_keyword_source_spans.clone(),
         admitted_same_stack_bytes: 0,
-        declares_no_crash_route: signature.declares_no_crash_route,
+        declares_no_crash_route: signature.contract_axes.declares_no_crash_route(),
         contracts: signature.contracts,
         states: HandleSpan::from_parts(state, 1),
         nested_machines: body.nested_machines,

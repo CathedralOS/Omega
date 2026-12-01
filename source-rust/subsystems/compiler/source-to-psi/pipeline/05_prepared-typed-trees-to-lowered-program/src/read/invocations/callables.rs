@@ -113,25 +113,33 @@ impl<'t> Program<'t> {
                 .symbol_provenance_source_span(declared.symbol)
                 .unwrap_or_default(),
         );
+        if let Err(open_axis) = declared.contract_axes.require_closed() {
+            return Err(crate::reject(
+                machine,
+                site,
+                open_axis.closed_position_message(position),
+            ));
+        }
         if !crate::publication::reach::has_authored_ceiling(typed, machine, declared.symbol)? {
             return Err(crate::reject(
                 machine,
                 site,
-                format!("{position} has an open service ceiling; write reaches"),
+                language_core::OpenContractAxis::Reaches.closed_position_message(position),
             ));
         }
-        if !declared.declares_no_crash_route
-            && !clauses
-                .iter()
-                .any(|clause| matches!(clause.kind, SignatureContractKind::Crashes { .. }))
-        {
-            return Err(crate::reject(
+        let has_crash_routes = clauses
+            .iter()
+            .any(|clause| matches!(clause.kind, SignatureContractKind::Crashes { .. }));
+        match (declared.contract_axes.crashes, has_crash_routes) {
+            (language_core::CrashAxis::Closed(language_core::CrashClauseBound::None), false)
+            | (language_core::CrashAxis::Closed(language_core::CrashClauseBound::Routes), true) => {
+                Ok(())
+            }
+            _ => Err(unavailable(
                 machine,
-                site,
-                format!("{position} has an open crash ceiling; write crashes"),
-            ));
+                "callable contract crash axis disagrees with its authored clauses",
+            )),
         }
-        Ok(())
     }
 
     pub(in crate::read) fn callable_type(

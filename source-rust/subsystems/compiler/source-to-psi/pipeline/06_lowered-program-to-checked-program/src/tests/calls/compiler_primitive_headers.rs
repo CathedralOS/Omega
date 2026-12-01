@@ -471,7 +471,7 @@ fn collection_primitive_calls_instantiate_types_extents_bounds_and_borrowed_life
     use crate::source_state::types::TypeReferenceNode;
 
     let indexing_trees = |product: &str| {
-        super::build_purpose::frontier_with_core(
+        crate::tests::build_purpose::frontier_with_core(
             product,
             "machine builder() {}",
             source_provenance::DependencyScope::Product,

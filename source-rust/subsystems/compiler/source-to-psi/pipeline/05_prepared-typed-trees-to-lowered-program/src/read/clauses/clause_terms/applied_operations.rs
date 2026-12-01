@@ -185,7 +185,18 @@ impl Program<'_> {
                     }
                     _ => source_declarations::TerminationGuarantee::NoGuarantee,
                 },
-                declares_no_crash_route: member.declares_no_crash_route,
+                contract_axes: language_core::CallableContractAxes::from_clauses(
+                    typed
+                        .authored_service_reach_rows_for(member.symbol)
+                        .next()
+                        .is_some(),
+                    member.declares_no_crash_route,
+                    typed
+                        .machine_contracts(member)
+                        .iter()
+                        .any(|contract| contract.is_crashes()),
+                )
+                .unwrap_or(language_core::CallableContractAxes::OPEN),
                 // The written ceiling belongs to the member.
                 symbol: member.symbol,
                 ..header.clone()

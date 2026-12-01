@@ -223,9 +223,7 @@ data CounterOps {
 
 A checked machine definition is not a callable contract and keeps the rules
 below: its body infers reach, a private body may infer the other axes, and a
-public body with no `crashes` clause promises none. Implementation is tracked
-by `OPEN-CALLABLE-CONTRACTS`; see the
-[design record](../../drafts/designs/open_callable_contracts.md).
+public body with no `crashes` clause promises none.
 
 ### Implementation boundaries and capability identities
 

@@ -424,14 +424,19 @@ impl<'t> Program<'t> {
                     is_public: true, ..
                 },
                 false,
-            )
-            | (Declarer::Boundary { .. }, false)
+            ) => CrashCeiling::Authored(canonical::routes(routes)),
+            (Declarer::Boundary { .. }, false)
             | (
                 Declarer::Schema {
                     is_boundary: true, ..
                 },
                 false,
-            ) => CrashCeiling::Authored(canonical::routes(routes)),
+            ) => {
+                return Err(refuse_at(
+                    id,
+                    Unserved::Contract("boundary requirement with an open crash ceiling"),
+                ));
+            }
             (Declarer::Machine { .. }, false) => CrashCeiling::Inferred,
             // generics.md, "Requirements and conformance evidence": on a
             // bodyless requirement "omitted `crashes` defers to its published

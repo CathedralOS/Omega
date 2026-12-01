@@ -19,6 +19,9 @@ mod source_semantics;
 pub use atomic::{AtomicOrderingPlan, MemoryOrdering};
 pub use cast_form::CastForm;
 pub use operator_spelling::OperatorSpelling;
+pub use source_semantics::callable_contract::{
+    CallableContractAxes, CrashAxis, CrashClauseBound, OpenContractAxis, ReachAxis,
+};
 pub use source_semantics::contract_result::{
     self, RESERVED_RESULT, is_reserved_result, signature_reserves_result,
 };

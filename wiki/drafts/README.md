@@ -97,8 +97,6 @@ superseded run is not a current correctness or performance claim.
   activation start and preservation across suspension; delete after delivery.
 - [Translation coordinates](designs/translation_coordinate_space.md): interval
   projection and implementation limits; delete when its customer passes.
-- [Open callable contracts](designs/open_callable_contracts.md): explicit runtime
-  and boundary ceilings; delete after migration.
 - [Named domain casts](designs/named_domain_casts.md): explicit accounting for
   qualifications; delete after the implementation and source migration.
 - [Validation subjects](designs/validation_subjects.md): full subject checking and

@@ -1265,11 +1265,18 @@ impl Program<'_> {
                 }
                 Ok(())
             }
+            TypeReferenceNode::Slice { element_type } => {
+                self.template_type(entry, declaration, parameters, *element_type, depth + 1)
+            }
             TypeReferenceNode::Callable { contract } => {
+                if !typed.runtime_callable_contracts.is_valid(*contract) {
+                    return Err(unserved());
+                }
+                let signature = &typed.runtime_callable_contract(*contract).signature;
+                self.require_closed_callable(entry, signature, "runtime callable")?;
                 self.callable_alias_declaration(entry, *contract)
             }
             TypeReferenceNode::Named { .. }
-            | TypeReferenceNode::Slice { .. }
             | TypeReferenceNode::ConstExpression(_)
             | TypeReferenceNode::Unit => Err(unserved()),
         }
