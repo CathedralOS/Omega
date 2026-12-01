@@ -65,7 +65,11 @@ pub(super) fn multiplicity_retained(
         return false;
     };
     data.is_public
-        && data.supply_mode == language_core::DataSupplyMode::CheckedShape
+        && matches!(
+            data.supply_mode,
+            language_core::DataSupplyMode::CheckedShape
+                | language_core::DataSupplyMode::BoundaryOpaque
+        )
         && accepted
             .module()
             .structural_type(structural_type)

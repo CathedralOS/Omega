@@ -3,7 +3,6 @@
 Compatible references to a live Pair expose the same nonzero address without
 retaining a loan.
 
-Task: **ADDRESS-EXPOSURE** in [TASKS.md](../../../../../TASKS.md).
 The [address exposure contract](../../../../../wiki/spec/language/counts_and_addresses.md#address-exposure)
 requires the referent's address, including when a reference passes through a
 machine parameter. An address result carries no borrow or access authority.
@@ -74,9 +73,7 @@ are retained in the worktree's
 `build/lane36-evidence` and qualification state. Matching-host Windows,
 macOS ARM64 and Linux ARM64 execution is separate from Linux x86-64 evidence.
 
-The broader ADDRESS-EXPOSURE task retains selected-machine applications,
-write-only references, and aggregate re-view windows without an exact runtime
-storage endpoint. This row establishes ordinary Pair backing through direct
+This row establishes ordinary Pair backing through direct
 and forwarded references.
 
 ## Packed-array backing control
