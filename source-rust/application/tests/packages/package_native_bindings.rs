@@ -586,13 +586,32 @@ machine build(plan: @mutable BuildPlan) {
 #[test]
 fn independently_authored_x86_64_r10_stack_policy_accepts_and_duplicate_r10_rejects() {
     let library_root = support::repository_root().join("source/library");
-    let make_program = |second_location: &str| {
+    let make_program = |body: &str| {
         format!(
             r#"use {{system}}/calling.omg as abi;
 
 public R10StackPolicy satisfies |abi|::CallingPolicy {{
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {{
-        let mutable plan: |abi|::BoundaryEntryPlan;
+{body}
+    }}
+}}
+
+boundary trait CustomSub: |abi|::Calling<R10StackPolicy> {{
+    machine sub_r10_stack(lhs: i64, rhs: i64) -> i64 reaches none crashes none;
+}}
+
+public machine main() crashes Trap {{
+    let result: i64 = CustomSub::sub_r10_stack(37, 5);
+    transition result == 32 {{ true -> done(), false -> bad() }}
+    machine done() {{}}
+    machine bad() crashes Trap {{ crash Trap; }}
+}}
+"#
+        )
+    };
+    let plan_body = |second_location: &str| {
+        format!(
+            r#"        let mutable plan: |abi|::BoundaryEntryPlan;
         plan.call.parameter_count = 2;
         plan.call.parameters[0].shape = |abi|::AbiValueShape {{
             class: |abi|::AbiValueClass::Integer, byte_size: 8, alignment: 8
@@ -626,47 +645,98 @@ public R10StackPolicy satisfies |abi|::CallingPolicy {{
         plan.state.permitted_transitive_use.flags = true;
         plan.state.stack = |abi|::EntryStack::ProviderSelected;
         plan.state.preemption = |abi|::Preemption::NotApplicable;
-        |abi|::BoundaryPlanResult::Accepted {{ plan: plan }}
-    }}
-}}
-
-boundary trait CustomSub: |abi|::Calling<R10StackPolicy> {{
-    machine sub_r10_stack(lhs: i64, rhs: i64) -> i64 reaches none crashes none;
-}}
-
-public machine main() {{
-    let _result: i64 = CustomSub::sub_r10_stack(37, 5);
+        |abi|::BoundaryPlanResult::Accepted {{ plan: plan }}"#
+        )
+    };
+    let calling_location = |source: &str| {
+        let needle = "|abi|::Calling<R10StackPolicy>";
+        let offset = source
+            .find(needle)
+            .expect("source contains Calling<R10StackPolicy> relationship");
+        let prefix = &source[..offset];
+        let line = prefix.bytes().filter(|&byte| byte == b'\n').count() + 1;
+        let column = prefix
+            .rsplit_once('\n')
+            .map_or(prefix.len(), |(_, tail)| tail.len())
+            + 1;
+        format!("at main.omg:{line}:{column}")
+    };
+    let make_build_omg = |object: &str| {
+        format!(
+            r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/external_binding.omg as native;
+machine build(plan: @mutable BuildPlan) {{
+    plan.product = BuildProduct::Application {{ name: "r10_stack_probe" }};
+    let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled {{ name: "system" }}));
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::CustomSub::sub_r10_stack>(plan, linux_x86_64,
+        |native|::ForeignBinding::DllImport {{ import: |native|::DllImport::ElfVersioned {{
+            object: "{object}", symbol: "sub_r10_stack", version: "CUSTOM_1.0"
+        }} }});
 }}
 "#
         )
     };
-    let build_omg = r#"use main.omg as app;
-use {omega}/build/dependency.omg;
-use {omega}/language/core/external_binding.omg as native;
-machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "r10_stack_probe" };
-    let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled { name: "system" }));
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind_native::<|app|::CustomSub::sub_r10_stack>(plan, linux_x86_64,
-        |native|::ForeignBinding::DllImport { import: |native|::DllImport::ElfVersioned {
-            object: "libcustom.so", symbol: "sub_r10_stack", version: "CUSTOM_1.0"
-        } });
-}
-"#;
 
+    // 1. Valid independently authored r10 + stack policy builds (and executes on linux_x86_64).
     let valid = TemporaryDirectory::create("authored-r10-stack-valid", false).unwrap();
+    let valid_source = make_program(&plan_body(
+        "|abi|::ValueLocation::Stack { stack_byte_offset: 0, value_byte_offset: 0, byte_size: 8, alignment: 8 }",
+    ));
+    let library_object = if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let asm = valid.path().join("custom_sub.S");
+        let map = valid.path().join("custom_sub.map");
+        let so = valid.path().join("libcustom.so");
+        fs::write(
+            &asm,
+            ".text\n\
+             .p2align 4\n\
+             .globl sub_r10_stack\n\
+             sub_r10_stack:\n\
+             movq 8(%rsp), %rax\n\
+             subq %rax, %r10\n\
+             movq %r10, %rax\n\
+             ret\n\
+             .section .note.GNU-stack,\"\",@progbits\n",
+        )
+        .unwrap();
+        fs::write(&map, "CUSTOM_1.0 { global: sub_r10_stack; local: *; };\n").unwrap();
+        let cc = Command::new(std::env::var_os("CC").unwrap_or_else(|| "cc".into()))
+            .args(["-shared", "-fPIC"])
+            .arg(format!("-Wl,--version-script={}", map.display()))
+            .arg(&asm)
+            .arg("-o")
+            .arg(&so)
+            .output()
+            .unwrap();
+        assert!(
+            cc.status.success(),
+            "building libcustom.so failed: {}",
+            String::from_utf8_lossy(&cc.stderr)
+        );
+        so.display().to_string()
+    } else {
+        "libcustom.so".to_owned()
+    };
+    fs::write(valid.path().join("main.omg"), &valid_source).unwrap();
     fs::write(
-        valid.path().join("main.omg"),
-        make_program(
-            "|abi|::ValueLocation::Stack { stack_byte_offset: 0, value_byte_offset: 0, byte_size: 8, alignment: 8 }",
-        ),
+        valid.path().join("build.omg"),
+        make_build_omg(&library_object),
     )
     .unwrap();
-    fs::write(valid.path().join("build.omg"), build_omg).unwrap();
+    let build_dir = valid.path().join("out");
     let ok = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(valid.path())
         .env("OMEGA_LIBRARY_ROOT", &library_root)
-        .args(["build", "--target", "linux_x86_64", "build.omg"])
+        .args([
+            "build",
+            "--target",
+            "linux_x86_64",
+            "--build-dir",
+            build_dir.to_str().unwrap(),
+            "build.omg",
+        ])
         .output()
         .unwrap();
     assert!(
@@ -675,16 +745,29 @@ machine build(plan: @mutable BuildPlan) {
         String::from_utf8_lossy(&ok.stdout),
         String::from_utf8_lossy(&ok.stderr)
     );
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let run = Command::new(build_dir.join("omega-program"))
+            .output()
+            .unwrap();
+        assert!(
+            run.status.success(),
+            "native r10 + stack execution (37 - 5 == 32) failed: {run:?}\n{}",
+            String::from_utf8_lossy(&run.stderr)
+        );
+    }
 
+    // 2. Assigning both live arguments to r10 must reject at the Calling<R10StackPolicy> span.
     let duplicate = TemporaryDirectory::create("authored-r10-stack-duplicate", false).unwrap();
+    let duplicate_source = make_program(&plan_body(
+        "|abi|::ValueLocation::Register { register: |abi|::MachineRegister::X86R10, value_byte_offset: 0, byte_size: 8 }",
+    ));
+    let expected_duplicate_location = calling_location(&duplicate_source);
+    fs::write(duplicate.path().join("main.omg"), &duplicate_source).unwrap();
     fs::write(
-        duplicate.path().join("main.omg"),
-        make_program(
-            "|abi|::ValueLocation::Register { register: |abi|::MachineRegister::X86R10, value_byte_offset: 0, byte_size: 8 }",
-        ),
+        duplicate.path().join("build.omg"),
+        make_build_omg("libcustom.so"),
     )
     .unwrap();
-    fs::write(duplicate.path().join("build.omg"), build_omg).unwrap();
     let rejected = Command::new(env!("CARGO_BIN_EXE_omega"))
         .current_dir(duplicate.path())
         .env("OMEGA_LIBRARY_ROOT", &library_root)
@@ -699,6 +782,91 @@ machine build(plan: @mutable BuildPlan) {
     assert!(
         stderr.contains("reuses a register occupied by another parameter"),
         "expected duplicate r10 rejection, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&expected_duplicate_location),
+        "expected duplicate r10 rejection at `{expected_duplicate_location}`, got:\n{stderr}"
+    );
+
+    // 3. Explicit policy rejection must report at the exact Calling<R10StackPolicy> span.
+    let explicit_rejection =
+        TemporaryDirectory::create("authored-calling-policy-rejection", false).unwrap();
+    let rejection_source = make_program(
+        r#"        |abi|::BoundaryPlanResult::Rejected {
+            reason: |abi|::CallingPolicyRejection {
+                reason: "custom policy rejected signature" as + |abi|::Utf8
+            }
+        }"#,
+    );
+    let expected_rejection_location = calling_location(&rejection_source);
+    fs::write(
+        explicit_rejection.path().join("main.omg"),
+        &rejection_source,
+    )
+    .unwrap();
+    fs::write(
+        explicit_rejection.path().join("build.omg"),
+        make_build_omg("libcustom.so"),
+    )
+    .unwrap();
+    let rejected = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(explicit_rejection.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .args(["build", "--target", "linux_x86_64", "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !rejected.status.success(),
+        "explicit calling policy rejection must fail the build"
+    );
+    let stderr = String::from_utf8_lossy(&rejected.stderr);
+    assert!(
+        stderr.contains("calling policy rejected the boundary: custom policy rejected signature"),
+        "expected policy rejection reason, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&expected_rejection_location),
+        "expected policy rejection at `{expected_rejection_location}`, got:\n{stderr}"
+    );
+
+    // 4. Binding a CallReturn policy to a Syscall locator must reject at the Calling<Policy> span.
+    let locator_mismatch =
+        TemporaryDirectory::create("authored-calling-locator-mismatch", false).unwrap();
+    let expected_mismatch_location = calling_location(&valid_source);
+    fs::write(locator_mismatch.path().join("main.omg"), &valid_source).unwrap();
+    fs::write(
+        locator_mismatch.path().join("build.omg"),
+        r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/external_binding.omg as native;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "r10_stack_syscall_mismatch" };
+    let _system: DependencyRegistration = Build::dependency(plan, |dependency|::from_source(Source::Bundled { name: "system" }));
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::CustomSub::sub_r10_stack>(plan, linux_x86_64,
+        |native|::ForeignBinding::Syscall { number: 39 });
+}
+"#,
+    )
+    .unwrap();
+    let mismatched = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(locator_mismatch.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .args(["build", "--target", "linux_x86_64", "build.omg"])
+        .output()
+        .unwrap();
+    assert!(
+        !mismatched.status.success(),
+        "binding a CallReturn policy to a Syscall locator must reject"
+    );
+    let stderr = String::from_utf8_lossy(&mismatched.stderr);
+    assert!(
+        stderr.contains("SupervisorCall"),
+        "expected SupervisorCall locator mismatch refusal, got:\n{stderr}"
+    );
+    assert!(
+        stderr.contains(&expected_mismatch_location),
+        "expected locator mismatch refusal at `{expected_mismatch_location}`, got:\n{stderr}"
     );
 }
 

@@ -4,6 +4,10 @@ pub(crate) fn issue(
     artifact: &terminal_codec::CanonicalTerminalArtifact,
     owners: Option<&Result<psi_authorization::selection_questions::ProductSchemaCustody, String>>,
     provenance: psi_publication_records::TerminalMachineProvenance,
+    calling_locations: Vec<(
+        terminal_psi::TerminalIdentityIndex,
+        psi_publication_records::CallingRelationshipLocation,
+    )>,
 ) -> psi_publication_records::PublishedEntryMetadata {
     let module = artifact.semantic_module();
     let mut entry_custody = Vec::new();
@@ -46,5 +50,6 @@ pub(crate) fn issue(
         false,
         entry_custody,
         calling_custody,
+        calling_locations,
     )
 }

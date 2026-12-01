@@ -15,6 +15,10 @@ pub struct ProducedTerminalProgram {
     pub(crate) build_requests: TerminalBuildRequests,
     pub(crate) build_filesystem: TerminalBuildFilesystem,
     pub(crate) provenance: psi_publication_records::TerminalMachineProvenance,
+    pub(crate) calling_locations: Vec<(
+        terminal_psi::TerminalIdentityIndex,
+        psi_publication_records::CallingRelationshipLocation,
+    )>,
     pub(crate) source_records: Vec<crate::source_state::SourceRecordCorrespondence>,
     pub(crate) source_selections: Option<Arc<crate::TerminalSourceSelections>>,
 }
@@ -45,8 +49,12 @@ impl ProducedTerminalProgram {
                     "source declaration custody belongs to another program or invocation".to_owned()
                 })
         });
-        let entry_metadata =
-            crate::source::entry::issue(&artifact, owners.as_ref(), self.provenance);
+        let entry_metadata = crate::source::entry::issue(
+            &artifact,
+            owners.as_ref(),
+            self.provenance,
+            self.calling_locations,
+        );
         artifact.with_publication(Arc::new(entry_metadata), self.evidence)
     }
     pub const fn build_filesystem(&self) -> &TerminalBuildFilesystem {

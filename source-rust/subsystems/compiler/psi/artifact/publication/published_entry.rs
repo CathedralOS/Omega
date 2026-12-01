@@ -7,12 +7,27 @@ type DeclarationOwner = (
     Result<DeclarationCustody, String>,
 );
 
+/// Portable source location of a `Calling<Policy>` relationship, independent of
+/// host checkout paths and invocation-local `SourceId` numbering.
+#[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
+pub struct CallingRelationshipLocation {
+    pub path: String,
+    pub line: u32,
+    pub column: u32,
+}
+
+type CallingLocationRow = (
+    terminal_psi::TerminalIdentityIndex,
+    CallingRelationshipLocation,
+);
+
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct PublishedEntryMetadata {
     provenance: crate::TerminalMachineProvenance,
     has_bound_applications: bool,
     entry_custody: Vec<DeclarationOwner>,
     calling_custody: Result<Vec<DeclarationOwner>, String>,
+    calling_locations: Vec<CallingLocationRow>,
 }
 
 impl PublishedEntryMetadata {
@@ -21,16 +36,20 @@ impl PublishedEntryMetadata {
         has_bound_applications: bool,
         mut entry_custody: Vec<DeclarationOwner>,
         mut calling_custody: Result<Vec<DeclarationOwner>, String>,
+        mut calling_locations: Vec<CallingLocationRow>,
     ) -> Self {
         entry_custody.sort_unstable_by_key(|row| row.0);
         if let Ok(rows) = &mut calling_custody {
             rows.sort_unstable_by_key(|row| row.0);
         }
+        calling_locations.sort_unstable_by_key(|row| row.0);
+        calling_locations.dedup_by_key(|row| row.0);
         Self {
             provenance,
             has_bound_applications,
             entry_custody,
             calling_custody,
+            calling_locations,
         }
     }
 
@@ -44,21 +63,45 @@ impl PublishedEntryMetadata {
             expected.dedup();
             rows.iter().map(|row| row.0).eq(expected)
         }
+        let mut calling_declarations: Vec<_> = module
+            .interfaces
+            .calling_policy_requests
+            .iter()
+            .filter_map(|request| request.declaration.as_ref().ok().copied())
+            .collect();
+        calling_declarations.sort_unstable();
+        calling_declarations.dedup();
+        let locations_valid = self
+            .calling_locations
+            .windows(2)
+            .all(|pair| pair[0].0 < pair[1].0)
+            && self
+                .calling_locations
+                .iter()
+                .all(|row| calling_declarations.binary_search(&row.0).is_ok());
         matches(
             &self.entry_custody,
             module
-                .interfaces.program_entry_contracts
+                .interfaces
+                .program_entry_contracts
                 .iter()
                 .map(|entry| entry.schema_declaration),
-        ) && self.calling_custody.as_ref().map_or(true, |rows| {
-            matches(
-                rows,
-                module
-                    .interfaces.calling_policy_requests
-                    .iter()
-                    .filter_map(|request| request.declaration.as_ref().ok().copied()),
-            )
-        })
+        ) && self
+            .calling_custody
+            .as_ref()
+            .map_or(true, |rows| matches(rows, calling_declarations.into_iter()))
+            && locations_valid
+    }
+
+    pub fn calling_relationship_location(
+        &self,
+        declaration: terminal_psi::TerminalIdentityIndex,
+    ) -> Option<&CallingRelationshipLocation> {
+        let index = self
+            .calling_locations
+            .binary_search_by_key(&declaration, |row| row.0)
+            .ok()?;
+        Some(&self.calling_locations[index].1)
     }
 
     pub fn require_calling_custody(&self) -> Result<(), String> {

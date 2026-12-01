@@ -207,8 +207,35 @@ pub(crate) fn native_calling_results(
         if let Some(application) = selected.iter().find(|application| {
             application.abi == key && application.target == profile.native_target()
         }) {
-            check_binding_entry_control(&supplied.binding, profile, application, &name)
-                .map_err(failure)?;
+            check_binding_entry_control(&supplied.binding, profile, application, &name).map_err(
+                |reason| {
+                    let calling_declaration = module
+                        .interfaces
+                        .calling_policy_requests
+                        .iter()
+                        .find_map(|request| {
+                            let declaration = request.declaration.as_ref().ok().copied()?;
+                            let instances = request.instances.as_ref().ok()?;
+                            instances
+                                .iter()
+                                .any(|instance| {
+                                    module.identities.text(instance.declaring_application)
+                                        == Some(key.declaring_application.as_str())
+                                })
+                                .then_some(declaration)
+                        });
+                    match calling_declaration {
+                        Some(declaration) => {
+                            super::selected_policies::refuse_at_calling_declaration(
+                                &program.artifact,
+                                declaration,
+                                reason,
+                            )
+                        }
+                        None => failure(reason),
+                    }
+                },
+            )?;
             result.retain(origin, application.clone());
             continue;
         }
