@@ -41,6 +41,7 @@ wire_record! {
         requirement_owner_package: TaskPackage,
         requirement_in_scope: Flag,
         authored_requirement_identity: Index,
+        storage: ActivationStorage,
     }
     PreparedEntry: TerminalPreparedActivationEntry {
         preparation: Id,
@@ -62,6 +63,7 @@ wire_record! {
         identity: U64,
         machine_callable_identity: Index,
         entry: Index,
+        may_suspend: Flag,
         states: List<FrameState>,
         calls: List<FrameCall>,
         unresolved_calls: List<UnresolvedCall>,

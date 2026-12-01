@@ -30,6 +30,32 @@ impl Program<'_> {
         signature: &Signature,
         types: &[StructuralTypeDeclaration],
     ) -> Checked<Option<Vec<DeclaredResultLifetime>>> {
+        self.declared_result_lifetimes_with_mode(machine, signature, types, false)
+    }
+
+    /// A bodyless rigid requirement may return a sum combining a
+    /// `BorrowingOpaque` case with a borrowed view or reference case (for
+    /// example `ActivationPreparation`). The opaque case's hidden debt is
+    /// tracked conservatively through `UnknownContents` against all incoming
+    /// borrows, while sibling borrowed leaves still need their declared
+    /// lifetime groups. A pure-opaque result with no borrowed leaves stays
+    /// `None` rather than publishing an empty frontier.
+    pub(crate) fn requirement_result_lifetimes(
+        &self,
+        machine: MachineId,
+        signature: &Signature,
+        types: &[StructuralTypeDeclaration],
+    ) -> Checked<Option<Vec<DeclaredResultLifetime>>> {
+        self.declared_result_lifetimes_with_mode(machine, signature, types, true)
+    }
+
+    fn declared_result_lifetimes_with_mode(
+        &self,
+        machine: MachineId,
+        signature: &Signature,
+        types: &[StructuralTypeDeclaration],
+        allow_borrowing_opaque_result: bool,
+    ) -> Checked<Option<Vec<DeclaredResultLifetime>>> {
         let Some(result) = signature.result else {
             return Ok(Some(Vec::new()));
         };
@@ -38,14 +64,17 @@ impl Program<'_> {
             machine,
             types,
             active: Vec::new(),
+            allow_borrowing_opaque: allow_borrowing_opaque_result,
+            saw_borrowing_opaque: false,
         };
         let mut results = Vec::new();
         if !reader.value(result, &[], &mut Vec::new(), &mut results)? {
             return Ok(None);
         }
         if results.is_empty() {
-            return Ok(Some(Vec::new()));
+            return Ok((!reader.saw_borrowing_opaque).then(Vec::new));
         }
+        reader.allow_borrowing_opaque = false;
         let Some(inputs) = reader.inputs(signature)? else {
             return Ok(None);
         };
@@ -129,6 +158,8 @@ impl Program<'_> {
             machine,
             types,
             active: Vec::new(),
+            allow_borrowing_opaque: false,
+            saw_borrowing_opaque: false,
         };
         let inputs = reader
             .inputs(signature)?
@@ -267,6 +298,8 @@ struct Frontier<'program, 'typed> {
     machine: MachineId,
     types: &'program [StructuralTypeDeclaration],
     active: Vec<StructuralTypeId>,
+    allow_borrowing_opaque: bool,
+    saw_borrowing_opaque: bool,
 }
 
 impl Frontier<'_, '_> {
@@ -277,88 +310,108 @@ impl Frontier<'_, '_> {
             if !signature.is_place(position) {
                 continue;
             }
-            if let Some(borrowed) = signature.borrowed(position)
-                && borrowed.referent == BorrowedReferent::Value
-            {
-                let [region] = self.program.region_tuple(borrowed.regions) else {
-                    return Err("borrowed formal has no single declared outer region");
-                };
-                let Some(region) = self.region(*region, &[])? else {
-                    return Ok(None);
-                };
+            let mut slice_handled = false;
+            if let Some(borrowed) = signature.borrowed(position) {
                 let access = match borrowed.access {
                     language_core::ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
                     language_core::ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
                     language_core::ReferenceAccess::WriteOnly => StructuralAccess::WriteOnlyBorrow,
                 };
-                inputs.push((
-                    region,
-                    BoundaryLifetimeDependency::Referent {
-                        argument_index: lane,
-                        access,
-                    },
-                ));
-            }
-            let mut stored = Vec::new();
-            let direct_borrowed_slice = signature
-                .borrowed(position)
-                .filter(|borrowed| borrowed.referent == BorrowedReferent::Slice)
-                .and_then(|borrowed| match *parameter {
-                    ValueType::Record(record, _, regions) => {
-                        let source = self.program.data_type(self.machine, record).ok()?;
-                        match source.shape {
+                match borrowed.referent {
+                    BorrowedReferent::Value => {
+                        let [region] = self.program.region_tuple(borrowed.regions) else {
+                            return Err("borrowed formal has no single declared outer region");
+                        };
+                        let Some(region) = self.region(*region, &[])? else {
+                            return Ok(None);
+                        };
+                        inputs.push((
+                            region,
+                            BoundaryLifetimeDependency::Referent {
+                                argument_index: lane,
+                                access,
+                            },
+                        ));
+                    }
+                    BorrowedReferent::Slice => {
+                        let ValueType::Record(record, _, regions) = *parameter else {
+                            return Err("borrowed slice formal lost its descriptor carrier");
+                        };
+                        let tuple = self
+                            .program
+                            .region_tuple(regions)
+                            .iter()
+                            .map(|region| self.region(*region, &[]))
+                            .collect::<Checked<Option<Vec<_>>>>()?;
+                        let Some(tuple) = tuple else {
+                            return Ok(None);
+                        };
+                        let Some((outer, nested)) = tuple.split_first() else {
+                            return Err("borrowed slice formal has no declared outer region");
+                        };
+                        inputs.push((
+                            *outer,
+                            BoundaryLifetimeDependency::Referent {
+                                argument_index: lane,
+                                access,
+                            },
+                        ));
+                        let source = self
+                            .program
+                            .data_type(self.machine, record)
+                            .map_err(|_| "borrowed slice formal has no prepared source type")?;
+                        match &source.shape {
+                            StorageShape::ByteSequence(
+                                terminal_psi::ByteSequenceCarrier::BorrowedView { access: None }
+                                | terminal_psi::ByteSequenceCarrier::BoundedView {
+                                    access: None, ..
+                                },
+                            ) if nested.is_empty() => {
+                                slice_handled = true;
+                            }
                             StorageShape::ElementView {
                                 element,
                                 access: None,
                                 ..
-                            } => Some((borrowed.access, element, regions)),
-                            _ => None,
+                            } => {
+                                let mut stored = Vec::new();
+                                let mut path = vec![StructuralPathSegment::AllElements];
+                                if !self.record(*element, nested, &[], &mut path, &mut stored)? {
+                                    return Ok(None);
+                                }
+                                inputs.extend(stored.into_iter().map(|(region, path, access)| {
+                                    (
+                                        region,
+                                        BoundaryLifetimeDependency::Stored {
+                                            argument_index: lane,
+                                            path,
+                                            access,
+                                        },
+                                    )
+                                }));
+                                slice_handled = true;
+                            }
+                            _ => return Ok(None),
                         }
                     }
-                    _ => None,
-                });
-            if let Some((access, element, regions)) = direct_borrowed_slice {
-                let tuple = self
-                    .program
-                    .region_tuple(regions)
-                    .iter()
-                    .map(|region| self.region(*region, &[]))
-                    .collect::<Checked<Option<Vec<_>>>>()?;
-                let Some(tuple) = tuple else {
-                    return Ok(None);
-                };
-                let Some((region, elements)) = tuple.split_first() else {
-                    return Err("borrowed sequence has no declared outer region");
-                };
-                let access = match access {
-                    language_core::ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
-                    language_core::ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
-                    language_core::ReferenceAccess::WriteOnly => StructuralAccess::WriteOnlyBorrow,
-                };
-                inputs.push((
-                    *region,
-                    BoundaryLifetimeDependency::Referent {
-                        argument_index: lane,
-                        access,
-                    },
-                ));
-                let mut path = vec![StructuralPathSegment::AllElements];
-                if !self.record(element, elements, &[], &mut path, &mut stored)? {
+                }
+            }
+            if !slice_handled {
+                let mut stored = Vec::new();
+                if !self.value(*parameter, &[], &mut Vec::new(), &mut stored)? {
                     return Ok(None);
                 }
-            } else if !self.value(*parameter, &[], &mut Vec::new(), &mut stored)? {
-                return Ok(None);
+                inputs.extend(stored.into_iter().map(|(region, path, access)| {
+                    (
+                        region,
+                        BoundaryLifetimeDependency::Stored {
+                            argument_index: lane,
+                            path,
+                            access,
+                        },
+                    )
+                }));
             }
-            inputs.extend(stored.into_iter().map(|(region, path, access)| {
-                (
-                    region,
-                    BoundaryLifetimeDependency::Stored {
-                        argument_index: lane,
-                        path,
-                        access,
-                    },
-                )
-            }));
             lane = lane
                 .checked_add(1)
                 .ok_or("reference input ordinal overflows")?;
@@ -481,7 +534,8 @@ impl Frontier<'_, '_> {
                     .record_region_parameters(self.machine, record)
                     .map_err(|_| "opaque occurrence lost its supplied regions")?;
                 super::record_lifetime_bindings(&own, regions)?;
-                return Ok(false);
+                self.saw_borrowing_opaque = true;
+                return Ok(self.allow_borrowing_opaque);
             }
             StorageShape::AtomicCell(_)
             | StorageShape::PrimitiveScalar { .. }

@@ -15,6 +15,15 @@ pub enum TerminalActivationOrigin {
     Caller(TerminalPreparedActivationEntry),
 }
 
+impl TerminalActivationOrigin {
+    pub const fn storage(&self) -> TerminalActivationStorage {
+        match self {
+            Self::TaskRuntime(selection) => selection.storage,
+            Self::Caller(entry) => entry.storage,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TerminalTaskRuntimeSelection {
     pub operation: TerminalTaskStartOperation,
@@ -23,6 +32,7 @@ pub struct TerminalTaskRuntimeSelection {
     pub requirement_owner_package: Option<semantic_vocabulary::PackageKeyIdentity>,
     pub requirement_in_scope: bool,
     pub authored_requirement_identity: TerminalIdentityIndex,
+    pub storage: TerminalActivationStorage,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -212,6 +222,7 @@ pub struct TerminalTaskFrame {
     pub identity: u64,
     pub machine_callable_identity: TerminalIdentityIndex,
     pub entry: TerminalIdentityIndex,
+    pub may_suspend: bool,
     pub states: Vec<TerminalTaskFrameState>,
     pub calls: Vec<TerminalTaskFrameCall>,
     pub unresolved_calls: Vec<TerminalTaskUnresolvedCall>,
@@ -235,4 +246,10 @@ pub struct TerminalTaskActivationDemand {
     pub root_frame: u64,
     pub frames: Vec<TerminalTaskFrame>,
     pub crossings: Vec<TerminalTaskSuspensionCrossing>,
+}
+
+impl TerminalTaskActivationDemand {
+    pub const fn storage(&self) -> TerminalActivationStorage {
+        self.origin.storage()
+    }
 }

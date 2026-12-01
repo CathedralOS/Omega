@@ -527,9 +527,18 @@ fn reference_call_lifetimes_with_index(
                 if let Some(requirement) =
                     super::super::requirement_reference_result(module, callee.id).map_err(refuse)?
                 {
+                    let slots = crate::descriptor_results::public_result_slots(
+                        &module.types.structural_types,
+                        crate::descriptor_results::DescriptorSlotKind::Views,
+                        &requirement,
+                        result.place,
+                    )
+                    .ok_or_else(|| {
+                        refuse("returned requirement views have no complete declared frontier")
+                    })?;
                     (
                         callee.structural_parameters.as_slice(),
-                        Some(Vec::new()),
+                        Some(slots),
                         Vec::new(),
                         Some(requirement),
                     )

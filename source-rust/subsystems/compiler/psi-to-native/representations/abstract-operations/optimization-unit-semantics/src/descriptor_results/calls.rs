@@ -308,41 +308,56 @@ where
             .boundaries
             .iter()
             .filter(|declaration| declaration.id == boundary);
-        if let (Some(declaration), None) = (declarations.next(), declarations.next())
-            && (!declaration.reference_outputs.is_empty()
+        if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
+            if let Some(invocation) = kernel::owned_activation_prepare_invocation(
+                self.function.machine,
+                node.operation.psi_operation()?,
+                self.types,
+                self.slot_kind,
+                declaration,
+                structural_arguments,
+                match result {
+                    abstract_operations::AbstractBoundaryResult::Structural(value) => Some(value),
+                    _ => None,
+                },
+                |place| self.graph.place_types.get(&place).copied(),
+            ) {
+                kernel::insert_invocation(&mut self.graph.calls, position, invocation)?;
+            } else if (!declaration.reference_outputs.is_empty()
                 || !declaration.result_reference_regions.is_empty())
-            && self.slot_kind != kernel::DescriptorSlotKind::AccessOrigins
-            && !(self.slot_kind == kernel::DescriptorSlotKind::References
-                && declaration.declaration.as_ref().is_some_and(|head| {
-                    head.execution.placement_operation()
-                        == Some(terminal_psi::TerminalAccessLifecycleOperation::View)
-                        || matches!(
-                            head.execution,
-                            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                                language_core::sealed_intrinsics::ActivationOperation::LeaseGet
-                                    | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                && self.slot_kind != kernel::DescriptorSlotKind::AccessOrigins
+                && !(self.slot_kind == kernel::DescriptorSlotKind::References
+                    && declaration.declaration.as_ref().is_some_and(|head| {
+                        head.execution.placement_operation()
+                            == Some(terminal_psi::TerminalAccessLifecycleOperation::View)
+                            || matches!(
+                                head.execution,
+                                terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                                    language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                        | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                                )
                             )
-                        )
-                }))
-        {
-            kernel::insert_invocation(
-                &mut self.graph.calls,
-                position,
-                kernel::provider_invocation(
-                    node.operation.psi_operation()?,
-                    self.types,
-                    self.slot_kind,
-                    declaration,
-                    structural_arguments,
-                    match result {
-                        abstract_operations::AbstractBoundaryResult::Structural(value) => {
-                            Some(value)
-                        }
-                        _ => None,
-                    },
-                    &self.graph.place_types,
-                )?,
-            )?;
+                    }))
+            {
+                kernel::insert_invocation(
+                    &mut self.graph.calls,
+                    position,
+                    kernel::provider_invocation(
+                        node.operation.psi_operation()?,
+                        self.types,
+                        self.slot_kind,
+                        declaration,
+                        structural_arguments,
+                        match result {
+                            abstract_operations::AbstractBoundaryResult::Structural(value) => {
+                                Some(value)
+                            }
+                            _ => None,
+                        },
+                        &self.graph.place_types,
+                    )?,
+                )?;
+            }
         }
         Some(())
     }

@@ -97,6 +97,7 @@ fn only_scheduled_activations_need_a_runtime_provider() {
         requirement_owner_package: None,
         requirement_in_scope: true,
         authored_requirement_identity: entry,
+        storage: TerminalActivationStorage::Fixed,
     });
     module.execution.task_activation_demands.push(demand);
     assert!(!unplanned_demands(&module).is_empty());

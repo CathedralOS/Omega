@@ -17,11 +17,72 @@ pub(super) struct UnresolvedCallSite {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct TaskStackFrameSummary {
     pub(super) frame: u64,
+    pub(super) may_suspend: bool,
     pub(super) local_bytes: u64,
     pub(super) alignment: u64,
     pub(super) validation: u64,
     pub(super) calls: Vec<u64>,
     pub(super) unresolved_calls: Vec<UnresolvedCallSite>,
+}
+
+/// Retained and execution backing demand derived for one activation under its
+/// selected storage plan. Under `Fixed`, retained demand is the whole stack
+/// plan and execution demand is zero. Under conservative `Split`, retained
+/// demand covers parking-capable frames while execution demand covers the
+/// deepest non-parking call chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActivationDemandReport {
+    pub storage: terminal_psi::TerminalActivationStorage,
+    pub retained_bytes: u64,
+    pub retained_alignment: u64,
+    pub execution_bytes: u64,
+    pub execution_alignment: u64,
+    pub conservative_whole_frame_retained: bool,
+}
+
+/// One simultaneously resident execution chain on shared execution backing:
+/// a worker's running segment plus any nested resident segments (reentry,
+/// child stepping, nested adapters, or blocking native calls).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResidentExecutionChain {
+    pub resident_segments: Vec<u64>,
+}
+
+/// Size shared execution backing by resident execution, not by worker count.
+/// Each concurrent worker may hold its own active chain of nested resident
+/// segments; a budget sized only for `worker_count * max_activation_execution`
+/// rejects whenever any nested resident segment is permitted.
+pub fn validate_shared_execution_capacity(
+    provisioned_bytes: u64,
+    worker_count: u64,
+    chains: &[ResidentExecutionChain],
+) -> Result<u64, String> {
+    if worker_count == 0 {
+        if chains.is_empty() {
+            return Ok(0);
+        }
+        return Err(
+            "shared execution backing has resident chains without any worker slot".to_owned(),
+        );
+    }
+    let mut deepest_chain = 0u64;
+    for chain in chains {
+        let chain_bytes = chain
+            .resident_segments
+            .iter()
+            .try_fold(0u64, |acc, &bytes| acc.checked_add(bytes))
+            .ok_or_else(|| "resident execution demand addition overflowed".to_owned())?;
+        deepest_chain = deepest_chain.max(chain_bytes);
+    }
+    let required = worker_count
+        .checked_mul(deepest_chain)
+        .ok_or_else(|| "shared execution backing demand overflowed".to_owned())?;
+    if provisioned_bytes < required {
+        return Err(format!(
+            "shared execution backing ({provisioned_bytes} bytes) is below resident execution demand ({required} bytes across {worker_count} worker(s), deepest resident chain {deepest_chain} bytes); sizing by worker count alone omits nested resident segments"
+        ));
+    }
+    Ok(required)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +125,7 @@ pub(super) fn validate_task_stack_frame_summary(
 
 pub(super) fn task_stack_frame_validation_identity(
     frame: u64,
+    may_suspend: bool,
     local_bytes: u64,
     alignment: u64,
     calls: &[u64],
@@ -76,6 +138,7 @@ pub(super) fn task_stack_frame_validation_identity(
     let mut hash = Fnv1a::new();
     hash.byte(0x56);
     hash.u64(frame);
+    hash.byte(u8::from(may_suspend));
     hash.u64(local_bytes);
     hash.u64(alignment);
     hash.u64(calls.len() as u64);
@@ -93,6 +156,7 @@ pub(super) struct ComposedTaskStackDemand {
     root: u64,
     pub(super) bytes: u64,
     pub(super) alignment: u64,
+    pub(super) report: ActivationDemandReport,
     frame_validations: BTreeSet<u64>,
     unresolved_calls: BTreeSet<UnresolvedCallSite>,
 }
@@ -139,6 +203,8 @@ pub(super) fn project_wcsu_stack_plan(
 
 pub(super) fn compose_task_stack_demand(
     root: u64,
+    storage: terminal_psi::TerminalActivationStorage,
+    control_header: (u64, u64),
     summaries: impl IntoIterator<Item = ValidatedTaskStackFrameSummary>,
 ) -> Result<ComposedTaskStackDemand, TaskPlanDiagnostic> {
     let mut frames = BTreeMap::new();
@@ -159,9 +225,16 @@ pub(super) fn compose_task_stack_demand(
     }
     for summary in frames.values() {
         for call in &summary.summary().calls {
-            if !frames.contains_key(call) {
+            let Some(callee) = frames.get(call) else {
                 return Err(TaskPlanDiagnostic(format!(
                     "task stack frame 0x{:016x} calls missing checked frame 0x{:016x}",
+                    summary.summary().frame,
+                    call
+                )));
+            };
+            if !summary.summary().may_suspend && callee.summary().may_suspend {
+                return Err(TaskPlanDiagnostic(format!(
+                    "non-suspending task stack frame 0x{:016x} cannot call suspending frame 0x{:016x}",
                     summary.summary().frame,
                     call
                 )));
@@ -185,6 +258,52 @@ pub(super) fn compose_task_stack_demand(
 
     let mut memo = BTreeMap::new();
     let (bytes, alignment) = compose_frame(root, &frames, &mut memo)?;
+    let report = match storage {
+        terminal_psi::TerminalActivationStorage::Fixed => ActivationDemandReport {
+            storage,
+            retained_bytes: bytes,
+            retained_alignment: alignment,
+            execution_bytes: 0,
+            execution_alignment: 1,
+            conservative_whole_frame_retained: false,
+        },
+        terminal_psi::TerminalActivationStorage::Split => {
+            let (retained_bytes, retained_alignment) = if frames[&root].summary().may_suspend {
+                let mut retained_totals = BTreeMap::new();
+                compose_retained_frame(root, &frames, &mut retained_totals)?
+            } else {
+                (
+                    align_up(control_header.0, control_header.1)?,
+                    control_header.1,
+                )
+            };
+            let mut execution_bytes = 0u64;
+            let mut execution_alignment = 1u64;
+            if !frames[&root].summary().may_suspend {
+                execution_bytes = bytes;
+                execution_alignment = alignment;
+            } else {
+                for summary in frames.values().filter(|s| s.summary().may_suspend) {
+                    for &callee in &summary.summary().calls {
+                        if !frames[&callee].summary().may_suspend {
+                            let (child_bytes, child_alignment) =
+                                compose_frame(callee, &frames, &mut memo)?;
+                            execution_bytes = execution_bytes.max(child_bytes);
+                            execution_alignment = execution_alignment.max(child_alignment);
+                        }
+                    }
+                }
+            }
+            ActivationDemandReport {
+                storage,
+                retained_bytes,
+                retained_alignment,
+                execution_bytes,
+                execution_alignment,
+                conservative_whole_frame_retained: true,
+            }
+        }
+    };
     let frame_validations = frames
         .values()
         .map(|summary| summary.summary().validation)
@@ -199,9 +318,42 @@ pub(super) fn compose_task_stack_demand(
         root,
         bytes,
         alignment,
+        report,
         frame_validations,
         unresolved_calls,
     })
+}
+
+fn compose_retained_frame(
+    frame: u64,
+    frames: &BTreeMap<u64, ValidatedTaskStackFrameSummary>,
+    totals: &mut BTreeMap<u64, (u64, u64)>,
+) -> Result<(u64, u64), TaskPlanDiagnostic> {
+    if let Some(result) = totals.get(&frame) {
+        return Ok(*result);
+    }
+    let summary = frames
+        .get(&frame)
+        .expect("checked endpoint validation ran above")
+        .summary();
+    let local = summary.local_bytes;
+    let mut peak = local;
+    let mut alignment = summary.alignment;
+    for &call in &summary.calls {
+        if !frames[&call].summary().may_suspend {
+            continue;
+        }
+        let (child_bytes, child_alignment) = compose_retained_frame(call, frames, totals)?;
+        let child_base = align_up(local, child_alignment)?;
+        let child_peak = child_base.checked_add(child_bytes).ok_or_else(|| {
+            TaskPlanDiagnostic("task retained WCSU composition addition overflowed".into())
+        })?;
+        peak = peak.max(child_peak);
+        alignment = alignment.max(child_alignment);
+    }
+    let result = (peak, alignment);
+    totals.insert(frame, result);
+    Ok(result)
 }
 
 fn collect_reachable(

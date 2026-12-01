@@ -368,7 +368,16 @@ impl<'t> Program<'t> {
             }
             // Only the generic source check calls this rigid header. Closed
             // applications still dispatch through their selected boundary.
-            self.applied_requirement(id, requirement, arguments.types, arguments.type_sources)?
+            let mut sources = arguments.type_sources;
+            sources.extend(arguments.const_sources.iter().copied());
+            sources.extend(
+                arguments
+                    .callables
+                    .iter()
+                    .filter(|(_, argument)| argument.type_reference.is_valid())
+                    .map(|(binder, argument)| (*binder, argument.type_reference)),
+            );
+            self.applied_requirement(id, requirement, arguments.types, sources)?
         } else if self.typed.sealed_callable(target).is_some_and(|intrinsic| {
             intrinsic.specializes_bodyless_header()
                 || (matches!(
@@ -399,7 +408,16 @@ impl<'t> Program<'t> {
                         Unserved::Call("compiler operation lost its declared header"),
                     )
                 })?;
-            self.applied_requirement(id, &header, arguments.types, arguments.type_sources)?
+            let mut sources = arguments.type_sources;
+            sources.extend(arguments.const_sources.iter().copied());
+            sources.extend(
+                arguments
+                    .callables
+                    .iter()
+                    .filter(|(_, argument)| argument.type_reference.is_valid())
+                    .map(|(binder, argument)| (*binder, argument.type_reference)),
+            );
+            self.applied_requirement(id, &header, arguments.types, sources)?
         } else if self.typed.machine_by_symbol(target).is_some_and(|m| {
             self.typed
                 .symbols

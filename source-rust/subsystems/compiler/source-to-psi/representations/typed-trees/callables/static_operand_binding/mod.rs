@@ -347,7 +347,12 @@ impl Operand {
             {
                 // A nominal contract is judged by `require_nominal_callbacks`
                 // once the whole application's type arguments are known.
-                let (chosen, resolved_arg) = resolve_callable_operand(program, argument)?;
+                let (chosen, mut resolved_arg) = resolve_callable_operand(program, argument)?;
+                if !resolved_arg.type_reference.is_valid()
+                    && let Ok(reference) = program.static_operand_type_reference(&resolved_arg)
+                {
+                    resolved_arg.type_reference = reference;
+                }
                 let identity = if let Some(binding) = &resolved_arg.requirement_binding {
                     let trait_arguments = binding
                         .trait_arguments

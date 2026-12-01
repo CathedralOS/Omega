@@ -524,3 +524,132 @@ machine main() {}
         "{report}"
     );
 }
+
+#[test]
+fn a_library_forwards_activation_storage_to_prepare_and_machines_reject_storage_clauses() {
+    let forwarded = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/task.omg;
+
+machine worker(input: u32) -> u32 reaches none { input +% 11u32 }
+
+machine prepare_for<'storage, const Plan: |task|::ActivationStorage>(
+    input: u32,
+    backing: @'storage mutable [u8]
+) -> |activation|::ActivationPreparation<'storage, u32,
+    |activation|::ReadyActivation<'storage, u32, u32, worker, Plan>>
+reaches none {
+    |activation|::prepare::<u32, u32, worker, Plan>(input, backing)
+}
+
+machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
+
+machine step_ready<'storage>(
+    ready: |activation|::ReadyActivation<'storage, u32, u32, worker, |task|::ActivationStorage::Fixed>
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_fixed::<u32, u32, worker>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> value,
+        |activation|::ActivationStep::Parked { owner } -> failed()
+    }
+}
+
+machine run_forwarded<'storage>(backing: @'storage mutable [u8]) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match prepare_for::<|task|::ActivationStorage::Fixed>(7u32, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> blocks? step_ready(move owner),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+machine main() blocks? crashes? Trap crashes? Abort terminates? {
+    let mutable stack: [u8; 65536];
+    let outcome: u32 = blocks? run_forwarded(@mutable stack[..]);
+    transition outcome == 18u32 { true -> done(), false -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(forwarded);
+
+    // Negative twin: forwarding an unrelated enum carrier into ReadyActivation/prepare rejects.
+    let wrong_carrier = r#"
+use {omega}/language/core/activation.omg;
+data OtherStorage [copy] { case Fixed; case Split; }
+machine worker(input: u32) -> u32 reaches none { input }
+machine prepare_wrong<'storage, const Plan: OtherStorage>(
+    input: u32,
+    backing: @'storage mutable [u8]
+) -> |activation|::ActivationPreparation<'storage, u32,
+    |activation|::ReadyActivation<'storage, u32, u32, worker, Plan>>
+reaches none {
+    |activation|::prepare::<u32, u32, worker, Plan>(input, backing)
+}
+machine main() {}
+"#;
+    let (output, report) = program::invoke(wrong_carrier, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(report.contains("carrier"), "{report}");
+
+    // Negative twins: neither a machine declaration nor a `suspends` clause may name a storage plan.
+    for invalid in [
+        "use {omega}/language/core/task.omg;\nmachine work() suspends Fixed {}\nmachine main() {}\n",
+        "use {omega}/language/core/task.omg;\nmachine work() suspends Split {}\nmachine main() {}\n",
+        "use {omega}/language/core/task.omg;\nmachine work() suspends(Split) {}\nmachine main() {}\n",
+        "use {omega}/language/core/task.omg;\nmachine work() storage Split suspends? {}\nmachine main() {}\n",
+    ] {
+        let (output, report) = program::invoke(invalid, &["--check"]);
+        assert!(!output.status.success(), "{invalid}\n{report}");
+    }
+}
+
+#[test]
+fn selecting_split_activation_storage_rejects_explicitly_without_fallback_to_fixed() {
+    let source = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/task.omg;
+
+machine worker(input: u32) -> u32 reaches none { input +% 1u32 }
+machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
+
+machine try_split<'storage>(backing: @'storage mutable [u8]) crashes? Trap {
+    match |activation|::prepare::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> failed(),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> done()
+    }
+    machine done() {}
+}
+
+machine main() crashes? Trap {
+    let mutable stack: [u8; 65536];
+    try_split(@mutable stack[..]);
+}
+"#;
+    // Psi interpreter refuses unrealized Split explicitly instead of silently rejecting or falling back to Fixed.
+    let (output, report) = program::invoke(source, &["run"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("Split") && report.contains("Fixed is never substituted"),
+        "{report}"
+    );
+
+    // Native build admission refuses unrealized Split explicitly with no fallback to Fixed.
+    let native_main = source.replace("machine main()", "public machine main()");
+    let build = r#"
+use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "split_rejected" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+    let (built, diagnostic) = program::project::check(
+        "split-activation-storage-rejected",
+        &[("build.omg", build), ("main.omg", &native_main)],
+        &["build", "--target", "linux_x86_64", "build.omg"],
+    );
+    assert!(!built, "{diagnostic}");
+    assert!(
+        diagnostic.contains("Split") && diagnostic.contains("Fixed is never substituted"),
+        "{diagnostic}"
+    );
+}

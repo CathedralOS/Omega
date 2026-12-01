@@ -181,7 +181,7 @@ pub(crate) fn publish_requirements(
             Construct::Machine,
         )?;
         let groups = program
-            .declared_result_lifetimes(requirement, signature, &module.types.structural_types)
+            .requirement_result_lifetimes(requirement, signature, &module.types.structural_types)
             .map_err(|reason| unavailable(requirement, reason))?;
         module
             .machines

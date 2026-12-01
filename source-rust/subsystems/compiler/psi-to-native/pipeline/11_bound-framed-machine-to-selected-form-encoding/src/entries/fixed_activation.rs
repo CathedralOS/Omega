@@ -611,14 +611,14 @@ fn win64_set_phase(bytes: &mut Vec<u8>, layout: FixedControlLayout, phase: Phase
 /// dst in R11, src in R8, count in R9; clobbers AL, R11, R8, R9.
 fn win64_copy_bytes_r11_r8_r9(bytes: &mut Vec<u8>) {
     bytes.extend_from_slice(&[0x4d, 0x85, 0xc9]); // test r9, r9
-    bytes.extend_from_slice(&[0x74, 15]); // jz +15 (skip loop)
-    // loop (15 bytes):
+    bytes.extend_from_slice(&[0x74, 17]); // jz +17 (skip loop)
+    // loop (17 bytes: 3 + 3 + 3 + 3 + 3 + 2):
     bytes.extend_from_slice(&[0x41, 0x8a, 0x00]); // mov al, [r8]
     bytes.extend_from_slice(&[0x41, 0x88, 0x03]); // mov [r11], al
     bytes.extend_from_slice(&[0x49, 0xff, 0xc0]); // inc r8
     bytes.extend_from_slice(&[0x49, 0xff, 0xc3]); // inc r11
     bytes.extend_from_slice(&[0x49, 0xff, 0xc9]); // dec r9
-    bytes.extend_from_slice(&[0x75, 0xf1]); // jnz -15
+    bytes.extend_from_slice(&[0x75, 0xef]); // jnz -17
 }
 
 fn encode_win64_stack(
