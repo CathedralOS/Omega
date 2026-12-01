@@ -124,6 +124,37 @@ under the law of completion.
 Keep uncommitted or unsubmitted work, saved producers and evidence;
 never clean another session's files or shared caches.
 
+## Multi-host draft PR slots
+
+Local `xtask claims` only coordinate agents on one machine. When work runs across multiple hosts (such as Mac minis, laptops, and a desktop), use draft pull requests on GitHub as shared agent slots: `TASKS.md` holds the remaining features, and each open draft PR holds one active slice with real work in progress.
+
+Keep roughly one active draft PR per track instead of pre-creating empty stub PRs that go stale as `main` moves. Partition active work into four low-overlap tracks so hosts do not fight over the same files:
+
+| Label | Codebase area | Primary `TASKS.md` focus |
+| --- | --- | --- |
+| `track:1` | `source-to-psi` stages `05`–`06`, `psi/ir` | Lowered-form checker, ownership/loans, range contracts, termination, negative twins |
+| `track:2` | `source-to-psi` stages `01`–`03`, `source/library/`, `.omg` sweeps | Surface declarations, generics, static machines, operator/policy migrations |
+| `track:3` | `compiler/build`, `package-manager`, `compile_time_invocations`, `interpreter` | Early evaluation, Build capabilities/imports, embedding, entry roots, owned activations |
+| `track:4` | `psi-to-native`, `targets/`, `image-*`, native host runs | Provider handoff, calling plans/ABI, address exposure, native/Psi qualification |
+
+Keep host-pinned checks (such as Windows GUI and `windows_arm64` native runs) on matching hosts.
+
+Use GitHub labels (`slot:idle`, `slot:claimed`, `slot:blocked`, plus `track:1`–`track:4`) for discovery, and put a four-line handoff block in the draft PR body above any required metadata trailers:
+
+```text
+Slot: claimed (<host> @ <UTC-time>) | Task: <TASKS.md-ITEM>
+Acceptance: <exact test, program, or deletion>
+Current state: <what passes and what still fails>
+Next step: <exact next action for the next agent>
+```
+
+To run a slot from any host:
+
+1. **Pick up:** Run `gh pr list --draft --label "slot:idle" --label "track:N"` and claim an unblocked draft PR in your track. If none is open, pick the next unblocked `TASKS.md` item for your track and open a draft PR on your first WIP push.
+2. **Claim:** Swap `slot:idle` for `slot:claimed`, update the `Slot:` line with your host and UTC timestamp, and check out `origin/<branch>` into a `worker-N` worktree. If a `slot:claimed` PR has no push or update for 2+ hours, another host may take it over.
+3. **Yield early:** Before stopping (CPU budget, quota, or end of session), push your WIP commits, update `Current state:` and `Next step:`, and swap `slot:claimed` back to `slot:idle`.
+4. **Land:** When acceptance passes, remove the temporary `Slot:` block, remove `slot:*` labels, run `gh pr ready NUMBER`, and squash-merge after `admission` passes.
+
 ## Resuming an older session
 
 Read the current [AGENTS.md](../../AGENTS.md) at a safe checkpoint and keep the
