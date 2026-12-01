@@ -333,7 +333,8 @@ fn projected_source_access(
                 _ => return None,
             }
         }
-        StructuralStorageProjection::CollectionWindow { .. } => return None,
+        StructuralStorageProjection::CollectionWindow { .. }
+        | StructuralStorageProjection::ScalarField(_) => return None,
     };
     (supplies(authority, requested) && supplies(ceiling, requested)).then_some(())
 }

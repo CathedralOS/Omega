@@ -305,38 +305,30 @@ impl TerminalExecution<'_> {
                     )
                 })
                 .flatten();
-            let original_type = if let Some(observed) = observed {
-                observed
-            } else if let Some(tip) = terminal_semantics::runtime_structural_path_tip(
-                self.structural_types(),
-                root_type,
-                &source.path,
-            ) {
-                tip.id
-            } else if let Some(byte) = terminal_semantics::primitive_projection_declaration(
-                self.structural_types().values(),
-                root_type,
-                &source.path,
-            ) {
-                byte
-            } else {
-                self.resolve_live_projection(source.place, &source.path, source.access)?
-                    .structural_type
-            };
-            let parameter = StructuralParameterDeclaration {
-                place: source.place,
-                position: 0,
-                structural_type: original_type,
-                multiplicity: StructuralMultiplicity::Unrestricted,
-                access: source.access,
-                qualifications: Vec::new(),
-                projected_qualifications: Vec::new(),
-                additional_input_qualifications: Vec::new(),
-            };
-            let mut loan = self
-                .capture_primitive_loan(&parameter, source, identity_cursor)
-                .map_err(|error| error.in_reference_formation("capture scalar backing"))?;
-            if let Some(storage) = storage {
+            let original_type = observed
+                .or_else(|| {
+                    terminal_semantics::runtime_structural_path_tip(
+                        self.structural_types(),
+                        root_type,
+                        &source.path,
+                    )
+                    .map(|tip| tip.id)
+                })
+                .or_else(|| {
+                    terminal_semantics::primitive_projection_declaration(
+                        self.structural_types().values(),
+                        root_type,
+                        &source.path,
+                    )
+                });
+            let mut loan = if original_type.is_none()
+                && let Some(storage) = storage
+                && let Some(terminal_semantics::Position::ScalarField(source_scalar)) =
+                    terminal_semantics::runtime_read_projection_tip(
+                        self.structural_types(),
+                        root_type,
+                        &source.path,
+                    ) {
                 let stored_scalar = storage.stored_scalar.ok_or(malformed())?;
                 let crate::boundary::values::TerminalScalarValue::Integer {
                     scalar_type: offset_type,
@@ -350,17 +342,53 @@ impl TerminalExecution<'_> {
                 else {
                     return Err(malformed());
                 };
+                let geometry =
+                    crate::storage::provider_storage::value_image::geometry::ImageGeometry::for_execution(self);
                 if offset_type.is_address()
                     || offset_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
-                    || !terminal_semantics::reference_storage_source_compatible(
-                        self.structural_types().values(),
-                        original_type,
+                    || !geometry.storage_view_source_compatible(
+                        root_type,
+                        &source.path,
                         reference_type,
                         Some(stored_scalar),
                     )
                 {
                     return Err(malformed());
                 }
+                let (prefix, field_path) =
+                    crate::storage::primitive_storage::scalar_field_projection(&source.path)
+                        .ok_or(malformed())?;
+                let (carrier, view) =
+                    self.resolve_live_view_projection(source.place, prefix, source.access)?;
+                let observed = self
+                    .scalar_field_at_carrier(carrier, view, field_path, source_scalar)?
+                    .ok_or(malformed())?;
+                let mut referent = observed.leaf;
+                referent.structural_type = referent_type;
+                let storage_cell = if self.reference_byte_region(&observed.carrier)?.is_some() {
+                    self.primitive_view_access(
+                        &referent,
+                        &[],
+                        source_scalar,
+                        source.access == StructuralAccess::SharedBorrow,
+                    )?
+                    .0
+                } else {
+                    crate::storage::primitive_storage::PrimitiveStorage {
+                        endpoint:
+                            crate::storage::primitive_storage::PrimitiveStorageEndpoint::ScalarField(
+                                observed.cell,
+                            ),
+                        encoding: None,
+                    }
+                };
+                let mut loan = crate::storage::primitive_storage::PrimitiveLoan {
+                    referent,
+                    storage: storage_cell,
+                    scalar_type: source_scalar,
+                    access: source.access,
+                    shared_view: source.access == StructuralAccess::SharedBorrow,
+                };
                 self.apply_reference_storage_view(
                     &mut loan,
                     usize::try_from(byte_offset).map_err(|_| malformed())?,
@@ -368,8 +396,66 @@ impl TerminalExecution<'_> {
                     logical_scalar,
                 )
                 .map_err(|error| error.in_reference_formation("position scalar storage view"))?;
-                loan.referent.structural_type = referent_type;
-            }
+                loan
+            } else {
+                let original_type = match original_type {
+                    Some(original_type) => original_type,
+                    None => {
+                        self.resolve_live_projection(source.place, &source.path, source.access)?
+                            .structural_type
+                    }
+                };
+                let parameter = StructuralParameterDeclaration {
+                    place: source.place,
+                    position: 0,
+                    structural_type: original_type,
+                    multiplicity: StructuralMultiplicity::Unrestricted,
+                    access: source.access,
+                    qualifications: Vec::new(),
+                    projected_qualifications: Vec::new(),
+                    additional_input_qualifications: Vec::new(),
+                };
+                let mut loan = self
+                    .capture_primitive_loan(&parameter, source, identity_cursor)
+                    .map_err(|error| error.in_reference_formation("capture scalar backing"))?;
+                if let Some(storage) = storage {
+                    let stored_scalar = storage.stored_scalar.ok_or(malformed())?;
+                    let crate::boundary::values::TerminalScalarValue::Integer {
+                        scalar_type: offset_type,
+                        value: semantic_vocabulary::IntegerValue::Unsigned(byte_offset),
+                    } = self.scalar_value(storage.byte_offset)?
+                    else {
+                        return Err(malformed());
+                    };
+                    let StructuralTypeShape::PrimitiveScalar(logical_scalar) =
+                        self.structural_declaration(referent_type)?.shape
+                    else {
+                        return Err(malformed());
+                    };
+                    if offset_type.is_address()
+                        || offset_type.sign() != semantic_vocabulary::IntegerSign::Unsigned
+                        || !terminal_semantics::reference_storage_source_compatible(
+                            self.structural_types().values(),
+                            original_type,
+                            reference_type,
+                            Some(stored_scalar),
+                        )
+                    {
+                        return Err(malformed());
+                    }
+                    self.apply_reference_storage_view(
+                        &mut loan,
+                        usize::try_from(byte_offset).map_err(|_| malformed())?,
+                        stored_scalar,
+                        logical_scalar,
+                    )
+                    .map_err(|error| {
+                        error.in_reference_formation("position scalar storage view")
+                    })?;
+                    loan.referent.structural_type = referent_type;
+                }
+                loan
+            };
             loan.access = access;
             Some(loan)
         } else {

@@ -363,14 +363,21 @@ pub(crate) fn establishment(
                     result.structural_type,
                     storage.stored_scalar,
                 ),
-            Some(storage) => actual.is_some_and(|actual| {
-                terminal_semantics::reference_storage_source_compatible(
-                    declarations.iter(),
-                    actual,
+            Some(storage) => {
+                actual.is_some_and(|actual| {
+                    terminal_semantics::reference_storage_source_compatible(
+                        declarations.iter(),
+                        actual,
+                        result.structural_type,
+                        storage.stored_scalar,
+                    )
+                }) || declarations.storage_view_source_compatible(
+                    root,
+                    &source.path,
                     result.structural_type,
                     storage.stored_scalar,
                 )
-            }),
+            }
             None => terminal_semantics::reference_source_projection_compatible(
                 declarations.iter(),
                 root,
