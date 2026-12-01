@@ -97,7 +97,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **STAGED-BUILD-CAPABILITIES.** Complete [delegated filesystem authority](wiki/spec/build/scoped_execution.md#delegated-files-and-configuration) and retire `BuildInputs`, `BuildSource` and `BuildOutput`.
   - Carry the parent's selected filesystem implementation and owned or borrowed backing from the dependency description to the provider installed for the [child's Build](wiki/spec/build/scoped_execution.md#supplying-a-filesystem-to-a-child-build). Check that an override reaches only its intended child, a helper can transfer an owned view, and a borrow survives only when its backing and access remain valid through child use.
-  - Install exact `omega::build` host bindings before the single-argument Build entry. Exercise two concurrent children reading the same path from different views. Reject a missing binding before the first observable write.
 
 - **FIXED-BUILD-IMPORTS.** Resolve only the imports needed to check each selected stage against its frozen files and bindings. Keep product registration and generated source for [later compilations](wiki/spec/build/scoped_execution.md#checked-build-stages). Migrate callers and probes, then retire self-registration through `Build::build_dependency` and the route that compiles a successor program after `Build::prepare_dependency`.
 
