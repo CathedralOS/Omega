@@ -22,6 +22,7 @@ pub(crate) struct AdmittedProductPolicy {
     pub grants: Vec<AuthoredRootGrant>,
     pub declarations: AdmittedProductDeclarations,
     pub exclusions: Vec<AuthoredBehaviorExclusion>,
+    pub accounting: crate::compile_time_invocations::SourceCompletionAccounting,
 }
 
 pub(crate) fn capture_package_native_bindings(
@@ -108,12 +109,22 @@ pub(in super::super) fn admit_product_policy(
         }
         None => request.executed,
     };
+    let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
     let providers = provider_requests::admit_product_provider_requests(
         typed,
         activation,
         request.declared,
         provider_events,
         &formations,
+        &mut accounting,
+    )?;
+    super::super::providers::provider_declarations::evaluate_provider_request_constants(
+        typed,
+        source_provenance::DependencyScope::Product,
+        request.declared,
+        request.executed,
+        BuildOperation::ProviderExport,
+        &mut accounting,
     )?;
     let exports = super::super::providers::provider_declarations::collect_provider_records(
         super::super::providers::provider_declarations::ProviderPlanningContext::new(
@@ -177,5 +188,6 @@ pub(in super::super) fn admit_product_policy(
         grants,
         declarations,
         exclusions,
+        accounting,
     })
 }

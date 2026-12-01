@@ -1012,6 +1012,7 @@ impl Lowerer<'_> {
                     crate::source_state::expression::ExpressionHandle::invalid(),
                 evaluation_entry: Default::default(),
                 evaluation_expression: Default::default(),
+                evaluated_record_conformance: symbols::SymbolHandle::invalid(),
             });
         Ok(())
     }

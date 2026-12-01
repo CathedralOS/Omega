@@ -261,6 +261,10 @@ impl TypedTrees {
                 return Err("constant selects an operation record of a different schema".into());
             }
             constants.push(symbol);
+            if constant.evaluated_record_conformance.is_valid() {
+                symbol = constant.evaluated_record_conformance;
+                break;
+            }
             let initializer = constant.authored_initializer;
             if !self.expression_table.expression_is_valid(initializer) {
                 return Err("static operation record lost its typed initializer".into());
@@ -319,9 +323,10 @@ impl TypedTrees {
         &self,
         constant: &ConstDeclaration,
     ) -> Result<Option<(NamedRecordSelection, CanonicalConstValue)>, String> {
-        if self
-            .static_record_schema(constant.declared_type, constant.symbol)
-            .is_none()
+        if constant.evaluation_entry.is_valid()
+            || self
+                .static_record_schema(constant.declared_type, constant.symbol)
+                .is_none()
             || !self
                 .expression_table
                 .expression_is_valid(constant.authored_initializer)
@@ -330,6 +335,9 @@ impl TypedTrees {
                     .expression(constant.authored_initializer),
                 ExpressionNode::Name(_)
             )
+            || self
+                .pending_computed_record_constant(constant.symbol)
+                .is_some()
         {
             return Ok(None);
         }
@@ -365,6 +373,10 @@ impl TypedTrees {
             }
             declared = Some(schema);
             constants.push(symbol);
+            if constant.evaluated_record_conformance.is_valid() {
+                symbol = constant.evaluated_record_conformance;
+                break;
+            }
             let initializer = constant.authored_initializer;
             if !self.expression_table.expression_is_valid(initializer) {
                 return Err("static operation record lost its typed initializer".into());
@@ -406,5 +418,220 @@ impl TypedTrees {
             target: StaticRecordTarget::Implementation(symbol),
             constants,
         })
+    }
+
+    /// Follow a `const` alias chain to any terminal operation-record constant
+    /// whose initializer is computed (not a direct `Name`) and has not yet
+    /// been materialized as a checked conformance record.
+    pub fn pending_computed_record_constant(
+        &self,
+        mut symbol: SymbolHandle,
+    ) -> Option<SymbolHandle> {
+        let mut visited = Vec::new();
+        while let Some(constant) = self.const_declaration_by_symbol(symbol) {
+            if visited.contains(&symbol) {
+                return None;
+            }
+            visited.push(symbol);
+            self.static_record_schema(constant.declared_type, symbol)?;
+            if constant.evaluated_record_conformance.is_valid() {
+                return None;
+            }
+            let initializer = constant.authored_initializer;
+            if !self.expression_table.expression_is_valid(initializer) {
+                return None;
+            }
+            match self.expression_table.expression(initializer) {
+                ExpressionNode::Name(path) => symbol = path.symbol,
+                _ => return Some(symbol),
+            }
+        }
+        None
+    }
+
+    /// Turn an evaluated operation-record constant into its checked
+    /// `Conformance` declaration so Build provider selection and static record
+    /// consumers check every selected machine against its exact requirement.
+    pub fn materialize_evaluated_record_conformance(
+        &mut self,
+        constant_symbol: SymbolHandle,
+    ) -> Result<SymbolHandle, String> {
+        use super::{Conformance, ConformanceRow, ConformanceRowSource};
+        use application_identity::const_value::DecodedCanonicalConstValue;
+
+        let const_handle = self
+            .roots
+            .const_declarations
+            .handles()
+            .find(|&handle| self.tables.const_declarations.get(handle).symbol == constant_symbol)
+            .ok_or_else(|| "computed operation record constant disappeared".to_owned())?;
+        let constant = self.tables.const_declarations.get(const_handle).clone();
+        if constant.evaluated_record_conformance.is_valid() {
+            return Ok(constant.evaluated_record_conformance);
+        }
+        let encoding = constant
+            .evaluated_value
+            .as_ref()
+            .and_then(numeric_literals::EvaluatedConstant::encoding)
+            .ok_or_else(|| {
+                "computed operation record constant has no evaluated value".to_owned()
+            })?;
+        let decoded = application_identity::const_value::decode_declaration_value(encoding)
+            .ok_or_else(|| {
+                "computed operation record constant lost its canonical encoding".to_owned()
+            })?;
+        let DecodedCanonicalConstValue::Record { fields, .. } = decoded else {
+            return Err("computed operation record constant did not evaluate to a record".into());
+        };
+        let (trait_symbol, trait_name, trait_arguments) = {
+            let schema = self
+                .static_record_schema(constant.declared_type, constant_symbol)
+                .ok_or_else(|| "constant does not declare an operation record schema".to_owned())?;
+            if !schema.declaration.lifetime_parameters.is_empty() {
+                return Err(
+                    "computed operation record constant with lifetime parameters is not supported"
+                        .into(),
+                );
+            }
+            if schema.declaration.has_value_fields(self) {
+                return Err(
+                    "computed operation record constant cannot carry unfixed value fields".into(),
+                );
+            }
+            let trait_arguments = self
+                .trait_type_parameters(schema.declaration)
+                .iter()
+                .map(|parameter| {
+                    schema
+                        .substitutions
+                        .iter()
+                        .find(|(symbol, _)| *symbol == parameter.symbol)
+                        .map(|(_, argument)| *argument)
+                        .ok_or_else(|| {
+                            "computed operation record schema lost a static argument".to_owned()
+                        })
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            (
+                schema.declaration.symbol,
+                schema.declaration.name.clone(),
+                trait_arguments,
+            )
+        };
+        let data_fields = {
+            let declaration = self
+                .data_definition_by_symbol(trait_symbol)
+                .ok_or_else(|| {
+                    "computed operation record schema has no retained record shape".to_owned()
+                })?;
+            self.data_members(declaration)
+                .iter()
+                .map(|member| {
+                    member.as_field().cloned().ok_or_else(|| {
+                        "computed operation record schema has a non-field member".to_owned()
+                    })
+                })
+                .collect::<Result<Vec<_>, _>>()?
+        };
+        if fields.len() != data_fields.len() {
+            return Err(
+                "computed operation record constant differs from its declared schema field count"
+                    .into(),
+            );
+        }
+        let mut rows = Vec::with_capacity(fields.len());
+        for (data_field, (field_name, field_value)) in data_fields.iter().zip(fields.iter()) {
+            if data_field.member_identity().spelling() != *field_name {
+                return Err(
+                    "computed operation record constant differs from its declared schema field identity"
+                        .into(),
+                );
+            }
+            let DecodedCanonicalConstValue::StaticCallable {
+                declaration,
+                application: None,
+                requirement: Some(requirement_identity),
+            } = field_value
+            else {
+                return Err(
+                    "computed operation record field must hold an exact requirement-bound machine selection"
+                        .into(),
+                );
+            };
+            let (declaring_trait, signature) = self
+                .trait_machine_signature(data_field.symbol)
+                .ok_or_else(|| {
+                    "computed operation record field lost its trait requirement".to_owned()
+                })?;
+            if self.trait_requirement_callable_identity_text(declaring_trait, signature)
+                != *requirement_identity
+            {
+                return Err(
+                    "computed operation record field is bound to a different requirement".into(),
+                );
+            }
+            let machine_symbol = self
+                .resolve_static_callable_machine(declaration)
+                .ok_or_else(|| {
+                    "computed operation record field lost its exact source machine".to_owned()
+                })?;
+            let machine = self
+                .machine_by_own_or_state_symbol(machine_symbol)
+                .ok_or_else(|| {
+                    "computed operation record field has no machine declaration".to_owned()
+                })?;
+            if machine.supply_mode.is_boundary_declaration() {
+                return Err(
+                    "computed provider record cannot select a boundary requirement directly".into(),
+                );
+            }
+            let entry = self
+                .machine_states(machine)
+                .first()
+                .ok_or_else(|| "computed operation record field has no entry state".to_owned())?;
+            rows.push(ConformanceRow {
+                declaring_trait: declaring_trait.symbol,
+                declaring_trait_name: declaring_trait.name.clone(),
+                requirement: signature.symbol,
+                requirement_name: signature.name.clone(),
+                realization_machine: machine.symbol,
+                realization_state: entry.symbol,
+                realization_name: machine.name.clone(),
+                source: ConformanceRowSource::Reference,
+            });
+        }
+        let conformance_name = format!(
+            "@computed-record<{}>",
+            self.symbols.display_path(constant_symbol, "::")
+        );
+        let conformance_symbol = self.symbols.insert_generated_root_from(
+            constant_symbol,
+            symbols::SymbolKind::Conformance,
+            &conformance_name,
+        );
+        let arguments = if trait_arguments.is_empty() {
+            arena::HandleSpan::empty()
+        } else {
+            self.type_reference_table
+                .insert_type_reference_handles(trait_arguments)
+        };
+        self.push_conformance(Conformance {
+            symbol: conformance_symbol,
+            is_public: constant.is_public,
+            lifetime_parameters: Vec::new(),
+            type_parameters: arena::HandleSpan::empty(),
+            trait_name,
+            trait_symbol,
+            trait_lifetime_arguments: Vec::new(),
+            arguments,
+            alias: None,
+            rows,
+            value_identity: Default::default(),
+        });
+        self.tables
+            .const_declarations
+            .get_mut(const_handle)
+            .evaluated_record_conformance = conformance_symbol;
+        Ok(conformance_symbol)
     }
 }

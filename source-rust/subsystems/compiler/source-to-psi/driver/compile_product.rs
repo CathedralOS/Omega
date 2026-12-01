@@ -284,6 +284,7 @@ pub(crate) fn prepare_lower_and_check(
             .resolve(&mut typed, admitted.native_bindings)
     })?;
     *accounting = initial_source_charges;
+    accounting.append(admitted.accounting);
     accounting.validate_charges().map_err(|reason| {
         vec![
             Diagnostic::error(reason)

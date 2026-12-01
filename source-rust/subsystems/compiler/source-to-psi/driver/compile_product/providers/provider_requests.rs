@@ -17,10 +17,19 @@ pub(in super::super) fn admit_product_provider_requests(
     declared: &[Arc<ProductDeclarationRequest>],
     executed: &[ExecutedProductSelection],
     formations: &[(Arc<ProductDeclarationRequest>, SymbolHandle)],
+    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
 ) -> Result<Vec<ProviderSelection>, Vec<Diagnostic>> {
     prepare_product_applications(typed, formations, executed, |operation| {
         operation != BuildOperation::TestGroupRegistration
     })?;
+    crate::compile_product::provider_declarations::evaluate_provider_request_constants(
+        typed,
+        source_provenance::DependencyScope::Product,
+        declared,
+        executed,
+        BuildOperation::ProviderSelection,
+        accounting,
+    )?;
     collect_product_provider_selections(
         ProviderPlanningContext::new(typed, source_provenance::DependencyScope::Product),
         activation,

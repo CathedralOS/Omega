@@ -591,6 +591,59 @@ fn forwarded_provider_record_keeps_the_constructor_and_each_constant() {
     assert!(super::rejoin_provider_defaults(&mut consumer, &[replaced]).is_err());
 }
 
+#[test]
+fn computed_provider_record_evaluates_and_rejoins_across_typings() {
+    let product = format!(
+        "{PRODUCT}\n\
+         public machine direct_tick() satisfies Service::tick reaches none {{}}\n\
+         public machine assemble() -> Service reaches none {{ Service {{ tick: direct_tick }} }}\n\
+         public const Computed: Service = assemble();\n\
+         public const Forward: Service = Computed;"
+    );
+    let build = TWO_CHOICES.replace("|app|::First>", "|app|::Forward>");
+    let mut fixture = Fixture::new(&build, &product, None);
+    let events = fixture.events(&[
+        (ProductTarget::LinuxX86_64, CompositionMode::Fused),
+        (ProductTarget::MacosArm64, CompositionMode::Independent),
+    ]);
+    let mut accounting = crate::compile_time_invocations::SourceCompletionAccounting::default();
+    super::evaluate_provider_request_constants(
+        &mut fixture.typed,
+        source_provenance::DependencyScope::Product,
+        &fixture.declared,
+        &events,
+        BuildOperation::ProviderSelection,
+        &mut accounting,
+    )
+    .unwrap();
+    let selections = fixture.collect(&events).unwrap();
+    let row = &selections[0];
+    assert_eq!(
+        row.provider_type.canonical_path,
+        "@computed-record<Computed>"
+    );
+    assert_eq!(
+        row.record_constants
+            .iter()
+            .map(|&id| fixture.typed.symbols.name(id))
+            .collect::<Vec<_>>(),
+        ["Forward", "Computed"]
+    );
+    let retained = super::capture_provider_selection(&fixture.typed, row).unwrap();
+    let mut consumer = Fixture::new(&build, &product, None).typed;
+    let rejoined =
+        super::rejoin_provider_defaults(&mut consumer, std::slice::from_ref(&retained)).unwrap();
+    assert_eq!(
+        rejoined[0].provider_type.canonical_path,
+        "@computed-record<Computed>"
+    );
+    assert_eq!(rejoined[0].record_constants.len(), 2);
+
+    let mut shortened = retained;
+    shortened.record_constants.pop();
+    assert!(super::rejoin_provider_defaults(&mut consumer, &[shortened]).is_err());
+}
+
 /// The twin: the consumer's source declares the providers one line further
 /// down. An anchor names a place in source, so nothing there is the
 /// declaration that was chosen, and the same name elsewhere is not taken

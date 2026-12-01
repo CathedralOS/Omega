@@ -335,7 +335,14 @@ impl<'t> Program<'t> {
             ));
         }
         self.applies_nothing(machine, owner, value.application, &[])?;
-        let target = self.machine(owner)?;
+        let target = if value.requirement.is_valid()
+            && let Some((declaring_trait, _)) = typed.trait_machine_signature(value.requirement)
+            && declaring_trait.is_boundary
+        {
+            self.provider(owner, declaring_trait.symbol, value.requirement)?
+        } else {
+            self.machine(owner)?
+        };
         // A stored selection opens the helper's possible-use boundary: a
         // particular caller cannot narrow the callable's public inputs or
         // supply private body facts to an unknown call of the value.
@@ -375,8 +382,9 @@ impl<'t> Program<'t> {
                     Some(identity(value.conformance)?),
                     Some(identity(value.requirement)?),
                 ),
+                (false, true) => (None, Some(identity(value.requirement)?)),
                 (false, false) => (None, None),
-                _ => {
+                (true, false) => {
                     return Err(unavailable(
                         machine,
                         "machine value lost its conformance requirement",

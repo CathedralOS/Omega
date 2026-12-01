@@ -176,16 +176,28 @@ pub(crate) fn capture_provider_selection(
             )?)
         }
     };
+    let authored_provider = selection
+        .record_constants
+        .last()
+        .copied()
+        .filter(|&constant| {
+            typed
+                .const_declaration_by_symbol(constant)
+                .is_some_and(|declaration| {
+                    declaration.evaluated_record_conformance == provider.symbol
+                })
+        })
+        .unwrap_or(provider.symbol);
     Ok(RetainedProviderSelection {
         subject,
-        provider: anchor(provider.symbol).map_err(str::to_owned)?,
+        provider: anchor(authored_provider).map_err(str::to_owned)?,
         record_constants: selection
             .record_constants
             .iter()
             .copied()
             .map(anchor)
             .collect::<Result<_, _>>()?,
-        provider_identity: typed.normalized_hermetic_symbol_identity(provider.symbol)?,
+        provider_identity: typed.normalized_hermetic_symbol_identity(authored_provider)?,
         provider_application: captured(typed, provider)?,
         target: selection.target,
         composition_mode: selection.composition_mode,
@@ -223,6 +235,29 @@ fn rejoin_provider_selection(
             anchor.kind(),
         ))
     };
+    let first_record_constant = if let Some(first) = retained.record_constants.first() {
+        let constant = crate::source_symbols::rejoin_declaration(
+            &anchor_in_scope(program, first)?,
+            &program.symbols,
+            candidates
+                .at_span(&program.symbols, first.span())
+                .into_iter()
+                .filter(|&symbol| program.const_declaration_by_symbol(symbol).is_some()),
+        )
+        .map_err(missing)?;
+        let mut rejoin_accounting =
+            crate::compile_time_invocations::SourceCompletionAccounting::default();
+        super::evaluate_computed_provider_constants(
+            program,
+            scope,
+            &[constant],
+            &mut rejoin_accounting,
+        )
+        .map_err(|mut errors| errors.remove(0))?;
+        Some(constant)
+    } else {
+        None
+    };
     let mut rejoined = |program: &TypedTrees, anchor: &RetainedDeclaration, expected: &str| {
         crate::source_symbols::rejoin_declaration(
             &anchor_in_scope(program, anchor)?,
@@ -239,7 +274,19 @@ fn rejoin_provider_selection(
         )
         .map_err(missing)
     };
-    let provider = rejoined(program, &retained.provider, &retained.provider_identity)?;
+    let rejoined_provider = rejoined(program, &retained.provider, &retained.provider_identity)?;
+    let provider = if retained.provider.kind() == symbols::SymbolKind::Const {
+        program
+            .const_declaration_by_symbol(rejoined_provider)
+            .map(|declaration| declaration.evaluated_record_conformance)
+            .filter(|symbol| symbol.is_valid())
+            .ok_or_else(|| {
+                Diagnostic::error("retained computed provider constant lost its checked record")
+                    .with_refusal_kind(DriverRefusalKind::RetainedApplicationMismatch)
+            })?
+    } else {
+        rejoined_provider
+    };
     let named = |program: &TypedTrees, symbol| {
         identity(
             ProviderPlanningContext::new(program, scope),
@@ -292,19 +339,7 @@ fn rejoin_provider_selection(
             named(program, symbol)
         }
     };
-    let record = if let Some(first) = retained.record_constants.first() {
-        crate::source_symbols::rejoin_declaration(
-            &anchor_in_scope(program, first)?,
-            &program.symbols,
-            candidates
-                .at_span(&program.symbols, first.span())
-                .into_iter()
-                .filter(|&symbol| program.const_declaration_by_symbol(symbol).is_some()),
-        )
-        .map_err(missing)?
-    } else {
-        provider
-    };
+    let record = first_record_constant.unwrap_or(provider);
     let mut provider_identity = named(program, record);
     if let Some(application) = &retained.provider_application {
         applied(

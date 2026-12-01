@@ -63,6 +63,10 @@ impl ConstantReaches {
         Self { rows }
     }
 
+    pub(super) fn rows(&self) -> &[(SymbolHandle, Vec<SymbolHandle>)] {
+        &self.rows
+    }
+
     fn of(&self, constant: SymbolHandle) -> Option<&[SymbolHandle]> {
         self.rows
             .binary_search_by_key(&key(constant), |(constant, _)| key(*constant))
@@ -303,6 +307,7 @@ pub fn validate_constant_evaluations(
             // every expression its initializer reaches are compared exactly.
             let reached = reaches
                 .of(constant.symbol)
+                .or_else(|| accounting.constant_reach(constant.symbol))
                 .ok_or("constant receipt has no recorded reach")?;
             reached_declarations_unchanged(source, program, reached)?;
             let original = source
@@ -311,6 +316,9 @@ pub fn validate_constant_evaluations(
             let mut retained = original.clone();
             retained.materialized_initializer = constant.materialized_initializer;
             retained.evaluated_value = constant.evaluated_value.clone();
+            if !original.evaluated_record_conformance.is_valid() {
+                retained.evaluated_record_conformance = constant.evaluated_record_conformance;
+            }
             if &retained != constant {
                 return Err("constant receipt belongs to another initializer request".into());
             }
@@ -557,11 +565,44 @@ fn decode_snapshot(
         // A callable leaf keeps the exact declaration its value selected.
         // Materialization resolves that identity back to one source machine
         // and the reader checks the selection against the carrier.
-        TypeReferenceNode::Callable { .. } => {
-            let BuildTimeValue::StaticCallable { owner, callable } = value else {
+        TypeReferenceNode::Callable { contract } => {
+            let BuildTimeValue::StaticCallable {
+                owner,
+                callable,
+                requirement,
+            } = value
+            else {
                 return Err(
                     "constant result is not a selection of its declared callable type".into(),
                 );
+            };
+            let expected_symbol = program
+                .runtime_callable_contract(*contract)
+                .signature
+                .symbol;
+            let canonical_requirement = if let Some((owner_trait, signature)) =
+                program.trait_machine_signature(expected_symbol)
+            {
+                let expected_origin = program
+                    .runtime_callable_index_identity(
+                        *contract,
+                        crate::source_state::type_identity::IndexIdentityArgument::Subject(
+                            expected_symbol,
+                        ),
+                        &[],
+                    )
+                    .map_err(|reason| {
+                        format!("constant callable requirement identity: {reason}")
+                    })?;
+                if requirement.as_deref() != Some(expected_origin.as_str()) {
+                    return Err(
+                        "constant callable result is not bound to its declared trait requirement"
+                            .into(),
+                    );
+                }
+                Some(program.trait_requirement_callable_identity_text(owner_trait, signature))
+            } else {
+                requirement.clone()
             };
             return Ok(DecodedCanonicalConstValue::StaticCallable {
                 declaration:
@@ -569,7 +610,7 @@ fn decode_snapshot(
                         owner, callable,
                     ),
                 application: None,
-                requirement: None,
+                requirement: canonical_requirement,
             });
         }
         _ => return Err(unsupported()),

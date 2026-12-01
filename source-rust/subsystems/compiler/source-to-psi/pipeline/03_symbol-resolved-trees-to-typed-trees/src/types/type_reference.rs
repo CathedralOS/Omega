@@ -368,6 +368,9 @@ pub(super) fn retain_operation_record(
         symbol,
         name: crate::lowerer::name::lower_name(&owner.name),
         is_public: owner.is_public,
+        properties: typed::data::DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
         type_parameters,
         ..Default::default()
     };

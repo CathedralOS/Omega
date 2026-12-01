@@ -1,8 +1,117 @@
 //! Resolve the record chosen by Build against the selected slot application.
 
 use super::{ProviderPlanningContext, ProviderSelectionIdentity, identity};
+use crate::declaration_selection::{
+    BuildOperation, ExecutedProductSelection, ProductDeclarationRequest, ProductOperandRole,
+};
+use crate::source_state::TypedTrees;
+use crate::source_state::product_operand::ProductDeclarationLookup;
 use diagnostics::{Diagnostic, DriverRefusalKind};
+use std::sync::Arc;
 use symbols::SymbolHandle;
+
+/// Evaluate any computed operation-record constants referenced as Build
+/// providers and materialize each evaluated record as its checked conformance.
+pub(crate) fn evaluate_computed_provider_constants(
+    typed: &mut TypedTrees,
+    scope: source_provenance::DependencyScope,
+    candidates: &[SymbolHandle],
+    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
+) -> Result<(), Vec<Diagnostic>> {
+    let mut pending = Vec::new();
+    for &candidate in candidates {
+        if let Some(terminal) = typed.pending_computed_record_constant(candidate)
+            && !pending.contains(&terminal)
+        {
+            pending.push(terminal);
+        }
+    }
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let to_evaluate = pending
+        .iter()
+        .copied()
+        .filter(|&symbol| {
+            typed
+                .const_declaration_by_symbol(symbol)
+                .is_some_and(|constant| constant.evaluated_value.is_none())
+        })
+        .collect::<Vec<_>>();
+    if !to_evaluate.is_empty() {
+        let mut timings = crate::CompileTimings::default();
+        crate::compile_time_invocations::evaluate_demanded_values_with_timings(
+            typed,
+            &crate::compile_time_invocations::ValueDemand {
+                compilation: lowered_source_publication::Compilation {
+                    declaration_metadata: &[],
+                    entries: &[],
+                    subjects: &[],
+                    purpose: scope,
+                    selected: &to_evaluate,
+                    bindings: &[],
+                    calling: None,
+                    providers: None,
+                    supplies: &[],
+                },
+                layout_scopes: &[],
+                constant_providers: Default::default(),
+                authority: None,
+                source_consent: None,
+            },
+            accounting,
+            &mut timings,
+        )?;
+    }
+    for symbol in pending {
+        typed
+            .materialize_evaluated_record_conformance(symbol)
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+                ]
+            })?;
+    }
+    Ok(())
+}
+
+/// Collect and evaluate any computed provider constants named by `declared` or
+/// `executed` Build requests of `operation`.
+pub(crate) fn evaluate_provider_request_constants(
+    typed: &mut TypedTrees,
+    scope: source_provenance::DependencyScope,
+    declared: &[Arc<ProductDeclarationRequest>],
+    executed: &[ExecutedProductSelection],
+    operation: BuildOperation,
+    accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
+) -> Result<(), Vec<Diagnostic>> {
+    let requests = declared
+        .iter()
+        .map(Arc::as_ref)
+        .chain(executed.iter().map(|event| event.request.as_ref()))
+        .filter(|request| request.operation == operation);
+    let candidates = {
+        let declarations = ProductDeclarationLookup::new(typed, &[ProductOperandRole::Provider]);
+        let mut candidates = Vec::new();
+        for request in requests {
+            let Some(operand) = request.operands.get(1) else {
+                continue;
+            };
+            if let Some(symbol) = declarations.resolve(
+                &operand.path,
+                operand.source_span,
+                ProductOperandRole::Provider,
+            ) && typed.const_declaration_by_symbol(symbol).is_some()
+                && !candidates.contains(&symbol)
+            {
+                candidates.push(symbol);
+            }
+        }
+        candidates
+    };
+    evaluate_computed_provider_constants(typed, scope, &candidates, accounting)
+}
 
 pub(super) fn for_slot(
     context: ProviderPlanningContext<'_>,
