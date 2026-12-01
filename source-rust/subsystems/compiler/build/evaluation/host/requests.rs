@@ -852,8 +852,8 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
             Operation::AddBinding => (0, 3),
             Operation::ExtendReach | Operation::ExtendWorkspace => (0, 3),
             Operation::RemapDirectory => (0, 4),
-            Operation::PathDependency | Operation::BundledDependency => (1, 4),
-            Operation::GitDependency => (2, 6),
+            Operation::PathDependency | Operation::BundledDependency => (1, 5),
+            Operation::GitDependency => (2, 7),
             Operation::InheritNetwork
             | Operation::ConfigureTestFixture
             | Operation::ConfigureTestEngine
@@ -952,16 +952,17 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         }
         let (options, delegated_filesystem) = match call.action {
             Operation::PathDependency | Operation::BundledDependency | Operation::GitDependency => {
+                let len = structural_arguments.len();
                 let opts = self.host.options.get(
                     structural_arguments
-                        .get(1)
+                        .get(len.wrapping_sub(2))
                         .ok_or_else(|| refuse("Build dependency lost its registration options"))?,
                 )?;
                 let fs = self
                     .host
                     .filesystem
                     .resolve_delegated_filesystem(
-                        structural_arguments.get(2).ok_or_else(|| {
+                        structural_arguments.get(len.wrapping_sub(1)).ok_or_else(|| {
                             refuse("Build dependency lost its delegated filesystem")
                         })?,
                     )
