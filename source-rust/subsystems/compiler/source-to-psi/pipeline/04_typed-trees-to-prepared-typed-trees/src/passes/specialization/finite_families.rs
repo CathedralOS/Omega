@@ -428,6 +428,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     rc.callee = member_expr;
                     rc.contract = info.row_contracts[row_index];
                 }
+                call.authored_machine_application = Default::default();
                 call.machine_arguments = Box::default();
             }
             CallDispatchKind::RuntimeValues(index_exprs) => {
@@ -450,6 +451,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 call.runtime_call = None;
                 call.target_symbol = dispatch_symbol;
                 call.target = dispatch_name;
+                call.authored_machine_application = Default::default();
                 call.machine_arguments = Box::default();
                 call.arguments = args_span;
             }
@@ -491,6 +493,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     rc.callee = member_expr;
                     rc.contract = info.row_contracts[row_index];
                 }
+                call.authored_machine_application = Default::default();
                 call.machine_arguments = Box::default();
             }
             CallDispatchKind::RuntimeValues(index_exprs) => {
@@ -512,6 +515,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 call.runtime_call = None;
                 call.target_symbol = dispatch_symbol;
                 call.target = dispatch_name;
+                call.authored_machine_application = Default::default();
                 call.machine_arguments = Box::default();
                 call.arguments = args_span;
             }

@@ -365,7 +365,7 @@ impl crate::source_state::TypedTrees {
                     || call.static_machine_parameter.is_valid()
                     || call.receiver.is_valid()
                     || call.static_requirement_dispatch.is_some()
-                    || call.authored_machine_application.is_valid()
+                    || (!is_finite_family && call.authored_machine_application.is_valid())
                     || call.requirement_application.is_valid()
                     || (!is_finite_family && !call.machine_arguments.is_empty())
                 {
