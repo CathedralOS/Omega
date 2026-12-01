@@ -102,10 +102,11 @@ impl<'t> Program<'t> {
         {
             self.static_argument_selections(id, argument)?;
         }
+        let application_handle = application;
         let application = self
             .typed
             .expression_table
-            .static_machine_application(application);
+            .static_machine_application(application_handle);
         // Stage 04 closes a static application by generating the machine it
         // selects: the call then targets that generated machine, whose
         // retained application records the declaration registered. Such a
@@ -132,7 +133,32 @@ impl<'t> Program<'t> {
             return unserved("static application bindings");
         }
         if !application.lifetime_bindings.is_empty() {
-            return unserved("static application lifetime bindings");
+            let lifetime_owner = match self.typed.symbols.get(target).kind {
+                SymbolKind::State => self.typed.symbols.get(target).parent,
+                SymbolKind::Machine => target,
+                _ => SymbolHandle::invalid(),
+            };
+            let lifetime_bindings = self
+                .typed
+                .expression_table
+                .static_machine_application_lifetimes(application_handle);
+            let closed_lifetime_only =
+                self.typed
+                    .machine_by_symbol(lifetime_owner)
+                    .is_some_and(|machine| {
+                        self.typed.machine_type_parameters(machine).is_empty()
+                            && lifetime_bindings.len() == machine.lifetime_parameters.len()
+                            && lifetime_bindings
+                                .iter()
+                                .zip(machine.lifetime_parameters.iter())
+                                .all(|(binding, param)| {
+                                    binding.parameter.as_str() == param.as_str()
+                                        && !binding.argument.as_str().is_empty()
+                                })
+                    });
+            if !closed_lifetime_only {
+                return unserved("static application lifetime bindings");
+            }
         }
         if application.conformance_selection.is_some() {
             return unserved("static application conformance");

@@ -23,7 +23,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Qualify migrated [range-contract customers](wiki/drafts/designs/range_suffix_migration.md) with their original results, including the filesystem programs under **FILESYSTEM-PLATFORM-SERVICES**.
 
 - **STATIC-MACHINE-MIGRATION.** (covers **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**, **TRAIT-IMPLEMENTATION-SOURCE-MIGRATION**) Finish static machines, implementations, `dropped by` and [callback reach](wiki/drafts/designs/deferred_callback_reach.md).
-  - Finish const-expression closure, package projection, calling policies and Omega-written frontend evidence-binder parity.
+  - Finish const-expression closure, package projection, and applied generic implementation arguments (including record const parameters).
   - Qualify `positional_implementation_binder`/`open_const_implementation`/`open_record_const_implementation`/`named_conformance_dispatch`/`generic_calling_policy`/`domain_selected_cleanup` on all hosts.
   - Keep live loans and their backing valid across suspension.
 

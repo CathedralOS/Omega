@@ -389,22 +389,22 @@ fn ordinary_suspension_preserves_field_borrow_outstanding_return_and_single_init
 
     let source = r"
 boundary trait Gate {
-    machine init() -> u8 reaches none crashes none;
-    machine wait_value() -> u8 reaches none crashes none suspends;
+    machine init() -> u8 reaches none;
+    machine wait_value() -> u8 reaches none suspends?;
 }
 data Gauge { amount: u8; neighbor: u8; }
 machine initial() -> Gauge reaches Gate invokes Gate {
     let amount: u8 = Gate::init();
     Gauge { amount: amount, neighbor: 19 }
 }
-machine later() -> u8 reaches Gate invokes Gate suspends {
-    let value: u8 = suspend Gate::wait_value();
+machine later() -> u8 reaches Gate invokes Gate suspends? {
+    let value: u8 = suspends? Gate::wait_value();
     value
 }
-machine main() -> bool reaches Gate invokes Gate suspends {
+machine main() -> bool reaches Gate invokes Gate suspends? {
     let mutable gauge: Gauge = initial();
     let held: @mutable u8 = @mutable gauge.amount;
-    let value: u8 = suspend later();
+    let value: u8 = suspends? later();
     let initial_amount: u8 = $held;
     $held = value;
     initial_amount == 3 && gauge.amount == 7 && gauge.neighbor == 19
@@ -565,7 +565,7 @@ fn readiness_pause_without_checked_suspension_crossing_is_refused() {
     }
 
     let source = r"
-boundary trait Gate { machine init() -> u8 reaches none crashes none; }
+boundary trait Gate { machine init() -> u8 reaches none; }
 machine main() -> u8 reaches Gate invokes Gate { Gate::init() }";
     let checked = accepted(source).publish_invocation().unwrap();
     let program = TerminalProgram::borrow(checked.artifact.view()).unwrap();
@@ -1255,6 +1255,97 @@ machine main(left: @Cell, right: @Cell) -> bool suspends? {
     plan.loans.occurrences.get_mut(first).backing =
         plan.loans.occurrences.get(second).backing.clone();
     plan.loans.occurrences.get_mut(second).backing = first_backing;
+    let site = lowered
+        .module
+        .execution
+        .suspension_call_sites
+        .iter_mut()
+        .find(|site| site.crossing == plan.crossing)
+        .unwrap();
+    site.frontier_commitment =
+        terminal_psi::suspension_frontier_commitment(&lowered.module.identities, plan);
+    let refused = crate::operational::judge(&lowered).unwrap_err();
+    assert_eq!(
+        refused.detail,
+        "a suspension plan is not the live frontier of its call"
+    );
+}
+
+#[test]
+fn equally_typed_live_mutable_borrows_retain_their_own_referents() {
+    use terminal_psi::{
+        StructuralAccess, TerminalSuspensionLoanBacking, TerminalSuspensionPlace,
+        TerminalSuspensionStorage, TerminalSuspensionValueLoans,
+    };
+
+    let source = r#"
+data Cell { mark: u32; }
+public machine may_wait() -> u32 suspends? { 7u32 }
+machine main(left: @mutable Cell, right: @mutable Cell) -> bool suspends? {
+    let answer: u32 = suspends? may_wait();
+    left.mark = answer;
+    right.mark = answer;
+    left.mark == right.mark
+}
+"#;
+    let mut lowered = invocation(source).unwrap();
+    crate::operational::judge(&lowered).expect("exact incoming mutable referents");
+    let (index, plan) = lowered
+        .module
+        .execution
+        .suspension_call_plans
+        .iter()
+        .enumerate()
+        .find(|(_, plan)| {
+            plan.live_values
+                .iter()
+                .filter(|row| {
+                    row.storage == TerminalSuspensionStorage::Parameter
+                        && matches!(row.place, TerminalSuspensionPlace::Structural(_))
+                })
+                .count()
+                == 2
+        })
+        .expect("both entry mutable borrows live across the wait");
+    let machine = lowered
+        .module
+        .machines
+        .iter()
+        .find(|body| body.operation(plan.operation).is_some())
+        .unwrap();
+    let [first, second] = machine.structural_parameters.as_slice() else {
+        panic!("two mutable record parameters")
+    };
+    let [first_link, second_link] = [first, second].map(|parameter| {
+        let row = plan
+            .live_values
+            .iter()
+            .find(|row| {
+                matches!(&row.place, TerminalSuspensionPlace::Structural(arg) if arg.place == parameter.place)
+            })
+            .unwrap();
+        let TerminalSuspensionValueLoans::Retained { links } = row.loans else {
+            panic!("missing incoming mutable loan: {row:?}")
+        };
+        let [link] = plan.loans.value_links.span_or_empty(links) else {
+            panic!("expected a single ingress loan")
+        };
+        let occurrence = plan.loans.occurrences.get(*link);
+        assert_eq!(occurrence.access, StructuralAccess::MutableBorrow);
+        let TerminalSuspensionLoanBacking::IncomingReferent { argument } = &occurrence.backing
+        else {
+            panic!("lost incoming mutable referent")
+        };
+        assert_eq!(argument.place, parameter.place);
+        assert_eq!(argument.access, StructuralAccess::MutableBorrow);
+        assert!(argument.path.is_empty());
+        *link
+    });
+    let plan = &mut lowered.module.execution.suspension_call_plans[index];
+    let first_backing = plan.loans.occurrences.get(first_link).backing.clone();
+    plan.loans.occurrences.get_mut(first_link).backing =
+        plan.loans.occurrences.get(second_link).backing.clone();
+    plan.loans.occurrences.get_mut(second_link).backing = first_backing;
     let site = lowered
         .module
         .execution
