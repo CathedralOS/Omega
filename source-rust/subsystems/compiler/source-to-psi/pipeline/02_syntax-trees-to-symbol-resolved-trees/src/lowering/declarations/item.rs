@@ -292,10 +292,17 @@ fn lower_item_with_exposure(
                     lowerer.constant_selection.as_ref().ok_or_else(|| {
                         Diagnostic::error("initializer preparation lost its declaration selector")
                             .with_source_span(definition.name.source_span())
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid,
+                            )
                     })?,
                 )
                 .map_err(|reason| {
-                    Diagnostic::error(reason).with_source_span(definition.name.source_span())
+                    Diagnostic::error(reason)
+                        .with_source_span(definition.name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid,
+                        )
                 })?
                 .is_empty();
             if lowerer.const_resolution_mode == ConstResolutionMode::Complete {
@@ -332,6 +339,9 @@ fn lower_item_with_exposure(
                             crate::constants::semantic_const_name(syntax_trees, definition),
                         ))
                         .with_source_span(definition.name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ConstantEvaluationInvalid,
+                        )
                     })?,
                 )
             } else {

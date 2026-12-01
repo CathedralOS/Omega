@@ -190,6 +190,7 @@ fn lower_type_reference_contents(
                         "failed to retain normalized builtin operator: {error:?}"
                     ))
                     .with_source_span(*reference)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
                 })?;
             lowerer
                 .symbol_resolved_trees
@@ -203,6 +204,7 @@ fn lower_type_reference_contents(
                         "failed to finalize normalized builtin operator: {error:?}"
                     ))
                     .with_source_span(*reference)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
                 })?;
         }
     }
@@ -231,7 +233,10 @@ fn lower_type_reference_contents(
         );
         let input = syntax_type_references(syntax_trees)
             .supplied_operand_owner(type_reference)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+            })?;
         let owner = crate::lowering::operand_owners::retain(lowerer, input);
         lowered.retain_supplied_operand_owner(owner);
         lowered
@@ -287,7 +292,10 @@ fn lower_alias_application(
     let owner = syntax
         .type_references
         .supplied_operand_owner(reference)
-        .map_err(Diagnostic::error)?;
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+        })?;
     let supplied_operand_owner = crate::lowering::operand_owners::retain(lowerer, owner);
     Ok(TypeReference::Generic(GenericTypeReference {
         storage: GenericTypeReferenceStorage {
@@ -317,9 +325,10 @@ pub(crate) fn lower_generic_application_origin(
         syntax_trees.type_references.type_reference(origin),
         TypeReferenceNode::Generic { .. }
     ) {
-        return Err(Diagnostic::error(
-            "generic instance origin must retain a generic application",
-        ));
+        return Err(
+            Diagnostic::error("generic instance origin must retain a generic application")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+        );
     }
     lower_type_reference_node(lowerer, syntax_trees, origin)
 }
@@ -359,6 +368,7 @@ fn lower_package_arguments<'a>(
         .ok_or_else(|| {
             Diagnostic::error("a named opening requires a selected package declaration")
                 .with_source_span(base_name.source_span())
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPackageOpening)
         })?;
     let positions = package_opening_positions(syntax, base_name, &formals, supplied)?;
     let openings = lowerer
@@ -459,7 +469,8 @@ fn lower_type_reference_node(
         TypeReferenceNode::ConstructorCarrier(_) | TypeReferenceNode::StaticSelection(_) => {
             Err(Diagnostic::error(
                 "a scoped type selection must resolve to an admitted declared type before typed lowering",
-            ))
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConstructorApplication))
         }
         TypeReferenceNode::ConstExpression(expression) => {
             let expression = lower_expression_into_table(lowerer, syntax_trees, *expression)?;
@@ -520,12 +531,16 @@ fn lower_type_reference_node(
         TypeReferenceNode::SomeOpening(name) => Err(Diagnostic::error(
             "a named opening must refer to the package value's declared `some` position",
         )
-        .with_source_span(name.source_span())),
+        .with_source_span(name.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPackageOpening)),
         TypeReferenceNode::Unit => Ok(TypeReference::Unit),
     }?;
     let input = syntax_type_references(syntax_trees)
         .supplied_operand_owner(type_reference)
-        .map_err(Diagnostic::error)?;
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+        })?;
     let owner = crate::lowering::operand_owners::retain(lowerer, input);
     lowered.retain_supplied_operand_owner(owner);
     Ok(lowered)
@@ -550,6 +565,9 @@ pub(crate) fn lower_fixed_array_length(
                     |_| {
                         Diagnostic::error("array extent must be a nonnegative host-sized integer")
                             .with_source_span(name.source_span())
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidArrayExtent,
+                            )
                     },
                 )?)
             } else {

@@ -249,13 +249,17 @@ pub(crate) fn packages_diagnostic(
     request.sources = Some(Arc::new(sources));
     let resolved =
         crate::resolution::test_support::resolve_complete(request).map_err(|errors| {
-            diagnostics::Diagnostic::error(
-                errors
-                    .into_iter()
-                    .map(|error| error.message)
-                    .collect::<Vec<_>>()
-                    .join("; "),
-            )
+            if errors.len() == 1 {
+                errors.into_iter().next().unwrap()
+            } else {
+                diagnostics::Diagnostic::error(
+                    errors
+                        .into_iter()
+                        .map(|error| error.message)
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                )
+            }
         })?;
     crate::lower_symbol_resolved_trees(&resolved)
 }
@@ -1335,25 +1339,30 @@ fn duplicate_shapes_across_owning_modules_reject_without_a_use() {
         "use units/domains.omg as units; {}",
         OPERATOR.replace("Distance::add", "Distance::another")
     );
-    let error = checked(&[
+    let error = checked_diagnostic(&[
         ("units/domains.omg", DOMAIN),
         ("first/operator.omg", &first),
         ("second/operator.omg", &second),
     ])
     .err()
     .unwrap();
-    assert!(error.contains("same owner and operand shape"), "{error}");
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::ResolutionRefusalKind::DuplicateOperatorBinding.into()),
+        "{error:?}"
+    );
 }
 
 #[test]
 fn a_domain_home_must_participate_in_the_operand_tuple() {
     let declaration = "use units/domains.omg as units; machine + |units|::Distance::add(left: u32, right: u32) -> u32 { left +% right }";
-    let error = checked(&[("units/domains.omg", DOMAIN), ("main.omg", declaration)])
+    let error = checked_diagnostic(&[("units/domains.omg", DOMAIN), ("main.omg", declaration)])
         .err()
         .unwrap();
-    assert!(
-        error.contains("no operand carries its home domain"),
-        "{error}"
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::ResolutionRefusalKind::MissingOperatorDomainHome.into()),
+        "{error:?}"
     );
 }
 

@@ -97,6 +97,7 @@ impl RuntimeCallableScopes {
         for &(contract, scope) in &self.pending {
             let owner = self.scopes[scope.0].owner.ok_or_else(|| {
                 Diagnostic::error("runtime callable contract lost its declaration scope")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
             })?;
             let owner = owner.symbol(program)?;
             let contract = program
@@ -107,7 +108,8 @@ impl RuntimeCallableScopes {
             if contract.lexical_owner.is_valid() {
                 return Err(Diagnostic::error(
                     "runtime callable contract already has a lexical declaration owner",
-                ));
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
             }
             contract.lexical_owner = owner;
         }
@@ -148,7 +150,8 @@ impl CallableScopeOwner {
         if !symbol.is_valid() {
             return Err(Diagnostic::error(
                 "runtime callable contract's supplying declaration has no symbol",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
         Ok(symbol)
     }

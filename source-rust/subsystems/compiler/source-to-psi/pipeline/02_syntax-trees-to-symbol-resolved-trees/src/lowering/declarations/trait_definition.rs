@@ -171,7 +171,8 @@ pub(in crate::lowering) fn lower_trait_requirement_node(
         _ => {
             return Err(Diagnostic::error(
                 "expected a named declaration, optionally with static arguments",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidRequirementReference));
         }
     };
     Ok(TraitRequirement {

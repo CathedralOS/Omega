@@ -475,6 +475,7 @@ pub(crate) fn lower_machine_signature_contracts(
         .map(|handle| lowerer.symbol_resolved_trees.machine_state(handle))
         .ok_or_else(|| {
             Diagnostic::error("outcome-specific ensures requires a machine result state")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures)
         })?;
     let result_data_name = match root_state.return_type.as_ref() {
         Some(TypeReference::Named { name, .. }) => name,
@@ -482,7 +483,8 @@ pub(crate) fn lower_machine_signature_contracts(
         _ => {
             return Err(Diagnostic::error(
                 "outcome-specific ensures requires a declared nominal sum result type",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures));
         }
     };
     let data = lowerer
@@ -503,6 +505,7 @@ pub(crate) fn lower_machine_signature_contracts(
             Diagnostic::error(
                 "outcome-specific ensures result does not resolve to a declared data sum",
             )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures)
         })?;
     let variants = lowerer
         .symbol_resolved_trees
@@ -517,7 +520,8 @@ pub(crate) fn lower_machine_signature_contracts(
         return Err(Diagnostic::error(format!(
             "outcome-specific ensures requires a sum result; `{}` declares no cases",
             data.name
-        )));
+        ))
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures));
     }
     let result_sum = ResultSumContractContext {
         data_name: data.name.to_string(),
@@ -547,13 +551,15 @@ fn lower_signature_contracts_with_result_sum(
                 let Some(result_sum) = result_sum else {
                     return Err(Diagnostic::error(
                         "outcome-specific ensures is admitted only on a top-level machine result",
-                    ));
+                    )
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures));
                 };
                 let members = syntax_trees.items.identifier_path_members(*result_case);
                 let [result_name, case_name] = members else {
                     return Err(Diagnostic::error(
                         "outcome-specific ensures requires the exact path `Result::Case`",
-                    ));
+                    )
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures));
                 };
                 if result_name.as_str(syntax_trees) != result_sum.data_name.as_str() {
                     return Err(Diagnostic::error(format!(
@@ -561,7 +567,8 @@ fn lower_signature_contracts_with_result_sum(
                         result_sum.data_name,
                         result_name = result_name.as_str(syntax_trees),
                         case_name = case_name.as_str(syntax_trees)
-                    )));
+                    ))
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures));
                 }
                 let result_case_name = result_sum
                 .variants
@@ -573,6 +580,7 @@ fn lower_signature_contracts_with_result_sum(
                         "outcome-specific ensures names unknown case `{case_name}` of declared result sum `{}`",
                         result_sum.data_name
                     , case_name = case_name.as_str(syntax_trees)))
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidOutcomeEnsures)
                 })?;
                 (
                     SignatureContractKind::EnsuresForResultCase {

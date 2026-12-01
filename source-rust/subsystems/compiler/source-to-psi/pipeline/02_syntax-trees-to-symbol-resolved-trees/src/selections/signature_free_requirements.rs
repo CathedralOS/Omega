@@ -311,10 +311,13 @@ pub(crate) fn validate_signature_free_requirement_compatibility(
             "declaring trait `{trait_name}` overloads requirement `{requirement}`; this is a source-compatibility break for signature-free requirement references"
         ))
         .with_source_span(span)
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidRequirementReference)
     })
     .collect::<Vec<_>>();
     diagnostics.extend(uses.into_iter().map(|use_site| {
-        diagnostics::Diagnostic::error(use_site.message).with_source_span(use_site.use_span)
+        diagnostics::Diagnostic::error(use_site.message)
+            .with_source_span(use_site.use_span)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidRequirementReference)
     }));
     diagnostics
 }
@@ -412,7 +415,10 @@ pub(super) fn bind_reflected_requirement_paths(
                     "callable description `{}` must name one exact requirement without an overload signature",
                     members.joined_path()
                 ))
-                .with_source_span(table.source_span(operand)));
+                .with_source_span(table.source_span(operand))
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidRequirementReference,
+                ));
             }
             Err(_) => continue,
         };
@@ -424,7 +430,8 @@ pub(super) fn bind_reflected_requirement_paths(
             return Err(diagnostics::Diagnostic::error(
                 "the reflected requirement is missing its qualified declaration owners",
             )
-            .with_source_span(table.source_span(operand)));
+            .with_source_span(table.source_span(operand))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
         let table = &mut program.tables.bodies.expressions;
         if let ExpressionNode::Name(path) = table.expression_mut(operand) {

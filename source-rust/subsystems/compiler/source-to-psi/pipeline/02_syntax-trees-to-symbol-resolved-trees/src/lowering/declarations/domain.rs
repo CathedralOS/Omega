@@ -54,7 +54,10 @@ pub(crate) fn lower_domain_definition(
         .and_then(|sources| sources.get(domain.name.source_span().source_id))
         .map(|file| file.directory_namespace())
         .transpose()
-        .map_err(Diagnostic::error)?
+        .map_err(|reason| {
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidImport)
+        })?
         .filter(|parts| !parts.is_empty())
         .map(|parts| parts.join("::"))
         .map(|module| format!("{module}::{}", domain.name.as_str(syntax_trees)))
@@ -66,6 +69,7 @@ pub(crate) fn lower_domain_definition(
             sources.file_at(domain.name.source_span()).ok_or_else(|| {
                 Diagnostic::error("domain declaration is missing its checked source owner")
                     .with_source_span(domain.name.source_span())
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
             })
         })
         .transpose()?;
@@ -90,7 +94,10 @@ pub(crate) fn lower_domain_definition(
         } else if owner.origin == source_admission::SourceOrigin::Toolchain {
             semantic_identity = format!("toolchain:{scope}::{semantic_identity}");
         } else if owner.origin == source_admission::SourceOrigin::ToolchainLibrary {
-            let filename = owner.logical_filename().map_err(Diagnostic::error)?;
+            let filename = owner.logical_filename().map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidImport)
+            })?;
             let name = domain.name.as_str(syntax_trees);
             semantic_identity = format!("toolchain-library:{scope}:{filename}::{name}");
         } else if owner.origin == source_admission::SourceOrigin::ToolchainContract {

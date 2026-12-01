@@ -348,6 +348,7 @@ pub(crate) fn lower_type_parameters(
                         "machine parameter `{}` reached symbol resolution without its mandatory `requires machine` contract",
                         parameter.name.as_str(syntax_trees)
                     ))
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
                 })?;
                 match contract {
                     syntax::item::MachineParameterContract::Inferred => (
@@ -404,6 +405,7 @@ pub(crate) fn lower_type_parameters(
                         "proposition parameter `{}` reached symbol resolution without its mandatory authored signature",
                         parameter.name.as_str(syntax_trees)
                     ))
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
                 })?;
                 (
                     TypeParameterKind::Proposition {

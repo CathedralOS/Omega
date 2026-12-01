@@ -329,9 +329,12 @@ pub(crate) fn assign_declarations(
         )?,
         Some((roots, storage)) => {
             let sources = lowerer.sources.take().ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "seeded symbol resolution requires retained source custody",
-                )]
+                vec![
+                    Diagnostic::error("seeded symbol resolution requires retained source custody")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
+                ]
             })?;
             assign_symbols_against_resolved_base(
                 &mut lowerer.symbol_resolved_trees,

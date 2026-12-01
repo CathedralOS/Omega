@@ -646,7 +646,9 @@ fn argument_type(
 }
 
 fn error(source: SourceSpan, message: impl Into<String>) -> Diagnostic {
-    Diagnostic::error(message).with_source_span(source)
+    Diagnostic::error(message)
+        .with_source_span(source)
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::CallableTypeInvalid)
 }
 
 /*

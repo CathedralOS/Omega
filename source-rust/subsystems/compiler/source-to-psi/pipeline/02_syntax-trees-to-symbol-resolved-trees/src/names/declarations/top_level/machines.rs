@@ -55,9 +55,14 @@ pub(in crate::names) fn assign_machine_symbols(
                 };
                 let declaration = next_child_of_kind(&mut children, symbols, kind);
                 if parameter.symbol.is_valid() && parameter.symbol != declaration {
-                    diagnostics.push(Diagnostic::error(
-                        "retained machine binder differs from its declaration child",
-                    ));
+                    diagnostics.push(
+                        Diagnostic::error(
+                            "retained machine binder differs from its declaration child",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
+                    );
                 } else {
                     parameter.symbol = declaration;
                 }
@@ -279,7 +284,10 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                             Diagnostic::error(format!(
                                 "machine satisfaction target `{path}` is an ordinary machine, not an explicit top-level `boundary requirement`"
                             ))
-                            .with_source_span(source_span),
+                            .with_source_span(source_span)
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidSatisfactionTarget,
+                            ),
                         );
                     }
                     false
@@ -304,7 +312,10 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                             Diagnostic::error(format!(
                                 "machine satisfaction target `{path}` names a transparent refinement — refinements bound existing conformance evidence, they are not satisfied directly"
                             ))
-                            .with_source_span(source_span),
+                            .with_source_span(source_span)
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidSatisfactionTarget,
+                            ),
                         );
                         conformance.symbol = SymbolHandle::invalid();
                     } else if !conformance.symbol.is_valid() && !names_operator {
@@ -312,7 +323,10 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                             Diagnostic::error(format!(
                                 "machine satisfaction target `{path}` does not resolve to an exact trait requirement or top-level `boundary requirement`"
                             ))
-                            .with_source_span(source_span),
+                            .with_source_span(source_span)
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidSatisfactionTarget,
+                            ),
                         );
                     }
                     conformance.symbol.is_valid()
@@ -451,7 +465,10 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                         Diagnostic::error(
                             "generic-data method has no unique authored template declaration",
                         )
-                        .with_source_span(origin.template_source.source_span()),
+                        .with_source_span(origin.template_source.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
                     );
                     None
                 }

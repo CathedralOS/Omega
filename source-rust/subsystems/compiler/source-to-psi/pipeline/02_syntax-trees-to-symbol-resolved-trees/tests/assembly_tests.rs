@@ -873,9 +873,10 @@ fn full_and_deferred_resolution_check_the_authored_instruction_catalog() {
         .expect_err("unknown instruction");
     for errors in [full, deferred] {
         assert!(
-            errors.iter().any(|error| error
-                .message
-                .contains("only known-contract instructions compile")),
+            errors.iter().any(|error| {
+                error.refusal_kind
+                    == Some(diagnostics::ResolutionRefusalKind::UnknownAssemblyMnemonic.into())
+            }),
             "{errors:?}"
         );
     }

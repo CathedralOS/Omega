@@ -105,7 +105,9 @@ pub(in crate::names) fn record_declaration_owners(
             let machine = match owned_conformance_realization(program, row) {
                 Ok(machine) => machine,
                 Err(reason) => {
-                    diagnostics.push(diagnostics::Diagnostic::error(reason));
+                    diagnostics.push(diagnostics::Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    ));
                     continue;
                 }
             };
@@ -113,9 +115,14 @@ pub(in crate::names) fn record_declaration_owners(
                 .iter()
                 .any(|(declaration, _)| *declaration == machine)
             {
-                diagnostics.push(diagnostics::Diagnostic::error(
-                    "owned conformance realization has ambiguous enclosing capture scope",
-                ));
+                diagnostics.push(
+                    diagnostics::Diagnostic::error(
+                        "owned conformance realization has ambiguous enclosing capture scope",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidConformanceMember,
+                    ),
+                );
             } else {
                 ownership.push((machine, conformance.symbol));
             }
@@ -127,7 +134,13 @@ pub(in crate::names) fn record_declaration_owners(
     for (declaration, owner) in ownership {
         symbols
             .record_declaration_owner(declaration, owner)
-            .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    diagnostics::Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    ),
+                ]
+            })?;
     }
     Ok(())
 }
@@ -186,14 +199,21 @@ impl DeclarationTypeScopes {
                 let machine = match owned_conformance_realization(program, row) {
                     Ok(machine) => machine,
                     Err(reason) => {
-                        diagnostics.push(diagnostics::Diagnostic::error(reason));
+                        diagnostics.push(diagnostics::Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ));
                         continue;
                     }
                 };
                 if owned.contains_key(&machine) {
-                    diagnostics.push(diagnostics::Diagnostic::error(
-                        "owned conformance realization has ambiguous enclosing capture scope",
-                    ));
+                    diagnostics.push(
+                        diagnostics::Diagnostic::error(
+                            "owned conformance realization has ambiguous enclosing capture scope",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConformanceMember,
+                        ),
+                    );
                     continue;
                 }
                 let implementation_parameters =

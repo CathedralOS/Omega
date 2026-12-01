@@ -481,9 +481,12 @@ pub(super) fn append_body_symbols(
                 .iter()
                 .any(|machine| machine.symbol == *selected)
     }) {
-        return Err(vec![diagnostics::Diagnostic::error(
-            "body symbol completion requires an existing machine declaration",
-        )]);
+        return Err(vec![
+            diagnostics::Diagnostic::error(
+                "body symbol completion requires an existing machine declaration",
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+        ]);
     }
     let selected = crate::resolver::SelectedMachines::new(selected_machines);
     let has_sources = program.symbols.source_files().next().is_some();
@@ -649,14 +652,18 @@ pub(super) fn bind_package_openings(
                 .any(|other| other.name.as_str() == opening.name.as_str())
             {
                 return Err(Diagnostic::error("duplicate name for a package opening")
-                    .with_source_span(opening.name.source_span()));
+                    .with_source_span(opening.name.source_span())
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::PackageOpeningNameConflict,
+                    ));
             }
             if opening.symbol.is_valid() {
                 if program.symbols.get(opening.symbol).parent != owner {
                     return Err(Diagnostic::error(
                         "package witness belongs to a different binding",
                     )
-                    .with_source_span(opening.name.source_span()));
+                    .with_source_span(opening.name.source_span())
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidPackageOpening));
                 }
                 continue;
             }
