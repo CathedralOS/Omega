@@ -27,7 +27,11 @@ impl PackagePolicyCallingPlan {
     }
 
     pub(crate) fn validate_canonical_structure(&self) -> Result<(), &'static str> {
-        if self.abi.requirement_identity != self.requirement.path {
+        if self.abi.requirement_identity != self.requirement.path
+            && !self
+                .requirement
+                .matches_callable_declaration(&self.abi.requirement_identity)
+        {
             return Err("calling ABI key changes its source-qualified requirement");
         }
         self.validate_structure()

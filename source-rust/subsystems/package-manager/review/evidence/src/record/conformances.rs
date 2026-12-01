@@ -2,8 +2,7 @@
 
 mod policy;
 
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use policy::PackagePolicyConformanceRow;
-pub(crate) use policy::{
+pub use policy::{
     PackagePolicyClosedConformanceApplication, PackagePolicyConformanceConstArgument,
+    PackagePolicyConformanceRow,
 };

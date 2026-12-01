@@ -9,26 +9,19 @@ use crate::record::{PackageReviewNominalIdentity, PackageReviewTypeIdentity};
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyClosedConformanceApplication {
-    pub(crate) declaration: PackageReviewNominalIdentity,
-    pub(crate) lifetime_arguments: Vec<u32>,
-    pub(crate) type_arguments: Vec<PackageReviewTypeIdentity>,
-    pub(crate) const_arguments: Vec<PackagePolicyConformanceConstArgument>,
-    pub(crate) machine_arguments: Vec<PackageReviewNominalIdentity>,
-    pub(crate) trait_identity: PackageReviewNominalIdentity,
-    pub(crate) trait_lifetime_arguments: Vec<u32>,
-    pub(crate) trait_arguments: Vec<PackageReviewTypeIdentity>,
-    pub(crate) rows: Vec<PackagePolicyConformanceRow>,
+    pub declaration: PackageReviewNominalIdentity,
+    pub lifetime_arguments: Vec<u32>,
+    pub type_arguments: Vec<PackageReviewTypeIdentity>,
+    pub const_arguments: Vec<PackagePolicyConformanceConstArgument>,
+    pub machine_arguments: Vec<PackageReviewNominalIdentity>,
+    pub trait_identity: PackageReviewNominalIdentity,
+    pub trait_lifetime_arguments: Vec<u32>,
+    pub trait_arguments: Vec<PackageReviewTypeIdentity>,
+    pub rows: Vec<PackagePolicyConformanceRow>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(
-    not(any(test, feature = "full-policy-recovery")),
-    expect(
-        dead_code,
-        reason = "only full policy recovery constructs these wire variants"
-    )
-)]
-pub(crate) enum PackagePolicyConformanceConstArgument {
+pub enum PackagePolicyConformanceConstArgument {
     Evaluated {
         parameter_carrier: PackageReviewTypeIdentity,
         declared_carrier: PackageReviewTypeIdentity,
@@ -46,11 +39,11 @@ pub(crate) enum PackagePolicyConformanceConstArgument {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PackagePolicyConformanceRow {
-    pub(crate) declaring_trait: PackageReviewNominalIdentity,
-    pub(crate) requirement: PackageReviewNominalIdentity,
-    pub(crate) realization_machine: PackageReviewNominalIdentity,
-    pub(crate) realization_state: PackageReviewNominalIdentity,
+pub struct PackagePolicyConformanceRow {
+    pub declaring_trait: PackageReviewNominalIdentity,
+    pub requirement: PackageReviewNominalIdentity,
+    pub realization_machine: PackageReviewNominalIdentity,
+    pub realization_state: PackageReviewNominalIdentity,
 }
 
 impl PackagePolicyConformanceRow {}

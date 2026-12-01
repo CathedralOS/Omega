@@ -5,20 +5,17 @@ mod policy;
 mod target;
 
 use crate::record::accessors::field_projection_accessors;
-pub(crate) use movement::{
-    PackageReviewBoundaryCallingPolicy, PackageReviewMachineRegister,
-    PackageReviewOpaqueRepresentationMovementRole, PackageReviewOpaqueRepresentationOccurrence,
-    PackageReviewOpaqueRepresentationPathElement,
-};
+pub(crate) use movement::{PackageReviewBoundaryCallingPolicy, PackageReviewMachineRegister};
 pub use movement::{
     PackageReviewBoundaryValueClass, PackageReviewBoundaryValueLocation,
     PackageReviewBoundaryValuePlacement, PackageReviewBoundaryValueShape,
-    PackageReviewIndirectPointerLocation, PackageReviewSystemVEightbyteClass,
+    PackageReviewIndirectPointerLocation, PackageReviewOpaqueRepresentationMovementRole,
+    PackageReviewOpaqueRepresentationOccurrence, PackageReviewOpaqueRepresentationPathElement,
+    PackageReviewSystemVEightbyteClass,
 };
-pub use policy::PackagePolicyRepresentation;
-pub(crate) use policy::{
-    PackagePolicyRepresentationAvailability, PackagePolicyRepresentationDemand,
-    PackagePolicyRepresentationSelection,
+pub use policy::{
+    PackagePolicyRepresentation, PackagePolicyRepresentationAvailability,
+    PackagePolicyRepresentationDemand, PackagePolicyRepresentationSelection,
 };
 pub use target::{
     PackageReviewRepresentationArchitecture, PackageReviewRepresentationObjectFormat,

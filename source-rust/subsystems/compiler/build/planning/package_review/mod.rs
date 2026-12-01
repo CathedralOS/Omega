@@ -8,7 +8,8 @@ mod provider_review;
 
 use authority_review::{authority, hosted_services, terminal_permissions};
 use declaration_review::{
-    callables, carried_types, contracts, declarations, numeric, services, telescope,
+    callables, carried_types, contracts, declarations, numeric, representations, services,
+    telescope,
 };
 use provider_review::{
     calling, native_bindings, provider_grants, provider_rows, providers, semantic_bindings,
