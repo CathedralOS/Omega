@@ -324,8 +324,8 @@ fn a_boundary_call_selects_its_structural_const_by_value() {
         data Storage [copy] { case Fixed; case Split; }
         const fixed_plan: Storage = Storage::Fixed;
         boundary trait Runtime {
-            machine register<T, machine Worker, const Plan: Storage>(value: T) -> T
-            requires machine Worker(value: T) -> T reaches none;
+            data WorkerFn<T> = machine(value: T) -> T reaches none;
+            machine register<T, const Worker: WorkerFn<T>, const Plan: Storage>(value: T) -> T
             ensures true reaches none;
         }
         machine worker(value: u32) -> u32 reaches none { value }
@@ -425,13 +425,12 @@ fn a_generic_boundary_caller_forwards_its_plan_and_checks_the_worker() {
     let source = r#"
         data Storage [copy] { case Fixed; case Split; }
         boundary trait Runtime {
-            machine register<T, machine Worker, const Plan: Storage>(value: T) -> T
-            requires machine Worker(value: T) -> T reaches none;
+            data WorkerFn<T> = machine(value: T) -> T reaches none;
+            machine register<T, const Worker: WorkerFn<T>, const Plan: Storage>(value: T) -> T
             ensures true reaches none;
         }
         machine worker(value: u32) -> u32 reaches none { value }
-        machine schedule<T, machine Candidate, const Plan: Storage>(value: T) -> T
-        requires machine Candidate(value: T) -> T reaches none;
+        machine schedule<T, const Candidate: WorkerFn<T>, const Plan: Storage>(value: T) -> T
         reaches Runtime invokes Runtime {
             Runtime::register::<T, Candidate, Plan>(value)
         }
@@ -481,8 +480,8 @@ fn a_generic_boundary_caller_forwards_its_plan_and_checks_the_worker() {
 fn a_boundary_call_checks_the_requested_machine_at_its_closed_contract() {
     let source = r#"
         boundary trait Runtime {
-            machine register<T, machine Worker>(value: T) -> T
-            requires machine Worker(value: T) -> T reaches none;
+            data WorkerFn<T> = machine(value: T) -> T reaches none;
+            machine register<T, const Worker: WorkerFn<T>>(value: T) -> T
             ensures true reaches none;
         }
         machine worker(value: u32) -> u32 reaches none { value }
@@ -2477,7 +2476,7 @@ trait Touch {{
     requires $left < 10
 ;
 }}
-machine entry<Selected satisfies Touch>(left: @mutable u32, right: @mutable u32)
+machine entry<const Selected: Touch>(left: @mutable u32, right: @mutable u32)
 requires $left {caller_bound}
 {{
     Selected::write(left, {second});
@@ -3238,7 +3237,7 @@ Inline satisfies Step {{
     machine apply(input: u32) -> u32
     requires true ensures result == 0 {{ 0 }}
 }}
-machine relay<Chosen satisfies Step>() -> u32
+machine relay<const Chosen: Step>() -> u32
 requires true
 {guarantee}
 {{ Chosen::apply({actual}) }}
@@ -5211,10 +5210,9 @@ fn generic_callback_boundary_requirement_matches_its_calling_abi() {
     let program = typed(
         r#"
 machine identity(value: u64) -> u64 requires value <= 64 ensures result <= 64 && result >= value { value }
+data BoundedStep = machine(input: u64) -> u64 reaches none requires input <= 64 ensures result <= 64 && result >= input;
 boundary trait CallbackApply {
-    machine apply<machine Selected>(value: u64) -> u64
-        requires machine Selected(input: u64) -> u64
-            reaches none requires input <= 64 ensures result <= 64 && result >= input crashes none;
+    machine apply<const Selected: BoundedStep>(value: u64) -> u64
         reaches none requires value <= 64 ensures result <= 64 crashes none;
 }
 machine entry() -> u64 reaches CallbackApply invokes CallbackApply crashes none {

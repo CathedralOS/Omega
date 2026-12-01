@@ -9,7 +9,7 @@ trait Issuer { machine issue(value: u64) -> Token in Issued; }
 Factory satisfies Issuer {
  machine issue(value: u64) -> Token in Issued { Token { value: value } as +Issued }
 }
-machine issue<I satisfies Issuer>(value: u64) -> Token in Issued { Issuer::issue::<I>(value) }
+machine issue<const I: Issuer>(value: u64) -> Token in Issued { Issuer::issue::<I>(value) }
 machine forward(token: Token in Issued) -> Token in Issued { token }
 machine consume(token: Token in Issued) -> u64 { token.value }
 machine acquire() -> Token in Issued { forward(issue::<Factory>(17)) }

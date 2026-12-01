@@ -516,9 +516,8 @@ conformance cannot itself establish a routed qualification.
 
 ## Binding a machine to a requirement
 
-Named decision: `explicit-requirement-binding`, settled 2026-11-10;
-[the design draft](../../drafts/designs/typed_static_parameters.md) records the
-migration. A machine becomes a selection bound to a requirement only where
+Named decision: `explicit-requirement-binding`, settled 2026-11-10.
+A machine becomes a selection bound to a requirement only where
 source says so. Three forms create a binding, and nothing else does:
 
 | Form | The machine's body |

@@ -624,9 +624,10 @@ requires remaining_steps > 0u64
 // The constructor is an explicitly supplied owner operation. Parsing produces
 // a scalar document; only that checked operation establishes the semantic T.
 // A rejected constructor leaves the caller's committed cursor unchanged.
-public machine decode_record<'input, T, machine Plan, machine Construct>(bytes: @'input [u8], slots: @mutable [|wire|::ScalarSlot], next: @mutable u64, remaining_steps: u64) -> |wire|::DecodeResult<T>
-requires machine Plan(context: @mutable |wire|::ScalarPlanContext);
-requires machine Construct(bytes: @'input [u8], fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<T>;
+public data ScalarPlanVisitor = machine(context: @mutable |wire|::ScalarPlanContext);
+public data RecordConstructor<'input, T> = machine(bytes: @'input [u8], fields: @[|wire|::ScalarSlot]) -> |wire|::DecodeResult<T>;
+
+public machine decode_record<'input, T, const Plan: ScalarPlanVisitor, const Construct: RecordConstructor<'input, T>>(bytes: @'input [u8], slots: @mutable [|wire|::ScalarSlot], next: @mutable u64, remaining_steps: u64) -> |wire|::DecodeResult<T>
 requires remaining_steps > 0u64
 {
     let mutable context: |wire|::ScalarPlanContext = |wire|::ScalarPlanContext { slots: slots, count: 0u64, valid: true };
@@ -745,9 +746,10 @@ requires remaining_steps > 0u64
 }
 machine compact_encode_invalid(context: @mutable |wire|::EncodeContext) { context.valid = false; }
 
-machine compact_length_field<machine Measure, machine Write, Payload>(context: @mutable |wire|::EncodeContext, info: @|reflect|::FieldInfo, items: @Payload)
-requires machine Measure(value: @Payload, remaining_steps: u64) -> CompactMeasure;
-requires machine Write(value: @Payload, out: @mutable [u8], cursor: u64, remaining_steps: u64) -> CompactCopy;
+data CompactFieldMeasure<Payload> = machine(value: @Payload, remaining_steps: u64) -> CompactMeasure;
+data CompactFieldWriter<Payload> = machine(value: @Payload, out: @mutable [u8], cursor: u64, remaining_steps: u64) -> CompactCopy;
+
+machine compact_length_field<const Measure: CompactFieldMeasure<Payload>, const Write: CompactFieldWriter<Payload>, Payload>(context: @mutable |wire|::EncodeContext, info: @|reflect|::FieldInfo, items: @Payload)
 {
     transition context.valid && info.has_stable_number && context.count < context.fields.length && context.remaining_steps > 0u64 {
         true -> measure(context, info, items),
@@ -839,8 +841,8 @@ machine compact_write_blob(value: @[u8], out: @mutable [u8], cursor: u64, remain
         false -> CompactCopy::Exhausted
     }
 }
-public machine scalar_bound<machine Inspect>() -> |wire|::ScalarBound
-requires machine Inspect(bound: @mutable |wire|::ScalarBound);
+public data ScalarBoundInspector = machine(bound: @mutable |wire|::ScalarBound);
+public machine scalar_bound<const Inspect: ScalarBoundInspector>() -> |wire|::ScalarBound
 {
     let mutable bound: |wire|::ScalarBound = |wire|::ScalarBound { bytes: 1u64, valid: true };
     Inspect(@mutable bound);

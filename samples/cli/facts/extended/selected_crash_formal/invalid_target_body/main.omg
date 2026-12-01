@@ -8,31 +8,31 @@ Provider<const Bound: i32> satisfies Reader<Bound> {
     machine read(value: i32) -> i32 { value }
 }
 public boundary trait SelectedForward {
-    machine forward<Implementation satisfies Reader<Zero>>(value: i32) -> i32
+    machine forward<const Implementation: Reader<Zero>>(value: i32) -> i32
     reaches none
     crashes? Trap value < Zero;
 }
 WindowsForward satisfies SelectedForward {
-    machine forward<Implementation satisfies Reader<Zero>>(value: i32) -> i32
+    machine forward<const Implementation: Reader<Zero>>(value: i32) -> i32
     crashes? Trap value < Zero
     { Implementation::read(value) }
 }
 LinuxX86Forward satisfies SelectedForward {
-    machine forward<Implementation satisfies Reader<Zero>>(value: i32) -> i32
+    machine forward<const Implementation: Reader<Zero>>(value: i32) -> i32
     crashes? Trap value < Zero
     { Implementation::read(value) }
 }
 MacosForward satisfies SelectedForward {
-    machine forward<Implementation satisfies Reader<Zero>>(value: i32) -> i32
+    machine forward<const Implementation: Reader<Zero>>(value: i32) -> i32
     crashes? Trap value < Zero
     { Implementation::read(value) }
 }
 LinuxArmForward satisfies SelectedForward {
-    machine forward<Implementation satisfies Reader<Zero>>(value: i32) -> i32
+    machine forward<const Implementation: Reader<Zero>>(value: i32) -> i32
     crashes? Trap value < Zero
     { Implementation::read(value) }
 }
-public machine safe<Implementation satisfies Reader<Zero>>(value: i32) -> i32
+public machine safe<const Implementation: Reader<Zero>>(value: i32) -> i32
 invokes SelectedForward
 requires value >= 0
 { SelectedForward::forward::<Implementation>(value) }

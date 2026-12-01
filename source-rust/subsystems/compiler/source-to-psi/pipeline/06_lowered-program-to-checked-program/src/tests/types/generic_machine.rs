@@ -251,8 +251,8 @@ machine succ(a: Peano) -> Peano
     transition {{ _ -> Peano::Succ {{ pred: a }} }}
 }}
 
-machine twice_keeps_at_a_concrete_machine<machine Other>(a: Peano)
-requires machine Other(a: Peano) -> Peano terminates;
+data PeanoTotalStep = machine(a: Peano) -> Peano terminates;
+machine twice_keeps_at_a_concrete_machine<const Other: PeanoTotalStep>(a: Peano)
 ensures
     |proof|::Identity::<Peano>(twice::<id>(a), a)
 {{
@@ -387,8 +387,8 @@ fn gcd_then(claimed: &str, cite_bound: bool) -> Vec<RouteVerdict> {
     let first = nat.find("public data Nat {").expect("the data declaration");
     let nat = format!(
         "use {{omega}}/language/core/algebra.omg;\nuse {{omega}}/language/core/foundation.omg as proof;\n{}
-machine gcd_then<machine Step>(a: Nat, b: Nat) -> Nat
-requires machine Step(a: Nat) -> Nat terminates;
+data NatTotalStep = machine(a: Nat) -> Nat terminates;
+machine gcd_then<const Step: NatTotalStep>(a: Nat, b: Nat) -> Nat
 terminates by b
 {{
     transition b {{
@@ -403,8 +403,7 @@ terminates by b
     }}
 }}
 
-machine mod_then<machine Step>(a: Nat, b: Nat) -> Nat
-requires machine Step(a: Nat) -> Nat terminates;
+machine mod_then<const Step: NatTotalStep>(a: Nat, b: Nat) -> Nat
 terminates by a
 requires
     |proof|::Identity::<Nat>(saturating_sub(Nat::Succ {{ prev: Nat::Zero }}, b), Nat::Zero)

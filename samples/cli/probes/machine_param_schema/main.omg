@@ -15,9 +15,9 @@
 use {omega}/language/core/numeric_policy/numeric_policy.omg;
 boundary trait Console { machine ping() reaches none; }
 
-machine apply<machine Schema, machine Unused>(value: u64) -> u64
-requires machine Schema<const Number: u64>(value: u64) -> u64 reaches Console;
-requires machine Unused<const Number: u64>(value: u64) -> u64 reaches Console;
+data ConsoleSchema = machine<const Number: u64>(value: u64) -> u64 reaches Console;
+
+machine apply<const Schema: ConsoleSchema, const Unused: ConsoleSchema>(value: u64) -> u64
 {
     let first: u64 = Schema::<2>(value);
     Schema::<3>(first)

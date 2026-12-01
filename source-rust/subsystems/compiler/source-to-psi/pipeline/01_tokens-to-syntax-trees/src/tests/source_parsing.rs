@@ -452,7 +452,6 @@ fn root_operand_file_roles_follow_the_declared_build_record() {
             false,
         ),
         ("<const Build: Writer>", "", false),
-        ("<Build satisfies Writer>", "", false),
         ("<const Build: u64>", "", true),
         ("", "", true),
     ] {

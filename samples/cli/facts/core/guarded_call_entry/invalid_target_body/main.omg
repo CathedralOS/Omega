@@ -13,8 +13,8 @@ SelectedWork satisfies WorkSource {
     ensures result == value
     { value }
 }
-public machine read_record<machine Plan>(slots: @mutable [u64], remaining_steps: u64, choose: bool) -> Observation
-requires machine Plan(context: @mutable Ctx);
+public data PlanFn = machine(context: @mutable Ctx);
+public machine read_record<const Plan: PlanFn>(slots: @mutable [u64], remaining_steps: u64, choose: bool) -> Observation
 requires remaining_steps >= 0u64
 invokes WorkSource
 {

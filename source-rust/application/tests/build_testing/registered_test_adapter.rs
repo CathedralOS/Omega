@@ -210,8 +210,8 @@ machine emit(value: u8) reaches |process_authority|::StandardOutput {{
     {write_call}
 }}
 
-machine observe_value_and_field<machine Test>()
-requires machine Test(view: @mutable Registers) -> u8 reaches none crashes? Trap;
+data ObserveRegisterTest = machine(view: @mutable Registers) -> u8 reaches none crashes? Trap;
+machine observe_value_and_field<const Test: ObserveRegisterTest>()
 reaches |process_authority|::StandardOutput
 crashes Trap
 {{

@@ -298,7 +298,7 @@ fn evidence_binder_children_belong_to_the_imported_trait() {
         let other = if selected == "east" { "west" } else { "east" };
         let importing = format!(
             "use east/schema.omg as east; use west/schema.omg as west;
-             machine apply<Reader satisfies |{selected}|::Reading>() -> u32 {{
+             machine apply<const Reader: |{selected}|::Reading>() -> u32 {{
                  Reader::{selected}() + Reader::{other}()
              }}"
         );
@@ -364,7 +364,7 @@ fn machine_identity_arguments_require_callable_declarations() {
     let source = |argument: &str| {
         format!(
             "trait Callback {{ machine read() -> u32; }}
-         trait Holds<machine Requirement> {{}}
+         trait Holds<const Requirement: |reflect|::CallableInfo> {{}}
          data Wrapper<T> {{ item: T; }}
          machine free() -> u32 {{ 1u32 }}
          Binding satisfies Holds<{argument}> {{}}"
@@ -467,7 +467,7 @@ fn indexed_record_parameters_and_evidence_bounds_read_their_own_machine_binders(
         "const K: u8 = 9u8;
          trait Reading<const Count: u8> {}
          machine check<const K: u8, const Source: Reading<K>>() -> u8 { K }
-         machine bound<const K: u8, Source satisfies Reading<K>>() -> u8 { K }",
+         machine bound<const K: u8, const Source: Reading<K>>() -> u8 { K }",
     )]);
     let machine = trees
         .machines
@@ -518,7 +518,7 @@ fn computed_indexes_in_callable_schemas_select_the_authored_machine() {
         "trait Reading<const Count: u64> {}
          machine size() -> u64 { 7u64 }
          machine stored<const S: Reading<size()>>() {}
-         machine bounded<S satisfies Reading<size()>>() {}",
+         machine bounded<const S: Reading<size()>>() {}",
     )]);
     let size = trees
         .machines

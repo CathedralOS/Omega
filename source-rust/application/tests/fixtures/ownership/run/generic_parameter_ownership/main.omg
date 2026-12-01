@@ -4,12 +4,12 @@ machine keep<Value>(value: Value) -> Value { value }
 machine relay<Payload>(value: Payload) -> Payload { keep::<Payload>(value) }
 machine read(value: @Reading) -> u32 { value.value }
 machine write(value: @mutable Reading) { value.value = 9u32; }
-machine observe<T, machine Read>(value: @T) -> u32
-requires machine Read(value: @T) -> u32 reaches none;
+data ReadFn<T> = machine(value: @T) -> u32 reaches none;
+data WriteFn<T> = machine(value: @mutable T) reaches none;
+machine observe<T, const Read: ReadFn<T>>(value: @T) -> u32
 reaches none
 { Read(value) }
-machine replace<T, machine Write>(value: @mutable T)
-requires machine Write(value: @mutable T) reaches none;
+machine replace<T, const Write: WriteFn<T>>(value: @mutable T)
 reaches none
 { Write(value); }
 machine entry() -> bool {

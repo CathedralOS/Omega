@@ -241,7 +241,7 @@ machine entry() -> u64 {
 trait Arithmetic<T> { machine id(x: T) -> T; }
 trait Advanced<U>: Arithmetic<U> {}
 Selected satisfies Advanced<u8> { machine id(x: u8) -> u8 { x } }
-machine via<C satisfies Advanced<u8>>(x: u8) -> u8 { C::id(x) }
+machine via<const C: Advanced<u8>>(x: u8) -> u8 { C::id(x) }
 machine typed<const R: Advanced<u8>>(x: u8) -> u8 { R::id(x) }
 machine entry() -> u8 { typed::<Selected>(via::<Selected>(7u8)) }
 "#,
@@ -864,8 +864,8 @@ machine entry() { repeat(0); }
 public data Observe = machine(value: u64) -> u64 reaches none;
 machine prepare() reaches none {}
 machine read(value: u64) -> u64 reaches none { value }
-public machine choose<machine Prepare>(operation: Observe, value: u64) -> u64
-requires machine Prepare();
+public data PrepareFn = machine();
+public machine choose<const Prepare: PrepareFn>(operation: Observe, value: u64) -> u64
 { Prepare(); operation(value) }
 machine entry() -> u64 { choose::<prepare>(read, 47u64) }
 "#,

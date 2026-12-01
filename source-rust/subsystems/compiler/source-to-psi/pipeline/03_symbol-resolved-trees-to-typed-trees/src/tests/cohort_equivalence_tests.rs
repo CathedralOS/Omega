@@ -240,7 +240,7 @@ EntryScore satisfies Summarizable<Entry> {
 data Unary = machine(value: u64) -> u64;
 machine helper(value: u64) -> u64 { value + 1 }
 machine generic_add<const K: u64>(value: u64) -> u64 { value + K }
-machine summarize_via<T, S satisfies Summarizable<T>>(item: @T) -> u64 {
+machine summarize_via<T, const S: Summarizable<T>>(item: @T) -> u64 {
     S::score(item)
 }
 machine apply_twice(target: Unary, value: u64) -> u64 {

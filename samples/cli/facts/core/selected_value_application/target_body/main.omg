@@ -14,7 +14,7 @@ Second<Value> satisfies Choose<Value> {
     { Selection { item: second, left: Left, right: Right } }
 }
 boundary trait SelectedValue {
-    machine selected<Index: u32, Implementation satisfies Choose<Cell>>(
+    machine selected<Index: u32, const Implementation: Choose<Cell>>(
         first: Cell, second: Cell
     ) -> Selection<Cell>
     reaches none
@@ -22,7 +22,7 @@ boundary trait SelectedValue {
     ensures result.right == Index;
 }
 WindowsSelection satisfies SelectedValue {
-    machine selected<Index: u32, Implementation satisfies Choose<Cell>>(
+    machine selected<Index: u32, const Implementation: Choose<Cell>>(
         first: Cell, second: Cell
     ) -> Selection<Cell>
     requires Index <= 10
@@ -30,7 +30,7 @@ WindowsSelection satisfies SelectedValue {
     { Implementation::choose::<7u32, Index>(first, second) }
 }
 LinuxX86Selection satisfies SelectedValue {
-    machine selected<Index: u32, Implementation satisfies Choose<Cell>>(
+    machine selected<Index: u32, const Implementation: Choose<Cell>>(
         first: Cell, second: Cell
     ) -> Selection<Cell>
     requires Index <= 10
@@ -38,7 +38,7 @@ LinuxX86Selection satisfies SelectedValue {
     { Implementation::choose::<7u32, Index>(first, second) }
 }
 MacosSelection satisfies SelectedValue {
-    machine selected<Index: u32, Implementation satisfies Choose<Cell>>(
+    machine selected<Index: u32, const Implementation: Choose<Cell>>(
         first: Cell, second: Cell
     ) -> Selection<Cell>
     requires Index <= 10
@@ -46,7 +46,7 @@ MacosSelection satisfies SelectedValue {
     { Implementation::choose::<7u32, Index>(first, second) }
 }
 LinuxArmSelection satisfies SelectedValue {
-    machine selected<Index: u32, Implementation satisfies Choose<Cell>>(
+    machine selected<Index: u32, const Implementation: Choose<Cell>>(
         first: Cell, second: Cell
     ) -> Selection<Cell>
     requires Index <= 10

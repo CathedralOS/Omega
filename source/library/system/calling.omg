@@ -290,5 +290,5 @@ public trait CallingPolicy {
 
 // The selected named implementation supplies the exact plan requirement row.
 // Data names and attached machines cannot select a policy implicitly.
-public trait Calling<Policy satisfies CallingPolicy>
+public trait Calling<const Policy: CallingPolicy>
 { }

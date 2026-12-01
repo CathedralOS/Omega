@@ -1206,7 +1206,7 @@ mod tests {
             machine apply<const Step: StepFn>(value: u64) -> u64 {
                 Step(value)
             }
-            machine via_reader<Reader satisfies Reading>(value: u64) -> u64 {
+            machine via_reader<const Reader: Reading>(value: u64) -> u64 {
                 Reader::forward(value)
             }
             machine audited(value: u64) -> u64

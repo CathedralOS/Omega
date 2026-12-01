@@ -27,7 +27,7 @@ Ascending satisfies Ranked<Card> {
     }
 }
 
-machine choose<Element, Order satisfies Ranked<Element>>(
+machine choose<Element, const Order: Ranked<Element>>(
     left: Element,
     right: Element
 ) -> bool {

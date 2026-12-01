@@ -144,7 +144,7 @@ machine observe<Frame,
         |conversion|::Result::Ok { value as frame } -> inspect::<Frame, Decode>(value, frame, malformed)
     }
 }
-machine inspect<Frame, Decode satisfies |conversion|::TryFrom<Frame, Pair, Failure>>
+machine inspect<Frame, const Decode: |conversion|::TryFrom<Frame, Pair, Failure>>
     (value: Pair, frame: Frame, malformed: Frame) -> bool
 {
     let decoded: |conversion|::Result<Pair, Failure> = |conversion|::convert::<Frame, Pair, Failure, Decode>(frame);
@@ -153,7 +153,7 @@ machine inspect<Frame, Decode satisfies |conversion|::TryFrom<Frame, Pair, Failu
         |conversion|::Result::Ok { value as restored } -> reject_malformed::<Frame, Decode>(value, restored, malformed)
     }
 }
-machine reject_malformed<Frame, Decode satisfies |conversion|::TryFrom<Frame, Pair, Failure>>
+machine reject_malformed<Frame, const Decode: |conversion|::TryFrom<Frame, Pair, Failure>>
     (value: Pair, restored: Pair, malformed: Frame) -> bool
 {
     let refused: |conversion|::Result<Pair, Failure> = |conversion|::convert::<Frame, Pair, Failure, Decode>(malformed);
@@ -343,7 +343,7 @@ machine standard_pair_matches(decoded: |conversion|::Result<Pair, Failure>, firs
         |conversion|::Result::Ok { value as restored } -> (restored.first == first && restored.last == last)
     }
 }
-machine standard_encoded_matches<Frame, Decode satisfies |conversion|::TryFrom<Frame, Pair, Failure>>
+machine standard_encoded_matches<Frame, const Decode: |conversion|::TryFrom<Frame, Pair, Failure>>
     (encoded: |conversion|::Result<Frame, Failure>, first: u8, last: u8) -> bool
 {
     transition encoded {

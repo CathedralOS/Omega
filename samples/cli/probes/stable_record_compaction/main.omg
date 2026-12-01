@@ -13,8 +13,9 @@ machine eligible(event: @Event, minimum: u32) -> bool {
 
 machine at_least(value: @u32, minimum: u32) -> bool { $value >= minimum }
 
-machine compact<T [copy], machine Predicate>(events: @mutable [T], minimum: u32) -> u64
-requires machine Predicate(event: @T, minimum: u32) -> bool;
+data EventPredicate<T> = machine(event: @T, minimum: u32) -> bool;
+
+machine compact<T [copy], const Predicate: EventPredicate<T>>(events: @mutable [T], minimum: u32) -> u64
 ensures result <= events.length
 {
     transition { _ -> scan(events, minimum, 0, 0) }

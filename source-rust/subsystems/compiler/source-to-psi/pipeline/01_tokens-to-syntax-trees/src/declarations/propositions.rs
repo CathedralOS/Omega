@@ -13,8 +13,11 @@ pub(crate) fn parse_proposition_definition<'tokens, 'source>(
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, PropositionDefinition> {
     let (name, input) = input.take_identifier()?;
-    let (generic_parameters, input) =
-        parse_generic_parameters(syntax_trees, input, GenericParameterSyntax::StaticBinders)?;
+    let (generic_parameters, input) = parse_generic_parameters(
+        syntax_trees,
+        input,
+        GenericParameterSyntax::PropositionDeclaration,
+    )?;
     if !generic_parameters.lifetime_parameters.is_empty() {
         return Err(input.error_here(
             "proposition binders are proof-static and cannot declare lifetime parameters",

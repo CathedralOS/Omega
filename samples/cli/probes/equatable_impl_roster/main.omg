@@ -6,7 +6,7 @@ CoinByValue satisfies Equatable<Coin> {
         left.value == right.value
     }
 }
-machine equal<T, Equality satisfies Equatable<T>>(left: @T, right: @T) -> bool {
+machine equal<T, const Equality: Equatable<T>>(left: @T, right: @T) -> bool {
     Equality::equals(left, right)
 }
 data Pos { x: i32; y: i32; }

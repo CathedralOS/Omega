@@ -8,7 +8,7 @@ Provider<const Bound: i32> satisfies Reader<Bound> {
     machine read(value: i32) -> i32 { value }
 }
 public data Input { value: i32; }
-public machine safe<Implementation satisfies Reader<Zero>>(input: @Input) -> i32
+public machine safe<const Implementation: Reader<Zero>>(input: @Input) -> i32
 requires input.value >= 0
 { Implementation::read(input.value) }
 machine main() crashes? Trap {

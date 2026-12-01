@@ -29,7 +29,7 @@ ReadSecond satisfies |conversion|::TryFrom<SecondFrame, u8, Failure> {
     }
 }
 
-machine observe<Reader satisfies |conversion|::TryFrom<FirstFrame, u8, Failure>>(source: FirstFrame) -> u64 {
+machine observe<const Reader: |conversion|::TryFrom<FirstFrame, u8, Failure>>(source: FirstFrame) -> u64 {
     transition |conversion|::compose::<FirstFrame, u8, SecondFrame, Failure, Reader, WriteSecond>(source) {
         |conversion|::Result::Err { error as failure } -> 0u64,
         |conversion|::Result::Ok { value as frame } -> inspect(frame)

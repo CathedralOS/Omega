@@ -629,7 +629,7 @@ machine same(a: Coin, b: Coin) -> bool {{ a == b }}
 /// `same`, generic over its comparison evidence, cites the law through its
 /// implementation parameter. Its copy for `CoinByBoth` reads `E::equals` and
 /// `E::identity_of_equal` as that implementation's rows.
-const THROUGH_E: &str = "machine same<T, E satisfies EqualImpliesIdentity<T>>(a: T, b: T)
+const THROUGH_E: &str = "machine same<T, const E: EqualImpliesIdentity<T>>(a: T, b: T)
 requires E::equals(@a, @b)
 ensures |proof|::Identity::<T>(a, b) {
     E::identity_of_equal(a, b);
@@ -1142,7 +1142,7 @@ fn template(body: &str) -> String {
 fn an_uninstantiated_template_distinguishes_evidence_for_the_same_type() {
     let comparison = |target| {
         format!(
-            "machine forward<T [copy], E satisfies EqualImpliesIdentity<T>, F satisfies EqualImpliesIdentity<T>>(a: T, b: T) requires E::equals(@a, @b) ensures {target}::equals(@a, @b) {{}}"
+            "machine forward<T [copy], const E: EqualImpliesIdentity<T>, const F: EqualImpliesIdentity<T>>(a: T, b: T) requires E::equals(@a, @b) ensures {target}::equals(@a, @b) {{}}"
         )
     };
     accepted(&template(&comparison("E")));
@@ -1159,7 +1159,7 @@ fn an_uninstantiated_template_owes_its_own_equality_law() {
     let other = THROUGH_E
         .replace(
             "E satisfies EqualImpliesIdentity<T>>",
-            "E satisfies EqualImpliesIdentity<T>, F satisfies EqualImpliesIdentity<T>>",
+            "E satisfies EqualImpliesIdentity<T>, const F: EqualImpliesIdentity<T>>",
         )
         .replace("    E::identity_of_equal", "    F::identity_of_equal");
     call_requirement_unproved(&template(&other));

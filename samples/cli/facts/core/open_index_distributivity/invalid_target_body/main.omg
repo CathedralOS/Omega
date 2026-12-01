@@ -40,7 +40,7 @@ Canonical satisfies IndexSemiring
 
 // The body needs `Indexed<A * (B + C)>` to be `Indexed<A * B + A * C>` for every
 // conformance of the trait, so only the declared law can establish it.
-machine rearrange<const A: u64, const B: u64, const C: u64, Algebra satisfies IndexSemiring>(
+machine rearrange<const A: u64, const B: u64, const C: u64, const Algebra: IndexSemiring>(
     raw: i64
 ) -> i64 {
     let source: i64 in Indexed<A * (B + C)> = raw as +Indexed<A * (B + C)>;

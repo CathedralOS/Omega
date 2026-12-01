@@ -32,7 +32,7 @@ fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
             machine tick() reaches none;
             machine tock() reaches none;
         }
-        trait Slot<machine Requirement> { machine read() -> u8; }
+        trait Slot<const Requirement: |reflect|::CallableInfo> { machine read() -> u8; }
         TimerSlot satisfies Slot<Timer::tick> { machine read() -> u8 { 5u8 } }
         machine take<const C: Slot<Timer::tick>>() -> u8 { C::read() }
         machine main() crashes? Trap {
@@ -419,7 +419,7 @@ machine apply<const F: Transform>(v: u32) -> u32 reaches none { F(v) }
 machine preview_record<const u32: Player>(v: u32 in u32::Small) -> u32 reaches none {
     u32::play(v as -u32::Small)
 }
-machine preview_impl_binder<u32 satisfies Player>(v: u32 in u32::Small) -> u32 reaches none {
+machine preview_impl_binder<const u32: Player>(v: u32 in u32::Small) -> u32 reaches none {
     u32::play(v as -u32::Small)
 }
 machine preview_callable<const u32: Transform>(v: u32 in u32::Small) -> u32 reaches none {
@@ -956,4 +956,64 @@ machine main() blocks? crashes? Trap crashes? Abort terminates? {
 "#;
     let (output, report) = program::invoke(source, &["run"]);
     assert!(output.status.success(), "{report}");
+}
+
+#[test]
+fn typed_static_parameters_and_explicit_binding_run_in_psi_and_native() {
+    let source = r#"
+trait A { machine clear(item: @mutable u64) reaches none; }
+trait B { machine clear(item: @mutable u64) reaches none; }
+trait ElementStep<T> { machine apply(item: @mutable T) reaches none; }
+trait Ranked<T> { machine pick(left: T, right: T) -> T reaches none; }
+
+data Transform = machine(value: u64) -> u64 reaches none;
+
+machine add_one(value: u64) -> u64 reaches none { value +% 1u64 }
+machine apply<const F: Transform>(x: u64) -> u64 reaches none { F(x) }
+
+machine clear(item: @mutable u64) reaches none { $item = 0u64; }
+const clear_a = (clear satisfies A::clear);
+const clear_b = (clear satisfies B::clear);
+
+machine run_a<const F: A::clear>(item: @mutable u64) reaches none { F(@mutable $item); }
+machine run_b<const F: B::clear>(item: @mutable u64) reaches none { F(@mutable $item); }
+
+machine apply_one<T, const F: ElementStep<T>::apply>(item: @mutable T) reaches none { F(@mutable $item); }
+machine visit_one<T, const F: machine>(item: @mutable T) reaches none { apply_one::<T, F>(@mutable $item); }
+
+MaxU64 satisfies Ranked<u64> {
+    machine pick(left: u64, right: u64) -> u64 reaches none {
+        transition left >= right { true -> left, false -> right }
+    }
+}
+machine best<T, const Order: Ranked<T>>(left: T, right: T) -> T reaches none {
+    Order::pick(left, right)
+}
+
+machine main() crashes? Trap {
+    let mutable a: u64 = 9u64;
+    let mutable b: u64 = 11u64;
+    let mutable c: u64 = 13u64;
+    run_a::<clear_a>(@mutable a);
+    run_b::<clear_b>(@mutable b);
+    visit_one::<u64, (clear satisfies ElementStep<u64>::apply)>(@mutable c);
+    let stepped: u64 = apply::<add_one>(41u64);
+    let chosen: u64 = best::<u64, MaxU64>(stepped, 10u64);
+    transition a == 0u64 && b == 0u64 && c == 0u64 && chosen == 42u64 {
+        true -> done(),
+        false -> bad(),
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(source);
+
+    // Negative twin: unbound `clear` passed where `A::clear` is expected must reject.
+    let unbound = source.replace(
+        "run_a::<clear_a>(@mutable a);",
+        "run_a::<clear>(@mutable a);",
+    );
+    let (output, report) = program::invoke(&unbound, &["--check"]);
+    assert!(!output.status.success(), "{report}");
 }

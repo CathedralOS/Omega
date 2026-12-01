@@ -44,7 +44,7 @@ LinuxArmConsumer satisfies Consumer {
     }
 }
 
-machine journey<Operations satisfies Consumer>() crashes? Trap {
+machine journey<const Operations: Consumer>() crashes? Trap {
     let ready: Cell = Cell { value: 90u64 };
     let fallback: Cell = Cell { value: 12u64 };
     let matched: u64 = Operations::consume(@ready);

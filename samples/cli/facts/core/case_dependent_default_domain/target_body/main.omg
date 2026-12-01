@@ -142,7 +142,7 @@ WindowsTransport satisfies Transport { machine take(value: Bundle) -> Bundle { v
 LinuxTransport satisfies Transport { machine take(value: Bundle) -> Bundle { value } }
 LinuxArmTransport satisfies Transport { machine take(value: Bundle) -> Bundle { value } }
 MacTransport satisfies Transport { machine take(value: Bundle) -> Bundle { value } }
-machine journey<Operations satisfies Transport>() crashes? Trap {
+machine journey<const Operations: Transport>() crashes? Trap {
     let left: Bundle = Operations::take(first());
     let right: Bundle = Operations::take(second());
     transition observe(left, 42, true, 4, -7, false, 6) && observe(right, -13, false, 77, 23, true, 77) {

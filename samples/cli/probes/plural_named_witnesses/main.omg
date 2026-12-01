@@ -27,7 +27,7 @@ TokenProducer satisfies Producer<Token> {
         third_out = local_third;
     }
 }
-machine invoke<Element, Order satisfies Producer<Element>>(value: @Element)
+machine invoke<Element, const Order: Producer<Element>>(value: @Element)
 requires incoming_first: first_ready()
 requires incoming_second: second_ready()
 requires incoming_third: third_ready()

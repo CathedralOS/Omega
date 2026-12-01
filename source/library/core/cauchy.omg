@@ -133,13 +133,14 @@ ensures |proof|::Identity::<|nat|::Nat>(
 // two generators and is the atom from which the Real quotient relation will
 // be built.
 
-machine cauchy_at<machine Sequence, machine Modulus>(
+data RationalSequence = machine(index: |nat|::Nat) -> |rat|::Rat;
+data CauchyModulus = machine(precision: |nat|::Nat) -> |nat|::Nat;
+
+machine cauchy_at<const Sequence: RationalSequence, const Modulus: CauchyModulus>(
     precision: |nat|::Nat,
     left_index: |nat|::Nat,
     right_index: |nat|::Nat
 ) -> |nat|::Nat
-requires machine Sequence(index: |nat|::Nat) -> |rat|::Rat;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero),
@@ -150,14 +151,11 @@ requires
     transition { _ -> (|rat|::rat_close(left, right, precision)) }
 }
 
-machine converges_together_at<machine Left, machine Right, machine Modulus>(
+machine converges_together_at<const Left: RationalSequence, const Right: RationalSequence, const Modulus: CauchyModulus>(
     precision: |nat|::Nat,
     left_index: |nat|::Nat,
     right_index: |nat|::Nat
 ) -> |nat|::Nat
-requires machine Left(index: |nat|::Nat) -> |rat|::Rat;
-requires machine Right(index: |nat|::Nat) -> |rat|::Rat;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero),
@@ -168,12 +166,10 @@ requires
     transition { _ -> (|rat|::rat_close(left, right, precision)) }
 }
 
-machine cauchy_at_reflexive<machine Sequence, machine Modulus>(
+machine cauchy_at_reflexive<const Sequence: RationalSequence, const Modulus: CauchyModulus>(
     precision: |nat|::Nat,
     index: |nat|::Nat
 )
-requires machine Sequence(index: |nat|::Nat) -> |rat|::Rat;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), index), |nat|::Nat::Zero)
@@ -185,17 +181,14 @@ ensures
 }
 
 machine converges_together_at_symmetric<
-    machine Left,
-    machine Right,
-    machine Modulus
+    const Left: RationalSequence,
+    const Right: RationalSequence,
+    const Modulus: CauchyModulus
 >(
     precision: |nat|::Nat,
     left_index: |nat|::Nat,
     right_index: |nat|::Nat
 )
-requires machine Left(index: |nat|::Nat) -> |rat|::Rat;
-requires machine Right(index: |nat|::Nat) -> |rat|::Rat;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero),
@@ -229,20 +222,16 @@ ensures
 // threshold used by either premise or conclusion, and positivity of the
 // actual middle sample's denominator are ordinary requires facts.
 machine converges_together_at_triangle_split<
-    machine Left,
-    machine Middle,
-    machine Right,
-    machine Modulus
+    const Left: RationalSequence,
+    const Middle: RationalSequence,
+    const Right: RationalSequence,
+    const Modulus: CauchyModulus
 >(
     precision: |nat|::Nat,
     left_index: |nat|::Nat,
     middle_index: |nat|::Nat,
     right_index: |nat|::Nat
 )
-requires machine Left(index: |nat|::Nat) -> |rat|::Rat;
-requires machine Middle(index: |nat|::Nat) -> |rat|::Rat;
-requires machine Right(index: |nat|::Nat) -> |rat|::Rat;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(
@@ -304,12 +293,10 @@ ensures
 // `nat_max(LeftModulus(2e), RightModulus(2e))` -- beyond it, both premises hold
 // at 2e and the rational triangle law closes the gap at e.  A machine-level
 // combinator keeps the composed modulus a static machine, so it occupies a
-// `requires machine` binder exactly like an atomic modulus.
-machine doubled_nat_max_modulus<machine FirstModulus, machine SecondModulus>(
+// typed static callable binder exactly like an atomic modulus.
+machine doubled_nat_max_modulus<const FirstModulus: CauchyModulus, const SecondModulus: CauchyModulus>(
     precision: |nat|::Nat
 ) -> |nat|::Nat
-requires machine FirstModulus(precision: |nat|::Nat) -> |nat|::Nat;
-requires machine SecondModulus(precision: |nat|::Nat) -> |nat|::Nat;
 {
     // Each selected invocation consumes its own affine proof-number value.
     let first_threshold: |nat|::Nat = FirstModulus(|nat|::add(precision, precision));
@@ -323,14 +310,12 @@ requires machine SecondModulus(precision: |nat|::Nat) -> |nat|::Nat;
 // theorem from the per-modulus premises' thresholds: the caller supplies both
 // premise thresholds at 2e and receives the composed threshold at e.
 machine doubled_nat_max_threshold<
-    machine FirstModulus,
-    machine SecondModulus
+    const FirstModulus: CauchyModulus,
+    const SecondModulus: CauchyModulus
 >(
     precision: |nat|::Nat,
     index: |nat|::Nat
 )
-requires machine FirstModulus(precision: |nat|::Nat) -> |nat|::Nat;
-requires machine SecondModulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(
         |nat|::saturating_sub(

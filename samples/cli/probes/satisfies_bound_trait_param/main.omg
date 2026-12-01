@@ -30,7 +30,7 @@ RegistrarDecider satisfies Decider {
 
 machine registrar_pick(value: u64) -> u64 { value }
 
-trait Service<Policy satisfies Decider> { }
+trait Service<const Policy: Decider> { }
 
 HostService satisfies Service<RegistrarDecider> { }
 

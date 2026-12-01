@@ -150,10 +150,23 @@ pub(crate) fn scoped_expression_type_reference(
                 }) {
                     None
                 } else if let Some(constant) = program.named_const_declaration(path) {
-                    constant
-                        .declared_type
-                        .is_valid()
-                        .then_some(constant.declared_type)
+                    if constant.declared_type.is_valid() {
+                        Some(constant.declared_type)
+                    } else if constant.materialized_initializer.is_valid() {
+                        match program
+                            .expression_table
+                            .expression(constant.materialized_initializer)
+                        {
+                            ExpressionNode::MachineValue(value)
+                                if value.type_reference.is_valid() =>
+                            {
+                                Some(value.type_reference)
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
+                    }
                 } else {
                     program.first_named_value_declared_type(path.symbol, path.head_symbol)
                 }

@@ -18,55 +18,53 @@ pub(crate) fn parse_satisfies_traits<'tokens, 'source>(
     input = input.take_contextual("satisfies")?;
     let mut clauses = arena::HandleSpan::empty();
 
-    loop {
-        let ((trait_name, lifetime_arguments, arguments), mut rest) =
-            crate::contracts::conformance::parse_conformance_trait_application(
-                syntax_trees,
-                input,
-            )?;
+    let ((trait_name, lifetime_arguments, arguments), mut rest) =
+        crate::contracts::conformance::parse_conformance_trait_application(syntax_trees, input)?;
 
-        if !rest.at_punctuation(PunctuationKind::ColonColon) {
-            return Err(rest.error_here(format!(
-                "bare `satisfies {}` on a machine is retired; bind one exact requirement as `satisfies {}::requirement`",
-                trait_name.as_str(syntax_trees),
-                trait_name.as_str(syntax_trees),
-            )));
-        }
-        let next = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
-        let (member, next) = next.take_identifier()?;
-        let requirement = Some(member);
+    if !rest.at_punctuation(PunctuationKind::ColonColon) {
+        return Err(rest.error_here(format!(
+            "bare `satisfies {}` on a machine is retired; bind one exact requirement as `satisfies {}::requirement`",
+            trait_name.as_str(syntax_trees),
+            trait_name.as_str(syntax_trees),
+        )));
+    }
+    let next = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
+    let (member, next) = next.take_identifier()?;
+    let requirement = Some(member);
+    rest = next;
+    let mut alias = None;
+    if rest.at_keyword(KeywordKind::As) {
+        let next = rest.take_keyword(KeywordKind::As, "as")?;
+        let (name, next) = next.take_identifier()?;
+        alias = Some(name);
         rest = next;
-        let mut alias = None;
-        if rest.at_keyword(KeywordKind::As) {
-            let next = rest.take_keyword(KeywordKind::As, "as")?;
-            let (name, next) = next.take_identifier()?;
-            alias = Some(name);
-            rest = next;
-        }
-        if rest.at_contextual("via") {
-            return Err(crate::errors::parse_error::ParseError::with_kind(
-                diagnostics::ParseRefusalKind::RetiredSyntax,
-                "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`",
-                rest.current_source_span(),
-            ));
-        }
+    }
+    if rest.at_contextual("via") {
+        return Err(crate::errors::parse_error::ParseError::with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "`via` native bindings are retired; bind native realizations with `Build::bind_native` in `build.omg`",
+            rest.current_source_span(),
+        ));
+    }
 
-        let handle = syntax_trees.items.append_satisfies_clause(SatisfiesClause {
-            trait_name,
-            lifetime_arguments,
-            arguments,
-            requirement,
-            alias,
-            via: None,
-            via_expression: syntax_trees::expression::ExpressionHandle::invalid(),
-            via_keyword_source_span: None,
-        });
-        clauses.push_contiguous(handle);
-        input = rest;
-        let Some(next) = input.take_comma()? else {
-            break;
-        };
-        input = next;
+    let handle = syntax_trees.items.append_satisfies_clause(SatisfiesClause {
+        trait_name,
+        lifetime_arguments,
+        arguments,
+        requirement,
+        alias,
+        via: None,
+        via_expression: syntax_trees::expression::ExpressionHandle::invalid(),
+        via_keyword_source_span: None,
+    });
+    clauses.push_contiguous(handle);
+    input = rest;
+    if input.at_punctuation(PunctuationKind::Comma) {
+        return Err(crate::errors::parse_error::ParseError::with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "a machine declares at most one requirement; keep the machine plain and bind it to each requirement with a selection row or `(machine satisfies Trait::member)`",
+            input.current_source_span(),
+        ));
     }
 
     Ok((clauses, input))

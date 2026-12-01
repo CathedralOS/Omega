@@ -1,8 +1,8 @@
 //! A selected nested machine inherits the static values of its own enclosing invocation.
 use super::program;
 
-const SOURCE: &str = r#"machine invoke<machine Step>(input: u64) -> u64
-requires machine Step(value: u64) -> u64 reaches none;
+const SOURCE: &str = r#"data StepFn = machine(value: u64) -> u64 reaches none;
+machine invoke<const Step: StepFn>(input: u64) -> u64
 { Step(input) }
 machine outer<const N: u64>(input: u64) -> u64 {
     invoke::<helper>(input)

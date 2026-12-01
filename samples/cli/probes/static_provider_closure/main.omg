@@ -29,10 +29,10 @@ RawImplementation satisfies RawSource {
         raw_provider_fill(destination)
     }
 }
-machine through_evidence<Selected satisfies RawSource>() -> i32 {
+machine through_evidence<const Selected: RawSource>() -> i32 {
     RawSource::read::<Selected>()
 }
-machine fill_through_evidence<Selected satisfies RawSource>(destination: @mutable Observation) {
+machine fill_through_evidence<const Selected: RawSource>(destination: @mutable Observation) {
     RawSource::fill::<Selected>(destination);
 }
 machine portable_provider_read() -> i32 satisfies PortableSource::read {

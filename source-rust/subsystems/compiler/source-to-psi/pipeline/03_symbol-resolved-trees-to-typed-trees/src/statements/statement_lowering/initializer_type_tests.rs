@@ -3,7 +3,7 @@ fn a_dispatch_field_uses_the_data_parameters_declared_implementation() {
     let source = r#"
         trait Tag<T> { machine mark(); }
         Selected satisfies Tag<bool> { machine mark() {} }
-        data Holder<T, Policy satisfies Tag<T>> [copy] { flag: T; }
+        data Holder<T, const Policy: Tag<T>> [copy] { flag: T; }
         machine project(holder: Holder<bool, Selected>) -> bool {
             transition holder.flag { true -> yes(), false -> no() }
             machine yes() -> bool { true }

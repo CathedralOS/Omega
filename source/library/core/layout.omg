@@ -157,7 +157,7 @@ public data LayoutPlan {
 // callback occupying a whole foreign ABI parameter is instead declared once in
 // its registrar requirement's native telescope; it is not a layout slot and
 // does not use this relationship.
-public trait PrivateCallbackSlot<T, Layout satisfies FixedLayout<T>, machine Requirement> {
+public trait PrivateCallbackSlot<T, const Layout: FixedLayout<T>, const Requirement: |reflect|::CallableInfo> {
 }
 
 // The ordinary value signature is an identity operation so helpers can compose
@@ -581,7 +581,7 @@ reaches none
 
 // The compiler retains and validates the exact semantic type, policy,
 // target and returned geometry; this adds no wrapper or independent T header.
-public boundary data LayoutStorage<T, Policy satisfies FixedLayout<T>>;
+public boundary data LayoutStorage<T, const Policy: FixedLayout<T>>;
 
 public trait FixedLayout<T> {
     machine plan(schema: Schema, target: LayoutTarget) -> LayoutPlan

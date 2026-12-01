@@ -27,8 +27,9 @@ public StaticInterruptAcknowledgementRepresentation satisfies
 // Rejection returns a policy-justified false without publishing or entering Work.
 // The caller chooses whether refusal is fatal; validation permits no crash route
 // and makes no termination promise.
-public boundary trait StaticInterruptTableValidation<Table, machine Valid>
-requires machine Valid(accepted: bool, table: @Table) -> bool reaches none;
+public data StaticInterruptTablePredicate<Table> = machine(accepted: bool, table: @Table) -> bool reaches none;
+
+public boundary trait StaticInterruptTableValidation<Table, const Valid: StaticInterruptTablePredicate<Table>>
 {
     machine validate(table: @Table) -> bool
     reaches none
@@ -90,7 +91,7 @@ public data X86StaticInterruptScope {}
 // returns, so all backing loans remain live until shutdown. Exhausting the
 // provider's fresh invocation sequence traps before an identity could repeat.
 public boundary machine X86StaticInterruptScope::run<
-    Table, Context, machine Valid,
+    Table, Context, const Valid: StaticInterruptTablePredicate<Table>,
     const Validate: StaticInterruptTableValidation<Table, Valid>::validate,
     const Work: StaticInterruptWork<Context>::run,
     const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete,
@@ -104,7 +105,6 @@ public boundary machine X86StaticInterruptScope::run<
     context: @Context
 ) -> bool
 requires GdtEntries >= 2 && GdtEntries <= 8192
-requires machine Valid(accepted: bool, table: @Table) -> bool reaches none;
 reaches |assembly|::MachineControl + |assembly|::PortIo
 invokes StaticInterruptTableValidation<Table, Valid> invokes StaticInterruptWork<Context>
 crashes? Trap

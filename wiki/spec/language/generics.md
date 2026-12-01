@@ -624,9 +624,8 @@ Calling `Order::compare` cannot substitute the reach of another row in `Order`.
 <a id="static-machine-binder-categories"></a>
 ## Typed static parameters
 
-Named decision: `typed-static-parameters`, settled 2026-11-10;
-[the design draft](../../drafts/designs/typed_static_parameters.md) records the
-migration. A generic parameter list has one binder form, `name: Type`,
+Named decision: `typed-static-parameters`, settled 2026-11-10.
+A generic parameter list has one binder form, `name: Type`,
 optionally marked `const`. A machine, an implementation and a machine
 description are ordinary typed values passed through that form. What were
 separate binder species are types:

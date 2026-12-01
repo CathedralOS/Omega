@@ -27,14 +27,13 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
 TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, Timer::tick> {}
 
 machine install_first<
-    machine Valid,
+    const Valid: |static_interrupt|::StaticInterruptTablePredicate<InterruptTable>,
     const Validate: |static_interrupt|::StaticInterruptTableValidation<InterruptTable, Valid>::validate,
     const Work: |static_interrupt|::StaticInterruptWork<First>::run,
     const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete
 >(table: @mutable InterruptTable, gdt: @mutable [u64; 2], task_state: @[u8; 104],
   stacks: @mutable [|static_interrupt|::StaticInterruptStack],
   arrivals: @[|static_interrupt|::StaticInterruptArrival], context: @First) -> bool
-requires machine Valid(accepted: bool, table: @InterruptTable) -> bool reaches none;
 {
     |static_interrupt|::X86StaticInterruptScope::run::<
         Registrar::<First>::register::<tick>, TimerSlot, InterruptTable, First,
@@ -43,14 +42,13 @@ requires machine Valid(accepted: bool, table: @InterruptTable) -> bool reaches n
 }
 
 machine install_second<
-    machine Valid,
+    const Valid: |static_interrupt|::StaticInterruptTablePredicate<InterruptTable>,
     const Validate: |static_interrupt|::StaticInterruptTableValidation<InterruptTable, Valid>::validate,
     const Work: |static_interrupt|::StaticInterruptWork<Second>::run,
     const Completion: |interrupt|::InterruptAcknowledgementCompletion::complete
 >(table: @mutable InterruptTable, gdt: @mutable [u64; 2], task_state: @[u8; 104],
   stacks: @mutable [|static_interrupt|::StaticInterruptStack],
   arrivals: @[|static_interrupt|::StaticInterruptArrival], context: @Second) -> bool
-requires machine Valid(accepted: bool, table: @InterruptTable) -> bool reaches none;
 {
     |static_interrupt|::X86StaticInterruptScope::run::<
         Registrar::<Second>::register::<tick>, TimerSlot, InterruptTable, Second,

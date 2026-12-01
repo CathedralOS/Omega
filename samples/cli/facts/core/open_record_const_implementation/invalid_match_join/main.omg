@@ -7,7 +7,7 @@ trait Reading<const Required: Configuration> {
 Selected<const Setting: Configuration> satisfies Reading<Setting> {
     machine read() -> u64 ensures result == Setting.minimum { Setting.minimum }
 }
-machine selected<const Required: Configuration, Implementation satisfies Reading<Required>>() -> u64
+machine selected<const Required: Configuration, const Implementation: Reading<Required>>() -> u64
 ensures result >= Required.minimum
 { Implementation::read() }
 machine construct<const Base: u64>() -> u64

@@ -5,80 +5,48 @@ use crate::parameters::generics::parse_generic_parameters;
 use crate::token_input::cursor::{Input, ParseResult};
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
-use syntax_trees::item::MachineParameterContract;
 use tokens::{KeywordKind, PunctuationKind};
 
 pub(crate) fn parse_machine_parameter_contracts<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
-    type_parameters: HandleSpan<syntax_trees::item::TypeParameter>,
+    _type_parameters: HandleSpan<syntax_trees::item::TypeParameter>,
     input: Input<'tokens, 'source>,
 ) -> ParseResult<'tokens, 'source, ()> {
-    let mut input = input;
-    loop {
-        if !input.at_contextual("requires") {
-            break;
-        }
-        let after_keyword = input.take_contextual("requires")?;
-        if !after_keyword.at_keyword(KeywordKind::Machine) {
-            break;
-        }
-        let after_machine = after_keyword.take_keyword(KeywordKind::Machine, "machine")?;
-        let (name, after_name) = after_machine.take_identifier()?;
+    if !input.at_contextual("requires") {
+        return Ok(((), input));
+    }
+    let requires_span = input.current_source_span();
+    let after_keyword = input.take_contextual("requires")?;
+    if !after_keyword.at_keyword(KeywordKind::Machine) {
+        return Ok(((), input));
+    }
+    let after_machine = after_keyword.take_keyword(KeywordKind::Machine, "machine")?;
+    let (name, after_name) = after_machine.take_identifier()?;
+    let rendered = name.as_str(syntax_trees);
 
-        if after_name.at_punctuation(PunctuationKind::ColonColon) {
-            return Err(after_name.error_here(
-                "one-off `requires machine T::member(...)` requirements are unsupported; declare a trait and bind an explicit conformance",
-            ));
-        }
-
-        let Some(parameter_index) = syntax_trees
-            .items
-            .type_parameters(type_parameters)
-            .iter()
-            .position(|parameter| parameter.name.as_str(syntax_trees) == name.as_str(syntax_trees))
-        else {
-            return Err(after_name.error_here(format!(
-                "`requires machine {}` has no matching generic parameter",
-                name.as_str(syntax_trees)
-            )));
-        };
-
-        match &syntax_trees.items.type_parameters(type_parameters)[parameter_index].kind {
-            syntax_trees::item::TypeParameterKind::Machine {
-                contract: None | Some(MachineParameterContract::RequirementIdentity),
-            } => {}
-            syntax_trees::item::TypeParameterKind::Machine { contract: Some(_) } => {
-                return Err(after_name.error_here(format!(
-                    "machine parameter `{}` already has a `requires machine` contract",
-                    name.as_str(syntax_trees)
-                )));
-            }
-            _ => {
-                return Err(after_name.error_here(format!(
-                    "`{}` is not a machine parameter; declare a callable with a typed static parameter",
-                    name.as_str(syntax_trees)
-                )));
-            }
-        }
-
-        if after_name.at_contextual("satisfies") {
-            return Err(after_name.error_here(format!(
-                "declare this nominal callable in the parameter list as `const {}: Trait::requirement`",
-                name.as_str(syntax_trees)
-            )));
-        }
-
-        let (contract, rest) = parse_structural_machine_contract(syntax_trees, name, after_name)?;
-        let rest = take_machine_contract_terminator(rest)?;
-        let parameter =
-            &mut syntax_trees.items.type_parameters_mut(type_parameters)[parameter_index];
-        parameter.kind = syntax_trees::item::TypeParameterKind::Machine {
-            contract: Some(MachineParameterContract::Structural(contract)),
-        };
-        input = rest;
+    if after_name.at_punctuation(PunctuationKind::ColonColon) {
+        return Err(after_name.error_here(
+            "one-off `requires machine T::member(...)` requirements are unsupported; declare a trait and bind an explicit conformance",
+        ));
     }
 
-    Ok(((), input))
+    if after_name.at_contextual("satisfies") {
+        return Err(crate::errors::parse_error::ParseError::with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            format!(
+                "`requires machine {rendered} satisfies ...` is retired; declare this nominal callable in the parameter list as `const {rendered}: Trait::requirement`"
+            ),
+            requires_span,
+        ));
+    }
+
+    Err(crate::errors::parse_error::ParseError::with_kind(
+        diagnostics::ParseRefusalKind::RetiredSyntax,
+        format!(
+            "`requires machine {rendered}(...)` is retired; declare a callable alias `data Callback = machine(...);` and write `const {rendered}: Callback` in the parameter list"
+        ),
+        requires_span,
+    ))
 }
 
 pub(crate) fn parse_structural_machine_contract<'tokens, 'source>(
@@ -159,10 +127,4 @@ pub(crate) fn validate_machine_parameter_contracts(
     }
 
     Ok(())
-}
-
-fn take_machine_contract_terminator<'tokens, 'source>(
-    input: Input<'tokens, 'source>,
-) -> Result<Input<'tokens, 'source>, crate::errors::parse_error::ParseError> {
-    input.take_punctuation(PunctuationKind::Semicolon, ";")
 }

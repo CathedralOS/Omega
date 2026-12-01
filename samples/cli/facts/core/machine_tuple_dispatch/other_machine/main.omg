@@ -7,9 +7,8 @@ machine left(kept: bool) -> bool { kept }
 
 machine right(kept: bool) -> bool { true }
 
-machine pair<machine A, machine B>(kept: bool) -> bool
-requires machine A(kept: bool) -> bool;
-requires machine B(kept: bool) -> bool;
+data BoolStep = machine(kept: bool) -> bool;
+machine pair<const A: BoolStep, const B: BoolStep>(kept: bool) -> bool
 {
     transition A(kept) {
         true -> B(kept),
@@ -17,8 +16,7 @@ requires machine B(kept: bool) -> bool;
     }
 }
 
-machine apply<machine Observe>(kept: bool) -> bool
-requires machine Observe(kept: bool) -> bool;
+machine apply<const Observe: BoolStep>(kept: bool) -> bool
 {
     Observe(kept)
 }

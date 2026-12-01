@@ -121,7 +121,7 @@ public machine inspect_pair_storage(value: @|layout|::LayoutStorage<Pair, PairLa
     let bytes: @[u8; 16] = value as @[u8; 16];
     bytes[8]
 }}
-public machine inspect_policy_storage<Policy satisfies |layout|::FixedLayout<Pair>>(
+public machine inspect_policy_storage<const Policy: |layout|::FixedLayout<Pair>>(
     value: @|layout|::LayoutStorage<Pair, Policy>) -> u8 {{
     let bytes: @[u8; 16] = value as @[u8; 16];
     bytes[8]
