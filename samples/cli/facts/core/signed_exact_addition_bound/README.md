@@ -2,7 +2,7 @@
 
 Fact: Adding two bounded signed i64 values (base >= 20i64 && base <= 40i64 and delta >= 10i64 && delta <= 30i64) establishes the exact post-addition interval (sum >= 30i64 && sum <= 70i64), discharging exact subtraction 70i64 - sum across all nine places.
 
-Owning Task: `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`): "machine/state parameters
+Owning Task: `scalar range contracts` (`TASKS.md`): "machine/state parameters
 `requires`, results `ensures`, locals the facts from initializers, guards and calls" — this row
 is one customer group's nine-place transport and execution of that settled proposition-based
 scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying numeric-policy

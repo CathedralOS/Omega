@@ -49,7 +49,7 @@ omega --check samples/cli/facts/alias_fact_transfer/invalid_local/main.omg
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `conservation contract` / `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` / `scalar range contracts` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and domain contract alias transfer. An established domain fact on record storage (`main.player in Player::Alive`) transfers to a copied scalar/record value alias and satisfies downstream call contracts naming that alias across all nine program places, with exact agreement between Terminal Psi and native execution across hosted targets.
 - **Authority:** [Domains and specifications](../../../../../wiki/spec/language/domains.md) (domain membership as proposition), [invocation contracts](../../../../../wiki/spec/language/state_contracts.md#bindings-and-arrivals) (all-predecessor joins and contract substitution), and [ownership and loans](../../../../../wiki/spec/terminal-psi/ownership.md) (copyable value transfer and alias fact lifetime).
 

@@ -67,7 +67,7 @@ or `const RHS: i8 = 25` to `90`), which is the fact's own domain.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`): "machine/state
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state
   parameters `requires`, results `ensures`, locals the facts from initializers, guards and
   calls". This row is one customer group's nine-place transport and execution of that settled
   proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying

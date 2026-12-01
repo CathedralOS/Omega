@@ -494,3 +494,117 @@ machine flip_raw(raw: @mutable RawByte) {
         "unproved @mutable u8 as @mutable bool helper call",
     );
 }
+
+#[test]
+fn scalar_field_loans_across_case_fields_nested_records_calls_and_joins() {
+    // 1. Case-field scalar loan across a helper call: valid write preserves
+    //    the guarded case bound; invalid write is rejected on loan return.
+    let positive_case_loan = r#"
+data Span
+requires (self in Span::Empty) || ((self in Span::Range) && self.lo <= self.hi && self.hi <= 8)
+{
+    case Empty;
+    case Range(lo: u64, hi: u64);
+}
+machine set_six(slot: @mutable u64)
+ensures $slot == 6
+{ $slot = 6; }
+machine bump_hi() -> u64
+ensures result <= 8
+{
+    let mutable span: Span = Span::Range { lo: 2, hi: 4 };
+    set_six(@mutable span.hi);
+    span.hi
+}
+"#;
+    Program::of(positive_case_loan).judged(|_| {}).accepted();
+
+    let negative_case_loan = r#"
+data Span
+requires (self in Span::Empty) || ((self in Span::Range) && self.lo <= self.hi && self.hi <= 8)
+{
+    case Empty;
+    case Range(lo: u64, hi: u64);
+}
+machine set_nine(slot: @mutable u64)
+ensures $slot == 9
+{ $slot = 9; }
+machine bump_hi() -> u64
+{
+    let mutable span: Span = Span::Range { lo: 2, hi: 4 };
+    set_nine(@mutable span.hi);
+    span.hi
+}
+"#;
+    assert_rejected(
+        negative_case_loan,
+        "case-field scalar loan violating case upper bound on return",
+    );
+
+    // 2. Nested-record scalar-field loan through a mutable reference and call.
+    let positive_nested_loan = r#"
+data Inner requires level <= 10 { level: u64; }
+data Outer { inner: Inner; }
+machine set_five(slot: @mutable u64)
+ensures $slot <= 10
+{ $slot = 5; }
+machine update_outer(outer: @mutable Outer) -> u64
+ensures result <= 10
+{
+    set_five(@mutable outer.inner.level);
+    outer.inner.level
+}
+"#;
+    Program::of(positive_nested_loan).judged(|_| {}).accepted();
+
+    let negative_nested_loan = r#"
+data Inner requires level <= 10 { level: u64; }
+data Outer { inner: Inner; }
+machine set_twelve(slot: @mutable u64)
+ensures $slot == 12
+{ $slot = 12; }
+machine update_outer(outer: @mutable Outer) -> u64
+{
+    set_twelve(@mutable outer.inner.level);
+    outer.inner.level
+}
+"#;
+    assert_rejected(
+        negative_nested_loan,
+        "nested-record scalar-field loan violating inner domain on return",
+    );
+
+    // 3. Joined scalar-field loan across a match join: valid write preserves
+    //    both enclosing Meter domains; invalid write is rejected.
+    let positive_joined_loan = r#"
+data Meter requires level <= 10 { level: u64; }
+machine update_either(flag: bool, left: @mutable Meter, right: @mutable Meter) -> u64
+ensures result <= 10
+{
+    let chosen: @mutable u64 = match flag {
+        true -> @mutable left.level,
+        false -> @mutable right.level
+    };
+    $chosen = 4;
+    $chosen
+}
+"#;
+    Program::of(positive_joined_loan).judged(|_| {}).accepted();
+
+    let negative_joined_loan = r#"
+data Meter requires level <= 10 { level: u64; }
+machine update_either(flag: bool, left: @mutable Meter, right: @mutable Meter) -> u64
+{
+    let chosen: @mutable u64 = match flag {
+        true -> @mutable left.level,
+        false -> @mutable right.level
+    };
+    $chosen = 11;
+    $chosen
+}
+"#;
+    assert_rejected(
+        negative_joined_loan,
+        "joined scalar-field loan violating enclosing Meter domain on return",
+    );
+}

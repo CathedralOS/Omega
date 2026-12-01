@@ -95,7 +95,7 @@ Each twin weakens the input bound so the shifted value can be `30u8`; checking t
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`): the settled
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`): the settled
   [proposition-based scalar range contract](../../../../../wiki/spec/language/domains.md#declaration-and-membership),
   requires machine and state parameters carry `requires`, results carry `ensures`, and locals take their
   facts from initializers, guards and calls. This row is one customer group's nine-place transport and
@@ -125,7 +125,7 @@ Full 8-layer specification and lowering evidence:
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** Direct PE/ELF/Mach-O images are emitted with valid machine-state footprint evidence, executing natively and agreeing with Terminal Psi (the native/Psi comparison reports `native exit 0` and `interp exit: 0`) across all hosted targets.
 
 The row itself is closed: its nine places and nine reject twins run, reject and are pinned
-above. Remaining open under `CANONICALIZE-SCALAR-RANGE-CONTRACTS` / `ARITHMETIC-POLICY-REALIZATION`: dynamic runtime shift counts requiring masking certificates, 128-bit wide shifts across register pairs, and vector SIMD packed logical right shifts.
+above. Remaining open under `scalar range contracts` / `ARITHMETIC-POLICY-REALIZATION`: dynamic runtime shift counts requiring masking certificates, 128-bit wide shifts across register pairs, and vector SIMD packed logical right shifts.
 
 ## Build-owned target-body migration
 

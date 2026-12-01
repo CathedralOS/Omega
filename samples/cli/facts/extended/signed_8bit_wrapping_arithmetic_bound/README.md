@@ -31,7 +31,7 @@ Positive versus twin `git diff` changes only the `lhs` operand bound (`lhs <= 80
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`): "machine/state
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state
   parameters `requires`, results `ensures`, locals the facts from initializers, guards and
   calls". This row is one customer group's nine-place transport and execution of that settled
   proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying

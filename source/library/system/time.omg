@@ -350,34 +350,30 @@ public machine duration_checked_multiply(duration: @Duration, factor: u32) -> Du
 // guard, never a runtime fault -- per the settled surface). The subsecond
 // remainder of the seconds division redistributes into the nanoseconds.
 public machine duration_divide(duration: @Duration, divisor: u32) -> DurationResult {
-    // ENTRY-ONLY discipline: entry lets evaluate eagerly, so a zero divisor
-    // is raised to 1 and the real zero case routes to the Overflow arm,
-    // ignoring the harmlessly-computed values.
-    let divisor_is_zero: bool = divisor == 0;
-    let safe_divisor_floor: u32 in |numeric_policy|::Saturating = ((divisor as + |numeric_policy|::Saturating) - 1) + 1;
-    let safe_divisor_narrow: u32 = safe_divisor_floor as - |numeric_policy|::Saturating;
-    let safe_divisor: u64 = |numeric|::widen_u32_to_u64(safe_divisor_narrow);
-    let seconds_quotient: u64 = duration.seconds / safe_divisor;
-    let seconds_remainder: u64 = duration.seconds % safe_divisor;
-    // remainder < divisor <= u32 maximum, so this fits u64 by math; Wrapping
-    // spelling because the fold cannot multiply variable bounds.
-    let total_wrapped: u64 in |numeric_policy|::Wrapping = ((seconds_remainder as + |numeric_policy|::Wrapping)
-        * 1000000000)
-        + (|numeric|::widen_u32_to_u64(duration.subsecond_nanoseconds) as + |numeric_policy|::Wrapping);
-    let total_subnanoseconds: u64 = total_wrapped as - |numeric_policy|::Wrapping;
-    let sub_quotient_wide: u64 = total_subnanoseconds / safe_divisor;
-    let sub_quotient_bounded: u64 =
-        sub_quotient_wide % 1000000000;
-    let sub_quotient: u32 = |numeric|::narrow_u64_to_u32_exact(sub_quotient_bounded);
-    transition divisor_is_zero {
+    transition divisor == 0 {
         true -> divide_by_zero(),
-        false -> divide_emit(seconds_quotient, sub_quotient)
+        false -> divide_nonzero(duration, divisor)
     }
-    machine divide_emit(seconds_final: u64, nanoseconds_final: u32) -> DurationResult {
+    machine divide_nonzero(duration: @Duration, divisor: u32) -> DurationResult
+    requires divisor > 0
+    {
+        let safe_divisor: u64 = |numeric|::widen_u32_to_u64(divisor);
+        let seconds_quotient: u64 = duration.seconds / safe_divisor;
+        let seconds_remainder: u64 = duration.seconds % safe_divisor;
+        // remainder < divisor <= u32 maximum, so this fits u64 by math; Wrapping
+        // spelling because the fold cannot multiply variable bounds.
+        let total_wrapped: u64 in |numeric_policy|::Wrapping = ((seconds_remainder as + |numeric_policy|::Wrapping)
+            * 1000000000)
+            + (|numeric|::widen_u32_to_u64(duration.subsecond_nanoseconds) as + |numeric_policy|::Wrapping);
+        let total_subnanoseconds: u64 = total_wrapped as - |numeric_policy|::Wrapping;
+        let sub_quotient_wide: u64 = total_subnanoseconds / safe_divisor;
+        let sub_quotient_bounded: u64 =
+            sub_quotient_wide % 1000000000;
+        let sub_quotient: u32 = |numeric|::narrow_u64_to_u32_exact(sub_quotient_bounded);
         DurationResult::Ok {
             duration: Duration {
-                seconds: seconds_final,
-                subsecond_nanoseconds: nanoseconds_final % 1000000000,
+                seconds: seconds_quotient,
+                subsecond_nanoseconds: sub_quotient % 1000000000,
             },
         }
     }

@@ -2,7 +2,7 @@
 
 A scalar store of zero through the u32 view restores Pair.start and its mixed parent predicate before returning the parent.
 
-Owner: **CANONICALIZE-SCALAR-RANGE-CONTRACTS** in [TASKS.md](../../../../../TASKS.md).
+Owner: **scalar range contracts** in [TASKS.md](../../../../../TASKS.md).
 This row establishes checked normal-call restoration through an authenticated
 scalar view, including a view forwarded through a nonmutating call.
 

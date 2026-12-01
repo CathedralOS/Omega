@@ -46,7 +46,7 @@ Check a twin with `omega --check samples/cli/facts/saturating_integer_arithmetic
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `conservation contract` / `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` / `scalar range contracts` (`TASKS.md`)
 - **Owning requirement:** `wiki/spec/language/numeric_values.md#integer-equality-and-order`
 - **Requirement established:** Clamping an unsigned value at floor and ceiling bounds (`clamped >= 10u64 && clamped <= 100u64`) establishes exact interval bounds across source checking, Terminal Psi representation, backend code generation, and native execution across all nine places, discharging exact arithmetic subtractions without runtime overflow.
 

@@ -292,8 +292,7 @@ beside that test.
 1. **Choose the outcome and root-cause cluster:** Honor explicit user scope
    first. Otherwise repair any unclaimed active `main` regression, then take:
    - First, unassigned items in `TASKS.md`'s `## Priority (human-set only)` section.
-   - Second, wide-blast-radius ratified surface migrations (`CANONICALIZE-SCALAR-RANGE-CONTRACTS`,
-     `STATIC-MACHINE-MIGRATION`).
+   - Second, wide-blast-radius ratified surface migrations (`STATIC-MACHINE-MIGRATION`).
    - Third, remaining `TASKS.md` items and failing `samples/` programs.
 2. **Keep the assigned outcome on the warm worktree:** Reproduce the failure,
    repair its cause, and test and review the change before merge. After merge,

@@ -2,7 +2,7 @@
 
 Counter's declared 0..16 bounds survive a disjoint field write and captured scalar read, so an incoming pumped < 16 guard admits pumped + 1.
 
-Parent: **CANONICALIZE-SCALAR-RANGE-CONTRACTS** in
+Parent: **scalar range contracts** in
 [TASKS.md](../../../../../TASKS.md). This is the captured-read prerequisite of
 WindowDemo's unchanged 16-message guarded increment. It does not close the
 parent's remaining record/array handback or full GUI acceptance.

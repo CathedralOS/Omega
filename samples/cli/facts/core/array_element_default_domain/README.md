@@ -2,7 +2,7 @@
 
 Every element of Tallies.values satisfies 0..16, so a runtime-indexed observation supplies both bounds before it indexes the 17-element mapping.
 
-Owning task: **CANONICALIZE-SCALAR-RANGE-CONTRACTS**. This is the remaining
+Owning task: **scalar range contracts**. This is the remaining
 whole-storage predicate requirement behind the historical bounded-element
 increment: all four signed elements retain both their zero floor and ceiling
 16. A precondition on one later increment does not replace those restrictions.

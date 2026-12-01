@@ -63,7 +63,7 @@ Restoring the operand bounds restores clean compilation and zero exit.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`)
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`)
 - **Requirement family IDs:** `language-numeric-values-001`, `language-numeric-values-006`
 - **Ticket:** `7bbdd20aa82e4150ac40f12c4dd79750`
 - **Pinned fixtures:**

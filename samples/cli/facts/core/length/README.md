@@ -56,7 +56,7 @@ sample and the fixture cannot drift apart.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`).
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`).
 
 ### Specification and Lowering Layers
 

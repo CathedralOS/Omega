@@ -368,8 +368,28 @@ impl<'t> Program<'t> {
             }
             // Only the generic source check calls this rigid header. Closed
             // applications still dispatch through their selected boundary.
+            // Scalar const binders remain rigid in the requirement's own
+            // `const_scope`; only non-scalar (structural/enum) const binders
+            // substitute through `source_scope`.
             let mut sources = arguments.type_sources;
-            sources.extend(arguments.const_sources.iter().copied());
+            let header_parameters = self.typed.state_signature_type_parameters(requirement);
+            sources.extend(
+                arguments
+                    .const_sources
+                    .iter()
+                    .copied()
+                    .filter(|(binder, _)| {
+                        !header_parameters.iter().any(|parameter| {
+                    parameter.symbol == *binder
+                        && matches!(
+                            parameter.kind,
+                            TypeParameterKind::Const { type_reference }
+                                | TypeParameterKind::Value { type_reference }
+                                if self.typed.primitive_type_reference(type_reference).is_some()
+                        )
+                })
+                    }),
+            );
             sources.extend(
                 arguments
                     .callables
@@ -409,7 +429,24 @@ impl<'t> Program<'t> {
                     )
                 })?;
             let mut sources = arguments.type_sources;
-            sources.extend(arguments.const_sources.iter().copied());
+            let header_parameters = self.typed.state_signature_type_parameters(&header);
+            sources.extend(
+                arguments
+                    .const_sources
+                    .iter()
+                    .copied()
+                    .filter(|(binder, _)| {
+                        !header_parameters.iter().any(|parameter| {
+                    parameter.symbol == *binder
+                        && matches!(
+                            parameter.kind,
+                            TypeParameterKind::Const { type_reference }
+                                | TypeParameterKind::Value { type_reference }
+                                if self.typed.primitive_type_reference(type_reference).is_some()
+                        )
+                })
+                    }),
+            );
             sources.extend(
                 arguments
                     .callables

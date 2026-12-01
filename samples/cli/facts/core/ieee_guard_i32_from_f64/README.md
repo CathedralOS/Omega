@@ -3,7 +3,7 @@
 Checked IEEE guard `value == value && value >= 0.0 && value < 1000000000.0` proves `I32::from_f64(value)` is finite and in range.
 
 This row establishes the IEEE conversion qualification required by
-[CANONICALIZE-SCALAR-RANGE-CONTRACTS](../../../../../TASKS.md). The guard excludes
+[scalar range contracts](../../../../../TASKS.md). The guard excludes
 NaN and infinities and places the truncated value within i32. The conversion
 of 123.75 returns 123. An above-guard input 2000000000.0, a negative input -1.0
 and NaN each take the false branch and return 0. The same fact, bound and

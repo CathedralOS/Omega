@@ -2,7 +2,7 @@
 
 Counter.value <= 60 makes exact i32 70 + value representable without a per-call bound.
 
-Owning task: **CANONICALIZE-SCALAR-RANGE-CONTRACTS**. This row establishes a
+Owning task: **scalar range contracts**. This row establishes a
 common-field default-domain proposition, transports the resulting value through
 the nine places, and consumes that standing proposition in the original exact
 addition. It includes the constant declaration's ordinary default-domain check:

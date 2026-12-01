@@ -4,7 +4,7 @@ After an opaque callback, fresh `count <= slots.length` and preserved immutable
 `work > 0` admit the nested call's `slots.length - count` and `work - 1`.
 Every place copies this fact and consumes both obligations directly.
 
-Owner: **CANONICALIZE-SCALAR-RANGE-CONTRACTS** in [TASKS.md](../../../../../TASKS.md),
+Owner: **scalar range contracts** in [TASKS.md](../../../../../TASKS.md),
 remaining guarded `CompactBinary::frame_fields` / private `parse` admission in
 [Core wire](../../../../../source/library/core/wire.omg). This is the invocation-entry
 boundary: future callee writes cannot erase already evaluated entry subjects.
