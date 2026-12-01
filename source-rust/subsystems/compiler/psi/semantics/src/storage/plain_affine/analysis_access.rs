@@ -335,6 +335,26 @@ impl<'a> Analysis<'a> {
             .ok_or(outside)?;
             return Ok((static_path(&descriptor), false));
         }
+        // A representation view reinterprets an established inline region under
+        // another total layout. The prefix before the view must stay available,
+        // and the reinterpreted suffix cannot license an owned move or vacancy.
+        if let Some(position) = path
+            .iter()
+            .position(|segment| matches!(segment, StructuralPathSegment::RepresentationView { .. }))
+            && let Some((prefix, _)) = crate::canonical_static_projection(
+                self.types.iter(),
+                declaration.structural_type,
+                &path[..position],
+            )
+        {
+            crate::runtime_read_projection_tip(
+                self.types.iter(),
+                declaration.structural_type,
+                path,
+            )
+            .ok_or(outside)?;
+            return Ok((static_path(&prefix), false));
+        }
         let array =
             runtime_array_region(self.types, declaration.structural_type, path).ok_or(outside)?;
         Ok((static_path(&array), false))

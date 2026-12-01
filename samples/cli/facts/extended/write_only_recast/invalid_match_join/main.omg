@@ -23,7 +23,7 @@ machine exercise(choose: bool, expected_marker: u32) crashes? Trap {
     overwrite(@write original, choose, @write marker);
     transition original.value == 73 && marker == expected_marker { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine main() crashes? Trap {

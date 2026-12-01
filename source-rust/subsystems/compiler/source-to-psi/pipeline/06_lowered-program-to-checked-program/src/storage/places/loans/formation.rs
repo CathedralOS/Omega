@@ -133,12 +133,6 @@ impl<'a> Storage<'a> {
                     _ => false,
                 }
             } else if let Some(storage) = storage {
-                if access != ReferenceAccess::Shared {
-                    return Err(self.unsupported(
-                        concerns,
-                        "exclusive representation view without establishment and handback evidence",
-                    ));
-                }
                 terminal_semantics::validate_reference_view_source(
                     self.module,
                     self.lowered,

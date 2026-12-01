@@ -271,3 +271,136 @@ public machine inspect(table: @|tables|::EfiSystemTable) -> u8 {{
         "{report}"
     );
 }
+
+#[test]
+fn exclusive_total_storage_views_agree_in_native_and_psi_and_refuse_invalid_cases() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+    let target = TargetProfile::host();
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "exclusive_storage_views" };
+    Build::bind(builder, TARGET::ProgramEntry, |app|::main);
+}
+"#
+    .replace("TARGET", target.target_name());
+    let valid_source = r#"data Original { value: u32; }
+data Viewed { value: u32; }
+machine store_write(view: @write Viewed) { view.value = 73; }
+machine store_mut(view: @mutable Viewed) {
+    let current: u32 = view.value;
+    transition current < 100 {
+        true -> bump(view, current),
+        _ -> done()
+    }
+    machine bump(target: @mutable Viewed, current: u32) requires current < 100 {
+        target.value = current + 5;
+    }
+    machine done() {}
+}
+machine overwrite_direct(storage: @write Original) { store_write(storage as @write Viewed); }
+machine update_local(storage: @mutable Original) {
+    let view: @mutable Viewed = storage as @mutable Viewed;
+    store_mut(view);
+}
+machine main() crashes? Trap {
+    let mutable original: Original = Original { value: 0 };
+    overwrite_direct(@write original);
+    update_local(@mutable original);
+    transition original.value == 78 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let scratch = project::stage(
+        "exclusive-total-storage-views",
+        &[("main.omg", valid_source), ("build.omg", &build)],
+    );
+    let run = |args: &[&str]| {
+        project::observe_command(
+            std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+                .current_dir(scratch.path())
+                .env("OMEGA_LIBRARY_ROOT", &library)
+                .args(args),
+        )
+    };
+    let psi = run(&["run", "build.omg"]);
+    assert!(
+        psi.status.success(),
+        "Psi run failed: {}",
+        String::from_utf8_lossy(&psi.stderr)
+    );
+    let native = project::build_and_run(scratch.path(), &["build.omg"]);
+    assert!(
+        native.status.success(),
+        "native run failed: {}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(psi.stdout, native.stdout);
+
+    let cases = [
+        (
+            "widen_write_to_mutable",
+            r#"data Original { value: u32; }
+data Viewed { value: u32; }
+machine store(view: @mutable Viewed) { view.value = 73; }
+machine overwrite(storage: @write Original) { store(storage as @mutable Viewed); }
+machine main() {
+    let mutable original: Original = Original { value: 0 };
+    overwrite(@write original);
+}
+"#,
+            "grants write-only access only",
+        ),
+        (
+            "non_total_source_requires",
+            r#"data NonNeg
+requires self.value >= 0,
+{ value: i32; }
+data Raw { value: u32; }
+machine overwrite(storage: @write NonNeg) {
+    let view: @write Raw = storage as @write Raw;
+    view.value = 1;
+}
+machine main() {
+    let mutable item: NonNeg = NonNeg { value: 0 };
+    overwrite(@write item);
+}
+"#,
+            "writable reference view cannot preserve the source's validity",
+        ),
+        (
+            "non_total_target_requires",
+            r#"data Raw { value: u32; }
+data NonNeg
+requires self.value >= 0,
+{ value: i32; }
+machine overwrite(storage: @mutable Raw) {
+    let view: @mutable NonNeg = storage as @mutable NonNeg;
+    view.value = 1;
+}
+machine main() {
+    let mutable raw: Raw = Raw { value: 0 };
+    overwrite(@mutable raw);
+}
+"#,
+            "reference view requires target validity not established by its source bits",
+        ),
+    ];
+    for (name, source, expected_fragment) in cases {
+        std::fs::write(scratch.path().join("main.omg"), source).unwrap();
+        let checked = run(&["--check", "build.omg"]);
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr),
+        );
+        assert!(
+            !checked.status.success(),
+            "case `{name}` unexpectedly passed:\n{report}"
+        );
+        assert!(
+            report.contains(expected_fragment),
+            "case `{name}` missing `{expected_fragment}` in:\n{report}"
+        );
+    }
+}

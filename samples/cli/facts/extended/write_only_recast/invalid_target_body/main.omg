@@ -38,5 +38,5 @@ machine main() crashes? Trap {
     SelectedOverwrite::overwrite(@write original);
     transition original.value == 73 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
