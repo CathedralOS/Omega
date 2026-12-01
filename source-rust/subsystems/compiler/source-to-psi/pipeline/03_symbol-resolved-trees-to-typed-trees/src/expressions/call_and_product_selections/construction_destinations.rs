@@ -295,7 +295,10 @@ fn prepare_inner(
         for (binder, argument) in binders.iter().zip(&call.static_arguments) {
             let actual = program
                 .static_operand_type_reference(argument)
-                .map_err(Diagnostic::error)?;
+                .map_err(|reason| {
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                })?;
             substitutions.push((binder.symbol, actual));
         }
         let parameters = if let Some(contract) = call.runtime_contract {
@@ -303,7 +306,11 @@ fn prepare_inner(
                 program.state_signature_parameters(
                     &program
                         .declared_callable_contract(contract)
-                        .map_err(Diagnostic::error)?
+                        .map_err(|reason| {
+                            Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::TypingRefusalKind::TypingStateDefect,
+                            )
+                        })?
                         .signature,
                 ),
             )
@@ -331,13 +338,19 @@ fn prepare_inner(
             let reference = if !substitutions.is_empty() {
                 program
                     .apply_callable_type(reference, &substitutions, &[], call.target)
-                    .map_err(Diagnostic::error)?
+                    .map_err(|reason| {
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                    })?
             } else if callee_owns_nominal_lifetimes(program, reference, call.target) {
                 let occurrence = program.type_reference_table.fresh_occurrence(reference);
                 program
                     .type_reference_table
                     .retain_operand_lifetime_owner(occurrence, call.target)
-                    .map_err(Diagnostic::error)?;
+                    .map_err(|reason| {
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                    })?;
                 occurrence
             } else {
                 reference
@@ -474,6 +487,7 @@ fn defer_to_holders(
                 "no product route yet: a value outside every declaration, {}",
                 request.construct()
             ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::NoProductRoute)
             .with_source_span(source_span));
         }
     }
@@ -718,7 +732,8 @@ impl<'a> DestinationPreparation<'a> {
         if !program.expression_table.expression_is_valid(value) {
             return Err(Diagnostic::error(
                 "constructor destination refers to a missing expression occurrence",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
         }
         if !program
             .type_reference_table
@@ -726,7 +741,8 @@ impl<'a> DestinationPreparation<'a> {
         {
             return Err(Diagnostic::error(
                 "constructor destination refers to a missing receiving type occurrence",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect));
         }
         // A receiving occurrence includes its complete type handle and lexical
         // region owner. Revisit a different context, but do not walk the same
@@ -853,7 +869,10 @@ impl<'a> DestinationPreparation<'a> {
                 program
                     .type_reference_table
                     .retain_operand_lifetime_owner(occurrence, lifetime_owner)
-                    .map_err(Diagnostic::error)?;
+                    .map_err(|reason| {
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                    })?;
                 occurrence
             } else {
                 carrier
@@ -861,8 +880,10 @@ impl<'a> DestinationPreparation<'a> {
             // Normalization is complete before landing. Reuse its exact view;
             // only a fresh receiving occurrence needs another metadata row.
             if program.data_application_definition(carrier).is_none() {
-                typed_trees::data_applications::prepare(program, carrier)
-                    .map_err(Diagnostic::error)?;
+                typed_trees::data_applications::prepare(program, carrier).map_err(|reason| {
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::DataApplicationInvalid)
+                })?;
             }
             let mut mutated = false;
             if !prior.is_valid() {

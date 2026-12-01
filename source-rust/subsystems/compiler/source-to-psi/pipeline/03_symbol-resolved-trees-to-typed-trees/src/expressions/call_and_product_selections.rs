@@ -76,10 +76,14 @@ pub(crate) fn bind_generated_call_selection(
     let selections = program.authored_declaration_selections();
     let selection = selections.get(occurrence).ok_or_else(|| {
         diagnostics::Diagnostic::error("rewritten call lost its original selection record")
+            .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
     })?;
     let source_span = selection.source_span();
-    let refused =
-        |reason: &str| diagnostics::Diagnostic::error(reason).with_source_span(source_span);
+    let refused = |reason: &str| {
+        diagnostics::Diagnostic::error(reason)
+            .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
+            .with_source_span(source_span)
+    };
     if selection.kind() != crate::declaration_selection::AuthoredDeclarationSelectionKind::Call {
         return Err(refused(
             "rewritten call does not own a call selection record",

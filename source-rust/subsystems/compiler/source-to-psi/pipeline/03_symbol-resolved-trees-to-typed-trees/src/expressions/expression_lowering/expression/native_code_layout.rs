@@ -1,7 +1,7 @@
 use crate::declaration_selection::AuthoredDeclarationSelectionExposure as SelectionExposure;
 use crate::source_resolved as resolved;
 use crate::source_state as typed;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolKind;
 
 pub(crate) fn lower_request(
@@ -15,7 +15,8 @@ pub(crate) fn lower_request(
     if value_count != 0 || evidence_count != 0 || operands.len() != 1 {
         return Err(Diagnostic::error(
             "`code_layout` requires exactly one selected machine application and no value or evidence arguments",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::LayoutQueryInvalid));
     }
     let operand = super::lower_static_machine_argument(program, target, exposure, &operands[0])?;
     let valid = program.is_some_and(|program| {
@@ -28,7 +29,8 @@ pub(crate) fn lower_request(
     if !valid || operand.const_literal.is_some() || operand.evidence_projection.is_some() {
         return Err(Diagnostic::error(
             "`code_layout` requires one exact executable machine application; data and proof-only declarations have no native realization",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::LayoutQueryInvalid));
     }
     Ok(typed::expression::NativeCodeLayoutRequest {
         operand,
@@ -42,6 +44,7 @@ pub(crate) fn result_type(
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     let program = program.ok_or_else(|| {
         Diagnostic::error("native layout query requires its resolved core declarations")
+            .with_refusal_kind(TypingRefusalKind::LayoutQueryInvalid)
     })?;
     let symbol = program
         .data_definitions
@@ -54,6 +57,7 @@ pub(crate) fn result_type(
         .map(|data| data.symbol)
         .ok_or_else(|| {
             Diagnostic::error("native layout query lost its canonical core result declaration")
+                .with_refusal_kind(TypingRefusalKind::LayoutQueryInvalid)
         })?;
     Ok(target
         .type_reference_table

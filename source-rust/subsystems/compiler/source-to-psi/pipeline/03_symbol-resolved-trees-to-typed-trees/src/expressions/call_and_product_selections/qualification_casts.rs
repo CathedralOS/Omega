@@ -109,7 +109,8 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
             return Err(Diagnostic::error(format!(
                 "semantic qualification cast retains {} authored domain-selection occurrences; expected exactly one",
                 matching_occurrences.len(),
-            )));
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
         };
         let authored_occurrence = *authored_occurrence;
         let Some(authored_selection) = program
@@ -118,7 +119,8 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
         else {
             return Err(Diagnostic::error(
                 "semantic qualification cast retains an unknown authored domain-selection occurrence",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
         };
         if authored_selection.source_span().span.start >= authored_selection.source_span().span.end
             || !matches!(
@@ -129,11 +131,12 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
             )
         {
             return Err(
-            Diagnostic::error(
-                "semantic qualification cast authored domain custody is empty or has the wrong binding family",
-            )
-            .with_source_span(authored_selection.source_span()),
-        );
+                Diagnostic::error(
+                    "semantic qualification cast authored domain custody is empty or has the wrong binding family",
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
+                .with_source_span(authored_selection.source_span()),
+            );
         }
         if cast.form.entry().is_some() {
             // Accounting selected this entry against both sides of the cast.
@@ -178,7 +181,8 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
                 domain.name,
                 index_parameters.len(),
                 arguments.len(),
-            )));
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DomainIndexArityMismatch));
         }
         let (semantic_id, supplied) = crate::types::type_reference::selected_domain_application(
             program,
@@ -205,7 +209,8 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
             if resolved.selected_symbol() != *domain {
                 return Err(Diagnostic::error(
                     "copied qualification cast changes its authored domain declaration",
-                ));
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid));
             }
             continue;
         }
@@ -219,6 +224,7 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
                 Diagnostic::error(format!(
                     "failed to finalize semantic qualification-cast domain custody: {error:?}",
                 ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid)
             })?;
     }
     program.retain_authored_declaration_selections(selections);

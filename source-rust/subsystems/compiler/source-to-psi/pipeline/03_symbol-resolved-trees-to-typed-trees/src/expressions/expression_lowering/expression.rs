@@ -120,6 +120,7 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
     let type_reference = if argument.type_reference.is_valid() {
         let program = program.ok_or_else(|| {
             Diagnostic::error("structural static type argument requires its resolved program")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
         })?;
         crate::types::type_reference::lower_type_reference_into_trees_with_exposure(
             program,
@@ -150,12 +151,16 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
                             Diagnostic::error(
                                 "qualified static member requires its resolved source program",
                             )
+                            .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
                         })?;
                         let source = resolved_expressions(owner)
                             .static_member(application.member)
                             .ok_or_else(|| {
                                 Diagnostic::error(
                                     "qualified static member has no owning resolved record",
+                                )
+                                .with_refusal_kind(
+                                    diagnostics::TypingRefusalKind::TypingStateDefect,
                                 )
                             })?;
                         let member = lower_static_machine_argument_with_occurrences(
@@ -227,7 +232,10 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
     {
         let type_reference = target
             .static_operand_type_reference(&selected)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+            })?;
         selected = typed::expression::StaticMachineArgument {
             type_reference,
             ..typed::expression::StaticMachineArgument::default()
@@ -241,7 +249,10 @@ pub(crate) fn lower_static_machine_argument_with_occurrences(
     {
         selected = target
             .static_operand_from_type_reference(selected.type_reference)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+            })?;
     }
     Ok(selected)
 }
@@ -271,9 +282,10 @@ fn static_machine_argument_selection(
     let first = first.source_span();
     let last = last.source_span();
     if first.source_id != last.source_id || first.span.start >= last.span.end {
-        return Err(Diagnostic::error(
-            "static machine argument has no single authored occurrence",
-        ));
+        return Err(
+            Diagnostic::error("static machine argument has no single authored occurrence")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid),
+        );
     }
     let span = source_text::SourceSpan::new(
         first.source_id,
@@ -307,6 +319,7 @@ fn static_machine_argument_selection(
     if attached.next().is_some() {
         return Err(
             Diagnostic::error("static machine argument has ambiguous attached selections")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
                 .with_source_span(span),
         );
     }
@@ -322,6 +335,7 @@ fn static_machine_argument_selection(
                 Err(reason) => Err(Diagnostic::error(format!(
                     "static machine argument lost its authored selection: {reason}"
                 ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::AuthoredSelectionCustodyInvalid)
                 .with_source_span(span)),
             }
         },

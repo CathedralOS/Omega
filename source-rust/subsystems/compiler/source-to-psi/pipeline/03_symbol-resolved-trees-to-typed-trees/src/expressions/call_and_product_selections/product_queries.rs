@@ -141,14 +141,18 @@ pub(crate) fn lower(
         .iter()
         .find(|definition| definition.symbol == operation.namespace)
         .ok_or_else(|| {
-            Diagnostic::error("Product query lost its toolchain protocol").with_source_span(span)
+            Diagnostic::error("Product query lost its toolchain protocol")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+                .with_source_span(span)
         })?;
     let signature = source
         .trait_machine_signatures(protocol.machines)
         .iter()
         .find(|signature| signature.symbol == operation.target)
         .ok_or_else(|| {
-            Diagnostic::error("Product query lost its exact operation").with_source_span(span)
+            Diagnostic::error("Product query lost its exact operation")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+                .with_source_span(span)
         })?;
     let table = &mut target.expression_table;
     let mut members = Default::default();

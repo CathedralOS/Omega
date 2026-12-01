@@ -389,6 +389,22 @@ pub enum TypingRefusalKind {
     NoProductRoute,
     /// An internal typing table, inventory, type-reference origin, or lowering invariant failed.
     TypingStateDefect,
+    /// A suffixed integer literal fell outside its explicit carrier type's range.
+    IntegerLiteralOutOfRange,
+    /// A suffixed arithmetic policy operator appeared outside executable machine code, contracts, and mathematical definitions.
+    PolicyOperatorPositionUnsupported,
+    /// A quotient `zero_value`, `lift`, or `define` operation had invalid receiver, arity, role order, or theorem evidence.
+    QuotientOperationInvalid,
+    /// A `size_of`, `align_of`, `code_layout`, or `layout_plan_place_private` query had invalid operands or lost core declarations.
+    LayoutQueryInvalid,
+    /// A late-selected receiver method retained an undischarged structural type equation.
+    LateSelectedMethodEquationUnsolved,
+    /// A collection projection named a member the collection does not declare.
+    CollectionMemberNotFound,
+    /// A runtime callable type, named machine value, boundary-slot view, or indirect callee violated callable rules.
+    RuntimeCallableInvalid,
+    /// Two declarations bound the same fixed operator token for the same owner and operand shape.
+    DuplicateOperatorBinding,
 }
 
 impl TypingRefusalKind {
@@ -470,6 +486,18 @@ impl TypingRefusalKind {
             Self::SealedViewPrototypeInvalid => "typing:sealed_view_prototype_invalid",
             Self::NoProductRoute => "typing:no_product_route",
             Self::TypingStateDefect => "typing:typing_state_defect",
+            Self::IntegerLiteralOutOfRange => "typing:integer_literal_out_of_range",
+            Self::PolicyOperatorPositionUnsupported => {
+                "typing:policy_operator_position_unsupported"
+            }
+            Self::QuotientOperationInvalid => "typing:quotient_operation_invalid",
+            Self::LayoutQueryInvalid => "typing:layout_query_invalid",
+            Self::LateSelectedMethodEquationUnsolved => {
+                "typing:late_selected_method_equation_unsolved"
+            }
+            Self::CollectionMemberNotFound => "typing:collection_member_not_found",
+            Self::RuntimeCallableInvalid => "typing:runtime_callable_invalid",
+            Self::DuplicateOperatorBinding => "typing:duplicate_operator_binding",
         }
     }
 }
