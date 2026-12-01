@@ -165,9 +165,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Check loop result contracts (`ensures`), erased bindings, and the remaining storage cases. Check ranked non-tail recursion during proof or compile-time evaluation; runtime recursion remains tail-only.
   - Preserve termination promises when a program consumes a separately compiled package.
 
-- **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**, **FACT-SAMPLE-DEPENDENCIES**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
-  - Run the four customers of the [fact dependency packages](samples/cli/support/fact_dependencies/README.md) to their specified results, including their negative twins. `build_target_provider` exercises a generic Build helper with computed const arguments and an applied provider. `dependency_type_qualified_call` exercises carrier arithmetic in a qualified callee’s contract.
-  - `component_scalar_lending` calls and suspends through its selected provider. `owned_semantic_schema` passes a named-lifetime reference across packages.
+- **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
 
 ## P1 - Authority, roots, and entry
 

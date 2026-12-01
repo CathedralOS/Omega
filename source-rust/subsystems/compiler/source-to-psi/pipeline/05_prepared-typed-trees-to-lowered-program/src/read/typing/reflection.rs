@@ -383,16 +383,32 @@ impl Program<'_> {
                 "a schema query lost its exact selected type application",
             ));
         }
-        let graph = construct_semantic_schema_graph_for_type(
-            self.typed,
-            reference,
-            SchemaQuery::Authored(application.lexical_owner(self.typed)),
-        )
-        .map_err(|reason| invalid(machine, reason))?;
-        // Describing and forming this type select the same actual application.
-        // This constructs no inhabitant and establishes no domain or layout
-        // permission.
-        self.value_type(machine, reference)?;
+        let bytes = if self.rigid
+            && !crate::source_state::domain::index_argument_is_closed_with_substitutions(
+                self.typed,
+                reference,
+                &[],
+            ) {
+            self.value_type(machine, reference)?;
+            Vec::new()
+        } else {
+            let graph = construct_semantic_schema_graph_for_type(
+                self.typed,
+                reference,
+                SchemaQuery::Authored(application.lexical_owner(self.typed)),
+            )
+            .map_err(|reason| {
+                if reason.contains("lexical author's scope")
+                    || reason.contains("not public to a foreign package")
+                    || reason.contains("cannot observe quotient")
+                {
+                    crate::reject(machine, source, reason)
+                } else {
+                    invalid(machine, reason)
+                }
+            })?;
+            graph.runtime_image()
+        };
         let (_, entry) = self.declaration(machine, query)?;
         let result_type = entry.return_type;
         let result = self
@@ -419,7 +435,6 @@ impl Program<'_> {
         }
         let field_type = field.value_type;
         let value_type = self.substitute(field_type, &field_regions);
-        let bytes = graph.runtime_image();
         let value = self.byte_literal(machine, &bytes, Some(value_type), source)?;
         Ok(Expression {
             call_context: None,

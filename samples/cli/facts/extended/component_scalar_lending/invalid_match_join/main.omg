@@ -8,8 +8,8 @@ machine choose(token: @|producer|::Token, first_selected: bool) -> u64 reaches |
     let selected: @mutable |producer|::Word = match first_selected { true -> @mutable first, _ -> @mutable second };
     let original: address = address_of(selected);
     let member: address = address_of(@selected.count);
-    let reported: u64 = suspend |producer|::Lending::write(@selected, token, original, member);
-    let reused: u64 = suspend |producer|::Reading::read(@selected, @selected, token, token, original, member);
+    let reported: u64 = suspend |producer|::Lending::write(@$selected, token, original, member);
+    let reused: u64 = suspend |producer|::Reading::read(@$selected, @$selected, token, token, original, member);
     |producer|::Observation::seen(token);
     let addresses: bool = address_of(selected) == original && address_of(@selected.count) == member;
     let observed: u64 = selected.count;

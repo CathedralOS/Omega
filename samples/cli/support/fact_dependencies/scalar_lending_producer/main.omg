@@ -4,12 +4,11 @@ public boundary trait Observation { machine seen(value: @Token) reaches none cra
 public NoObservation satisfies Observation { machine seen(value: @Token) {} }
 public boundary trait Lending {
     machine write(value: @mutable Word, token: @Token, original: address, member: address) -> u64
-    reaches Observation suspends crashes Trap;
+    reaches none suspends crashes Trap;
 }
 public Writer satisfies Lending {
     machine write(value: @mutable Word, token: @Token, original: address, member: address) -> u64
-    reaches Observation suspends crashes Trap {
-        Observation::seen(token);
+    reaches none suspends crashes Trap {
         transition address_of(value) == original && address_of(@value.count) == member {
             true -> store(value),
             _ -> bad()

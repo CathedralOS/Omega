@@ -99,9 +99,9 @@ pub(super) fn record_shape_for(
     // `zero_gated` is not read: whether the zero value satisfies the
     // declaration's `requires` is this route's own proof question, asked
     // where a local of the type is declared without an initializer.
-    if !data.retired_identities.is_empty() {
-        return unserved("data with retired field identities");
-    }
+    // Retired identities (`retired #N`) reserve schema numbers without
+    // occupying runtime storage or introducing fields.
+    //
     // Data with no member is a record whose roster is empty (`data Token
     // {}`): a value of it is established, copied or moved, passed and
     // dropped like any other record, and holds nothing to read.
@@ -114,9 +114,6 @@ pub(super) fn record_shape_for(
                 cases = true;
                 if !variant.requires_facts.is_empty() {
                     return unserved("data requires");
-                }
-                if !variant.retired_payload_identities.is_empty() {
-                    return unserved("data with retired field identities");
                 }
             }
             DataMember::Field(_) => fields = true,
