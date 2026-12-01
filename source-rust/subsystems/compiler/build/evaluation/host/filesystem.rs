@@ -20,7 +20,8 @@ use build_model::accounting::{EvaluationInvocationAccount, EvaluationStorageLeas
 use filesystem_authority::FilesystemGrantRootIdentity;
 use package_compilation::build_execution::{
     BUILD_OUTPUT_ROOT_IDENTITY, BUILD_SOURCE_ROOT_IDENTITY, BuildDirectoryMappings, BuildFileError,
-    BuildFilesystemEffects, BuildFilesystemRuntime, BuildMachineFilesystemScope, DirectoryAccess,
+    BuildFilesystemEffects, BuildFilesystemRuntime, BuildMachineFilesystemScope,
+    DelegatedFilesystem, DirectoryAccess, MemoryFilesystemTree,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
 use source_compiler::publication::{
@@ -48,6 +49,8 @@ enum MarkerKind {
     },
     Obligation(usize),
     Receipt,
+    MemoryTree(Arc<Mutex<MemoryFilesystemTree>>),
+    DelegatedView(DelegatedFilesystem),
 }
 
 struct FilesystemActivation {
@@ -76,6 +79,7 @@ struct FilesystemFacets {
 pub(crate) struct TerminalBuildFilesystemHost {
     artifact: terminal_codec::TerminalExecutionIdentity,
     calls: Arc<[TerminalBuildFilesystemCall]>,
+    original: TerminalStructuralValue,
     facets: Option<FilesystemFacets>,
     file_results: Vec<(
         semantic_vocabulary::BoundaryMachineId,
@@ -108,7 +112,9 @@ impl TerminalBuildFilesystemHost {
             let Some(call) = calls.iter().find(|call| call.site.boundary == id) else {
                 continue;
             };
-            if !installed_operation(call.action) {
+            if !installed_operation(call.action)
+                && !matches!(call.action, Operation::MemoryRead | Operation::MemoryWrite)
+            {
                 continue;
             }
             let boundary = artifact
@@ -126,8 +132,33 @@ impl TerminalBuildFilesystemHost {
             )?;
             file_results.push((id, shape));
         }
-        let needs_facets = calls.iter().any(|call| !installed_operation(call.action));
-        let activation = if needs_facets || !file_results.is_empty() || program_files {
+        let needs_facets = calls.iter().any(|call| {
+            !installed_operation(call.action)
+                && !matches!(
+                    call.action,
+                    Operation::MemoryCreate
+                        | Operation::MemoryWrite
+                        | Operation::MemoryRead
+                        | Operation::MemoryIntoView
+                        | Operation::MemoryBorrowView
+                        | Operation::MemoryBorrowMutableView
+                        | Operation::DirectoryView
+                )
+        });
+        let has_memory_ops = calls.iter().any(|call| {
+            matches!(
+                call.action,
+                Operation::MemoryCreate
+                    | Operation::MemoryWrite
+                    | Operation::MemoryRead
+                    | Operation::MemoryIntoView
+                    | Operation::MemoryBorrowView
+                    | Operation::MemoryBorrowMutableView
+                    | Operation::DirectoryView
+            )
+        });
+        let activation = if needs_facets || !file_results.is_empty() || has_memory_ops || program_files
+        {
             Some(FilesystemActivation {
                 runtime: scope.begin_filesystem_runtime(account.clone())?,
                 markers: Vec::new(),
@@ -139,6 +170,7 @@ impl TerminalBuildFilesystemHost {
             file_results,
             artifact: artifact.custody_identity(),
             calls: Arc::clone(calls),
+            original: original.clone(),
             facets: if !needs_facets {
                 None
             } else {
@@ -157,6 +189,26 @@ impl TerminalBuildFilesystemHost {
             machine_name: machine_name.to_owned(),
             activation: Mutex::new(activation),
         }))
+    }
+
+    pub(super) fn resolve_delegated_filesystem(
+        &self,
+        value: &TerminalStructuralValue,
+    ) -> Result<Option<DelegatedFilesystem>, String> {
+        if value.opaque_identity == 0 {
+            return Ok(None);
+        }
+        let guard = self
+            .activation
+            .lock()
+            .map_err(|_| "Build filesystem lock was poisoned")?;
+        let activation = guard
+            .as_ref()
+            .ok_or("Build dependency filesystem view was not issued by this activation")?;
+        match &marker(&activation.markers, value)?.kind {
+            MarkerKind::DelegatedView(filesystem) => Ok(Some(filesystem.clone())),
+            _ => Err("Build dependency filesystem view was not issued by this activation".into()),
+        }
     }
 
     pub(super) fn program_file_account(&self) -> &EvaluationInvocationAccount {
@@ -391,7 +443,7 @@ impl FilesystemAdapter {
         if !buffers.is_empty()
             && !matches!(
                 action,
-                Operation::Read | Operation::ReadAll | Operation::ReadFile
+                Operation::Read | Operation::ReadAll | Operation::ReadFile | Operation::MemoryRead
             )
         {
             return Err("unexpected mutable filesystem operand".into());
@@ -633,6 +685,132 @@ impl FilesystemAdapter {
             )
             .map(TerminalEffectResult::ByteSequence)
             .map_err(|error| error.to_string()),
+            Operation::MemoryCreate => {
+                if structural(0)? != &self.host.original {
+                    return Err("MemoryFilesystem::create requires the original BuildPlan".into());
+                }
+                mint(markers, &self.host.account, result, 0, || {
+                    Ok(MarkerKind::MemoryTree(Arc::new(Mutex::new(
+                        MemoryFilesystemTree::new(),
+                    ))))
+                })
+            }
+            Operation::MemoryWrite => {
+                let tree = match &marker(markers, structural(0)?)?.kind {
+                    MarkerKind::MemoryTree(tree) => Arc::clone(tree),
+                    _ => return Err("write_memory requires an issued MemoryFilesystem".into()),
+                };
+                let mut guard = tree
+                    .lock()
+                    .map_err(|_| "memory filesystem lock was poisoned")?;
+                let written = guard.write_file(bytes(1)?, bytes(2)?);
+                file_result()?.finish(written.map(|()| None).map_err(BuildFileError::Io))
+            }
+            Operation::MemoryRead => {
+                let tree = match &marker(markers, structural(0)?)?.kind {
+                    MarkerKind::MemoryTree(tree) => Arc::clone(tree),
+                    _ => return Err("read_memory requires an issued MemoryFilesystem".into()),
+                };
+                let [buffer] = buffers else {
+                    return Err("read_memory requires one mutable byte view".into());
+                };
+                if buffer.argument_index() != 2 {
+                    return Err("read_memory buffer has the wrong argument position".into());
+                }
+                let count = unsigned(integer(0)?)?;
+                let out = buffer.bytes_mut();
+                let read = if count > out.len() as u64 {
+                    Err(std::io::ErrorKind::InvalidInput)
+                } else {
+                    let guard = tree
+                        .lock()
+                        .map_err(|_| "memory filesystem lock was poisoned")?;
+                    guard.read_file(bytes(1)?).map(|data| {
+                        let to_copy = data.len().min(count as usize);
+                        out[..to_copy].copy_from_slice(&data[..to_copy]);
+                        to_copy as u64
+                    })
+                };
+                file_result()?.finish(read.map(Some).map_err(BuildFileError::Io))
+            }
+            Operation::MemoryIntoView => {
+                if structural(0)? != &self.host.original {
+                    return Err("into_view requires the original BuildPlan".into());
+                }
+                let Some(TerminalScalarValue::Boolean(writable)) = arguments.first() else {
+                    return Err("into_view requires a Boolean access choice".into());
+                };
+                let tree = match &marker(markers, structural(1)?)?.kind {
+                    MarkerKind::MemoryTree(tree) => Arc::clone(tree),
+                    _ => return Err("into_view requires an issued MemoryFilesystem".into()),
+                };
+                let delegated = DelegatedFilesystem::from_memory(tree, *writable);
+                mint(markers, &self.host.account, result, 0, || {
+                    Ok(MarkerKind::DelegatedView(delegated))
+                })
+            }
+            Operation::MemoryBorrowView | Operation::MemoryBorrowMutableView => {
+                let writable = if action == Operation::MemoryBorrowMutableView {
+                    true
+                } else {
+                    match arguments.first() {
+                        Some(TerminalScalarValue::Boolean(w)) => *w,
+                        _ => return Err("borrow_view requires a Boolean access choice".into()),
+                    }
+                };
+                let tree = match &marker(markers, structural(0)?)?.kind {
+                    MarkerKind::MemoryTree(tree) => Arc::clone(tree),
+                    _ => return Err("borrow_view requires an issued MemoryFilesystem".into()),
+                };
+                let delegated = DelegatedFilesystem::from_memory(tree, writable);
+                mint(markers, &self.host.account, result, 0, || {
+                    Ok(MarkerKind::DelegatedView(delegated))
+                })
+            }
+            Operation::DirectoryView => {
+                if structural(0)? != &self.host.original {
+                    return Err("directory_view requires the original BuildPlan".into());
+                }
+                let Some(TerminalScalarValue::Boolean(writable)) = arguments.first() else {
+                    return Err("directory_view requires a Boolean access choice".into());
+                };
+                let access = if *writable {
+                    DirectoryAccess::ReadWrite
+                } else {
+                    DirectoryAccess::ReadOnly
+                };
+                let path = bytes(1)?;
+                let directory = if path.starts_with(b"/") {
+                    let (mapping, suffix) = self
+                        .host
+                        .incoming_directories
+                        .resolve_entry(path)
+                        .map_err(|_| "directory_view path is not granted to this Build")?;
+                    if access == DirectoryAccess::ReadWrite
+                        && mapping.access() != DirectoryAccess::ReadWrite
+                    {
+                        return Err(
+                            "directory_view cannot grant write access to a read-only directory"
+                                .into(),
+                        );
+                    }
+                    mapping
+                        .backing()
+                        .subtree(suffix)
+                        .map_err(|error| format!("directory_view subtree error: {error}"))?
+                } else {
+                    let root = if *writable {
+                        BUILD_OUTPUT_ROOT_IDENTITY
+                    } else {
+                        BUILD_SOURCE_ROOT_IDENTITY
+                    };
+                    runtime.runtime_directory(root, path, access)?
+                };
+                let delegated = DelegatedFilesystem::from_directory(directory, access);
+                mint(markers, &self.host.account, result, path.len(), || {
+                    Ok(MarkerKind::DelegatedView(delegated))
+                })
+            }
         }
     }
 }

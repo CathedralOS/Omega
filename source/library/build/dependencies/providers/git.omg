@@ -5,6 +5,7 @@ public machine dependency<'storage>(
     DependencyDescription {
         source: Source::Git { repository: repository, revision: revision, selection: PackageSelection::Root },
         explicit_alias: true,
-        alias: alias
+        alias: alias,
+        filesystem: ChildFilesystem {}
     }
 }

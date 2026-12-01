@@ -950,20 +950,33 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 )
                 .map(TerminalEffectResult::Structural);
         }
-        let options = if matches!(
-            call.action,
-            Operation::PathDependency
-                | Operation::BundledDependency
-                | Operation::GitDependency
-                | Operation::AddBinding
-        ) {
-            self.host.options.get(
-                structural_arguments
-                    .last()
-                    .ok_or_else(|| refuse("Build dependency lost its registration options"))?,
-            )?
-        } else {
-            Default::default()
+        let (options, delegated_filesystem) = match call.action {
+            Operation::PathDependency | Operation::BundledDependency | Operation::GitDependency => {
+                let opts = self.host.options.get(
+                    structural_arguments
+                        .get(1)
+                        .ok_or_else(|| refuse("Build dependency lost its registration options"))?,
+                )?;
+                let fs = self
+                    .host
+                    .filesystem
+                    .resolve_delegated_filesystem(
+                        structural_arguments.get(2).ok_or_else(|| {
+                            refuse("Build dependency lost its delegated filesystem")
+                        })?,
+                    )
+                    .map_err(TerminalEffectRejection::new)?;
+                (opts, fs)
+            }
+            Operation::AddBinding => (
+                self.host.options.get(
+                    structural_arguments
+                        .last()
+                        .ok_or_else(|| refuse("Build dependency lost its registration options"))?,
+                )?,
+                None,
+            ),
+            _ => (Default::default(), None),
         };
         let max_reach = options.reach;
         let programs = self
@@ -1177,6 +1190,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
                 frozen: forwarded,
                 programs,
                 directories,
+                delegated_filesystem,
                 network: (options.inherit_network && self.host.network.is_granted())
                     .then(|| Arc::new(self.host.network)),
             },

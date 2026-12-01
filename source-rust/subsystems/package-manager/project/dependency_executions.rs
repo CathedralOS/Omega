@@ -8,6 +8,7 @@ pub(super) struct SettledRegistration {
     pub(super) network: Option<Arc<package_compilation::BuildNetworkInvocation>>,
     pub(super) granted_programs: package_compilation::ProgramLaunchTable,
     pub(super) directories: package_compilation::BuildDirectoryMappings,
+    pub(super) delegated_filesystem: Option<package_compilation::DelegatedFilesystem>,
     pub(super) required_programs: package_compilation::ProgramLaunchTable,
 }
 
@@ -21,6 +22,7 @@ impl SettledRegistration {
         same_network
             && self.granted_programs.same_grants(&backing.programs)
             && self.directories == backing.directories
+            && self.delegated_filesystem == backing.delegated_filesystem
     }
 }
 
@@ -89,6 +91,7 @@ mod tests {
             network: Some(Arc::clone(&network)),
             granted_programs: Default::default(),
             directories: Default::default(),
+            delegated_filesystem: None,
             required_programs: Default::default(),
         };
         let second = build_execution::DependencyBacking {

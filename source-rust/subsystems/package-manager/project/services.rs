@@ -286,6 +286,7 @@ impl SourceHost<'_, '_> {
                 network: backing.network.clone(),
                 granted_programs: backing.programs.clone(),
                 directories: backing.directories.clone(),
+                delegated_filesystem: backing.delegated_filesystem.clone(),
                 required_programs,
             }],
             declaration: declared,

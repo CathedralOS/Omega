@@ -21,6 +21,7 @@ pub struct DependencyBacking {
     pub frozen: Option<crate::host::requests::FrozenBuildBinding>,
     pub programs: package_compilation::ProgramLaunchTable,
     pub directories: package_compilation::BuildDirectoryMappings,
+    pub delegated_filesystem: Option<package_compilation::DelegatedFilesystem>,
     /// The live grant belongs to this issued request. Clones name the same
     /// in-flight registration when a suspended activation resumes at the final join.
     pub network: Option<std::sync::Arc<package_compilation::BuildNetworkInvocation>>,
@@ -98,6 +99,7 @@ impl ReturnedBuild {
                 if backing.frozen.is_some()
                     || !backing.programs.is_empty()
                     || !backing.directories.is_empty()
+                    || backing.delegated_filesystem.is_some()
                     || backing.network.is_some()
                 {
                     backings.insert((*purpose, *ordinal), backing.clone());

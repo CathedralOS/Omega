@@ -67,7 +67,7 @@ impl FileResult {
             .then_some(field.id)
         };
         let success_path = match (operation, ok.fields.as_slice()) {
-            (Operation::ReadFile | Operation::ReadAll, [count])
+            (Operation::ReadFile | Operation::ReadAll | Operation::MemoryRead, [count])
                 if count.field_type == word_field() =>
             {
                 Some(vec![Path::Field(count.id)])
@@ -79,7 +79,13 @@ impl FileResult {
                 let handle = file_handle(ty).ok_or("File requires its checked u64 handle")?;
                 Some(vec![Path::Field(file.id), Path::Field(handle)])
             }
-            (Operation::WriteAll | Operation::CreateDirectory | Operation::CloseFile, []) => None,
+            (
+                Operation::WriteAll
+                | Operation::CreateDirectory
+                | Operation::CloseFile
+                | Operation::MemoryWrite,
+                [],
+            ) => None,
             _ => return Err("filesystem result has the wrong success payload".into()),
         };
         let operand = if matches!(operation, Operation::ReadFile | Operation::CloseFile) {

@@ -49,6 +49,7 @@ pub fn recognize_build_companion_file(
     let supplied = match companion {
         BuildCompanionFile::SandboxStreams
         | BuildCompanionFile::BuildProgram
+        | BuildCompanionFile::BuildFilesystem
         | BuildCompanionFile::SandboxDatagram => {
             file.origin == source_admission::SourceOrigin::ToolchainLibrary
                 && file.package_identity.is_none()

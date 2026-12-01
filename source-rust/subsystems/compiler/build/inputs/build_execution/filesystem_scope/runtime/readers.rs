@@ -10,6 +10,29 @@ pub enum BuildFileError {
 
 impl BuildFilesystemRuntime {
     pub fn open_file(&mut self, path: &[u8]) -> Result<Result<u64, ErrorKind>, String> {
+        if let Some(delegated) = self.effects.scope.delegated_filesystem().cloned() {
+            let ordinal = self.begin_observation(
+                FilesystemHostOperation::Open,
+                delegated.provider(),
+                None,
+                Some(FilesystemLogicalHandleInputResolution::Unknown),
+            )?;
+            let reader = match delegated.open_read(path) {
+                Ok(reader) => reader,
+                Err(error) => {
+                    self.complete_attempt(ordinal, -1, error.raw_os_error().unwrap_or(2));
+                    return Ok(Err(error.kind()));
+                }
+            };
+            return self
+                .retain_reader(
+                    ordinal,
+                    BuildFilesystemRoot::MappedDirectories,
+                    path,
+                    reader,
+                )
+                .map(|fd| Ok(fd as u64));
+        }
         if path.starts_with(b"/") {
             let file = match self.mapped_file(
                 path,

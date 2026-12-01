@@ -1,0 +1,179 @@
+use {omega}/language/core/filesystem_authority.omg as authority;
+
+// Stock Build sandbox filesystem interface (wiki/spec/build/scoped_execution.md#build-sandbox-bindings).
+// The driver installs exact host bindings for this toolchain companion before
+// entering the single-argument Build machine.
+
+public data File [copy] {
+    handle: u64;
+}
+
+public data ErrorKind [copy] {
+    case Other;
+    case NotFound;
+    case PermissionDenied;
+    case AlreadyExists;
+    case BadDescriptor;
+    case IsADirectory;
+    case WouldBlock;
+    case Unsupported;
+    case InvalidInput;
+    case WriteZero;
+}
+
+public data OpenResult {
+    case Error(kind: ErrorKind);
+    case Ok(file: File);
+}
+
+public data IoResult {
+    case Error(kind: ErrorKind);
+    case Ok(count: u64);
+}
+
+public data UnitResult {
+    case Error(kind: ErrorKind);
+    case Ok;
+}
+
+public boundary trait Filesystem {
+    machine open(path: @[u8]) -> OpenResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine read(file: File, buffer: @mutable [u8], count: u64) -> IoResult
+        blocks?
+        reaches |authority|::FilesystemContentRead;
+    machine close(file: File) -> UnitResult
+        blocks?
+        reaches none;
+    machine read_all(path: @[u8], buffer: @mutable [u8], count: u64) -> IoResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine write_all(path: @[u8], bytes: @[u8]) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+    machine create_dir(path: @[u8]) -> UnitResult
+        blocks?
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation;
+}
+
+public machine open(path: @[u8]) -> OpenResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    blocks? Filesystem::open(path)
+}
+
+public machine read(file: File, buffer: @mutable [u8], count: u64) -> IoResult
+    blocks?
+    reaches |authority|::FilesystemContentRead
+{
+    blocks? Filesystem::read(file, buffer, count)
+}
+
+public machine close(file: File) -> UnitResult
+    blocks?
+    reaches none
+{
+    blocks? Filesystem::close(file)
+}
+
+public machine read_all(path: @[u8], buffer: @mutable [u8], count: u64) -> IoResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    blocks? Filesystem::read_all(path, buffer, count)
+}
+
+public machine write_all(path: @[u8], bytes: @[u8]) -> UnitResult
+    blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    blocks? Filesystem::write_all(path, bytes)
+}
+
+public machine create_dir(path: @[u8]) -> UnitResult
+    blocks?
+    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
+    blocks? Filesystem::create_dir(path)
+}
+
+// Owned in-memory filesystem tree that a parent Build can populate and either
+// move or borrow into a child's `DependencyDescription` via
+// `|dependency|::with_filesystem`.
+public data MemoryFilesystem {
+}
+
+public boundary trait MemoryFilesystemOperations {
+    machine create(plan: @BuildPlan) -> MemoryFilesystem reaches none;
+    machine write(tree: @mutable MemoryFilesystem, path: @[u8], bytes: @[u8]) -> UnitResult reaches none;
+    machine read(tree: @MemoryFilesystem, path: @[u8], buffer: @mutable [u8], count: u64) -> IoResult reaches none;
+    machine into_view<'storage>(plan: @BuildPlan<'storage>, tree: MemoryFilesystem, writable: bool) -> ChildFilesystem<'storage> reaches none;
+    machine borrow_view<'a>(tree: @'a MemoryFilesystem, writable: bool) -> ChildFilesystem<'a> reaches none;
+    machine borrow_mutable_view<'a>(tree: @'a mutable MemoryFilesystem) -> ChildFilesystem<'a> reaches none;
+    machine directory_view<'storage>(plan: @BuildPlan<'storage>, path: @[u8], writable: bool) -> ChildFilesystem<'storage> reaches none;
+}
+
+public machine create_memory(plan: @BuildPlan) -> MemoryFilesystem
+    reaches MemoryFilesystemOperations
+    invokes MemoryFilesystemOperations
+{
+    MemoryFilesystemOperations::create(plan)
+}
+
+public machine write_memory(tree: @mutable MemoryFilesystem, path: @[u8], bytes: @[u8]) -> UnitResult
+    reaches MemoryFilesystemOperations
+    invokes MemoryFilesystemOperations
+{
+    MemoryFilesystemOperations::write(tree, path, bytes)
+}
+
+public machine read_memory(tree: @MemoryFilesystem, path: @[u8], buffer: @mutable [u8], count: u64) -> IoResult
+    reaches MemoryFilesystemOperations
+    invokes MemoryFilesystemOperations
+{
+    MemoryFilesystemOperations::read(tree, path, buffer, count)
+}
+
+public machine into_read_only_view<'storage>(plan: @BuildPlan<'storage>, tree: MemoryFilesystem) -> ChildFilesystem<'storage>
+    reaches MemoryFilesystemOperations
+    invokes MemoryFilesystemOperations
+{
+    MemoryFilesystemOperations::into_view(plan, tree, false)
+}
+
+public machine into_read_write_view<'storage>(plan: @BuildPlan<'storage>, tree: MemoryFilesystem) -> ChildFilesystem<'storage>
+    reaches MemoryFilesystemOperations
+    invokes MemoryFilesystemOperations
+{
+    MemoryFilesystemOperations::into_view(plan, tree, true)
+}
+
+public machine borrow_read_only_view<'a>(tree: @'a MemoryFilesystem) -> ChildFilesystem<'a>
+    reaches MemoryFilesystemOperations
+    invokes MemoryFilesystemOperations
+{
+    MemoryFilesystemOperations::borrow_view(tree, false)
+}
+
+public machine borrow_read_write_view<'a>(tree: @'a mutable MemoryFilesystem) -> ChildFilesystem<'a>
+    reaches MemoryFilesystemOperations
+    invokes MemoryFilesystemOperations
+{
+    MemoryFilesystemOperations::borrow_mutable_view(tree)
+}
+
+public machine directory_read_only_view<'storage>(plan: @BuildPlan<'storage>, path: @[u8]) -> ChildFilesystem<'storage>
+    reaches MemoryFilesystemOperations
+    invokes MemoryFilesystemOperations
+{
+    MemoryFilesystemOperations::directory_view(plan, path, false)
+}
+
+public machine directory_read_write_view<'storage>(plan: @BuildPlan<'storage>, path: @[u8]) -> ChildFilesystem<'storage>
+    reaches MemoryFilesystemOperations
+    invokes MemoryFilesystemOperations
+{
+    MemoryFilesystemOperations::directory_view(plan, path, true)
+}

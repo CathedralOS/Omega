@@ -24,6 +24,24 @@ impl BuildFilesystemRuntime {
         path: &[u8],
         bytes: &[u8],
     ) -> Result<Result<(), std::io::ErrorKind>, String> {
+        if let Some(delegated) = self.effects.scope.delegated_filesystem().cloned() {
+            let ordinal = self.begin_observation(
+                FilesystemHostOperation::Write,
+                delegated.provider(),
+                None,
+                Some(FilesystemLogicalHandleInputResolution::Unknown),
+            )?;
+            let result = delegated.write_file(&self.account, path, bytes)?;
+            match result {
+                Ok(()) => {
+                    self.complete_attempt(ordinal, bytes.len() as i64, 0);
+                }
+                Err(_) => {
+                    self.complete_attempt(ordinal, -1, 13);
+                }
+            }
+            return Ok(result);
+        }
         if path.starts_with(b"/") {
             return self
                 .mapped_operation(
@@ -74,6 +92,24 @@ impl BuildFilesystemRuntime {
         path: &[u8],
     ) -> Result<Result<(), std::io::ErrorKind>, String> {
         let operation = FilesystemHostOperation::CreateDir;
+        if let Some(delegated) = self.effects.scope.delegated_filesystem().cloned() {
+            let ordinal = self.begin_observation(
+                operation,
+                delegated.provider(),
+                None,
+                Some(FilesystemLogicalHandleInputResolution::Unknown),
+            )?;
+            let result = delegated.create_dir(&self.account, path)?;
+            match result {
+                Ok(()) => {
+                    self.complete_attempt(ordinal, 0, 0);
+                }
+                Err(_) => {
+                    self.complete_attempt(ordinal, -1, 13);
+                }
+            }
+            return Ok(result);
+        }
         if path.starts_with(b"/") {
             return self
                 .mapped_operation(

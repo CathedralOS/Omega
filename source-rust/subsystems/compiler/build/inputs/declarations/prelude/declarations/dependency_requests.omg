@@ -13,9 +13,9 @@ public boundary trait BuildRequestOperations {
     machine copy_bytes<'storage>(builder: @BuildPlan<'storage>, bytes: @[u8]) -> @'storage [u8] reaches none;
     machine extend_workspace(builder: @BuildPlan, prefix: WorkspaceMembers, path: @[u8]) -> WorkspaceMembers reaches none;
     machine artifact_only(builder: @BuildPlan) reaches none;
-    machine register_path_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none;
-    machine register_bundled_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], name: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none;
-    machine register_git_dependency(builder: @BuildPlan, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions) -> DependencyRegistration reaches none;
+    machine register_path_dependency<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches none;
+    machine register_bundled_dependency<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], name: @[u8], max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches none;
+    machine register_git_dependency<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches none;
     machine input_binding(builder: @BuildPlan, alias: @[u8]) -> PackageBinding reaches none;
     machine inherit_network() -> DependencyOptions reaches none;
     machine delegate_programs(builder: @BuildPlan, prior: DependencyOptions, paths: @[@[u8]]) -> DependencyOptions reaches none;
@@ -29,15 +29,23 @@ public boundary trait BuildRequestOperations {
     machine configure_test_fixture(group: @mutable TestGroupSettings, setting: u64, path: @[u8], bytes: @[u8]) reaches none;
     machine write_log(log: @BuildLog, text: @[u8]) reaches none;
 }
+// Delegated filesystem override for one child Build
+// (wiki/spec/build/scoped_execution.md#supplying-a-filesystem-to-a-child-build).
+// An ordinary empty value (`ChildFilesystem {}`) selects the child's default
+// package snapshot and private staging. An activation-issued value carries an
+// owned or borrowed delegated view valid for `'storage`.
+public data ChildFilesystem<'storage> {
+}
 // Configured dependency description
 // (wiki/spec/build/scoped_execution.md#dependency-declarations-and-binding).
 // Ordinary helpers prepare it before registration. `Build::dependency` fixes
-// the source and alias for the immediate product.
+// the source, alias and delegated filesystem for the immediate product.
 // Constructing one grants no host or package authority.
 public data DependencyDescription<'storage> {
     source: Source<'storage>;
     explicit_alias: bool;
     alias: @'storage [u8];
+    filesystem: ChildFilesystem<'storage>;
 }
 // The exact registration one executed request fixed
 // (wiki/spec/build/scoped_execution.md#dependency-declarations-and-binding).

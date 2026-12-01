@@ -378,6 +378,7 @@ impl SourceHost<'_, '_> {
     ) -> Result<ExecutedBuild, PackageCommandError> {
         if backing.programs.is_empty()
             && backing.directories.is_empty()
+            && backing.delegated_filesystem.is_none()
             && backing.network.is_none()
             && let Some(i) = self
                 .observed

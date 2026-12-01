@@ -262,6 +262,13 @@ pub(crate) mod build_filesystem {
         OpenFile,
         ReadFile,
         CloseFile,
+        MemoryCreate,
+        MemoryWrite,
+        MemoryRead,
+        MemoryIntoView,
+        MemoryBorrowView,
+        MemoryBorrowMutableView,
+        DirectoryView,
     }
 
     #[derive(Debug, PartialEq, Eq)]
