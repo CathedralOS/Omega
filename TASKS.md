@@ -58,9 +58,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Trace value custody from checked Psi through native verification on this route. Qualify the resulting executable on `linux_x86_64`.
   - Bound recursive term processing by available storage and retire the [large worker stack](source-rust/subsystems/compiler/foundation/worker-budget). Exercise deeply nested accepted source and diagnostics at ordinary stack sizes. [Depth requirement](wiki/spec/build/compiler_request.md)
 
-- **PROVIDER-SELECTION-AFTER-TERMINAL.** (covers **OPERATOR-BOUNDARY-CALLS**, **TARGET-SEMANTIC-APPLICATIONS**) Complete the handoff from [source provider publication](source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/provider_supply) to [native admission](source-rust/subsystems/compiler/psi-to-native/pipeline/00_psi-to-admitted-native-inputs). Bind external realizations and calling plans to the exact requirement, provider, target and published program.
-  - Finish provider-backed operator, opaque representation, constant and review cases, including the remaining floating-point and GUI customers. Check provider-aware evaluation of constants under the plan that selected them.
-
 ## Lowering, checker, and data-flow
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.

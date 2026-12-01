@@ -1,9 +1,5 @@
 # Target-scoped constant realization
 
-Owning tasks: Build-owned target selection (retiring this row's remaining Source
-target families/default selection) and PROVIDER-SELECTION-AFTER-TERMINAL /
-TARGET-SEMANTIC-APPLICATIONS (its wider accepted application requirements).
-
 Fact: a pure terminating boundary-trait provider selected per target closes the
 fixed-array extent of `Main { values: [u8; limit()] }` before layout observation
 (`size_of<Main>() == 4u64` on Linux and `8u64` on Windows/macOS), discharging exact

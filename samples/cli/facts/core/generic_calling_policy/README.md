@@ -1,10 +1,8 @@
 # Generic calling-policy capture
 
-Owning task: Build-owned target selection in
-[TASKS.md](../../../../../TASKS.md). Preserve exact generic named-policy selection,
-inline member closure and target-dependent calling geometry while moving helper
-selection to explicit Build rows. **PROVIDER-SELECTION-AFTER-TERMINAL** owns
-the subsequent migration of those choices onto the canonical Terminal catalog.
+Preserve exact generic named-policy selection, inline member closure and
+target-dependent calling geometry while moving helper selection to explicit
+Build rows and migrating those choices onto the canonical Terminal catalog.
 Earlier conformance-migration evidence below retains its original source and
 producer identities.
 

@@ -203,6 +203,89 @@ impl<'source> Program<'source> {
                         self.fixed_contracts
                             .push(crate::read::FixedContract::Interface(machine));
                     }
+                    let (boundary, boundary_signature) = self
+                        .read_boundary_declaration(context, slot_symbol)?
+                        .ok_or_else(|| {
+                            crate::read::unavailable(
+                                context,
+                                "boundary operator or requirement lost its exact declaration",
+                            )
+                        })?;
+                    let boundary_row = self.boundaries.row(boundary).ok_or_else(|| {
+                        crate::read::unavailable(
+                            context,
+                            "boundary operator or requirement lost its lowered header",
+                        )
+                    })?;
+                    let source_requirement = boundary_row.declaration.callable.clone();
+                    let boundary_envelope =
+                        crate::callables::static_contracts::StaticSourceEnvelope {
+                            service_reach:
+                                crate::callables::static_contracts::SourceServiceCeiling::Closed(
+                                    boundary_row.envelope.service_reach.clone(),
+                                ),
+                            invocations: boundary_row.envelope.invocations.clone(),
+                            suspends: boundary_row.envelope.suspends,
+                            blocks: boundary_row.envelope.blocks,
+                            termination: boundary_row.envelope.termination.clone(),
+                        };
+                    let realization_machine =
+                        typed.machine_by_symbol(realization.symbol).ok_or_else(|| {
+                            crate::read::unavailable(
+                                context,
+                                "provider realization lost its machine declaration",
+                            )
+                        })?;
+                    let source_candidate = typed
+                        .machine_callable_identity_text(realization_machine)
+                        .ok_or_else(|| {
+                            crate::read::unavailable(
+                                context,
+                                "provider realization has no original callable identity",
+                            )
+                        })?;
+                    let provider_identity_text = match &provider_application {
+                        Some(identity) => identity.clone(),
+                        None => typed
+                            .normalized_hermetic_symbol_identity(provider)
+                            .map_err(|reason| crate::read::unavailable(context, reason))?,
+                    };
+                    let already_recorded = self.static_contracts.conformances.iter().any(|row| {
+                        row.declaration == provider
+                            && row.requirement == slot_symbol
+                            && row.provider.as_ref().is_some_and(|candidate| {
+                                candidate.boundary == boundary
+                                    && candidate.provider_identity == provider_identity_text
+                            })
+                    });
+                    if !already_recorded {
+                        self.static_contracts
+                            .conformances
+                            .push(crate::callables::static_contracts::SourceConformance {
+                            declaration: provider,
+                            requirement: slot_symbol,
+                            application: application.clone(),
+                            implementation:
+                                crate::callables::static_contracts::SourceImplementation::Machine(
+                                    machine,
+                                ),
+                            captured_scalars: Vec::new(),
+                            signature: boundary_signature,
+                            envelope: boundary_envelope,
+                            provider: Some(
+                                terminal_check_tables::contracts::StaticProviderCandidate {
+                                    boundary,
+                                    declaration: provider,
+                                    provider_identity: provider_identity_text.clone(),
+                                    source_requirement,
+                                    source_candidate,
+                                    package: typed
+                                        .symbols
+                                        .symbol_package_identity(realization.symbol),
+                                },
+                            ),
+                        });
+                    }
                     let row = crate::SuppliedRequirement {
                         provider,
                         requirement: slot_symbol,
@@ -220,12 +303,7 @@ impl<'source> Program<'source> {
                         schema_application: application,
                         surface: projected.declaration,
                         provider_declaration: provider,
-                        provider_identity: match &provider_application {
-                            Some(identity) => identity.clone(),
-                            None => typed
-                                .normalized_hermetic_symbol_identity(provider)
-                                .map_err(|reason| crate::read::unavailable(context, reason))?,
-                        },
+                        provider_identity: provider_identity_text,
                         provider_application,
                         provider_package: typed.symbols.symbol_package_identity(provider),
                         provider_custody:

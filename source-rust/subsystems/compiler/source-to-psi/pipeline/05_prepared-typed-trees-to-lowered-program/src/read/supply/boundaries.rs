@@ -74,12 +74,24 @@ impl Program<'_> {
                     || !matches!(
                         machine.supply_mode,
                         source_declarations::MachineSupplyMode::Boundary
+                            | source_declarations::MachineSupplyMode::TopLevelRequirement
                             | source_declarations::MachineSupplyMode::ExternalRealization { .. }
                     )
                 {
                     return Ok(false);
                 }
-                (machine.attached_data_symbol, machine.symbol)
+                let owner = if machine.attached_data_symbol.is_valid() {
+                    machine.attached_data_symbol
+                } else {
+                    machine.symbol
+                };
+                (owner, machine.symbol)
+            } else if let Some(operator) = self
+                .typed
+                .operator_definition_by_symbol(target)
+                .filter(|operator| operator.is_boundary)
+            {
+                (operator.symbol, operator.symbol)
             } else {
                 return Ok(false);
             };
@@ -270,6 +282,7 @@ impl Program<'_> {
                     && matches!(
                         machine.supply_mode,
                         source_declarations::MachineSupplyMode::Boundary
+                            | source_declarations::MachineSupplyMode::TopLevelRequirement
                             | source_declarations::MachineSupplyMode::ExternalRealization { .. }
                             | source_declarations::MachineSupplyMode::CompilerProvided
                     )
@@ -434,6 +447,103 @@ impl Program<'_> {
                 .map_err(|reason| crate::read::unavailable(context, reason))?;
             self.admitted_declarations.include(target);
             let id = self.boundaries.rows.push(source);
+            return Ok(Some((id, signature)));
+        }
+        if let Some(operator) = typed
+            .operator_definition_by_symbol(target)
+            .filter(|operator| operator.is_boundary)
+        {
+            let name = typed
+                .operator_path_members(operator.name)
+                .last()
+                .cloned()
+                .unwrap_or_default();
+            let declared = crate::source_state::signature::StateSignature {
+                symbol: operator.symbol,
+                name,
+                spelling: operator.spelling,
+                lifetime_parameters: operator.lifetime_parameters.clone(),
+                type_parameters: operator.type_parameters,
+                parameters: operator.parameters,
+                return_type: operator.return_type,
+                contracts: operator.contracts,
+                ..Default::default()
+            };
+            self.require_closed_callable(context, &declared, "boundary operator")?;
+            let (signature, _) = self.boundary_signature(context, &declared)?;
+            let envelope = self.signature_envelope(context, &declared)?;
+            let declaration = crate::declare::boundary_operator_source(typed, operator)
+                .map_err(|reason| crate::read::unavailable(context, reason))?;
+            self.admitted_declarations.include(target);
+            let id = self.boundaries.rows.push(BoundarySource {
+                source: target,
+                kind: semantic_vocabulary::BoundaryRequirementKind::Operator,
+                owner: target,
+                signature: signature.clone(),
+                envelope,
+                completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                owning_service: None,
+                declaration,
+                accessor: None,
+            });
+            return Ok(Some((id, signature)));
+        }
+        if let Some(machine) = typed.machine_by_symbol(target).filter(|machine| {
+            !machine.body_is_present
+                && machine.supply_mode
+                    == source_declarations::MachineSupplyMode::TopLevelRequirement
+        }) {
+            let Some([state]) = typed.machine_states(machine).as_array() else {
+                return Err(crate::read::unavailable(
+                    context,
+                    "standalone boundary requirement has no exact entry",
+                ));
+            };
+            let (_, declared) = typed
+                .bodyless_machine_signature(target)
+                .map_err(|reason| crate::read::unavailable(context, reason))?
+                .ok_or_else(|| {
+                    crate::read::unavailable(
+                        context,
+                        "standalone boundary requirement lost its signature",
+                    )
+                })?;
+            self.require_closed_callable(context, &declared, "boundary requirement")?;
+            let (signature, _) = self.boundary_signature(context, &declared)?;
+            let envelope = self.signature_envelope(context, &declared)?;
+            let callable = typed
+                .machine_callable_identity_text(machine)
+                .ok_or_else(|| {
+                    crate::read::unavailable(
+                        context,
+                        "standalone boundary requirement has no callable identity",
+                    )
+                })?;
+            let declaration = crate::declare::boundary_source(
+                typed,
+                target,
+                target,
+                state.symbol,
+                &declared,
+                callable,
+            )
+            .map_err(|reason| crate::read::unavailable(context, reason))?;
+            let completion =
+                crate::source_state::boundary_completions::boundary_requirement_completion(
+                    typed, target,
+                );
+            self.admitted_declarations.include(target);
+            let id = self.boundaries.rows.push(BoundarySource {
+                source: target,
+                kind: semantic_vocabulary::BoundaryRequirementKind::Machine,
+                owner: target,
+                signature: signature.clone(),
+                envelope,
+                completion,
+                owning_service: None,
+                declaration,
+                accessor: None,
+            });
             return Ok(Some((id, signature)));
         }
         let Some((owner, declared)) = typed.trait_machine_signature(target) else {

@@ -74,7 +74,7 @@ open; this row does not establish their completion.
 
 A generic function must keep a string's terminator guarantee when it reads a
 separate string. This is needed by the standard library on the continuing
-compiler migration and Cathedral path (`PROVIDER-SELECTION-AFTER-TERMINAL`).
+compiler migration path.
 
 The [direct forwarding example](probes/generic_forward/main.omg) calls the same
 string-length operation through a generic function. The
