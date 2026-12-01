@@ -1251,7 +1251,7 @@ fn authored_schema_authority(
             .symbols
             .source_reference_may_select_symbol(span, subject)
     {
-        return Err("a schema query is outside its author's declaration scope".into());
+        return Err("a schema query is outside its lexical author's scope".into());
     }
     schema_query_authority(typed, author, subject)
 }

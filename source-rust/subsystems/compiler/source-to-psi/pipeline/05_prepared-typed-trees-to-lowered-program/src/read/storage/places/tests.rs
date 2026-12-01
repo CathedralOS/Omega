@@ -72,7 +72,7 @@ fn each_data_declaration_outside_the_slice_is_refused_by_name() {
     assert_eq!(detail(&borrowing, &members), "type generic data");
     // A declaration-level `requires` is no longer refused here: its
     // clauses are read by the clause reader. A case-level one still is.
-    let cases: [(&str, fn(&mut DataDefinition, &mut Vec<DataMember>)); 5] = [
+    let cases: [(&str, fn(&mut DataDefinition, &mut Vec<DataMember>)); 4] = [
         ("type generic data", |data, _| {
             data.type_parameters = HandleSpan::from_parts(Handle::from_parts(1, 1), 1);
         }),
@@ -86,12 +86,6 @@ fn each_data_declaration_outside_the_slice_is_refused_by_name() {
                 ..DataVariant::default()
             })];
         }),
-        ("type data with retired field identities", |_, members| {
-            *members = vec![DataMember::Variant(DataVariant {
-                retired_payload_identities: vec![2],
-                ..DataVariant::default()
-            })];
-        }),
         ("type opaque data with declared members", |data, _| {
             data.supply_mode = language_core::DataSupplyMode::BoundaryOpaque;
         }),
@@ -101,6 +95,18 @@ fn each_data_declaration_outside_the_slice_is_refused_by_name() {
         change(&mut data, &mut members);
         assert_eq!(detail(&data, &members), expected);
     }
+    // Retired identities reserve schema numbers without runtime storage.
+    let (mut retired_record, members) = plain();
+    retired_record.retired_identities = vec![2];
+    assert_eq!(
+        record_shape(machine(), &retired_record, None, &members),
+        Ok(())
+    );
+    let retired_sum = vec![DataMember::Variant(DataVariant {
+        retired_payload_identities: vec![2],
+        ..DataVariant::default()
+    })];
+    assert_eq!(record_shape(machine(), &data, None, &retired_sum), Ok(()));
     // Data with no member at all is a record with an empty roster.
     let (data, _) = plain();
     assert_eq!(record_shape(machine(), &data, None, &[]), Ok(()));
