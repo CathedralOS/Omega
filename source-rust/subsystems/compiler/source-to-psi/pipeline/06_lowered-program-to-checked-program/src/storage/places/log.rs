@@ -595,10 +595,31 @@ impl<'a> Storage<'a> {
                 self.fixed_array_view(references, operation)?;
                 rows.push((fresh()?, Stored::Established));
             }
+            OperationKind::EstablishReference {
+                source, storage, ..
+            } => {
+                rows.push((fresh()?, Stored::Established));
+                if let Some(storage) = storage
+                    && let Some(result) = produced
+                    && let StructuralTypeShape::Reference {
+                        referent,
+                        access:
+                            terminal_psi::StructuralAccess::MutableBorrow
+                            | terminal_psi::StructuralAccess::WriteOnlyBorrow,
+                    } = self.declaration(result.structural_type, concerns)?.shape
+                    && !self.declaration(referent, concerns)?.requires.is_empty()
+                {
+                    let mut target = self.argument(source, concerns)?;
+                    target.segments.push(Segment::RepresentationView {
+                        structural_type: referent,
+                        stored_scalar: storage.stored_scalar,
+                    });
+                    rows.push((target, Stored::Established));
+                }
+            }
             OperationKind::BorrowAt { .. }
             | OperationKind::UpgradeMutability { .. }
             | OperationKind::EstablishNativeCodeLayout { .. }
-            | OperationKind::EstablishReference { .. }
             | OperationKind::EstablishAccessReference { .. }
             | OperationKind::EstablishElementView { .. }
             | OperationKind::EstablishMutableElementView { .. } => {

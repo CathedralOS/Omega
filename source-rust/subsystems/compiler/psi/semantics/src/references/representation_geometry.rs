@@ -132,7 +132,13 @@ pub fn reference_view_compatible(
         )
     };
     let proof_gated_boolean = is_proof_gated_boolean_view(module, reference, stored).is_some();
-    if !proof_gated_boolean && !total(*referent)? {
+    let deferred_target = *access != terminal_psi::StructuralAccess::SharedBorrow
+        && all_field_bit_patterns_are_valid(
+            &module.types.structural_types,
+            &module.types.scalar_qualifications,
+            *referent,
+        )?;
+    if !proof_gated_boolean && !deferred_target && !total(*referent)? {
         return Err("reference view requires target validity not established by its source bits");
     }
     if *access != terminal_psi::StructuralAccess::SharedBorrow
@@ -352,6 +358,50 @@ fn viewed_source_is_total(
         Some(crate::Position::ByteElement) => Ok(true),
         None => Ok(false),
     }
+}
+
+/// Whether arbitrary storage bits establish every field of this declaration,
+/// leaving only `requires` clauses on `root` itself to be proved through a
+/// deferred establishment window (`wiki/spec/layouts/recasts.md#deferred-establishment-on-exclusive-storage-casts`).
+fn all_field_bit_patterns_are_valid(
+    declarations: &[terminal_psi::StructuralTypeDeclaration],
+    qualifications: &terminal_psi::ScalarQualificationCatalog,
+    root: StructuralTypeId,
+) -> Result<bool, &'static str> {
+    let declaration = terminal_psi::find_structural_type(declarations, root)
+        .ok_or("representation validity lost its declaration")?;
+    if declaration.owns_linear_claim
+        || declaration.scalar_restriction.is_some()
+        || declaration.requires.is_empty()
+    {
+        return Ok(false);
+    }
+    let StructuralTypeShape::Record { fields: stored, .. } = &declaration.shape else {
+        return Ok(false);
+    };
+    let total_scalar = |scalar: ScalarType| {
+        matches!(scalar, ScalarType::Integer(integer) if !integer.is_address())
+            || matches!(scalar, ScalarType::IeeeFloat(_))
+    };
+    for field in stored.iter().filter(|field| !field.relevance.is_erased()) {
+        if qualifications.fields.iter().any(|row| {
+            row.field == field.id
+                && row.value_type.qualifications
+                    != semantic_vocabulary::ScalarQualificationSetId::ZERO
+        }) {
+            return Ok(false);
+        }
+        match field.field_type {
+            terminal_psi::StructuralFieldType::Structural(child) => {
+                if !all_bit_patterns_are_valid(declarations, qualifications, child)? {
+                    return Ok(false);
+                }
+            }
+            terminal_psi::StructuralFieldType::Scalar(scalar) if total_scalar(scalar) => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
 }
 
 /// Whether arbitrary storage bits establish this declaration and its fields.

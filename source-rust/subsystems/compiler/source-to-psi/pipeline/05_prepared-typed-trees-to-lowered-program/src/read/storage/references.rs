@@ -326,7 +326,8 @@ impl Program<'_> {
             regions: expected.regions(),
             home,
         };
-        let (value, _) = self.lent_from(machine, slots, argument, None, &formal, referent)?;
+        let (value, _) =
+            self.lent_from(machine, slots, argument, None, &formal, referent, false)?;
         if !matches!(value.kind, crate::ExpressionKind::Borrow { .. }) {
             unreachable!()
         };

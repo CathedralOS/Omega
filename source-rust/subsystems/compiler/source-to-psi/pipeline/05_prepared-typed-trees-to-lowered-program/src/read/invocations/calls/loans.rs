@@ -43,12 +43,13 @@ impl<'t> Program<'t> {
         formal: &crate::body::Borrowed,
         expected: ValueType,
     ) -> Checked<(Expression, String)> {
-        self.lent_from(id, slots, argument, None, formal, expected)
+        self.lent_from(id, slots, argument, None, formal, expected, true)
     }
 
     /// `lent`, where an explicit borrow `argument` lends `beneath` in place
     /// of its own target: `@(text as +D)` lends `text`, and the caller
     /// qualifies the reference it forms (`borrow_value`).
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::read) fn lent_from(
         &mut self,
         id: MachineId,
@@ -57,6 +58,7 @@ impl<'t> Program<'t> {
         beneath: Option<ExpressionHandle>,
         formal: &crate::body::Borrowed,
         expected: ValueType,
+        materialize_recast: bool,
     ) -> Checked<(Expression, String)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         let source = SourceOrigin::of(self.typed.expression_table.source_span(argument));
@@ -399,7 +401,8 @@ impl<'t> Program<'t> {
                 .is_some_and(|backing| backing.qualification() != shown.qualification())
         });
         let recast_view = presentation.filter(|shown| {
-            weaker_view.is_none()
+            materialize_recast
+                && weaker_view.is_none()
                 && place
                     .result
                     .is_some_and(|backing| !self.same_type(Some(backing), *shown))
