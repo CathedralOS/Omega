@@ -51,7 +51,10 @@ pub(super) fn owner_homes(
         if !matches!(
             execution,
             terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress
+                ActivationOperation::StepFixed
+                    | ActivationOperation::StepFixedProgress
+                    | ActivationOperation::StepSplit
+                    | ActivationOperation::StepSplitProgress
             )
         ) {
             continue;
@@ -59,9 +62,10 @@ pub(super) fn owner_homes(
         let shape = match parent.and_then(|p| p.step(*id)) {
             Some(inherited) => *inherited,
             None => {
-                let [owner] = boundary.structural_parameters.as_slice() else {
-                    return Err("native step does not consume one prepared owner");
-                };
+                let owner = boundary
+                    .structural_parameters
+                    .first()
+                    .ok_or("native step does not consume one prepared owner")?;
                 let mut matched = prepared
                     .iter()
                     .map(PreparedWorker::shape)

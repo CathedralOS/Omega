@@ -620,21 +620,12 @@ machine try_split<'storage>(backing: @'storage mutable [u8]) crashes? Trap {
     machine done() {}
 }
 
-machine main() crashes? Trap {
+public machine main() crashes? Trap {
     let mutable stack: [u8; 65536];
     try_split(@mutable stack[..]);
 }
 "#;
-    // Psi interpreter refuses unrealized Split explicitly instead of silently rejecting or falling back to Fixed.
-    let (output, report) = program::invoke(source, &["run"]);
-    assert!(!output.status.success(), "{report}");
-    assert!(
-        report.contains("Split") && report.contains("Fixed is never substituted"),
-        "{report}"
-    );
-
     // Native build admission refuses unrealized Split explicitly with no fallback to Fixed.
-    let native_main = source.replace("machine main()", "public machine main()");
     let build = r#"
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
@@ -644,7 +635,7 @@ machine build(plan: @mutable BuildPlan) {
 "#;
     let (built, diagnostic) = program::project::check(
         "split-activation-storage-rejected",
-        &[("build.omg", build), ("main.omg", &native_main)],
+        &[("build.omg", build), ("main.omg", source)],
         &["build", "--target", "linux_x86_64", "build.omg"],
     );
     assert!(!built, "{diagnostic}");
@@ -652,4 +643,162 @@ machine build(plan: @mutable BuildPlan) {
         diagnostic.contains("Split") && diagnostic.contains("Fixed is never substituted"),
         "{diagnostic}"
     );
+}
+
+#[test]
+fn split_activation_runs_under_both_plans_separates_retained_from_execution_and_nests_fixed_child()
+{
+    let source = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/task.omg;
+
+machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
+
+// Deep non-parking call chain: under Fixed every frame charges retained backing;
+// under Split it charges only borrowed execution backing.
+machine non_parking_6(seed: u32) -> u32 reaches none { seed +% 3u32 }
+machine non_parking_5(seed: u32) -> u32 reaches none { non_parking_6(seed +% 3u32) }
+machine non_parking_4(seed: u32) -> u32 reaches none { non_parking_5(seed +% 3u32) }
+machine non_parking_3(seed: u32) -> u32 reaches none { non_parking_4(seed +% 3u32) }
+machine non_parking_2(seed: u32) -> u32 reaches none { non_parking_3(seed +% 3u32) }
+machine deep_non_parking(seed: u32) -> u32 reaches none { non_parking_2(seed +% 3u32) }
+
+machine child_fixed_worker(input: u32) -> u32 reaches none {
+    input +% 5u32
+}
+
+machine step_child_ready<'storage>(
+    ready: |activation|::ReadyActivation<'storage, u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_fixed::<u32, u32, child_fixed_worker>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> value,
+        |activation|::ActivationStep::Parked { owner } -> failed()
+    }
+}
+
+machine run_fixed_child<'storage>(input: u32, backing: @'storage mutable [u8]) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    match |activation|::prepare::<u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>(input, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> blocks? step_child_ready(move owner),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+// One entry machine started under BOTH Fixed and Split in the same program,
+// calling deep non-parking work and nesting a Fixed child activation.
+machine dual_worker(seed: u32) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    let computed: u32 = deep_non_parking(seed);
+    let mutable child_stack: [u8; 1024];
+    blocks? run_fixed_child(computed, @mutable child_stack[..])
+}
+
+machine step_dual_fixed_ready<'storage>(
+    ready: |activation|::ReadyActivation<'storage, u32, u32, dual_worker, |task|::ActivationStorage::Fixed>
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_fixed::<u32, u32, dual_worker>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> value,
+        |activation|::ActivationStep::Parked { owner } -> failed()
+    }
+}
+
+machine step_dual_fixed<'storage>(backing: @'storage mutable [u8]) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Fixed>(2u32, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> blocks? step_dual_fixed_ready(move owner),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+machine step_dual_split_full<'storage, 'exec>(
+    ready: |activation|::ReadyActivation<'storage, u32, u32, dual_worker, |task|::ActivationStorage::Split>,
+    exec: @'exec mutable [u8]
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_split::<u32, u32, dual_worker>(move ready, exec) {
+        |activation|::SplitActivationStep::Returned { value, retained } -> value,
+        |activation|::SplitActivationStep::Parked { owner } -> failed(),
+        |activation|::SplitActivationStep::Rejected { owner } -> failed()
+    }
+}
+
+machine step_dual_split_retry<'storage, 'exec>(
+    ready: |activation|::ReadyActivation<'storage, u32, u32, dual_worker, |task|::ActivationStorage::Split>,
+    too_small_exec: @'exec mutable [u8],
+    exec: @'exec mutable [u8]
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    // Undersized execution backing must reject without losing the ready owner.
+    match blocks? |activation|::step_split::<u32, u32, dual_worker>(move ready, too_small_exec) {
+        |activation|::SplitActivationStep::Rejected { owner } -> blocks? step_dual_split_full(move owner, exec),
+        |activation|::SplitActivationStep::Returned { value, retained } -> failed(),
+        |activation|::SplitActivationStep::Parked { owner } -> failed()
+    }
+}
+
+machine step_dual_split<'storage, 'exec>(
+    backing: @'storage mutable [u8],
+    too_small_exec: @'exec mutable [u8],
+    exec: @'exec mutable [u8]
+) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Split>(2u32, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> blocks? step_dual_split_retry(move owner, too_small_exec, exec),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+machine check_fixed_rejects_small_retained<'storage>(small: @'storage mutable [u8]) -> bool
+reaches none crashes? Trap {
+    match |activation|::prepare::<u32, u32, dual_worker, |task|::ActivationStorage::Fixed>(2u32, small) {
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> true,
+        |activation|::ActivationPreparation::Ready { owner } -> failed()
+    }
+}
+
+machine main() blocks? crashes? Trap crashes? Abort terminates? {
+    let mutable large_fixed: [u8; 4096];
+    let mutable small_retained: [u8; 16];
+    let mutable tiny_exec: [u8; 16];
+    let mutable shared_exec: [u8; 4096];
+
+    let fixed_rejected_small: bool = check_fixed_rejects_small_retained(@mutable small_retained[..]);
+    let fixed_result: u32 = blocks? step_dual_fixed(@mutable large_fixed[..]);
+    let split_result_1: u32 = blocks? step_dual_split(@mutable small_retained[..], @mutable tiny_exec[..], @mutable shared_exec[..]);
+    // Reusing the exact same shared_exec buffer proves zero per-activation reservation remains.
+    let split_result_2: u32 = blocks? step_dual_split(@mutable small_retained[..], @mutable tiny_exec[..], @mutable shared_exec[..]);
+
+    transition fixed_rejected_small && fixed_result == 25u32 && split_result_1 == 25u32 && split_result_2 == 25u32 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let (output, report) = program::invoke(source, &["run"]);
+    assert!(output.status.success(), "{report}");
+
+    // Negative twin: step_fixed cannot consume a Split ReadyActivation.
+    let wrong_step = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/task.omg;
+
+machine worker(input: u32) -> u32 reaches none { input }
+machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
+
+machine mismatch<'storage>(backing: @'storage mutable [u8]) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    match |activation|::prepare::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> match blocks? |activation|::step_fixed::<u32, u32, worker>(move owner) {
+            |activation|::ActivationStep::Returned { value, retained } -> value,
+            |activation|::ActivationStep::Parked { owner } -> failed()
+        },
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+machine main() {}
+"#;
+    let (output, report) = program::invoke(wrong_step, &["--check"]);
+    assert!(!output.status.success(), "{report}");
 }

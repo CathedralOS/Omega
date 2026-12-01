@@ -114,7 +114,9 @@ module-local prepare boundary ID, selected machine ID and storage plan
 suspension information follow. A machine ID must identify the body selected
 by the closed prepare application; it is not a new source of call authority.
 The owned-activation classification carries Park (0), Prepare (2), StepFixed
-(3), or Resume (4). Tag 1 is not assigned: a saved program cannot issue a
+(3), Resume (4), ParkShared (5), ParkMutable (6), OpenLease (7), LeaseGet (8),
+LeaseGetMutable (9), ResumeLease (10), StepFixedProgress (11), StepSplit (12),
+or StepSplitProgress (13). Tag 1 is not assigned: a saved program cannot issue a
 reply permit without the checked source issuer and caller-funded slot.
 
 Marker 311 records routed memberships on exact formal arguments in machine and

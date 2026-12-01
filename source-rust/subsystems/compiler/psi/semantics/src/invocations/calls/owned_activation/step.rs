@@ -25,6 +25,8 @@ pub struct StepShape {
     pub parked: StructuralCaseId,
     pub owner: StructuralFieldId,
     pub suspended_owner: StructuralTypeId,
+    pub rejected: Option<(StructuralCaseId, StructuralFieldId)>,
+    pub execution_carrier: Option<StructuralTypeId>,
 }
 
 /// `preparation` comes from the execution owner, not from a search for
@@ -39,9 +41,6 @@ pub fn step_shape(
         .ok_or("step's preparation is absent")?;
     let prepared = super::prepare_shape(module, prepare)?;
     let selected = prepared.selected;
-    if selected.storage != TerminalActivationStorage::Fixed {
-        return Err("step_fixed cannot consume another storage plan");
-    }
     let checked = boundary
         .declaration
         .as_ref()
@@ -58,15 +57,47 @@ pub fn step_shape(
             .filter(|s| !s.is_empty())
             .ok_or("step has an absent identity")
     };
-    let (expected_owner, expected_entry, requires_progress) = match checked.execution {
+    let (expected_storage, expected_owner, expected_entry, requires_progress) = match checked
+        .execution
+    {
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(ActivationOperation::StepFixed) => {
-            ("step_fixed", "step_fixed::entry", false)
+            (
+                TerminalActivationStorage::Fixed,
+                "step_fixed",
+                "step_fixed::entry",
+                false,
+            )
         }
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(
             ActivationOperation::StepFixedProgress,
-        ) => ("step_fixed_progress", "step_fixed_progress::entry", true),
+        ) => (
+            TerminalActivationStorage::Fixed,
+            "step_fixed_progress",
+            "step_fixed_progress::entry",
+            true,
+        ),
+        terminal_psi::CheckedBoundaryExecution::OwnedActivation(ActivationOperation::StepSplit) => {
+            (
+                TerminalActivationStorage::Split,
+                "step_split",
+                "step_split::entry",
+                false,
+            )
+        }
+        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+            ActivationOperation::StepSplitProgress,
+        ) => (
+            TerminalActivationStorage::Split,
+            "step_split_progress",
+            "step_split_progress::entry",
+            true,
+        ),
         _ => return Err("step differs from its sealed core declaration"),
     };
+    if selected.storage != expected_storage {
+        return Err("step cannot consume another storage plan");
+    }
+    let is_split = expected_storage == TerminalActivationStorage::Split;
     if boundary.kind != terminal_psi::BoundaryRequirementKind::Machine
         || boundary.completion != terminal_psi::BoundaryCompletion::NormalReturn
         || boundary.owning_service.is_some()
@@ -109,22 +140,30 @@ pub fn step_shape(
     {
         return Err("step and preparation selected different applications");
     }
-    let [owner] = source.parameter_types.as_slice() else {
-        return Err("step needs the declared ready owner");
+    let owner = match (is_split, source.parameter_types.as_slice()) {
+        (false, [owner]) => *owner,
+        (true, [owner, _execution]) => *owner,
+        _ => return Err("step needs the declared ready owner"),
     };
+    let expected_step_family = if is_split {
+        "SplitActivationStep"
+    } else {
+        "ActivationStep"
+    };
+    let first_argument_region = if is_split { 2 } else { 1 };
     if !super::declares_worker(
         module,
         prepared.selected,
-        *owner,
+        owner,
         "ReadyActivation",
-        1,
+        first_argument_region,
         None,
     )? || !super::declares_worker(
         module,
         prepared.selected,
         source.result_type,
-        "ActivationStep",
-        1,
+        expected_step_family,
+        first_argument_region,
         None,
     )? {
         return Err("step changed the declared worker or storage of its input or result");
@@ -138,12 +177,38 @@ pub fn step_shape(
     if requires_progress {
         super::verify_per_step_progress(module, selected.entry_machine)?;
     }
-    let [input] = boundary.structural_parameters.as_slice() else {
-        return Err("step consumes one ready owner");
+    let (input, execution_carrier) = if is_split {
+        let [input, execution] = boundary.structural_parameters.as_slice() else {
+            return Err("step_split consumes a ready owner and execution backing");
+        };
+        if !boundary.scalar_parameters.is_empty()
+            || boundary.parameter_order
+                != [
+                    BoundaryParameterKind::Structural,
+                    BoundaryParameterKind::Structural,
+                ]
+            || execution.position != 1
+            || !execution.qualifications.is_empty()
+            || !execution.projected_qualifications.is_empty()
+            || !execution.additional_input_qualifications.is_empty()
+        {
+            return Err("step_split must take a ready owner and exclusive execution byte slice");
+        }
+        let carrier = execution_backing_carrier(module, execution)
+            .ok_or("step_split execution backing must be an exclusive byte slice")?;
+        (input, Some(carrier))
+    } else {
+        let [input] = boundary.structural_parameters.as_slice() else {
+            return Err("step consumes one ready owner");
+        };
+        if !boundary.scalar_parameters.is_empty()
+            || boundary.parameter_order != [BoundaryParameterKind::Structural]
+        {
+            return Err("step must consume this preparation's exact ready owner");
+        }
+        (input, None)
     };
-    if !boundary.scalar_parameters.is_empty()
-        || boundary.parameter_order != [BoundaryParameterKind::Structural]
-        || input.position != 0
+    if input.position != 0
         || input.access != StructuralAccess::Owned
         || input.multiplicity != StructuralMultiplicity::Linear
         || input.structural_type != prepared.owner_type
@@ -162,26 +227,40 @@ pub fn step_shape(
     let StructuralTypeShape::Sum { cases } = &result.shape else {
         return Err("step must return its declared cases");
     };
-    if text(result.declaration_identity)? != "toolchain::ActivationStep"
-        || cases.len() != 2
+    let expected_result_name = if is_split {
+        "toolchain::SplitActivationStep"
+    } else {
+        "toolchain::ActivationStep"
+    };
+    let expected_cases = if is_split { 3 } else { 2 };
+    if text(result.declaration_identity)? != expected_result_name
+        || cases.len() != expected_cases
         || output.multiplicity != result.multiplicity
         || !output.qualifications.is_empty()
         || !output.projected_qualifications.is_empty()
     {
         return Err("step has a foreign or incomplete result");
     }
-    let case = |name| {
+    let case = |name: &str| {
         cases
             .iter()
             .find(|case| text(case.declaration_identity) == Ok(name))
             .ok_or("step is missing a declared case")
     };
-    let returned = case("toolchain::ActivationStep::Returned")?;
-    let parked = case("toolchain::ActivationStep::Parked")?;
-    if returned.fields.len() != 2 || parked.fields.len() != 1 {
+    let returned = case(&format!("{expected_result_name}::Returned"))?;
+    let parked = case(&format!("{expected_result_name}::Parked"))?;
+    let rejected_case = if is_split {
+        Some(case("toolchain::SplitActivationStep::Rejected")?)
+    } else {
+        None
+    };
+    if returned.fields.len() != 2
+        || parked.fields.len() != 1
+        || rejected_case.is_some_and(|c| c.fields.len() != 1)
+    {
         return Err("step changed a case's fields");
     }
-    let field = |fields: &[StructuralFieldDeclaration], name| {
+    let field = |fields: &[StructuralFieldDeclaration], name: &str| {
         fields
             .iter()
             .position(|f| text(f.declaration_identity) == Ok(name) && f.storage.is_none())
@@ -189,13 +268,30 @@ pub fn step_shape(
     };
     let value = &returned.fields[field(
         &returned.fields,
-        "toolchain::ActivationStep::Returned::value",
+        &format!("{expected_result_name}::Returned::value"),
     )?];
     let retained = &returned.fields[field(
         &returned.fields,
-        "toolchain::ActivationStep::Returned::retained",
+        &format!("{expected_result_name}::Returned::retained"),
     )?];
-    let owner = &parked.fields[field(&parked.fields, "toolchain::ActivationStep::Parked::owner")?];
+    let owner = &parked.fields[field(
+        &parked.fields,
+        &format!("{expected_result_name}::Parked::owner"),
+    )?];
+    let rejected = if let Some(rejected_case) = rejected_case {
+        let rejected_owner = &rejected_case.fields[field(
+            &rejected_case.fields,
+            "toolchain::SplitActivationStep::Rejected::owner",
+        )?];
+        if rejected_owner.relevance.is_erased()
+            || !super::field_matches_carrier(module, rejected_owner, prepared.owner_type)
+        {
+            return Err("step_split rejection must return the exact ready owner");
+        }
+        Some((rejected_case.id, rejected_owner.id))
+    } else {
+        None
+    };
     let original = module
         .structural_type(prepared.result)
         .and_then(|ty| {
@@ -266,11 +362,20 @@ pub fn step_shape(
         || !super::result_carries_owner(
             module,
             result,
-            "ActivationStep",
+            expected_step_family,
             token,
             "SuspendedActivation",
             1,
         )?
+        || (is_split
+            && !super::result_carries_owner(
+                module,
+                result,
+                "SplitActivationStep",
+                ready,
+                "ReadyActivation",
+                1,
+            )?)
     {
         return Err("step changed the owner's storage, worker or type arguments");
     }
@@ -284,7 +389,49 @@ pub fn step_shape(
         parked: parked.id,
         owner: owner.id,
         suspended_owner: token.id,
+        rejected,
+        execution_carrier,
     })
+}
+
+fn execution_backing_carrier(
+    module: &TerminalModule,
+    backing: &terminal_psi::StructuralParameterDeclaration,
+) -> Option<StructuralTypeId> {
+    use terminal_psi::ByteSequenceCarrier;
+    let input = module.structural_type(backing.structural_type)?;
+    let declared_access = match &input.shape {
+        StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BorrowedView { access }) => *access,
+        StructuralTypeShape::ElementView { element, access }
+            if module.structural_type(*element).is_some_and(|ty| {
+                matches!(
+                    ty.shape,
+                    StructuralTypeShape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(
+                        i
+                    )) if !i.is_address()
+                        && i.bits() == Some(8)
+                        && i.sign() == semantic_vocabulary::IntegerSign::Unsigned
+                )
+            }) =>
+        {
+            *access
+        }
+        _ => return None,
+    };
+    let access = crate::descriptors::descriptor_results::descriptor_value_access(
+        std::iter::once(input),
+        input.id,
+        input.multiplicity,
+    );
+    match backing.access {
+        StructuralAccess::Owned if access == Some(StructuralAccess::MutableBorrow) => Some(input.id),
+        StructuralAccess::MutableBorrow
+            if declared_access.is_none_or(|a| a == StructuralAccess::MutableBorrow) =>
+        {
+            Some(input.id)
+        }
+        _ => None,
+    }
 }
 
 fn effects_covered(

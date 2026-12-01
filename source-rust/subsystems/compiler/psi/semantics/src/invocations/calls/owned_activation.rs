@@ -69,12 +69,20 @@ fn toolchain_name(name: &str) -> String {
 /// These results transfer the original backing through distinct cases.
 pub const fn transfers_owner(execution: terminal_psi::CheckedBoundaryExecution) -> bool {
     use ActivationOperation::{
-        OpenLease, Prepare, Resume, ResumeLease, StepFixed, StepFixedProgress,
+        OpenLease, Prepare, Resume, ResumeLease, StepFixed, StepFixedProgress, StepSplit,
+        StepSplitProgress,
     };
     matches!(
         execution,
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-            Prepare | StepFixed | StepFixedProgress | Resume | OpenLease | ResumeLease
+            Prepare
+                | StepFixed
+                | StepFixedProgress
+                | StepSplit
+                | StepSplitProgress
+                | Resume
+                | OpenLease
+                | ResumeLease
         )
     )
 }
@@ -185,6 +193,15 @@ fn declares_worker(
             }
             owner
         }
+        ("SplitActivationStep", [storage, value, ready, parked]) => {
+            let owner = owner_args(parked, "SuspendedActivation")?;
+            if owner != owner_args(ready, "ReadyActivation")?
+                || !matches!(owner.as_slice(), [backing, _, out, _, _] if (backing, out) == (storage, value))
+            {
+                return Ok(false);
+            }
+            owner
+        }
         ("ResumeAttempt", [scope, value, ready, parked]) => {
             if *scope != schema_region(1) || Some(*value) != reply {
                 return Ok(false);
@@ -265,9 +282,29 @@ fn result_carries_owner(
     let owner_id = text(owner.identity)?;
     let outer = operands(text(result.identity)?, family)?;
     let inner = operands(owner_id, owner_family)?;
-    let (value, stored, owner_args) = match (outer.as_slice(), inner.as_slice()) {
-        ([value, stored], [_, _, _, _]) => (value, stored, inner.as_slice()),
-        ([scope, value, stored], [backing, rest @ ..]) if scope == backing && rest.len() == 4 => {
+    let (value, stored, owner_args) = match (family, outer.as_slice(), inner.as_slice()) {
+        ("SplitActivationStep", [value, ready, parked], [_, _, _, _]) => {
+            let stored = if owner_family == "ReadyActivation" {
+                ready
+            } else {
+                parked
+            };
+            (value, stored, inner.as_slice())
+        }
+        ("SplitActivationStep", [scope, value, ready, parked], [backing, rest @ ..])
+            if scope == backing && rest.len() == 4 =>
+        {
+            let stored = if owner_family == "ReadyActivation" {
+                ready
+            } else {
+                parked
+            };
+            (value, stored, rest)
+        }
+        (_, [value, stored], [_, _, _, _]) => (value, stored, inner.as_slice()),
+        (_, [scope, value, stored], [backing, rest @ ..])
+            if scope == backing && rest.len() == 4 =>
+        {
             (value, stored, rest)
         }
         _ => return Ok(false),
@@ -476,6 +513,17 @@ fn same_preparation(
                     && matches!(plan, ClosedReachArgument::Const(plan) if
                         module.identities.text(*plan).and_then(TerminalActivationStorage::from_core_argument)
                             == Some(TerminalActivationStorage::Fixed))
+            }
+            (
+                OwnedActivation(
+                    ActivationOperation::StepSplit | ActivationOperation::StepSplitProgress,
+                ),
+                [a, r, w],
+            ) => {
+                (a, r, w) == (args, result, worker)
+                    && matches!(plan, ClosedReachArgument::Const(plan) if
+                        module.identities.text(*plan).and_then(TerminalActivationStorage::from_core_argument)
+                            == Some(TerminalActivationStorage::Split))
             }
             (OwnedActivation(ActivationOperation::Resume), [a, r, _, w, p]) => {
                 (a, r, w, p) == (args, result, worker, plan)
