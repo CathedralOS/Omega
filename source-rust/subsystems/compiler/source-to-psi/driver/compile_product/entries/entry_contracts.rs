@@ -28,6 +28,41 @@ impl SelectedProgramEntryContractSource {
     }
 }
 
+pub(crate) fn selected_program_entry_schema_symbol(
+    typed: &crate::source_state::TypedTrees,
+    profile: &SourceTarget,
+) -> Option<symbols::SymbolHandle> {
+    let contract = profile.entry_contract.as_ref()?;
+    let default_schema = profile.boundary_schema?;
+    let sources = typed.symbols.source_map()?;
+    let mut matches = sources.selected_files().filter(|file| contract.owns(file));
+    let (Some(file), None) = (matches.next(), matches.next()) else {
+        return None;
+    };
+    let mut declarations = typed.traits().iter().filter(|declaration| {
+        if !declaration.is_boundary
+            || !typed
+                .symbols
+                .symbol_source_span(declaration.symbol)
+                .is_some_and(|span| span.source_id == file.source_id)
+        {
+            return false;
+        }
+        let path = typed.trait_declaration_path(declaration);
+        let parent = typed.symbols.get(declaration.symbol).parent;
+        path == default_schema
+            && parent.is_valid()
+            && matches!(
+                typed.symbols.get(parent).kind,
+                symbols::SymbolKind::Root | symbols::SymbolKind::Module
+            )
+    });
+    let (Some(schema), None) = (declarations.next(), declarations.next()) else {
+        return None;
+    };
+    Some(schema.symbol)
+}
+
 pub fn select_program_entry_contract(
     typed: &Arc<FrozenTypedTrees>,
     profile: &SourceTarget,

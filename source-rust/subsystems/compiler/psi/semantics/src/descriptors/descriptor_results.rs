@@ -881,6 +881,10 @@ pub enum ProviderWriteEffect {
     /// every origin of argument `0` is an `AccessView` provider; otherwise
     /// stays opaque (e.g. RAM access views).
     AccessViewWrite,
+    /// Boundary uniquely bound across all targets to a single checked Omega
+    /// provider machine in `module.machines`: delegate write-frame inference
+    /// to that checked body.
+    CheckedProvider(MachineId),
 }
 
 pub enum DescriptorInvocationTarget {

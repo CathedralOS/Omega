@@ -381,16 +381,76 @@ pub(super) fn call_contract(
                             "membership call lost its exact selected contract",
                         )
                     })?;
-                (
-                    inputs::of_contract(module, header, arguments)?,
-                    produce(
-                        &header.parameters,
-                        &header.structural_parameters,
-                        result_binding(&header.result),
-                        &header.membership_ensures,
-                        arguments,
-                    )?,
-                )
+                let mut produced = produce(
+                    &header.parameters,
+                    &header.structural_parameters,
+                    result_binding(&header.result),
+                    &header.membership_ensures,
+                    arguments,
+                )?;
+                // A checked machine cannot return normally without restoring
+                // every `@mutable` parameter's declared qualifications and
+                // qualified field invariants on the borrowed argument.
+                if actual_result.is_some() {
+                    for (formal, actual) in header
+                        .structural_parameters
+                        .iter()
+                        .zip(call.structural_arguments)
+                    {
+                        if formal.access != terminal_psi::StructuralAccess::MutableBorrow
+                            || actual.access != terminal_psi::StructuralAccess::MutableBorrow
+                        {
+                            continue;
+                        }
+                        let Some(root_type) = machine.structural_place_type(actual.place) else {
+                            continue;
+                        };
+                        let Some(base) = descriptor_location(
+                            &module.types.structural_types,
+                            actual.place,
+                            root_type,
+                            &actual.path,
+                            None,
+                        ) else {
+                            continue;
+                        };
+                        for domain in &formal.qualifications {
+                            produced.push(Fact {
+                                subject: Subject::Storage {
+                                    version: ContentPlaceVersion::Current,
+                                    location: base.clone(),
+                                },
+                                domain: Domain::Structural(*domain),
+                            });
+                        }
+                        for row in &formal.projected_qualifications {
+                            if row.path.iter().any(|step| {
+                                matches!(step, terminal_psi::StructuralPathSegment::AllElements)
+                            }) {
+                                continue;
+                            }
+                            let mut full_path = actual.path.clone();
+                            full_path.extend_from_slice(&row.path);
+                            let Some(location) = descriptor_location(
+                                &module.types.structural_types,
+                                actual.place,
+                                root_type,
+                                &full_path,
+                                None,
+                            ) else {
+                                continue;
+                            };
+                            produced.push(Fact {
+                                subject: Subject::Storage {
+                                    version: ContentPlaceVersion::Current,
+                                    location,
+                                },
+                                domain: Domain::Structural(row.domain),
+                            });
+                        }
+                    }
+                }
+                (inputs::of_contract(module, header, arguments)?, produced)
             }
             TargetMachineCallable::Boundary(callee) => {
                 let boundary = module.boundary_machine(callee).ok_or_else(|| {

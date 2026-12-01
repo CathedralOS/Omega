@@ -352,6 +352,10 @@ pub struct Projection {
     /// This storage bounds a `WithinRegion` public call result to its enclosing
     /// input descriptor without asserting an exact inline sub-field address.
     within_region_enclosing_storage: bool,
+    /// Formed by `view_resident_mut` over a resident `Extent`: borrows the
+    /// `Extent` for loan soundness, while writes through the view mutate the
+    /// resident payload memory rather than the `Extent` descriptor itself.
+    resident_extent_view: bool,
     pub path: Vec<StructuralPathSegment>,
     pub exact: bool,
     pub indirect: bool,
@@ -440,6 +444,7 @@ impl Projection {
             upgraded_mutability: false,
             native_enclosing_storage: false,
             within_region_enclosing_storage: false,
+            resident_extent_view: false,
             descriptor: if length == path.len() {
                 DescriptorPrefix::Open(path.to_vec())
             } else {
@@ -472,6 +477,7 @@ impl Projection {
             upgraded_mutability: false,
             native_enclosing_storage: false,
             within_region_enclosing_storage: false,
+            resident_extent_view: false,
             descriptor: DescriptorPrefix::Unknown,
             address: Some(vec![AddressStep::ErasedElement { captured: false }]),
             path: Vec::new(),
@@ -518,6 +524,15 @@ impl Projection {
         self.within_region_enclosing_storage
             && self.address.is_none()
             && self.original_descriptor_path().is_some()
+    }
+
+    pub(crate) fn into_resident_extent_view(mut self) -> Self {
+        self.resident_extent_view = true;
+        self
+    }
+
+    pub fn is_resident_extent_view(&self) -> bool {
+        self.resident_extent_view
     }
 
     pub fn at(mut self, position: Position) -> Self {
@@ -1237,6 +1252,7 @@ impl Projection {
         }
         composed.native_enclosing_storage |= suffix.native_enclosing_storage;
         composed.within_region_enclosing_storage |= suffix.within_region_enclosing_storage;
+        composed.resident_extent_view |= suffix.resident_extent_view;
         composed.upgraded_mutability |= suffix.upgraded_mutability;
         composed.descriptor = match (
             self.original_descriptor_path(),

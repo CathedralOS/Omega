@@ -67,8 +67,31 @@ fn prepare_published_application<Publisher>(
             })
     };
     let mut active_callbacks = Vec::new();
+    let is_installed_interrupt = |machine, operation| {
+        module
+            .interfaces
+            .installed_interrupt_registrations
+            .iter()
+            .any(|registration| {
+                registration.machine == machine && registration.operation == operation
+            })
+    };
     for callback in &module.interfaces.callback_applications {
         if !active_operation(callback.registrar_machine, callback.registrar) {
+            continue;
+        }
+        if is_installed_interrupt(callback.registrar_machine, callback.registrar) {
+            // Static interrupt installation helpers (`validate`, `run`,
+            // `complete`) are ordinary checked machines rather than inbound
+            // foreign callback entries, so they carry `entry_admitted == false`
+            // and `boundary == None`.
+            active_callbacks.push(terminal_psi::TerminalRootRequest {
+                declaration: terminal_psi::TerminalRootDeclaration::Available(
+                    callback.body.clone(),
+                ),
+                name: None,
+                span: None,
+            });
             continue;
         }
         if !callback.entry_admitted || callback.boundary.is_none() {
@@ -82,15 +105,24 @@ fn prepare_published_application<Publisher>(
             span: None,
         });
     }
-    if module
-        .interfaces
-        .installed_interrupt_registrations
-        .iter()
-        .any(|registration| active_operation(registration.machine, registration.operation))
-    {
-        return Err(refuse(
-            "executable callback and interrupt entries need their canonical composition roots before application preparation".into(),
-        ));
+    for registration in &module.interfaces.installed_interrupt_registrations {
+        if !active_operation(registration.machine, registration.operation) {
+            continue;
+        }
+        for callback in &registration.callbacks {
+            if !callback.entry_admitted || callback.boundary.is_none() {
+                return Err(refuse(
+                    "executable callback and interrupt entries need their canonical composition roots before application preparation".into(),
+                ));
+            }
+            active_callbacks.push(terminal_psi::TerminalRootRequest {
+                declaration: terminal_psi::TerminalRootDeclaration::Available(
+                    callback.body.clone(),
+                ),
+                name: None,
+                span: None,
+            });
+        }
     }
     let callback_roots = (!active_callbacks.is_empty()).then(|| {
         terminal_psi::PreparedTerminalRoots::new(
@@ -251,7 +283,20 @@ fn project_root<Publisher>(
             )?;
         }
     }
-    for callback in &artifact.semantic_module().interfaces.callback_applications {
+    for callback in artifact
+        .semantic_module()
+        .interfaces
+        .callback_applications
+        .iter()
+        .chain(
+            artifact
+                .semantic_module()
+                .interfaces
+                .installed_interrupt_registrations
+                .iter()
+                .flat_map(|registration| registration.callbacks.iter()),
+        )
+    {
         if callback.entry_admitted
             && let Some(boundary) = callback.boundary
         {

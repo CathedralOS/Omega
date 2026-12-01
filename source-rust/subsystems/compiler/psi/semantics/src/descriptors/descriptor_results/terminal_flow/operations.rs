@@ -141,7 +141,7 @@ impl FlowAdapter<'_> {
                     result?,
                 )?;
             }
-            OperationKind::EstablishAccessReference { .. }
+            OperationKind::EstablishAccessReference { resident, .. }
                 if self.slot_kind == DescriptorSlotKind::AccessOrigins
                     || self.slot_kind.tracks_references() =>
             {
@@ -156,6 +156,11 @@ impl FlowAdapter<'_> {
                 else {
                     return None;
                 };
+                let projection = if resident.is_some() {
+                    Projection::new(&[]).into_resident_extent_view()
+                } else {
+                    Projection::new(&[])
+                };
                 self.graph.originations.entry(position).or_default().push((
                     DescriptorLocation::whole(result.place),
                     DescriptorCallOrigin::AccessFormation {
@@ -163,7 +168,7 @@ impl FlowAdapter<'_> {
                         operation: operation.id,
                         place: result.place,
                         carrier,
-                        projection: Projection::new(&[]),
+                        projection,
                     },
                 ));
             }
@@ -659,6 +664,19 @@ impl FlowAdapter<'_> {
                 Some(prefix) => prefix.then(&view),
                 None => view,
             });
+        }
+        if matches!(
+            operation.kind,
+            OperationKind::EstablishAccessReference {
+                resident: Some(_),
+                ..
+            }
+        ) {
+            backing_projection = Some(
+                backing_projection
+                    .unwrap_or_else(|| Projection::new(&[]))
+                    .into_resident_extent_view(),
+            );
         }
         step.derivations
             .push((source_location.clone(), destination.clone()));

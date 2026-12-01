@@ -161,3 +161,158 @@ requires index < left.length, index < right.length
         assert!(result.starts_with("rejected"), "{result}");
     }
 }
+
+fn verdict_with_wire(build: &str) -> String {
+    match judge_build(build) {
+        Err(crate::CompilationRefusal::Elaboration(refusal))
+        | Ok(RouteVerdict::FallBack(refusal)) => refusal.detail,
+        Ok(RouteVerdict::Accepted(accepted)) => {
+            terminal_codec::EvidenceSealValidator::new(
+                &accepted.elaboration.module,
+                &accepted.seals,
+            )
+            .validate_all()
+            .expect("each checked obligation seal belongs to the published module");
+            let published = accepted.publish_invocation().unwrap();
+            let closed = terminal_codec::ClosedTerminalModule::new(
+                published.artifact.view().module().clone(),
+            )
+            .expect("published module must encode canonically");
+            terminal_codec::ClosedTerminalModule::from_semantic_bytes(closed.semantic_bytes())
+                .expect("published artifact must pass canonical wire and semantic validation");
+            "accepted".to_owned()
+        }
+        Ok(RouteVerdict::Rejected {
+            unestablished,
+            unproved,
+            violations,
+            ..
+        }) => {
+            if let Some(first) = unestablished.first() {
+                format!("rejected: {}", first.detail)
+            } else if let Some(first) = unproved.first() {
+                format!("rejected: {}", first.statement)
+            } else if let Some(first) = violations.first() {
+                format!("rejected: {}", first.statement)
+            } else {
+                "rejected".to_owned()
+            }
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Refilling a vacated `@mutable` affine parameter and passing both fixed and
+/// runtime-indexed fixed-array elements to that helper preserves an `AllElements`
+/// domain when the helper's `@mutable` formal declares the domain, and loses it
+/// when the formal omits the domain.
+#[test]
+fn mutable_array_element_call_restores_formal_domain_contract_and_passes_psi_publication() {
+    let program = |formal_domain: &str, store_expr: &str| {
+        format!(
+            r#"
+data Slot {{ tag: u64; }}
+domain Slot::Valid;
+data Inventory {{ slots: [Slot in Valid; 2]; }}
+machine install(slot: @mutable Slot{formal_domain}, replacement: Slot in Valid) -> Slot{formal_domain} {{
+    let old: Slot{formal_domain} = slot;
+    slot = {store_expr};
+    old
+}}
+machine use_valid(slot: @Slot in Valid) -> u64 {{ slot.tag }}
+machine build_entry(index: u64) -> u64 requires index < 2u64 {{
+    let s0: Slot in Valid = Slot {{ tag: 1u64 }} as +Valid;
+    let s1: Slot in Valid = Slot {{ tag: 2u64 }} as +Valid;
+    let mutable inv: Inventory = Inventory {{ slots: [s0, s1] }};
+    let r0: Slot in Valid = Slot {{ tag: 3u64 }} as +Valid;
+    let r1: Slot in Valid = Slot {{ tag: 4u64 }} as +Valid;
+    let _old0: Slot{formal_domain} = install(@mutable inv.slots[0], r0);
+    let _old1: Slot{formal_domain} = install(@mutable inv.slots[index], r1);
+    let _first: u64 = use_valid(@inv.slots[0]);
+    use_valid(@inv.slots[1])
+}}
+"#
+        )
+    };
+    assert_eq!(
+        verdict_with_wire(&program(" in Valid", "replacement")),
+        "accepted"
+    );
+    let without_contract = verdict_with_wire(&program("", "replacement as -Valid"));
+    assert!(
+        without_contract.starts_with("rejected") || without_contract.contains("domain"),
+        "{without_contract}"
+    );
+}
+
+/// Multi-field `requires` clauses on a structural payload inside a sum case are
+/// instantiated on the `StructuralCase` dispatch edge when the sum arrives from
+/// an established boundary, without duplicating single-leaf premises.
+#[test]
+fn multi_field_sum_requires_holds_on_dispatch_edge_for_boundary_input() {
+    let program = |limit: u64| {
+        format!(
+            r#"
+data Bound requires self.start <= 100u64 && self.len <= 50u64 {{ start: u64; len: u64; }}
+data Choice {{ case Empty; case Held(bound: Bound); }}
+machine check_sum(total: u64) -> u64 requires total <= {limit}u64 {{ total }}
+machine build_entry(choice: Choice) -> u64 {{
+    match choice {{
+        Choice::Empty -> 0u64,
+        Choice::Held {{ bound }} -> check_sum(bound.start + bound.len),
+    }}
+}}
+"#
+        )
+    };
+    assert_eq!(verdict_with_wire(&program(150)), "accepted");
+    let rejected = verdict_with_wire(&program(149));
+    assert!(rejected.starts_with("rejected"), "{rejected}");
+}
+
+/// Constructing a unit sibling case of a sum whose other case carries qualified
+/// fields keeps inactive-case projected qualifications valid across wire codec
+/// round-trip, while an invalid active payload is still rejected.
+#[test]
+fn inactive_case_projected_qualification_survives_establish_scalar_case_wire_validation() {
+    let valid = r#"
+domain u64::NonZero requires self > 0u64;
+data Attempt { case Ready(value: u64 in NonZero); case Exhausted; }
+machine build_entry(flag: bool) -> Attempt {
+    match flag {
+        true -> Attempt::Ready { value: 1u64 as +NonZero },
+        false -> Attempt::Exhausted,
+    }
+}
+"#;
+    assert_eq!(verdict_with_wire(valid), "accepted");
+    let invalid = valid.replace("1u64 as +NonZero", "0u64 as +NonZero");
+    let rejected = verdict_with_wire(&invalid);
+    assert!(rejected.starts_with("rejected"), "{rejected}");
+}
+
+/// Private helper structural return summaries with multiple field bounds
+/// publish in canonical conjunction order and pass seal + wire validation.
+#[test]
+fn structural_return_summary_conjunctions_publish_in_canonical_order() {
+    let program = |limit: u64| {
+        format!(
+            r#"
+data Triple {{ a: u64; b: u64; c: u64; }}
+machine make_triple(x: u64, y: u64, z: u64) -> Triple
+requires x <= 10u64, y <= 20u64, z <= 30u64
+{{ Triple {{ a: x, b: y, c: z }} }}
+machine consume(total: u64) -> u64 requires total <= {limit}u64 {{ total }}
+machine build_entry(x: u64, y: u64, z: u64) -> u64
+requires x <= 10u64, y <= 20u64, z <= 30u64
+{{
+    let t: Triple = make_triple(x, y, z);
+    consume(t.a + t.b + t.c)
+}}
+"#
+        )
+    };
+    assert_eq!(verdict_with_wire(&program(60)), "accepted");
+    let rejected = verdict_with_wire(&program(59));
+    assert!(rejected.starts_with("rejected"), "{rejected}");
+}

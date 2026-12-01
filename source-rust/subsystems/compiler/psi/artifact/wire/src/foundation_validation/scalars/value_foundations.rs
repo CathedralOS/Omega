@@ -212,8 +212,14 @@ pub(crate) fn validate_establish_scalar_case(
     let Some(result) = operation.result.structural() else {
         return malformed("scalar case establishment has no structural result");
     };
+    let invalid_projection = result.projected_qualifications.iter().any(|row| {
+        !matches!(
+            row.path.first(),
+            Some(terminal_psi::StructuralPathSegment::Case(case)) if case != result_case
+        )
+    });
     if result.multiplicity == StructuralMultiplicity::Linear
-        || !result.projected_qualifications.is_empty()
+        || invalid_projection
         || !result.claims.is_empty()
     {
         return malformed("scalar case establishment has an invalid result surface");
@@ -914,5 +920,155 @@ mod packed_integer_tests {
             .qualifications
             .push(semantic_vocabulary::StructuralDomainId::new(1).unwrap());
         assert!(check(&module, &machine, &operation).is_err());
+    }
+
+    #[test]
+    fn establish_scalar_case_admits_only_inactive_sibling_case_projected_qualifications() {
+        use semantic_vocabulary::{StructuralCaseId, StructuralDomainId, StructuralFieldId};
+        use terminal_psi::{
+            BindingRelevance, StructuralCaseDeclaration, StructuralFieldDeclaration,
+            StructuralFieldType, StructuralPathQualification, StructuralPathSegment,
+        };
+
+        let sum_id = StructuralTypeId::new(1).unwrap();
+        let active_case = StructuralCaseId::new(2).unwrap();
+        let inactive_case = StructuralCaseId::new(1).unwrap();
+        let field_id = StructuralFieldId::new(1).unwrap();
+        let domain_id = StructuralDomainId::new(1).unwrap();
+        let result_place = PlaceId::new(1).unwrap();
+        let producer = OperationId::new(1).unwrap();
+        let u64_scalar = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 64).unwrap());
+
+        let mut module = TerminalModule::declarations();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                id: sum_id,
+                shape: StructuralTypeShape::Sum {
+                    cases: vec![
+                        StructuralCaseDeclaration {
+                            id: inactive_case,
+                            declaration_identity: Default::default(),
+                            identity: Default::default(),
+                            fields: vec![StructuralFieldDeclaration {
+                                id: field_id,
+                                declaration_identity: Default::default(),
+                                identity: Default::default(),
+                                relevance: BindingRelevance::Relevant,
+                                field_type: StructuralFieldType::Scalar(u64_scalar),
+                                inline_carrier: None,
+                                storage: None,
+                            }],
+                        },
+                        StructuralCaseDeclaration {
+                            id: active_case,
+                            declaration_identity: Default::default(),
+                            identity: Default::default(),
+                            fields: Vec::new(),
+                        },
+                    ],
+                },
+                declaration_identity: Default::default(),
+                identity: Default::default(),
+                quotient_carrier: None,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: true,
+                descriptor_cleanup: false,
+                nominal_cleanup: None,
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+
+        let mut machine = unit_machine(MachineId::new(1).unwrap());
+        machine.structural_places.push(StructuralPlaceDeclaration {
+            id: result_place,
+            kind: StructuralPlaceKind::OperationResult {
+                producer,
+                structural_type: sum_id,
+            },
+        });
+        let make_op = |projected: Vec<StructuralPathQualification>,
+                       multiplicity: StructuralMultiplicity| Operation {
+            id: producer,
+            static_reach_binding: None,
+            required_contract: None,
+            suspension_crossing: None,
+            kind: OperationKind::EstablishScalarCase {
+                result_case: active_case,
+                fields: Vec::new(),
+            },
+            result: OperationResult::Structural(StructuralOperationResult {
+                place: result_place,
+                structural_type: sum_id,
+                multiplicity,
+                qualifications: Vec::new(),
+                projected_qualifications: projected,
+                additional_input_qualifications: Vec::new(),
+                qualification_establishments: Vec::new(),
+                claims: Vec::new(),
+            }),
+        };
+
+        // Positive: projected qualification beneath an inactive sibling case is admitted.
+        let field_identity = terminal_psi::TerminalIdentityIndex(1);
+        let inactive_proj = StructuralPathQualification {
+            path: vec![
+                StructuralPathSegment::Case(inactive_case),
+                StructuralPathSegment::Field(field_identity),
+            ],
+            domain: domain_id,
+        };
+        validate_establish_scalar_case(
+            &module,
+            &machine,
+            &make_op(
+                vec![inactive_proj.clone()],
+                StructuralMultiplicity::Unrestricted,
+            ),
+        )
+        .unwrap();
+
+        // Negative twin 1: projected qualification on the active case is refused.
+        let active_proj = StructuralPathQualification {
+            path: vec![
+                StructuralPathSegment::Case(active_case),
+                StructuralPathSegment::Field(field_identity),
+            ],
+            domain: domain_id,
+        };
+        assert!(
+            validate_establish_scalar_case(
+                &module,
+                &machine,
+                &make_op(vec![active_proj], StructuralMultiplicity::Unrestricted),
+            )
+            .is_err()
+        );
+
+        // Negative twin 2: non-case projected qualification is refused.
+        let non_case_proj = StructuralPathQualification {
+            path: vec![StructuralPathSegment::Field(field_identity)],
+            domain: domain_id,
+        };
+        assert!(
+            validate_establish_scalar_case(
+                &module,
+                &machine,
+                &make_op(vec![non_case_proj], StructuralMultiplicity::Unrestricted),
+            )
+            .is_err()
+        );
+
+        // Negative twin 3: linear multiplicity is still refused.
+        assert!(
+            validate_establish_scalar_case(
+                &module,
+                &machine,
+                &make_op(vec![inactive_proj], StructuralMultiplicity::Linear),
+            )
+            .is_err()
+        );
     }
 }

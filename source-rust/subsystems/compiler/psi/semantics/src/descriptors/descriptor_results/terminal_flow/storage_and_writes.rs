@@ -575,6 +575,14 @@ impl FlowAdapter<'_> {
             OperationKind::SelectMachine { .. }
             | OperationKind::AtomicAccess { .. }
             | OperationKind::AtomicFence { .. }
+            | OperationKind::PortWrite { .. }
+            | OperationKind::RegisterAccess { .. }
+            | OperationKind::ReadSegmentSelector { .. }
+            | OperationKind::ReadTaskRegister { .. }
+            | OperationKind::GlobalDescriptorTable {
+                operation: terminal_psi::GlobalDescriptorTableOperation::Load,
+                ..
+            }
             | OperationKind::ReadScalarApplication { .. }
             | OperationKind::StorageAddress { .. }
             | OperationKind::StorageAlignment { .. }

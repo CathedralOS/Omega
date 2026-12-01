@@ -136,6 +136,7 @@ impl<'a> Replay<'a> {
                             if composed.exact
                                 && !composed.upgraded_mutability
                                 && !composed.is_native_enclosing_storage()
+                                && !composed.is_resident_extent_view()
                                 && !composed.indirect
                                 && composed.window.is_none()
                                 && composed.captured_at.is_none()
