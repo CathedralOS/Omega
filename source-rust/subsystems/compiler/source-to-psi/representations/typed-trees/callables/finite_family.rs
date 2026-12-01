@@ -173,12 +173,11 @@ impl FiniteFamilyValue {
     ) -> ExpressionHandle {
         match (self, carrier) {
             (Self::Integer(value), FiniteFamilyCarrier::Integer(landed_type)) => {
-                let literal = IntegerLiteral::from_integer(value.clone()).with_landing(
-                    IntegerLanding {
+                let literal =
+                    IntegerLiteral::from_integer(value.clone()).with_landing(IntegerLanding {
                         landed_type,
                         domain: ArithmeticDomain::Exact,
-                    },
-                );
+                    });
                 program
                     .expression_table
                     .insert(ExpressionNode::Integer(literal))
@@ -208,14 +207,12 @@ impl FiniteFamilyValue {
     ) -> crate::source_state::expression::StaticMachineArgument {
         let type_reference = self.to_type_reference(program, carrier);
         let const_literal = match (self, carrier) {
-            (Self::Integer(value), FiniteFamilyCarrier::Integer(landed_type)) => {
-                Some(IntegerLiteral::from_integer(value.clone()).with_landing(
-                    IntegerLanding {
-                        landed_type,
-                        domain: ArithmeticDomain::Exact,
-                    },
-                ))
-            }
+            (Self::Integer(value), FiniteFamilyCarrier::Integer(landed_type)) => Some(
+                IntegerLiteral::from_integer(value.clone()).with_landing(IntegerLanding {
+                    landed_type,
+                    domain: ArithmeticDomain::Exact,
+                }),
+            ),
             _ => None,
         };
         crate::source_state::expression::StaticMachineArgument {
@@ -246,15 +243,10 @@ impl TypedTrees {
                     if let Some(fields) = self.finite_family_tables.record_fields(*symbol) {
                         return Some(fields);
                     }
-                    if let Some(alias) = self
-                        .type_aliases()
-                        .iter()
-                        .find(|alias| alias.symbol == *symbol && alias.type_parameters.is_empty())
-                    {
-                        ty = alias.expansion;
-                    } else {
-                        return None;
-                    }
+                    let alias = self.type_aliases().iter().find(|alias| {
+                        alias.symbol == *symbol && alias.type_parameters.is_empty()
+                    })?;
+                    ty = alias.expansion;
                 }
                 _ => return None,
             }
@@ -308,7 +300,9 @@ impl TypedTrees {
         );
         let mut applied = application.signature(self, &declared.signature)?;
         applied.type_parameters = arena::HandleSpan::empty();
-        self.runtime_callable_contracts.get_mut(destination).signature = applied;
+        self.runtime_callable_contracts
+            .get_mut(destination)
+            .signature = applied;
         Ok(destination)
     }
 
@@ -392,9 +386,7 @@ impl TypedTrees {
                 type_reference,
             });
         }
-        let contracts = self
-            .signature_contracts
-            .span_or_empty(signature.contracts);
+        let contracts = self.signature_contracts.span_or_empty(signature.contracts);
         let mut found: Option<Vec<FiniteFamilyRow>> = None;
         for clause in contracts {
             if clause.kind != SignatureContractKind::Requires {
@@ -412,9 +404,7 @@ impl TypedTrees {
                     let mut rows: Vec<FiniteFamilyRow> = Vec::new();
                     let mut all_valid = !disjuncts.is_empty();
                     for disjunct in disjuncts {
-                        if let Some(row) =
-                            extract_disjunct_tuple(self, disjunct, &parameters)
-                        {
+                        if let Some(row) = extract_disjunct_tuple(self, disjunct, &parameters) {
                             if !rows.contains(&row) {
                                 rows.push(row);
                             }
@@ -530,12 +520,13 @@ impl TypedTrees {
                     && let Some(decl) = self.const_declaration_by_symbol(*symbol)
                     && let Some(evaluated) = &decl.evaluated_value
                     && let Some(encoding) = evaluated.encoding()
-                    && let Some(decoded) = application_identity::const_value::CanonicalConstValue::new(
-                        "",
-                        encoding.to_owned(),
-                        "",
-                    )
-                    .decode_encoding()
+                    && let Some(decoded) =
+                        application_identity::const_value::CanonicalConstValue::new(
+                            "",
+                            encoding.to_owned(),
+                            "",
+                        )
+                        .decode_encoding()
                 {
                     return match (decoded, carrier) {
                         (
@@ -570,11 +561,7 @@ fn collect_binary_parts(
     operator: BinaryOperator,
     out: &mut Vec<ExpressionHandle>,
 ) {
-    if !expression.is_valid()
-        || !program
-            .expression_table
-            .expression_is_valid(expression)
-    {
+    if !expression.is_valid() || !program.expression_table.expression_is_valid(expression) {
         return;
     }
     if let ExpressionNode::Binary(binary) = program.expression_table.expression(expression)
@@ -605,10 +592,9 @@ fn extract_disjunct_tuple(
         let (index, val_expr) =
             if let Some(index) = parameter_index(program, binary.left, parameters) {
                 (index, binary.right)
-            } else if let Some(index) = parameter_index(program, binary.right, parameters) {
-                (index, binary.left)
             } else {
-                return None;
+                let index = parameter_index(program, binary.right, parameters)?;
+                (index, binary.left)
             };
         let value = extract_closed_scalar_value(program, val_expr, parameters[index].carrier)?;
         if let Some(existing) = &values[index] {
@@ -628,18 +614,12 @@ fn parameter_index(
     expression: ExpressionHandle,
     parameters: &[FiniteFamilyParameter],
 ) -> Option<usize> {
-    if !expression.is_valid()
-        || !program
-            .expression_table
-            .expression_is_valid(expression)
-    {
+    if !expression.is_valid() || !program.expression_table.expression_is_valid(expression) {
         return None;
     }
     match program.expression_table.expression(expression) {
         ExpressionNode::Name(path) => {
-            let single_name = program
-                .expression_table
-                .name_path_members(path.members);
+            let single_name = program.expression_table.name_path_members(path.members);
             parameters.iter().position(|param| {
                 (path.symbol.is_valid() && param.symbol == path.symbol)
                     || (single_name.len() == 1 && param.name == single_name[0])
@@ -654,11 +634,7 @@ fn extract_closed_scalar_value(
     expression: ExpressionHandle,
     carrier: FiniteFamilyCarrier,
 ) -> Option<FiniteFamilyValue> {
-    if !expression.is_valid()
-        || !program
-            .expression_table
-            .expression_is_valid(expression)
-    {
+    if !expression.is_valid() || !program.expression_table.expression_is_valid(expression) {
         return None;
     }
     match carrier {
@@ -667,8 +643,10 @@ fn extract_closed_scalar_value(
             _ => None,
         },
         FiniteFamilyCarrier::Integer(landed) => {
-            let literal =
-                crate::source_state::const_integer::closed_literal(&program.expression_table, expression)?;
+            let literal = crate::source_state::const_integer::closed_literal(
+                &program.expression_table,
+                expression,
+            )?;
             if let Some(existing) = literal.landing()
                 && existing.landed_type != landed
                 && !matches!(existing.landed_type, LandedIntegerType::Unbounded(_))

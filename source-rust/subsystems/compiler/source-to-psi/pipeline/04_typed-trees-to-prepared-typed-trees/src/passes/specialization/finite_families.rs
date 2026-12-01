@@ -15,6 +15,7 @@
 
 use std::collections::HashMap;
 
+use crate::source_state::SubtreeEdges;
 use crate::source_state::TypedTrees;
 use crate::source_state::callable_values::{
     MachineValue, RuntimeCallBinding, RuntimeCallableContractHandle,
@@ -31,7 +32,6 @@ use crate::source_state::signature::StateParameter;
 use crate::source_state::state::State;
 use crate::source_state::statement::StatementNode;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
-use crate::source_state::SubtreeEdges;
 use arena::HandleSpan;
 use symbols::{SymbolHandle, SymbolKind};
 use typed_trees::finite_family::{
@@ -69,13 +69,17 @@ pub(super) fn specialize_machine_value(
     expr_handle: ExpressionHandle,
     generated: &mut GeneratedMachines,
 ) -> Served<bool> {
-    let ExpressionNode::MachineValue(value) = program.expression_table.expression(expr_handle).clone()
+    let ExpressionNode::MachineValue(value) =
+        program.expression_table.expression(expr_handle).clone()
     else {
         return Ok(false);
     };
     let mut carrier = value.type_reference;
     let contract = loop {
-        if !program.type_reference_table.contains_type_reference(carrier) {
+        if !program
+            .type_reference_table
+            .contains_type_reference(carrier)
+        {
             return Ok(false);
         }
         match program.type_reference_table.type_reference(carrier) {
@@ -101,11 +105,12 @@ pub(super) fn specialize_machine_value(
             "finite-family machine value target is not a declared machine",
         ));
     };
-    let parameters = program
-        .machine_callable_parameters(program.machine_by_symbol(declaration).ok_or_else(|| {
-            unserved("finite-family machine value lost its target declaration")
-        })?)
-        .to_vec();
+    let parameters =
+        program
+            .machine_callable_parameters(program.machine_by_symbol(declaration).ok_or_else(
+                || unserved("finite-family machine value lost its target declaration"),
+            )?)
+            .to_vec();
     let (outer_args, outer_lifetimes, lexical_owner) = if value.application.is_valid() {
         let app = program
             .expression_table
@@ -229,8 +234,11 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     existing.clone()
                 } else {
                     let row_contracts = ensure_contract_rows(program, contract, &family)?;
-                    let declared_symbol =
-                        program.runtime_callable_contracts.get(contract).signature.symbol;
+                    let declared_symbol = program
+                        .runtime_callable_contracts
+                        .get(contract)
+                        .signature
+                        .symbol;
                     let spelling = format!("$finite_family_{family_counter}");
                     family_counter += 1;
                     let record_symbol = program.symbols.insert_generated_root_from(
@@ -251,16 +259,15 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     );
                     let field_symbols: Vec<SymbolHandle> = field_span.handles().collect();
                     let mut members = Vec::with_capacity(row_contracts.len());
-                    for ((&field_symbol, field_name), &row_contract) in field_symbols
-                        .iter()
-                        .zip(&field_names)
-                        .zip(&row_contracts)
+                    for ((&field_symbol, field_name), &row_contract) in
+                        field_symbols.iter().zip(&field_names).zip(&row_contracts)
                     {
-                        let field_type = program
-                            .type_reference_table
-                            .insert(TypeReferenceNode::Callable {
-                                contract: row_contract,
-                            });
+                        let field_type =
+                            program
+                                .type_reference_table
+                                .insert(TypeReferenceNode::Callable {
+                                    contract: row_contract,
+                                });
                         members.push(DataMember::Field(DataField {
                             symbol: field_symbol,
                             name: field_name.clone(),
@@ -316,8 +323,10 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
     // `MachineValue`s.
     let machine_value_entries = program.finite_family_tables.machine_values.clone();
     for entry in machine_value_entries {
-        let ExpressionNode::MachineValue(value) =
-            program.expression_table.expression(entry.expression).clone()
+        let ExpressionNode::MachineValue(value) = program
+            .expression_table
+            .expression(entry.expression)
+            .clone()
         else {
             continue;
         };
@@ -409,7 +418,11 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
         HashMap::new();
     let machine_count = program.machines().len();
     let mut expr_calls: Vec<(ExpressionHandle, RuntimeCallBinding, Vec<SymbolHandle>)> = Vec::new();
-    let mut stmt_calls: Vec<(crate::source_state::statement::StatementHandle, RuntimeCallBinding, Vec<SymbolHandle>)> = Vec::new();
+    let mut stmt_calls: Vec<(
+        crate::source_state::statement::StatementHandle,
+        RuntimeCallBinding,
+        Vec<SymbolHandle>,
+    )> = Vec::new();
     for position in 0..machine_count {
         let machine = &program.machines()[position];
         if machine.body_status == MachineBodyStatus::Deferred {
@@ -441,22 +454,18 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                     if !root.is_valid() {
                         continue;
                     }
-                    program.subtree_for_each(
-                        root,
-                        SubtreeEdges::default(),
-                        |expr_handle, node| {
-                            if let ExpressionNode::Call(call) = node
-                                && let Some(binding) = call.runtime_call
-                                && lowered.contains_key(&binding.contract)
-                            {
-                                expr_calls.push((
-                                    expr_handle,
-                                    binding,
-                                    enclosing_static_params.clone(),
-                                ));
-                            }
-                        },
-                    );
+                    program.subtree_for_each(root, SubtreeEdges::default(), |expr_handle, node| {
+                        if let ExpressionNode::Call(call) = node
+                            && let Some(binding) = call.runtime_call
+                            && lowered.contains_key(&binding.contract)
+                        {
+                            expr_calls.push((
+                                expr_handle,
+                                binding,
+                                enclosing_static_params.clone(),
+                            ));
+                        }
+                    });
                 }
             }
         }
@@ -486,15 +495,14 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             &enclosing_static_params,
         )? {
             CallDispatchKind::StaticRow(row_index) => {
-                let member_expr =
-                    program
-                        .expression_table
-                        .insert(ExpressionNode::Member(TableMemberExpression {
-                            receiver: binding.callee,
-                            selection: MemberSelection::Field(info.field_symbols[row_index]),
-                            member: info.field_names[row_index].clone(),
-                            case_variant: None,
-                        }));
+                let member_expr = program.expression_table.insert(ExpressionNode::Member(
+                    TableMemberExpression {
+                        receiver: binding.callee,
+                        selection: MemberSelection::Field(info.field_symbols[row_index]),
+                        member: info.field_names[row_index].clone(),
+                        case_variant: None,
+                    },
+                ));
                 let ExpressionNode::Call(call) =
                     program.expression_table.expression_mut(expr_handle)
                 else {
@@ -568,15 +576,14 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
             &enclosing_static_params,
         )? {
             CallDispatchKind::StaticRow(row_index) => {
-                let member_expr =
-                    program
-                        .expression_table
-                        .insert(ExpressionNode::Member(TableMemberExpression {
-                            receiver: binding.callee,
-                            selection: MemberSelection::Field(info.field_symbols[row_index]),
-                            member: info.field_names[row_index].clone(),
-                            case_variant: None,
-                        }));
+                let member_expr = program.expression_table.insert(ExpressionNode::Member(
+                    TableMemberExpression {
+                        receiver: binding.callee,
+                        selection: MemberSelection::Field(info.field_symbols[row_index]),
+                        member: info.field_names[row_index].clone(),
+                        case_variant: None,
+                    },
+                ));
                 let StatementNode::Call(call) = program.statement_table.statement_mut(stmt_handle)
                 else {
                     continue;
@@ -601,7 +608,8 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 new_args.extend(orig_arguments);
                 let args_span = program.expression_table.insert_expression_handles(new_args);
                 let selection = {
-                    let StatementNode::Call(call) = program.statement_table.statement_mut(stmt_handle)
+                    let StatementNode::Call(call) =
+                        program.statement_table.statement_mut(stmt_handle)
                     else {
                         continue;
                     };
@@ -668,11 +676,7 @@ fn classify_call_arguments(
         return Ok(CallDispatchKind::StaticRow(index));
     }
     let mut runtime_exprs = Vec::with_capacity(arguments.len());
-    for ((arg, fparam), static_val) in arguments
-        .iter()
-        .zip(&family.parameters)
-        .zip(static_values)
-    {
+    for ((arg, fparam), static_val) in arguments.iter().zip(&family.parameters).zip(static_values) {
         if let Some(val) = static_val {
             runtime_exprs.push(val.to_expression(program, fparam.carrier));
         } else if arg.symbol.is_valid() {
@@ -684,8 +688,9 @@ fn classify_call_arguments(
             let path = NamePath::resolved(vec![name], arg.symbol, arg.symbol);
             runtime_exprs.push(program.expression_table.insert_name_path(&path));
         } else if arg.type_reference.is_valid()
-            && let TypeReferenceNode::ConstExpression(expr) =
-                *program.type_reference_table.type_reference(arg.type_reference)
+            && let TypeReferenceNode::ConstExpression(expr) = *program
+                .type_reference_table
+                .type_reference(arg.type_reference)
         {
             runtime_exprs.push(expr);
         } else {
@@ -826,7 +831,9 @@ fn ensure_dispatch_machine(
             let arg_path = NamePath::resolved(vec![orig_param.name.clone()], new_sym, new_sym);
             call_args.push(program.expression_table.insert_name_path(&arg_path));
         }
-        let args_span = program.expression_table.insert_expression_handles(call_args);
+        let args_span = program
+            .expression_table
+            .insert_expression_handles(call_args);
         let origin_span = program
             .symbols
             .symbol_provenance_source_span(origin)
@@ -839,18 +846,19 @@ fn ensure_dispatch_machine(
                 source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
             )
             .ok();
-        let call_expr = program
-            .expression_table
-            .insert(ExpressionNode::Call(TableCallExpression {
-                runtime_call: Some(RuntimeCallBinding {
-                    callee: member_expr,
-                    contract: info.row_contracts[row_idx],
-                }),
-                authored_call_selection: occurrence,
-                target: Identifier::generated("$callable"),
-                arguments: args_span,
-                ..Default::default()
-            }));
+        let call_expr =
+            program
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    runtime_call: Some(RuntimeCallBinding {
+                        callee: member_expr,
+                        contract: info.row_contracts[row_idx],
+                    }),
+                    authored_call_selection: occurrence,
+                    target: Identifier::generated("$callable"),
+                    arguments: args_span,
+                    ..Default::default()
+                }));
         if let Some(occurrence) = occurrence {
             program
                 .expression_table
@@ -957,7 +965,10 @@ fn callable_contract_of(
     mut carrier: TypeReferenceHandle,
 ) -> Option<RuntimeCallableContractHandle> {
     let mut seen = Vec::new();
-    while program.type_reference_table.contains_type_reference(carrier) && !seen.contains(&carrier)
+    while program
+        .type_reference_table
+        .contains_type_reference(carrier)
+        && !seen.contains(&carrier)
     {
         seen.push(carrier);
         match program.type_reference_table.type_reference(carrier) {

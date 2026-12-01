@@ -601,11 +601,7 @@ impl TypeReferenceTable {
         self.type_references.get(handle)
     }
 
-    pub fn replace_type_reference(
-        &mut self,
-        handle: TypeReferenceHandle,
-        node: TypeReferenceNode,
-    ) {
+    pub fn replace_type_reference(&mut self, handle: TypeReferenceHandle, node: TypeReferenceNode) {
         self.arithmetic_rows.0.take();
         *self.type_references.get_mut(handle) = node;
     }

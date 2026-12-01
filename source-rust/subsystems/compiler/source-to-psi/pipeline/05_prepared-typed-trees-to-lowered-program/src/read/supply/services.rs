@@ -92,8 +92,8 @@ pub(in crate::read) fn invocations(
                 let coord = u32::try_from(runtime).map_err(|_| {
                     unavailable(context, "invocation runtime parameter coordinate overflow")
                 })?;
-                if let Some(fields) = typed
-                    .finite_family_record_fields_of_type(parameters[source].type_reference)
+                if let Some(fields) =
+                    typed.finite_family_record_fields_of_type(parameters[source].type_reference)
                 {
                     for field in fields {
                         targets.push(Invocation::ProjectedParameter {

@@ -415,7 +415,8 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                                     .is_empty()
                                 || call.static_machine_parameter.is_valid()
                                 || call.static_requirement_dispatch.is_some()
-                                || (!is_finite_family && call.authored_machine_application.is_valid())
+                                || (!is_finite_family
+                                    && call.authored_machine_application.is_valid())
                                 || (!is_finite_family && !call.machine_arguments.is_empty())
                             {
                                 return Err(crate::unavailable_judgment(

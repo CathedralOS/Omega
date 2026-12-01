@@ -506,9 +506,7 @@ fn only_proof_binders(
         .items
         .capability_contracts(signature.contracts)
         .iter()
-        .any(|contract| {
-            contract.kind == syntax_trees::item::CapabilityContractKind::Requires
-        });
+        .any(|contract| contract.kind == syntax_trees::item::CapabilityContractKind::Requires);
     for parameter in syntax.items.type_parameters(signature.type_parameters) {
         if matches!(parameter.kind, TypeParameterKind::Value { .. }) && !has_requires {
             return Err(Diagnostic::error(format!(

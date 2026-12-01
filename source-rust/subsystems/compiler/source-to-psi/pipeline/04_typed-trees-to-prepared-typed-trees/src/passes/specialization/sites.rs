@@ -199,7 +199,10 @@ pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
                                     .expression_table
                                     .static_machine_application_arguments(value.application)
                                     .is_empty())
-                                || is_finite_family_machine_value(program, value.type_reference) =>
+                                || is_finite_family_machine_value(
+                                    program,
+                                    value.type_reference,
+                                ) =>
                         {
                             sites.push(Site::MachineValue(handle));
                         }
@@ -263,12 +266,12 @@ pub(super) fn clause_sites(program: &TypedTrees, root: ExpressionHandle, sites: 
 
 /// The machine a call target enters, and whether the call named the
 /// machine's state (as an authored call does) rather than the machine.
-fn is_finite_family_machine_value(
-    program: &TypedTrees,
-    mut carrier: TypeReferenceHandle,
-) -> bool {
+fn is_finite_family_machine_value(program: &TypedTrees, mut carrier: TypeReferenceHandle) -> bool {
     let mut seen = Vec::new();
-    while program.type_reference_table.contains_type_reference(carrier) && !seen.contains(&carrier)
+    while program
+        .type_reference_table
+        .contains_type_reference(carrier)
+        && !seen.contains(&carrier)
     {
         seen.push(carrier);
         match program.type_reference_table.type_reference(carrier) {
