@@ -1,0 +1,60 @@
+use arguments.omg;
+use calling.omg as abi;
+use targets/windows_x86_64/calling.omg as windows_abi;
+use {omega}/language/core/process_authority.omg as process;
+
+// Win32 Kernel32 command-line queries.
+//   `LPSTR GetCommandLineA(void)`
+//   `LPSTR lstrcpynA(LPSTR lpString1, LPCSTR lpString2, int iMaxLength)`
+// `lstrcpynA` always copies at most `max_length - 1` bytes and NUL-terminates
+// `destination`, so the checked adapter never dereferences a raw address.
+boundary trait WindowsX64CommandLineIo: |abi|::Calling<|windows_abi|::WindowsX64ScalarCalling> {
+    machine get_command_line_a() -> u64
+    reaches |process|::ProcessArguments;
+
+    machine copy_cstr_a(destination: @mutable [u8; 4096], source: u64, max_length: i32) -> u64
+    requires max_length > 0 && max_length <= 4096
+    reaches |process|::ProcessArguments;
+}
+
+public WindowsX64CommandLine satisfies |arguments|::CommandLine {
+    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
+    ensures result <= 4096
+    reaches |process|::ProcessArguments {
+        let cmd_ptr: u64 = WindowsX64CommandLineIo::get_command_line_a();
+        transition cmd_ptr != 0 {
+            true -> copy_and_measure(out_line, cmd_ptr),
+            false -> 0
+        }
+
+        machine copy_and_measure(out_line: @mutable [u8; 4096], cmd_ptr: u64) -> u64
+        ensures result <= 4096
+        reaches |process|::ProcessArguments {
+            let copied: u64 = WindowsX64CommandLineIo::copy_cstr_a(out_line, cmd_ptr, 4096);
+            transition copied != 0 {
+                true -> scan_nul(out_line, 0, 4096),
+                false -> 0
+            }
+        }
+
+        machine scan_nul(buf: @[u8; 4096], pos: u64, remaining: u64) -> u64
+        requires pos <= 4096 && remaining <= 4096 && pos + remaining == 4096
+        ensures result <= 4096
+        terminates by remaining {
+            transition remaining > 0 {
+                true -> check_byte(buf, pos, remaining),
+                false -> pos
+            }
+        }
+
+        machine check_byte(buf: @[u8; 4096], pos: u64, remaining: u64) -> u64
+        requires pos < 4096 && remaining > 0 && remaining <= 4096 && pos + remaining == 4096
+        ensures result <= 4096
+        terminates by remaining {
+            transition buf[pos] == 0 {
+                true -> pos,
+                false -> scan_nul(buf, pos + 1, remaining - 1)
+            }
+        }
+    }
+}

@@ -3,9 +3,11 @@ use {omega}/language/core/process_exit.omg as process;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 use {omega}/language/core/unsafe.omg as trust;
 
+use arguments.omg;
 use clock.omg;
 use console.omg;
 use filesystem.omg;
+use stderr.omg;
 use linux_arm64_clock.omg;
 use linux_arm64_posix_filesystem.omg;
 use linux_arm64_time_host.omg;
@@ -45,8 +47,10 @@ use targets/macos_arm64/time_host_impl.omg as macos_arm64_time_read;
 
 use targets/uefi_x86_64/tables.omg as uefi_tables;
 
+use targets/windows_arm64/arguments_impl.omg as windows_arm64_arguments_impl;
 use targets/windows_arm64/console_impl.omg as windows_arm64_console_impl;
 
+use targets/windows_x86_64/arguments_impl.omg as windows_x86_64_arguments_impl;
 use targets/windows_x86_64/clock_impl.omg as windows_x86_64_wait;
 use targets/windows_x86_64/console_impl.omg as windows_x86_64_console_impl;
 use targets/windows_x86_64/filesystem/provider.omg as windows_filesystem_provider;
@@ -76,6 +80,8 @@ machine build<'selection>(builder: @mutable BuildPlan) {
     configure_posix_filesystem(builder);
     configure_posix_filesystem_darwin(builder);
     configure_console(builder);
+    configure_stderr(builder);
+    configure_arguments(builder);
     configure_process_exit(builder);
     configure_uefi_boot_services(builder);
     configure_windows_gui(builder);
@@ -965,6 +971,76 @@ machine configure_console(builder: @mutable BuildPlan) {
             install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
         } });
 
+}
+
+// Standard-error output providers and raw host bindings for each hosted target.
+machine configure_stderr(builder: @mutable BuildPlan) {
+    Build::bind_native::<|stderr|::WindowsX64ErrorIo::write>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "msvcrt.dll", export: "_write"
+        } });
+    Build::bind_native::<|stderr|::WindowsX64ErrorIo::set_error_mode>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "msvcrt.dll", export: "_setmode"
+        } });
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::WindowsX64ErrorConsole>(builder, windows_x86_64);
+
+    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::write>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "msvcrt.dll", export: "_write"
+        } });
+    Build::bind_native::<|stderr|::WindowsArm64ErrorIo::set_error_mode>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "msvcrt.dll", export: "_setmode"
+        } });
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::WindowsArm64ErrorConsole>(builder, windows_arm64);
+
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::LinuxX86ErrorConsole>(builder, linux_x86_64);
+    Build::bind_native::<|stderr|::LinuxX86ErrorIo::write>(builder, linux_x86_64, |native|::ForeignBinding::Syscall { number: 1 });
+
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::LinuxArm64ErrorConsole>(builder, linux_arm64);
+    Build::bind_native::<|stderr|::LinuxArm64ErrorIo::write>(builder, linux_arm64, |native|::ForeignBinding::Syscall { number: 64 });
+
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::DarwinArm64ErrorConsole>(builder, macos_arm64);
+    Build::bind_native::<|stderr|::DarwinArm64ErrorIo::write>(builder, macos_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
+        } });
+
+    Build::select_provider::<|stderr|::ErrorConsole, |stderr|::DarwinX86ErrorConsole>(builder, macos_x86_64);
+    Build::bind_native::<|stderr|::DarwinX86ErrorIo::write>(builder, macos_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::MachODylibSymbol {
+            install_name: "/usr/lib/libSystem.B.dylib", symbol: "_write"
+        } });
+}
+
+// Process command-line providers and Win32 Kernel32 bindings.
+machine configure_arguments(builder: @mutable BuildPlan) {
+    Build::bind_native::<|windows_x86_64_arguments_impl|::WindowsX64CommandLineIo::get_command_line_a>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetCommandLineA"
+        } });
+    Build::bind_native::<|windows_x86_64_arguments_impl|::WindowsX64CommandLineIo::copy_cstr_a>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "lstrcpynA"
+        } });
+    Build::select_provider::<|arguments|::CommandLine, |windows_x86_64_arguments_impl|::WindowsX64CommandLine>(builder, windows_x86_64);
+
+    Build::bind_native::<|windows_arm64_arguments_impl|::WindowsArm64CommandLineIo::get_command_line_a>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "GetCommandLineA"
+        } });
+    Build::bind_native::<|windows_arm64_arguments_impl|::WindowsArm64CommandLineIo::copy_cstr_a>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "kernel32.dll", export: "lstrcpynA"
+        } });
+    Build::select_provider::<|arguments|::CommandLine, |windows_arm64_arguments_impl|::WindowsArm64CommandLine>(builder, windows_arm64);
+
+    Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, linux_x86_64);
+    Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, linux_arm64);
+    Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, macos_arm64);
+    Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, macos_x86_64);
+    Build::select_provider::<|arguments|::CommandLine, |arguments|::EmptyCommandLine>(builder, alpha_bootstrap);
 }
 
 // Win32 GUI leaves: window and message pumps on user32, device-context and

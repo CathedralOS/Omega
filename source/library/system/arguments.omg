@@ -1,0 +1,23 @@
+// Portable process command-line query service.
+// Zero `Unsafe`: every target provider copies the OS command line into a
+// caller-owned fixed buffer and returns the NUL-free prefix length.
+use {omega}/language/core/process_authority.omg as process;
+
+public boundary trait CommandLine {
+    // Copy the process command line into `out_line` (stopping before the first
+    // NUL byte) and return the number of bytes written (`<= 4096`). Returns 0
+    // when no command line is available.
+    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
+    ensures result <= 4096
+    reaches |process|::ProcessArguments;
+}
+
+// Default checked provider for targets that supply arguments through another
+// entry contract (such as static ELF stack arguments).
+public EmptyCommandLine satisfies CommandLine {
+    machine read_command_line(out_line: @mutable [u8; 4096]) -> u64
+    ensures result <= 4096
+    reaches |process|::ProcessArguments {
+        0
+    }
+}

@@ -383,6 +383,7 @@ requires i < 32 terminates? {
     let f_keep: [u8; 6]  = "--keep";
     let f_rep: [u8; 13]  = "--report-file";
     let f_out: [u8; 8]   = "--output";
+    let f_o: [u8; 2]     = "-o";
     transition {
         arg_eq(av, i, @f_cmp[..])  -> { p.compare_tests = true; 1 },
         arg_eq(av, i, @f_flr[..])  -> { p.floor_only = true; 1 },
@@ -393,7 +394,7 @@ requires i < 32 terminates? {
         arg_eq(av, i, @f_tgt[..])  -> parse_tgt(av, i + 1, p),
         arg_eq(av, i, @f_bud[..])  -> parse_bud(av, i + 1, p),
         arg_eq(av, i, @f_rep[..])  -> parse_rep(av, i + 1, p),
-        arg_eq(av, i, @f_out[..])  -> parse_out(av, i + 1, p),
+        arg_eq(av, i, @f_out[..]) || arg_eq(av, i, @f_o[..]) -> parse_out(av, i + 1, p),
         _ -> 0
     }
     machine parse_tgt(av: @CliArgv, ni: u64, p: @mutable SpecCliPlan) -> u8 terminates? {
