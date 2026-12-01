@@ -277,6 +277,214 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         Ok(())
     }
 
+    fn lower_requirement_binding_expression(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+        binding: &resolved::expression::TableRequirementBinding,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        let span = self.source.source_span(expression);
+        let refuse = |message: String| {
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::RuntimeCallableInvalid)
+                .with_source_span(span)
+        };
+        let resolved::expression::ExpressionNode::Name(path) =
+            self.source.expression(binding.machine)
+        else {
+            return Err(refuse(
+                "the operand of a requirement binding expression must be a plain machine declaration; fields, calls, and handed values cannot be bound".to_owned(),
+            ));
+        };
+        if !path.symbol.is_valid()
+            || !self
+                .target_trees
+                .symbols
+                .symbols()
+                .nodes()
+                .is_valid(path.symbol)
+        {
+            return Err(refuse(
+                "the operand of a requirement binding expression has no resolved machine declaration".to_owned(),
+            ));
+        }
+        let kind = self.target_trees.symbols.get(path.symbol).kind;
+        match kind {
+            symbols::SymbolKind::Parameter
+            | symbols::SymbolKind::Local
+            | symbols::SymbolKind::Const
+            | symbols::SymbolKind::MachineParameter
+            | symbols::SymbolKind::ConformanceParameter
+            | symbols::SymbolKind::TypeParameter
+            | symbols::SymbolKind::Field => {
+                return Err(refuse(format!(
+                    "cannot bind `{}` to a requirement; only a plain machine declaration may be bound (write an adapter machine to re-present a handed selection)",
+                    self.target_trees.symbols.name(path.symbol),
+                )));
+            }
+            symbols::SymbolKind::Machine | symbols::SymbolKind::State => {}
+            _ => {
+                return Err(refuse(format!(
+                    "`{}` is not a plain machine declaration and cannot be bound to a requirement",
+                    self.target_trees.symbols.name(path.symbol),
+                )));
+            }
+        }
+        let program = self.program.ok_or_else(|| {
+            Diagnostic::error("requirement binding expression requires its resolved program")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                .with_source_span(span)
+        })?;
+        let owner_symbol = if kind == symbols::SymbolKind::State {
+            self.target_trees.symbols.get(path.symbol).parent
+        } else {
+            path.symbol
+        };
+        let resolved_machine = program.machine(owner_symbol).ok_or_else(|| {
+            refuse(format!(
+                "`{}` is not a plain machine declaration and cannot be bound to a requirement",
+                self.target_trees.symbols.name(path.symbol),
+            ))
+        })?;
+        let is_inline_conformer = program.conformances.iter().any(|conformance| {
+            conformance
+                .rows
+                .iter()
+                .any(|row| row.source.owns_realization() && row.realization_machine == owner_symbol)
+        }) || (program.symbols.get(owner_symbol).parent.is_valid()
+            && program
+                .symbols
+                .get(program.symbols.get(owner_symbol).parent)
+                .kind
+                == symbols::SymbolKind::Conformance);
+        if !resolved_machine.satisfies.is_empty() || is_inline_conformer {
+            return Err(refuse(format!(
+                "cannot bind declared conformer `{}` with a binding expression; it is already bound to its requirement and cannot be rebound",
+                self.target_trees.symbols.name(owner_symbol),
+            )));
+        }
+        if resolved_machine.supply_mode.is_boundary_declaration() {
+            return Err(refuse(format!(
+                "cannot bind boundary declaration `{}` with a binding expression",
+                self.target_trees.symbols.name(owner_symbol),
+            )));
+        }
+        let entry_handle = program
+            .machine_state_handles(resolved_machine.states)
+            .first()
+            .copied()
+            .ok_or_else(|| {
+                refuse(format!(
+                    "machine `{}` has no entry state to bind",
+                    self.target_trees.symbols.name(owner_symbol),
+                ))
+            })?;
+        let entry = program.tables.declarations.machine_states.get(entry_handle);
+        if kind == symbols::SymbolKind::State && path.symbol != entry.symbol {
+            return Err(refuse(format!(
+                "cannot bind continuation state `{}` to a requirement",
+                self.target_trees.symbols.name(path.symbol),
+            )));
+        }
+        if !binding.trait_symbol.is_valid()
+            || !binding.declaring_trait_symbol.is_valid()
+            || !binding.requirement_symbol.is_valid()
+        {
+            return Err(refuse(format!(
+                "binding expression `{}::{}` does not resolve to one exact trait requirement",
+                binding.trait_name, binding.requirement,
+            )));
+        }
+        let exposure = self.source.authored_expression_exposure(expression);
+        let trait_arguments = program
+            .child_type_references(binding.trait_arguments)
+            .iter()
+            .map(|reference| {
+                crate::types::type_reference::lower_type_reference_into_trees_with_exposure(
+                    program,
+                    self.target_trees,
+                    reference,
+                    exposure,
+                )
+            })
+            .collect::<Result<Vec<_>, Diagnostic>>()?;
+        let contract = self
+            .target_trees
+            .tables
+            .runtime_callable_lowering
+            .applied_requirement(
+                &mut self.target_trees.tables.runtime_callable_contracts,
+                binding.trait_symbol,
+                binding.requirement_symbol,
+                binding.declaring_trait_symbol,
+                trait_arguments.clone(),
+            );
+        let type_reference = self
+            .target_trees
+            .type_reference_table
+            .insert(typed::types::TypeReferenceNode::Callable { contract });
+        let explicit_binding = Box::new(typed::callable_values::ExplicitRequirementBinding {
+            trait_symbol: binding.trait_symbol,
+            declaring_trait_symbol: binding.declaring_trait_symbol,
+            trait_arguments,
+            requirement_symbol: binding.requirement_symbol,
+        });
+        let mut selected = if path.static_application.is_valid() {
+            let static_arg = self
+                .source
+                .static_member(path.static_application)
+                .ok_or_else(|| {
+                    Diagnostic::error("bound machine lost its static application")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::TypingStateDefect)
+                        .with_source_span(span)
+                })?;
+            lower_static_machine_argument(self.program, self.target_trees, exposure, static_arg)?
+        } else {
+            let names = self
+                .source
+                .name_path_members(path.members)
+                .iter()
+                .map(lower_name)
+                .collect::<Vec<_>>()
+                .into_boxed_slice();
+            typed::expression::StaticMachineArgument {
+                path: names,
+                symbol: entry.symbol,
+                ..Default::default()
+            }
+        };
+        selected.requirement_binding = Some(explicit_binding.clone());
+        let machine_name = lower_name(&resolved_machine.name);
+        let application = self
+            .target_trees
+            .expression_table
+            .retain_static_machine_application(owner_symbol, machine_name, &[]);
+        let row = self
+            .target_trees
+            .expression_table
+            .static_machine_application_mut(application);
+        row.lexical_owner = if self.source_owner.is_valid() {
+            self.source_owner
+        } else {
+            owner_symbol
+        };
+        row.binding_declaration = owner_symbol;
+        let lowered = self
+            .target()
+            .insert(typed::expression::ExpressionNode::MachineValue(
+                typed::callable_values::MachineValue {
+                    type_reference,
+                    selected,
+                    application,
+                    conformance: symbols::SymbolHandle::invalid(),
+                    requirement: binding.requirement_symbol,
+                    requirement_binding: Some(explicit_binding),
+                },
+            ));
+        self.target()
+            .set_construction_required_type_reference(lowered, type_reference);
+        Ok(lowered)
+    }
+
     pub(crate) fn lower(
         &mut self,
         expression: resolved::expression::ExpressionHandle,
@@ -1146,6 +1354,9 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                         },
                     )))
             }
+            resolved::expression::ExpressionNode::RequirementBinding(binding) => {
+                self.lower_requirement_binding_expression(expression, binding)
+            }
             resolved::expression::ExpressionNode::Name(path) => {
                 if self.program.is_some_and(|program| {
                     program.symbols.builtin_type_member(path.symbol)
@@ -1226,154 +1437,6 @@ if source_program.and_then(|program| program.symbols.builtin_function_for_symbol
                             end_inclusive: range.end_inclusive,
                         },
                     )))
-            }
-            resolved::expression::ExpressionNode::RequirementBinding(binding) => {
-                let source_span = self.source.source_span(expression);
-                let Some(program) = self.program else {
-                    return Err(Diagnostic::error(
-                        "requirement binding requires a resolved program context",
-                    )
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::RuntimeCallableInvalid)
-                    .with_source_span(source_span));
-                };
-                let resolved::expression::ExpressionNode::Name(path) =
-                    self.source.expression(binding.machine)
-                else {
-                    return Err(Diagnostic::error(
-                        "requirement binding operand must be a plain machine declaration",
-                    )
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::RuntimeCallableInvalid)
-                    .with_source_span(source_span));
-                };
-                if !path.symbol.is_valid()
-                    || !program.symbols.symbols().nodes().is_valid(path.symbol)
-                {
-                    return Err(Diagnostic::error(
-                        "requirement binding operand has no resolved machine declaration",
-                    )
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::RuntimeCallableInvalid)
-                    .with_source_span(source_span));
-                }
-                let machine_symbol = match program.symbols.get(path.symbol).kind {
-                    symbols::SymbolKind::Machine => path.symbol,
-                    symbols::SymbolKind::State => program.symbols.get(path.symbol).parent,
-                    _ => {
-                        return Err(Diagnostic::error(
-                            "requirement binding operand must be a plain machine declaration, not a parameter, field, or value",
-                        )
-                        .with_refusal_kind(diagnostics::TypingRefusalKind::RuntimeCallableInvalid)
-                        .with_source_span(source_span));
-                    }
-                };
-                let Some(machine) = program
-                    .roots
-                    .machines
-                    .iter()
-                    .find(|candidate| candidate.symbol == machine_symbol)
-                else {
-                    return Err(Diagnostic::error(
-                        "requirement binding operand must be a plain machine declaration",
-                    )
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::RuntimeCallableInvalid)
-                    .with_source_span(source_span));
-                };
-                let already_bound = !machine.satisfies.is_empty()
-                    || (program.symbols.get(machine_symbol).parent.is_valid()
-                        && program
-                            .symbols
-                            .get(program.symbols.get(machine_symbol).parent)
-                            .kind
-                            == symbols::SymbolKind::Conformance);
-                if already_bound {
-                    return Err(Diagnostic::error(
-                        "cannot rebind a machine that already satisfies a requirement",
-                    )
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::RuntimeCallableInvalid)
-                    .with_source_span(source_span));
-                }
-                if !binding.requirement_symbol.is_valid()
-                    || !program
-                        .symbols
-                        .symbols()
-                        .nodes()
-                        .is_valid(binding.requirement_symbol)
-                    || program.symbols.get(binding.requirement_symbol).kind
-                        != symbols::SymbolKind::State
-                {
-                    return Err(Diagnostic::error(format!(
-                        "requirement binding target `{}::{}` does not resolve to a trait requirement",
-                        binding.trait_name.as_str(),
-                        binding.requirement.as_str(),
-                    ))
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::RuntimeCallableInvalid)
-                    .with_source_span(source_span));
-                }
-                let declaring_trait = program.symbols.get(binding.requirement_symbol).parent;
-                if !declaring_trait.is_valid()
-                    || program.symbols.get(declaring_trait).kind != symbols::SymbolKind::Trait
-                {
-                    return Err(Diagnostic::error(
-                        "requirement binding target is not owned by a trait",
-                    )
-                    .with_refusal_kind(diagnostics::TypingRefusalKind::RuntimeCallableInvalid)
-                    .with_source_span(source_span));
-                }
-                let entry_symbol = program
-                    .symbols
-                    .child_handles(machine_symbol)
-                    .into_iter()
-                    .flatten()
-                    .find(|child| program.symbols.get(*child).kind == symbols::SymbolKind::State)
-                    .unwrap_or(machine_symbol);
-                let tables = &mut self.target_trees.tables;
-                let contract = tables.runtime_callable_lowering.requirement(
-                    &mut tables.runtime_callable_contracts,
-                    binding.requirement_symbol,
-                    declaring_trait,
-                );
-                let destination = self
-                    .target_trees
-                    .type_reference_table
-                    .insert(typed::types::TypeReferenceNode::Callable { contract });
-                let names = self
-                    .source
-                    .name_path_members(path.members)
-                    .iter()
-                    .map(lower_name)
-                    .collect::<Vec<_>>();
-                let selected = typed::expression::StaticMachineArgument {
-                    path: names.into_boxed_slice(),
-                    symbol: entry_symbol,
-                    ..Default::default()
-                };
-                let application = self
-                    .target_trees
-                    .expression_table
-                    .retain_static_machine_application(
-                        machine_symbol,
-                        lower_name(&machine.name),
-                        &[],
-                    );
-                let row = self
-                    .target_trees
-                    .expression_table
-                    .static_machine_application_mut(application);
-                row.lexical_owner = self.source_owner;
-                row.binding_declaration = machine_symbol;
-                let lowered =
-                    self.target()
-                        .insert(typed::expression::ExpressionNode::MachineValue(
-                            typed::callable_values::MachineValue {
-                                type_reference: destination,
-                                selected,
-                                application,
-                                conformance: symbols::SymbolHandle::invalid(),
-                                requirement: binding.requirement_symbol,
-                            },
-                        ));
-                self.target()
-                    .set_construction_required_type_reference(lowered, destination);
-                Ok(lowered)
             }
             resolved::expression::ExpressionNode::StructLiteral(struct_literal) => {
                 let application_type =

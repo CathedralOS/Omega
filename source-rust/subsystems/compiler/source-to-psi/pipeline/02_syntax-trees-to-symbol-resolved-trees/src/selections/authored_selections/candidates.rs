@@ -474,6 +474,20 @@ pub(super) fn collect_static_argument_candidates(
                     resolved_or_late(argument.symbol, LateBinding::CheckedStaticArgument)
                 },
             });
+        } else if let Some((source_span, symbol)) =
+            requirement_binding_static_argument_candidate(program, argument)
+        {
+            candidates.push(Candidate {
+                argument_path: Some(path.clone()),
+                expression,
+                source_span,
+                kind: Kind::StaticArgument,
+                target: if defer_call_arguments {
+                    CandidateTarget::LateBound(LateBinding::CheckedStaticArgument)
+                } else {
+                    resolved_or_late(symbol, LateBinding::CheckedStaticArgument)
+                },
+            });
         }
         if let Some(application) = &argument.application {
             collect_static_argument_candidates(
@@ -508,6 +522,43 @@ pub(super) fn collect_static_argument_candidates(
             }
         }
     }
+}
+
+pub(super) fn requirement_binding_static_argument_candidate(
+    program: &SymbolResolvedTrees,
+    argument: &crate::source_resolved::expression::StaticMachineArgument,
+) -> Option<(SourceSpan, SymbolHandle)> {
+    if !argument.type_reference.is_valid() {
+        return None;
+    }
+    let crate::source_resolved::types::TypeReference::ConstExpression(const_expr) =
+        program.child_type_reference(argument.type_reference)
+    else {
+        return None;
+    };
+    let expressions = body_expressions(program);
+    if !expressions.expression_is_valid(const_expr.expression) {
+        return None;
+    }
+    let ExpressionNode::RequirementBinding(binding) = expressions.expression(const_expr.expression)
+    else {
+        return None;
+    };
+    if !expressions.expression_is_valid(binding.machine) {
+        return None;
+    }
+    let ExpressionNode::Name(machine_path) = expressions.expression(binding.machine) else {
+        return None;
+    };
+    if machine_path.symbol.is_valid()
+        && !is_selectable_declaration_symbol(program, machine_path.symbol)
+    {
+        return None;
+    }
+    Some((
+        expressions.source_span(const_expr.expression),
+        machine_path.symbol,
+    ))
 }
 
 pub(super) fn has_authored_static_declaration(

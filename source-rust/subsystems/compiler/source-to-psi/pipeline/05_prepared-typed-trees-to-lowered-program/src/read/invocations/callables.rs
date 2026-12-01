@@ -411,6 +411,24 @@ impl<'t> Program<'t> {
                     ));
                 }
             };
+        if let Some(binding) = &value.requirement_binding
+            && binding.trait_arguments.is_empty()
+            && typed
+                .trait_definition_by_symbol(binding.declaring_trait_symbol)
+                .is_some_and(|trait_def| {
+                    trait_def.type_parameters.is_empty() && trait_def.lifetime_parameters.is_empty()
+                })
+        {
+            let witness = crate::ConformanceWitness {
+                declaring_trait: binding.declaring_trait_symbol,
+                requirement: binding.requirement_symbol,
+                implementation: owner,
+                value_arguments: Vec::new(),
+            };
+            if !self.conformance_witnesses.contains(&witness) {
+                self.conformance_witnesses.push(witness);
+            }
+        }
         let descriptor = self.selection(contract, target, application, conformance, requirement);
         Ok(Expression {
             call_context: None,

@@ -809,6 +809,7 @@ impl ExpressionTable {
             ExpressionNode::Unary(unary) => visit(unary.operand),
             ExpressionNode::Cast(cast) => visit(cast.value),
             ExpressionNode::Member(member) => visit(member.receiver),
+            ExpressionNode::RequirementBinding(binding) => visit(binding.machine),
             ExpressionNode::Borrow(borrow) => visit(borrow.target),
             ExpressionNode::Indexed(indexed) => [indexed.collection, indexed.index]
                 .into_iter()
@@ -826,7 +827,6 @@ impl ExpressionTable {
                 .iter()
                 .copied()
                 .for_each(visit),
-            ExpressionNode::RequirementBinding(binding) => visit(binding.machine),
             ExpressionNode::StructLiteral(literal) => self
                 .struct_fields(literal.fields)
                 .iter()
@@ -962,6 +962,7 @@ pub struct TableRequirementBinding {
     pub machine: ExpressionHandle,
     pub trait_name: DiagnosticName,
     pub trait_symbol: SymbolHandle,
+    pub declaring_trait_symbol: SymbolHandle,
     pub trait_lifetime_arguments: Vec<DiagnosticName>,
     pub trait_arguments: HandleSpan<crate::source_resolved::types::TypeReference>,
     pub requirement: DiagnosticName,

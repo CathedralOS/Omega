@@ -570,7 +570,9 @@ fn copy_declarations_with_region_binders(
             },
             StaticMachineBindingValue::Const(actual) => *actual,
             StaticMachineBindingValue::Machine(selection)
-                if selection.application.is_some() || selection.evidence_projection.is_some() =>
+                if selection.application.is_some()
+                    || selection.evidence_projection.is_some()
+                    || selection.requirement_binding.is_some() =>
             {
                 program
                     .static_operand_type_reference(selection)

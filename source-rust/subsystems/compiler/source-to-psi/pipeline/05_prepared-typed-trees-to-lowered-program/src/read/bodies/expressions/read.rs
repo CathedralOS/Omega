@@ -203,6 +203,10 @@ impl<'t> Program<'t> {
                         source,
                     });
                 }
+                if let Ok(Some(bound)) = self.typed.named_bound_callable_selection(path.symbol) {
+                    let value = self.machine_value(id, &bound, source)?;
+                    return self.held(id, slots, handle, value, expected, source);
+                }
                 let slot = self.slot_of(id, slots, path)?;
                 // An erased binding supplies no executable value. This
                 // reader does not materialize it; unsupported classification

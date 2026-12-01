@@ -121,6 +121,70 @@ pub(crate) fn finish_requirement_types(program: &mut typed::TypedTrees) -> Resul
         let signature = signature.clone();
         program.runtime_callable_contracts.get_mut(handle).signature = signature;
     }
+    while let Some((handle, trait_symbol, trait_arguments)) = program
+        .runtime_callable_lowering
+        .next_pending_applied_requirement()
+    {
+        let retained = program.runtime_callable_contracts.get(handle).clone();
+        let requests = {
+            let Some(trait_definition) = program.trait_definition_by_symbol(trait_symbol) else {
+                return Err(Diagnostic::error(
+                    "an applied requirement binding lost its trait declaration",
+                )
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid));
+            };
+            let Some(scope) = typed::trait_definition::AppliedTraitScope::new(
+                program,
+                trait_definition,
+                typed::trait_definition::TraitApplicationArguments {
+                    lexical_owner: trait_symbol,
+                    enclosing_data_applications: &[],
+                    arguments: &trait_arguments,
+                    lifetimes: &[],
+                },
+            ) else {
+                return Err(Diagnostic::error(
+                    "an applied requirement binding needs its complete trait arguments",
+                )
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid));
+            };
+            program.applied_callable_signature_requests(vec![scope])
+        };
+        requests.apply(program).map_err(|reason| {
+            Diagnostic::error(reason).with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+        })?;
+        let signature = {
+            let trait_definition = program
+                .trait_definition_by_symbol(trait_symbol)
+                .expect("trait definition remains present");
+            let scope = typed::trait_definition::AppliedTraitScope::new(
+                program,
+                trait_definition,
+                typed::trait_definition::TraitApplicationArguments {
+                    lexical_owner: trait_symbol,
+                    enclosing_data_applications: &[],
+                    arguments: &trait_arguments,
+                    lifetimes: &[],
+                },
+            )
+            .expect("trait application scope remains valid");
+            program
+                .applied_callable_signature(&scope, retained.signature.symbol)
+                .or_else(|| {
+                    program
+                        .trait_machine_signature(retained.signature.symbol)
+                        .map(|(_, signature)| signature)
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    Diagnostic::error(
+                        "an applied requirement binding lost its requirement signature",
+                    )
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                })?
+        };
+        program.runtime_callable_contracts.get_mut(handle).signature = signature;
+    }
     Ok(())
 }
 
@@ -322,7 +386,13 @@ pub(crate) fn named_value_needs_destination(
         && match program.expression_table.expression(value) {
             typed::expression::ExpressionNode::Name(path) => {
                 named_value_source(program, path).is_ok_and(|source| source.is_some())
+                    || (path.symbol.is_valid()
+                        && program.const_declaration_by_symbol(path.symbol).is_some()
+                        && program
+                            .named_bound_callable_selection(path.symbol)
+                            .is_ok_and(|selected| selected.is_some()))
             }
+            typed::expression::ExpressionNode::MachineValue(_) => true,
             _ => false,
         }
 }
@@ -425,9 +495,53 @@ pub(crate) fn prepare_named_value(
             _ => return Ok(false),
         }
     };
-    let ExpressionNode::Name(path) = program.expression_table.expression(value).clone() else {
+    let expected = program.runtime_callable_contract(contract).signature.symbol;
+    let node = program.expression_table.expression(value).clone();
+    if let ExpressionNode::MachineValue(mut bound) = node {
+        if program.trait_machine_signature(expected).is_some() && bound.requirement != expected {
+            return Err(Diagnostic::error(
+                "a named callable type requires a selection bound to that exact requirement",
+            )
+            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+            .with_source_span(program.expression_table.source_span(value)));
+        }
+        // Widening a bound selection to a structural callable type (or passing
+        // it to the same nominal requirement) updates the destination type
+        // while keeping its exact `(machine, requirement)` route intact.
+        bound.type_reference = destination;
+        *program.expression_table.expression_mut(value) = ExpressionNode::MachineValue(bound);
+        program
+            .expression_table
+            .set_construction_required_type_reference(value, destination);
+        return Ok(true);
+    }
+    let ExpressionNode::Name(path) = node else {
         return Ok(false);
     };
+    if path.symbol.is_valid()
+        && program.const_declaration_by_symbol(path.symbol).is_some()
+        && let Some(mut bound) = program
+            .named_bound_callable_selection(path.symbol)
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                    .with_source_span(program.expression_table.source_span(value))
+            })?
+    {
+        if program.trait_machine_signature(expected).is_some() && bound.requirement != expected {
+            return Err(Diagnostic::error(
+                "a named callable type requires a selection bound to that exact requirement",
+            )
+            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+            .with_source_span(program.expression_table.source_span(value)));
+        }
+        bound.type_reference = destination;
+        *program.expression_table.expression_mut(value) = ExpressionNode::MachineValue(bound);
+        program
+            .expression_table
+            .set_construction_required_type_reference(value, destination);
+        return Ok(true);
+    }
     let names = program
         .expression_table
         .name_path_members(path.members)
@@ -516,23 +630,37 @@ pub(crate) fn prepare_named_value(
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
     }
-    let (conformance, requirement) = if !conformance.is_valid() {
+    let (conformance, requirement, requirement_binding) = if !conformance.is_valid() {
         if let Some((origin, row)) = program.owned_conformance_realization(machine.symbol) {
-            (origin.symbol, row.requirement)
-        } else if let Some(edge) = program
-            .machine_trait_conformances
-            .span_or_empty(machine.satisfies)
-            .iter()
-            .find(|edge| edge.requirement_symbol.is_valid())
+            (origin.symbol, row.requirement, None)
+        } else if let Some([edge]) = program.machine_trait_conformances(machine).as_array()
+            && edge.requirement_symbol.is_valid()
         {
-            (conformance, edge.requirement_symbol)
+            let trait_arguments = program
+                .type_reference_table
+                .type_reference_handles(edge.arguments)
+                .to_vec();
+            let declaring_trait_symbol = program
+                .trait_machine_signature(edge.requirement_symbol)
+                .map_or(edge.symbol, |(owner, _)| owner.symbol);
+            (
+                symbols::SymbolHandle::invalid(),
+                edge.requirement_symbol,
+                Some(Box::new(
+                    typed::callable_values::ExplicitRequirementBinding {
+                        trait_symbol: edge.symbol,
+                        declaring_trait_symbol,
+                        trait_arguments,
+                        requirement_symbol: edge.requirement_symbol,
+                    },
+                )),
+            )
         } else {
-            (conformance, requirement)
+            (conformance, requirement, None)
         }
     } else {
-        (conformance, requirement)
+        (conformance, requirement, None)
     };
-    let expected = program.runtime_callable_contract(contract).signature.symbol;
     if program.trait_machine_signature(expected).is_some() && requirement != expected {
         return Err(Diagnostic::error(
             "a named callable type requires a selection bound to that exact requirement",
@@ -543,6 +671,7 @@ pub(crate) fn prepare_named_value(
     let selected = StaticMachineArgument {
         path: names.into_boxed_slice(),
         symbol: entry.symbol,
+        requirement_binding: requirement_binding.clone(),
         ..Default::default()
     };
     let target = machine.symbol;
@@ -563,6 +692,7 @@ pub(crate) fn prepare_named_value(
             application,
             conformance,
             requirement,
+            requirement_binding,
         });
     program
         .expression_table
@@ -1393,6 +1523,9 @@ pub(crate) fn bind_calls_in_cohort(
             )
             .with_refusal_kind(TypingRefusalKind::TypingStateDefect));
         }
+        if named_value_needs_destination(program, binding.callee) {
+            prepare_named_value(program, binding.callee, carrier, owner.symbol())?;
+        }
         let assigned = match site {
             CallUse::Expression(expression) => indexes
                 .expressions
@@ -1782,18 +1915,23 @@ mod named_value_tests {
                 .all(|symbol| program.symbols.symbols().nodes().is_valid(*symbol))
         );
 
-        // A malformed pair still reaches the validator with both coordinates intact.
+        // A conformance without its requirement still reaches the validator with both coordinates
+        // intact; a requirement-only value (standalone conformer or explicit requirement binding)
+        // omits the absent conformance handle while still publishing a stale requirement.
         let absent = SymbolHandle::invalid();
         let stale = SymbolHandle::from_arena_index(999_999);
-        for pair in [[stale, absent], [absent, stale]] {
-            let mut incomplete = value.clone();
-            [incomplete.conformance, incomplete.requirement] = pair;
-            assert!(
-                dependencies(&incomplete)
-                    .windows(2)
-                    .any(|symbols| symbols == pair)
-            );
-        }
+        let mut conformance_only = value.clone();
+        [conformance_only.conformance, conformance_only.requirement] = [stale, absent];
+        assert!(
+            dependencies(&conformance_only)
+                .windows(2)
+                .any(|symbols| symbols == [stale, absent])
+        );
+        let mut requirement_only = value.clone();
+        [requirement_only.conformance, requirement_only.requirement] = [absent, stale];
+        let requirement_only_deps = dependencies(&requirement_only);
+        assert!(requirement_only_deps.contains(&stale));
+        assert!(!requirement_only_deps.contains(&absent));
     }
 
     #[test]

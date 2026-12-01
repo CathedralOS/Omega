@@ -144,6 +144,79 @@ impl SymbolResolvedTrees {
         }
         .signature(source)
     }
+
+    /// Copy `source`'s parameter types, return type, and contract clauses into
+    /// an already-existing signature's symbol namespace so structural callable
+    /// constraints from several uses can be checked for shape compatibility and
+    /// combined without creating duplicate parameter symbols.
+    pub fn copy_callable_contracts_into(
+        &mut self,
+        source: &crate::source_resolved::signature::StateSignature,
+        target_signature_symbol: SymbolHandle,
+        target_parameter_symbols: &[SymbolHandle],
+        type_arguments: &[(SymbolHandle, TypeReference)],
+        selections: &[(SymbolHandle, SymbolHandle)],
+    ) -> (
+        Vec<TypeReference>,
+        Option<TypeReference>,
+        Vec<crate::source_resolved::signature::SignatureContract>,
+    ) {
+        let source_parameters = self.state_parameters(source.parameters).to_vec();
+        let mut substitutions = vec![(source.symbol, target_signature_symbol)];
+        for (source_param, &target_param) in source_parameters
+            .iter()
+            .zip(target_parameter_symbols.iter())
+        {
+            substitutions.push((source_param.symbol, target_param));
+        }
+        substitutions.extend(
+            selections
+                .iter()
+                .copied()
+                .filter(|(original, _)| *original != source.symbol),
+        );
+        substitutions.extend(type_arguments.iter().filter_map(|(formal, actual)| {
+            if let TypeReference::Named { symbol, .. } = actual {
+                Some((*formal, *symbol))
+            } else {
+                None
+            }
+        }));
+        let contracts = self.signature_contracts(source.contracts).to_vec();
+        let mut copy = SymbolCopy {
+            program: self,
+            substitutions: &substitutions,
+            type_arguments,
+            types: Vec::new(),
+            callables: Vec::new(),
+            lifetime_owners: Vec::new(),
+            visited_payloads: Vec::new(),
+        };
+        let parameter_types = source_parameters
+            .into_iter()
+            .map(|parameter| copy.type_payload(parameter.type_reference))
+            .collect();
+        let return_type = source
+            .return_type
+            .clone()
+            .map(|reference| copy.type_payload(reference));
+        let copied_contracts = contracts
+            .into_iter()
+            .map(|mut contract| {
+                if let crate::source_resolved::signature::SignatureContractKind::EnsuresForResultCase {
+                    result_data,
+                    result_case,
+                } = &mut contract.kind
+                {
+                    *result_data = copy.symbol(*result_data);
+                    *result_case = copy.symbol(*result_case);
+                }
+                contract.facts = copy.proof_span(contract.facts);
+                contract
+            })
+            .collect();
+        (parameter_types, return_type, copied_contracts)
+    }
 }
 
 struct SymbolCopy<'program, 'substitutions> {
@@ -497,6 +570,13 @@ impl SymbolCopy<'_, '_> {
                 self.expression_payloads(member.receiver);
                 member.member_symbol = self.symbol(member.member_symbol);
             }
+            ExpressionNode::RequirementBinding(binding) => {
+                self.expression_payloads(binding.machine);
+                binding.trait_symbol = self.symbol(binding.trait_symbol);
+                binding.declaring_trait_symbol = self.symbol(binding.declaring_trait_symbol);
+                binding.requirement_symbol = self.symbol(binding.requirement_symbol);
+                binding.trait_arguments = self.type_span(binding.trait_arguments);
+            }
             ExpressionNode::Borrow(borrow) => self.expression_payloads(borrow.target),
             ExpressionNode::Name(path) => {
                 if let Some(mut application) = self
@@ -535,14 +615,6 @@ impl SymbolCopy<'_, '_> {
             ExpressionNode::Range(range) => {
                 self.expression_payloads(range.start);
                 self.expression_payloads(range.end);
-            }
-            ExpressionNode::RequirementBinding(binding) => {
-                self.expression_payloads(binding.machine);
-                binding.trait_symbol = self.symbol(binding.trait_symbol);
-                binding.requirement_symbol = self.symbol(binding.requirement_symbol);
-                for reference in binding.trait_arguments.handles() {
-                    let _ = self.type_reference(reference);
-                }
             }
             ExpressionNode::StructLiteral(literal) => {
                 literal.application_type = self.type_reference(literal.application_type);

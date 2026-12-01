@@ -386,6 +386,12 @@ impl ExpressionTable {
                 self.remap_static_application(value.application, symbols);
                 value.conformance = remapped(value.conformance, symbols);
                 value.requirement = remapped(value.requirement, symbols);
+                if let Some(binding) = &mut value.requirement_binding {
+                    binding.trait_symbol = remapped(binding.trait_symbol, symbols);
+                    binding.declaring_trait_symbol =
+                        remapped(binding.declaring_trait_symbol, symbols);
+                    binding.requirement_symbol = remapped(binding.requirement_symbol, symbols);
+                }
                 if let ExpressionNode::MachineValue(current) = self.expression_mut(root) {
                     *current = value;
                 }

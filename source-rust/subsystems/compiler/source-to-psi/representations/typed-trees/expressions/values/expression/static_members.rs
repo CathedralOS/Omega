@@ -49,6 +49,11 @@ impl ExpressionTable {
     ) {
         let symbols = symbols.into();
         argument.symbol = remapped(argument.symbol, symbols);
+        if let Some(binding) = &mut argument.requirement_binding {
+            binding.trait_symbol = remapped(binding.trait_symbol, symbols);
+            binding.declaring_trait_symbol = remapped(binding.declaring_trait_symbol, symbols);
+            binding.requirement_symbol = remapped(binding.requirement_symbol, symbols);
+        }
         if let Some(application) = &mut argument.application {
             for argument in application.arguments.iter_mut() {
                 self.remap_static_argument_symbols(argument, symbols);

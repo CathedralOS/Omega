@@ -209,6 +209,7 @@ fn materialize_static_callable(
                 crate::source_state::static_applications::StaticMachineApplicationHandle::invalid(),
             conformance,
             requirement,
+            requirement_binding: None,
         },
     ))
 }

@@ -623,6 +623,16 @@ pub fn callable_description_identity(
         if selected.symbol != machine.symbol && selected.symbol != entry.symbol {
             return Err("a callable description cannot select a continuation state".into());
         }
+        if !machine.satisfies.is_empty()
+            || typed
+                .owned_conformance_realization(machine.symbol)
+                .is_some()
+        {
+            return Err(
+                "a callable description cannot select a declared conformer; name its requirement instead"
+                    .into(),
+            );
+        }
         // A bare generic name describes the family. All other
         // selections must have the exact prepared application.
         if !(selected.is_bare_declaration()

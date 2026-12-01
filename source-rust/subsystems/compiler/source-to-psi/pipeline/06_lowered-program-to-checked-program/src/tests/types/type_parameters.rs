@@ -3137,3 +3137,371 @@ fn open_callable_alias_admits_machine_shaped_logical_hypothesis() {
         "machine-shaped logical hypothesis with omitted reaches/crashes must accept: {verdicts:?}"
     );
 }
+
+fn try_typed_or_message(text: &str) -> Result<crate::source_state::TypedTrees, String> {
+    let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0xbc; 32])
+        .expect("nonempty fixture package identity");
+    let mut sources = crate::source_inputs::SourceMap::default();
+    let source = sources
+        .add_checked_instance(
+            "typed_static_parameters/source.omg".into(),
+            text,
+            "typed_static_parameters".into(),
+            Some(package),
+            source_admission::SourceOrigin::User,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
+    let tokens = crate::frontend_fixture::Lexer::new(text)
+        .tokenize()
+        .map_err(|err| format!("{err:?}"))?;
+    let syntax = crate::frontend_fixture::parse_syntax_trees_with_id(source, &tokens)
+        .map_err(|err| format!("{err:?}"))?;
+    let resolved =
+        crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
+            syntax,
+            sources: Some(std::sync::Arc::new(sources)),
+            top_level_bindings: Vec::new(),
+            retained_base: None,
+        })
+        .map_err(|errs| {
+            errs.into_iter()
+                .map(|d| d.message)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })?;
+    crate::typing::lower_symbol_resolved_trees(&resolved).map_err(|err| err.message)
+}
+
+fn source_rejects(source: &str) -> bool {
+    let Ok(typed) = try_typed_or_message(source) else {
+        return true;
+    };
+    let Ok(prepared_trees) = crate::preparation::prepare_typed_trees(typed, &[], &[]) else {
+        return true;
+    };
+    let entry = crate::tests::build_purpose::symbol(prepared_trees.trees(), "main");
+    let Ok(prepared) = crate::lowering::prepare_compilation(
+        &prepared_trees,
+        crate::tests::build_purpose::roster(
+            &[entry],
+            &[None],
+            source_provenance::DependencyScope::Product,
+        ),
+        terminal_codec::TerminalPublication::Invocation,
+    ) else {
+        return true;
+    };
+    let verdicts = crate::judge_compilation(prepared.program);
+    verdicts
+        .iter()
+        .any(|v| !matches!(v, Ok(RouteVerdict::Accepted(_))))
+}
+
+#[test]
+fn explicit_requirement_binding_accepts_bound_selections_and_rejects_unbound_or_wrong_route() {
+    let base = r#"
+        trait A { machine clear(x: @mutable u64) reaches none; }
+        trait B { machine clear(x: @mutable u64) reaches none; }
+        machine clear(x: @mutable u64) reaches none { $x = 0u64; }
+        const clear_a = (clear satisfies A::clear);
+        const clear_b = (clear satisfies B::clear);
+        data Slot { op: A::clear; }
+        machine run<const F: A::clear>(x: @mutable u64) reaches none {
+            F(@mutable $x);
+        }
+    "#;
+
+    // Positive: const alias, inline binding expression, direct call, record field, runtime local.
+    let positive = format!(
+        "{base}\n\
+         machine main() -> u64 {{\n\
+             let mutable x: u64 = 7u64;\n\
+             run::<clear_a>(@mutable x);\n\
+             x = 9u64;\n\
+             run::<(clear satisfies A::clear)>(@mutable x);\n\
+             x = 5u64;\n\
+             clear_a(@mutable x);\n\
+             let slot: Slot = Slot {{ op: clear_a }};\n\
+             let inline_slot: Slot = Slot {{ op: (clear satisfies A::clear) }};\n\
+             let f: A::clear = clear_a;\n\
+             x = 3u64;\n\
+             (slot.op)(@mutable x);\n\
+             (inline_slot.op)(@mutable x);\n\
+             f(@mutable x);\n\
+             x\n\
+         }}"
+    );
+    let verdicts = judge_prepared_source(&positive);
+    assert!(
+        !verdicts.is_empty()
+            && verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "explicit requirement binding positive program must accept: {verdicts:?}"
+    );
+
+    // Negative twins: unbound machine and wrong requirement route must reject everywhere.
+    let negatives = [
+        (
+            "unbound static argument",
+            "machine main() { let mutable x: u64 = 1u64; run::<clear>(@mutable x); }",
+        ),
+        (
+            "wrong const bound static argument",
+            "machine main() { let mutable x: u64 = 1u64; run::<clear_b>(@mutable x); }",
+        ),
+        (
+            "wrong inline bound static argument",
+            "machine main() { let mutable x: u64 = 1u64; run::<(clear satisfies B::clear)>(@mutable x); }",
+        ),
+        (
+            "unbound record field",
+            "machine main() { let _: Slot = Slot { op: clear }; }",
+        ),
+        (
+            "wrong bound record field",
+            "machine main() { let _: Slot = Slot { op: clear_b }; }",
+        ),
+        (
+            "unbound local initializer",
+            "machine main() { let _: A::clear = clear; }",
+        ),
+        (
+            "wrong bound local initializer",
+            "machine main() { let _: A::clear = clear_b; }",
+        ),
+    ];
+    for (label, body) in negatives {
+        let source = format!("{base}\n{body}");
+        assert!(source_rejects(&source), "{label} must reject");
+    }
+}
+
+#[test]
+fn bound_selection_preserves_route_identity_through_structural_widening() {
+    let source = r#"
+        trait A { machine clear(x: @mutable u64) reaches none; }
+        data ClearFn = machine(x: @mutable u64) reaches none;
+        machine clear(x: @mutable u64) reaches none { $x = 0u64; }
+        const clear_a = (clear satisfies A::clear);
+        machine widen<const F: ClearFn>() -> ClearFn reaches none { F }
+        machine main() -> u64 {
+            let mutable x: u64 = 4u64;
+            let f: ClearFn = widen::<clear_a>();
+            let g: ClearFn = clear_a;
+            f(@mutable x);
+            g(@mutable x);
+            x
+        }
+    "#;
+    let typed = crate::preparation::prepare_typed_trees(
+        crate::tests::boundary_calls::typed(source),
+        &[],
+        &[],
+    )
+    .unwrap();
+    let entry = crate::tests::build_purpose::symbol(typed.trees(), "main");
+    let prepared = crate::lowering::prepare_compilation(
+        &typed,
+        crate::tests::build_purpose::roster(
+            &[entry],
+            &[None],
+            source_provenance::DependencyScope::Product,
+        ),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("widened bound selection must lower to Psi");
+    let terminal_check_tables::compilation::TerminalCompilation::Prepared(ref compilation) =
+        prepared.program
+    else {
+        panic!("expected prepared compilation");
+    };
+    let closure = compilation
+        .closure
+        .as_ref()
+        .expect("widened bound selection closure must elaborate");
+    let descriptors = &closure.module.execution.callables.descriptors;
+    assert!(
+        !descriptors.is_empty(),
+        "expected lowered descriptors for widened bound selection"
+    );
+    assert!(
+        descriptors
+            .iter()
+            .all(|descriptor| descriptor.origin.requirement.is_some()),
+        "widening a bound selection to a structural callable type must keep its requirement route: {descriptors:?}"
+    );
+    let verdicts = crate::judge_compilation(prepared.program);
+    assert!(
+        matches!(verdicts.first(), Some(Ok(RouteVerdict::Accepted(_)))),
+        "widened bound selection closure must pass checking: {verdicts:?}"
+    );
+
+    // Direct widening via local, parameter, and record field must pass all verdicts
+    // (closure and conformance witness) with zero fallbacks.
+    let direct_source = r#"
+        trait A { machine clear(x: @mutable u64) reaches none; }
+        data ClearFn = machine(x: @mutable u64) reaches none;
+        data Holder { op: ClearFn; }
+        machine clear(x: @mutable u64) reaches none { $x = 0u64; }
+        const clear_a = (clear satisfies A::clear);
+        machine invoke(f: ClearFn, x: @mutable u64) reaches none { f(@mutable $x); }
+        machine main() -> u64 {
+            let mutable x: u64 = 4u64;
+            let f: ClearFn = clear_a;
+            let h: Holder = Holder { op: (clear satisfies A::clear) };
+            invoke(f, @mutable x);
+            invoke(h.op, @mutable x);
+            x
+        }
+    "#;
+    let direct_verdicts = judge_prepared_source(direct_source);
+    assert!(
+        !direct_verdicts.is_empty()
+            && direct_verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "direct widened bound selection must pass all verdicts: {direct_verdicts:?}"
+    );
+}
+
+#[test]
+fn binding_expression_rejects_non_plain_operands_and_refinement_failures() {
+    let base = r#"
+        trait A {
+            machine step(x: u64) -> u64
+                ensures result > x
+                reaches none;
+        }
+        trait B {
+            machine step(x: u64) -> u64
+                reaches none;
+        }
+        machine ok_step(x: u64) -> u64 requires x < 100u64 ensures result == x + 1u64 reaches none { x + 1u64 }
+        machine bad_step(x: u64) -> u64 reaches none { x }
+        machine declared(x: u64) -> u64 satisfies B::step reaches none { x }
+        data StepFn = machine(x: u64) -> u64 reaches none;
+        data Holder { f: StepFn; }
+    "#;
+
+    let rejected_cases = [
+        (
+            "binding a declared conformer to its own requirement",
+            "const bad = (declared satisfies B::step); machine main() {}",
+        ),
+        (
+            "binding a declared conformer to another requirement",
+            "const bad = (declared satisfies A::step); machine main() {}",
+        ),
+        (
+            "binding a const bound selection again",
+            "const first = (bad_step satisfies B::step); const second = (first satisfies B::step); machine main() {}",
+        ),
+        (
+            "binding a parameter",
+            "machine wrap(f: StepFn) { let _: B::step = (f satisfies B::step); } machine main() {}",
+        ),
+        (
+            "binding a record field",
+            "machine wrap(h: Holder) { let _: B::step = (h.f satisfies B::step); } machine main() {}",
+        ),
+        (
+            "binding a machine that violates requirement contract",
+            "const bad = (bad_step satisfies A::step); machine main() { let _: u64 = bad(1u64); }",
+        ),
+        (
+            "declared conformer named in reflect::callable",
+            "machine main() { let _: |reflect|::CallableInfo = |reflect|::callable(declared); }",
+        ),
+    ];
+
+    for (label, suffix) in rejected_cases {
+        let source = format!("{base}\n{suffix}");
+        assert!(source_rejects(&source), "{label} must reject");
+    }
+}
+
+#[test]
+fn forwarded_callable_inference_combines_structural_and_rejects_conflicting_nominal_naming_both() {
+    // 1. Conflicting nominal requirements must reject and name BOTH requirements.
+    let conflicting_nominal = r#"
+        trait A { machine clear(x: @mutable u64) reaches none; }
+        trait B { machine clear(x: @mutable u64) reaches none; }
+        machine run_a<const F: A::clear>(x: @mutable u64) reaches none { F(@mutable $x); }
+        machine run_b<const F: B::clear>(x: @mutable u64) reaches none { F(@mutable $x); }
+        machine both<const F: machine>(x: @mutable u64) reaches none {
+            run_a::<F>(@mutable $x);
+            run_b::<F>(@mutable $x);
+        }
+        machine main() {}
+    "#;
+    let err = try_typed_or_message(conflicting_nominal)
+        .expect_err("forwarding to two different nominal requirements must reject");
+    assert!(
+        err.contains("A::clear") && err.contains("B::clear"),
+        "conflicting nominal inference error must name both requirements, got: {err}"
+    );
+
+    // 2. Combining two distinct structural callable constraints accepts a machine satisfying both
+    //    and rejects one violating either axis.
+    let combined_structural_base = r#"
+        data ReachClosed = machine(n: u64) -> u64 reaches none crashes? Trap;
+        data CrashClosed = machine(n: u64) -> u64;
+        machine need_reach<const F: ReachClosed>(n: u64) -> u64 crashes? Trap { F(n) }
+        machine need_crash<const F: CrashClosed>(n: u64) -> u64 { F(n) }
+        machine forward_both<const F: machine>(n: u64) -> u64 crashes? Trap {
+            let a: u64 = need_reach::<F>(n);
+            need_crash::<F>(a)
+        }
+        boundary trait Feed { machine ping() reaches Feed; }
+        machine pure_id(n: u64) -> u64 reaches none { n }
+        machine reaching_id(n: u64) -> u64 reaches Feed { Feed::ping(); n }
+        machine crashing_id(n: u64) -> u64 reaches none crashes? Trap { crash Trap; }
+    "#;
+
+    let ok_source = format!(
+        "{combined_structural_base}\n\
+         machine main() -> u64 reaches none crashes? Trap {{ forward_both::<pure_id>(5u64) }}"
+    );
+    let ok_verdicts = judge_prepared_source(&ok_source);
+    assert!(
+        !ok_verdicts.is_empty()
+            && ok_verdicts
+                .iter()
+                .all(|v| matches!(v, Ok(RouteVerdict::Accepted(_)))),
+        "machine satisfying both combined structural constraints must accept: {ok_verdicts:?}"
+    );
+
+    for (label, callee) in [
+        ("violates reach ceiling", "reaching_id"),
+        ("violates crash ceiling", "crashing_id"),
+    ] {
+        let bad_source = format!(
+            "{combined_structural_base}\n\
+             machine main() -> u64 crashes? Trap {{ forward_both::<{callee}>(5u64) }}"
+        );
+        assert!(
+            source_rejects(&bad_source),
+            "combined structural inference {label} must reject"
+        );
+    }
+
+    // 3. Incompatible structural shapes reject.
+    let incompatible_shapes = r#"
+        data Unary = machine(n: u64) -> u64 reaches none;
+        data Binary = machine(a: u64, b: u64) -> u64 reaches none;
+        machine call_u<const F: Unary>(n: u64) -> u64 reaches none { F(n) }
+        machine call_b<const F: Binary>(n: u64) -> u64 reaches none { F(n, n) }
+        machine bad_wrap<const F: machine>(n: u64) -> u64 reaches none {
+            let _: u64 = call_u::<F>(n);
+            call_b::<F>(n)
+        }
+        machine main() {}
+    "#;
+    assert!(
+        try_typed_or_message(incompatible_shapes).is_err(),
+        "incompatible structural shapes during inference must reject"
+    );
+}
