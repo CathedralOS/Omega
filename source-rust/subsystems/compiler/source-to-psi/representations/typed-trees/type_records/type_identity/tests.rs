@@ -835,4 +835,204 @@ mod declared_array_extent_tests {
             "the new extent framing cannot admit a foreign region"
         );
     }
+
+    #[test]
+    fn represented_policy_index_identities_preserve_carriers_policies_and_refuse_malformed_shapes()
+    {
+        use crate::source_state::expression::{
+            BinaryOperator, ExpressionNode, TableBinaryExpression,
+        };
+        use application_identity::type_identity::{
+            TypeIdentityPackageOwnerVisitor, TypeIdentityVisitError,
+            visit_type_identity_package_owners,
+        };
+        use numeric_literals::{IntegerLanding, IntegerLiteral, LandedIntegerType};
+        use numerics::arithmetic::ArithmeticDomain;
+        use numerics::integer_carrier::FixedInteger;
+
+        struct NoOwners;
+        impl TypeIdentityPackageOwnerVisitor for NoOwners {
+            fn enter(&mut self) -> Result<(), TypeIdentityVisitError> {
+                Ok(())
+            }
+            fn leave(&mut self) {}
+            fn reserve(&mut self, _: usize) -> Result<(), TypeIdentityVisitError> {
+                Ok(())
+            }
+            fn package_owner(&mut self, _: [u8; 32]) -> Result<(), TypeIdentityVisitError> {
+                Ok(())
+            }
+            fn embedded_name(&mut self, _: &str) -> Result<(), TypeIdentityVisitError> {
+                Ok(())
+            }
+        }
+
+        let u8_carrier = FixedInteger::U8;
+        let u16_carrier = FixedInteger::unsigned(16);
+        let u32_carrier = FixedInteger::unsigned(32);
+
+        let mut fixture = Fixture::new();
+        let owner = fixture.symbol("size");
+        let typed = |value, carrier| {
+            IntegerLiteral::from_value(value).with_landing(IntegerLanding {
+                landed_type: LandedIntegerType::Fixed(carrier),
+                domain: ArithmeticDomain::Exact,
+            })
+        };
+        let render_binary = |fixture: &mut Fixture,
+                             left_val,
+                             left_carrier,
+                             right_val,
+                             right_carrier,
+                             operator,
+                             policy,
+                             policy_operands| {
+            let left = fixture.expression(ExpressionNode::Integer(typed(left_val, left_carrier)));
+            let right =
+                fixture.expression(ExpressionNode::Integer(typed(right_val, right_carrier)));
+            let expr = fixture.expression(ExpressionNode::Binary(TableBinaryExpression {
+                left,
+                right,
+                operator,
+                policy,
+                policy_operands,
+                negation: false,
+            }));
+            let idx = fixture.index(expr);
+            let arr = fixture.array(FixedArrayLength::Expression(idx));
+            (
+                expr,
+                fixture.render_in_lifetime_scope(arr, owner, &[], &[], &[]),
+            )
+        };
+
+        let (wrap_u8_expr, wrap_u8) = render_binary(
+            &mut fixture,
+            255,
+            u8_carrier,
+            1,
+            u8_carrier,
+            BinaryOperator::Add,
+            ArithmeticDomain::Wrapping,
+            Some([u8_carrier, u8_carrier]),
+        );
+        let wrap_u8 = wrap_u8.expect("represented Wrapping u8 addition publishes an identity");
+        assert!(
+            visit_type_identity_package_owners(&wrap_u8, &mut NoOwners).is_ok(),
+            "canonical reader must accept {wrap_u8}"
+        );
+
+        let (wrap_u16_expr, wrap_u16) = render_binary(
+            &mut fixture,
+            255,
+            u16_carrier,
+            1,
+            u16_carrier,
+            BinaryOperator::Add,
+            ArithmeticDomain::Wrapping,
+            Some([u16_carrier, u16_carrier]),
+        );
+        let wrap_u16 = wrap_u16.expect("represented Wrapping u16 addition publishes an identity");
+        assert!(
+            visit_type_identity_package_owners(&wrap_u16, &mut NoOwners).is_ok(),
+            "canonical reader must accept {wrap_u16}"
+        );
+        assert_ne!(
+            wrap_u8, wrap_u16,
+            "carrier width must remain distinct in canonical policy identities"
+        );
+        assert!(
+            !fixture
+                .program
+                .expression_table
+                .expressions_structurally_equal(wrap_u8_expr, wrap_u16_expr),
+            "structural equality must distinguish policy_operands"
+        );
+
+        let (_, sat_u8) = render_binary(
+            &mut fixture,
+            255,
+            u8_carrier,
+            1,
+            u8_carrier,
+            BinaryOperator::Add,
+            ArithmeticDomain::Saturating,
+            Some([u8_carrier, u8_carrier]),
+        );
+        let sat_u8 = sat_u8.expect("represented Saturating u8 addition publishes an identity");
+        let (_, trap_u8) = render_binary(
+            &mut fixture,
+            255,
+            u8_carrier,
+            1,
+            u8_carrier,
+            BinaryOperator::Add,
+            ArithmeticDomain::Trapping,
+            Some([u8_carrier, u8_carrier]),
+        );
+        let trap_u8 = trap_u8.expect("represented Trapping u8 addition publishes an identity");
+        assert_ne!(wrap_u8, sat_u8);
+        assert_ne!(wrap_u8, trap_u8);
+        assert_ne!(sat_u8, trap_u8);
+
+        let (_, shift_u8_count) = render_binary(
+            &mut fixture,
+            1,
+            u32_carrier,
+            5,
+            u8_carrier,
+            BinaryOperator::ShiftLeft,
+            ArithmeticDomain::Wrapping,
+            Some([u32_carrier, u8_carrier]),
+        );
+        let shift_u8_count =
+            shift_u8_count.expect("shift with distinct value and count carriers publishes");
+        assert!(visit_type_identity_package_owners(&shift_u8_count, &mut NoOwners).is_ok());
+        let (_, shift_u16_count) = render_binary(
+            &mut fixture,
+            1,
+            u32_carrier,
+            5,
+            u16_carrier,
+            BinaryOperator::ShiftLeft,
+            ArithmeticDomain::Wrapping,
+            Some([u32_carrier, u16_carrier]),
+        );
+        let shift_u16_count = shift_u16_count.expect("shift with u16 count publishes");
+        assert!(visit_type_identity_package_owners(&shift_u16_count, &mut NoOwners).is_ok());
+        assert_ne!(
+            shift_u8_count, shift_u16_count,
+            "shift count carrier must remain distinct in canonical policy identities"
+        );
+
+        let (_, mismatched_non_shift) = render_binary(
+            &mut fixture,
+            1,
+            u8_carrier,
+            1,
+            u16_carrier,
+            BinaryOperator::Add,
+            ArithmeticDomain::Wrapping,
+            Some([u8_carrier, u16_carrier]),
+        );
+        assert!(
+            mismatched_non_shift.is_none(),
+            "non-shift policy operations with mismatched carriers must be refused"
+        );
+
+        let (_, unsupported_policy_op) = render_binary(
+            &mut fixture,
+            1,
+            u8_carrier,
+            1,
+            u8_carrier,
+            BinaryOperator::BitwiseAnd,
+            ArithmeticDomain::Wrapping,
+            Some([u8_carrier, u8_carrier]),
+        );
+        assert!(
+            unsupported_policy_op.is_none(),
+            "bitwise operations do not admit suffixed policy identities"
+        );
+    }
 }

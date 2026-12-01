@@ -583,7 +583,21 @@ fn const_expression_scalar_matches(
             )
         }),
         ExpressionNode::Binary(binary) => {
-            expected.computational_integer().is_some()
+            let Some(carrier) = expected.computational_integer() else {
+                return false;
+            };
+            let policy_matches = if binary.policy == numerics::arithmetic::ArithmeticDomain::Exact {
+                true
+            } else {
+                matches!(
+                    (carrier, binary.policy_operands),
+                    (
+                        numeric_literals::LandedIntegerType::Fixed(expected_carrier),
+                        Some([left, right]),
+                    ) if left == expected_carrier && right == expected_carrier
+                )
+            };
+            policy_matches
                 && matches!(
                     binary.operator,
                     BinaryOperator::Add | BinaryOperator::Subtract | BinaryOperator::Multiply
