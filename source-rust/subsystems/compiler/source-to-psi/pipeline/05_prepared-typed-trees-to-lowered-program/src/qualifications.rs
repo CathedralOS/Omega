@@ -685,7 +685,28 @@ impl Qualifications {
                 });
             }
             let primitive_predicate = if let Some(scalar_predicate) = &predicate {
-                lift_scalar_predicate(carrier, scalar_predicate).map_err(&unavailable)?
+                let subject = crate::body::self_place()
+                    .ok_or_else(|| unavailable("primitive domain subject identity"))?;
+                if scalar_predicate.proposition == semantic_vocabulary::Proposition::Truth {
+                    Some(StructuralDomainPredicate {
+                        subject,
+                        proposition: semantic_vocabulary::Proposition::Truth,
+                    })
+                } else if matches!(carrier, ScalarType::Callable(_)) {
+                    None
+                } else {
+                    let proposition = terminal_semantics::lift_scalar_predicate_to_primitive_place(
+                        carrier,
+                        scalar_predicate.subject,
+                        subject,
+                        &scalar_predicate.proposition,
+                    )
+                    .map_err(&unavailable)?;
+                    Some(StructuralDomainPredicate {
+                        subject,
+                        proposition,
+                    })
+                }
             } else if declared.complete_predicate_theory {
                 Some(StructuralDomainPredicate {
                     subject: crate::body::self_place()
@@ -1401,87 +1422,4 @@ impl Qualifications {
             .push(ScalarQualificationSet { id, domains });
         Ok(id)
     }
-}
-
-struct PrimitiveScalarSubject {
-    subject: semantic_vocabulary::ValueId,
-    term: semantic_vocabulary::ScalarTerm,
-}
-
-impl terminal_semantics::substitution::clauses::ClauseBindings for PrimitiveScalarSubject {
-    type Error = &'static str;
-
-    fn value(
-        &mut self,
-        id: semantic_vocabulary::ValueId,
-        scalar_type: ScalarType,
-    ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
-        if id != self.subject || scalar_type != self.term.scalar_type() {
-            return Err("scalar domain predicate has a foreign subject");
-        }
-        Ok(self.term.clone())
-    }
-
-    fn field(
-        &mut self,
-        _: semantic_vocabulary::ContentPlaceVersion,
-        _: semantic_vocabulary::PlaceId,
-        _: &[semantic_vocabulary::CanonicalStructuralPathSegment],
-        _: ScalarType,
-    ) -> Result<semantic_vocabulary::ScalarTerm, Self::Error> {
-        Err("scalar domain predicate observes storage outside its subject")
-    }
-
-    fn case(
-        &mut self,
-        _: semantic_vocabulary::PlaceId,
-        _: &[semantic_vocabulary::CanonicalStructuralPathSegment],
-        _: semantic_vocabulary::StructuralCaseId,
-    ) -> Result<terminal_semantics::substitution::clauses::CaseAnswer, Self::Error> {
-        Err("scalar domain predicate tests a structural case")
-    }
-}
-
-fn lift_scalar_predicate(
-    carrier: ScalarType,
-    predicate: &ScalarDomainPredicate,
-) -> Result<Option<StructuralDomainPredicate>, &'static str> {
-    let subject = crate::body::self_place().ok_or("primitive domain subject identity")?;
-    if predicate.proposition == semantic_vocabulary::Proposition::Truth {
-        return Ok(Some(StructuralDomainPredicate {
-            subject,
-            proposition: semantic_vocabulary::Proposition::Truth,
-        }));
-    }
-    let term = match carrier {
-        ScalarType::Integer(scalar_type) => semantic_vocabulary::ScalarTerm::IntegerField {
-            version: semantic_vocabulary::ContentPlaceVersion::Current,
-            root: subject,
-            path: Vec::new(),
-            scalar_type,
-        },
-        ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
-            version: semantic_vocabulary::ContentPlaceVersion::Current,
-            root: subject,
-            path: Vec::new(),
-        },
-        ScalarType::IeeeFloat(format) => semantic_vocabulary::ScalarTerm::IeeeFloatField {
-            version: semantic_vocabulary::ContentPlaceVersion::Current,
-            root: subject,
-            path: Vec::new(),
-            format,
-        },
-        _ => return Ok(None),
-    };
-    let proposition = terminal_semantics::substitution::clauses::substitute_clause(
-        &predicate.proposition,
-        &mut PrimitiveScalarSubject {
-            subject: predicate.subject,
-            term,
-        },
-    )?;
-    Ok(Some(StructuralDomainPredicate {
-        subject,
-        proposition,
-    }))
 }

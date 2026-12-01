@@ -964,7 +964,7 @@ mod tests {
         };
         assert_eq!(
             program.records.get(referent).unwrap().identity,
-            typed.normalized_type_identity_text(referee)
+            typed.normalized_type_identity_text(scalar)
         );
         let required_regions = program
             .own_regions(first)

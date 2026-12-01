@@ -975,13 +975,13 @@ fn primitive_result_domains(
     )
 }
 
-fn declared_place_memberships<'a>(
-    machine: &'a TerminalMachine,
+fn declared_place_memberships(
+    machine: &TerminalMachine,
     place: semantic_vocabulary::PlaceId,
 ) -> Option<(
     semantic_vocabulary::StructuralTypeId,
-    &'a [semantic_vocabulary::StructuralDomainId],
-    &'a [terminal_psi::StructuralPathQualification],
+    &[semantic_vocabulary::StructuralDomainId],
+    &[terminal_psi::StructuralPathQualification],
 )> {
     if let Some(parameter) = machine.structural_parameter(place) {
         return Some((

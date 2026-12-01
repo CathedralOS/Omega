@@ -597,7 +597,7 @@ pub(crate) fn declare<'a, 'b>(
             )
         })?;
         let home_value_type = if value_type.policy().is_none()
-            && types.iter().any(|(_, row)| {
+            && (types.iter().any(|(_, row)| {
                 row.identity == *home
                     && matches!(
                         row.shape,
@@ -606,10 +606,7 @@ pub(crate) fn declare<'a, 'b>(
                             qualification: crate::body::Qualification::NONE,
                         } if row_scalar == scalar_type
                     )
-            }) {
-            ValueType::plain(scalar_type)
-        } else if value_type.policy().is_none()
-            && primitives.iter().all(|(_, identity, _)| identity != home)
+            }) || primitives.iter().all(|(_, identity, _)| identity != home))
         {
             ValueType::plain(scalar_type)
         } else {
