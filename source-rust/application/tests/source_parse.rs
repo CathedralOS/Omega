@@ -171,3 +171,55 @@ fn compiles_and_runs_deeply_nested_source_and_diagnostics_on_ordinary_worker_sta
         "expected depth diagnostic for deep type, got: {stderr}"
     );
 }
+
+#[test]
+fn compiles_and_diagnoses_deep_typed_binary_chains_on_ordinary_worker_stacks() {
+    let dir = TemporaryDirectory::create("compile-deep-typed-chain", false).unwrap();
+    let chain = format!("0i32{}", " + 1".repeat(250));
+
+    let accepted_dir = dir.path().join("accepted");
+    fs::create_dir_all(&accepted_dir).unwrap();
+    let accepted = accepted_dir.join("main.omg");
+    fs::write(
+        &accepted,
+        format!(
+            "machine main() {{\n    let x: i32 = {chain};\n    let _ok: bool = x == 250;\n}}\n"
+        ),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["run", "main.omg"])
+        .current_dir(&accepted_dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "250-deep typed binary chain must compile, prove, and run on ordinary worker stacks: {output:?}"
+    );
+
+    let rejected_dir = dir.path().join("rejected");
+    fs::create_dir_all(&rejected_dir).unwrap();
+    let rejected = rejected_dir.join("main.omg");
+    fs::write(
+        &rejected,
+        format!("machine main() {{\n    let _x: i32 = {chain} + true;\n}}\n"),
+    )
+    .unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(["--check", "main.omg"])
+        .current_dir(&rejected_dir)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "250-deep invalid typed binary chain must report a diagnostic without stack overflow: {output:?}"
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        !stderr.trim().is_empty(),
+        "expected diagnostic on stderr for invalid 250-deep typed binary chain"
+    );
+}

@@ -279,11 +279,242 @@ impl<'a> Prover<'a> {
             }
             Slot::Unknown => {}
         }
+        self.prewarm_deep_bounds(value, direction);
+        if let Slot::Done(bound) = &self.bounds.get(value)?[direction.index()] {
+            return bound.as_ref().map(|bound| bound.literal);
+        }
+        self.settle_bound_slot(value, direction)
+    }
+
+    fn settle_bound_slot(&mut self, value: ValueId, direction: Direction) -> Option<IntegerValue> {
         self.bounds.get_mut(value)?[direction.index()] = Slot::InProgress(None);
         let best = self.search(value, direction);
         let literal = best.as_ref().map(|bound| bound.literal);
         self.bounds.get_mut(value)?[direction.index()] = Slot::Done(best);
         literal
+    }
+
+    /// Iteratively pre-settle deep acyclic bound dependency chains bottom-up so
+    /// long SSA expression chains (e.g. `0 + 1 + 1 + ...`) never recurse deep
+    /// on ordinary thread stacks while preserving exact `Slot::InProgress`
+    /// cycle semantics for cyclic relations.
+    #[inline(never)]
+    fn prewarm_deep_bounds(&mut self, root: ValueId, root_direction: Direction) {
+        const PREWARM_DEPTH_THRESHOLD: usize = 16;
+
+        let mut root_deps = Vec::new();
+        self.direct_bound_dependencies(root, root_direction, &mut root_deps);
+        if root_deps.is_empty() {
+            return;
+        }
+
+        struct Frame {
+            value: ValueId,
+            direction: Direction,
+            deps: Vec<(ValueId, Direction)>,
+            next: usize,
+            has_cycle: bool,
+        }
+
+        let mut state: std::collections::HashMap<(ValueId, usize), u8> =
+            std::collections::HashMap::new();
+        state.insert((root, root_direction.index()), 1);
+        let mut stack = vec![Frame {
+            value: root,
+            direction: root_direction,
+            deps: root_deps,
+            next: 0,
+            has_cycle: false,
+        }];
+        let mut order: Vec<(ValueId, Direction)> = Vec::new();
+        let mut max_depth = 1usize;
+
+        while let Some(frame) = stack.last_mut() {
+            if frame.next < frame.deps.len() {
+                let (dep_value, dep_dir) = frame.deps[frame.next];
+                frame.next += 1;
+                let is_unknown = matches!(
+                    self.bounds
+                        .get(dep_value)
+                        .and_then(|slots| slots.get(dep_dir.index())),
+                    Some(Slot::Unknown)
+                );
+                if !is_unknown {
+                    continue;
+                }
+                match state.get(&(dep_value, dep_dir.index())).copied() {
+                    Some(1) | Some(3) => {
+                        frame.has_cycle = true;
+                    }
+                    Some(2) => {}
+                    _ => {
+                        state.insert((dep_value, dep_dir.index()), 1);
+                        let mut deps = Vec::new();
+                        self.direct_bound_dependencies(dep_value, dep_dir, &mut deps);
+                        stack.push(Frame {
+                            value: dep_value,
+                            direction: dep_dir,
+                            deps,
+                            next: 0,
+                            has_cycle: false,
+                        });
+                        if stack.len() > max_depth {
+                            max_depth = stack.len();
+                        }
+                    }
+                }
+            } else {
+                let finished = stack.pop().expect("active prewarm frame");
+                if finished.has_cycle {
+                    state.insert((finished.value, finished.direction.index()), 3);
+                    if let Some(parent) = stack.last_mut() {
+                        parent.has_cycle = true;
+                    }
+                } else {
+                    state.insert((finished.value, finished.direction.index()), 2);
+                    if !stack.is_empty() {
+                        order.push((finished.value, finished.direction));
+                    }
+                }
+            }
+        }
+
+        if max_depth < PREWARM_DEPTH_THRESHOLD {
+            return;
+        }
+        for (value, direction) in order {
+            let is_unknown = matches!(
+                self.bounds
+                    .get(value)
+                    .and_then(|slots| slots.get(direction.index())),
+                Some(Slot::Unknown)
+            );
+            if is_unknown {
+                let _ = self.settle_bound_slot(value, direction);
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn direct_bound_dependencies(
+        &self,
+        value: ValueId,
+        direction: Direction,
+        out: &mut Vec<(ValueId, Direction)>,
+    ) {
+        let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value) else {
+            return;
+        };
+        let subject = ScalarTerm::value(value, ScalarType::Integer(integer));
+
+        // Direct literal equality returns before any recursive search.
+        let mut cursor = BoundFactCursor::default();
+        while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+            match self.facts[index].proposition() {
+                Proposition::Equal(left, right)
+                    if (left == &subject && right.integer_value().is_some())
+                        || (right == &subject && left.integer_value().is_some()) =>
+                {
+                    return;
+                }
+                Proposition::IntegerMathEqual(left, right)
+                    if matches!(left, IntegerMathTerm::IntegerLiteral(_))
+                        || matches!(right, IntegerMathTerm::IntegerLiteral(_)) =>
+                {
+                    return;
+                }
+                _ => {}
+            }
+        }
+
+        let mut push_unique = |dep: (ValueId, Direction)| {
+            if dep.0 != value && !out.contains(&dep) {
+                out.push(dep);
+            }
+        };
+
+        let mut cursor = BoundFactCursor::default();
+        while let Some(index) = self.bound_facts.next(value, &mut cursor) {
+            let axiom = self.facts[index].axiom;
+            match self.facts[index].proposition() {
+                Proposition::Equal(output, expression) if output == &subject && axiom.is_some() => {
+                    match expression {
+                        ScalarTerm::ExactIntegerAdd { left, right, .. } => {
+                            if let ScalarTerm::Value { id, .. } = left.as_ref() {
+                                push_unique((*id, direction));
+                            }
+                            if let ScalarTerm::Value { id, .. } = right.as_ref() {
+                                push_unique((*id, direction));
+                            }
+                        }
+                        ScalarTerm::ExactIntegerSubtract { left, right, .. } => {
+                            if let ScalarTerm::Value { id, .. } = left.as_ref() {
+                                push_unique((*id, direction));
+                            }
+                            if let ScalarTerm::Value { id, .. } = right.as_ref() {
+                                push_unique((*id, direction.opposite()));
+                            }
+                        }
+                        ScalarTerm::IntegerWiden { operand: inner, .. }
+                        | ScalarTerm::IntegerExactCast { operand: inner, .. } => {
+                            if let ScalarTerm::Value { id, .. } = inner.as_ref() {
+                                push_unique((*id, direction));
+                            }
+                        }
+                        ScalarTerm::ExactIntegerShiftLeft {
+                            value: inner,
+                            count,
+                            ..
+                        } => {
+                            if let ScalarTerm::Value { id, .. } = inner.as_ref() {
+                                push_unique((*id, direction));
+                            }
+                            if let ScalarTerm::Value { id, .. } = count.as_ref() {
+                                push_unique((*id, Direction::Upper));
+                                push_unique((*id, Direction::Lower));
+                            }
+                        }
+                        _ => {
+                            for operand in expression.operands() {
+                                if let ScalarTerm::Value { id, .. } = operand {
+                                    push_unique((*id, direction));
+                                    push_unique((*id, direction.opposite()));
+                                }
+                            }
+                        }
+                    }
+                }
+                Proposition::LessOrEqual(near, far) | Proposition::LessThan(near, far) => {
+                    if direction == Direction::Upper
+                        && near == &subject
+                        && let ScalarTerm::Value { id, .. } = far
+                    {
+                        push_unique((*id, Direction::Upper));
+                    } else if direction == Direction::Lower
+                        && far == &subject
+                        && let ScalarTerm::Value { id, .. } = near
+                    {
+                        push_unique((*id, Direction::Lower));
+                    }
+                }
+                Proposition::Equal(left, right)
+                    if matches!(left, ScalarTerm::Value { .. })
+                        && matches!(right, ScalarTerm::Value { .. })
+                        && left != right =>
+                {
+                    if left == &subject
+                        && let ScalarTerm::Value { id, .. } = right
+                    {
+                        push_unique((*id, direction));
+                    } else if right == &subject
+                        && let ScalarTerm::Value { id, .. } = left
+                    {
+                        push_unique((*id, direction));
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     pub(in crate::proofs::prove) fn search(
