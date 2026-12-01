@@ -197,6 +197,7 @@ paged_roster! {
         arena capability_contracts: CapabilityContract,
         arena data_members: DataMember,
         arena data_payload_fields: DataField,
+        arena trait_fields: DataField,
         arena operators: OperatorDefinition,
         arena measures: MeasureDefinition,
         arena proof_facts: ProofFact,
@@ -385,6 +386,10 @@ impl ItemTable {
         self.declaration_storage
             .data_payload_fields
             .span_or_empty(span)
+    }
+
+    pub fn trait_fields(&self, span: HandleSpan<DataField>) -> &[DataField] {
+        self.declaration_storage.trait_fields.span_or_empty(span)
     }
 
     pub fn operators(&self, span: HandleSpan<OperatorDefinition>) -> &[OperatorDefinition] {
@@ -636,6 +641,10 @@ impl ItemTable {
 
     pub fn append_data_payload_field(&mut self, field: DataField) -> Handle<DataField> {
         self.declaration_storage.data_payload_fields.append(field)
+    }
+
+    pub fn append_trait_field(&mut self, field: DataField) -> Handle<DataField> {
+        self.declaration_storage.trait_fields.append(field)
     }
 
     pub fn append_operator(&mut self, operator: OperatorDefinition) -> Handle<OperatorDefinition> {

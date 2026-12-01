@@ -36,6 +36,7 @@ pub struct TraitDefinition {
     pub conformance_bounds: Vec<crate::source_state::machine::GenericConformanceBound>,
     pub requires: HandleSpan<TraitRequirement>,
     pub machines: HandleSpan<StateSignature>,
+    pub fields: HandleSpan<crate::source_state::data::DataField>,
     pub refines: Option<TraitRequirement>,
     pub refinement_clauses: Vec<TraitRefinementClause>,
 }

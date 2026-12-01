@@ -403,6 +403,9 @@ impl TypedTrees {
         trait_machine_signatures(trait_definition: trait_definition::TraitDefinition)
             -> rows[signature::StateSignature] = trait_machine_signatures.machines
             [push_trait_machine_signature];
+        trait_fields(trait_definition: trait_definition::TraitDefinition)
+            -> rows[data::DataField] = trait_fields.fields
+            [push_trait_field];
         #[inline]
         machine_type_parameters(machine: machine::Machine)
             -> rows[data::TypeParameter] = data_type_parameters.type_parameters;

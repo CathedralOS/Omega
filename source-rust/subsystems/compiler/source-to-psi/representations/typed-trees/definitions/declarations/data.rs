@@ -270,6 +270,7 @@ pub struct DataField {
     pub name: Identifier,
     pub relevance: language_core::BindingRelevance,
     pub type_reference: TypeReferenceHandle,
+    pub mathematical_type: Option<crate::source_state::mathematical::MathematicalTypeHandle>,
 }
 
 fn member_path_identity(identity: Option<u64>, name: &Identifier) -> String {

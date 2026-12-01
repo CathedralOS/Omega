@@ -84,7 +84,7 @@ pub(crate) fn lower_mathematical_definition(
     Ok(typed_definition)
 }
 
-fn lower_mathematical_type(
+pub(crate) fn lower_mathematical_type(
     lowerer: &mut Lowerer,
     handle: resolved::mathematical::MathematicalTypeHandle,
 ) -> Result<typed::mathematical::MathematicalTypeHandle, Diagnostic> {

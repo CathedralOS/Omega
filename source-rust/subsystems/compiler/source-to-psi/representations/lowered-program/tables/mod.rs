@@ -459,10 +459,25 @@ pub struct MachineTables {
     pub record_index_equalities: Vec<semantic_vocabulary::Proposition>,
 }
 
+/// One checked mathematical-evidence field citation in a record or
+/// operation-record literal (`wiki/spec/proofs/mathematical_bindings.md`,
+/// "Logical hypotheses and machine use"). Stage 06 verifies that `cited` is a
+/// pure logical machine whose contract establishes `expected` for every
+/// admitted input without unaccounted premises.
+#[derive(Debug, Clone)]
+pub struct EvidenceFieldCitation {
+    pub owner: MachineId,
+    pub field_name: String,
+    pub expected: terminal_psi::TheoremContract,
+    pub cited: MachineId,
+    pub source_span: Option<source_text::SourceSpan>,
+}
+
 /// The module: one `MachineTables` per machine.
 #[derive(Debug, Clone, Default)]
 pub struct CheckTables {
     pub machines: IdTable<MachineId, MachineTables>,
+    pub evidence_field_citations: Vec<EvidenceFieldCitation>,
 }
 
 #[cfg(test)]

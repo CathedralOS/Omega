@@ -428,6 +428,11 @@ pub(super) fn lower_program_with_parallel<'source>(
         program.publish_source_declarations(diagnostic, &source_records, &mut module)?;
     }
     let mut tables = CheckTables::default();
+    if let Some(program) = declarations {
+        tables
+            .evidence_field_citations
+            .extend(program.evidence_field_citations.iter().cloned());
+    }
     let mut qualifications = qualifications::Qualifications::declare(
         diagnostic,
         declarations,

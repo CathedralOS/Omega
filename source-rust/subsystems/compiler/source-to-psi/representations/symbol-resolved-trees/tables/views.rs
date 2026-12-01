@@ -75,6 +75,10 @@ impl SymbolResolvedTrees {
         self.declarations().data_payload_fields.span_or_empty(span)
     }
 
+    pub fn trait_fields(&self, span: HandleSpan<data::DataField>) -> &[data::DataField] {
+        self.declarations().trait_fields.span_or_empty(span)
+    }
+
     pub fn data_type_parameters(&self, span: HandleSpan<TypeParameter>) -> &[TypeParameter] {
         self.declarations().data_type_parameters.span_or_empty(span)
     }

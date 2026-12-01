@@ -481,6 +481,50 @@ pub(crate) fn finalize_citations(
         .map_err(|reason| module_refusal(module, reason))
 }
 
+/// Check every mathematical-evidence field citation recorded during lowering
+/// (`wiki/spec/proofs/mathematical_bindings.md`, "Logical hypotheses and
+/// machine use"). Each citation must name a pure logical machine whose
+/// contract establishes the field's declared mathematical type over all
+/// admitted inputs without unaccounted premises or operational work.
+pub(crate) fn check_evidence_field_citations(
+    module: &TerminalModule,
+    citations: &[terminal_check_tables::EvidenceFieldCitation],
+    activity: &mut crate::ProofSearchActivity,
+) -> Checked<()> {
+    for citation in citations {
+        let invalid = |reason| {
+            refusal(
+                RefusalReason::ForeignIdentity,
+                citation.owner,
+                Construct::Machine,
+                reason,
+            )
+        };
+        let supplied = module
+            .machine(citation.cited)
+            .ok_or_else(|| invalid("cited evidence machine has no source machine"))?;
+        let formals = terminal_semantics::theorems::proof_formal_contracts(module, citation.cited)
+            .map_err(invalid)?;
+        let goals = terminal_semantics::theorems::citation_goals(
+            module,
+            &citation.expected,
+            supplied,
+            &formals,
+            0,
+        )
+        .map_err(invalid)?;
+        derive_citation(
+            module,
+            citation.owner,
+            &citation.expected,
+            &goals,
+            "evidence field citation does not establish its declared mathematical type",
+            activity,
+        )?;
+    }
+    Ok(())
+}
+
 /// Each proof an application gives its contract's own proof parameters, as
 /// `inner` in `Step::<inner>(n)`, answers that parameter's contract exactly
 /// as a proof argument at an invocation would.

@@ -470,15 +470,207 @@ pub(crate) fn substitute_data_field(
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> syntax_trees::item::DataField {
-    field.type_reference = substitute_type_reference(
-        syntax,
-        snapshot,
-        field.type_reference,
-        substitution,
-        selection,
-        warnings,
-    );
+    if field.type_reference.is_valid() {
+        field.type_reference = substitute_type_reference(
+            syntax,
+            snapshot,
+            field.type_reference,
+            substitution,
+            selection,
+            warnings,
+        );
+    }
+    if let Some(math_type) = field.mathematical_type {
+        field.mathematical_type = Some(substitute_mathematical_type(
+            syntax,
+            snapshot,
+            math_type,
+            substitution,
+            selection,
+            warnings,
+        ));
+    }
     field
+}
+
+fn substitute_mathematical_type(
+    syntax: &mut SyntaxTrees,
+    snapshot: &SyntaxTrees,
+    handle: syntax_trees::item::MathematicalTypeHandle,
+    substitution: &HashMap<String, TypeReferenceHandle>,
+    selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
+    warnings: &mut Vec<Diagnostic>,
+) -> syntax_trees::item::MathematicalTypeHandle {
+    use syntax_trees::item::MathematicalTypeNode;
+    let node = syntax.items.mathematical_type(handle).clone();
+    let replaced = match node {
+        MathematicalTypeNode::Ordinary(type_reference) => {
+            MathematicalTypeNode::Ordinary(substitute_type_reference(
+                syntax,
+                snapshot,
+                type_reference,
+                substitution,
+                selection,
+                warnings,
+            ))
+        }
+        MathematicalTypeNode::Arrow {
+            binder,
+            domain,
+            codomain,
+        } => {
+            let domain = substitute_mathematical_type(
+                syntax,
+                snapshot,
+                domain,
+                substitution,
+                selection,
+                warnings,
+            );
+            let codomain = if let Some(ref ident) = binder {
+                let name = ident.as_str(syntax).to_owned();
+                if substitution.contains_key(&name) {
+                    let mut inner = substitution.clone();
+                    inner.remove(&name);
+                    substitute_mathematical_type(
+                        syntax, snapshot, codomain, &inner, selection, warnings,
+                    )
+                } else {
+                    substitute_mathematical_type(
+                        syntax,
+                        snapshot,
+                        codomain,
+                        substitution,
+                        selection,
+                        warnings,
+                    )
+                }
+            } else {
+                substitute_mathematical_type(
+                    syntax,
+                    snapshot,
+                    codomain,
+                    substitution,
+                    selection,
+                    warnings,
+                )
+            };
+            MathematicalTypeNode::Arrow {
+                binder,
+                domain,
+                codomain,
+            }
+        }
+        MathematicalTypeNode::Application { callee, arguments } => {
+            let callee = substitute_mathematical_type(
+                syntax,
+                snapshot,
+                callee,
+                substitution,
+                selection,
+                warnings,
+            );
+            let argument_handles = syntax.expressions.expression_handles(arguments).to_vec();
+            let substituted_arguments: Vec<ExpressionHandle> = argument_handles
+                .into_iter()
+                .map(|argument| {
+                    substitute_math_expression(syntax, snapshot, argument, substitution)
+                })
+                .collect();
+            let arguments = syntax
+                .expressions
+                .insert_expression_handles(substituted_arguments);
+            MathematicalTypeNode::Application { callee, arguments }
+        }
+    };
+    syntax.items.insert_mathematical_type(replaced)
+}
+
+fn substitute_math_expression(
+    syntax: &mut SyntaxTrees,
+    snapshot: &SyntaxTrees,
+    handle: ExpressionHandle,
+    substitution: &HashMap<String, TypeReferenceHandle>,
+) -> ExpressionHandle {
+    let copied = syntax.copy_expression_from(snapshot, handle);
+    substitute_copied_math_expression(syntax, copied, substitution)
+}
+
+fn substitute_copied_math_expression(
+    syntax: &mut SyntaxTrees,
+    handle: ExpressionHandle,
+    substitution: &HashMap<String, TypeReferenceHandle>,
+) -> ExpressionHandle {
+    let node = syntax.expressions.expression(handle).clone();
+    match node {
+        ExpressionNode::Name {
+            members,
+            application,
+        } => {
+            let member_list = syntax.expressions.identifier_path_members(members).to_vec();
+            if member_list.len() == 1
+                && application.is_none()
+                && let Some(&replacement) = substitution.get(member_list[0].as_str(syntax))
+            {
+                match syntax.type_references.type_reference(replacement).clone() {
+                    TypeReferenceNode::Named(ident) => {
+                        let mut new_members = HandleSpan::empty();
+                        new_members.push_contiguous(
+                            syntax.expressions.append_identifier_path_member(ident),
+                        );
+                        return syntax.expressions.insert(ExpressionNode::Name {
+                            members: new_members,
+                            application: None,
+                        });
+                    }
+                    TypeReferenceNode::StaticSelection(selected)
+                        if selected.application.is_none() =>
+                    {
+                        let mut new_members = HandleSpan::empty();
+                        for ident in selected.path.iter() {
+                            new_members.push_contiguous(
+                                syntax
+                                    .expressions
+                                    .append_identifier_path_member(ident.clone()),
+                            );
+                        }
+                        return syntax.expressions.insert(ExpressionNode::Name {
+                            members: new_members,
+                            application: None,
+                        });
+                    }
+                    TypeReferenceNode::ConstExpression(expr) => {
+                        return expr;
+                    }
+                    _ => {}
+                }
+            }
+            handle
+        }
+        ExpressionNode::Call(mut call) => {
+            let callee = substitute_copied_math_expression(syntax, call.callee, substitution);
+            let arguments: Vec<ExpressionHandle> = syntax
+                .expressions
+                .expression_handles(call.arguments)
+                .to_vec()
+                .into_iter()
+                .map(|arg| substitute_copied_math_expression(syntax, arg, substitution))
+                .collect();
+            call.callee = callee;
+            call.arguments = syntax.expressions.insert_expression_handles(arguments);
+            syntax.expressions.insert(ExpressionNode::Call(call))
+        }
+        ExpressionNode::Binary(mut binary) => {
+            binary.left = substitute_copied_math_expression(syntax, binary.left, substitution);
+            binary.right = substitute_copied_math_expression(syntax, binary.right, substitution);
+            syntax.expressions.insert(ExpressionNode::Binary(binary))
+        }
+        ExpressionNode::Unary(mut unary) => {
+            unary.operand = substitute_copied_math_expression(syntax, unary.operand, substitution);
+            syntax.expressions.insert(ExpressionNode::Unary(unary))
+        }
+        _ => handle,
+    }
 }
 
 pub(crate) fn substitute_type_reference(

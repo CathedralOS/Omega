@@ -346,15 +346,33 @@ pub(super) fn retain_operation_record(
     };
     let mut visited = Vec::new();
     let mut operations = Vec::new();
+    let mut declared_fields = Vec::new();
     if !collect_closed_operation_record_requirements(
         source,
         symbol,
         true,
         &mut visited,
         &mut operations,
-    ) || operations.is_empty()
+        &mut declared_fields,
+    ) || (operations.is_empty() && declared_fields.is_empty())
     {
         return;
+    }
+    let mut lowered_trait_fields: Vec<(SymbolHandle, typed::data::DataField)> =
+        Vec::with_capacity(declared_fields.len());
+    for (declaring_trait, field_symbol) in &declared_fields {
+        let Some(declaring_def) = typed.trait_definition_by_symbol(*declaring_trait) else {
+            return;
+        };
+        let Some(field) = typed
+            .trait_fields(declaring_def)
+            .iter()
+            .find(|field| field.symbol == *field_symbol)
+            .cloned()
+        else {
+            return;
+        };
+        lowered_trait_fields.push((*declaring_trait, field));
     }
     let type_parameters = if owner.type_parameters.is_empty() {
         arena::HandleSpan::empty()
@@ -407,6 +425,28 @@ pub(super) fn retain_operation_record(
                 ..Default::default()
             }),
         );
+    }
+    for (declaring_trait, mut field) in lowered_trait_fields {
+        let short_name_collides = operations
+            .iter()
+            .filter(|(_, other)| other.name.as_str() == field.name.as_str())
+            .count()
+            + declared_fields
+                .iter()
+                .filter(|(_, other_sym)| {
+                    *other_sym != field.symbol
+                        && source.symbols.name(*other_sym) == field.name.as_str()
+                })
+                .count()
+            > 0;
+        if short_name_collides {
+            field.name = typed::name::Identifier::generated(format!(
+                "{}::{}",
+                source.symbols.display_path(declaring_trait, "::"),
+                field.name.as_str()
+            ));
+        }
+        typed.push_data_member(&mut record, typed::data::DataMember::Field(field));
     }
     typed.push_data_definition(record);
 }
@@ -464,6 +504,7 @@ fn collect_closed_operation_record_requirements<'source>(
     allow_const_index_parameters: bool,
     visited: &mut Vec<SymbolHandle>,
     out: &mut Vec<(SymbolHandle, &'source resolved::signature::StateSignature)>,
+    out_fields: &mut Vec<(SymbolHandle, SymbolHandle)>,
 ) -> bool {
     if !trait_symbol.is_valid() || !source.symbols.symbols().nodes().is_valid(trait_symbol) {
         return false;
@@ -489,12 +530,6 @@ fn collect_closed_operation_record_requirements<'source>(
         || !owner.conformance_bounds.is_empty()
         || owner.refines.is_some()
         || !owner.refinement_clauses.is_empty()
-        || source
-            .symbols
-            .child_handles(trait_symbol)
-            .into_iter()
-            .flatten()
-            .any(|field| source.symbols.get(field).kind == symbols::SymbolKind::Field)
     {
         return false;
     }
@@ -514,6 +549,17 @@ fn collect_closed_operation_record_requirements<'source>(
             out.push((trait_symbol, operation));
         }
     }
+    for field in source.trait_fields(owner.fields) {
+        if !field.symbol.is_valid() || source.symbols.get(field.symbol).parent != trait_symbol {
+            return false;
+        }
+        if !out_fields
+            .iter()
+            .any(|(_, existing)| *existing == field.symbol)
+        {
+            out_fields.push((trait_symbol, field.symbol));
+        }
+    }
     for requirement in source
         .tables
         .declarations
@@ -529,6 +575,7 @@ fn collect_closed_operation_record_requirements<'source>(
                 false,
                 visited,
                 out,
+                out_fields,
             )
         {
             return false;

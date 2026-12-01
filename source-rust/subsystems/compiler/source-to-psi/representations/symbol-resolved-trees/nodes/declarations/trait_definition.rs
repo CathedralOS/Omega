@@ -20,6 +20,7 @@ pub struct TraitStorage {
     pub conformance_bounds: Vec<crate::source_resolved::machine::GenericConformanceBound>,
     pub requires: HandleSpan<TraitRequirement>,
     pub machines: HandleSpan<StateSignature>,
+    pub fields: HandleSpan<crate::source_resolved::data::DataField>,
     pub refines: Option<TraitRequirement>,
     pub refinement_clauses: Vec<TraitRefinementClause>,
 }

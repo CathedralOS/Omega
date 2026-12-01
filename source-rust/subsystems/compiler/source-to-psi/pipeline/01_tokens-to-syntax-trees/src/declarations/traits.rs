@@ -1,9 +1,11 @@
 use crate::contracts::signatures::parse_signature_clauses;
+use crate::declarations::data::parse_field_type;
 use crate::declarations::machine_bodies::parse_body;
 use crate::declarations::operators::parse_operator_spelling;
 use crate::parameters::callable::{parse_optional_return_type, parse_parameter};
 use crate::parameters::generics::GenericParameterSyntax;
 use crate::parameters::generics::parse_generic_parameters;
+use crate::parameters::relevance::parse_binding_relevance_brackets;
 use crate::parameters::requirements::parse_machine_parameter_contracts;
 use crate::parameters::requirements::validate_machine_parameter_contracts;
 use crate::token_input::cursor::{Input, ParseResult};
@@ -11,7 +13,7 @@ use crate::types::references::parse_type_reference_handle;
 use arena::HandleSpan;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
-use syntax_trees::item::{StateSignature, TraitDefinition};
+use syntax_trees::item::{DataField, StateSignature, TraitDefinition};
 use syntax_trees::types::TypeReferenceNode;
 use tokens::{KeywordKind, PunctuationKind};
 
@@ -62,6 +64,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
     input = input.take_punctuation(PunctuationKind::LeftBrace, "{")?;
     let mut requires = arena::HandleSpan::empty();
     let mut machines = arena::HandleSpan::empty();
+    let mut fields = arena::HandleSpan::empty();
     let mut refinement_clauses = Vec::new();
 
     if refines.is_some() {
@@ -93,6 +96,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                 parents,
                 requires: HandleSpan::empty(),
                 machines: HandleSpan::empty(),
+                fields: HandleSpan::empty(),
                 refines,
                 refinement_clauses,
             },
@@ -133,6 +137,28 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
                  syntax as an ordinary machine -- write `machine + name(...)`, or \
                  `machine name(...)` without a token",
             ));
+        }
+        if !input.at_keyword(KeywordKind::Machine) && input.at_name_like() {
+            let (field_name, next) = input.take_identifier()?;
+            let (relevance, next) = parse_binding_relevance_brackets(next, "trait-field")?;
+            if !next.at_punctuation(PunctuationKind::Colon) {
+                return Err(input.error_here(
+                    "expected `machine`, `requires`, or a field declaration (`name: Type;`) in trait body",
+                ));
+            }
+            let next = next.take_punctuation(PunctuationKind::Colon, ":")?;
+            let ((type_reference, mathematical_type), next) = parse_field_type(syntax_trees, next)?;
+            let next = next.take_punctuation(PunctuationKind::Semicolon, ";")?;
+            let handle = syntax_trees.items.append_trait_field(DataField {
+                identity: None,
+                name: field_name,
+                relevance,
+                type_reference,
+                mathematical_type,
+            });
+            fields.push_contiguous(handle);
+            input = next;
+            continue;
         }
         input = input.take_keyword(KeywordKind::Machine, "machine")?;
         let spelling = if input.tokens.first().is_some_and(|token| {
@@ -207,6 +233,7 @@ pub(crate) fn parse_trait_definition<'tokens, 'source>(
             parents,
             requires,
             machines,
+            fields,
             refines,
             refinement_clauses,
         },
