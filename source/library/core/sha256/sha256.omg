@@ -96,26 +96,31 @@ machine reset(sha256: @mutable Sha256) {
 // established `base + 64 <= msg_n`.
 machine stage_block(sha256: @mutable Sha256) {
     sha256.i = 0u64 as +Wrapping;
-    transition { _ -> copy(sha256) }
+    transition { _ -> copy(sha256, 64u64) }
 
-    machine copy(sha256: @mutable Sha256) {
-        transition sha256.i < 64 {
-            true -> prep(sha256),
+    machine copy(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i < 64 && remaining > 0u64 -> prep(sha256, remaining),
             _ -> done(sha256)
         }
     }
-    machine prep(sha256: @mutable Sha256) {
+    machine prep(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.p0 = sha256.base + sha256.i;
         sha256.q0 = sha256.i;
-        transition sha256.p0 < 8192 && sha256.q0 < 64 {
-            true -> apply(sha256),
+        transition {
+            sha256.p0 < 8192 && sha256.q0 < 64 -> apply(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply(sha256: @mutable Sha256) {
+    machine apply(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.p0 < 8192, sha256.q0 < 64, remaining > 0u64
+    terminates by remaining {
         sha256.block[sha256.q0 as u64] = sha256.msg[sha256.p0 as u64];
         sha256.i = sha256.i + 1;
-        transition { _ -> copy(sha256) }
+        transition { _ -> copy(sha256, remaining - 1u64) }
     }
     machine done(sha256: @mutable Sha256) {
     }
@@ -127,62 +132,72 @@ machine stage_block(sha256: @mutable Sha256) {
 // Compress the staged `block`.
 machine compress(sha256: @mutable Sha256) {
     sha256.i = 0u64 as +Wrapping;
-    transition { _ -> load_w(sha256) }
+    transition { _ -> load_w(sha256, 16u64) }
 
-    machine load_w(sha256: @mutable Sha256) {
-        transition sha256.i < 16 {
-            true -> prep_w(sha256),
+    machine load_w(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i < 16 && remaining > 0u64 -> prep_w(sha256, remaining),
             _ -> extend(sha256)
         }
     }
-    machine prep_w(sha256: @mutable Sha256) {
+    machine prep_w(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.j0 = sha256.i * 4;
         sha256.j1 = sha256.j0 + 1;
         sha256.j2 = sha256.j1 + 1;
         sha256.j3 = sha256.j2 + 1;
         sha256.w0 = sha256.i;
-        transition sha256.j0 < 64 && sha256.j1 < 64 && sha256.j2 < 64 && sha256.j3 < 64 && sha256.w0 < 64 {
-            true -> apply_w(sha256),
+        transition {
+            sha256.j0 < 64 && sha256.j1 < 64 && sha256.j2 < 64 && sha256.j3 < 64 && sha256.w0 < 64 -> apply_w(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply_w(sha256: @mutable Sha256) {
+    machine apply_w(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.j0 < 64, sha256.j1 < 64, sha256.j2 < 64, sha256.j3 < 64, sha256.w0 < 64, remaining > 0u64
+    terminates by remaining {
         sha256.w[sha256.w0 as u64] = ((sha256.block[sha256.j0 as u64] as u32 +Wrapping) << 24)
             | ((sha256.block[sha256.j1 as u64] as u32 +Wrapping) << 16)
             | ((sha256.block[sha256.j2 as u64] as u32 +Wrapping) << 8)
             | (sha256.block[sha256.j3 as u64] as u32 +Wrapping);
         sha256.i = sha256.i + 1;
-        transition { _ -> load_w(sha256) }
+        transition { _ -> load_w(sha256, remaining - 1u64) }
     }
     machine extend(sha256: @mutable Sha256) {
         sha256.i = 16u64 as +Wrapping;
-        transition { _ -> extend_loop(sha256) }
+        transition { _ -> extend_loop(sha256, 48u64) }
     }
-    machine extend_loop(sha256: @mutable Sha256) {
-        transition sha256.i >= 16 && sha256.i < 64 {
-            true -> prep_e(sha256),
+    machine extend_loop(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i >= 16 && sha256.i < 64 && remaining > 0u64 -> prep_e(sha256, remaining),
             _ -> rounds(sha256)
         }
     }
-    machine prep_e(sha256: @mutable Sha256) {
+    machine prep_e(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.e0 = sha256.i - 16;
         sha256.e1 = sha256.i - 7;
         sha256.e2 = sha256.i - 15;
         sha256.e3 = sha256.i - 2;
         sha256.w0 = sha256.i;
-        transition sha256.e0 < 64 && sha256.e1 < 64 && sha256.e2 < 64 && sha256.e3 < 64 && sha256.w0 < 64 {
-            true -> apply_e(sha256),
+        transition {
+            sha256.e0 < 64 && sha256.e1 < 64 && sha256.e2 < 64 && sha256.e3 < 64 && sha256.w0 < 64 -> apply_e(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply_e(sha256: @mutable Sha256) {
+    machine apply_e(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.e0 < 64, sha256.e1 < 64, sha256.e2 < 64, sha256.e3 < 64, sha256.w0 < 64, remaining > 0u64
+    terminates by remaining {
         let x: u32 in Wrapping = sha256.w[sha256.e2 as u64];
         let y: u32 in Wrapping = sha256.w[sha256.e3 as u64];
         let s0: u32 in Wrapping = ((x >> 7) | (x << 25)) ^ ((x >> 18) | (x << 14)) ^ (x >> 3);
         let s1: u32 in Wrapping = ((y >> 17) | (y << 15)) ^ ((y >> 19) | (y << 13)) ^ (y >> 10);
         sha256.w[sha256.w0 as u64] = sha256.w[sha256.e0 as u64] + s0 + sha256.w[sha256.e1 as u64] + s1;
         sha256.i = sha256.i + 1;
-        transition { _ -> extend_loop(sha256) }
+        transition { _ -> extend_loop(sha256, remaining - 1u64) }
     }
     machine rounds(sha256: @mutable Sha256) {
         sha256.a = sha256.h[0];
@@ -194,22 +209,27 @@ machine compress(sha256: @mutable Sha256) {
         sha256.g = sha256.h[6];
         sha256.hh = sha256.h[7];
         sha256.i = 0u64 as +Wrapping;
-        transition { _ -> round_loop(sha256) }
+        transition { _ -> round_loop(sha256, 64u64) }
     }
-    machine round_loop(sha256: @mutable Sha256) {
-        transition sha256.i < 64 {
-            true -> prep_r(sha256),
+    machine round_loop(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i < 64 && remaining > 0u64 -> prep_r(sha256, remaining),
             _ -> absorb(sha256)
         }
     }
-    machine prep_r(sha256: @mutable Sha256) {
+    machine prep_r(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.w0 = sha256.i;
-        transition sha256.w0 < 64 {
-            true -> apply_r(sha256),
+        transition {
+            sha256.w0 < 64 -> apply_r(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply_r(sha256: @mutable Sha256) {
+    machine apply_r(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.w0 < 64, remaining > 0u64
+    terminates by remaining {
         let s1: u32 in Wrapping = ((sha256.e >> 6) | (sha256.e << 26))
             ^ ((sha256.e >> 11) | (sha256.e << 21)) ^ ((sha256.e >> 25) | (sha256.e << 7));
         let ch: u32 in Wrapping = sha256.g ^ (sha256.e & (sha256.f ^ sha256.g));
@@ -228,7 +248,7 @@ machine compress(sha256: @mutable Sha256) {
         sha256.b = sha256.a;
         sha256.a = t1 + t2;
         sha256.i = sha256.i + 1;
-        transition { _ -> round_loop(sha256) }
+        transition { _ -> round_loop(sha256, remaining - 1u64) }
     }
     machine absorb(sha256: @mutable Sha256) {
         sha256.h[0] = sha256.h[0] + sha256.a;
@@ -259,42 +279,50 @@ public machine digest(sha256: @mutable Sha256) {
     machine begin(sha256: @mutable Sha256) {
         reset(sha256);
         sha256.base = 0u64 as +Wrapping;
-        transition { _ -> chunk_check(sha256) }
+        transition { _ -> chunk_check(sha256, 128u64) }
     }
-    machine chunk_check(sha256: @mutable Sha256) {
-        transition sha256.base + 64 <= sha256.msg_n {
-            true -> run_chunk(sha256),
+    machine chunk_check(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.base + 64 <= sha256.msg_n && remaining > 0u64 -> run_chunk(sha256, remaining),
             _ -> tail_begin(sha256)
         }
     }
-    machine run_chunk(sha256: @mutable Sha256) {
+    machine run_chunk(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         stage_block(sha256);
         compress(sha256);
         sha256.base = sha256.base + 64;
-        transition { _ -> chunk_check(sha256) }
+        transition { _ -> chunk_check(sha256, remaining - 1u64) }
     }
     machine tail_begin(sha256: @mutable Sha256) {
         sha256.i = 0u64 as +Wrapping;
-        transition { _ -> tail_copy(sha256) }
+        transition { _ -> tail_copy(sha256, 64u64) }
     }
-    machine tail_copy(sha256: @mutable Sha256) {
-        transition sha256.base + sha256.i < sha256.msg_n && sha256.i < 64 {
-            true -> prep_t(sha256),
+    machine tail_copy(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.base + sha256.i < sha256.msg_n && sha256.i < 64 && remaining > 0u64 -> prep_t(sha256, remaining),
             _ -> tail_gate(sha256)
         }
     }
-    machine prep_t(sha256: @mutable Sha256) {
+    machine prep_t(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.q2 = sha256.i;
         sha256.p0 = sha256.base + sha256.i;
-        transition sha256.q2 < 128 && sha256.p0 < 8192 {
-            true -> apply_t(sha256),
+        transition {
+            sha256.q2 < 128 && sha256.p0 < 8192 -> apply_t(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply_t(sha256: @mutable Sha256) {
+    machine apply_t(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.q2 < 128, sha256.p0 < 8192, remaining > 0u64
+    terminates by remaining {
         sha256.tail[sha256.q2 as u64] = sha256.msg[sha256.p0 as u64];
         sha256.i = sha256.i + 1;
-        transition { _ -> tail_copy(sha256) }
+        transition { _ -> tail_copy(sha256, remaining - 1u64) }
     }
     machine tail_gate(sha256: @mutable Sha256) {
         transition sha256.i <= 64 {
@@ -305,33 +333,39 @@ public machine digest(sha256: @mutable Sha256) {
     machine tail_mark(sha256: @mutable Sha256) {
         sha256.tail_n = sha256.i;
         sha256.q2 = sha256.i;
-        transition sha256.q2 < 128 {
-            true -> apply_mark(sha256),
+        transition {
+            sha256.q2 < 128 -> apply_mark(sha256),
             _ -> stuck(sha256)
         }
     }
-    machine apply_mark(sha256: @mutable Sha256) {
+    machine apply_mark(sha256: @mutable Sha256)
+    requires sha256.q2 < 128 {
         sha256.tail[sha256.q2 as u64] = 128;
         sha256.i = sha256.i + 1;
-        transition { _ -> tail_zero(sha256) }
+        transition { _ -> tail_zero(sha256, 128u64) }
     }
-    machine tail_zero(sha256: @mutable Sha256) {
-        transition sha256.i < 128 {
-            true -> prep_z(sha256),
+    machine tail_zero(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i < 128 && remaining > 0u64 -> prep_z(sha256, remaining),
             _ -> tail_len(sha256)
         }
     }
-    machine prep_z(sha256: @mutable Sha256) {
+    machine prep_z(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.q2 = sha256.i;
-        transition sha256.q2 < 128 {
-            true -> apply_z(sha256),
+        transition {
+            sha256.q2 < 128 -> apply_z(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply_z(sha256: @mutable Sha256) {
+    machine apply_z(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.q2 < 128, remaining > 0u64
+    terminates by remaining {
         sha256.tail[sha256.q2 as u64] = 0;
         sha256.i = sha256.i + 1;
-        transition { _ -> tail_zero(sha256) }
+        transition { _ -> tail_zero(sha256, remaining - 1u64) }
     }
     machine tail_len(sha256: @mutable Sha256) {
         sha256.bit_len = sha256.msg_n * 8;
@@ -350,49 +384,59 @@ public machine digest(sha256: @mutable Sha256) {
     }
     machine write_len(sha256: @mutable Sha256) {
         sha256.i = 0u64 as +Wrapping;
-        transition { _ -> write_len_loop(sha256) }
+        transition { _ -> write_len_loop(sha256, 8u64) }
     }
-    machine write_len_loop(sha256: @mutable Sha256) {
-        transition sha256.i < 8 {
-            true -> prep_l(sha256),
+    machine write_len_loop(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i < 8 && remaining > 0u64 -> prep_l(sha256, remaining),
             _ -> tail_blocks(sha256)
         }
     }
-    machine prep_l(sha256: @mutable Sha256) {
+    machine prep_l(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.q0 = sha256.block_i + sha256.i;
         sha256.q2 = (7 - sha256.i) * 8;
-        transition sha256.q0 < 128 && sha256.q2 <= 56 {
-            true -> apply_l(sha256),
+        transition {
+            sha256.q0 < 128 && sha256.q2 <= 56 -> apply_l(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply_l(sha256: @mutable Sha256) {
+    machine apply_l(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.q0 < 128, sha256.q2 <= 56, remaining > 0u64
+    terminates by remaining {
         sha256.tail[sha256.q0 as u64] = |convert|::narrow_u64_to_u8_wrapping((sha256.bit_len >> sha256.q2) as u64);
         sha256.i = sha256.i + 1;
-        transition { _ -> write_len_loop(sha256) }
+        transition { _ -> write_len_loop(sha256, remaining - 1u64) }
     }
     machine tail_blocks(sha256: @mutable Sha256) {
         sha256.i = 0u64 as +Wrapping;
-        transition { _ -> stage_first(sha256) }
+        transition { _ -> stage_first(sha256, 64u64) }
     }
-    machine stage_first(sha256: @mutable Sha256) {
-        transition sha256.i < 64 {
-            true -> prep_f(sha256),
+    machine stage_first(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i < 64 && remaining > 0u64 -> prep_f(sha256, remaining),
             _ -> run_first(sha256)
         }
     }
-    machine prep_f(sha256: @mutable Sha256) {
+    machine prep_f(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.q0 = sha256.i;
         sha256.q2 = sha256.i;
-        transition sha256.q0 < 64 && sha256.q2 < 128 {
-            true -> apply_f(sha256),
+        transition {
+            sha256.q0 < 64 && sha256.q2 < 128 -> apply_f(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply_f(sha256: @mutable Sha256) {
+    machine apply_f(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.q0 < 64, sha256.q2 < 128, remaining > 0u64
+    terminates by remaining {
         sha256.block[sha256.q0 as u64] = sha256.tail[sha256.q2 as u64];
         sha256.i = sha256.i + 1;
-        transition { _ -> stage_first(sha256) }
+        transition { _ -> stage_first(sha256, remaining - 1u64) }
     }
     machine run_first(sha256: @mutable Sha256) {
         compress(sha256);
@@ -403,26 +447,31 @@ public machine digest(sha256: @mutable Sha256) {
     }
     machine stage_second(sha256: @mutable Sha256) {
         sha256.i = 0u64 as +Wrapping;
-        transition { _ -> stage_second_loop(sha256) }
+        transition { _ -> stage_second_loop(sha256, 64u64) }
     }
-    machine stage_second_loop(sha256: @mutable Sha256) {
-        transition sha256.i < 64 {
-            true -> prep_s(sha256),
+    machine stage_second_loop(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i < 64 && remaining > 0u64 -> prep_s(sha256, remaining),
             _ -> run_second(sha256)
         }
     }
-    machine prep_s(sha256: @mutable Sha256) {
+    machine prep_s(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.q0 = sha256.i;
         sha256.q2 = 64 + sha256.i;
-        transition sha256.q0 < 64 && sha256.q2 < 128 {
-            true -> apply_s(sha256),
+        transition {
+            sha256.q0 < 64 && sha256.q2 < 128 -> apply_s(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply_s(sha256: @mutable Sha256) {
+    machine apply_s(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.q0 < 64, sha256.q2 < 128, remaining > 0u64
+    terminates by remaining {
         sha256.block[sha256.q0 as u64] = sha256.tail[sha256.q2 as u64];
         sha256.i = sha256.i + 1;
-        transition { _ -> stage_second_loop(sha256) }
+        transition { _ -> stage_second_loop(sha256, remaining - 1u64) }
     }
     machine run_second(sha256: @mutable Sha256) {
         compress(sha256);
@@ -438,33 +487,38 @@ public machine digest(sha256: @mutable Sha256) {
     }
     machine write_begin(sha256: @mutable Sha256) {
         sha256.i = 0u64 as +Wrapping;
-        transition { _ -> write_loop(sha256) }
+        transition { _ -> write_loop(sha256, 8u64) }
     }
-    machine write_loop(sha256: @mutable Sha256) {
-        transition sha256.i < 8 {
-            true -> prep_o(sha256),
+    machine write_loop(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i < 8 && remaining > 0u64 -> prep_o(sha256, remaining),
             _ -> finish(sha256)
         }
     }
-    machine prep_o(sha256: @mutable Sha256) {
+    machine prep_o(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.o0 = sha256.i * 4;
         sha256.o1 = sha256.o0 + 1;
         sha256.o2 = sha256.o1 + 1;
         sha256.o3 = sha256.o2 + 1;
         sha256.w0 = sha256.i;
-        transition sha256.o0 < 32 && sha256.o1 < 32 && sha256.o2 < 32 && sha256.o3 < 32 && sha256.w0 < 8 {
-            true -> apply_o(sha256),
+        transition {
+            sha256.o0 < 32 && sha256.o1 < 32 && sha256.o2 < 32 && sha256.o3 < 32 && sha256.w0 < 8 -> apply_o(sha256, remaining),
             _ -> stuck(sha256)
         }
     }
-    machine apply_o(sha256: @mutable Sha256) {
+    machine apply_o(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.o0 < 32, sha256.o1 < 32, sha256.o2 < 32, sha256.o3 < 32, sha256.w0 < 8, remaining > 0u64
+    terminates by remaining {
         let word: u32 in Wrapping = sha256.h[sha256.w0 as u64];
         sha256.out32[sha256.o0 as u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 24) as u32);
         sha256.out32[sha256.o1 as u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 16) as u32);
         sha256.out32[sha256.o2 as u64] = |convert|::narrow_u32_to_u8_wrapping((word >> 8) as u32);
         sha256.out32[sha256.o3 as u64] = |convert|::narrow_u32_to_u8_wrapping(word as u32);
         sha256.i = sha256.i + 1;
-        transition { _ -> write_loop(sha256) }
+        transition { _ -> write_loop(sha256, remaining - 1u64) }
     }
     machine finish(sha256: @mutable Sha256) {
     }
@@ -474,25 +528,30 @@ public machine digest(sha256: @mutable Sha256) {
     machine refuse(sha256: @mutable Sha256) {
         sha256.bad = true;
         sha256.i = 0u64 as +Wrapping;
-        transition { _ -> clear_loop(sha256) }
+        transition { _ -> clear_loop(sha256, 32u64) }
     }
-    machine clear_loop(sha256: @mutable Sha256) {
-        transition sha256.i < 32 {
-            true -> prep_c(sha256),
+    machine clear_loop(sha256: @mutable Sha256, remaining: u64)
+    terminates by remaining {
+        transition {
+            sha256.i < 32 && remaining > 0u64 -> prep_c(sha256, remaining),
             _ -> refused(sha256)
         }
     }
-    machine prep_c(sha256: @mutable Sha256) {
+    machine prep_c(sha256: @mutable Sha256, remaining: u64)
+    requires remaining > 0u64
+    terminates by remaining {
         sha256.o0 = sha256.i;
-        transition sha256.o0 < 32 {
-            true -> apply_c(sha256),
+        transition {
+            sha256.o0 < 32 -> apply_c(sha256, remaining),
             _ -> refused(sha256)
         }
     }
-    machine apply_c(sha256: @mutable Sha256) {
+    machine apply_c(sha256: @mutable Sha256, remaining: u64)
+    requires sha256.o0 < 32, remaining > 0u64
+    terminates by remaining {
         sha256.out32[sha256.o0 as u64] = 0;
         sha256.i = sha256.i + 1;
-        transition { _ -> clear_loop(sha256) }
+        transition { _ -> clear_loop(sha256, remaining - 1u64) }
     }
     machine refused(sha256: @mutable Sha256) {
     }
