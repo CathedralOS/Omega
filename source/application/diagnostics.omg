@@ -287,6 +287,20 @@ public machine chk_message(code: u8) -> @[u8] {
         186 -> "private declaration cannot be selected across packages",
         187 -> "duplicate logical filename in package source view",
         188 -> "retired module header is not valid; use exact file imports",
+        189 -> "unsupported optimization pass requested",
+        190 -> "post-optimization IR failed Pass 3 recheck",
+        191 -> "lock acquired while already held (self-loop)",
+        192 -> "cyclic lock acquisition order detected",
+        193 -> "completion signal reset after publication",
+        194 -> "blocking wait performed while holding lock",
+        195 -> "runtime callback invoked without empty held-lock proof",
+        196 -> "interrupt handler acquires lock held with interrupts enabled",
+        197 -> "forged or invalid activation ticket in build.omg host call",
+        198 -> "interpreted build.omg exceeded work budget or faulted",
+        199 -> "malformed published executable header",
+        200 -> "overlapping or out-of-bounds sections in published executable",
+        201 -> "published executable violates W^X section/segment permissions",
+        202 -> "invalid entry point, relocation target, or code signature",
         _   -> "unknown compiler diagnostic code"
     }
 }

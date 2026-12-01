@@ -235,6 +235,12 @@ public machine enc_cbnz(rt: u32, simm19: u32) -> u32 {
     w as u32
 }
 
+public machine enc_br(rn: u32) -> u32 {
+    let base: u32 in Wrapping = 3592355840u32 as +Wrapping; // 0xD61F0000
+    let w: u32 in Wrapping = base | (((rn & 31) << 5) as +Wrapping);
+    w as u32
+}
+
 public machine enc_blr(rn: u32) -> u32 {
     let base: u32 in Wrapping = 3594452992u32 as +Wrapping; // 0xD63F0000
     let w: u32 in Wrapping = base | (((rn & 31) << 5) as +Wrapping);
@@ -520,7 +526,7 @@ machine val_off(place_count: u64, vid: u64) -> u32 {
 
 // --- M21 AArch64 Register-Aware Helpers & RSL Parallel Copy (x16 / v7 cycle breakers; x18 FORBIDDEN!) ---
 
-const REG_X17: u32 = 17;
+public const REG_X17: u32 = 17;
 const REG_V7: u32  = 7;
 
 data A64ParCopy {

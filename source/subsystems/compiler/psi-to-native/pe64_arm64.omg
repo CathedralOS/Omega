@@ -20,8 +20,10 @@ at RVA 0x11000 / file 0x10200), targeting `IMAGE_FILE_MACHINE_ARM64 (0xAA64)`.
   6. `brk #0`
 */
 
+use {compiler_foundation}/arena_slab.omg as slab;
 use emit.omg as emit;
 use emit_arm64.omg as a64;
+use pe64.omg as pe64;
 use unwind_debug.omg as ud;
 
 public const PE64_ARM64_IMAGE_SIZE: u64 = 66560;
@@ -345,5 +347,170 @@ public machine emit_pe64_arm64_debug(
         put_u64(img, 64552, 69784); put_u64(img, 64600, 69784);
         let dll_name: [u8; 12] = "KERNEL32.dll"; copy_slice(img, 64648, @dll_name[..]);
         let fn0: [u8; 11] = "ExitProcess"; copy_slice(img, 64666, @fn0[..]);
+    }
+}
+
+// --- M26 PE32+ ARM64 Multi-DLL, Subsystems, Shared `.dll` & Callback Trampoline ---
+
+public machine emit_pe64_arm64_linked(
+    spec: @|pe64|::PeLinkSpec,
+    code: @[u8],
+    code_len: u64,
+    main_off: u64,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> |pe64|::Pe64LinkedLayout {
+    let lay: |pe64|::Pe64LinkedLayout = |pe64|::compute_pe64_linked_layout(spec, code_len);
+    let main_ok: bool = spec.is_dll || (main_off < code_len && (main_off & 3) == 0);
+    transition spec.is_arm64 && lay.ok && main_ok && (code_len & 3) == 0 && code_len <= code.length && lay.total_file_bytes <= img.cap && lay.total_file_bytes <= b.length {
+        true -> do_emit(spec, lay, code, code_len, main_off, img, b),
+        _ -> fail_a(img)
+    }
+    machine fail_a(img: @mutable |slab|::ImageView) -> |pe64|::Pe64LinkedLayout {
+        let zeros: [u32; 32];
+        img.ok = false;
+        img.len = 0;
+        img.err_code = |slab|::SLAB_ERR_CAPACITY;
+        |pe64|::Pe64LinkedLayout {
+            text_rva: 0, text_file: 0, text_raw: 0, text_vsize: 0,
+            thunks_rva: 0, thunks_file: 0, user_code_rva: 0, user_code_file: 0,
+            idata_rva: 0, idata_file: 0, idata_raw: 0, idata_dir_size: 0, iat_rva: 0, iat_size: 0,
+            edata_rva: 0, edata_file: 0, edata_raw: 0, edata_dir_size: 0,
+            reloc_rva: 0, reloc_file: 0, reloc_raw: 0, reloc_dir_size: 0,
+            section_count: 0, size_of_image: 0, total_file_bytes: 0,
+            iat_rvas: zeros, thunk_rvas: zeros, ok: false
+        }
+    }
+    machine do_emit(spec: @|pe64|::PeLinkSpec, lay: |pe64|::Pe64LinkedLayout, code: @[u8], code_len: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> |pe64|::Pe64LinkedLayout {
+        let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, lay.total_file_bytes);
+        let t_ok: bool = z_ok && |pe64|::write_pe64_linked_tables(spec, lay, img, b);
+        let e_ok: bool = t_ok && write_a64_entry(spec, lay, main_off, img, b);
+        let th_ok: bool = e_ok && write_a64_thunks(spec, lay, img, b, 0);
+        let c_ok: bool = th_ok && |slab|::img_view_copy_slice(img, b, lay.user_code_file as u64, code, code_len);
+        let p_ok: bool = c_ok && patch_a64_calls(spec, lay, code_len, img, b, 0);
+        transition p_ok {
+            true -> finish_a(lay, img),
+            _ -> fail_a(img)
+        }
+    }
+    machine finish_a(lay: |pe64|::Pe64LinkedLayout, img: @mutable |slab|::ImageView) -> |pe64|::Pe64LinkedLayout {
+        img.len = lay.total_file_bytes;
+        img.ok = true;
+        lay
+    }
+    machine write_a64_entry(spec: @|pe64|::PeLinkSpec, lay: |pe64|::Pe64LinkedLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+        let f: u64 = lay.text_file as u64;
+        let tgt: u64 = match main_off <= 65536 { true -> (lay.user_code_rva as u64) + main_off, _ -> 0 };
+        let bl_pc: u64 = (lay.text_rva as u64) + 4;
+        let bl_delta: u32 = match tgt >= bl_pc && tgt <= 16777216 { true -> ((tgt - bl_pc) >> 2) as u32, _ -> 0 };
+        transition {
+            spec.is_dll -> write_a64_dll_entry(f, img, b),
+            spec.subsystem == |pe64|::PE_SUBSYS_EFI_APP || spec.import_count == 0 -> write_a64_ret_entry(f, bl_delta, img, b),
+            _ -> write_a64_exit_entry(lay, f, bl_delta, img, b)
+        }
+    }
+    machine write_a64_dll_entry(f: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+        |slab|::img_view_put_u32_le(img, b, f,     |a64|::enc_movz(|a64|::REG_X0, 1, 0))
+            && |slab|::img_view_put_u32_le(img, b, f + 4, |a64|::enc_ret())
+    }
+    machine write_a64_ret_entry(f: u64, bl_delta: u32, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+        |slab|::img_view_put_u32_le(img, b, f,      |a64|::enc_stp_fp_lr_pre())
+            && |slab|::img_view_put_u32_le(img, b, f + 4,  |a64|::enc_bl(bl_delta))
+            && |slab|::img_view_put_u32_le(img, b, f + 8,  |a64|::enc_ldp_fp_lr_post())
+            && |slab|::img_view_put_u32_le(img, b, f + 12, |a64|::enc_ret())
+    }
+    machine write_a64_exit_entry(lay: |pe64|::Pe64LinkedLayout, f: u64, bl_delta: u32, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+        let iat0: u64 = lay.iat_rvas[0] as u64;
+        let adrp_page: u64 = ((lay.text_rva as u64) + 8) >> 12;
+        let iat_page: u64 = iat0 >> 12;
+        let pg_delta: u32 = match iat_page >= adrp_page { true -> (iat_page - adrp_page) as u32, _ -> 0 };
+        let lo12: u32 = (iat0 & 4095) as u32;
+        |slab|::img_view_put_u32_le(img, b, f,      |a64|::enc_stp_fp_lr_pre())
+            && |slab|::img_view_put_u32_le(img, b, f + 4,  |a64|::enc_bl(bl_delta))
+            && |slab|::img_view_put_u32_le(img, b, f + 8,  |a64|::enc_adrp(|a64|::REG_X16, pg_delta))
+            && |slab|::img_view_put_u32_le(img, b, f + 12, |a64|::enc_ldr_uimm(|a64|::REG_X16, |a64|::REG_X16, lo12))
+            && |slab|::img_view_put_u32_le(img, b, f + 16, |a64|::enc_blr(|a64|::REG_X16))
+            && |slab|::img_view_put_u32_le(img, b, f + 20, |a64|::enc_brk(0))
+    }
+    machine write_a64_thunks(spec: @|pe64|::PeLinkSpec, lay: |pe64|::Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool {
+        transition i < (spec.import_count as u64) && i < |pe64|::PE_MAX_IMPORTS {
+            true -> step_th(spec, lay, img, b, i),
+            _ -> true
+        }
+    }
+    machine step_th(spec: @|pe64|::PeLinkSpec, lay: |pe64|::Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
+    requires i < |pe64|::PE_MAX_IMPORTS {
+        // 12-byte ARM64 import thunk: adrp x16, page; ldr x16, [x16, #lo12]; br x16
+        let tf: u64 = (lay.thunks_file as u64) + i * 12;
+        let tr: u64 = lay.thunk_rvas[i] as u64;
+        let ir: u64 = lay.iat_rvas[i] as u64;
+        let pg_delta: u32 = match (ir >> 12) >= (tr >> 12) { true -> ((ir >> 12) - (tr >> 12)) as u32, _ -> 0 };
+        let lo12: u32 = (ir & 4095) as u32;
+        let ok: bool = |slab|::img_view_put_u32_le(img, b, tf,     |a64|::enc_adrp(|a64|::REG_X16, pg_delta))
+            && |slab|::img_view_put_u32_le(img, b, tf + 4, |a64|::enc_ldr_uimm(|a64|::REG_X16, |a64|::REG_X16, lo12))
+            && |slab|::img_view_put_u32_le(img, b, tf + 8, |a64|::enc_br(|a64|::REG_X16));
+        transition ok { true -> write_a64_thunks(spec, lay, img, b, i + 1), _ -> false }
+    }
+    machine patch_a64_calls(spec: @|pe64|::PeLinkSpec, lay: |pe64|::Pe64LinkedLayout, code_len: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool {
+        transition k < (spec.call_patch_count as u64) && k < |pe64|::PE_MAX_PATCHES {
+            true -> step_pc(spec, lay, code_len, img, b, k),
+            _ -> true
+        }
+    }
+    machine step_pc(spec: @|pe64|::PeLinkSpec, lay: |pe64|::Pe64LinkedLayout, code_len: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool
+    requires k < |pe64|::PE_MAX_PATCHES {
+        let coff: u64 = spec.call_code_off[k] as u64;
+        let imp_i: u64 = spec.call_imp_idx[k] as u64;
+        let site_f: u64 = (lay.user_code_file as u64) + coff;
+        let site_r: u64 = (lay.user_code_rva as u64) + coff;
+        let tgt_r: u64 = match imp_i < |pe64|::PE_MAX_IMPORTS { true -> lay.thunk_rvas[imp_i] as u64, _ -> 0 };
+        let simm26: u32 = a64_bl_calc(tgt_r, site_r);
+        let ok: bool = (coff & 3) == 0 && coff <= 65536 && coff + 4 <= code_len && imp_i < (spec.import_count as u64)
+            && |slab|::img_view_put_u32_le(img, b, site_f, |a64|::enc_bl(simm26));
+        transition ok { true -> patch_a64_calls(spec, lay, code_len, img, b, k + 1), _ -> false }
+    }
+    machine a64_bl_calc(tgt_r: u64, site_r: u64) -> u32 {
+        match tgt_r >= site_r && tgt_r <= 16777216 {
+            true -> ((tgt_r - site_r) >> 2) as u32,
+            _ -> match site_r > tgt_r && site_r <= 16777216 {
+                true -> ((0u32 as +Wrapping) - ((((site_r - tgt_r) >> 2) as u32) as +Wrapping)) as u32,
+                _ -> 0
+            }
+        }
+    }
+}
+
+// Native-to-Omega AArch64 callback trampoline (20 bytes = 5 instructions, 16-byte SP aligned, never touches x18):
+//   1. stp x29, x30, [sp, #-16]!
+//   2. movz x9, #budget_words
+//   3. bl target_bl_delta
+//   4. ldp x29, x30, [sp], #16
+//   5. ret
+// Refuses budget == 0 or budget > 65535.
+public machine emit_callback_trampoline_arm64(
+    target_bl_delta: u32,
+    budget_words: u32,
+    buf: @mutable [u8],
+    pos: u64
+) -> u64 {
+    transition budget_words > 0 && budget_words <= 65535 && pos <= 1000000000 && pos + 20 <= buf.length {
+        true -> do_emit(target_bl_delta, budget_words, buf, pos),
+        _ -> 0
+    }
+    machine put_w(buf: @mutable [u8], p: u64, w: u32)
+    requires p <= 1000000016, p + 4 <= buf.length {
+        buf[p]     = (w & 255) as u8;
+        buf[p + 1] = ((w >> 8) & 255) as u8;
+        buf[p + 2] = ((w >> 16) & 255) as u8;
+        buf[p + 3] = ((w >> 24) & 255) as u8;
+    }
+    machine do_emit(delta: u32, bud: u32, buf: @mutable [u8], p: u64) -> u64
+    requires p <= 1000000000, p + 20 <= buf.length {
+        put_w(buf, p,      |a64|::enc_stp_fp_lr_pre());
+        put_w(buf, p + 4,  |a64|::enc_movz(|a64|::REG_X9, bud, 0));
+        put_w(buf, p + 8,  |a64|::enc_bl(delta));
+        put_w(buf, p + 12, |a64|::enc_ldp_fp_lr_post());
+        put_w(buf, p + 16, |a64|::enc_ret());
+        20
     }
 }

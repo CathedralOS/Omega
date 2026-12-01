@@ -218,6 +218,34 @@ public const CHK_KERNEL_STRICT_POS: u8        = 170;
 public const CHK_KERNEL_STEP_CEILING: u8      = 171;
 public const CHK_PSI_ADMISSION: u8            = 172;
 public const CHK_STRUCT_PRED_CANON: u8        = 173;
+// M25 Core Psi Opts, Static Deadlock Soundness, Build Eval & Published-Object Verification (189..=202):
+public const CHK_OPT_UNSUPPORTED: u8           = 189;
+public const CHK_OPT_DEFECT: u8                = 190;
+public const CHK_DEADLOCK_SELF_LOOP: u8        = 191;
+public const CHK_DEADLOCK_LOCK_CYCLE: u8       = 192;
+public const CHK_DEADLOCK_SIGNAL_RESET: u8     = 193;
+public const CHK_DEADLOCK_HELD_WAIT: u8        = 194;
+public const CHK_DEADLOCK_CALLBACK_UNPROVED: u8 = 195;
+public const CHK_DEADLOCK_IRQ_PREEMPT: u8      = 196;
+public const CHK_BUILD_EVAL_TICKET: u8         = 197;
+public const CHK_BUILD_EVAL_BUDGET: u8         = 198;
+public const CHK_OBJ_HEADER: u8                = 199;
+public const CHK_OBJ_SECTION_OVERLAP: u8       = 200;
+public const CHK_OBJ_WX_VIOLATION: u8          = 201;
+public const CHK_OBJ_ENTRY_OR_RELOC: u8        = 202;
+// M28 Bounded Affine/Float Proofs, --floor-only, Counterexamples, Default Args, Backend Verifiers & Pkg Txns (221..=232):
+public const CHK_PROOF_FLOOR_ONLY: u8          = 221;
+public const CHK_AFFINE_UNPROVED: u8           = 222;
+public const CHK_FLOAT_ORDER_EMPTY: u8         = 223;
+public const CHK_FLOAT_EXACTNESS: u8           = 224;
+public const CHK_FLOAT_NEG_ZERO_TRANSP: u8     = 225;
+public const CHK_DEFAULT_ARG_MISMATCH: u8      = 226;
+public const CHK_INSTALL_ADMISSION: u8         = 227;
+public const CHK_PROVIDER_ADMISSION: u8        = 228;
+public const CHK_PROVIDER_CORRESP: u8          = 229;
+public const CHK_BUILD_EDIT_UNSUPPORTED: u8    = 230;
+public const CHK_TXN_JOURNAL_INVALID: u8       = 231;
+public const CHK_SNAPSHOT_DRIFT: u8            = 232;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8  = 1;
@@ -388,6 +416,12 @@ public data CheckState {
     classicality_ok: u8;
     m19_dirty: u8;
 
+    // M28 bounded-proof / --floor-only control (4 scalar bytes; 0 bytes added to CfgStates!):
+    floor_only_mode: u8;       // 1 = --floor-only active (refuse beyond-floor proof steps)
+    proof_tier_used: u8;       // 0 = floor, 1 = bounded-affine, 2 = ieee-float, 3 = cex
+    cex_synthesized: u8;       // 1 = concrete counterexample witness synthesized
+    m28_dirty: u8;
+
     // High-water marks for O(active) reset_check_state:
     dirty_places: u64;
     dirty_vals: u64;
@@ -475,6 +509,15 @@ public machine reset_check_state(cs: @mutable CheckState) {
             cs.cert_assumption_mask = 0;
             cs.classicality_ok = 0;
             cs.m19_dirty = 0;
+        },
+        _ -> {}
+    };
+    match cs.m28_dirty != 0 {
+        true -> {
+            cs.floor_only_mode = 0;
+            cs.proof_tier_used = 0;
+            cs.cex_synthesized = 0;
+            cs.m28_dirty = 0;
         },
         _ -> {}
     };
@@ -8108,6 +8151,7 @@ machine check_m19_phys_auth(ins: |fir|::Inst, idx: u64, cs: @mutable CheckState)
 
 machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @mutable CheckState) -> bool {
     transition ins.op {
+        0  -> true,                                                // OP_NOP
         1  -> check_const_inst(prog, ins, idx, cs),                // OP_CONST_INT
         2  -> check_read_inst(prog, ir, ins, idx, cs),             // OP_READ
         3  -> check_store_inst(prog, ir, ins, idx, cs),            // OP_STORE
@@ -8266,6 +8310,12 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         167 -> check_m19_behavior_excl(prog, ins, idx, cs),        // OP_BEHAVIOR_EXCL_CHK
         168 -> check_m19_boundary_shape(ins, idx, cs),             // OP_BOUNDARY_SHAPE_CHK
         169 -> check_m19_phys_auth(ins, idx, cs),                  // OP_PHYS_AUTH_CHK
+        170 -> true,                                               // OP_LOCK_ACQUIRE (M25 deadlock pass)
+        171 -> true,                                               // OP_LOCK_RELEASE (M25 deadlock pass)
+        172 -> true,                                               // OP_SIGNAL_COMPLETE (M25 deadlock pass)
+        173 -> true,                                               // OP_SIGNAL_WAIT (M25 deadlock pass)
+        174 -> true,                                               // OP_SYNC_CALLBACK (M25 deadlock pass)
+        175 -> true,                                               // OP_IRQ_LOCK_USE (M25 deadlock pass)
         _  -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
 }
@@ -9271,7 +9321,8 @@ public machine check_machine_prov(prog: @mutable |arena|::ProgramArena, prov: @|
             }
         }
     };
-    let ok: bool = ok0 && compute_work_and_wcsu(prog, ir, prov.wcsu_limit_bytes, cs);
+    let ok1: bool = ok0 && compute_work_and_wcsu(prog, ir, prov.wcsu_limit_bytes, cs);
+    let ok: bool = ok1 && (ir.has_sync_ops == 0 || check_deadlock_soundness(prog, ir, cs));
     match ok {
         true -> {
             commit_derived_effects(prog, ir.decl_id, cs);
@@ -9515,6 +9566,333 @@ public machine verify_program_termination(prog: @mutable |arena|::ProgramArena, 
         transition ok {
             true -> walk_scc(prog, cs, sid + 1),
             _ -> reject(cs, CHK_TERM_NO_DECREASE, 0, 0)
+        }
+    }
+}
+
+// --- M25 Static Deadlock Soundness Analysis (0 bytes in CfgStates; gated by FlatIR.has_sync_ops) ---
+
+machine dl_bit16(id: u64) -> u16 {
+    transition id >= 1 && id <= 15 {
+        true -> shl_one(id),
+        _ -> 0
+    }
+    machine shl_one(id: u64) -> u16
+    requires id >= 1, id <= 15 {
+        (1u16 << (id as u8))
+    }
+}
+
+machine dl_add_lock_edges(g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16) {
+    walk(g, held, new_bit, 1);
+    machine walk(g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, u: u64) {
+        transition u >= 1 && u <= 15 {
+            true -> step(g, held, new_bit, u),
+            _ -> {}
+        }
+    }
+    machine step(g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, u: u64)
+    requires u >= 1, u <= 15 {
+        match (held & dl_bit16(u)) != 0 {
+            true -> { g.edge_adj[u] = g.edge_adj[u] | new_bit; },
+            _ -> {}
+        };
+        transition { _ -> walk(g, held, new_bit, u + 1) }
+    }
+}
+
+data DlScanRes [copy] {
+    ok: bool;
+    changed: bool;
+}
+
+machine dl_prop_succ(g: @mutable |arena|::DeadlockGraph, succ: u64, held: u16) -> bool {
+    transition succ > 0 && succ < 32 {
+        true -> upd(g, succ, held),
+        _ -> false
+    }
+    machine upd(g: @mutable |arena|::DeadlockGraph, succ: u64, held: u16) -> bool
+    requires succ < 32 {
+        let prev_h: u16 = g.blk_in_held[succ];
+        let prev_v: u8 = g.blk_visited[succ];
+        let next_h: u16 = prev_h | held;
+        g.blk_in_held[succ] = next_h;
+        g.blk_visited[succ] = 1;
+        prev_v == 0 || next_h != prev_h
+    }
+}
+
+machine dl_scan_block(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, cs: @mutable CheckState) -> DlScanRes
+requires blk < 32 {
+    let b: |fir|::Block = ir.blocks[blk];
+    let ok_rng: bool = b.first_inst <= 512 && b.inst_count <= 512 && b.first_inst + b.inst_count <= 512;
+    let init_held: u16 = g.blk_in_held[blk];
+    transition ok_rng {
+        true -> walk_i(ir, g, blk, b.first_inst, b.first_inst + b.inst_count, init_held, cs),
+        _ -> DlScanRes { ok: true, changed: false }
+    }
+
+    machine walk_i(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32 {
+        transition idx < end_i && idx < 512 {
+            true -> step_i(ir, g, blk, idx, end_i, held, cs),
+            _ -> finish_blk(g, blk, held, false)
+        }
+    }
+
+    machine step_i(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 {
+        let ins: |fir|::Inst = ir.insts[idx];
+        transition ins.op {
+            170 -> do_acquire(ir, g, blk, idx, end_i, ins, held, cs),
+            171 -> do_release(ir, g, blk, idx, end_i, ins, held, cs),
+            172 -> do_sig_complete(ir, g, blk, idx, end_i, ins, held, cs),
+            173 -> do_sig_wait(ir, g, blk, idx, end_i, ins, held, cs),
+            174 -> do_callback(ir, g, blk, idx, end_i, ins, held, cs),
+            175 -> do_irq_use(ir, g, blk, idx, end_i, ins, held, cs),
+            11  -> finish_br(g, blk, ins.arg1, ins.imm, held),
+            12  -> finish_jmp(g, blk, ins.arg0, held),
+            _   -> walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+        }
+    }
+
+    machine do_acquire(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 {
+        let lid: u64 = ins.arg0;
+        let bit: u16 = dl_bit16(lid);
+        transition {
+            bit == 0 -> fail_dl(g, cs, CHK_BAD_IR, idx, ins.src_tok),
+            (held & bit) != 0 -> fail_dl(g, cs, CHK_DEADLOCK_SELF_LOOP, idx, ins.src_tok),
+            _ -> commit_acq(ir, g, blk, idx, end_i, lid, bit, ins.arg1, held, cs)
+        }
+    }
+
+    machine commit_acq(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, lid: u64, bit: u16, irq_masked: u64, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 {
+        dl_add_lock_edges(g, held, bit);
+        match lid > (g.lock_count as u64) && lid <= 15 {
+            true -> { g.lock_count = lid as u8; },
+            _ -> {}
+        };
+        match irq_masked == 0 {
+            true -> { g.thread_unmasked_mask = g.thread_unmasked_mask | bit; },
+            _ -> {}
+        };
+        walk_i(ir, g, blk, idx + 1, end_i, held | bit, cs)
+    }
+
+    machine do_release(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 {
+        let bit: u16 = dl_bit16(ins.arg0);
+        let next_held: u16 = held & (~bit);
+        walk_i(ir, g, blk, idx + 1, end_i, next_held, cs)
+    }
+
+    machine do_sig_complete(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 {
+        let sid: u64 = ins.arg0;
+        let sbit: u16 = dl_bit16(sid);
+        transition {
+            sbit == 0 -> fail_dl(g, cs, CHK_BAD_IR, idx, ins.src_tok),
+            ins.arg1 != 0 -> fail_sig_reset(g, sbit, cs, idx, ins.src_tok),
+            _ -> commit_sig(ir, g, blk, idx, end_i, sid, sbit, held, cs)
+        }
+    }
+
+    machine fail_sig_reset(g: @mutable |arena|::DeadlockGraph, sbit: u16, cs: @mutable CheckState, idx: u64, pos: u64) -> DlScanRes {
+        g.sig_reset_mask = g.sig_reset_mask | sbit;
+        fail_dl(g, cs, CHK_DEADLOCK_SIGNAL_RESET, idx, pos)
+    }
+
+    machine commit_sig(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, sid: u64, sbit: u16, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 {
+        g.sig_completed_mask = g.sig_completed_mask | sbit;
+        match sid > (g.sig_count as u64) && sid <= 15 {
+            true -> { g.sig_count = sid as u8; },
+            _ -> {}
+        };
+        walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+    }
+
+    machine do_sig_wait(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 {
+        transition held != 0 {
+            true -> fail_dl(g, cs, CHK_DEADLOCK_HELD_WAIT, idx, ins.src_tok),
+            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+        }
+    }
+
+    machine do_callback(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 {
+        transition held != 0 {
+            true -> fail_dl(g, cs, CHK_DEADLOCK_CALLBACK_UNPROVED, idx, ins.src_tok),
+            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+        }
+    }
+
+    machine do_irq_use(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 {
+        let bit: u16 = dl_bit16(ins.arg0);
+        match ins.arg1 != 0 {
+            true -> { g.irq_lock_mask = g.irq_lock_mask | bit; },
+            _ -> { g.thread_unmasked_mask = g.thread_unmasked_mask | bit; }
+        };
+        walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+    }
+
+    machine finish_br(g: @mutable |arena|::DeadlockGraph, blk: u64, t_blk: u64, f_blk: u64, held: u16) -> DlScanRes
+    requires blk < 32 {
+        let c1: bool = dl_prop_succ(g, t_blk, held);
+        let c2: bool = dl_prop_succ(g, f_blk, held);
+        finish_blk(g, blk, held, c1 || c2)
+    }
+
+    machine finish_jmp(g: @mutable |arena|::DeadlockGraph, blk: u64, t_blk: u64, held: u16) -> DlScanRes
+    requires blk < 32 {
+        let c1: bool = dl_prop_succ(g, t_blk, held);
+        finish_blk(g, blk, held, c1)
+    }
+
+    machine finish_blk(g: @mutable |arena|::DeadlockGraph, blk: u64, held: u16, chg: bool) -> DlScanRes
+    requires blk < 32 {
+        g.blk_out_held[blk] = held;
+        DlScanRes { ok: true, changed: chg }
+    }
+
+    machine fail_dl(g: @mutable |arena|::DeadlockGraph, cs: @mutable CheckState, code: u8, idx: u64, pos: u64) -> DlScanRes {
+        g.last_err = code;
+        _ = reject(cs, code, idx, pos);
+        DlScanRes { ok: false, changed: false }
+    }
+}
+
+// Transitive-closure cycle check + IRQ preemption check on the 16-node DeadlockGraph.
+public machine verify_deadlock_graph(prog: @mutable |arena|::ProgramArena, cs: @mutable CheckState) -> bool {
+    transition (prog.deadlock.irq_lock_mask & prog.deadlock.thread_unmasked_mask) != 0 {
+        true -> fail_irq(prog, cs),
+        _ -> check_cycles(prog, cs)
+    }
+    machine fail_irq(prog: @mutable |arena|::ProgramArena, cs: @mutable CheckState) -> bool {
+        prog.deadlock.last_err = CHK_DEADLOCK_IRQ_PREEMPT;
+        reject(cs, CHK_DEADLOCK_IRQ_PREEMPT, 0, 0)
+    }
+    machine check_cycles(prog: @mutable |arena|::ProgramArena, cs: @mutable CheckState) -> bool {
+        let mutable reach: [u16; 16];
+        copy_adj(@prog.deadlock, @mutable reach, 0);
+        fw_k(@mutable reach, 1);
+        check_diag(prog, @reach, 1, cs)
+    }
+    machine copy_adj(g: @|arena|::DeadlockGraph, reach: @mutable [u16; 16], i: u64) {
+        transition i < 16 {
+            true -> step_cp(g, reach, i),
+            _ -> {}
+        }
+    }
+    machine step_cp(g: @|arena|::DeadlockGraph, reach: @mutable [u16; 16], i: u64)
+    requires i < 16 {
+        reach[i] = g.edge_adj[i];
+        transition { _ -> copy_adj(g, reach, i + 1) }
+    }
+    machine fw_k(reach: @mutable [u16; 16], k: u64) {
+        transition k >= 1 && k <= 15 {
+            true -> step_k(reach, k),
+            _ -> {}
+        }
+    }
+    machine step_k(reach: @mutable [u16; 16], k: u64)
+    requires k >= 1, k <= 15 {
+        let rk: u16 = reach[k];
+        let kbit: u16 = dl_bit16(k);
+        fw_i(reach, kbit, rk, 1);
+        transition { _ -> fw_k(reach, k + 1) }
+    }
+    machine fw_i(reach: @mutable [u16; 16], kbit: u16, rk: u16, i: u64) {
+        transition i >= 1 && i <= 15 {
+            true -> step_i(reach, kbit, rk, i),
+            _ -> {}
+        }
+    }
+    machine step_i(reach: @mutable [u16; 16], kbit: u16, rk: u16, i: u64)
+    requires i >= 1, i <= 15 {
+        match (reach[i] & kbit) != 0 {
+            true -> { reach[i] = reach[i] | rk; },
+            _ -> {}
+        };
+        transition { _ -> fw_i(reach, kbit, rk, i + 1) }
+    }
+    machine check_diag(prog: @mutable |arena|::ProgramArena, reach: @[u16; 16], i: u64, cs: @mutable CheckState) -> bool {
+        transition i >= 1 && i <= 15 {
+            true -> step_diag(prog, reach, i, cs),
+            _ -> true
+        }
+    }
+    machine step_diag(prog: @mutable |arena|::ProgramArena, reach: @[u16; 16], i: u64, cs: @mutable CheckState) -> bool
+    requires i >= 1, i <= 15 {
+        transition (reach[i] & dl_bit16(i)) != 0 {
+            true -> fail_cyc(prog, cs),
+            _ -> check_diag(prog, reach, i + 1, cs)
+        }
+    }
+    machine fail_cyc(prog: @mutable |arena|::ProgramArena, cs: @mutable CheckState) -> bool {
+        prog.deadlock.last_err = CHK_DEADLOCK_LOCK_CYCLE;
+        reject(cs, CHK_DEADLOCK_LOCK_CYCLE, 0, 0)
+    }
+}
+
+public machine check_deadlock_soundness(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool {
+    transition ir.has_sync_ops == 0 {
+        true -> true,
+        _ -> run_dl(prog, ir, cs)
+    }
+    machine run_dl(prog: @mutable |arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable CheckState) -> bool {
+        prog.deadlock.dirty = 1;
+        clear_cfg(@mutable prog.deadlock, 0);
+        prog.deadlock.blk_visited[1] = 1;
+        let ok_fp: bool = fp_round(ir, @mutable prog.deadlock, 0, cs);
+        transition ok_fp {
+            true -> verify_deadlock_graph(prog, cs),
+            _ -> false
+        }
+    }
+    machine clear_cfg(g: @mutable |arena|::DeadlockGraph, i: u64) {
+        transition i < 32 {
+            true -> step_cl(g, i),
+            _ -> {}
+        }
+    }
+    machine step_cl(g: @mutable |arena|::DeadlockGraph, i: u64)
+    requires i < 32 {
+        g.blk_in_held[i] = 0;
+        g.blk_out_held[i] = 0;
+        g.blk_visited[i] = 0;
+        transition { _ -> clear_cfg(g, i + 1) }
+    }
+    machine fp_round(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, round: u64, cs: @mutable CheckState) -> bool {
+        transition round < 32 {
+            true -> walk_blks(ir, g, 1, false, round, cs),
+            _ -> true
+        }
+    }
+    machine walk_blks(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, any_chg: bool, round: u64, cs: @mutable CheckState) -> bool
+    requires round < 32 {
+        transition blk <= ir.block_count && blk < 32 {
+            true -> step_blk(ir, g, blk, any_chg, round, cs),
+            _ -> match any_chg { true -> fp_round(ir, g, round + 1, cs), _ -> true }
+        }
+    }
+    machine step_blk(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, any_chg: bool, round: u64, cs: @mutable CheckState) -> bool
+    requires blk < 32, round < 32 {
+        transition g.blk_visited[blk] != 0 {
+            true -> do_scan(ir, g, blk, any_chg, round, cs),
+            _ -> walk_blks(ir, g, blk + 1, any_chg, round, cs)
+        }
+    }
+    machine do_scan(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, any_chg: bool, round: u64, cs: @mutable CheckState) -> bool
+    requires blk < 32, round < 32 {
+        let r: DlScanRes = dl_scan_block(ir, g, blk, cs);
+        transition r.ok {
+            true -> walk_blks(ir, g, blk + 1, any_chg || r.changed, round, cs),
+            _ -> false
         }
     }
 }

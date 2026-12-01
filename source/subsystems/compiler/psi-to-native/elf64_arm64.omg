@@ -19,8 +19,10 @@ Exact ELF64 layout (load address 0x400000, 64 KiB page alignment):
   - 0x88..total_len: `OutputBuffer.bytes[0..out.len]` verbatim (4-byte aligned).
 */
 
+use {compiler_foundation}/arena_slab.omg as slab;
 use emit.omg as emit;
 use emit_arm64.omg as a64;
+use elf64.omg as elf64;
 use unwind_debug.omg as ud;
 
 public const ELF64_ARM64_MAX_IMAGE: u64 = 65792;
@@ -312,6 +314,137 @@ public machine emit_elf64_arm64_debug(
         requires i < s.length, dst < 65792, i < 65792 - dst {
             img.bytes[dst + i] = s[i];
             transition { _ -> walk(img, dst, s, i + 1) }
+        }
+    }
+}
+
+// --- M26 Dynamic Linux ARM64 ELF64 (`ET_EXEC`) & Shared Object (`ET_DYN` `.so`) ---
+// Reuses `elf64::ElfLinkSpec` + `elf64::write_elf64_linked_metadata` with AArch64
+// 16B `adrp/ldr/add/br` PLT stubs (`R_AARCH64_JUMP_SLOT = 1026`) and `bl` call-site patching.
+
+public machine emit_elf64_arm64_linked(
+    spec: @|elf64|::ElfLinkSpec,
+    code: @[u8],
+    code_len: u64,
+    main_off: u64,
+    img: @mutable |slab|::ImageView,
+    b: @mutable [u8]
+) -> |elf64|::Elf64LinkedLayout {
+    let lay: |elf64|::Elf64LinkedLayout = |elf64|::compute_elf64_linked_layout(spec, code_len);
+    let main_ok: bool = spec.is_shared || (main_off < code_len && (main_off & 3) == 0);
+    transition spec.is_arm64 && lay.ok && main_ok && (code_len & 3) == 0 && code_len <= code.length && lay.total_file_bytes <= img.cap && lay.total_file_bytes <= b.length {
+        true -> do_emit(spec, lay, code, code_len, main_off, img, b),
+        _ -> fail_a(img)
+    }
+    machine fail_a(img: @mutable |slab|::ImageView) -> |elf64|::Elf64LinkedLayout {
+        img.ok = false;
+        img.len = 0;
+        img.err_code = |slab|::SLAB_ERR_CAPACITY;
+        |elf64|::Elf64LinkedLayout {
+            base_vaddr: 0, entry_vaddr: 0, interp_off: 0, interp_len: 0,
+            dynsym_off: 0, dynstr_off: 0, dynstr_len: 0, hash_off: 0, gnu_hash_off: 0,
+            versym_off: 0, verneed_off: 0, rela_plt_off: 0, rela_plt_size: 0,
+            text_file_off: 0, text_vaddr: 0, text_seg_size: 0, plt_off: 0, plt_vaddr: 0,
+            user_code_off: 0, data_file_off: 0, data_vaddr: 0, data_seg_size: 0,
+            dynamic_off: 0, dynamic_vaddr: 0, dynamic_size: 0, got_plt_off: 0, got_plt_vaddr: 0,
+            total_file_bytes: 0, phnum: 0, has_ver: false, ok: false
+        }
+    }
+    machine do_emit(spec: @|elf64|::ElfLinkSpec, lay: |elf64|::Elf64LinkedLayout, code: @[u8], code_len: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> |elf64|::Elf64LinkedLayout {
+        let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, lay.total_file_bytes);
+        let m_ok: bool = z_ok && |elf64|::write_elf64_linked_metadata(spec, lay, img, b);
+        let s_ok: bool = m_ok && match spec.is_shared {
+            true -> true,
+            _ -> write_a64_start(lay, main_off, img, b)
+        };
+        let p_ok: bool = s_ok && match spec.import_count > 0 {
+            true -> write_a64_plt(spec, lay, img, b),
+            _ -> true
+        };
+        let c_ok: bool = p_ok && |slab|::img_view_copy_slice(img, b, lay.user_code_off, code, code_len);
+        let cp_ok: bool = c_ok && patch_a64_calls(spec, lay, code_len, img, b, 0);
+        transition cp_ok {
+            true -> finish_a(lay, img),
+            _ -> fail_a(img)
+        }
+    }
+    machine finish_a(lay: |elf64|::Elf64LinkedLayout, img: @mutable |slab|::ImageView) -> |elf64|::Elf64LinkedLayout {
+        img.len = lay.total_file_bytes;
+        img.ok = true;
+        lay
+    }
+    machine write_a64_start(lay: |elf64|::Elf64LinkedLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+        let t: u64 = lay.text_file_off;
+        let target_off: u64 = match lay.user_code_off <= 65536 && main_off <= 65536 { true -> lay.user_code_off + main_off, _ -> 0 };
+        let bl_delta: u32 = match target_off >= t { true -> ((target_off - t) >> 2) as u32, _ -> 0 };
+        t <= 65536
+            && |slab|::img_view_put_u32_le(img, b, t,      |a64|::enc_bl(bl_delta))
+            && |slab|::img_view_put_u32_le(img, b, t + 4,  |a64|::enc_movz(|a64|::REG_X8, 94, 0))
+            && |slab|::img_view_put_u32_le(img, b, t + 8,  |a64|::enc_svc(0))
+            && |slab|::img_view_put_u32_le(img, b, t + 12, |a64|::enc_brk(0))
+    }
+    machine write_a64_plt(spec: @|elf64|::ElfLinkSpec, lay: |elf64|::Elf64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+        // PLT0 (16B): adrp x16, page(got_plt+16); ldr x17, [x16, #lo12]; add x16, x16, #lo12; br x17
+        let p0: u64 = lay.plt_off;
+        let p0_page: u64 = lay.plt_vaddr >> 12;
+        let g2_v: u64 = match lay.got_plt_vaddr <= 16777216 { true -> lay.got_plt_vaddr + 16, _ -> 0 };
+        let g2_page: u64 = g2_v >> 12;
+        let pg_delta: u32 = match g2_page >= p0_page { true -> (g2_page - p0_page) as u32, _ -> 0 };
+        let lo12: u32 = (g2_v & 4095) as u32;
+        let ok0: bool = p0 <= 65536
+            && |slab|::img_view_put_u32_le(img, b, p0,      |a64|::enc_adrp(|a64|::REG_X16, pg_delta))
+            && |slab|::img_view_put_u32_le(img, b, p0 + 4,  |a64|::enc_ldr_uimm(|a64|::REG_X17, |a64|::REG_X16, lo12))
+            && |slab|::img_view_put_u32_le(img, b, p0 + 8,  |a64|::enc_add_imm(|a64|::REG_X16, |a64|::REG_X16, lo12))
+            && |slab|::img_view_put_u32_le(img, b, p0 + 12, |a64|::enc_br(|a64|::REG_X17));
+        ok0 && write_a64_plt_entries(spec, lay, img, b, 0)
+    }
+    machine write_a64_plt_entries(spec: @|elf64|::ElfLinkSpec, lay: |elf64|::Elf64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool {
+        transition i < (spec.import_count as u64) && i < |elf64|::ELF_MAX_IMPORTS && lay.plt_off <= 65536 && lay.plt_vaddr <= 16777216 && lay.got_plt_vaddr <= 16777216 {
+            true -> step_pe(spec, lay, img, b, i),
+            _ -> true
+        }
+    }
+    machine step_pe(spec: @|elf64|::ElfLinkSpec, lay: |elf64|::Elf64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
+    requires i < |elf64|::ELF_MAX_IMPORTS, lay.plt_off <= 65536, lay.plt_vaddr <= 16777216, lay.got_plt_vaddr <= 16777216 {
+        let ep: u64 = lay.plt_off + (1 + i) * 16;
+        let ev: u64 = lay.plt_vaddr + (1 + i) * 16;
+        let gv: u64 = lay.got_plt_vaddr + (3 + i) * 8;
+        let e_page: u64 = ev >> 12;
+        let g_page: u64 = gv >> 12;
+        let pg_delta: u32 = match g_page >= e_page { true -> (g_page - e_page) as u32, _ -> 0 };
+        let lo12: u32 = (gv & 4095) as u32;
+        let ok: bool = |slab|::img_view_put_u32_le(img, b, ep,      |a64|::enc_adrp(|a64|::REG_X16, pg_delta))
+            && |slab|::img_view_put_u32_le(img, b, ep + 4,  |a64|::enc_ldr_uimm(|a64|::REG_X17, |a64|::REG_X16, lo12))
+            && |slab|::img_view_put_u32_le(img, b, ep + 8,  |a64|::enc_add_imm(|a64|::REG_X16, |a64|::REG_X16, lo12))
+            && |slab|::img_view_put_u32_le(img, b, ep + 12, |a64|::enc_br(|a64|::REG_X17));
+        transition ok {
+            true -> write_a64_plt_entries(spec, lay, img, b, i + 1),
+            _ -> false
+        }
+    }
+    machine patch_a64_calls(spec: @|elf64|::ElfLinkSpec, lay: |elf64|::Elf64LinkedLayout, code_len: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool {
+        transition k < (spec.call_patch_count as u64) && k < |elf64|::ELF_MAX_PATCHES {
+            true -> step_cp(spec, lay, code_len, img, b, k),
+            _ -> true
+        }
+    }
+    machine step_cp(spec: @|elf64|::ElfLinkSpec, lay: |elf64|::Elf64LinkedLayout, code_len: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool
+    requires k < |elf64|::ELF_MAX_PATCHES {
+        let coff: u64 = spec.call_code_off[k] as u64;
+        let imp_i: u64 = spec.call_imp_idx[k] as u64;
+        let site_off: u64 = match lay.user_code_off <= 65536 && coff <= 65536 { true -> lay.user_code_off + coff, _ -> 0 };
+        let plt_tgt: u64 = match lay.plt_off <= 65536 && imp_i < |elf64|::ELF_MAX_IMPORTS { true -> lay.plt_off + (1 + imp_i) * 16, _ -> 0 };
+        let diff_fwd: u64 = match plt_tgt >= site_off && plt_tgt <= 131072 { true -> (plt_tgt - site_off) >> 2, _ -> 0 };
+        let diff_bwd: u64 = match site_off > plt_tgt && site_off <= 131072 { true -> (site_off - plt_tgt) >> 2, _ -> 0 };
+        let simm26: u32 = match plt_tgt >= site_off {
+            true -> diff_fwd as u32,
+            _ -> ((0u32 as +Wrapping) - ((diff_bwd as u32) as +Wrapping)) as u32
+        };
+        let ok: bool = (coff & 3) == 0 && coff <= 65536 && coff + 4 <= code_len && imp_i < (spec.import_count as u64)
+            && |slab|::img_view_put_u32_le(img, b, site_off, |a64|::enc_bl(simm26));
+        transition ok {
+            true -> patch_a64_calls(spec, lay, code_len, img, b, k + 1),
+            _ -> false
         }
     }
 }

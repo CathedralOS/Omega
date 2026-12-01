@@ -1469,3 +1469,140 @@ public machine run_package_waves(q: @mutable PackageJobQueue) -> u64 {
         }
     }
 }
+
+// --- M25 Full Interpreted `build.omg` Execution (`cli_eval_build_source`) ---
+
+machine build_host_id_for_name(src: @[u8], s: u64, l: u64) -> u64 {
+    let s1: [u8; 13] = "build_product";
+    let s2: [u8; 16] = "build_dependency";
+    let s3: [u8; 13] = "build_dep_add";
+    let s4: [u8; 10] = "build_bind";
+    let s5: [u8; 17] = "build_bind_native";
+    let s6: [u8; 21] = "build_select_provider";
+    let s7: [u8; 13] = "build_service";
+    let s8: [u8; 16] = "build_test_group";
+    let s9: [u8; 16] = "build_opt_enable";
+    transition {
+        span_eq(src, s, l, @s1[..]) -> |psi|::HOST_BUILD_PRODUCT,
+        span_eq(src, s, l, @s2[..]) -> |psi|::HOST_BUILD_DEPENDENCY,
+        span_eq(src, s, l, @s3[..]) -> |psi|::HOST_BUILD_DEP_ADD,
+        span_eq(src, s, l, @s4[..]) -> |psi|::HOST_BUILD_BIND,
+        span_eq(src, s, l, @s5[..]) -> |psi|::HOST_BUILD_BIND_NATIVE,
+        span_eq(src, s, l, @s6[..]) -> |psi|::HOST_BUILD_SELECT_PROVIDER,
+        span_eq(src, s, l, @s7[..]) -> |psi|::HOST_BUILD_SERVICE,
+        span_eq(src, s, l, @s8[..]) -> |psi|::HOST_BUILD_TEST_GROUP,
+        span_eq(src, s, l, @s9[..]) -> |psi|::HOST_BUILD_OPT_ENABLE,
+        _ -> 0
+    }
+}
+
+machine is_build_entry_name(src: @[u8], s: u64, l: u64) -> bool {
+    let wb: [u8; 5] = "build";
+    span_eq(src, s, l, @wb[..])
+}
+
+machine remap_build_host_calls(src: @[u8], prog: @|arena|::ProgramArena, psi_mod: @mutable |psi|::PsiModule) {
+    walk_ops(src, prog, psi_mod, 1);
+    machine walk_ops(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |psi|::PsiModule, oi: u64) {
+        transition oi <= m.op_count && oi < 2048 {
+            true -> step_op(src, prog, m, oi),
+            _ -> {}
+        }
+    }
+    machine step_op(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |psi|::PsiModule, oi: u64)
+    requires oi < 2048 {
+        let tag: u8 = m.op_tag[oi];
+        let cid: u64 = m.op_arg0[oi];
+        match (tag == |psi|::P_OP_CALL || tag == |psi|::P_OP_CALL_UNIT) && cid > 0 && cid <= prog.decl_count && cid < 512 {
+            true -> check_remap(src, prog, m, oi, cid),
+            _ -> {}
+        };
+        transition { _ -> walk_ops(src, prog, m, oi + 1) }
+    }
+    machine check_remap(src: @[u8], prog: @|arena|::ProgramArena, m: @mutable |psi|::PsiModule, oi: u64, cid: u64)
+    requires oi < 2048, cid < 512 {
+        let d: |arena|::Decl = prog.decls[cid];
+        let hid: u64 = build_host_id_for_name(src, d.name_start, d.name_len);
+        match hid >= |psi|::HOST_BUILD_PRODUCT && hid <= |psi|::HOST_BUILD_OPT_ENABLE {
+            true -> { m.op_arg0[oi] = hid; },
+            _ -> {}
+        };
+    }
+}
+
+// Compile `build.omg` (Pass 1–3) into `PsiModule`, round-trip wire encode/decode, and
+// execute on `psi_wire.omg` with activation-ticket-checked `HOST_BUILD_*` host callbacks.
+public machine cli_eval_build_source(
+    src: @[u8],
+    budget: u64,
+    ticket: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    psi_mod: @mutable |psi|::PsiModule,
+    psi_buf: @mutable |psi|::PsiBuffer,
+    exec_st: @mutable |psi|::PsiExecState,
+    host: @mutable |psi|::BuildPlanHost
+) -> |psi|::PsiExecResult {
+    |psi|::reset_psi_module(psi_mod);
+    |psi|::reset_build_plan_host(host, ticket);
+    transition |index|::scan_file(src, ts, prog) {
+        true -> walk(src, ts, prog, 1, 0, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
+        _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+    }
+    machine walk(
+        src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
+        exec_st: @mutable |psi|::PsiExecState, host: @mutable |psi|::BuildPlanHost,
+        budget: u64, ticket: u64
+    ) -> |psi|::PsiExecResult {
+        transition did <= prog.decl_count && did < 512 {
+            true -> step(src, ts, prog, did, entry_id, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
+            _ -> run_eval(src, prog, entry_id, psi_mod, psi_buf, exec_st, host, budget, ticket)
+        }
+    }
+    machine step(
+        src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena,
+        did: u64, entry_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState,
+        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
+        exec_st: @mutable |psi|::PsiExecState, host: @mutable |psi|::BuildPlanHost,
+        budget: u64, ticket: u64
+    ) -> |psi|::PsiExecResult
+    requires did < 512 {
+        let d: |arena|::Decl = prog.decls[did];
+        let is_m: bool = d.kind == |arena|::DECL_MACHINE;
+        let is_stub: bool = is_m && build_host_id_for_name(src, d.name_start, d.name_len) > 0;
+        let next_entry: u64 = match is_m && is_build_entry_name(src, d.name_start, d.name_len) {
+            true -> did,
+            _ -> entry_id
+        };
+        let ok: bool = match is_m && !is_stub {
+            true -> |lower|::lower_machine(src, prog, did, ts, ir)
+                && |chk|::check_machine(prog, ir, cs)
+                && |psi|::append_checked_ir_to_psi(ir, cs, psi_mod),
+            _ -> true
+        };
+        transition ok {
+            true -> walk(src, ts, prog, did + 1, next_entry, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
+            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        }
+    }
+    machine run_eval(
+        src: @[u8], prog: @|arena|::ProgramArena, entry_id: u64,
+        psi_mod: @mutable |psi|::PsiModule, psi_buf: @mutable |psi|::PsiBuffer,
+        exec_st: @mutable |psi|::PsiExecState, host: @mutable |psi|::BuildPlanHost,
+        budget: u64, ticket: u64
+    ) -> |psi|::PsiExecResult {
+        remap_build_host_calls(src, prog, psi_mod);
+        psi_mod.entry_machine_id = entry_id;
+        let ok: bool = entry_id > 0
+            && |psi|::encode_psi_module(prog, psi_mod, psi_buf)
+            && |psi|::decode_psi_module(psi_buf, |psi|::PSI_MAX_BYTES, psi_mod);
+        transition ok {
+            true -> |psi|::run_psi_build_module(psi_mod, budget, ticket, exec_st, host),
+            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        }
+    }
+}
