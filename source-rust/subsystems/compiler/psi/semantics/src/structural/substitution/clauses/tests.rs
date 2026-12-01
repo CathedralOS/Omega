@@ -421,7 +421,7 @@ mod meaning_template_tests {
             },
         )
         .unwrap();
-        let Proposition::DeclarationIdentity(clause) = mapped else {
+        let Proposition::DeclarationIdentity(clause) = &mapped else {
             unreachable!()
         };
         let ids = clause
@@ -500,7 +500,7 @@ mod meaning_template_tests {
                 },
             )
             .unwrap();
-            let Proposition::DeclarationIdentity(clause) = mapped else {
+            let Proposition::DeclarationIdentity(clause) = &mapped else {
                 unreachable!()
             };
             assert!(clause.float_sources().any(|source| matches!(source, ScalarTerm::IeeeFloatField { version: actual, root, .. } if *actual==version && root.get()==5)));

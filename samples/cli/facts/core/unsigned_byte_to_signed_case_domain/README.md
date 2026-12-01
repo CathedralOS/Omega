@@ -2,9 +2,6 @@
 
 Fact: widening an observed u8 to an i32 payload preserves 0..255 in ByteParcel::Byte, so 255 - value remains exact through transport.
 
-Owning task: `PIPELINE-ARCHITECTURE-ENFORCEMENT`.
-Claim ticket: `e7ea8d46d21149ebabf29142d37cba24` (`Cloud six / pipeline`).
-
 The source observation supplies the byte bounds. The conversion retains the
 receiving integer carrier and its complete arithmetic qualification, with an
 integer embedding of the already observed operand. A destination annotation

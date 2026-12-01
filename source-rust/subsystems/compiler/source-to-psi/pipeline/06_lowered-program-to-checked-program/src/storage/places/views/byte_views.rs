@@ -88,15 +88,20 @@ impl<'a> Storage<'a> {
             return Ok(None);
         };
         let root_type = self.root_type(operand.source(), concerns)?;
-        let Some(Proposition::Equal(result, ScalarTerm::ByteSequencePredicate { predicate, .. })) =
-            terminal_semantics::byte_predicate_equation(
-                &observation,
-                root_type,
-                &self.module.types.structural_types,
-            )
+        let Some(mut equation) = terminal_semantics::byte_predicate_equation(
+            &observation,
+            root_type,
+            &self.module.types.structural_types,
+        ) else {
+            return Ok(None);
+        };
+        let Proposition::Equal(result, ScalarTerm::ByteSequencePredicate { predicate, .. }) =
+            &mut equation
         else {
             return Ok(None);
         };
+        let result = std::mem::replace(result, ScalarTerm::Boolean(false));
+        let predicate = *predicate;
         let actual = self.argument(&self.byte_operand_argument(operand, concerns)?, concerns)?;
         let subject = match self
             .byte_operand_predicate(references, tables, predicate, &actual, operation)

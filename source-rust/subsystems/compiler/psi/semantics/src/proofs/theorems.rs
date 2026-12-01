@@ -792,7 +792,7 @@ fn joined_premises_proof(
         })
     } else if let Ok(proof) = premise_proof(&conclusion) {
         Ok(proof)
-    } else if let Proposition::Conjunction(parts) = conclusion {
+    } else if let Proposition::Conjunction(parts) = &conclusion {
         Ok(ProofNode {
             rule: ProofRule::ConjunctionIntroduction(
                 parts
@@ -800,7 +800,7 @@ fn joined_premises_proof(
                     .map(premise_proof)
                     .collect::<Result<Vec<_>, _>>()?,
             ),
-            conclusion: Proposition::Conjunction(parts),
+            conclusion,
         })
     } else {
         Err("logical conjunction lost its complete premise roster")

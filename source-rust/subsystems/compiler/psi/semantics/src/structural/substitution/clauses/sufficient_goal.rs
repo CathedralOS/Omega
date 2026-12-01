@@ -16,11 +16,12 @@ pub fn substitute_sufficient_clause<Error: From<&'static str>>(
     if let Proposition::Conjunction(parts) = proposition {
         let mut goals = Vec::with_capacity(parts.len());
         for part in parts {
-            match substitute_sufficient_clause(part, bindings)? {
+            let mut goal = substitute_sufficient_clause(part, bindings)?;
+            match &mut goal {
                 Proposition::Truth => {}
                 Proposition::Falsehood => return Ok(Proposition::Falsehood),
-                Proposition::Conjunction(parts) => goals.extend(parts),
-                goal => goals.push(goal),
+                Proposition::Conjunction(parts) => goals.extend(std::mem::take(parts)),
+                _ => goals.push(goal),
             }
         }
         goals.sort();

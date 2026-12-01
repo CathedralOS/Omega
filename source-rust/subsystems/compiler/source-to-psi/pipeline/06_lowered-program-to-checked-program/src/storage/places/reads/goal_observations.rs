@@ -59,15 +59,19 @@ impl<'a> Storage<'a> {
                 }
                 // A storage read names the contents at the operation that captured
                 // the selector, even if the field changes before the array is used.
-                let Some(Proposition::Equal(left, right)) = self
+                let mut read_eq = self
                     .read_equation(references, tables, op)
                     .map_err(|error| refusal = Some(error))
-                    .ok()?
-                else {
+                    .ok()??;
+                let Proposition::Equal(left, right) = &mut read_eq else {
                     return None;
                 };
-                (left == ScalarTerm::value(id, row.scalar_type))
-                    .then_some(ScalarConstantOrigin::Computed(right))
+                (*left == ScalarTerm::value(id, row.scalar_type)).then(|| {
+                    ScalarConstantOrigin::Computed(std::mem::replace(
+                        right,
+                        ScalarTerm::Boolean(false),
+                    ))
+                })
             });
             if let Some(error) = refusal {
                 return Err(error);

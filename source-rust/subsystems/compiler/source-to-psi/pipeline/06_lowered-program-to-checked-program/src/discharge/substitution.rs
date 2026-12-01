@@ -329,13 +329,18 @@ pub(crate) fn substitute_goal(
         // An erased actual can make a previously scalar equality mention
         // a declaration application. Use the same typed form as authored
         // clause applications, and keep the ordinary scalar route otherwise.
-        Ok(Proposition::Equal(left, right))
-            if [&left, &right]
-                .into_iter()
-                .any(|term| matches!(term, ScalarTerm::DeclarationApplication { .. })) =>
-        {
-            terminal_codec::contract_forms::equal(left, right)
-                .map_err(|_| Unbound::Unsupported("an erased equality has no canonical form"))
+        Ok(mut substituted) => {
+            if let Proposition::Equal(left, right) = &mut substituted
+                && (matches!(left, ScalarTerm::DeclarationApplication { .. })
+                    || matches!(right, ScalarTerm::DeclarationApplication { .. }))
+            {
+                let left = std::mem::replace(left, ScalarTerm::Boolean(false));
+                let right = std::mem::replace(right, ScalarTerm::Boolean(false));
+                terminal_codec::contract_forms::equal(left, right)
+                    .map_err(|_| Unbound::Unsupported("an erased equality has no canonical form"))
+            } else {
+                Ok(substituted)
+            }
         }
         result => result,
     }
@@ -422,9 +427,15 @@ fn from_observed_parts(
         match from_observed_parts(part, bindings, observation) {
             Ok(part) if part == deciding => return Ok(deciding),
             Ok(part) if part == unit => {}
-            Ok(Proposition::Conjunction(nested)) if conjunction => kept.extend(nested),
-            Ok(Proposition::Disjunction(nested)) if !conjunction => kept.extend(nested),
-            Ok(part) => kept.push(part),
+            Ok(mut part) => match &mut part {
+                Proposition::Conjunction(nested) if conjunction => {
+                    kept.extend(std::mem::take(nested));
+                }
+                Proposition::Disjunction(nested) if !conjunction => {
+                    kept.extend(std::mem::take(nested));
+                }
+                _ => kept.push(part),
+            },
             Err(Unbound::Unproved(detail)) => {
                 unstated = unstated.or(Some(Unbound::Unproved(detail)))
             }

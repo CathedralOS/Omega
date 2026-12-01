@@ -182,10 +182,10 @@ pub(crate) fn exact_definition_bound_relation(
     let evidence = Proposition::Conjunction(vec![left_bound.clone(), right_bound.clone()]);
     let mapped = map_integer_affine_bound(&form, &evidence)
         .map_err(ProofError::IntegerAffineBoundConversion)?;
-    let Proposition::IntegerMathLessOrEqual(mapped_left, mapped_right) = mapped else {
+    let Proposition::IntegerMathLessOrEqual(mapped_left, mapped_right) = &mapped else {
         return Err(ProofError::RulePremiseMismatch(operation.mapped_label()));
     };
-    let (literal, lower) = match (&mapped_left, &mapped_right) {
+    let (literal, lower) = match (mapped_left, mapped_right) {
         (IntegerMathTerm::IntegerLiteral(literal), term) if operation.is_mapped_term(term) => {
             (literal, true)
         }

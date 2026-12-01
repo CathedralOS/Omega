@@ -1181,16 +1181,129 @@ impl Program<'_> {
             }
             (element, qualification, value.regions())
         } else {
-            let element = view.slice.element;
-            let outer = std::mem::replace(&mut self.source_scope, element.scope.clone());
-            let read: Checked<_> = (|| {
-                let value = self.value_type(machine, element.reference)?;
-                let (storage, qualification) =
-                    self.collection_element_storage(machine, element.reference, value)?;
-                Ok((storage, qualification, value.regions()))
-            })();
-            self.source_scope = outer;
-            read?
+            let mut frames = Vec::new();
+            let mut cur_application = application.clone();
+            let mut cur_identity = identity.clone();
+            let mut cur_element = view.slice.element;
+            let lexical_owner = self.lifetime_owner;
+            loop {
+                let outer = std::mem::replace(&mut self.source_scope, cur_element.scope.clone());
+                let next_view = crate::read::source_views::source_view(
+                    self.typed,
+                    self.storage_source_application(cur_element.reference),
+                    lexical_owner,
+                    machine,
+                );
+                let next_view = match next_view {
+                    Ok(v) => v,
+                    Err(err) => {
+                        self.source_scope = outer;
+                        for (_, _, _, saved_scope) in frames.into_iter().rev() {
+                            self.source_scope = saved_scope;
+                        }
+                        return Err(err);
+                    }
+                };
+                if let Some(crate::read::source_views::SourceView {
+                    source: next_application,
+                    slice: next_slice,
+                    kind:
+                        crate::read::source_views::SourceViewKind::Elements(SourceSequenceView {
+                            access: None,
+                            identity: next_identity,
+                        }),
+                }) = next_view
+                {
+                    frames.push((cur_application, cur_identity, cur_element.reference, outer));
+                    cur_application = next_application;
+                    cur_identity = next_identity;
+                    cur_element = next_slice.element;
+                    continue;
+                }
+                let inner_result: Checked<_> = (|| {
+                    let value = self.value_type(machine, cur_element.reference)?;
+                    let (storage, qualification) =
+                        self.collection_element_storage(machine, cur_element.reference, value)?;
+                    Ok((storage, qualification, value.regions()))
+                })();
+                self.source_scope = outer;
+                let mut current = match inner_result {
+                    Ok(v) => v,
+                    Err(err) => {
+                        for (.., saved_scope) in frames.into_iter().rev() {
+                            self.source_scope = saved_scope;
+                        }
+                        return Err(err);
+                    }
+                };
+                while let Some((frame_application, frame_identity, frame_el_ref, saved_scope)) =
+                    frames.pop()
+                {
+                    let (el_storage, el_qual, el_regions) = current;
+                    let frame_regions = self.intern_regions(self.region_tuple(el_regions).to_vec());
+                    let frame_shape = StorageShape::ElementView {
+                        element: el_storage,
+                        qualification: el_qual,
+                        access: None,
+                    };
+                    let frame_id = if let Some(&(_, _, _, id)) = self
+                        .element_view_records
+                        .iter()
+                        .find(|&&(k_el, k_q, k_acc, _)| {
+                            k_el == el_storage && k_q == el_qual && k_acc.is_none()
+                        }) {
+                        id
+                    } else {
+                        let c_owner = match self.storage_constant_input_owner(machine, &frame_shape)
+                        {
+                            Ok(v) => v,
+                            Err(err) => {
+                                self.source_scope = saved_scope;
+                                for (.., s) in frames.into_iter().rev() {
+                                    self.source_scope = s;
+                                }
+                                return Err(err);
+                            }
+                        };
+                        let id_text =
+                            crate::read::places::storage_identity_for_inputs(cur_identity, c_owner);
+                        let record_type = RecordType {
+                            multiplicity: crate::body::source_multiplicity(
+                                self.typed
+                                    .stored_value_multiplicity(cur_application.reference),
+                            ),
+                            cleanup: None,
+                            identity: id_text,
+                            shape: frame_shape,
+                            requires: Vec::new(),
+                            authored_layout: false,
+                            erased: Vec::new(),
+                            has_erased_lifetimes: false,
+                        };
+                        let mut src = physical_source_application(cur_application);
+                        src.constant_input_owner = c_owner;
+                        src.region_owner = self.lifetime_owner;
+                        self.push_record_row(record_type, src)
+                    };
+                    let frame_val = ValueType::Record(frame_id, Qualification::NONE, frame_regions);
+                    let next_current =
+                        self.collection_element_storage(machine, frame_el_ref, frame_val);
+                    self.source_scope = saved_scope;
+                    let (next_storage, next_qual) = match next_current {
+                        Ok(v) => v,
+                        Err(err) => {
+                            for (.., s) in frames.into_iter().rev() {
+                                self.source_scope = s;
+                            }
+                            return Err(err);
+                        }
+                    };
+                    cur_application = frame_application;
+                    cur_identity = frame_identity;
+                    current = (next_storage, next_qual, frame_val.regions());
+                }
+                break current;
+            }
         };
         tuple.extend_from_slice(self.region_tuple(element_regions));
         let regions = self.intern_regions(tuple);

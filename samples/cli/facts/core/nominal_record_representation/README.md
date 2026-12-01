@@ -2,9 +2,6 @@
 
 Fact: a declared record named string retains its nominal record representation and value >= 7 through transport, discharging value - 7 while borrowed field access preserves adjacent values.
 
-Owning task: `PIPELINE-ARCHITECTURE-ENFORCEMENT`.
-Claim ticket: `e7ea8d46d21149ebabf29142d37cba24` (`Cloud six / pipeline`).
-
 The name `string` is an ordinary nominal declaration. Text views use the actual
 slice representation. The witness keeps three `u64` fields, passes a borrowed
 record beside a second argument, returns two independently observed values,

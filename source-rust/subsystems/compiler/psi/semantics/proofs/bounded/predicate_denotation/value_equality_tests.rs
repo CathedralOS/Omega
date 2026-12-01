@@ -496,11 +496,11 @@ fn concatenated_live_length_sum_uses_only_cited_integer_equations() {
         equations[1].clone(),
     ];
     let transported = check_value_equality_denotation(&context, &goal, &wrapped).unwrap();
-    let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Add(left, _), _) = transported else {
+    let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Add(left, _), _) = &transported else {
         panic!("exact mathematical sum")
     };
     assert_eq!(
-        *left,
+        **left,
         IntegerMathTerm::embed(sum(value(3), literal(1))).unwrap(),
     );
 }
@@ -729,15 +729,15 @@ fn literal_ieee_comparison_keeps_its_predicate_without_deciding_truth() {
             left,
             right,
             ..
-        } = goal.clone()
+        } = &goal
         else {
             unreachable!()
         };
         let complement = Proposition::ScalarIeeeFloatComparison {
             kind: kind.negated(),
-            format,
-            left,
-            right,
+            format: *format,
+            left: left.clone(),
+            right: right.clone(),
         };
         assert_eq!(
             super::check_predicate_denotations(&context, &negation, &[], &[])

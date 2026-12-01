@@ -51,9 +51,12 @@ pub(crate) fn derive(
         ),
         _ => return None,
     };
-    if let Some(Proposition::IntegerMathLessOrEqual(left, right)) =
-        proof_admission::lift_exact_integer_order(&premise.conclusion)
+    if let Some(mut lifted) = proof_admission::lift_exact_integer_order(&premise.conclusion)
+        && let Proposition::IntegerMathLessOrEqual(left, right) = &mut lifted
     {
+        let zero = IntegerMathTerm::literal(semantic_vocabulary::IntegerValue::Unsigned(0));
+        let left = std::mem::replace(left, zero.clone());
+        let right = std::mem::replace(right, zero);
         relation = replace_endpoint(context, relation, left, 0)?;
         relation = replace_endpoint(context, relation, right, 1)?;
     }

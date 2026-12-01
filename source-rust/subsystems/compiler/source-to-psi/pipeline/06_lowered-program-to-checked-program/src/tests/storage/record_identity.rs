@@ -508,7 +508,7 @@ fn records_with_reference_view_atomic_or_erased_fields_refuse_at_the_unproved_fi
             .iter()
             .find(|(_, row)| matches!(row.kind, ObligationKind::NormalGuarantee { .. }))
             .expect("NormalGuarantee obligation");
-        let Proposition::DeclarationIdentity(goal) = crate::goal(
+        let goal_prop = crate::goal(
             &elaboration.module,
             lowered,
             (&storage, &mut references),
@@ -519,7 +519,8 @@ fn records_with_reference_view_atomic_or_erased_fields_refuse_at_the_unproved_fi
             &prepared_machine.types,
             &prepared_machine.ranking_bindings,
         )
-        .unwrap() else {
+        .unwrap();
+        let Proposition::DeclarationIdentity(goal) = &goal_prop else {
             panic!("expected DeclarationIdentity goal");
         };
         let Err(refused) = crate::equality::discharge(
@@ -530,7 +531,7 @@ fn records_with_reference_view_atomic_or_erased_fields_refuse_at_the_unproved_fi
             &storage,
             row.created_at,
             obligation,
-            &goal,
+            goal,
             &[],
             None,
             &mut storage.at_entry(&mut references, tables),

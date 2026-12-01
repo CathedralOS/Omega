@@ -399,7 +399,7 @@ mod meaning_unification_tests {
             .unwrap(),
         ));
         let mapped = transport.proposition(&graph).unwrap();
-        let Proposition::FloatIntegerConversion(mapped) = mapped else {
+        let Proposition::FloatIntegerConversion(mapped) = &mapped else {
             unreachable!()
         };
         assert_eq!(

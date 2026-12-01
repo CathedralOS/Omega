@@ -190,12 +190,13 @@ pub(crate) fn check<'a>(
         let mut failed = Vec::new();
         let mut will_weaken: Vec<BlockId> = Vec::new();
         let want_diagnose = decided.is_some();
+        let truth = Proposition::Truth;
         let can_weaken_target = |tables: &MachineTables, target: BlockId| {
             predicate_row(tables, target).is_some_and(|row| {
                 let required = declared
                     .iter()
                     .find(|(block, _)| *block == target)
-                    .map_or(&Proposition::Truth, |(_, predicate)| predicate);
+                    .map_or(&truth, |(_, predicate)| predicate);
                 tables
                     .knowledge
                     .get(row)

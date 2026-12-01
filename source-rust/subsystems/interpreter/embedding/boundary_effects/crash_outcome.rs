@@ -19,13 +19,14 @@ pub fn validate_boundary_crash_outcome(
     arguments: &[ScalarTerm],
     cause: CrashCause,
 ) -> Result<(), BoundaryCrashOutcomeError> {
+    let truth = Proposition::Truth;
     closed_predicates::check_predicate_evaluation_size(
         boundary
             .crash_routes
             .iter()
             .flat_map(|bucket| &bucket.alternatives)
             .map(|guard| match guard {
-                CrashRouteGuard::Truth => &Proposition::Truth,
+                CrashRouteGuard::Truth => &truth,
                 CrashRouteGuard::Predicate(predicate) => predicate.proposition(),
             }),
     )

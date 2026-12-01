@@ -150,18 +150,36 @@ pub(in crate::read) enum ResultTerm {
 
 /// Integer order has an ordered complement. Other propositions can express
 /// negation by implication to false, including unordered IEEE comparisons.
-fn negated(clause: Proposition) -> Proposition {
-    match clause {
-        Proposition::LessThan(left, right) => Proposition::LessOrEqual(right, left),
-        Proposition::LessOrEqual(left, right) => Proposition::LessThan(right, left),
+fn negated(mut clause: Proposition) -> Proposition {
+    match &mut clause {
+        Proposition::LessThan(left, right) => {
+            let left = std::mem::replace(left, ScalarTerm::Boolean(false));
+            let right = std::mem::replace(right, ScalarTerm::Boolean(false));
+            Proposition::LessOrEqual(right, left)
+        }
+        Proposition::LessOrEqual(left, right) => {
+            let left = std::mem::replace(left, ScalarTerm::Boolean(false));
+            let right = std::mem::replace(right, ScalarTerm::Boolean(false));
+            Proposition::LessThan(right, left)
+        }
         Proposition::IntegerMathLessThan(left, right) => {
+            let zero = semantic_vocabulary::IntegerMathTerm::literal(
+                semantic_vocabulary::IntegerValue::Unsigned(0),
+            );
+            let left = std::mem::replace(left, zero.clone());
+            let right = std::mem::replace(right, zero);
             Proposition::IntegerMathLessOrEqual(right, left)
         }
         Proposition::IntegerMathLessOrEqual(left, right) => {
+            let zero = semantic_vocabulary::IntegerMathTerm::literal(
+                semantic_vocabulary::IntegerValue::Unsigned(0),
+            );
+            let left = std::mem::replace(left, zero.clone());
+            let right = std::mem::replace(right, zero);
             Proposition::IntegerMathLessThan(right, left)
         }
-        premise => Proposition::Implication {
-            premise: Box::new(premise),
+        _ => Proposition::Implication {
+            premise: Box::new(clause),
             conclusion: Box::new(Proposition::Falsehood),
         },
     }

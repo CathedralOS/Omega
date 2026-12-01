@@ -95,3 +95,79 @@ fn parses_deeply_nested_types_and_expressions_on_the_default_main_stack() {
         "expected depth diagnostic on default main stack, got: {stderr}"
     );
 }
+
+#[test]
+fn compiles_and_runs_deeply_nested_source_and_diagnostics_on_ordinary_worker_stacks() {
+    let dir = TemporaryDirectory::create("compile-deep-ordinary-stack", false).unwrap();
+    let run_omega = |args: &[&str], path: &std::path::Path| {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(args)
+            .arg(path)
+            .output()
+            .unwrap()
+    };
+
+    let deep_type = dir.path().join("deep_type.omg");
+    let nested_type = format!("{}u8{}", "[".repeat(1000), "]".repeat(1000));
+    fs::write(
+        &deep_type,
+        format!("data Deep {{ value: {nested_type} }}\nmachine main() {{}}\n"),
+    )
+    .unwrap();
+    let out = run_omega(&["--check"], &deep_type);
+    assert!(
+        out.status.success(),
+        "1,000-level nested type must check on ordinary worker stack: {out:?}"
+    );
+    let out = run_omega(&["run"], &deep_type);
+    assert!(
+        out.status.success(),
+        "1,000-level nested type must run in Psi on ordinary worker stack: {out:?}"
+    );
+
+    let deep_add = dir.path().join("deep_add.omg");
+    let mut nested_add = String::from("0");
+    for _ in 0..1000 {
+        nested_add = format!("({nested_add} + 1)");
+    }
+    fs::write(
+        &deep_add,
+        format!("machine main() {{\n    let x: u64 = {nested_add};\n}}\n"),
+    )
+    .unwrap();
+    let out = run_omega(&["run"], &deep_add);
+    assert!(
+        out.status.success(),
+        "1,000-level nested arithmetic must compile and run on ordinary worker stack: {out:?}"
+    );
+
+    let too_deep_expr = dir.path().join("too_deep_expr.omg");
+    let bad_expr = format!("{}1{}", "(".repeat(1030), ")".repeat(1030));
+    fs::write(
+        &too_deep_expr,
+        format!("machine main() {{\n    let x: u64 = {bad_expr};\n}}\n"),
+    )
+    .unwrap();
+    let out = run_omega(&["--check"], &too_deep_expr);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("nesting is too deep"),
+        "expected depth diagnostic for deep expression, got: {stderr}"
+    );
+
+    let too_deep_type = dir.path().join("too_deep_type.omg");
+    let bad_type = format!("{}u8{}", "[".repeat(1030), "]".repeat(1030));
+    fs::write(
+        &too_deep_type,
+        format!("data TooDeep {{ value: {bad_type} }}\nmachine main() {{}}\n"),
+    )
+    .unwrap();
+    let out = run_omega(&["--check"], &too_deep_type);
+    assert_eq!(out.status.code(), Some(1), "{out:?}");
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.contains("nesting is too deep"),
+        "expected depth diagnostic for deep type, got: {stderr}"
+    );
+}

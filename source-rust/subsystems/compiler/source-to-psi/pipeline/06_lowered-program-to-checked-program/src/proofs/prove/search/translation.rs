@@ -563,11 +563,13 @@ impl<'a> Prover<'a> {
         let Proposition::Equal(goal_left, goal_right) = goal else {
             return None;
         };
-        let Some(Proposition::IntegerMathEqual(first, second)) =
-            proof_admission::lift_fixed_integer_relation(goal)
-        else {
+        let mut lifted = proof_admission::lift_fixed_integer_relation(goal)?;
+        let Proposition::IntegerMathEqual(first, second) = &mut lifted else {
             return None;
         };
+        let zero = IntegerMathTerm::literal(semantic_vocabulary::IntegerValue::Unsigned(0));
+        let first = std::mem::replace(first, zero.clone());
+        let second = std::mem::replace(second, zero);
         let equations: Vec<usize> = (0..self.facts.len())
             .filter(|&index| {
                 matches!(

@@ -257,14 +257,21 @@ impl Program<'_> {
                 }
             }));
         }
-        let ClauseTerm::Proposition(Proposition::DeclarationIdentity(mut identity)) =
-            self.clause_term(id, scope, applied, ClauseUse::Proposition)?
-        else {
+        let mut term = self.clause_term(id, scope, applied, ClauseUse::Proposition)?;
+        let ClauseTerm::Proposition(Proposition::DeclarationIdentity(identity)) = &mut term else {
             return Err(refuse_at(
                 id,
                 Unserved::Contract("applied comparison is not a Boolean result"),
             ));
         };
+        let mut identity = std::mem::replace(
+            identity,
+            semantic_vocabulary::ClauseIdentity {
+                values: Vec::new(),
+                left: 0,
+                right: 0,
+            },
+        );
         let stated_term = match other {
             Ok(literal) => ScalarTerm::Boolean(literal == (comparison == BinaryOperator::Equal)),
             Err(other) => match self.clause_term(

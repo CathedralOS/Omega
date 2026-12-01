@@ -23,7 +23,106 @@ use symbols::SymbolHandle;
 use syntax::types::TypeReferenceNode;
 use syntax_trees::{self as syntax, SyntaxTrees};
 
+fn peel_plain_wrapper(
+    syntax_trees: &SyntaxTrees,
+    handle: syntax::types::TypeReferenceHandle,
+) -> Option<syntax::types::TypeReferenceHandle> {
+    let refs = syntax_type_references(syntax_trees);
+    if syntax_trees
+        .type_references
+        .type_alias_applications(handle)
+        .next()
+        .is_some()
+        || refs.const_argument_normalization(handle).is_some()
+        || refs.generic_application_origin(handle).is_valid()
+        || refs.pending_const_arguments(handle).next().is_some()
+    {
+        return None;
+    }
+    match syntax_trees.type_references.type_reference(handle) {
+        TypeReferenceNode::Reference { referee, .. } => Some(*referee),
+        TypeReferenceNode::Constrained { base_type, .. } => Some(*base_type),
+        TypeReferenceNode::FixedArray { element_type, .. } => Some(*element_type),
+        TypeReferenceNode::Slice { element_type } => Some(*element_type),
+        _ => None,
+    }
+}
+
 pub(crate) fn lower_type_reference_handle(
+    lowerer: &mut Lowerer,
+    syntax_trees: &SyntaxTrees,
+    type_reference: syntax::types::TypeReferenceHandle,
+) -> Result<TypeReference, Diagnostic> {
+    let mut wrappers = Vec::new();
+    let mut current = type_reference;
+    while let Some(child) = peel_plain_wrapper(syntax_trees, current) {
+        if !lowerer.structural_type_equations_pending {
+            crate::declarations::generic_data::validate_materialized_type_equations(
+                syntax_trees,
+                current,
+                lowerer.constant_selection.as_ref(),
+            )?;
+        }
+        wrappers.push(current);
+        current = child;
+    }
+    let mut lowered = lower_type_reference_handle_single(lowerer, syntax_trees, current)?;
+    while let Some(wrapper) = wrappers.pop() {
+        let child = lowerer.declaration_child_type_references().append(lowered);
+        lowered = match syntax_trees.type_references.type_reference(wrapper) {
+            TypeReferenceNode::Reference {
+                access, lifetime, ..
+            } => TypeReference::Reference(ReferenceTypeReference {
+                storage: ReferenceTypeReferenceStorage {
+                    supplied_operand_owner: Default::default(),
+                    referee: child,
+                    access: *access,
+                    lifetime: lifetime.as_ref().map(|name| lower_name(syntax_trees, name)),
+                },
+            }),
+            TypeReferenceNode::Constrained { constraints, .. } => {
+                TypeReference::Constrained(ConstrainedTypeReference {
+                    storage: ConstrainedTypeReferenceStorage {
+                        supplied_operand_owner: Default::default(),
+                        base_type: child,
+                        constraints: lower_type_constraint_handles(
+                            lowerer,
+                            syntax_trees,
+                            *constraints,
+                        )?,
+                    },
+                })
+            }
+            TypeReferenceNode::FixedArray { length, .. } => {
+                TypeReference::FixedArray(FixedArrayTypeReference {
+                    storage: FixedArrayTypeReferenceStorage {
+                        supplied_operand_owner: Default::default(),
+                        element_type: child,
+                        length: lower_fixed_array_length(lowerer, syntax_trees, length)?,
+                    },
+                })
+            }
+            TypeReferenceNode::Slice { .. } => TypeReference::Slice(SliceTypeReference {
+                storage: SliceTypeReferenceStorage {
+                    supplied_operand_owner: Default::default(),
+                    element_type: child,
+                },
+            }),
+            _ => unreachable!("peel_plain_wrapper only records single-child type wrappers"),
+        };
+        let input = syntax_type_references(syntax_trees)
+            .supplied_operand_owner(wrapper)
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+            })?;
+        let owner = crate::lowering::operand_owners::retain(lowerer, input);
+        lowered.retain_supplied_operand_owner(owner);
+    }
+    Ok(lowered)
+}
+
+fn lower_type_reference_handle_single(
     lowerer: &mut Lowerer,
     syntax_trees: &SyntaxTrees,
     type_reference: syntax::types::TypeReferenceHandle,

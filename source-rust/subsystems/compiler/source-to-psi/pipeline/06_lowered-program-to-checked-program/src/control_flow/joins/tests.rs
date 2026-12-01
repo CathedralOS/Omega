@@ -41,10 +41,10 @@ fn retained_connectives_store_their_distinct_operands() {
         };
         let candidates = [second.clone(), unit, first.clone(), second.clone()];
         let parts = candidates.iter().cycle().take(4096).cloned().collect();
-        let result = connective(parts, conjunction);
-        let retained = match (conjunction, result) {
+        let mut result = connective(parts, conjunction);
+        let retained = match (conjunction, &mut result) {
             (true, Proposition::Conjunction(parts)) | (false, Proposition::Disjunction(parts)) => {
-                parts
+                std::mem::take(parts)
             }
             _ => panic!("two distinct operands must retain their connective"),
         };

@@ -394,12 +394,14 @@ pub(crate) fn fit_inferred_predicate(
     let mut common = Vec::new();
     let mut disjunctions = Vec::new();
     let mut pending = vec![inferred];
-    while let Some(part) = pending.pop() {
-        match part {
-            Proposition::Conjunction(parts) => pending.extend(parts.into_iter().rev()),
+    while let Some(mut part) = pending.pop() {
+        match &mut part {
+            Proposition::Conjunction(parts) => {
+                pending.extend(std::mem::take(parts).into_iter().rev())
+            }
             Proposition::Truth => {}
-            disj @ Proposition::Disjunction(_) => disjunctions.push(disj),
-            other => common.push(other),
+            Proposition::Disjunction(_) => disjunctions.push(part),
+            _ => common.push(part),
         }
     }
     // Budget check for a slice of conjuncts plus two sentinel nodes to account

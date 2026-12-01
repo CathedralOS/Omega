@@ -151,11 +151,14 @@ impl<'a> Prover<'a> {
         preferred: Option<&IntegerMathTerm>,
     ) -> Result<(Result<ProofNode, Unproven>, Option<ProofNode>), Unproven> {
         if let IntegerMathTerm::Embed(scalar) = term {
-            let Some(Proposition::IntegerMathLessOrEqual(expanded, _)) = lift_exact_integer_order(
-                &Proposition::LessOrEqual(scalar.as_ref().clone(), scalar.as_ref().clone()),
-            ) else {
+            let lifted = lift_exact_integer_order(&Proposition::LessOrEqual(
+                scalar.as_ref().clone(),
+                scalar.as_ref().clone(),
+            ));
+            let Some(Proposition::IntegerMathLessOrEqual(expanded, _)) = &lifted else {
                 return Err("embedded arithmetic is not exact integer arithmetic");
             };
+            let expanded = expanded.clone();
             if &expanded == term {
                 return Err("embedded arithmetic does not expand");
             }

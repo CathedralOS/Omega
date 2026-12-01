@@ -128,9 +128,11 @@ impl<'a> Prover<'a> {
             {
                 continue;
             }
-            let Proposition::Equal(left, right) = fact.proposition().clone() else {
+            let Proposition::Equal(left, right) = fact.proposition() else {
                 unreachable!("only a literal equality reaches this candidate");
             };
+            let left = left.clone();
+            let right = right.clone();
             let forward = Proposition::LessOrEqual(left.clone(), right.clone());
             if let Some(refuted) = self.refute(
                 &forward,

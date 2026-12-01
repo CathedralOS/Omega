@@ -276,7 +276,7 @@ mod tests {
         let machine = MachineId::new(1).unwrap();
         let mut roster = values(scalar);
         let mapped = substitute(&clause, &actuals, &roster, machine).unwrap();
-        let Proposition::DeclarationIdentity(mapped) = mapped else {
+        let Proposition::DeclarationIdentity(mapped) = &mapped else {
             unreachable!()
         };
         assert_eq!(

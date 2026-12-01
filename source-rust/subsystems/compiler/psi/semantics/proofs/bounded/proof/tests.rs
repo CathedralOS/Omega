@@ -365,13 +365,14 @@ fn exact_citations_still_require_formed_headers_and_existing_indices() {
         } else {
             assumption_proof(Proposition::Truth, 1)
         };
+        let truth_prop = Proposition::Truth;
         let assumptions = if is_axiom {
             &[][..]
         } else {
-            from_ref(&Proposition::Truth)
+            from_ref(&truth_prop)
         };
         let axioms = if is_axiom {
-            from_ref(&Proposition::Truth)
+            from_ref(&truth_prop)
         } else {
             &[][..]
         };

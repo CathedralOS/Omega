@@ -1,5 +1,55 @@
 use super::Proposition;
 
+impl Drop for Proposition {
+    fn drop(&mut self) {
+        fn take_children(node: &mut Proposition, pending: &mut Vec<Proposition>) {
+            match node {
+                Proposition::Conjunction(items) | Proposition::Disjunction(items) => {
+                    pending.extend(std::mem::take(items));
+                }
+                Proposition::Implication {
+                    premise,
+                    conclusion,
+                } => {
+                    pending.push(std::mem::replace(premise.as_mut(), Proposition::Truth));
+                    pending.push(std::mem::replace(conclusion.as_mut(), Proposition::Truth));
+                }
+                Proposition::IsMere(inner)
+                | Proposition::Squash(inner)
+                | Proposition::Boxed(inner)
+                | Proposition::Universal { body: inner, .. } => {
+                    pending.push(std::mem::replace(inner.as_mut(), Proposition::Truth));
+                }
+                Proposition::Truth
+                | Proposition::Falsehood
+                | Proposition::Atom(_)
+                | Proposition::Equal(_, _)
+                | Proposition::LessThan(_, _)
+                | Proposition::LessOrEqual(_, _)
+                | Proposition::IntegerMathEqual(_, _)
+                | Proposition::IntegerMathLessThan(_, _)
+                | Proposition::IntegerMathLessOrEqual(_, _)
+                | Proposition::IeeeFloatComparison { .. }
+                | Proposition::ScalarIeeeFloatComparison { .. }
+                | Proposition::StructuralCaseMembership { .. }
+                | Proposition::ContentConservation(_)
+                | Proposition::FloatIntegerConversion(_)
+                | Proposition::IeeeFloatIntegerExact { .. }
+                | Proposition::IntegerIeeeFloatExact { .. }
+                | Proposition::DeclarationIdentity(_)
+                | Proposition::PortWritten { .. }
+                | Proposition::ModelSpecificWritten { .. } => {}
+            }
+        }
+
+        let mut pending = Vec::new();
+        take_children(self, &mut pending);
+        while let Some(mut node) = pending.pop() {
+            take_children(&mut node, &mut pending);
+        }
+    }
+}
+
 enum CloneWork<'source> {
     Enter(&'source Proposition),
     Conjunction(usize),

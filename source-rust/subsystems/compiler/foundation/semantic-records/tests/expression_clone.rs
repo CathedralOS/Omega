@@ -38,23 +38,24 @@ fn cloning_a_deep_arithmetic_premise_preserves_every_operand() {
         let copy = original.clone();
         // Consume one level at a time so this tests copying independently of
         // the Rust stack used to compare, format or drop a tree.
-        for premise in [original, copy] {
-            let Proposition::Equal(mut sum, other) = premise else {
+        for mut premise in [original, copy] {
+            let Proposition::Equal(sum_slot, other) = &mut premise else {
                 panic!("expected equality")
             };
-            assert_eq!(other, literal(7));
+            assert_eq!(*other, literal(7));
+            let mut sum = std::mem::replace(sum_slot, ScalarTerm::Boolean(false));
             for n in (1..=DEPTH).rev() {
                 let ScalarTerm::ExactIntegerAdd {
                     scalar_type,
                     left,
                     right,
-                } = sum
+                } = &mut sum
                 else {
                     panic!("expected addition")
                 };
-                assert_eq!(scalar_type, integer());
-                assert_eq!(*right, literal(n));
-                sum = *left;
+                assert_eq!(*scalar_type, integer());
+                assert_eq!(right.as_ref(), &literal(n));
+                sum = std::mem::replace(left.as_mut(), ScalarTerm::Boolean(false));
             }
             assert_eq!(sum, literal(0));
         }
@@ -98,25 +99,25 @@ fn cloning_mathematical_terms_and_indexed_reads_preserves_nested_operands() {
             for _ in 0..DEPTH {
                 let ScalarTerm::StructuralRead {
                     root: place,
-                    mut path,
+                    path,
                     scalar_type,
-                } = read
+                } = &mut read
                 else {
                     panic!("expected an indexed read")
                 };
-                assert_eq!(place, root);
-                assert_eq!(scalar_type, ScalarType::Integer(integer()));
-                let Some(ScalarReadProjection::Index(child)) = path.pop() else {
+                assert_eq!(*place, root);
+                assert_eq!(*scalar_type, ScalarType::Integer(integer()));
+                let Some(ScalarReadProjection::Index(mut child)) = path.pop() else {
                     panic!("expected the nested index")
                 };
                 assert_eq!(
-                    path,
+                    path.as_slice(),
                     [
                         ScalarReadProjection::Index(Box::new(literal(2))),
                         ScalarReadProjection::Referent
                     ]
                 );
-                read = *child;
+                read = std::mem::replace(child.as_mut(), ScalarTerm::Boolean(false));
             }
             assert_eq!(read, literal(5));
         }
@@ -137,41 +138,6 @@ fn hash_of(value: &impl std::hash::Hash) -> u64 {
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     value.hash(&mut hasher);
     hasher.finish()
-}
-
-fn dismantle_scalar_adds(mut term: ScalarTerm) {
-    while let ScalarTerm::ExactIntegerAdd { left, .. } = term {
-        term = *left;
-    }
-}
-
-fn dismantle_indexed_reads(mut term: ScalarTerm) {
-    while let ScalarTerm::StructuralRead { mut path, .. } = term {
-        match path.pop() {
-            Some(ScalarReadProjection::Index(child)) => term = *child,
-            _ => break,
-        }
-    }
-}
-
-fn dismantle_math_subtracts(mut term: IntegerMathTerm) {
-    let zero = || IntegerMathTerm::literal(IntegerValue::Unsigned(0));
-    while let IntegerMathTerm::Subtract(_, right) = &mut term {
-        term = std::mem::replace(right.as_mut(), zero());
-    }
-    if let IntegerMathTerm::Embed(scalar) = &mut term {
-        dismantle_indexed_reads(std::mem::replace(scalar.as_mut(), literal(0)));
-    }
-}
-
-fn dismantle_implications(mut prop: Proposition) {
-    while let Proposition::Implication { conclusion, .. } = prop {
-        prop = *conclusion;
-    }
-    if let Proposition::Equal(left, right) = prop {
-        dismantle_scalar_adds(left);
-        dismantle_scalar_adds(right);
-    }
 }
 
 #[test]
@@ -197,9 +163,9 @@ fn deep_scalar_terms_compare_order_and_hash_on_one_megabyte_stack() {
         assert_eq!(a.cmp(&c), std::cmp::Ordering::Less);
         assert_eq!(c.cmp(&a), std::cmp::Ordering::Greater);
         assert_eq!(hash_of(&a), hash_of(&b));
-        dismantle_scalar_adds(a);
-        dismantle_scalar_adds(b);
-        dismantle_scalar_adds(c);
+        drop(a);
+        drop(b);
+        drop(c);
 
         let root = PlaceId::new(1).unwrap();
         let build_read = |seed: u64| {
@@ -225,9 +191,9 @@ fn deep_scalar_terms_compare_order_and_hash_on_one_megabyte_stack() {
         assert_eq!(r1.cmp(&r3), std::cmp::Ordering::Less);
         assert_eq!(r3.cmp(&r1), std::cmp::Ordering::Greater);
         assert_eq!(hash_of(&r1), hash_of(&r2));
-        dismantle_indexed_reads(r1);
-        dismantle_indexed_reads(r2);
-        dismantle_indexed_reads(r3);
+        drop(r1);
+        drop(r2);
+        drop(r3);
     });
 }
 
@@ -260,9 +226,9 @@ fn deep_integer_math_terms_compare_order_and_hash_on_one_megabyte_stack() {
         assert_eq!(m1.cmp(&m3), std::cmp::Ordering::Less);
         assert_eq!(m3.cmp(&m1), std::cmp::Ordering::Greater);
         assert_eq!(hash_of(&m1), hash_of(&m2));
-        dismantle_math_subtracts(m1);
-        dismantle_math_subtracts(m2);
-        dismantle_math_subtracts(m3);
+        drop(m1);
+        drop(m2);
+        drop(m3);
     });
 }
 
@@ -296,9 +262,9 @@ fn deep_propositions_order_and_hash_on_one_megabyte_stack() {
         assert_eq!(p1.cmp(&p3), std::cmp::Ordering::Less);
         assert_eq!(p3.cmp(&p1), std::cmp::Ordering::Greater);
         assert_eq!(hash_of(&p1), hash_of(&p2));
-        dismantle_implications(p1);
-        dismantle_implications(p2);
-        dismantle_implications(p3);
+        drop(p1);
+        drop(p2);
+        drop(p3);
     });
 }
 
