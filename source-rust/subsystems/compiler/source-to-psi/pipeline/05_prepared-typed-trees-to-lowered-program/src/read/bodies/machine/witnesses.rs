@@ -492,6 +492,7 @@ impl<'t> Program<'t> {
                     scope: program.scope.clone(),
                     source_scope: program.source_scope.clone(),
                     const_scope: Vec::new(),
+                    signature_lifetimes: Some(declared.symbol),
                     ..Default::default()
                 },
             })

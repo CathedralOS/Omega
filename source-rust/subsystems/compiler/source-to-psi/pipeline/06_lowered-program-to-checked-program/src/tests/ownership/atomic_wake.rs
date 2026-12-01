@@ -84,7 +84,7 @@ machine has_observation(wake: @TimerRootWakeState, expected: u64) -> bool {
     }
 }
 
-machine build_entry() crashes Trap {
+machine build_entry() crashes? Trap {
     let mutable storage: WakeStorage;
     storage.before = 101;
     storage.after = 103;
@@ -105,7 +105,7 @@ machine build_entry() crashes Trap {
         _ -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -127,7 +127,7 @@ fn projected_atomic_events_return_prior_bits_and_keep_neighbor_storage() {
         let prior: u32 = cell.pending.fetch_and(0, Receive);
         prior
     }
-    machine build_entry() crashes Trap {
+    machine build_entry() crashes? Trap {
         let mutable cell: Cell;
         cell.before = 101;
         cell.after = 103;
@@ -146,7 +146,7 @@ fn projected_atomic_events_return_prior_bits_and_keep_neighbor_storage() {
             _ -> wrong()
         }
         machine done() {}
-        machine wrong() { crash Trap; }
+        machine wrong() crashes Trap { crash Trap; }
     }
     "#,
     );
@@ -253,7 +253,7 @@ fn computed_subject_is_evaluated_once_and_transfers_its_owned_payload() {
         machine take(counter: @mutable Counter) -> Owner requires counter.value < 2 {
             match make(counter) { Reply::Ready { owner } -> owner }
         }
-        machine build_entry() crashes Trap {
+        machine build_entry() crashes? Trap {
             let mutable counter: Counter;
             let result: Owner = take(@mutable counter);
             transition counter.value == 1 && result.value == 97 {
@@ -261,7 +261,7 @@ fn computed_subject_is_evaluated_once_and_transfers_its_owned_payload() {
                 _ -> wrong()
             }
             machine done() {}
-            machine wrong() { crash Trap; }
+            machine wrong() crashes Trap { crash Trap; }
         }
     "#,
     );
@@ -291,11 +291,11 @@ fn computed_subject_is_retired_on_a_normal_value_continuation() {
         data Owner { value: u64; }
         data Reply { case Ready(owner: Owner); }
         machine make() -> Reply { Reply::Ready { owner: Owner { value: 97 } } }
-        machine build_entry() crashes Trap {
+        machine build_entry() crashes? Trap {
             let result: Owner = match make() { Reply::Ready { owner } -> owner };
             transition result.value == 97 { true -> done(), _ -> wrong() }
             machine done() {}
-            machine wrong() { crash Trap; }
+            machine wrong() crashes Trap { crash Trap; }
         }
     "#,
     );
@@ -307,18 +307,18 @@ fn computed_subject_is_retired_on_a_real_backedge() {
         r#"
         data Reply { case Ready(value: u32); }
         machine make(value: u32) -> Reply { Reply::Ready { value: value } }
-        machine walk(input: u32) -> u32 {
+        machine walk(input: u32) -> u32 terminates? {
             match make(input) { Reply::Ready { value } -> step(value) }
-            machine step(value: u32) -> u32 {
+            machine step(value: u32) -> u32 terminates? {
                 transition value < 2 { true -> walk(value + 1), _ -> done(value) }
                 machine done(value: u32) -> u32 { value }
             }
         }
-        machine build_entry() crashes Trap {
+        machine build_entry() terminates? crashes? Trap {
             let result: u32 = walk(0);
             transition result == 2 { true -> done(), _ -> wrong() }
             machine done() {}
-            machine wrong() { crash Trap; }
+            machine wrong() crashes Trap { crash Trap; }
         }
     "#,
     );

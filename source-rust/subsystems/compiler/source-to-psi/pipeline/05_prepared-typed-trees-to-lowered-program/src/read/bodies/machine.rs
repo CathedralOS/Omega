@@ -181,6 +181,10 @@ pub(crate) struct MachineContext {
         crate::read::carriers::CarrierFacts,
     )>,
     pub(in crate::read) synthetic_width_binders: usize,
+    /// When a requirement row is keyed by a binder or member symbol (`Chosen::hand`),
+    /// its signature's declared and elided lifetimes still belong to `declared.symbol`
+    /// (`Handoff::hand`).
+    pub(in crate::read) signature_lifetimes: Option<SymbolHandle>,
 }
 
 #[derive(Default)]

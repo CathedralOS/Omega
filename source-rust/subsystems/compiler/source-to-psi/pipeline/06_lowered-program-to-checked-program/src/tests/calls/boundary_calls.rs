@@ -61,11 +61,54 @@ fn try_typed_in_package(
         .tokenize()
         .unwrap();
     crate::frontend_fixture::parse(&mut syntax, indexing_source, &indexing_tokens).unwrap();
+    let core_root = std::path::PathBuf::from("core");
+    let has_numeric_policy = text.contains("numeric_policy");
+    if has_numeric_policy {
+        for (rel, core_text) in [
+            (
+                "integer/integer.omg",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/integer/integer.omg"
+                )),
+            ),
+            (
+                "numeric_policy/numeric_policy.omg",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/numeric_policy/numeric_policy.omg"
+                )),
+            ),
+        ] {
+            let core_source = sources
+                .add_checked_instance(
+                    core_root.join(rel),
+                    core_text,
+                    core_root.clone(),
+                    None,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Product,
+                )
+                .source_id;
+            let core_tokens = crate::frontend_fixture::Lexer::new(core_text)
+                .tokenize()
+                .unwrap();
+            crate::frontend_fixture::parse(&mut syntax, core_source, &core_tokens).unwrap();
+        }
+    }
+    let top_level_bindings = if has_numeric_policy {
+        crate::resolution::test_support::fixture_local_and_core_imports(
+            &syntax, &sources, &core_root,
+        )
+    } else {
+        Vec::new()
+    };
     let resolved =
         crate::resolution::test_support::resolve_complete(crate::resolution::ResolutionRequest {
             syntax,
             sources: Some(Arc::new(sources)),
-            top_level_bindings: Vec::new(),
+            top_level_bindings,
             retained_base: None,
         })
         .unwrap();

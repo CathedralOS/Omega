@@ -440,19 +440,44 @@ machine entry(action: Action, left: @[u8], right: @[u8], count: @mutable u64) {
         );
     }
     let mut checked_envelopes = 0;
-    for verdict in &accepted {
-        let Ok(RouteVerdict::Accepted(accepted)) = verdict else {
-            continue;
-        };
-        let Some((requirement, _)) = accepted
-            .elaboration
+    let typed = crate::tests::boundary_calls::typed(source);
+    let prepared = crate::prepare_fixture(typed);
+    let entry = crate::tests::boundary_calls::entry(prepared.trees());
+    let fresh_forms = crate::lowering::prepare_compilation(
+        &prepared,
+        crate::lowering::Compilation {
+            calling: None,
+            providers: None,
+            declaration_metadata: &[],
+            entries: &[entry],
+            subjects: &[],
+            purpose: source_provenance::DependencyScope::Product,
+            selected: &[],
+            bindings: &[],
+            supplies: &[],
+        },
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .expect("fixture must lower to checker input")
+    .program;
+    let terminal_check_tables::compilation::TerminalCompilation::Prepared(fresh) = fresh_forms
+    else {
+        panic!("expected prepared compilation for envelope forgery check");
+    };
+    for form in fresh.closure.into_iter().chain(
+        fresh
+            .forms
+            .into_iter()
+            .flat_map(|generic| generic.forms.into_iter().flatten()),
+    ) {
+        let Some((requirement, _)) = form
             .requirement_ceilings
             .iter()
             .find(|(_, ceiling)| ceiling.envelope.is_some())
         else {
             continue;
         };
-        let mut forged = accepted.elaboration.clone();
+        let mut forged = form;
         let envelope = forged
             .requirement_ceilings
             .get_mut(requirement)

@@ -10,5 +10,5 @@ machine main() crashes? Trap {
         true -> consume(old, owner),
         false -> bad()
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

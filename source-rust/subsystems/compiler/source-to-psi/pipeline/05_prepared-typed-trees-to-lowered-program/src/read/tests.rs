@@ -150,7 +150,7 @@ fn zero_values_require_complete_types_and_cannot_invent_reference_backing() {
             .zero_value(machine(), ValueType::record(empty), None, source)
             .unwrap()
             .kind,
-        ExpressionKind::Record { fields, .. } if fields.is_empty()
+        ExpressionKind::Zero
     ));
     for (shape, expected) in [
         (

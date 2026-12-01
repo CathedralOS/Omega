@@ -130,6 +130,50 @@ pub(in crate::tests) fn frontier_with_product_files(
             crate::frontend_fixture::parse(&mut syntax, id, &indexing_tokens).unwrap();
         }
     }
+    if (product
+        .iter()
+        .any(|(_, text)| text.contains("numeric_policy"))
+        || build.contains("numeric_policy"))
+        && !loaded.contains(&"numeric_policy/numeric_policy.omg")
+    {
+        for (rel, text) in [
+            (
+                "integer/integer.omg",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/integer/integer.omg"
+                )),
+            ),
+            (
+                "numeric_policy/numeric_policy.omg",
+                include_str!(concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../../../../../source/library/core/numeric_policy/numeric_policy.omg"
+                )),
+            ),
+        ] {
+            if loaded.contains(&rel) {
+                continue;
+            }
+            let tokens = crate::frontend_fixture::Lexer::new(text)
+                .tokenize()
+                .unwrap();
+            for scope in [DependencyScope::Product, DependencyScope::Build] {
+                let id = sources
+                    .add_checked_instance(
+                        root.join(rel),
+                        text,
+                        root.clone(),
+                        None,
+                        source_admission::SourceOrigin::Toolchain,
+                        source_admission::SourceResolutionStratum::Base,
+                        scope,
+                    )
+                    .source_id;
+                crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
+            }
+        }
+    }
     if !loaded.contains(&"foundation.omg") {
         sources.add_checked_instance(
             root.join("foundation.omg"),

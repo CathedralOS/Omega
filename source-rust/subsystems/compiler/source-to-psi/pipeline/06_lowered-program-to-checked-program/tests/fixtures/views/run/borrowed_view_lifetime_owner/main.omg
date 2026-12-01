@@ -25,5 +25,5 @@ machine entry() -> bool {
 machine main() crashes? Trap {
     transition entry() { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

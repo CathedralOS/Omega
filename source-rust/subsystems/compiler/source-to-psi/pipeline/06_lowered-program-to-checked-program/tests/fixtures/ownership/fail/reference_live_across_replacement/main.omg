@@ -14,5 +14,5 @@ machine main() crashes? Trap {
         true -> consume(item),
         false -> bad()
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

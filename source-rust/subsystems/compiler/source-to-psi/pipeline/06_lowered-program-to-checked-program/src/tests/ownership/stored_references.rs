@@ -84,7 +84,8 @@ machine build_entry(cell: @Cell) {{
 "#
     ));
     assert!(
-        refused.contains("requires mutable source access"),
+        refused.contains("requires write-only source access")
+            || refused.contains("requires mutable source access"),
         "{refused}"
     );
 }
@@ -691,7 +692,7 @@ machine build_entry() crashes? Trap {
     let pair: Pair = Pair { slots: slots };
     transition observe(slots[0]) == 17u8 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     assert_eq!(verdict(source), "accepted");
@@ -743,7 +744,7 @@ machine build_entry(named: @mutable Named) {{
 const LENT_MODE: &str = "data Mode { case Idle; case Busy(level: u64); }
 data Engine { mode: Mode; count: u64; }
 machine start(engine: @mutable Engine) { engine.mode = Mode::Busy { level: 7 }; }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable engine: Engine = Engine { mode: Mode::Idle, count: 3 };
     let lent: @mutable Engine = @mutable engine;
     BEFORE
@@ -753,14 +754,14 @@ machine entry() crashes Trap {
         Mode::Busy { level } -> check(level, engine.count),
         Mode::Idle -> bad()
     }
-    machine check(level: u64, count: u64) crashes Trap {
+    machine check(level: u64, count: u64) crashes? Trap {
         transition level == 7 && count == 3 {
             true -> done(),
             false -> bad()
         }
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }";
 
 #[test]

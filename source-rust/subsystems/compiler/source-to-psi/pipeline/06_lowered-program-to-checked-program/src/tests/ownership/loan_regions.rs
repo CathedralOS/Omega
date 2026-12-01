@@ -38,7 +38,7 @@ machine selected<'storage>(left: @'storage mutable Cell, right: @'storage mutabl
 /// choice, a write to the other cell, or a write confined to a copy takes
 /// the trapping arm.
 const ENTRY: &str = r#"
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable left: Cell = Cell { before: 11, value: 5, after: 17 };
     let mutable right: Cell = Cell { before: 23, value: 9, after: 29 };
     journey(@mutable left, @mutable right, true);
@@ -51,7 +51,7 @@ machine entry() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -105,14 +105,14 @@ requires cells.length == 2u64 {
     }
 }
 
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable pair: Pair;
     pair.cells[0u64].value = 7u32;
     pair.cells[1u64].value = 34u32;
     let selected: @Cell = forward(@pair.cells[..]);
     transition selected.value == 34u32 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     assert_eq!(
@@ -365,14 +365,14 @@ machine change(level: @mutable Level, second: bool) {
     let room: @mutable Room = select(level, second);
     room.value = Tag::Present;
 }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable level: Level;
     change(@mutable level, true);
     let preserved: bool = level.rooms[0].value == Tag::Empty;
     let changed: bool = level.rooms[1].value == Tag::Present;
     transition preserved && changed { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     assert_eq!(

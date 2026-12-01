@@ -63,20 +63,20 @@ fn a_whole_local_owned_home_is_repaired_before_its_reference_ends() {
             "machine take(value: Inner, next: Inner) -> Inner {{\n\
              let mutable owner: Inner = value;\n\
              let local: @mutable Inner = @mutable owner;\n\
-             let taken: Inner = move local;\n\
+             let taken: Inner = move $local;\n\
              {during}\n\
              {repair}\n\
              taken\n}}\n"
         )
     };
-    accepted(&program("", "local = next;"));
+    accepted(&program("", "$local = next;"));
     rejected(&program("", ""), NOT_RESTORED);
     rejected(
-        &program("let again: Inner = move local;", "local = next;"),
+        &program("let again: Inner = move $local;", "$local = next;"),
         USED_VACANT,
     );
     rejected(
-        &program("let peek: u32 = owner.value;", "local = next;"),
+        &program("let peek: u32 = owner.value;", "$local = next;"),
         USED_VACANT,
     );
 }
@@ -241,13 +241,13 @@ fn a_whole_owned_home_remains_captured_when_its_reference_moves() {
             "machine take(value: Inner, next: Inner) -> Inner {{\n\
              let mutable owner: Inner = value;\n\
              let local: @mutable Inner = @mutable owner;\n\
-             let taken: Inner = move local;\n\
+             let taken: Inner = move $local;\n\
              let retained: @mutable Inner = move local;\n\
              {repair}\n\
              taken\n}}\n"
         )
     };
-    accepted(&program("retained = next;"));
+    accepted(&program("$retained = next;"));
     rejected(&program(""), NOT_RESTORED);
 }
 
@@ -389,8 +389,8 @@ fn a_field_replacement_keeps_the_old_loan_during_rhs_evaluation() {
     rejected(
         "data Held<'storage> { item: @'storage mutable Inner; }\n\
          machine replace(owner: @mutable Inner) {\n\
-             let mutable held: Held = Held { item: @mutable owner };\n\
-             held.item = @mutable owner;\n\
+             let mutable held: Held = Held { item: @mutable $owner };\n\
+             held.item = @mutable $owner;\n\
          }\n",
         "TwiceExclusive",
     );
@@ -673,7 +673,7 @@ const SESSION: &str = "boundary trait Handler {}\n\
 /// the call runs with the field vacant.
 fn provider_update(call: &str) -> String {
     format!(
-        "{SESSION}machine update(holder: @mutable Holder, chosen: Step) {{\n    \
+        "{SESSION}machine update(holder: @mutable Holder, chosen: Step) blocks? {{\n    \
          holder.inner = {call}(holder.inner);\n}}\n"
     )
 }
@@ -683,11 +683,11 @@ fn provider_update(call: &str) -> String {
 /// restoration", and "`blocks` alone permits waiting on the worker while the
 /// caller retains exclusive custody". Both providers receive only the
 /// detached field and return its replacement; the blocking twin's call
-/// carries the `block` marker its contract asks for.
+/// carries the `blocks?` marker its contract asks for.
 #[test]
 fn a_provider_may_consume_only_the_detached_field() {
     accepted(&provider_update("Session::step"));
-    accepted(&provider_update("block Session::wait"));
+    accepted(&provider_update("blocks? Session::wait"));
 }
 
 /// "Reject it if a carried reference, callback or provider authority could
@@ -717,7 +717,7 @@ fn a_provider_is_judged_by_the_storage_its_arguments_lend() {
         )
     };
     accepted(&program("Session::count(@holder.tag)"));
-    rejected(&program("Session::peek(@holder)"), USED_VACANT);
+    rejected(&program("Session::peek(@$holder)"), USED_VACANT);
 }
 
 /// "every path that hands the storage back first restores it": the
@@ -1182,11 +1182,11 @@ fn an_exclusive_local_can_open_and_repair_its_captured_parameter_window() {
     let program = |restore: &str| {
         format!(
             "machine swap(holder: @mutable Inner, next: Inner) -> Inner {{\n    \
-             let local: @mutable Inner = @mutable holder;\n    \
-             let taken: Inner = move local;\n    {restore}\n    taken\n}}\n"
+             let local: @mutable Inner = @mutable $holder;\n    \
+             let taken: Inner = move $local;\n    {restore}\n    taken\n}}\n"
         )
     };
-    accepted(&program("local = next;"));
+    accepted(&program("$local = next;"));
     rejected(&program(""), NOT_RESTORED);
 }
 
@@ -1204,8 +1204,8 @@ const RETAINED_ROOT_RESTORATION: &str = include_str!(concat!(
 fn a_local_reference_to_another_parameter_does_not_repair_a_window() {
     rejected(
         "machine swap(holder: @mutable Inner, other: @mutable Inner, next: Inner) -> Inner {\n    \
-         let local: @mutable Inner = @mutable holder;\n    \
-         let another: @mutable Inner = @mutable other;\n    \
+         let local: @mutable Inner = @mutable $holder;\n    \
+         let another: @mutable Inner = @mutable $other;\n    \
          let taken: Inner = move $local;\n    $another = next;\n    taken\n}\n",
         NOT_RESTORED,
     );
@@ -1215,7 +1215,7 @@ fn a_local_reference_to_another_parameter_does_not_repair_a_window() {
 fn a_local_reference_cannot_extract_the_same_borrowed_value_twice() {
     rejected(
         "machine swap(holder: @mutable Inner, next: Inner) -> Inner {\n    \
-         let local: @mutable Inner = @mutable holder;\n    \
+         let local: @mutable Inner = @mutable $holder;\n    \
          let taken: Inner = move $local;\n    let twice: Inner = move $local;\n    \
          $local = next;\n    taken\n}\n",
         USED_VACANT,
@@ -1227,7 +1227,7 @@ fn a_shared_local_reference_does_not_acquire_an_owned_window() {
     assert_ne!(
         verdict(
             "machine take(holder: @Inner) -> Inner {\n    \
-             let local: @Inner = @holder;\n    let taken: Inner = move $local;\n    taken\n}\n"
+             let local: @Inner = @$holder;\n    let taken: Inner = move $local;\n    taken\n}\n"
         ),
         Err("accepted".into())
     );
@@ -1238,12 +1238,12 @@ fn a_window_through_exclusive_descendants_keeps_the_original_parameter() {
     let program = |restore: &str| {
         format!(
             "machine swap(holder: @mutable Inner, next: Inner) -> Inner {{\n    \
-             let parent: @mutable Inner = @mutable holder;\n    \
-             let local: @mutable Inner = @mutable parent;\n    \
-             let taken: Inner = move local;\n    {restore}\n    taken\n}}\n"
+             let parent: @mutable Inner = @mutable $holder;\n    \
+             let local: @mutable Inner = @mutable $parent;\n    \
+             let taken: Inner = move $local;\n    {restore}\n    taken\n}}\n"
         )
     };
-    accepted(&program("local = next;"));
+    accepted(&program("$local = next;"));
     rejected(&program(""), NOT_RESTORED);
 }
 
@@ -1253,10 +1253,10 @@ fn a_retained_window_cannot_bypass_a_live_descendant_loan() {
         format!(
             "machine observe(value: @u32) {{ }}\n\
              machine swap(holder: @mutable Inner, next: Inner) -> Inner {{\n    \
-             let local: @mutable Inner = @mutable holder;\n    \
+             let local: @mutable Inner = @mutable $holder;\n    \
              let child: @u32 = @local.value;\n    {before}\n    \
-             let taken: Inner = move local;\n    {during}\n    \
-             local = next;\n    taken\n}}\n"
+             let taken: Inner = move $local;\n    {during}\n    \
+             $local = next;\n    taken\n}}\n"
         )
     };
     accepted(&program("observe(child);", ""));
@@ -1271,8 +1271,8 @@ fn an_exclusive_reference_field_opens_the_same_captured_window() {
             "data Item { value: u32; }\ndata Loan<'storage> { item: @'storage mutable Item; }",
         )
         .replace(
-            "let local: @mutable Item = @mutable owner;",
-            "let local: Loan = Loan { item: @mutable owner };",
+            "let local: @mutable Item = @mutable $owner;",
+            "let local: Loan = Loan { item: @mutable $owner };",
         )
         .replace("move $local;", "move $local.item;")
         // Assigning the field replaces its descriptor. Transfer that same
@@ -1293,6 +1293,7 @@ fn a_dead_borrowed_block_address_still_owes_its_missing_field() {
         {DATA}
         machine take(holder: @mutable Holder, next: Inner, again: bool) -> Inner
         requires true
+        terminates?
         {{
             let taken: Inner = move holder.inner;
             {restore}
@@ -1379,6 +1380,7 @@ fn a_dead_borrowed_block_address_still_owes_its_missing_field() {
 #[test]
 fn replacing_a_borrowed_sum_returns_only_the_new_tags_claims() {
     let source = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Token [linear] { value: u64; }
 data Choice { case Left(token: Token); case Right(token: Token); }
 data Boxed { marker: u64; choice: Choice; }
@@ -1392,7 +1394,7 @@ machine take(choice: Choice) -> u64 {
 machine repair(choice: @mutable Choice) {
     let old: Choice = move $choice;
     let value: u64 = take(old);
-    $choice = Choice::Right { token: Token { value: ((value as +Wrapping) + 1) as -Wrapping } };
+    $choice = Choice::Right { token: Token { value: ((value as + |numeric_policy|::Wrapping) + (1u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping } };
 }
 machine build_entry() crashes? Trap {
     let mutable boxed: Boxed = Boxed { marker: 19u64, choice: Choice::Left { token: Token { value: 41u64 } } };
@@ -1401,7 +1403,7 @@ machine build_entry() crashes? Trap {
     let result: u64 = take(boxed.choice);
     transition marker == 19u64 && result == 42u64 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let verdict = crate::tests::build_purpose::judge_build(source).unwrap();
@@ -1460,7 +1462,7 @@ machine build_entry() crashes? Trap {
         "{status:?}"
     );
     let missing = source.replace(
-        "$choice = Choice::Right { token: Token { value: ((value as +Wrapping) + 1) as -Wrapping } };",
+        "$choice = Choice::Right { token: Token { value: ((value as + |numeric_policy|::Wrapping) + (1u64 as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping } };",
         "",
     );
     let rejected = crate::tests::build_purpose::judge_build(&missing).unwrap();
@@ -1673,7 +1675,7 @@ machine main() crashes? Trap {
         && cells[3u64].value == 99u32;
     transition ok { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     execute_restoration(source);

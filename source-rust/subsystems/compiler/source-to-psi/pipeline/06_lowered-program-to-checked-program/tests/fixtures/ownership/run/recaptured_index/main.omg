@@ -1,10 +1,12 @@
 // Expected exit: 0
 data Cell [copy] { value: u64; }
 machine entry(cells: @[Cell; 2], index: u64, again: bool, saved: @Cell) -> bool
-requires index < 2 {
+requires index < 2
+terminates? {
     transition { _ -> inspect(cells, index, again, saved, @cells[index]) }
     machine inspect(cells: @[Cell; 2], index: u64, again: bool, saved: @Cell, fresh: @Cell) -> bool
-    requires index < 2 {
+    requires index < 2
+    terminates? {
         let previous: u64 = saved.value;
         let current: u64 = fresh.value;
         let equal: bool = current == previous;
@@ -14,11 +16,11 @@ requires index < 2 {
         }
     }
 }
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let cells: [Cell; 2] = [Cell { value: 11 }, Cell { value: 22 }];
     let changed: bool = entry(@cells, 0, true, @cells[0]);
     let same: bool = entry(@cells, 0, false, @cells[0]);
     transition !changed && same { true -> ok(), false -> bad() }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

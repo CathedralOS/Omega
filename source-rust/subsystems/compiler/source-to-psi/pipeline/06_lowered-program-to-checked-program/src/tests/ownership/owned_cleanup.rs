@@ -568,18 +568,19 @@ machine build_entry() -> u64 {{
 #[test]
 fn decomposed_mutable_reference_field_retains_established_referent_for_read_modify_write() {
     let source = r#"
-data Counter { value: u64 in Wrapping; }
-data Lease<'view> dropped by finish { counter: @'view mutable Counter; step: u64 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Counter { value: u64 in |numeric_policy|::Wrapping; }
+data Lease<'view> dropped by finish { counter: @'view mutable Counter; step: u64 in |numeric_policy|::Wrapping; }
 machine finish<'view>(lease: Lease<'view>) {
     let Lease { counter, step } = move lease;
-    let prior: u64 in Wrapping = counter.value;
+    let prior: u64 in |numeric_policy|::Wrapping = counter.value;
     counter.value = prior + step;
 }
 machine build_entry() -> u64 {
-    let mutable counter: Counter = Counter { value: 4u64 as +Wrapping };
-    let lease: Lease = Lease { counter: @mutable counter, step: 3u64 as +Wrapping };
+    let mutable counter: Counter = Counter { value: 4u64 as + |numeric_policy|::Wrapping };
+    let lease: Lease = Lease { counter: @mutable counter, step: 3u64 as + |numeric_policy|::Wrapping };
     finish(move lease);
-    counter.value as u64
+    counter.value as - |numeric_policy|::Wrapping
 }
 "#;
     let result = crate::tests::build_purpose::judge_build(source)
@@ -612,8 +613,8 @@ machine build_entry() -> u64 {
     // Negative twin: reading the vacated carrier `lease.counter` itself after
     // `move lease` must still reject as unestablished.
     let use_vacated_carrier = source.replace(
-        "let prior: u64 in Wrapping = counter.value;",
-        "let prior: u64 in Wrapping = lease.counter.value;",
+        "let prior: u64 in |numeric_policy|::Wrapping = counter.value;",
+        "let prior: u64 in |numeric_policy|::Wrapping = lease.counter.value;",
     );
     let rejected = judged(&use_vacated_carrier);
     assert!(
@@ -631,12 +632,12 @@ data Owner<T> [linear] {{
     storage: u64;
     provider: u64;
 }}
-data Finish<T> = machine(owner: Owner<T>) reaches none crashes none {terminates};
+data Finish<T> = machine(owner: Owner<T>) reaches none {terminates};
 data Job<some S> [linear] {cleanup_clause} {{
     owner: Owner<S>;
     finish: Finish<S>;
 }}
-machine finish_byte(owner: Owner<u8>) reaches none crashes none {terminates} {{
+machine finish_byte(owner: Owner<u8>) reaches none {terminates} {{
     let {{ storage as _, provider as _ }} = move owner;
 }}
 machine close_job(job: Job) {{
@@ -652,11 +653,9 @@ machine build_entry() {{
     };
 
     // Positive: owner-selected cleanup calling a terminating pure stored operation.
-    let positive = crate::tests::build_purpose::judge_build(&package_source(
-        "dropped by close_job",
-        "terminates",
-    ))
-    .expect("owning some package with eligible cleanup must reach the checker");
+    let positive =
+        crate::tests::build_purpose::judge_build(&package_source("dropped by close_job", ""))
+            .expect("owning some package with eligible cleanup must reach the checker");
     let RouteVerdict::Accepted(accepted) = positive else {
         panic!("owning some package with eligible cleanup must be admitted: {positive:?}");
     };
@@ -673,8 +672,8 @@ machine build_entry() {{
         )
     ));
 
-    // Negative twin 1: stored callable omits `terminates`, so automatic cleanup rejects.
-    let nonterminating = judged(&package_source("dropped by close_job", ""));
+    // Negative twin 1: stored callable opts out with `terminates?`, so automatic cleanup rejects.
+    let nonterminating = judged(&package_source("dropped by close_job", "terminates?"));
     let detail = match nonterminating {
         Err(crate::CompilationRefusal::Elaboration(refusal))
         | Ok(RouteVerdict::FallBack(refusal)) => refusal.detail,
@@ -687,7 +686,7 @@ machine build_entry() {{
 
     // Negative twin 2: without `dropped by`, an owning package with only a stored
     // consuming operation stays linear and cannot be discarded at scope exit.
-    let linear = judged(&package_source("", "terminates"));
+    let linear = judged(&package_source("", ""));
     assert!(
         matches!(
             linear,

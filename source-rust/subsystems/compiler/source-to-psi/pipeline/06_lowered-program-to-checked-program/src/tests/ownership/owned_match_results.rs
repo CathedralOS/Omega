@@ -47,9 +47,9 @@ fn an_owned_match_result_cannot_be_consumed_twice() {
 #[test]
 fn an_ended_arm_supplies_no_owned_join_value() {
     let source = SOURCE
-        .replace("machine choose(choice: Choice) -> Item {", "machine stop() -> Item crashes Trap { crash Trap; }\nmachine choose(choice: Choice) -> Item crashes Trap {")
+        .replace("machine choose(choice: Choice) -> Item {", "machine stop() -> Item crashes Trap { crash Trap; }\nmachine choose(choice: Choice) -> Item crashes? Trap {")
         .replace("Choice::Right -> Item { value: 11 }", "Choice::Right -> stop()")
-        .replace("machine build_entry() {", "machine build_entry() crashes Trap {");
+        .replace("machine build_entry() {", "machine build_entry() crashes? Trap {");
     let verdict = judge_build(&source);
     let Ok(RouteVerdict::Accepted(accepted)) = verdict else {
         panic!("an ended arm creates no incoming owner: {verdict:?}");

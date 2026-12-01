@@ -161,13 +161,14 @@ fn loop_element_reborrows_keep_distinct_incoming_backing() {
             $left = 1u32;
             $right = 2u32;
         }
-        machine walk(items: @mutable [u32], other: @mutable [u32], index: u64) {
+        machine walk(items: @mutable [u32], other: @mutable [u32], index: u64) terminates? {
             transition index < 4u64 && index < items.length && index < other.length {
                 true -> step(items, other, index),
                 false -> done()
             }
             machine step(items: @mutable [u32], other: @mutable [u32], index: u64)
             requires index < 4u64 && index < items.length && index < other.length
+            terminates?
             {
                 update(@mutable items[index], @mutable other[index]);
                 transition { _ -> walk(items, other, index + 1u64) }
@@ -211,13 +212,13 @@ fn a_dispatch_releases_a_dead_view_before_lending_its_backing_to_the_next_state(
         machine first(bytes: @[u8]) -> bool {
             match bytes.length > 0 { true -> (bytes[0] == 1u8), false -> false }
         }
-        machine entry(buffer: @mutable Buffer, count: u64) requires count <= 4 {
+        machine entry(buffer: @mutable Buffer, count: u64) requires count <= 4 terminates? {
             let command: @[u8] = buffer.bytes[0..count];
             transition {
                 first(command) -> write(buffer),
                 _ -> done()
             }
-            machine write(buffer: @mutable Buffer) {
+            machine write(buffer: @mutable Buffer) terminates? {
                 buffer.bytes[0] = 0u8;
                 transition { _ -> entry(buffer, 0u64) }
             }
@@ -261,8 +262,8 @@ fn a_dispatch_releases_a_dead_view_before_lending_its_backing_to_the_next_state(
     let invalid = source
         .replace("-> write(buffer)", "-> write(buffer, command)")
         .replace(
-            "machine write(buffer: @mutable Buffer)",
-            "machine write(buffer: @mutable Buffer, command: @[u8])",
+            "machine write(buffer: @mutable Buffer) terminates?",
+            "machine write(buffer: @mutable Buffer, command: @[u8]) terminates?",
         )
         .replace(
             "_ -> entry(buffer, 0u64)",
@@ -313,9 +314,18 @@ machine entry() -> u8 {{
                 "a shared array view must retain its source through slicing"
             );
         } else {
-            assert!(results.iter().any(|result| matches!(result, Ok(RouteVerdict::Rejected { unproved, .. })
-                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. })))),
-                "reading an empty suffix must fail its bounds obligation");
+            assert!(
+                results.iter().any(
+                    |result| matches!(result, Ok(RouteVerdict::Rejected { unproved, .. })
+                    if unproved.iter().any(|row| matches!(
+                        row.kind,
+                        ObligationKind::OperationSafety { .. }
+                            | ObligationKind::CallRequirement { .. }
+                            | ObligationKind::CollectionRequirement { .. }
+                    )))
+                ),
+                "reading an empty suffix must fail its bounds obligation: {results:?}"
+            );
         }
     }
 }
@@ -442,10 +452,10 @@ machine read_value(packet: @Packet) -> u8 {
     packet.value
 }
 
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     transition { _ -> blocks? round(false) }
 
-    machine round(second: bool) {
+    machine round(second: bool) terminates? crashes? Trap {
         let expected: u8 = match second { true -> 42u8, _ -> 17u8 };
         let packet: Packet = Packet {
             left: 11u8,
@@ -456,7 +466,7 @@ machine main() crashes? Trap {
         transition { _ -> blocks? visit(second, expected, @packet) }
     }
 
-    machine visit(second: bool, expected: u8, packet: @Packet) {
+    machine visit(second: bool, expected: u8, packet: @Packet) terminates? crashes? Trap {
         let actual: u8 = read_value(packet);
         transition actual == expected && packet.left == 11u8 && packet.right == 99u8 {
             true -> blocks? next(second),
@@ -464,7 +474,7 @@ machine main() crashes? Trap {
         }
     }
 
-    machine next(second: bool) {
+    machine next(second: bool) terminates? crashes? Trap {
         transition second {
             true -> done(),
             _ -> blocks? round(true)
@@ -472,7 +482,7 @@ machine main() crashes? Trap {
     }
 
     machine done() {}
-    machine bad() crashes? Trap { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let prepare = |text: &str| {
@@ -505,8 +515,8 @@ machine main() crashes? Trap {
     let direct_field = source.replace("read_value(packet);", "packet.value;");
     let forwarding_cycle = source
         .replace(
-            "block visit(second, expected, @packet)",
-            "block forward(second, expected, @packet)",
+            "blocks? visit(second, expected, @packet)",
+            "blocks? forward(second, expected, @packet)",
         )
         .replace(
             "    machine visit(",
@@ -514,7 +524,7 @@ machine main() crashes? Trap {
         expected
     }
 
-    machine forward(second: bool, expected: u8, packet: @Packet) {
+    machine forward(second: bool, expected: u8, packet: @Packet) terminates? crashes? Trap {
         let next_expected: u8 = copy_expected(expected);
         transition second {
             true -> blocks? visit(true, next_expected, packet),
@@ -716,12 +726,12 @@ machine main() crashes? Trap {
 fn a_successor_can_read_a_literal_after_the_loop_releases_its_local_descriptors() {
     let typed = crate::tests::boundary_calls::typed(
         r#"
-machine entry() -> u64 {
+machine entry() -> u64 terminates? {
     transition { _ -> select(0) }
-    machine select(count: u64) -> u64 {
+    machine select(count: u64) -> u64 terminates? {
         transition count == 0 { true -> take("forward"), false -> (count) }
     }
-    machine take(label: @[u8]) -> u64 { transition { _ -> select(label.length) } }
+    machine take(label: @[u8]) -> u64 terminates? { transition { _ -> select(label.length) } }
 }
 "#,
     );
@@ -1074,16 +1084,19 @@ fn indexed_successors_keep_their_original_incoming_loan() {
     const SOURCE: &str = r#"
 data Shape [copy] { value: u64; }
 machine entry(shapes: @[Shape; 2], sibling: @[Shape; 2], index: u64, again: bool) -> u64
-requires index < 2 {
+requires index < 2
+terminates? {
     transition { _ -> selected(shapes, sibling, index, again, @shapes[index]) }
     machine selected(shapes: @[Shape; 2], sibling: @[Shape; 2], index: u64,
         again: bool, shape: @Shape) -> u64
-    requires index < 2 {
+    requires index < 2
+    terminates? {
         transition { _ -> forwarded(shapes, sibling, index, again, shape) }
     }
     machine forwarded(shapes: @[Shape; 2], sibling: @[Shape; 2], index: u64,
         again: bool, shape: @Shape) -> u64
-    requires index < 2 {
+    requires index < 2
+    terminates? {
         transition again {
             true -> entry(shapes, sibling, index, false),
             false -> shape.value
@@ -1313,21 +1326,44 @@ requires index < 2 {
         ),
         Err("borrowed successor exceeds its original incoming access")
     );
-    // Calling a nested machine directly gives it its own input references.
-    // On a later cycle, shape can come from shapes[index]. Both must permit
-    // forwarding without becoming one parent loan.
+    // A cyclic successor whose first arrival carries a direct input reference
+    // and whose backedge carries `shapes[index]` has two distinct incoming
+    // resources. Both must permit forwarding without becoming one parent loan.
+    const MULTI_SOURCE: &str = r#"
+data Shape [copy] { value: u64; }
+machine entry(shapes: @[Shape; 2], direct: @Shape, index: u64, again: bool) -> u64
+requires index < 2
+terminates? {
+    transition { _ -> forwarded(shapes, index, again, direct) }
+    machine forwarded(shapes: @[Shape; 2], index: u64, again: bool, shape: @Shape) -> u64
+    requires index < 2
+    terminates? {
+        transition again {
+            true -> forwarded(shapes, index, false, @shapes[index]),
+            false -> shape.value
+        }
+    }
+}
+"#;
+    let multi = permission_inputs(MULTI_SOURCE);
+    let multi_graph = terminal_borrowed_storage_graph_from(
+        &multi.module,
+        multi.module.machines.iter().map(|machine| machine.id),
+        &[],
+    )
+    .unwrap();
     let mut transported = DescriptorAnalysis::with_borrowed_storage_slots(
-        &input.module.types.structural_types,
-        &graph,
+        &multi.module.types.structural_types,
+        &multi_graph,
     );
     let mut multiple_sources = 0;
-    for candidate in &input.module.machines {
+    for candidate in &multi.module.machines {
         for block in &candidate.blocks {
             let at = (block.id, u32::try_from(block.operations.len()).unwrap());
             for parameter in &block.structural_parameters {
                 if parameter.access == StructuralAccess::Owned
                     || terminal_semantics::descriptor_results::is_descriptor(
-                        input.module.types.structural_types.iter(),
+                        multi.module.types.structural_types.iter(),
                         parameter.structural_type,
                     )
                 {
@@ -1341,7 +1377,7 @@ requires index < 2 {
                     continue;
                 }
                 terminal_semantics::borrowed_loan_sources(
-                    &input.module,
+                    &multi.module,
                     candidate,
                     &mut transported,
                     at,
@@ -1351,7 +1387,7 @@ requires index < 2 {
                 .expect("every actual incoming resource must permit transport");
                 assert!(
                     terminal_semantics::borrowed_loan_source(
-                        &input.module,
+                        &multi.module,
                         candidate,
                         &mut transported,
                         at,
@@ -1367,7 +1403,7 @@ requires index < 2 {
     }
     assert!(
         multiple_sources > 0,
-        "the independent member must exercise distinct incoming resources"
+        "the cyclic successor must exercise distinct incoming resources"
     );
     drop(transported);
     let identity = machine.id;
