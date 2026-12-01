@@ -1,0 +1,98 @@
+// Read one sealed OCREQ V1 request from stdin and publish either the unwrapped
+// requested artifact (Complete, exit 0) or a closed OCOUT V1 failure frame
+// (Reject = 1, Incomplete = 2, InternalFailure = 3).
+
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+use request.omg as request;
+use outcome.omg as outcome;
+use emit_psi.omg as emit;
+use protocol.omg as protocol;
+
+machine entry_start()
+reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+blocks?
+terminates?
+{
+    let mutable req: |request|::Request;
+    |request|::clear(@mutable req);
+    transition { _ -> blocks? read(@mutable req) }
+
+    machine read(req: @mutable |request|::Request) blocks? terminates? {
+        let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
+        transition input {
+            |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
+            |console|::ByteRead::Byte { value } -> blocks? stage(req, value),
+            |console|::ByteRead::Eof -> publish(req)
+        }
+    }
+
+    machine stage(req: @mutable |request|::Request, value: i32)
+    requires value >= 0 && value <= 255
+    blocks?
+    terminates?
+    {
+        |request|::request_stage(req, value as u8);
+        transition { _ -> blocks? read(req) }
+    }
+
+    machine publish(req: @|request|::Request) terminates? {
+        let mutable artifact: |emit|::ArtifactBuffer;
+        let result: |outcome|::Outcome = |protocol|::compile_request(req, @mutable artifact);
+        match result.tag == |outcome|::TAG_COMPLETE {
+            true -> {
+                write_artifact(@artifact);
+                |process_exit|::ProcessExit::exit_process(0);
+            },
+            _ -> {
+                write_frame(result);
+                |process_exit|::ProcessExit::exit_process(result.tag as i32);
+            }
+        };
+    }
+}
+
+machine write_artifact(buf: @|emit|::ArtifactBuffer)
+reaches |process_authority|::StandardOutput
+terminates?
+{
+    next(buf, 0);
+
+    machine next(buf: @|emit|::ArtifactBuffer, index: u64) terminates? {
+        transition index < buf.len && index < |emit|::ARTIFACT_CAP {
+            true -> write_one(buf, index),
+            _ -> {}
+        }
+    }
+
+    machine write_one(buf: @|emit|::ArtifactBuffer, index: u64)
+    requires index < |emit|::ARTIFACT_CAP
+    terminates? {
+        |console|::Console::write_byte(buf.bytes[index] as i32);
+        transition { _ -> next(buf, index + 1) }
+    }
+}
+
+machine write_frame(result: |outcome|::Outcome)
+reaches |process_authority|::StandardOutput
+terminates?
+{
+    next(result, 0);
+
+    machine next(result: |outcome|::Outcome, index: u64) terminates? {
+        let length: u64 = |outcome|::frame_length(result);
+        transition index < length && index < 48 {
+            true -> write_one(result, index),
+            _ -> {}
+        }
+    }
+
+    machine write_one(result: |outcome|::Outcome, index: u64)
+    requires index < 48
+    terminates? {
+        let value: u8 = |outcome|::frame_byte(result, index);
+        |console|::Console::write_byte(value as i32);
+        transition { _ -> next(result, index + 1) }
+    }
+}
