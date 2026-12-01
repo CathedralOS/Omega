@@ -482,7 +482,24 @@ impl Program<'_> {
                         None => None,
                     };
                 }
-                self.complete_builtin_operator(machine, owner, expression, &operands)
+                let intrinsic_bytes_eq = matches!(
+                    value.kind,
+                    ExpressionKind::Strict {
+                        operation: crate::body::Strict::Equal,
+                        policy: None,
+                        ..
+                    }
+                ) && matches!(
+                    binary.operator,
+                    crate::source_state::expression::BinaryOperator::Equal
+                        | crate::source_state::expression::BinaryOperator::NotEqual
+                ) && self.is_plain_readable_bytes(machine, left.result)?
+                    && self.is_plain_readable_bytes(machine, right.result)?;
+                if intrinsic_bytes_eq {
+                    self.complete_operator(machine, owner, expression, &operands, true)
+                } else {
+                    self.complete_builtin_operator(machine, owner, expression, &operands)
+                }
             }
             _ => {
                 // A case test has already resolved its case within the subject's

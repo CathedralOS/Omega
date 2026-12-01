@@ -135,13 +135,14 @@ impl CallableApplication {
             );
             let selected_lifetime_telescope = declared.symbol == self.lifetime_declaration;
             if !selected_lifetime_telescope {
+                let owner = self.symbol(declared.symbol);
                 self.lifetimes
                     .extend(declared.lifetime_parameters.iter().enumerate().map(
                         |(ordinal, parameter)| CallableLifetimeBinding {
                             parameter: parameter.clone(),
                             argument: parameter.clone(),
                             region: crate::source_state::type_identity::LifetimeParameterIdentity {
-                                declaration: declared.symbol,
+                                declaration: owner,
                                 ordinal,
                             },
                             origin: CallableLifetimeOrigin::Rigid,

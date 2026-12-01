@@ -203,6 +203,7 @@ pub struct CallableApplication {
     )>,
 }
 
+#[derive(Clone)]
 struct CallableLifetimeBinding {
     parameter: crate::source_state::name::Identifier,
     argument: crate::source_state::name::Identifier,
