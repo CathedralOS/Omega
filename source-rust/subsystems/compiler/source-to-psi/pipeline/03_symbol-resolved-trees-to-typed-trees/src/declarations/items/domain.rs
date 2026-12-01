@@ -165,7 +165,8 @@ pub(crate) fn lower_cleanup_selection(
         {
             return Err(Diagnostic::error(
                 "cleanup application lifetime argument arity does not match its selected machine",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::InvalidLifetimeArgument));
         }
         let lifetimes = parameters
             .iter()
