@@ -91,7 +91,7 @@ Run each place with `mbx xtask sample-gate --filter samples/cli/facts/mutable_bo
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` / `STRUCTURAL-ACCESS` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `conservation contract` / `STRUCTURAL-ACCESS` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** End-to-end nine-place exclusive mutable borrow writeback, loan retirement, and path-sensitive field bound restoration, verifying that mutating a record field through `@mutable Counter` and ending the borrow restores the refined field bound (`counter.used <= 80u64`) while preserving unrelated fields (`counter.limit == 80u64`), statically discharging exact subtraction `80u64 - counter.used`.
 
 Full 8-layer specification and lowering evidence:

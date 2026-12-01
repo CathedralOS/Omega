@@ -25,7 +25,6 @@ pub(crate) fn lower_operation(
     target: NativeTarget,
     profile: Option<target::TargetProfile>,
     functions: &DenseIdMap<MachineId, &AbstractFunction>,
-    dynamic_dispatch: &terminal_psi::TerminalDynamicDispatchCatalog,
     callables: &terminal_psi::TerminalCallableCatalog,
     boundary_machines: &DenseIdMap<BoundaryMachineId, &terminal_psi::BoundaryMachineDeclaration>,
     settlements: &DenseIdMap<BoundaryMachineId, BoundarySettlementBinding>,
@@ -619,6 +618,27 @@ pub(crate) fn lower_operation(
         AbstractOperation::ElementViewFixedArray { .. } => {
             super::references::establish_fixed_array_view(operation, site)
         }
+        AbstractOperation::MachineAddress {
+            psi_operation,
+            result,
+            machine,
+        } => {
+            if !matches!(
+                result.scalar_type,
+                semantic_vocabulary::ScalarType::Integer(ty) if ty.is_address()
+            ) {
+                return Err(LoweringError::unsupported_control_flow(function.machine));
+            }
+            let result_home =
+                super::primitive_storage::retain_result(*psi_operation, *result, site.live)?;
+            site.provenance.operations.push(*psi_operation);
+            site.operations.push(TargetUnitOperation::MachineAddress {
+                psi_operation: *psi_operation,
+                machine: *machine,
+                result_home,
+            });
+            Ok(())
+        }
         AbstractOperation::SelectMachine {
             psi_operation,
             result,
@@ -641,30 +661,11 @@ pub(crate) fn lower_operation(
             });
             Ok(())
         }
-        AbstractOperation::SelectImplementation {
-            psi_operation,
-            result,
-            table,
-        } => {
-            if dynamic_dispatch.table(*table).is_none() {
-                return Err(LoweringError::unsupported_control_flow(function.machine));
-            }
-            let result_home =
-                super::primitive_storage::retain_result(*psi_operation, *result, site.live)?;
-            site.provenance.operations.push(*psi_operation);
-            site.operations
-                .push(TargetUnitOperation::SelectImplementation {
-                    result_home,
-                    table: *table,
-                });
-            Ok(())
-        }
         abstract_operations::call_or_call_structural_pattern!(..) => super::calls::lower_call(
             operation,
             site,
             target,
             functions,
-            dynamic_dispatch,
             callables,
             scalar_abis,
             prepared,

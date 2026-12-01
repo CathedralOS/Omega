@@ -41,7 +41,7 @@ machine release(lease: Lease) {
     counter.value = value;
 }
 machine discard(x: Choice) {}
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable counter_a: Counter = Counter { value: 10u64 };
     let choice_a: Choice = Choice::A {
         left: Token { id: 1u64 },
@@ -160,7 +160,7 @@ machine run_ignored_rest(oc: @mutable Counter, ic: @mutable Counter, hc: @mutabl
     take_kept_rest(move ignored)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable oc: Counter = Counter { value: 0u64 as +Wrapping };
     let mutable ic: Counter = Counter { value: 0u64 as +Wrapping };
     let mutable hc: Counter = Counter { value: 0u64 as +Wrapping };
@@ -218,7 +218,7 @@ machine use_guard(backing: @mutable Backing, obs: @mutable Observe) {
     let guard: Guard = Guard { backing: backing, obs: obs };
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     use_flag();
     let mutable backing: Backing = Backing { value: 5u64 as +Wrapping };
     let mutable obs: Observe = Observe { in_cleanup: 0 };
@@ -245,12 +245,12 @@ data Owner<T> [linear] {
     storage: u64;
     provider: u64;
 }
-data Finish<T> = machine(owner: Owner<T>) reaches none crashes none terminates;
+data Finish<T> = machine(owner: Owner<T>) reaches none;
 data Job<some S> [linear] dropped by close_job {
     owner: Owner<S>;
     finish: Finish<S>;
 }
-machine finish_byte(owner: Owner<u8>) reaches none crashes none terminates {
+machine finish_byte(owner: Owner<u8>) reaches none {
     let { storage as _, provider as _ } = move owner;
 }
 machine close_job(job: Job) {
@@ -276,8 +276,11 @@ machine main() {
         "expected unconsumed linear refusal, got:\n{report}"
     );
 
-    // Negative twin 2: stored callable omits `terminates`, so automatic cleanup rejects.
-    let non_terminating = source.replace(" terminates", "");
+    // Negative twin 2: stored callable opts out with `terminates?`, so automatic cleanup rejects.
+    let non_terminating = source.replace(
+        "data Finish<T> = machine(owner: Owner<T>) reaches none;",
+        "data Finish<T> = machine(owner: Owner<T>) reaches none terminates?;",
+    );
     let (output, report) = program::invoke(&non_terminating, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(

@@ -82,7 +82,7 @@ fn observing_a_fixed_extent_keeps_a_runtime_subscript_obligation() {
     let unbounded = body.replace("requires i < 3u64", "");
     let refused = judge(Ok(concrete_array_form(&unbounded))).unwrap();
     assert!(
-        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. }))),
+        matches!(refused, RouteVerdict::Rejected { ref unproved, .. } if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { .. }))),
         "{refused:?}"
     );
 }
@@ -331,7 +331,7 @@ fn a_rigid_array_index_needs_its_own_bound_including_a_literal_selector() {
             assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
         } else {
             assert!(
-                matches!(verdict, RouteVerdict::Rejected { unproved, .. } if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. })))
+                matches!(verdict, RouteVerdict::Rejected { unproved, .. } if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { .. })))
             );
         }
     }

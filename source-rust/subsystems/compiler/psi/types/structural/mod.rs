@@ -2,6 +2,7 @@
 
 mod atomic_outcomes;
 mod fields;
+mod home_layout;
 mod patterns;
 mod queries;
 #[cfg(test)]
@@ -9,6 +10,10 @@ mod tests;
 
 pub use atomic_outcomes::{atomic_once_outcome_cases, atomic_once_result_is_plain};
 pub use fields::{ByteSequenceCarrier, StructuralFieldType};
+pub use home_layout::{
+    ZeroSentinelSumInfo, sum_uses_zero_sentinel, sum_zero_sentinel_info,
+    sum_zero_sentinel_total_integer,
+};
 pub use queries::*;
 
 use crate::TerminalIdentityIndex;
@@ -28,6 +33,11 @@ pub struct StructuralTypeDeclaration {
     pub multiplicity: crate::StructuralMultiplicity,
     pub no_code_affine_cleanup: bool,
     pub descriptor_cleanup: bool,
+    /// Whether this record, sum, or mixed declaration carries at least one
+    /// declared lifetime parameter that does not appear in any runtime
+    /// reference/view field (such as a foreign retention token `Pending<'a>`).
+    /// Moving it preserves its retained loan dependencies until disposal.
+    pub has_erased_lifetimes: bool,
     pub nominal_cleanup: Option<crate::NominalCleanupSelection>,
     pub shape: StructuralTypeShape,
     pub scalar_restriction: Option<StructuralFieldType>,

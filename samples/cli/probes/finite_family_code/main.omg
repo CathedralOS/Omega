@@ -7,7 +7,7 @@
 //   * `Shape<T>::code<Width: u32>` is a finite generic family: exactly the
 //     tuples `Width == 16 || Width == 32` admit; every other Width is
 //     unsatisfiable by construction.
-//   * `Item::code<Width>` declares `satisfies Shape<Item>::code` in its own
+//   * `item_code<Width>` declares `satisfies Shape<Item>::code` in its own
 //     signature — the edge IS the conformance, and `Primary`'s roster member calls
 //     it from an inline `code` member.
 //     (note: `where` disjunctions admit only on trait requirements — a
@@ -24,20 +24,20 @@ data Item {
     value: i32;
 }
 
-machine Item::code<Width: u32>(item: @Item) -> i32 satisfies Shape<Item>::code {
+machine item_code<Width: u32>(item: @Item) -> i32 satisfies Shape<Item>::code {
     transition {
         _ -> item.value
     }
 }
 
 Primary satisfies Shape<Item> {
-    machine code<Width: u32>(subject: @Item) -> i32 requires Width == 16 || Width == 32 { Item::code::<Width>(subject) }
+    machine code<Width: u32>(subject: @Item) -> i32 requires Width == 16 || Width == 32 { item_code::<Width>(subject) }
 }
 
 machine finite_family_code() {
     let mutable item: Item = Item { value: 7 };
-    let half: i32 = Item::code::<16>(@item);
-    let full: i32 = Item::code::<32>(@item);
+    let half: i32 = item_code::<16>(@item);
+    let full: i32 = item_code::<32>(@item);
     transition half == 7 && full == 7 {
         true -> done(70),
         _ -> done(71)

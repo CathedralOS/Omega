@@ -290,7 +290,12 @@ fn non_utf8_import_symbol_rejects_with_custody_in_relocation_resolution() {
     let err = emit_elf_dynamic_executable(image, interp)
         .expect_err("non-UTF-8 symbol in GOT region custody must reject");
     assert_eq!(err.stage(), "relocation-resolution");
-    assert!(err.diagnostic().message.contains("UTF-8"));
+    assert_eq!(
+        err.diagnostic().refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ElfImageEmissionFailed
+        ))
+    );
 }
 
 #[test]
@@ -366,7 +371,12 @@ fn file_fragments_may_abut_but_never_share_a_byte() {
     use super::require_disjoint_fragments;
     assert!(require_disjoint_fragments(&mut [64..128, 0..64, 128..130]).is_ok());
     let overlap = require_disjoint_fragments(&mut [64..128, 0..65]).unwrap_err();
-    assert!(overlap.message.contains("fragments overlap"));
+    assert_eq!(
+        overlap.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ElfImageEmissionFailed
+        ))
+    );
     // A fragment inside a wider one overlaps even with nothing between them.
     assert!(require_disjoint_fragments(&mut [0..100, 10..20, 100..101]).is_err());
 }

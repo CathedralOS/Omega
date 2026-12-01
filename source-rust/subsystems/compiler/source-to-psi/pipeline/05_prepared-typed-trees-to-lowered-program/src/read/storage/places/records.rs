@@ -696,6 +696,7 @@ impl Program<'_> {
                 shape: crate::StorageShape::Sum(Vec::new()),
                 requires: Vec::new(),
                 authored_layout: false,
+                has_erased_lifetimes: false,
                 erased: Vec::new(),
             };
             let source = RecordSource {
@@ -802,6 +803,7 @@ impl Program<'_> {
                         type_identity: next.type_identity,
                         value_type: next.value_type,
                         evidence: next.evidence,
+                        mathematical_type: next.mathematical_type,
                         value_index: false,
                         case: next.case,
                         position: next.position,
@@ -859,6 +861,7 @@ impl Program<'_> {
                     type_identity,
                     value_type: ValueType::plain(scalar_type),
                     evidence: false,
+                    mathematical_type: None,
                     value_index: true,
                     case: None,
                     position,
@@ -949,6 +952,33 @@ impl Program<'_> {
             }
             (left, right) => left.or(right),
         };
+        let has_erased_lifetimes = matches!(
+            shape,
+            crate::StorageShape::Record(_) | crate::StorageShape::Sum(_)
+        ) && {
+            let own = self.own_regions(symbol);
+            !own.is_empty() && {
+                let mut used_regions = Vec::new();
+                for field in match &shape {
+                    crate::StorageShape::Record(fields) => fields.as_slice(),
+                    _ => &[],
+                }
+                .iter()
+                .chain(
+                    match &shape {
+                        crate::StorageShape::Sum(cases) => cases.as_slice(),
+                        _ => &[],
+                    }
+                    .iter()
+                    .flat_map(|case| &case.fields),
+                ) {
+                    if let ValueType::Record(_, _, regions) = field.value_type {
+                        used_regions.extend_from_slice(self.region_tuple(regions));
+                    }
+                }
+                own.iter().any(|region| !used_regions.contains(region))
+            }
+        };
         let identity = storage_identity_for_inputs(identity, constant_input_owner);
         let record_type = RecordType {
             multiplicity: crate::body::source_multiplicity(data.properties.multiplicity),
@@ -961,6 +991,7 @@ impl Program<'_> {
                     .layout_storage_arguments(application.reference)
                     .is_some()
             }),
+            has_erased_lifetimes,
             erased: erased_fields,
         };
         let source = RecordSource {

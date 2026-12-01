@@ -445,6 +445,7 @@ mod normal_return_shape_tests {
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::Record {
                 fields: Vec::new(),

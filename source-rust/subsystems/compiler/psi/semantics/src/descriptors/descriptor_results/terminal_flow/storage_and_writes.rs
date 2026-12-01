@@ -95,20 +95,13 @@ pub(super) fn record_owned_consumption(
                 .map(|parameter| (parameter.access, parameter.multiplicity)),
             &mut consume,
         )?;
-    } else if let OperationKind::CallDynamic {
-        interface,
-        slot,
+    } else if let OperationKind::BoundaryCall {
+        boundary,
         structural_arguments,
         ..
     } = &operation.kind
     {
-        let parameters = &module
-            .execution
-            .dynamic_dispatch
-            .interface(*interface)?
-            .slots
-            .get(usize::try_from(*slot).ok()?)?
-            .structural_parameters;
+        let parameters = &module.boundary_machine(*boundary)?.structural_parameters;
         consume_call(
             structural_arguments,
             parameters
@@ -584,6 +577,7 @@ impl FlowAdapter<'_> {
                 ..
             }
             | OperationKind::ReadScalarApplication { .. }
+            | OperationKind::MachineAddress { .. }
             | OperationKind::StorageAddress { .. }
             | OperationKind::StorageAlignment { .. }
             | OperationKind::FixedArrayLength { .. }

@@ -124,11 +124,11 @@ fn same_under_captures(
             (ExpressionKind::Array { elements: a }, ExpressionKind::Array { elements: b }) => {
                 a.len() == b.len() && a.iter().zip(b).all(|(a, b)| both(a, b))
             }
-            (ExpressionKind::Index { base: a, index: ai }, ExpressionKind::Index { base: b, index: bi }) => both(a, b) && both(ai, bi),
-            (ExpressionKind::ByteElement { base: a, index: ai, element: ae }, ExpressionKind::ByteElement { base: b, index: bi, element: be }) => ae == be && both(a, b) && both(ai, bi),
-            (ExpressionKind::CollectionView { base: a, access: aa, element: ae }, ExpressionKind::CollectionView { base: b, access: ba, element: be }) => aa == ba && ae == be && both(a, b),
+            (ExpressionKind::Index { base: a, index: ai, .. }, ExpressionKind::Index { base: b, index: bi, .. }) => both(a, b) && both(ai, bi),
+            (ExpressionKind::ByteElement { base: a, index: ai, element: ae, .. }, ExpressionKind::ByteElement { base: b, index: bi, element: be, .. }) => ae == be && both(a, b) && both(ai, bi),
+            (ExpressionKind::CollectionView { base: a, access: aa, element: ae, .. }, ExpressionKind::CollectionView { base: b, access: ba, element: be, .. }) => aa == ba && ae == be && both(a, b),
             (ExpressionKind::CollectionFixedArray { base: a, extent: ae }, ExpressionKind::CollectionFixedArray { base: b, extent: be }) => ae == be && both(a, b),
-            (ExpressionKind::CollectionSubslice { base: a, start: ast, end: ae }, ExpressionKind::CollectionSubslice { base: b, start: bst, end: be }) => both(a,b) && match (ast,bst) { (Some(a),Some(b)) => both(a,b), (None,None) => true, _ => false } && match (ae,be) { (Some(a),Some(b)) => both(a,b), (None,None) => true, _ => false },
+            (ExpressionKind::CollectionSubslice { base: a, start: ast, end: ae, .. }, ExpressionKind::CollectionSubslice { base: b, start: bst, end: be, .. }) => both(a,b) && match (ast,bst) { (Some(a),Some(b)) => both(a,b), (None,None) => true, _ => false } && match (ae,be) { (Some(a),Some(b)) => both(a,b), (None,None) => true, _ => false },
             (
                 ExpressionKind::Record { fields: a, .. },
                 ExpressionKind::Record { fields: b, .. },
@@ -280,6 +280,8 @@ fn same_under_captures(
                 | ExpressionKind::Borrow { .. }
                 | ExpressionKind::EstablishAccessReference { .. }
                 | ExpressionKind::NativeBorrow { .. }
+                | ExpressionKind::NativeCodeLayout { .. }
+                | ExpressionKind::MachineAddress { .. }
                 | ExpressionKind::Referent(_),
                 _,
             ) => false,

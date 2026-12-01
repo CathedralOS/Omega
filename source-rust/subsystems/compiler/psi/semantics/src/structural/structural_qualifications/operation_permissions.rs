@@ -1044,11 +1044,75 @@ impl<'a> Permissions<'a> {
                 check_source(self, source)?;
             }
         }
-        let targets = self
+        let targets = match self
             .analysis
             .payload_targets(machine, position, &query)
             .filter(|targets| !targets.is_empty())
-            .ok_or_else(|| failure(machine, "memory access has no complete live backing"))?;
+        {
+            Some(targets) => targets,
+            None => {
+                // A reference returned by `lease_get` / `lease_get_mutable`
+                // points into paused local storage owned by a `SuspensionLease`
+                // rather than local storage of the caller. When every origin of
+                // the dereferenced reference is a checked lease projection,
+                // enforce the displayed payload's policy rules directly.
+                let lease_projection = query
+                    .steps
+                    .iter()
+                    .position(|step| {
+                        *step
+                            == DescriptorContentsStep::Address(
+                                crate::descriptor_lifetimes::DescriptorPathSegment::Referent,
+                            )
+                    })
+                    .and_then(|index| {
+                        let prefix = DescriptorContentsQuery {
+                            root: query.root,
+                            steps: query.steps[..index].to_vec(),
+                        };
+                        self.analysis
+                            .symbolic_contents_origins(machine, position, &prefix)
+                    })
+                    .is_some_and(|origins| {
+                        !origins.is_empty()
+                            && origins.iter().all(|origin| {
+                                let DescriptorSourceOrigin::Provider(provider) = origin else {
+                                    return false;
+                                };
+                                self.module
+                                    .boundary_machine(provider.boundary)
+                                    .and_then(|boundary| boundary.declaration.as_ref())
+                                    .is_some_and(|decl| {
+                                        matches!(
+                                            decl.execution,
+                                            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                                                language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                                    | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                                            )
+                                        )
+                                    })
+                            })
+                    });
+                if lease_projection {
+                    let subject = Subject {
+                        machine,
+                        position,
+                        source: DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+                            source: query.root,
+                            projection: Projection::new(&[]),
+                        }),
+                        active_principal: true,
+                        public_input: None,
+                    };
+                    self.rules(&subject, &subject, operation, requirements)?;
+                    return Ok(());
+                }
+                return Err(failure(
+                    machine,
+                    "memory access has no complete live backing",
+                ));
+            }
+        };
         for target in targets {
             let source = match target {
                 DescriptorPayloadTarget::Incoming(query) => {
@@ -1226,7 +1290,9 @@ pub(super) fn validate(
     // An opaque ready owner can be prepared and stepped by disjoint callers.
     // Include their sites even when only the preparation's actual backing
     // carries a subject policy. Each row below authenticates the operation.
-    use language_core::sealed_intrinsics::ActivationOperation::{Prepare, StepFixed};
+    use language_core::sealed_intrinsics::ActivationOperation::{
+        Prepare, StepFixed, StepFixedProgress,
+    };
     let activation_boundaries: std::collections::BTreeSet<_> = module
         .interfaces
         .boundary_machines
@@ -1234,7 +1300,9 @@ pub(super) fn validate(
         .filter_map(|boundary| {
             matches!(
                 boundary.declaration.as_ref()?.execution,
-                terminal_psi::CheckedBoundaryExecution::OwnedActivation(Prepare | StepFixed)
+                terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                    Prepare | StepFixed | StepFixedProgress
+                )
             )
             .then_some(boundary.id)
         })

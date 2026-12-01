@@ -94,10 +94,15 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                     continue;
                 }
                 let fail = |reason| {
-                    vec![Diagnostic::error(format!(
-                        "native access lifecycle at machine {:?}, operation {:?}: {reason}",
-                        machine.id, operation.id,
-                    ))]
+                    vec![
+                        Diagnostic::error(format!(
+                            "native access lifecycle at machine {:?}, operation {:?}: {reason}",
+                            machine.id, operation.id,
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                    ]
                 };
                 require_image_contract(module, plan).map_err(fail)?;
                 {
@@ -136,13 +141,13 @@ pub(crate) fn settle_native_lifecycles<'execution>(
                 policy.classify(mechanism).map_err(|error| vec![Diagnostic::error(format!(
                     "native lifecycle at machine {:?}, operation {:?} has no receiving classification for {:?}",
                     machine.id, operation.id, error.mechanism(),
-                ))])?;
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)])?;
                 let settled = SettledCompilerBuiltin::from_identity(mechanism, plan.boundary, None)
                     .ok_or_else(|| {
                         vec![Diagnostic::error(format!(
                             "native lifecycle at machine {:?}, operation {:?} has no catalog entry",
                             machine.id, operation.id,
-                        ))]
+                        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
                     })?;
                 settlements.push(AdmittedBoundarySettlement {
                     boundary: plan.boundary,
@@ -190,18 +195,23 @@ pub(crate) fn settle_empty_releases<'execution>(
     reached.dedup();
     for boundary_id in reached {
         let Some(boundary) = module.boundary_machine(boundary_id) else {
-            return Err(vec![Diagnostic::error(
-                "reached boundary has no Terminal declaration",
-            )]);
+            return Err(vec![
+                Diagnostic::error("reached boundary has no Terminal declaration")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]);
         };
         let (mechanism, realization) = match boundary.declaration.as_ref().map(|row| row.execution)
         {
             Some(CheckedBoundaryExecution::EmptyRunRelease) => {
                 let fail = |reason: &str| {
-                    vec![Diagnostic::error(format!(
-                        "empty-run release {:?}: {reason}",
-                        boundary.id,
-                    ))]
+                    vec![
+                        Diagnostic::error(
+                            format!("empty-run release {:?}: {reason}", boundary.id,),
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                        ),
+                    ]
                 };
                 terminal_semantics::empty_run_release_contract(
                     &module.types.structural_types,
@@ -215,10 +225,12 @@ pub(crate) fn settle_empty_releases<'execution>(
             }
             Some(CheckedBoundaryExecution::RunPartition(operation)) => {
                 let fail = |reason: &str| {
-                    vec![Diagnostic::error(format!(
-                        "run partition {:?}: {reason}",
-                        boundary.id,
-                    ))]
+                    vec![
+                        Diagnostic::error(format!("run partition {:?}: {reason}", boundary.id,))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderAdmissionInvalid,
+                            ),
+                    ]
                 };
                 match operation {
                     language_core::sealed_intrinsics::RunPartitionOperation::Split => {
@@ -244,10 +256,10 @@ pub(crate) fn settle_empty_releases<'execution>(
             _ => continue,
         };
         let fail = |reason: &str| {
-            vec![Diagnostic::error(format!(
-                "run custody {:?}: {reason}",
-                boundary.id,
-            ))]
+            vec![
+                Diagnostic::error(format!("run custody {:?}: {reason}", boundary.id,))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         };
         policy.classify(mechanism).map_err(|error| {
             fail(&format!(
@@ -377,36 +389,58 @@ pub(crate) fn settle_native_accessors<'execution>(
             &module.interfaces.boundary_machines,
             boundary,
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
+        })?;
         if demand.operation == terminal_psi::TerminalAccessorKind::Take {
-            return Err(vec![Diagnostic::error(
-                "placed scalar native access does not support destructive take",
-            )]);
+            return Err(vec![
+                Diagnostic::error("placed scalar native access does not support destructive take")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]);
         }
         crate::compiler_builtins::validate_accessor_container_completeness(
             input.closed_module(),
             &demand,
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
+        })?;
         crate::compiler_builtins::require_access_backing_origins(
             input,
             &access_origin_rows,
             selected_provider_calls,
             boundary,
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
+        })?;
         let (contract, mechanism) = generated_accessor_intrinsic(module, boundary, &demand);
         policy.classify(mechanism).map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "placed scalar accessor {boundary:?} has no receiving classification for {:?}",
-                error.mechanism(),
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "placed scalar accessor {boundary:?} has no receiving classification for {:?}",
+                    error.mechanism(),
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         })?;
         let settled =
             SettledCompilerBuiltin::from_identity(mechanism, boundary, None).ok_or_else(|| {
-                vec![Diagnostic::error(format!(
-                    "placed scalar accessor {boundary:?} has no catalog entry",
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "placed scalar accessor {boundary:?} has no catalog entry",
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+                ]
             })?;
         settlements.push(AdmittedBoundarySettlement {
             boundary,

@@ -18,7 +18,10 @@ pub(crate) fn validate(
     artifact: &ObjectArtifact,
     output: &EmittedImageOutput,
 ) -> Result<(), Diagnostic> {
-    let failure = |detail: String| Diagnostic::error(format!("PE unwind records: {detail}"));
+    let failure = |detail: String| {
+        Diagnostic::error(format!("PE unwind records: {detail}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+    };
     let image_base =
         image_base(&output.bytes).ok_or_else(|| failure("image has no PE32+ image base".into()))?;
     let text_rva = output

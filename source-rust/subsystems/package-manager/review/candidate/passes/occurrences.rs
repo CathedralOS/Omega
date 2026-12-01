@@ -485,7 +485,7 @@ impl<'pass> PackageReviewRound<'pass> {
                 if commitment != review.source_consumption_commitment() {
                     return Err(vec![Diagnostic::error(
                         "retained review source consumption differs from the current package inputs",
-                    )]);
+                    ).with_refusal_kind(diagnostics::PackageRefusalKind::PackageReviewInvalid)]);
                 }
                 if let Some(handoff_units) = &compile.handoff_consumed_units {
                     let handoff_commitment =
@@ -493,7 +493,7 @@ impl<'pass> PackageReviewRound<'pass> {
                     if handoff_commitment != review.handoff_source_consumption_commitment() {
                         return Err(vec![Diagnostic::error(
                             "retained review Build handoff source consumption differs from the current package inputs",
-                        )]);
+                        ).with_refusal_kind(diagnostics::PackageRefusalKind::PackageReviewInvalid)]);
                     }
                 }
                 Ok(())

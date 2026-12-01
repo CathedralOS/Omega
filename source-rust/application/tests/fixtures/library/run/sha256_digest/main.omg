@@ -11,33 +11,39 @@
 use {omega}/language/core/sha256/sha256.omg;
 
 machine fill_a(state: @mutable |sha256|::Sha256) {
-    transition { _ -> step(state, 0u64) }
+    transition { _ -> step(state, 0u64, 8192u64) }
 
-    machine step(state: @mutable |sha256|::Sha256, k: u64) {
-        transition k < 8192u64 {
-            true -> write(state, k),
+    machine step(state: @mutable |sha256|::Sha256, k: u64, remaining: u64)
+    terminates by remaining {
+        transition k < 8192u64 && remaining > 0u64 {
+            true -> write(state, k, remaining),
             _ -> done(state)
         }
     }
-    machine write(state: @mutable |sha256|::Sha256, k: u64) {
+    machine write(state: @mutable |sha256|::Sha256, k: u64, remaining: u64)
+    requires k < 8192u64, remaining > 0u64
+    terminates by remaining {
         state.msg[k] = 97;
-        transition { _ -> step(state, k + 1u64) }
+        transition { _ -> step(state, k + 1u64, remaining - 1u64) }
     }
     machine done(state: @mutable |sha256|::Sha256) {}
 }
 
 machine matches(actual: @[u8; 32], expected: @[u8; 32]) -> bool {
-    transition { _ -> step(actual, expected, 0u64) }
+    transition { _ -> step(actual, expected, 0u64, 32u64) }
 
-    machine step(actual: @[u8; 32], expected: @[u8; 32], k: u64) -> bool {
-        transition k < 32u64 {
-            true -> compare(actual, expected, k),
+    machine step(actual: @[u8; 32], expected: @[u8; 32], k: u64, remaining: u64) -> bool
+    terminates by remaining {
+        transition k < 32u64 && remaining > 0u64 {
+            true -> compare(actual, expected, k, remaining),
             _ -> same()
         }
     }
-    machine compare(actual: @[u8; 32], expected: @[u8; 32], k: u64) -> bool {
+    machine compare(actual: @[u8; 32], expected: @[u8; 32], k: u64, remaining: u64) -> bool
+    requires k < 32u64, remaining > 0u64
+    terminates by remaining {
         transition actual[k] == expected[k] {
-            true -> step(actual, expected, k + 1u64),
+            true -> step(actual, expected, k + 1u64, remaining - 1u64),
             _ -> differ()
         }
     }
@@ -97,5 +103,5 @@ machine digests_hold() -> bool {
 public machine main() crashes? Trap {
     transition digests_hold() { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

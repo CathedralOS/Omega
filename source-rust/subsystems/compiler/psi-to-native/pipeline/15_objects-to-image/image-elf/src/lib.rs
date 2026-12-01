@@ -45,13 +45,14 @@ mod bytes {
         offset: u32,
         context: &'static str,
     ) -> Result<&'a [u8], Diagnostic> {
-        let tail = bytes
-            .get(offset as usize..)
-            .ok_or_else(|| Diagnostic::error(format!("{context} is outside its name table")))?;
-        let terminator = tail
-            .iter()
-            .position(|byte| *byte == 0)
-            .ok_or_else(|| Diagnostic::error(format!("{context} is not NUL-terminated")))?;
+        let tail = bytes.get(offset as usize..).ok_or_else(|| {
+            Diagnostic::error(format!("{context} is outside its name table"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?;
+        let terminator = tail.iter().position(|byte| *byte == 0).ok_or_else(|| {
+            Diagnostic::error(format!("{context} is not NUL-terminated"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?;
         Ok(&tail[..terminator])
     }
 }

@@ -25,7 +25,7 @@ pub fn selected_provider_grants<'grant>(
     if matched.len() != authored.len() {
         return Err(Diagnostic::error(
             "a grant for a boundary requirement or an accepted machine requires its own admission check",
-        ));
+        ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
     }
     Ok(matched
         .into_iter()
@@ -69,13 +69,14 @@ fn resolve_provider_grants<'grant>(
                 "root grant `{}` has {} selected plans for its exact provider declaration and application",
                 authored.selector,
                 matches.len(),
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
         };
         if plan.provider_type_package_identity != authored.subject_package {
             return Err(Diagnostic::error(format!(
                 "root grant `{}` changes its provider package identity",
                 authored.selector
             ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)
             .with_source_span(authored.source_span));
         }
         resolved_authored.push(ProviderGrant {

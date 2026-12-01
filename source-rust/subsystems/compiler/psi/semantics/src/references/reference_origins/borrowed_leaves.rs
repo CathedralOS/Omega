@@ -7,6 +7,7 @@ use terminal_psi::{
 pub enum BorrowedResultLeafKind {
     Reference(StructuralTypeId),
     View,
+    LifetimeRetainer,
 }
 
 pub struct BorrowedResultLeaf {
@@ -103,6 +104,13 @@ impl<'types, I: Iterator<Item = &'types StructuralTypeDeclaration> + Clone>
                 return self.push(path, access, BorrowedResultLeafKind::View);
             }
             _ => {}
+        }
+        if declaration.has_erased_lifetimes {
+            self.push(
+                path,
+                StructuralAccess::SharedBorrow,
+                BorrowedResultLeafKind::LifetimeRetainer,
+            )?;
         }
         self.active.push(root);
         match &declaration.shape {

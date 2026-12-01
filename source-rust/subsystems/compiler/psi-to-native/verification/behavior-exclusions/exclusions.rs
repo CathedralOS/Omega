@@ -172,7 +172,7 @@ impl BehaviorExclusions {
                 (Some(_), Some(_)) => {
                     return Err(vec![Diagnostic::error(format!(
                         "excluded service `{identity}` has ambiguous declarations in the supplier Psi artifact"
-                    ))]);
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
                 }
                 (None, _) => {}
             }
@@ -209,6 +209,9 @@ pub fn authored_behavior_exclusion_set_in(
                 let id = service_for_exclusion(module, identity).map_err(|reason| {
                     vec![
                         Diagnostic::error(format!("excluded service `{identity}` {reason}"))
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::BehaviorExclusionInvalid,
+                            )
                             .with_source_span(row.source_span),
                     ]
                 })?;

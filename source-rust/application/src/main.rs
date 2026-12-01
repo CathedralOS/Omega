@@ -2,8 +2,10 @@
 
 Entry point for the `omega` binary.
 
-Help and version print directly after argument parsing. Other commands run on
-a compiler worker. Usage and thread-start failures set the process exit code.
+Help, version, single-file `parse`, artifact-only `psi inspect`, source audit,
+and `packages discard-review` run directly on the main thread after argument
+parsing. Other commands run on a compiler worker. Usage and thread-start
+failures set the process exit code.
 The source subsystem handles authored-file operations. The other command
 adapters live in `commands::{compile, run, inspect, packages}`.
 
@@ -40,7 +42,8 @@ mod execution;
 mod inspection;
 mod saved_program;
 
-use arguments::Invocation;
+use arguments::{InspectTerminalArguments, Invocation};
+use package_manager::PackageCommand;
 use std::process::ExitCode;
 
 #[global_allocator]
@@ -64,6 +67,21 @@ fn main() -> ExitCode {
             env!("OMEGA_COMMIT"),
             env!("OMEGA_HOST")
         ),
+        Invocation::ParseSource(path) => {
+            if let Err(error) = omega_source::parse_file(&path) {
+                eprintln!("{error}");
+                return ExitCode::FAILURE;
+            }
+        }
+        Invocation::InspectTerminal(request @ InspectTerminalArguments::Artifact { .. }) => {
+            commands::inspect::run(request, output);
+        }
+        Invocation::AuditSource(request) => commands::packages::run_source_audit(request),
+        Invocation::Package {
+            command: PackageCommand::DiscardReview,
+            options,
+            accept_all,
+        } => commands::packages::run(PackageCommand::DiscardReview, options, accept_all, output),
         command => return run_with_large_stack(command, output),
     }
     ExitCode::SUCCESS
@@ -73,11 +91,7 @@ fn run_with_large_stack(
     invocation: Invocation,
     output: diagnostic_output::DiagnosticOutput,
 ) -> ExitCode {
-    let workers = match invocation {
-        Invocation::ParseSource(_) => worker_budget::ExecutionBudget::with_workers(1),
-        _ => worker_budget::ExecutionBudget::for_host(),
-    };
-    let budget = match workers {
+    let budget = match worker_budget::ExecutionBudget::for_host() {
         Ok(budget) => budget,
         Err(error) => {
             eprintln!("failed to start compiler workers: {error}");
@@ -86,22 +100,23 @@ fn run_with_large_stack(
     };
     budget.run(move || match invocation {
         Invocation::Compile(request) => commands::compile::run(request, output),
-        Invocation::ParseSource(path) => {
-            if let Err(error) = omega_source::parse_file(&path) {
-                eprintln!("{error}");
-                std::process::exit(1);
-            }
-        }
         Invocation::Run(request) => commands::run::run(request),
-        Invocation::InspectTerminal(request) => commands::inspect::run(request, output),
+        Invocation::InspectTerminal(request @ InspectTerminalArguments::Source { .. }) => {
+            commands::inspect::run(request, output);
+        }
         Invocation::Package {
             command,
             options,
             accept_all,
         } => commands::packages::run(command, options, accept_all, output),
-        Invocation::AuditSource(request) => commands::packages::run_source_audit(request),
         Invocation::AuditPackages(request) => commands::packages::run_audit(request),
-        Invocation::Help(_) | Invocation::Version => unreachable!("handled before worker startup"),
+        Invocation::Help(_)
+        | Invocation::Version
+        | Invocation::ParseSource(_)
+        | Invocation::InspectTerminal(InspectTerminalArguments::Artifact { .. })
+        | Invocation::AuditSource(_) => {
+            unreachable!("handled before worker startup")
+        }
     });
     ExitCode::SUCCESS
 }

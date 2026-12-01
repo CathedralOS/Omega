@@ -74,16 +74,23 @@ fn image_writer_cannot_generate_or_substitute_an_import_body() {
     let mut missing = complete.clone();
     missing.import_program.imports.clear();
     let error = install_import_thunks(&mut missing, 3).unwrap_err();
-    assert!(error.message.contains("previously encoded body"));
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
+        ))
+    );
     assert!(missing.memory.text.is_empty());
 
     let mut substituted = complete.clone();
     substituted.import_program.imports[0].identity = kernel32_locator("GetLastError");
-    assert!(
+    assert_eq!(
         install_import_thunks(&mut substituted, 3)
             .unwrap_err()
-            .message
-            .contains("previously encoded body")
+            .refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
+        ))
     );
 
     let mut changed_effects = complete;
@@ -92,11 +99,13 @@ fn image_writer_cannot_generate_or_substitute_an_import_body() {
         .resources
         .effects = calling_conventions::StateEffectsEvidence::empty();
     let thunks = install_import_thunks(&mut changed_effects, 3).unwrap();
-    assert!(
+    assert_eq!(
         validate_import_thunk_footprints(&changed_effects, &thunks)
             .unwrap_err()
-            .message
-            .contains("effects differ")
+            .refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
+        ))
     );
 }
 
@@ -108,7 +117,12 @@ fn mutated_import_thunk_opcode_rejects_final_validation() {
 
     let diagnostic = validate_import_thunk_footprints(&image, &thunks)
         .expect_err("mutated PE thunk opcode must reject");
-    assert!(diagnostic.message.contains("canonical slot branch"));
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
+        ))
+    );
 }
 
 #[test]
@@ -360,6 +374,12 @@ fn locator_mutation_changes_pe_import_bytes_and_target_drift_rejects_before_inst
     );
     let diagnostic = install_import_thunks(&mut uefi, 10)
         .expect_err("Windows imports must not leak into a UEFI PE image");
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::PeImageEmissionFailed
+        ))
+    );
     assert!(diagnostic.message.contains("not applicable"));
     assert!(
         uefi.memory.text.is_empty(),
@@ -369,6 +389,12 @@ fn locator_mutation_changes_pe_import_bytes_and_target_drift_rejects_before_inst
     let mut missing = image_with_import("missing-plan", FinalImageImportPlan::None);
     let diagnostic = install_import_thunks(&mut missing, 3)
         .expect_err("an import symbol without retained coordinates must reject");
+    assert_eq!(
+        diagnostic.refusal_kind,
+        Some(diagnostics::RefusalKind::Native(
+            diagnostics::NativeRefusalKind::PeImageEmissionFailed
+        ))
+    );
     assert!(
         diagnostic
             .message

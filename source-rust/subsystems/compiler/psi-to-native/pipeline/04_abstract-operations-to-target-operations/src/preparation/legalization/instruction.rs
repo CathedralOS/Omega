@@ -168,6 +168,7 @@ pub(crate) fn project(
         Operation::ProgramImageAddress { boundary, .. } => Kind::ProgramImageAddress {
             boundary: *boundary,
         },
+        Operation::MachineAddress { machine, .. } => Kind::MachineAddress { machine: *machine },
         Operation::AccessorScalarAccess {
             boundary,
             realization,
@@ -215,9 +216,6 @@ pub(crate) fn project(
             Kind::SelectMachine {
                 descriptor: *descriptor,
             }
-        }
-        Operation::SelectImplementation { table, .. } => {
-            Kind::SelectImplementation { table: *table }
         }
         Operation::AtomicFence { ordering, .. } => Kind::AtomicFence {
             ordering: *ordering,

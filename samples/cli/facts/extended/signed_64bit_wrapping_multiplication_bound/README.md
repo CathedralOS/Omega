@@ -71,7 +71,7 @@ The positive fixtures bind `ProgramEntry` for all four hosted targets (`windows_
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `2b4826044d0b4d11a956eae30b972dba`.
 - **Requirement established:** Target-neutral compile-time 64-bit signed wrapping multiplication bounds analysis (`Psi 06–08`, [numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md)) and native realization (`Omega 00–09`). Specifically, wrapping multiplication (`*` in `i64 in Wrapping`) on bounded 64-bit signed `i64` values (`lhs >= 10i64 && lhs <= 20i64`, `rhs >= 5i64 && rhs <= 10i64`) establishes the exact post-multiplication bound (`prod >= 50i64 && prod <= 200i64`), discharging exact 64-bit signed subtractions `200i64 - prod` and `prod - 50i64` inside contracted verifier `verify_prod` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

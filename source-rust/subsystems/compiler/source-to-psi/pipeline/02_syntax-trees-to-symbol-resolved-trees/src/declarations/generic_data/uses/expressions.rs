@@ -417,6 +417,9 @@ pub(in crate::declarations) fn collect_expression_handles(
             collect_expression_handles(syntax, range.start, handles);
             collect_expression_handles(syntax, range.end, handles);
         }
+        ExpressionNode::RequirementBinding(binding) => {
+            collect_expression_handles(syntax, binding.machine, handles);
+        }
         ExpressionNode::StructLiteral(literal) => {
             for field in syntax.expressions.struct_fields(literal.fields) {
                 collect_expression_handles(syntax, field.value, handles);

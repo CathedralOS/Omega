@@ -4,17 +4,19 @@
 // invocation after its provider has obtained a successful fresh allocation.
 use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 
 public data ByteUnit {}
 public data Buffer [linear] { pointer: address; }
 public domain Buffer::Owned
-established by InitialSupply::acquire, Writer::complete;
+access |layout|::IssuedByAny<2, [|reflect|::callable(InitialSupply::acquire), |reflect|::callable(Writer::complete)]>;
 public machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
 }
 public data PendingWrite [linear] { pointer: address; }
-public domain PendingWrite::Retained established by Writer::submit;
+public domain PendingWrite::Retained access |layout|::IssuedBy<|reflect|::callable(Writer::submit)>;
 public machine Retained::content(pending: @PendingWrite) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<PendingWrite, |content|::CountedQuantity<ByteUnit>>::project {
     |content|::CountedQuantity { magnitude: Nat::Succ { prev: Nat::Zero } }
@@ -88,7 +90,7 @@ reaches Writer ensures result.pointer == buffer.pointer {
     round_trip(buffer)
 }
 data Main {}
-machine Main::main(context: @mutable Main) reaches InitialSupply + Writer + NativeBytes crashes? Trap {
+machine main(context: @mutable Main) reaches InitialSupply + Writer + NativeBytes crashes? Trap {
     let buffer: Buffer in Buffer::Owned = InitialSupplyProvider::acquire();
     let original_pointer: address = buffer.pointer;
     let restored: Buffer in Buffer::Owned = transport(buffer);
@@ -102,5 +104,5 @@ machine Main::main(context: @mutable Main) reaches InitialSupply + Writer + Nati
 // The hosted entry owns its ordinary application storage.
 machine entry_start() reaches InitialSupply + Writer + NativeBytes crashes? Trap {
     let mutable application: Main = Main {};
-    Main::main(@mutable application);
+    main(@mutable application);
 }

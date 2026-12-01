@@ -1,6 +1,6 @@
 # Fixed representation storage
 
-Owning task: `LIBRARY-REPRESENTATION-FAMILIES`, supporting the layout-policy prerequisite of Build-owned target selection.
+Owning task: `library representation families`, supporting the layout-policy prerequisite of Build-owned target selection.
 
 A selected layout must keep the established value of Pair.lo through storage transport. These programs test the same exact 42 constraint and observe the policy's chosen byte positions: lo at 8, hi at 0.
 

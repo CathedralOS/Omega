@@ -110,6 +110,7 @@ mod tests {
             multiplicity: StructuralMultiplicity::Unrestricted,
             nominal_cleanup: None,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             no_code_affine_cleanup: true,
             shape: StructuralTypeShape::Sum { cases },
             requires: Vec::new(),

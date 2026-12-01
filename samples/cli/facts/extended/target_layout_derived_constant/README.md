@@ -1,9 +1,7 @@
 # Derived target-layout constants
 
-Owning migration: Build-owned target selection. The underlying target-semantic
-requirement remains in **PROVIDER-SELECTION-AFTER-TERMINAL**. The fact is: a target-selected
-layout query contributes to a derived constant whose result discharges exact
-subtraction and agrees with execution.
+Fact: a target-selected layout query contributes to a derived constant whose
+result discharges exact subtraction and agrees with execution.
 
 The original pre-migration primary program was frozen at SHA256
 `4bb0e87fb321432dde92fbc1447989ccf9dad8d4b0b6c55cc99b872253dd5f36`.
@@ -94,8 +92,7 @@ The specification and consuming layers are covered as follows:
   [`demand-driven-layout-formation`](../../../../../wiki/spec/layouts/plans.md#layout-demand-and-validation)
   a target-layout constant that nothing reads stays deferred, and its crash is
   never evaluated. The skipped twin does not read `BAD` yet: the generated caller
-  publishes an unguarded Trap route, so reading it is refused too (`TASKS.md`,
-  **EARLY-TERMINAL-JOBS**). The former interval-qualified destination control now
+  publishes an unguarded Trap route, so reading it is refused too. The former interval-qualified destination control now
   calls `bounded_layout` with the derived value and rejects its actual `value <= 3`
   obligation; the equivalent valid bound is 9. A cyclic target-constant graph rejects without provisional
   values. Same-product native `code_layout` remains forbidden. Existing

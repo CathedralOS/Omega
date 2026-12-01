@@ -52,7 +52,7 @@ use source_compiler::representations::declaration_selection::ProductEntryBinding
 use std::sync::Arc;
 use terminal_interpreter::{
     TerminalExecutionResult, TerminalExecutionStatus, TerminalInstance, TerminalInstantiation,
-    TerminalProgram, TerminalProjectedHostAtom, TerminalStructuralInputs, TerminalStructuralValue,
+    TerminalProgram, TerminalStructuralInputs, TerminalStructuralValue,
 };
 
 use crate::host::bindings::TerminalBuildBindingHost;
@@ -188,9 +188,12 @@ impl ReturnedBuild {
         for request in &self.validation_requests {
             let mut subject = resolve(&self.requests, request)?;
             if subject.purpose != request.purpose() {
-                return Err(vec![diagnostics::Diagnostic::error(
-                    "validation subject changed its registration purpose",
-                )]
+                return Err(vec![
+                    diagnostics::Diagnostic::error(
+                        "validation subject changed its registration purpose",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                ]
                 .into());
             }
             // A preparation's immediate consumer is the interpreter for the successor.
@@ -275,63 +278,6 @@ impl ReturnedBuild {
     }
 }
 
-// Empty Output values are ordinary assignable data. Only the host-supplied
-// payload, retained separately from their stable storage home, authorizes use.
-struct OriginalOutput {
-    path: Vec<terminal_psi::StructuralPathSegment>,
-    value: TerminalStructuralValue,
-}
-
-impl OriginalOutput {
-    fn new(
-        artifact: terminal_codec::TerminalExecutionView<'_>,
-        original: &TerminalStructuralValue,
-    ) -> Result<Self, String> {
-        let home = crate::host::requests::build_facet(artifact, original, "output")?;
-        let declaration = artifact
-            .module()
-            .types
-            .structural_types
-            .iter()
-            .find(|declaration| declaration.id == home.structural_type)
-            .ok_or("Build output facet lost its declaration")?;
-        if !matches!(&declaration.shape, terminal_psi::StructuralTypeShape::Record { fields, .. } if fields.is_empty())
-        {
-            return Err("Build output facet requires an empty record declaration".into());
-        }
-        let relative = home
-            .path
-            .strip_prefix(original.path.as_slice())
-            .ok_or("Build output facet lost its original receiver path")?;
-        let (qualifications, projected_qualifications) =
-            terminal_psi::StructuralPathQualification::select(
-                &original.qualifications,
-                &original.projected_qualifications,
-                relative,
-            );
-        // This is the expected token for this stage's checked declaration.
-        // Only the initial invocation places this token in guest storage.
-        let mut value = TerminalStructuralValue::minted(
-            crate::host::ORIGINAL_OUTPUT_IDENTITY,
-            home.structural_type,
-            qualifications,
-        );
-        value.projected_qualifications = projected_qualifications;
-        Ok(Self {
-            path: relative.to_vec(),
-            value,
-        })
-    }
-
-    fn binding(&self) -> TerminalProjectedHostAtom {
-        TerminalProjectedHostAtom {
-            argument_index: 0,
-            path: self.path.clone(),
-            value: self.value.clone(),
-        }
-    }
-}
-
 pub struct TerminalBuildHost {
     original_sources: Option<Arc<OriginalBuildSources>>,
     execution_purpose: artifacts::compile_timings::counters::BuildExecutionPurpose,
@@ -340,7 +286,6 @@ pub struct TerminalBuildHost {
     providers: Arc<crate::admission::provider_execution::BuildProviderInstallation>,
     account: EvaluationInvocationAccount,
     original: TerminalStructuralValue,
-    output: OriginalOutput,
     requests: Arc<TerminalBuildRequestHost>,
     bindings: Arc<TerminalBuildBindingHost>,
     filesystem: Arc<crate::host::filesystem::TerminalBuildFilesystemHost>,
@@ -400,11 +345,9 @@ impl TerminalBuildHost {
             parameter.qualifications.clone(),
         );
         original.projected_qualifications = parameter.projected_qualifications.clone();
-        let output = OriginalOutput::new(artifact, &original)?;
         let filesystem = crate::host::filesystem::TerminalBuildFilesystemHost::new(
             &produced,
             &original,
-            &output.value,
             &providers.imports,
             account,
             filesystem_scope,
@@ -448,7 +391,6 @@ impl TerminalBuildHost {
             providers,
             account: account.clone(),
             original,
-            output,
             requests,
             bindings,
             filesystem,
@@ -471,7 +413,8 @@ impl TerminalBuildHost {
         >,
     ) -> Result<TerminalBuildActivation, crate::CompileFailure> {
         let refuse = |reason: String| {
-            let mut error = diagnostics::Diagnostic::error(reason);
+            let mut error = diagnostics::Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid);
             error.source_span = self
                 .accepted
                 .source()
@@ -506,27 +449,6 @@ impl TerminalBuildHost {
         let artifact = self.produced.view();
         let program = TerminalProgram::retain(self.produced.retain_code())
             .map_err(|error| error.to_string())?;
-        let request_calls = self
-            .produced
-            .build_requests()
-            .calls_for(artifact)
-            .ok_or("Build requests lost their artifact custody")?;
-        let binding_calls = self
-            .produced
-            .build_bindings()
-            .calls_for(artifact)
-            .ok_or("Build bindings lost their artifact custody")?;
-        let query_calls = self
-            .produced
-            .build_bindings()
-            .queries_for(artifact)
-            .ok_or("Build queries lost their artifact custody")?;
-        let filesystem_calls = self
-            .produced
-            .build_filesystem()
-            .calls_for(artifact)
-            .ok_or("Build filesystem calls lost their artifact custody")?;
-        let output = self.output.binding();
         let proof_override =
             default_proof_policy_override(&program, self.original.structural_type)?;
         let mut instance = program
@@ -535,7 +457,6 @@ impl TerminalBuildHost {
                     terminal_interpreter::float_result_policy::FloatEvaluation::CompileTime,
                 structural_inputs: TerminalStructuralInputs {
                     arguments: std::slice::from_ref(&self.original),
-                    projected_host_atoms: std::slice::from_ref(&output),
                     zero_initialized_arguments: &[0],
                     zero_initialized_scalar_overrides: proof_override.as_slice(),
                     ..Default::default()
@@ -545,10 +466,7 @@ impl TerminalBuildHost {
                 ..Default::default()
             })
             .map_err(describe)?;
-        for boundary in instance.unbound_imports().collect::<Vec<_>>() {
-            if self.providers.awaited.binary_search(&boundary).is_ok() {
-                continue;
-            }
+        for &(boundary, binding) in &self.providers.host_bindings {
             let declaration = artifact
                 .module()
                 .interfaces
@@ -556,43 +474,34 @@ impl TerminalBuildHost {
                 .iter()
                 .find(|declaration| declaration.id == boundary)
                 .ok_or("Build import has no Terminal declaration")?;
-            if let Some(call) = request_calls
-                .iter()
-                .find(|call| call.site.boundary == boundary)
-            {
-                if call.action.configures_test_group() {
-                    instance.bind_import(boundary, self.bindings.adapter(declaration.into()))
-                } else {
+            match binding {
+                crate::admission::provider_execution::BuildHostBinding::Request => {
                     instance.bind_import(boundary, self.requests.adapter(declaration.into()))
                 }
-                .map_err(describe)?;
-            } else if binding_calls
-                .iter()
-                .any(|call| call.site.boundary == boundary)
-                || query_calls
-                    .iter()
-                    .any(|call| call.site.boundary == boundary)
-            {
-                instance
-                    .bind_import(boundary, self.bindings.adapter(declaration.into()))
-                    .map_err(describe)?;
-            } else if filesystem_calls
-                .iter()
-                .any(|call| call.site.boundary == boundary)
-            {
-                instance
-                    .bind_import(boundary, self.filesystem.adapter(declaration.into()))
-                    .map_err(describe)?;
-            } else {
-                let operation = artifact
-                    .module()
-                    .identities
-                    .text(declaration.identity)
-                    .ok_or("Build import has no callable identity")?;
-                return Err(format!(
-                    "Build import `{operation}` has no admitted host operation or installed provider"
-                ));
+                crate::admission::provider_execution::BuildHostBinding::Binding => {
+                    instance.bind_import(boundary, self.bindings.adapter(declaration.into()))
+                }
+                crate::admission::provider_execution::BuildHostBinding::Filesystem => {
+                    instance.bind_import(boundary, self.filesystem.adapter(declaration.into()))
+                }
             }
+            .map_err(describe)?;
+        }
+        for boundary in instance.unbound_imports() {
+            if self.providers.awaited.binary_search(&boundary).is_ok() {
+                continue;
+            }
+            let operation = artifact
+                .module()
+                .interfaces
+                .boundary_machines
+                .iter()
+                .find(|declaration| declaration.id == boundary)
+                .and_then(|declaration| artifact.module().identities.text(declaration.identity))
+                .ok_or("Build import has no callable identity")?;
+            return Err(format!(
+                "Build import `{operation}` has no admitted host operation or installed provider"
+            ));
         }
 
         Ok(instance)
@@ -825,7 +734,10 @@ impl TerminalBuildActivation {
         additional_work: u64,
     ) -> Result<TerminalBuildStep, Box<diagnostics::Diagnostic>> {
         fn refusal(reason: impl Into<String>) -> Box<diagnostics::Diagnostic> {
-            Box::new(diagnostics::Diagnostic::error(reason))
+            Box::new(
+                diagnostics::Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+            )
         }
 
         match self.state {
@@ -908,7 +820,8 @@ impl TerminalBuildActivation {
             _ => None,
         };
         if let Some((machine, operation, message)) = site {
-            let mut diagnostic = diagnostics::Diagnostic::error(message);
+            let mut diagnostic = diagnostics::Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid);
             let accepted = &self.host.accepted;
             if let Some(files) = accepted.source().symbols.source_map() {
                 // Build services run in toolchain helpers. Walk the actual callers
@@ -935,6 +848,7 @@ impl TerminalBuildActivation {
             return diagnostic;
         }
         diagnostics::Diagnostic::error(describe(error))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)
     }
 
     pub fn complete(mut self) -> Result<ReturnedBuild, String> {

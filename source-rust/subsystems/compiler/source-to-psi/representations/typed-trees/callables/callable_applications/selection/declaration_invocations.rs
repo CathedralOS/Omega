@@ -645,8 +645,7 @@ impl TypedTrees {
         };
         if !machine.has_bodyless_signature()
             || !matches!(
-                self.symbols
-                    .sealed_declaration(machine.symbol, machine.name.as_str()),
+                self.sealed_callable(machine.symbol),
                 Some(SealedIntrinsic::CompilerPrimitive(
                     CompilerPrimitive::NativeBorrow(_)
                         | CompilerPrimitive::RunPartition(_)

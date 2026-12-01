@@ -347,7 +347,7 @@ impl TargetProfile {
         Self::from_canonical_target_name(target_name).map_err(|_| {
             Diagnostic::error(format!(
                 "unknown target profile `{target_name}`; expected linux_arm64, linux_x86_64, macos_arm64, macos_x86_64, windows_x86_64, windows_arm64, uefi_x86_64, cross_platform_cli, local_unchecked, or alpha_bootstrap"
-            ))
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)
         })
     }
 
@@ -357,12 +357,15 @@ impl TargetProfile {
             .find(|profile| profile.target_name() == target_name)
             .ok_or_else(|| {
                 Diagnostic::error(format!("unknown canonical target profile `{target_name}`"))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)
             })
     }
 
     pub fn from_root_slot_owner(owner: &str) -> Result<Self, Diagnostic> {
-        Self::from_canonical_target_name(owner)
-            .map_err(|_| Diagnostic::error(format!("unknown target root-slot owner `{owner}`")))
+        Self::from_canonical_target_name(owner).map_err(|_| {
+            Diagnostic::error(format!("unknown target root-slot owner `{owner}`"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)
+        })
     }
 
     pub const fn target_name(self) -> &'static str {
@@ -728,11 +731,13 @@ impl NativeTarget {
                      deployment profile; name an exact target profile explicitly"
                         .to_owned(),
                 )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)
             }),
             Some(target_name) => match TargetProfile::from_omega_target_name(Some(target_name))? {
                 TargetProfile::AlphaBootstrap => Err(Diagnostic::error(format!(
                     "native realization for target profile `{target_name}` is not implemented"
-                ))),
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProfileInvalid)),
                 profile => Ok(profile.native_target()),
             },
         }

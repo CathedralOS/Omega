@@ -1,6 +1,6 @@
 # Implementation-region forwarding
 
-Parent: **LIBRARY-REPRESENTATION-FAMILIES**.
+Parent: **library representation families**.
 
 **A forwarded implementation argument keeps its environment region and constant index independently of the caller's storage region.**
 

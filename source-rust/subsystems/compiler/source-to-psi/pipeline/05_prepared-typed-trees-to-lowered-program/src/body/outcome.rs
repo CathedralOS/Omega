@@ -488,7 +488,8 @@ impl<'b> Walk<'b> {
             match statement {
                 Statement::Observe { value, .. }
                 | Statement::Bind { value, .. }
-                | Statement::Decompose { subject: value } => {
+                | Statement::Decompose { subject: value }
+                | Statement::ProveCase { subject: value, .. } => {
                     if !self.expression(machine, value)? {
                         return Ok(normal);
                     }
@@ -644,6 +645,8 @@ impl<'b> Walk<'b> {
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
+            | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::Boolean(_)
             | ExpressionKind::Slot(_) => Ok(true),
             ExpressionKind::Zero => Ok(!crate::body::inhabitation::excludes_result(
@@ -752,7 +755,9 @@ impl<'b> Walk<'b> {
             }
             ExpressionKind::CollectionView { base, .. }
             | ExpressionKind::CollectionFixedArray { base, .. } => self.expression(machine, base),
-            ExpressionKind::CollectionSubslice { base, start, end } => {
+            ExpressionKind::CollectionSubslice {
+                base, start, end, ..
+            } => {
                 for operand in std::iter::once(base.as_ref())
                     .chain(start.as_deref())
                     .chain(end.as_deref())
@@ -763,7 +768,7 @@ impl<'b> Walk<'b> {
                 }
                 Ok(true)
             }
-            ExpressionKind::Index { base, index }
+            ExpressionKind::Index { base, index, .. }
             | ExpressionKind::ByteElement { base, index, .. } => {
                 Ok(self.expression(machine, base)? && self.expression(machine, index)?)
             }

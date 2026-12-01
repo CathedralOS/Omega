@@ -620,7 +620,10 @@ pub(crate) fn access_caller_route(
             Some(&application.commitment),
         );
         (application.template, identity)
-    } else if selected.is_bare_declaration() && !typed.machine_type_parameters(machine).is_empty() {
+    } else if selected.is_bare_declaration()
+        && (!typed.machine_type_parameters(machine).is_empty()
+            || !machine.lifetime_parameters.is_empty())
+    {
         // The exact template's issuer is already checked against each
         // specialization. This is not a closed callable commitment.
         (

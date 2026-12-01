@@ -88,14 +88,10 @@ requires start <= 8184 && count > 0 && count < 8192 && count <= 8184 - start && 
     assert!(!unproved.is_empty());
     assert!(
         unproved.iter().all(|failure| {
-            matches!(
-                failure.kind,
-                ObligationKind::OperationSafety {
-                    site: terminal_psi::ExecutionSite::Operation(_)
-                }
-            ) && failure
-                .statement
-                .ends_with("cannot prove index is within length 8184")
+            matches!(failure.kind, ObligationKind::CollectionRequirement { .. })
+                && failure
+                    .statement
+                    .ends_with("cannot prove index is within length 8184")
         }),
         "only the actual field's index bound may fail: {unproved:#?}"
     );
@@ -283,7 +279,7 @@ machine entry(bag: @mutable Bag, index: u64) requires index < 2 {
     let verdict = judge(invocation(&unbounded, "entry")).unwrap();
     assert!(
         matches!(verdict, RouteVerdict::Rejected { ref unproved, .. }
-            if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::OperationSafety { .. })
+            if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::CollectionRequirement { .. })
                 && failure.statement.ends_with("cannot prove index is within length 2"))),
         "{verdict:?}"
     );
@@ -559,7 +555,7 @@ fn reborrow_of_an_input_element_field_needs_the_real_index_bound() {
     assert!(
         matches!(rejected, RouteVerdict::Rejected { ref unproved, .. } if
         unproved.iter().any(|failure| matches!(
-            failure.kind, ObligationKind::OperationSafety { .. }
+            failure.kind, ObligationKind::CollectionRequirement { .. }
         ) && failure.statement.contains("cannot prove storage index bounds"))),
         "{rejected:?}"
     );

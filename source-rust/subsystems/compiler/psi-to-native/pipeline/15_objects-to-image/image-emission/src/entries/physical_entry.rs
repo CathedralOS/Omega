@@ -414,6 +414,7 @@ pub(crate) fn validate_image(
 
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("physical image entry: {reason}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
 }
 
 fn align(bytes: u64, alignment: u64) -> Result<u64, Diagnostic> {

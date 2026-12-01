@@ -234,6 +234,10 @@ pub fn encode_read_byte_payload(
 
 pub fn encode_layout(bytes: &mut Vec<u8>, layout: &ConventionalSumLayout) {
     calling::encode_shape(bytes, layout.shape);
+    bytes.push(match layout.discriminant {
+        calling_conventions::SumDiscriminantEncoding::Tagged => 0,
+        calling_conventions::SumDiscriminantEncoding::ZeroSentinel => 1,
+    });
     crate::codec_bytes::push_encoded(bytes, layout.tag_byte_offset.to_le_bytes());
     calling::encode_shape(bytes, layout.tag_shape);
     encode_len(bytes, layout.common_fields.len());

@@ -34,7 +34,12 @@ use super::is_exact_toolchain_build_prelude_data;
 pub(super) fn admit_toolchain_build_activation(
     typed: &TypedTrees,
 ) -> Result<&DataDefinition, Vec<Diagnostic>> {
-    let refused = |message: String| vec![Diagnostic::error(message)];
+    let refused = |message: String| {
+        vec![
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildExecutionInvalid),
+        ]
+    };
     let mut builds = typed.data_definitions().iter().filter(|definition| {
         is_exact_toolchain_build_prelude_data(
             typed,
@@ -109,9 +114,12 @@ fn require_toolchain_field(
             _ => None,
         });
     let (Some(field), None) = (fields.next(), fields.next()) else {
-        return Err(vec![Diagnostic::error(format!(
-            "toolchain BuildPlan must declare exactly one `{name}` field"
-        ))]);
+        return Err(vec![
+            Diagnostic::error(format!(
+                "toolchain BuildPlan must declare exactly one `{name}` field"
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildExecutionInvalid),
+        ]);
     };
     let carrier = match typed
         .type_reference_table
@@ -129,9 +137,12 @@ fn require_toolchain_field(
     let exact = carrier
         .is_some_and(|symbol| is_exact_toolchain_build_prelude_data(typed, symbol, expected_type));
     if !exact {
-        return Err(vec![Diagnostic::error(format!(
-            "toolchain BuildPlan.{name} must have the exact toolchain {expected_type} type"
-        ))]);
+        return Err(vec![
+            Diagnostic::error(format!(
+                "toolchain BuildPlan.{name} must have the exact toolchain {expected_type} type"
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildExecutionInvalid),
+        ]);
     }
     Ok(())
 }

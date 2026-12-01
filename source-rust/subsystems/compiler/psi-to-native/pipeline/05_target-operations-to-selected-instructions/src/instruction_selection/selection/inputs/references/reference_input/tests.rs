@@ -40,6 +40,7 @@ fn declaration(identity: u32, shape: StructuralTypeShape) -> StructuralTypeDecla
             terminal_psi::StructuralMultiplicity::Affine
         },
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape,

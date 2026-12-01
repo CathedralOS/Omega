@@ -5,8 +5,7 @@ use terminal_psi::{
     Block, BoundaryCompletion, MachineContract, NominalDeclarationIdentity, Operation,
     OperationResult, OwnedCleanupInvocation, StructuralAccess, StructuralArgument,
     StructuralMultiplicity, StructuralReferenceResultSource, StructuralResultDeclaration,
-    TerminalAffineCleanupAction, TerminalDynamicSlot, TerminalMachine, TerminalMachineResult,
-    TerminalModule,
+    TerminalAffineCleanupAction, TerminalMachine, TerminalMachineResult, TerminalModule,
 };
 fn machine(selected_origins: usize, operations: Vec<OperationKind>) -> TerminalMachine {
     let result = if selected_origins == 0 {
@@ -116,6 +115,7 @@ fn program() -> AdmittedTerminalProgram<'static> {
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,
@@ -1050,6 +1050,7 @@ fn opaque_inputs_retain_write_only_authority_through_stored_descriptors() {
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,
@@ -1500,234 +1501,6 @@ fn capability_graph_collects_scalar_jobs_only_from_reached_execution() {
     );
 }
 
-fn dynamic_call(interface: u32, slot: u32) -> OperationKind {
-    OperationKind::CallDynamic {
-        selector: semantic_vocabulary::ValueId::new(1).unwrap(),
-        interface,
-        slot,
-        arguments: Vec::new(),
-        family_actuals: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
-    }
-}
-
-fn dynamic_program() -> AdmittedTerminalProgram<'static> {
-    let mut program = program();
-    let catalogs = program.fixture_module_mut();
-    let declaration = boundary_declaration(catalogs, BoundaryMachineId::new(2).unwrap());
-    catalogs.interfaces.boundary_machines.push(declaration);
-    let slot = |catalogs: &mut terminal_psi::TerminalModule, slot| TerminalDynamicSlot {
-        slot,
-        declaring_trait_identity: intern_identity(catalogs, "graph interface"),
-        requirement_identity: intern_identity(catalogs, &format!("requirement {slot}")),
-        family_tuple: Vec::new(),
-        scalar_parameters: Vec::new(),
-        structural_parameters: Vec::new(),
-        entry_claim_paths: Vec::new(),
-        result: terminal_psi::BoundaryMachineResult::Unit,
-        result_claim_paths: Vec::new(),
-        result_reference_regions: Vec::new(),
-    };
-    catalogs.execution.dynamic_dispatch.interfaces = (0..2)
-        .map(|id| terminal_psi::TerminalDynamicInterface {
-            id,
-            identity: intern_identity(catalogs, &format!("interface {id}")),
-            slots: vec![slot(catalogs, 0), slot(catalogs, 1)],
-        })
-        .collect();
-    catalogs.execution.dynamic_dispatch.tables = vec![
-        terminal_psi::TerminalDynamicTable {
-            id: 0,
-            interface: 0,
-            implementation_identity: intern_identity(catalogs, "first implementation"),
-            rows: vec![None, Some(MachineId::new(3).unwrap())],
-        },
-        terminal_psi::TerminalDynamicTable {
-            id: 1,
-            interface: 0,
-            implementation_identity: intern_identity(catalogs, "second implementation"),
-            rows: vec![Some(MachineId::new(2).unwrap()), None],
-        },
-        terminal_psi::TerminalDynamicTable {
-            id: 2,
-            interface: 1,
-            implementation_identity: intern_identity(catalogs, "unrelated implementation"),
-            rows: vec![Some(MachineId::new(3).unwrap()), None],
-        },
-    ];
-    set!(&mut program => MachineId::new(1).unwrap() => machine(0, vec![dynamic_call(0, 0)]));
-    set!(&mut program => MachineId::new(2).unwrap() => machine(0, vec![dynamic_call(0, 0)]));
-    set_machine(
-        &mut program,
-        MachineId::new(3).unwrap(),
-        machine(0, vec![boundary_call(BoundaryMachineId::new(2).unwrap())]),
-    );
-    program
-}
-
-#[test]
-fn implementation_selection_requires_a_fixed_u64_result_and_existing_table() {
-    use crate::engine::execution::TerminalExecution;
-    use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType, ValueId};
-
-    let selector = ValueId::new(1).unwrap();
-    let unsigned = |bits| IntegerType::new(IntegerSign::Unsigned, bits).unwrap();
-    let carrier = unsigned(64);
-    for (table, scalar_type, valid) in [
-        (2, carrier, true),
-        (2, unsigned(1), false),
-        (2, unsigned(32), false),
-        (2, IntegerType::new(IntegerSign::Signed, 64).unwrap(), false),
-        (2, IntegerType::address(64).unwrap(), false),
-        (3, carrier, false),
-    ] {
-        let mut program = dynamic_program();
-        let mut entry = machine(0, vec![OperationKind::SelectImplementation { table }]);
-        let operation = &mut entry.blocks[0].operations[0];
-        operation.result = terminal_psi::OperationResult::Scalar(terminal_psi::ValueDeclaration {
-            id: selector,
-            scalar_type: ScalarType::Integer(scalar_type),
-            qualifications: Default::default(),
-        });
-        let operation = operation.clone();
-        set_machine(&mut program, MachineId::new(1).unwrap(), entry);
-        let program = std::sync::Arc::new(program);
-        let mut execution = TerminalExecution::start_with_program(
-            program.clone(),
-            &[],
-            Default::default(),
-            None,
-            None,
-        )
-        .unwrap();
-        let result = execution.execute_select_implementation(&operation, table, &program);
-        if valid {
-            assert!(result.is_ok());
-            assert_eq!(
-                execution.scalar_value(selector).unwrap(),
-                crate::TerminalScalarValue::Integer {
-                    scalar_type: carrier,
-                    value: IntegerValue::Unsigned(u128::from(table)),
-                }
-            );
-        } else {
-            assert!(
-                matches!(
-                    result,
-                    Err(crate::TerminalInterpretError::VerifiedOperationMalformed { .. })
-                ),
-                "accepted table {table} with {scalar_type:?}"
-            );
-            assert!(execution.scalar_value(selector).is_err());
-        }
-    }
-}
-
-#[test]
-fn capability_graph_dynamic_call_demands_exact_slot_imports_and_providers() {
-    let mut program = dynamic_program();
-    let boundary = BoundaryMachineId::new(1).unwrap();
-    set_machine(
-        &mut program,
-        MachineId::new(2).unwrap(),
-        machine(0, vec![dynamic_call(0, 0), boundary_call(boundary)]),
-    );
-    assert_eq!(check(&program, None).unwrap().imports, vec![boundary]);
-    add_provider(&mut program, boundary);
-    assert_eq!(
-        check(&program, None).unwrap().missing_providers,
-        vec![boundary]
-    );
-    let provider = MachineId::new(4).unwrap();
-    let provider_import = BoundaryMachineId::new(2).unwrap();
-    set!(&mut program => provider => machine(0, vec![boundary_call(provider_import)]));
-    let installation = TerminalRuntimeSupplies {
-        provider_selections: None,
-        x86_flags: None,
-        memory_ordering: None,
-        processor_state: None,
-        code_identity: program.identity.clone(),
-        entry: None,
-        supplies: BTreeMap::from([(boundary, AdmittedBoundarySupply::CheckedProvider(provider))]),
-        folded_constant_target: None,
-        target_machines: None,
-        target_layouts: None,
-        native_code_layouts: None,
-    };
-    assert_eq!(
-        check(&program, Some(&installation)),
-        Ok(TerminalExecutionRequirements {
-            imports: vec![provider_import],
-            missing_providers: Vec::new(),
-            external_completions: Vec::new(),
-            scalar_applications: Vec::new(),
-            scalar_entry_conditions: Vec::new(),
-        })
-    );
-}
-
-#[test]
-fn capability_graph_dynamic_call_refuses_external_completion_in_later_table() {
-    let mut program = dynamic_program();
-    program
-        .fixture_module_mut()
-        .execution
-        .dynamic_dispatch
-        .tables[0]
-        .rows[0] = Some(program.resolve_entry(None).unwrap());
-    let boundary = install_process_exit_caller(&mut program, 2);
-    assert_eq!(
-        check(&program, None),
-        Err(TerminalInterpretError::UnsupportedCapability(
-            TerminalUnsupportedCapability::ExternalCompletionInvocation {
-                boundary,
-                kind: ExternalCompletionKind::ProcessExit,
-            },
-        ))
-    );
-}
-
-#[test]
-fn capability_graph_dynamic_call_demands_closed_external_completion_in_later_table() {
-    let mut program = dynamic_program();
-    let boundary = BoundaryMachineId::new(1).unwrap();
-    let kind = ExternalCompletionKind::ProcessExit;
-    program
-        .fixture_module_mut()
-        .interfaces
-        .boundary_machines
-        .iter_mut()
-        .find(|declaration| declaration.id == boundary)
-        .unwrap()
-        .completion = BoundaryCompletion::External(kind);
-    let mut external = machine(0, Vec::new());
-    external.blocks.first_mut().unwrap().terminator = Terminator::ExternalCompletion {
-        edge: EdgeId::new(2).unwrap(),
-        boundary,
-        kind,
-        arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        requirement_obligations: Vec::new(),
-        frontier_lower_bound: Vec::new(),
-    };
-    set_machine(&mut program, MachineId::new(2).unwrap(), external);
-    assert_eq!(
-        check(&program, None),
-        Ok(TerminalExecutionRequirements {
-            imports: Vec::new(),
-            missing_providers: Vec::new(),
-            external_completions: vec![TerminalExternalCompletionDemand { boundary, kind }],
-            scalar_applications: Vec::new(),
-            scalar_entry_conditions: Vec::new(),
-        })
-    );
-}
-
 #[test]
 fn selected_external_exit_still_demands_process_domain_admission() {
     let mut source = program();
@@ -1790,21 +1563,6 @@ fn selected_external_exit_still_demands_process_domain_admission() {
     );
 }
 
-#[test]
-fn capability_graph_dynamic_call_ignores_trap_and_unreachable_rows() {
-    let program = dynamic_program();
-    assert_eq!(
-        check(&program, None),
-        Ok(TerminalExecutionRequirements {
-            imports: Vec::new(),
-            missing_providers: Vec::new(),
-            external_completions: Vec::new(),
-            scalar_applications: Vec::new(),
-            scalar_entry_conditions: Vec::new(),
-        })
-    );
-}
-
 fn import_cleanup_program() -> (
     AdmittedTerminalProgram<'static>,
     TerminalAffineCleanupAction,
@@ -1828,6 +1586,7 @@ fn import_cleanup_program() -> (
             multiplicity: StructuralMultiplicity::Affine,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: Some(terminal_psi::NominalCleanupSelection {
                 declaration: NominalDeclarationIdentity::new(identity),
                 cleanup_machine,

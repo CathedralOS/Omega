@@ -302,20 +302,6 @@ operation_wire! {
         104 => ByteSequencePredicate { operand: ByteOperand, predicate: Predicate },
         105 => ByteSequenceEqual { left: ByteOperand, right: ByteOperand },
         107 => EstablishStructuralArray { elements: Arguments },
-        109 => SelectImplementation { table: U32 },
-        110 => CallDynamic {
-            selector: Id,
-            interface: U32,
-            slot: U32,
-            arguments: Ids,
-            family_actuals: Ids,
-            erased_arguments: ScalarTerms,
-            erased_proof_arguments: ProofTerms,
-            structural_arguments: Arguments,
-            claim_transfers: ClaimTransfers,
-            requirement_obligations: Ids,
-            crash_continuations: CrashRoutes,
-        },
         112 => ElementViewLength { source: Argument },
         113 => ByteSequenceSubslice { source: Argument, start: Id, end: Id, length: Id, obligation: Id },
         114 => ElementViewSubslice { source: Argument, start: Id, end: Id, length: Id, obligation: Id },
@@ -368,6 +354,7 @@ operation_wire! {
         147 => FixedArrayLength { source: Argument },
         148 => PackedFloatBinary { operation: PackedFloatBinary, left: Argument, right: Argument },
         149 => PackedFloatTernary { operation: PackedFloatTernary, a: Argument, b: Argument, c: Argument },
+        150 => MachineAddress { machine: Id },
     }
     paired {
         100 | 106 => StructuralByteViewFieldStore {

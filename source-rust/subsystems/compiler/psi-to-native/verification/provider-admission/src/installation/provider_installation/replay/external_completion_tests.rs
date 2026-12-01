@@ -21,6 +21,7 @@ fn installed_external_provider_keeps_the_exact_empty_logical_result() {
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::Record {
             fields: Vec::new(),

@@ -61,7 +61,7 @@ The positive fixtures bind `ProgramEntry` for all four hosted targets (`windows_
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 8-element fixed-size array indexing (`[u64; 8]`, `[layout plans](wiki/spec/layouts/plans.md)`). Specifically, a static index bound `idx < 8u64` carried through the place proves safe fixed-size array indexing `arr[idx]` on `[u64; 8]` without out-of-bounds access across all nine places.
 - **Obligation class:** Layout geometry preservation and array index boundary verification across transport places.
 

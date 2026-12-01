@@ -8,6 +8,7 @@ use physical_recipes::physical_entry::{
 use program_entry_contracts::AdmittedPhysicalEntry;
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("physical image entry: {reason}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
 }
 
 pub type PlannedPhysicalEntry =

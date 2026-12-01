@@ -38,6 +38,7 @@ pub(crate) fn product_file_sources<'graph>(
             .ok_or_else(|| {
                 vec![
                     Diagnostic::error(format!("no admitted logical file `{logical}`"))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)
                         .with_source_span(SourceSpan::new(author, import.span)),
                 ]
             })
@@ -45,7 +46,12 @@ pub(crate) fn product_file_sources<'graph>(
     if root.as_deref() == Some("omega") {
         return capture(
             &super::super::bundled_core_root()?,
-            core_relative_path(path).map_err(|reason| vec![Diagnostic::error(reason)])?,
+            core_relative_path(path).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?,
         );
     }
     let requester = storage

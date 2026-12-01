@@ -26,7 +26,7 @@ machine windows_removal_status(code: u32) -> i32 {
 machine windows_removal_close(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
     original: u32) -> u32
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-reaches |authority|::FilesystemNamespaceMutation {
+reaches |authority|::FilesystemNamespaceMutation blocks? {
     let closed: i32 = blocks? |removal_io|::WindowsFilesystemRemovalIo::close(handle);
     transition original != 0 {
         true -> (original),
@@ -42,7 +42,7 @@ reaches |authority|::FilesystemNamespaceMutation {
 
 machine windows_removal_dispose(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent) -> u32
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-reaches |authority|::FilesystemNamespaceMutation {
+reaches |authority|::FilesystemNamespaceMutation blocks? {
     let disposition: |removal_io|::WindowsNativeFileDisposition = |removal_io|::WindowsNativeFileDisposition { delete: 1 };
     let succeeded: i32 = blocks? |removal_io|::WindowsFilesystemRemovalIo::dispose(handle, 4, @disposition, 1);
     transition succeeded != 0 {

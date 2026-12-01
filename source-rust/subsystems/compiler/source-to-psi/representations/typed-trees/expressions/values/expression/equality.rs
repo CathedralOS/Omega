@@ -234,6 +234,7 @@ impl ExpressionTable {
             (ExpressionNode::Binary(x), ExpressionNode::Binary(y)) => {
                 x.operator == y.operator
                     && x.policy == y.policy
+                    && x.policy_operands == y.policy_operands
                     && x.negation == y.negation
                     && self.expressions_structurally_equal(x.left, y.left)
                     && self.expressions_structurally_equal(x.right, y.right)

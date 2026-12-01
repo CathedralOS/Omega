@@ -272,13 +272,11 @@ machine build(builder: @mutable Build) {
 fn build_imports_are_fixed_before_a_conditional_dependency_wait() {
     let conditional = r#"use {scores}/value.omg as scores;
 use {omega}/build/dependency.omg;
+use {omega}/build/filesystem.omg as fs;
 use main.omg as entry;
-machine build(builder: @mutable BuildPlan) suspends? {
+machine build(builder: @mutable BuildPlan) suspends? blocks? {
     builder.product = BuildProduct::Application { name: "fixed_wait" };
-    let path: BuildPath = BuildOutput::resolve(@builder.output, "ran.txt");
-    let writer: i32 = BuildOutput::create(@mutable builder.output, path, 0);
-    _ = BuildOutput::write(@mutable builder.output, writer, "ran");
-    _ = BuildOutput::close(@mutable builder.output, writer);
+    _ = blocks? |fs|::write_all("ran.txt", "ran");
     builder.tests.disabled = false;
     transition builder.tests.disabled {
         true -> suspends? later(builder),
@@ -592,4 +590,55 @@ fn a_prepared_build_library_can_import_a_later_frozen_file() {
             .contains("collides with an existing source"),
         "{collision:?}"
     );
+}
+
+#[test]
+fn product_subject_sources_excludes_unregistered_nested_packages() {
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "nested-standalone-package",
+        false,
+    )
+    .unwrap();
+    let root = directory.path().canonicalize().unwrap().join("app");
+    let module_dir = root.join("helpers");
+    let ordinary_dir = root.join("ordinary");
+    let nested_pkg = root.join("subpkg");
+    let nested_sub = nested_pkg.join("inner");
+    std::fs::create_dir_all(&module_dir).unwrap();
+    std::fs::create_dir_all(&ordinary_dir).unwrap();
+    std::fs::create_dir_all(&nested_sub).unwrap();
+
+    let build = root.join("build.omg");
+    let main = root.join("main.omg");
+    let helper = module_dir.join("helper.omg");
+    let ordinary_build = ordinary_dir.join("build.omg");
+    let nested_build = nested_pkg.join("build.omg");
+    let nested_main = nested_pkg.join("main.omg");
+    let nested_inner = nested_sub.join("part.omg");
+
+    std::fs::write(&build, "use main.omg;\nmachine build() {}").unwrap();
+    std::fs::write(&main, "machine main() {}").unwrap();
+    std::fs::write(&helper, "public machine help() {}").unwrap();
+    std::fs::write(&ordinary_build, "public machine ordinary() {}").unwrap();
+    std::fs::write(&nested_build, "machine build() {}").unwrap();
+    std::fs::write(&nested_main, "machine main() {}").unwrap();
+    std::fs::write(&nested_inner, "machine part() {}").unwrap();
+
+    let capture = crate::capture_anonymous_compilation_source(&build).unwrap();
+    let checkpoint = ImmutableSourceParseCheckpoint::prepare(
+        super::CapturedBuildEntry::Initial(&build),
+        None,
+        Some(&capture),
+        &mut CompileTimings::default(),
+        &mut Default::default(),
+    )
+    .unwrap();
+    let subject = checkpoint.source_storage.product_subject_sources().unwrap();
+    assert!(!subject.contains(&build));
+    assert!(subject.contains(&main));
+    assert!(subject.contains(&helper));
+    assert!(subject.contains(&ordinary_build));
+    assert!(!subject.contains(&nested_build));
+    assert!(!subject.contains(&nested_main));
+    assert!(!subject.contains(&nested_inner));
 }

@@ -41,6 +41,7 @@ pub fn select_build_machine(
         (Some(machine), None) => Ok(machine),
         _ => Err(vec![
             Diagnostic::error("the selected Build declaration has no unique typed machine")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid)
                 .with_source_span(entry.entry()),
         ]),
     }
@@ -59,22 +60,27 @@ pub fn admit_build_machine(
 > {
     let prepared = invocation.accepted();
     let typed = prepared.source();
-    let receiver = prepared
-        .build_receiver(machine_symbol)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let receiver = prepared.build_receiver(machine_symbol).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+        ]
+    })?;
     let machine = typed.machine(machine_symbol).ok_or_else(|| {
-        vec![Diagnostic::error(
-            "prepared Build program lost its selected entry",
-        )]
+        vec![
+            Diagnostic::error("prepared Build program lost its selected entry")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+        ]
     })?;
     let machine_name = machine.name.as_str().to_owned();
     let normalized_callable_identity =
         typed
             .machine_callable_identity_text(machine)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "selected build machine has no canonical callable identity",
-                )]
+                vec![
+                    Diagnostic::error("selected build machine has no canonical callable identity")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::BuildAdmissionInvalid),
+                ]
             })?;
     let value_admission = BuildValueAdmission::admit(typed)?;
 

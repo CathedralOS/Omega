@@ -35,7 +35,7 @@ fn public_domain_review_expands_aliases_to_applied_domains_with_independent_issu
         public data Ticket [copy] { number: u64; }
         public domain<T> T::Marked;
         public domain u8::MarkedByte = u8::Marked;
-        public domain Ticket::Issued established by issue;
+        public domain Ticket::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
         public data IssuedTicket = Ticket in Ticket::Issued;
         public domain IssuedTicket::Flag;
         public domain IssuedTicket::MarkedIssued = Ticket::Marked;
@@ -126,8 +126,10 @@ fn public_domain_review_expands_aliases_to_applied_domains_with_independent_issu
 #[test]
 fn public_domain_review_and_source_agree_on_nested_alias_carrier_qualifications() {
     const DEFINITIONS: &str = r#"
+        use {omega}/language/core/layout.omg as layout;
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         public data Ticket [copy] { number: u64; }
-        public domain Ticket::Issued established by issue;
+        public domain Ticket::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
         public data IssuedTicket = Ticket in Ticket::Issued;
         public domain Ticket::Marked;
         public domain IssuedTicket::MarkedIssued = Ticket::Marked;
@@ -158,8 +160,10 @@ fn public_domain_review_and_source_agree_on_nested_alias_carrier_qualifications(
 fn public_domain_review_retains_boundary_issuance_through_a_progress_profile_alias() {
     let domains = review_domains(
         r#"
+        use {omega}/language/core/layout.omg as layout;
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         public data Token [copy] { identity: u64; }
-        public domain Token::Fair satisfies ProgressProfile established by Grants::grant;
+        public domain Token::Fair satisfies ProgressProfile access |layout|::IssuedBy<|reflect|::callable(Grants::grant)>;
         public domain Token::Available = Token::Fair;
         public boundary trait Grants {
             machine grant(value: u64) -> Token reaches none ensures result in Token::Fair;

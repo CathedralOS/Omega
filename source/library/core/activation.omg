@@ -102,6 +102,16 @@ public boundary machine step_fixed<'storage, Arguments, R,
     SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>
 blocks? crashes? Trap crashes? Abort terminates?;
 
+// A Fixed step over a worker whose per-step progress is proved: every path
+// from entry or from resuming any park reaches return, a covered crash, or a
+// park in finite steps, so the step itself guarantees termination.
+public boundary machine step_fixed_progress<'storage, Arguments, R,
+    const Entry: |task|::TaskWorker<Arguments, R>>(
+    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>
+) -> ActivationStep<'storage, R,
+    SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>
+blocks? crashes? Trap crashes? Abort;
+
 public data ResumeAttempt<'slot, Reply, ReadyOwner, ParkedOwner> {
     case Ready(owner: ReadyOwner);
     case Mismatch(owner: ParkedOwner,
@@ -118,4 +128,75 @@ public boundary machine resume<'storage, 'slot, Arguments, R, Reply,
     value: Reply
 ) -> ResumeAttempt<'slot, Reply, ReadyActivation<'storage, Arguments, R, Entry, Plan>,
     SuspendedActivation<'storage, Arguments, R, Entry, Plan>>
+reaches none;
+
+// Lend a shared reference into paused local storage for the duration of this
+// park. The borrow ends when the consumer acknowledges the lease and resumes
+// this activation.
+public boundary machine park_shared<'slot, 'payload, Payload, Reply>(
+    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::SharedLease, Payload>, Reply>,
+    payload: @'payload Payload
+) -> Reply
+    reaches none suspends?;
+
+// Lend an exclusive reference into paused local storage for the duration of
+// this park. Only the published payload is exposed while paused; custody
+// returns to the producer on resume.
+public boundary machine park_mutable<'slot, 'payload, Payload, Reply>(
+    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::MutableLease, Payload>, Reply>,
+    payload: @'payload mutable Payload
+) -> Reply
+    reaches none suspends?;
+
+// Linear custody over a paused activation and its matched lent-payload permit.
+// Reborrows from `get` or `get_mutable` block `resume` until every reborrow ends.
+public boundary data SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply,
+    const Entry: |task|::TaskWorker<Arguments, R>,
+    const Plan: |task|::ActivationStorage> [linear];
+
+public data LeaseAttempt<'slot, Mode, Payload, Reply, LeaseOwner, ParkedOwner> {
+    case Leased(lease: LeaseOwner);
+    case Mismatch(
+        owner: ParkedOwner,
+        permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<Mode, Payload>, Reply>
+    );
+}
+
+// Match a parked lent publication against its typed answer permit. A mismatch
+// leaves both the suspended activation and the permit unchanged.
+public boundary machine open_lease<'storage, 'slot, Arguments, R, Mode, Payload, Reply,
+    const Entry: |task|::TaskWorker<Arguments, R>,
+    const Plan: |task|::ActivationStorage>(
+    owner: SuspendedActivation<'storage, Arguments, R, Entry, Plan>,
+    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<Mode, Payload>, Reply>
+) -> LeaseAttempt<'slot, Mode, Payload, Reply,
+    SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, Entry, Plan>,
+    SuspendedActivation<'storage, Arguments, R, Entry, Plan>>
+reaches none;
+
+// Borrow the published payload from an active suspension lease. Any live
+// reborrow prevents acknowledging the lease via `resume_lease`.
+public boundary machine lease_get<'lease, 'storage, 'slot, Arguments, R, Mode, Payload, Reply,
+    const Entry: |task|::TaskWorker<Arguments, R>,
+    const Plan: |task|::ActivationStorage>(
+    lease: @'lease SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, Entry, Plan>
+) -> @'lease Payload
+reaches none;
+
+// Exclusively borrow the published payload from a mutable suspension lease.
+public boundary machine lease_get_mutable<'lease, 'storage, 'slot, Arguments, R, Payload, Reply,
+    const Entry: |task|::TaskWorker<Arguments, R>,
+    const Plan: |task|::ActivationStorage>(
+    lease: @'lease mutable SuspensionLease<'storage, 'slot, Arguments, R, |reply|::MutableLease, Payload, Reply, Entry, Plan>
+) -> @'lease mutable Payload
+reaches none;
+
+// Acknowledge a matched suspension lease, ending consumer access to paused
+// local storage and returning the ready activation.
+public boundary machine resume_lease<'storage, 'slot, Arguments, R, Mode, Payload, Reply,
+    const Entry: |task|::TaskWorker<Arguments, R>,
+    const Plan: |task|::ActivationStorage>(
+    lease: SuspensionLease<'storage, 'slot, Arguments, R, Mode, Payload, Reply, Entry, Plan>,
+    value: Reply
+) -> ReadyActivation<'storage, Arguments, R, Entry, Plan>
 reaches none;

@@ -93,6 +93,8 @@ pub enum EstablishedCondition {
     RankRange,
     /// A recursive IncreasingTo transfer must preserve the declared bound.
     FixedRankBound,
+    /// A ranked non-tail recursive call must strictly decrease its measure.
+    RankDecrease,
 }
 
 /// One machine's source correspondence: one row per lowered identity, indexed
@@ -486,7 +488,6 @@ impl Elaboration {
                 .interfaces
                 .installed_interrupt_registrations
                 .is_empty()
-            || module.execution.dynamic_dispatch != Default::default()
             || !module.execution.task_activation_demands.is_empty()
         {
             return None;
@@ -497,15 +498,6 @@ impl Elaboration {
         let mut pending = reached.clone();
         while let Some(caller) = pending.pop() {
             let machine = module.machine(caller)?;
-            if machine.operations().any(|operation| {
-                matches!(
-                    operation.kind,
-                    terminal_psi::OperationKind::CallDynamic { .. }
-                        | terminal_psi::OperationKind::SelectImplementation { .. }
-                )
-            }) {
-                return None;
-            }
             let mut callees = Vec::new();
             for call in self.tables.machines.get(caller)?.invocations.values() {
                 match call.callee {

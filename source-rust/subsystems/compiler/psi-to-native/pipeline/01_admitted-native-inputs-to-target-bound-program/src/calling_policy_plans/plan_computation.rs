@@ -2,7 +2,6 @@
 // and validate their actual physical plans. Authored policies are evaluated
 // separately by CallingProgram; this helper cannot replace a missing policy.
 
-use crate::calling_policy_plans::boundary_signatures::BoundaryOpaqueMovementGeometry;
 use calling_conventions::{CallingPolicy, evaluate_ordinary_boundary_entry_plan};
 
 pub(crate) fn evaluate_default_calling_applications(
@@ -94,16 +93,7 @@ pub(crate) fn evaluate_default_calling_applications_with_owner(
                 &signature.callbacks,
             )
             .map_err(|diagnostic| diagnostic.to_string())?;
-        let movement = BoundaryOpaqueMovementGeometry {
-            shapes: &geometry.shapes,
-            fields: &geometry.fields,
-            parameters: &geometry.parameters,
-            result: geometry.result,
-            native_parameters: signature.native_parameters()?,
-        };
-        for representation in &canonical.opaque_uses {
-            movement.movement(representation.shape_root, &validated, dispatch_only_formal)?;
-        }
+        canonical.validate_opaque_movements(&validated, dispatch_only_formal)?;
         let application = match owner {
             Some(owner) => {
                 canonical.native_application_with_owner(&validated, dispatch_only_formal, owner)?

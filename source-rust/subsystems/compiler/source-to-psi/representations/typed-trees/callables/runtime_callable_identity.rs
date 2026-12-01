@@ -593,8 +593,12 @@ pub(crate) fn normalize_machine_value(
             name("conformance", &symbol(program, value.conformance, context)?),
             name("requirement", &symbol(program, value.requirement, context)?),
         ]),
+        (false, true) => parts.push(name(
+            "requirement",
+            &symbol(program, value.requirement, context)?,
+        )),
         (false, false) => {}
-        _ => return Err(RuntimeCallableIdentityError::UnresolvedStaticContract),
+        (true, false) => return Err(RuntimeCallableIdentityError::UnresolvedStaticContract),
     }
     if invalid.get() {
         return Err(RuntimeCallableIdentityError::UnresolvedType);

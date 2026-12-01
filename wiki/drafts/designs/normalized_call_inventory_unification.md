@@ -8,7 +8,7 @@ runtime tables or mandatory global witness rosters.
 
 NEW-NAL-CALL-INVENTORY-UNIFICATION-DESIGN. Measured at `d7d4a88331b` on
 linux x86-64 (z157). This draft designs the call-inventory unification
-flagged in **NORMALIZED-ABI-LOWERING** (TASKS.md ~:3126): "dynamic
+flagged in normalized ABI lowering (completed) (TASKS.md ~:3126): "dynamic
 arguments/dispatch still split the target call inventory by signature
 shape. Extend the ordinary `Call` and its explicit result custody with
 argument classes and callee sources realized by the target's calling
@@ -92,7 +92,7 @@ Consequences of the split:
   missing legalization operand is owned by
   **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY**; callback transport by
   **CALLBACK-PRIVATE-MATERIALIZATION**; the NF structural-mirror legs sit
-  under NORMALIZED-ABI-LOWERING.
+  under normalized ABI lowering (completed).
 
 ## Design
 

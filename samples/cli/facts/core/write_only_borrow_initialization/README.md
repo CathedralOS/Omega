@@ -52,7 +52,7 @@ Every twin strictly rejects during proof checking with `may overflow `u64``.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `bb5cbd034751445e906354ba119991b8`.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for write-only borrow (`@write`) initialization and owner readability restoration. Specifically, passing a write-only borrow (`@write slot`) to a callee establishes definite initialization and the post-write domain fact on the destination, restores owner readability across call completion, and transports the initialized fact intact across all nine language places to prove exact integer arithmetic, with exact agreement between Terminal Psi and native execution across all four hosted targets.
 

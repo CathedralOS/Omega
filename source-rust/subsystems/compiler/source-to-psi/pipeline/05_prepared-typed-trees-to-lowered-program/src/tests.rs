@@ -2629,6 +2629,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
         ]),
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     records.push(RecordType {
@@ -2641,6 +2642,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
         ]),
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     records
@@ -3368,6 +3370,7 @@ fn a_subrecord_with_all_owned_fields_moved_out_can_be_filled_whole() {
         ]),
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     let envelope = ValueType::record(id(3));
@@ -3759,6 +3762,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
         shape: crate::StorageShape::Record(vec![field(1, "x", scalar), field(2, "y", scalar)]),
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     records.push(RecordType {
@@ -3777,6 +3781,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
         ]),
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     records
@@ -4729,6 +4734,7 @@ fn logical_claim_publication_preserves_two_siblings_across_an_ordinary_call() {
         shape: StorageShape::Record(Vec::new()),
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     let token = ValueType::record(id(1));
@@ -4752,6 +4758,7 @@ fn logical_claim_publication_preserves_two_siblings_across_an_ordinary_call() {
         ]),
         requires: Vec::new(),
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
     });
     let pair = ValueType::record(id(2));

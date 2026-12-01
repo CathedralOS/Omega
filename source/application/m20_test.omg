@@ -31,7 +31,7 @@ use cli.omg as cli;
 
 // --- Group 1: Extent-backed growable slab & linear conservation ---
 
-machine g1_extent_slab_conservation() -> bool {
+machine g1_extent_slab_conservation() -> bool terminates? {
     let mutable led: |slab|::ExtentLedger = |slab|::extent_ledger_init();
     let mutable e1: |slab|::SlabExtent = |slab|::extent_grant(@mutable led, 4096);
     let mutable e2: |slab|::SlabExtent = |slab|::extent_grow_2x(@mutable led, @mutable e1);
@@ -66,12 +66,12 @@ machine g1_extent_slab_conservation() -> bool {
 
 // --- Group 2: >4096 tokens & >512 decls scaling with widened u32 buckets ---
 
-machine g2_scaling_tokens_decls() -> bool {
+machine g2_scaling_tokens_decls() -> bool terminates? {
     let ok_tok: bool = test_tokens_5000();
     let ok_decl: bool = test_decls_550();
     ok_tok && ok_decl
 
-    machine test_tokens_5000() -> bool {
+    machine test_tokens_5000() -> bool terminates? {
         let mutable sk: [u16; 256];
         let mutable ss: [u64; 256];
         let mutable sl: [u64; 256];
@@ -106,7 +106,7 @@ machine g2_scaling_tokens_decls() -> bool {
         k: @mutable [u16], s: @mutable [u64], l: @mutable [u64],
         i: u64, limit: u64
     ) -> bool
-    requires limit <= 5050 {
+    requires limit <= 5050 terminates? {
         transition i < limit {
             true -> step_p(tv, k, s, l, i, limit),
             _ -> true
@@ -117,14 +117,14 @@ machine g2_scaling_tokens_decls() -> bool {
         k: @mutable [u16], s: @mutable [u64], l: @mutable [u64],
         i: u64, limit: u64
     ) -> bool
-    requires i < limit, limit <= 5050 {
+    requires i < limit, limit <= 5050 terminates? {
         transition |slab|::ts_view_push(tv, k, s, l, |lex|::TOK_IDENT, i, 4) {
             true -> push_n(tv, k, s, l, i + 1, limit),
             _ -> false
         }
     }
 
-    machine test_decls_550() -> bool {
+    machine test_decls_550() -> bool terminates? {
         let mutable kinds: [u8; 600];
         let mutable hashes: [u64; 600];
         let mutable buckets: [u32; 2048];
@@ -152,7 +152,7 @@ machine g2_scaling_tokens_decls() -> bool {
         kinds: @mutable [u8], hashes: @mutable [u64], buckets: @mutable [u32],
         i: u64, limit: u64
     ) -> bool
-    requires limit <= 600 {
+    requires limit <= 600 terminates? {
         transition i <= limit {
             true -> step_d(pv, kinds, hashes, buckets, i, limit),
             _ -> true
@@ -163,7 +163,7 @@ machine g2_scaling_tokens_decls() -> bool {
         kinds: @mutable [u8], hashes: @mutable [u64], buckets: @mutable [u32],
         i: u64, limit: u64
     ) -> bool
-    requires i <= limit, limit <= 600 {
+    requires i <= limit, limit <= 600 terminates? {
         let did: u32 = |slab|::prog_view_push_decl(pv, kinds, hashes, buckets, |arena|::DECL_MACHINE, i * 1000003u64);
         transition did > 0 {
             true -> push_decls(pv, kinds, hashes, buckets, i + 1, limit),
@@ -174,7 +174,7 @@ machine g2_scaling_tokens_decls() -> bool {
 
 // --- Group 3: `.psi` Section 6 Package Interface Summary round-trip & ABI mismatch refusal ---
 
-machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool {
+machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     let mutable m: |psi|::PsiModule;
     let mutable m_dec: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
@@ -229,7 +229,7 @@ machine g3_psi_sec6_summary(prog: @mutable |arena|::ProgramArena) -> bool {
 
 // --- Group 4: Zero-re-lexing cross-package import & topological OutputView linker ---
 
-machine g4_zero_relex_cross_pkg_link() -> bool {
+machine g4_zero_relex_cross_pkg_link() -> bool terminates? {
     let mutable sum: |psi|::PsiInterfaceSummary;
     |psi|::reset_psi_summary(@mutable sum);
     sum.pkg_name_hash = 42u64;
@@ -279,7 +279,7 @@ machine g4_zero_relex_cross_pkg_link() -> bool {
 
 // --- Group 5: Dynamic >64 KiB `.text` + `.rdata` PE64 & ELF64 + Win64 `__chkstk` ---
 
-machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |emit|::OutputBuffer) -> bool {
+machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |emit|::OutputBuffer) -> bool terminates? {
     // Leaf-allocated compact code (4096 B) + 12 KiB image buffer (reused for PE64 then ELF64)
     let mutable code: [u8; 4096];
     code[0] = 195; // ret
@@ -327,21 +327,21 @@ machine g5_dynamic_pe64_elf64_chkstk(out: @mutable |emit|::OutputBuffer) -> bool
 
     lay80_ok && pe_ok && elf_ok && p_small && p_large && !bad_lay.ok && !bad_emit.ok && !tiny_v.ok
 
-    machine byte_at(b: @[u8], idx: u64) -> u8 {
+    machine byte_at(b: @[u8], idx: u64) -> u8 terminates? {
         transition idx < b.length {
             true -> read_b(b, idx),
             _ -> 0
         }
     }
     machine read_b(b: @[u8], idx: u64) -> u8
-    requires idx < b.length {
+    requires idx < b.length terminates? {
         b[idx]
     }
 }
 
 // --- Group 6: Multi-package `build.omg` dependency parser + Kahn DAG & cycle refusal ---
 
-machine g6_build_dag_and_cycle(ts: @mutable |lex|::TokenStream) -> bool {
+machine g6_build_dag_and_cycle(ts: @mutable |lex|::TokenStream) -> bool terminates? {
     let src: [u8; 121] = "let a = from_source(Source::Path { location: \"../foundation\" }); let b = from_source(Source::Bundled { name: \"system\" });";
     let lex_ok: bool = |lex|::lex_slice(@src[..], ts);
     let mutable deps: |cli|::BuildDepList;
@@ -371,7 +371,7 @@ machine g6_build_dag_and_cycle(ts: @mutable |lex|::TokenStream) -> bool {
 
 // --- Group 7: Host filesystem path validation & deterministic artifact framing round-trip ---
 
-machine g7_host_io_path_and_framing() -> bool {
+machine g7_host_io_path_and_framing() -> bool terminates? {
     let p_ok1: [u8; 28] = "source/application/build.omg";
     let p_ok2: [u8; 22] = "build/omega_stage2.exe";
     let p_trav: [u8; 13] = "../etc/passwd";
@@ -403,7 +403,7 @@ machine g7_host_io_path_and_framing() -> bool {
 
 // --- Group 8: Deterministic Stage-2 == Stage-3 SHA-256 bit-exact fixed-point proof ---
 
-machine g8_deterministic_sha256_fixed_point() -> bool {
+machine g8_deterministic_sha256_fixed_point() -> bool terminates? {
     let mutable code: [u8; 64];
     code[0] = 184; code[1] = 42; code[2] = 0; code[3] = 0; code[4] = 0; code[5] = 195; // mov eax, 42; ret
     let mutable rdata: [u8; 32];
@@ -451,14 +451,14 @@ machine g8_deterministic_sha256_fixed_point() -> bool {
         && !|pkey|::digest_eq(sha_stage2, sha_mut)
 
     machine slices_eq(a: @[u8], b: @[u8], i: u64, lim: u64) -> bool
-    requires lim <= 4096 {
+    requires lim <= 4096 terminates? {
         transition i < lim && i < a.length && i < b.length {
             true -> step_eq(a, b, i, lim),
             _ -> true
         }
     }
     machine step_eq(a: @[u8], b: @[u8], i: u64, lim: u64) -> bool
-    requires i < lim, lim <= 4096, i < a.length, i < b.length {
+    requires i < lim, lim <= 4096, i < a.length, i < b.length terminates? {
         transition a[i] == b[i] {
             true -> slices_eq(a, b, i + 1, lim),
             _ -> false
@@ -466,7 +466,7 @@ machine g8_deterministic_sha256_fixed_point() -> bool {
     }
 
     machine fill_dirty(buf: @mutable [u8], i: u64, lim: u64, pat: u8)
-    requires lim <= 4096, lim <= buf.length {
+    requires lim <= 4096, lim <= buf.length terminates? {
         transition {
             lim >= 8 && i <= lim - 8 -> step8(buf, i, lim, pat),
             i < lim -> step_f(buf, i, lim, pat),
@@ -474,13 +474,13 @@ machine g8_deterministic_sha256_fixed_point() -> bool {
         }
     }
     machine step8(buf: @mutable [u8], i: u64, lim: u64, pat: u8)
-    requires lim >= 8, i <= lim - 8, lim <= 4096, lim <= buf.length {
+    requires lim >= 8, i <= lim - 8, lim <= 4096, lim <= buf.length terminates? {
         buf[i]     = pat; buf[i + 1] = pat; buf[i + 2] = pat; buf[i + 3] = pat;
         buf[i + 4] = pat; buf[i + 5] = pat; buf[i + 6] = pat; buf[i + 7] = pat;
         transition { _ -> fill_dirty(buf, i + 8, lim, pat) }
     }
     machine step_f(buf: @mutable [u8], i: u64, lim: u64, pat: u8)
-    requires i < lim, lim <= 4096, lim <= buf.length {
+    requires i < lim, lim <= 4096, lim <= buf.length terminates? {
         buf[i] = pat;
         transition { _ -> fill_dirty(buf, i + 1, lim, pat) }
     }
@@ -492,7 +492,7 @@ public machine run_all_diag(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena,
     out: @mutable |emit|::OutputBuffer
-) -> u64 {
+) -> u64 terminates? {
     transition {
         !g1_extent_slab_conservation()          -> 1,
         !g2_scaling_tokens_decls()              -> 2,

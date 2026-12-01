@@ -19,7 +19,7 @@ use terminal_psi::{
     StructuralPathSegment, StructuralTypeShape,
 };
 use terminal_semantics::calls::owned_activation::{
-    PreparationShape, ResumeShape, StepShape, field_matches_carrier,
+    OpenLeaseShape, PreparationShape, ResumeShape, StepShape, field_matches_carrier,
 };
 
 type Result<T> = std::result::Result<T, TerminalInterpretError>;
@@ -127,6 +127,34 @@ impl TerminalExecution<'_> {
             }
             _ => Err(malformed()),
         }
+    }
+
+    pub(crate) fn activation_token_borrowed(&mut self, input: &StructuralArgument) -> Result<u64> {
+        let value = self.resolve_live_projection(input.place, &input.path, input.access)?;
+        match self
+            .structural_host_atoms
+            .get(&StructuralRuntimePlace::from(&value))
+        {
+            Some(HostStructuralPayload::Activation(token))
+                if matches!(
+                    input.access,
+                    StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow
+                ) =>
+            {
+                Ok(*token)
+            }
+            _ => Err(malformed()),
+        }
+    }
+
+    pub(crate) fn consume_activation_inputs(
+        &mut self,
+        op: &Operation,
+        inputs: &[&StructuralArgument],
+    ) -> Result<()> {
+        let owned: Vec<_> = inputs.iter().copied().cloned().collect();
+        self.prepare_activation_consumption(op, &owned)?
+            .commit(self)
     }
 
     /// Close precisely this operand's custody. Other operation arguments can have
@@ -445,6 +473,148 @@ impl ActivationCase {
 }
 
 impl TerminalExecution<'_> {
+    pub(crate) fn issue_direct_activation_owner(
+        &mut self,
+        op: &Operation,
+        token: u64,
+    ) -> Result<()> {
+        let result = op.result.as_structural().ok_or(malformed())?;
+        if self.structural_values.contains_key(&result.place)
+            || self.scalar_array_values.contains_key(&result.place)
+            || !self
+                .structural_declaration(result.structural_type)?
+                .owns_linear_claim
+        {
+            return Err(malformed());
+        }
+        let value = TerminalStructuralValue::minted(
+            self.local_structural_identities.allocate()?,
+            result.structural_type,
+            result.qualifications.clone(),
+        );
+        let place = StructuralRuntimePlace::from(&value);
+        let [binding] = result.claims.as_slice() else {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        };
+        if !binding.path.is_empty() {
+            return Err(TerminalInterpretError::ClaimTransferMismatch);
+        }
+        let mut claims = self.live_claims.clone();
+        crate::engine::custody::bind_result_claim(&mut claims, binding, result)?;
+        let loans = self.loan_completions_for_operation(op.id)?;
+        let mut storage = ConstructorStorage::new(self.account.as_ref());
+        storage.stage_activation_owner(place, token)?;
+        storage.publish(self)?;
+        self.live_claims = claims;
+        self.structural_values.insert(result.place, value)?;
+        self.track_affine_result(result);
+        self.complete_loan_custody(&loans)
+    }
+
+    pub(crate) fn return_mismatched_lease(
+        &mut self,
+        op: &Operation,
+        shape: &OpenLeaseShape,
+    ) -> Result<()> {
+        let OperationKind::BoundaryCall {
+            structural_arguments,
+            ..
+        } = &op.kind
+        else {
+            return Err(malformed());
+        };
+        let [owner, permit] = structural_arguments.as_slice() else {
+            return Err(malformed());
+        };
+        let mut output = ActivationCase::new(
+            self,
+            op.result.as_structural().ok_or(malformed())?,
+            shape.mismatch,
+        )?;
+        output.source(self, shape.mismatch_owner, owner)?;
+        output.source(self, shape.mismatch_permit, permit)?;
+        output.publish(self, op, &structural_arguments.iter().collect::<Vec<_>>())
+    }
+
+    pub(crate) fn take_lease_answer(&mut self, op: &Operation) -> Result<TransferredReply> {
+        let OperationKind::BoundaryCall {
+            arguments,
+            structural_arguments,
+            ..
+        } = &op.kind
+        else {
+            return Err(malformed());
+        };
+        let [_, rest @ ..] = structural_arguments.as_slice() else {
+            return Err(malformed());
+        };
+        let consumed = self.prepare_activation_consumption(op, rest)?;
+        let mut source_claims = None;
+        let completed = match (arguments.as_slice(), rest) {
+            ([arg], []) => {
+                CompletedReturn::plain(TerminalExecutionResult::Scalar(self.scalar_value(*arg)?))
+            }
+            ([], [arg]) => {
+                let child = ConstructorValue::resolve(self, arg)?;
+                let ty = child.structural_type();
+                let multiplicity = self.structural_declaration(ty)?.multiplicity;
+                let mut cursor = self.local_structural_identities.cursor();
+                let retained = self.stage_owned_value(arg, ty, multiplicity, &mut cursor)?;
+                let claims =
+                    crate::engine::custody::projected_ownership_claims(&self.live_claims, arg)?;
+                let bindings = claims
+                    .iter()
+                    .map(|(claim, live)| terminal_psi::StructuralResultClaimBinding {
+                        claim: *claim,
+                        path: live.path.clone(),
+                    })
+                    .collect();
+                let (bytes, view) = match (&self.structural_declaration(ty)?.shape, &child) {
+                    (StructuralTypeShape::ByteSequence(_), ConstructorValue::Access(value)) => (
+                        Some(
+                            self.byte_descriptor_binding(arg, value)?
+                                .with_descriptor_home(retained.value.clone()),
+                        ),
+                        None,
+                    ),
+                    (StructuralTypeShape::ElementView { .. }, ConstructorValue::Access(value)) => (
+                        None,
+                        Some(
+                            self.element_view_argument(arg, value)?
+                                .clone()
+                                .with_descriptor_home(retained.value.clone()),
+                        ),
+                    ),
+                    _ => (None, None),
+                };
+                let mut completed = CompletedReturn::plain(TerminalExecutionResult::Structural(
+                    crate::TerminalStructuralResult::new(
+                        retained.value,
+                        claims.iter().map(|(id, _)| *id).collect(),
+                    ),
+                ));
+                completed.returned_claims = bindings;
+                completed.byte_sequence = bytes;
+                completed.element_view = view;
+                if !claims.is_empty() {
+                    source_claims = Some(ReplyClaims {
+                        place: arg.place,
+                        held: claims,
+                    });
+                }
+                retained.storage.publish(self)?;
+                self.local_structural_identities.commit_cursor(cursor);
+                completed
+            }
+            _ => return Err(malformed()),
+        };
+        consumed.commit(self)?;
+        Ok(TransferredReply {
+            completed,
+            source_claims,
+        })
+    }
+
     pub(crate) fn issue_activation_owner(
         &mut self,
         op: &Operation,

@@ -615,6 +615,736 @@ machine main() {}
 }
 
 #[test]
+fn all_twelve_core_indexing_operations_lower_check_and_execute_without_forwarding_calls() {
+    use crate::tests::*;
+    use terminal_psi::OperationKind;
+
+    let judge_indexing = |product: &str| {
+        let typed = crate::prepare_fixture(crate::tests::build_purpose::frontier_with_core(
+            product,
+            "machine builder() {}",
+            source_provenance::DependencyScope::Product,
+            &[("indexing/indexing.omg", "indexing", INDEXING)],
+        ));
+        let entry = typed
+            .trees()
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "main")
+            .unwrap()
+            .symbol;
+        let verdicts = crate::judge_compilation(
+            crate::lowering::prepare_compilation(
+                &typed,
+                crate::lowering::Compilation {
+                    calling: None,
+                    providers: None,
+                    declaration_metadata: &[],
+                    entries: &[entry],
+                    subjects: &[Some(crate::tests::build_purpose::package())],
+                    purpose: source_provenance::DependencyScope::Product,
+                    selected: &[],
+                    bindings: &[],
+                    supplies: &[],
+                },
+                terminal_codec::TerminalPublication::Invocation,
+            )
+            .expect("indexing fixture must lower")
+            .program,
+        );
+        crate::tests::entryless::whole_subject_result(verdicts)
+    };
+
+    let run_u32 = |accepted: crate::AcceptedClosure| -> u32 {
+        let publication = accepted.publish_invocation().unwrap();
+        let program =
+            terminal_interpreter::TerminalProgram::borrow(publication.artifact.view()).unwrap();
+        let mut instance = program.instantiate(Default::default()).unwrap();
+        let status = instance
+            .invoke(&mut terminal_work::WorkMeter::with_budget(20_000))
+            .unwrap();
+        let terminal_interpreter::TerminalExecutionStatus::Complete(
+            terminal_interpreter::TerminalExecutionResult::Scalar(
+                terminal_interpreter::TerminalScalarValue::Integer {
+                    value: semantic_vocabulary::IntegerValue::Unsigned(value),
+                    ..
+                },
+            ),
+        ) = status
+        else {
+            panic!("expected u32 completion, got {status:?}");
+        };
+        u32::try_from(value).unwrap()
+    };
+
+    let named_program = r#"
+use {omega}/language/core/indexing/indexing.omg as indexing;
+
+machine take_ref(r: @u32) -> u32 { $r }
+machine set_ref(r: @mutable u32, v: u32) { $r = v; }
+
+machine main() -> u32 {
+    let mutable nums: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    |indexing|::write_array::<u32, 4, i32>(@mutable nums, 1i32, 25u32);
+    let a: u32 = |indexing|::read_array::<u32, 4, i32>(@nums, 1i32);
+    let b: u32 = take_ref(|indexing|::borrow_array::<u32, 4, i32>(@nums, 2i32));
+    set_ref(|indexing|::borrow_array_mut::<u32, 4, i32>(@mutable nums, 3i32), 45u32);
+
+    let mv: @mutable [u32] = |indexing|::view_mut::<u32, 4>(@mutable nums);
+    let sub_mut: @mutable [u32] = |indexing|::range_mut::<u32>(mv, 1u64, 4u64);
+    |indexing|::write::<u32>(sub_mut, 0u64, 27u32);
+    set_ref(|indexing|::borrow_mut::<u32>(sub_mut, 2u64), 50u32);
+
+    let sv: @[u32] = |indexing|::view::<u32, 4>(@nums);
+    let sub: @[u32] = |indexing|::range::<u32>(sv, 1u64, 4u64);
+    let c: u32 = |indexing|::read::<u32>(sub, 0u64);
+    let d: u32 = take_ref(|indexing|::borrow::<u32>(sub, 2u64));
+
+    let mutable bytes: [u8; 3] = [1u8, 2u8, 3u8];
+    let bmv: @mutable [u8] = |indexing|::view_mut::<u8, 3>(@mutable bytes);
+    |indexing|::write::<u8>(bmv, 1u64, 9u8);
+    let bsv: @[u8] = |indexing|::view::<u8, 3>(@bytes);
+    let bsub: @[u8] = |indexing|::range::<u8>(bsv, 1u64, 3u64);
+    let e: u8 = |indexing|::read::<u8>(bsub, 0u64);
+
+    a +% b +% c +% d +% (e as u32)
+}
+"#;
+
+    let bracket_program = r#"
+machine take_ref(r: @u32) -> u32 { $r }
+machine set_ref(r: @mutable u32, v: u32) { $r = v; }
+
+machine main() -> u32 {
+    let mutable nums: [u32; 4] = [10u32, 20u32, 30u32, 40u32];
+    nums[1u64] = 25u32;
+    let a: u32 = nums[1u64];
+    let b: u32 = take_ref(@nums[2u64]);
+    set_ref(@mutable nums[3u64], 45u32);
+
+    let mutable mv: @mutable [u32] = @mutable nums[..];
+    let sub_mut: @mutable [u32] = @mutable mv[1u64..4u64];
+    sub_mut[0u64] = 27u32;
+    set_ref(@mutable sub_mut[2u64], 50u32);
+
+    let sv: @[u32] = @nums[..];
+    let sub: @[u32] = @sv[1u64..4u64];
+    let c: u32 = sub[0u64];
+    let d: u32 = take_ref(@sub[2u64]);
+
+    let mutable bytes: [u8; 3] = [1u8, 2u8, 3u8];
+    let bmv: @mutable [u8] = @mutable bytes[..];
+    bmv[1u64] = 9u8;
+    let bsv: @[u8] = @bytes[..];
+    let bsub: @[u8] = @bsv[1u64..3u64];
+    let e: u8 = bsub[0u64];
+
+    a +% b +% c +% d +% (e as u32)
+}
+"#;
+
+    for (label, source) in [("named", named_program), ("bracket", bracket_program)] {
+        let verdict = judge_indexing(source).unwrap_or_else(|e| {
+            panic!("{label} indexing program must compile and check: {e:?}");
+        });
+        let RouteVerdict::Accepted(accepted) = verdict else {
+            panic!("{label} indexing program must be accepted: {verdict:?}");
+        };
+        // Zero forwarding calls: only `main`, `take_ref`, and `set_ref` exist
+        // in the checked Terminal Psi module; every core indexing operation
+        // lowers directly to its sealed primitive with no helper machine.
+        assert_eq!(
+            accepted.elaboration.module.machines.len(),
+            3,
+            "{label} must emit no helper/forwarding machines for core indexing"
+        );
+        let entry_machine = &accepted.elaboration.module.machines[0];
+        let boundary_calls = entry_machine
+            .operations()
+            .filter(|op| matches!(op.kind, OperationKind::BoundaryCall { .. }))
+            .count();
+        assert_eq!(
+            boundary_calls, 0,
+            "{label} must emit zero boundary/forwarding calls for core indexing"
+        );
+        // 25 + 30 + 27 + 50 + 9 = 141
+        assert_eq!(run_u32(*accepted), 141, "{label} Psi execution result");
+    }
+
+    // Out-of-bounds negative twins for both named and bracket forms reject on
+    // `ObligationKind::CollectionRequirement`.
+    for (label, bad_source) in [
+        (
+            "named slice OOB",
+            r#"
+use {omega}/language/core/indexing/indexing.omg as indexing;
+machine main(items: @[u32], i: u64) -> u32 {
+    |indexing|::read::<u32>(items, i)
+}
+"#,
+        ),
+        (
+            "bracket slice OOB",
+            r#"
+machine main(items: @[u32], i: u64) -> u32 {
+    items[i]
+}
+"#,
+        ),
+        (
+            "named array OOB",
+            r#"
+use {omega}/language/core/indexing/indexing.omg as indexing;
+machine main(arr: @[u32; 4], s: i32) -> u32
+requires s < 4i32
+{
+    |indexing|::read_array::<u32, 4, i32>(arr, s)
+}
+"#,
+        ),
+        (
+            "bracket range OOB",
+            r#"
+machine main(items: @[u8], a: u64, b: u64) -> u64
+requires b <= items.length
+{
+    let sub: @[u8] = @items[a..b];
+    sub.length
+}
+"#,
+        ),
+    ] {
+        let verdict = judge_indexing(bad_source).unwrap();
+        assert!(
+            matches!(&verdict, RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { .. }))),
+            "{label} must reject on CollectionRequirement: {verdict:?}"
+        );
+    }
+}
+
+#[test]
+fn indexing_proves_whole_contract_including_extra_requires_clauses_for_named_and_bracket_calls() {
+    use crate::tests::*;
+    // Part A: An authored `machine []` operator with an extra well-formed
+    // requirement beyond bounds must pass when the whole contract is proved and
+    // reject when only bounds are proved, for both named and bracket calls.
+    let authored_operator = |call_expr: &str, extra_req: &str| {
+        format!(
+            r#"
+data CheckedPair {{
+    armed: u32;
+    items: [u32; 2];
+}}
+machine [] at(pair: @CheckedPair, index: u64) -> u32
+requires index < 2u64
+requires pair.armed == 1u32
+{{
+    pair.items[index]
+}}
+machine entry(pair: @CheckedPair, i: u64) -> u32
+requires i < 2u64 {extra_req}
+{{
+    {call_expr}
+}}
+"#
+        )
+    };
+    for (label, call_expr) in [
+        ("bracket operator", "pair[i]"),
+        ("named operator", "at(pair, i)"),
+    ] {
+        let passes = crate::judge(crate::tests::boundary_calls::invocation(
+            crate::tests::boundary_calls::typed(&authored_operator(
+                call_expr,
+                "&& pair.armed == 1u32",
+            )),
+        ))
+        .unwrap();
+        assert!(
+            matches!(passes, RouteVerdict::Accepted(_)),
+            "{label} with whole contract proved must pass: {passes:?}"
+        );
+        let bounds_only = crate::judge(crate::tests::boundary_calls::invocation(
+            crate::tests::boundary_calls::typed(&authored_operator(call_expr, "")),
+        ))
+        .unwrap();
+        assert!(
+            matches!(&bounds_only, RouteVerdict::Rejected { unproved, .. }
+            if unproved.iter().any(|row| {
+                matches!(row.kind, ObligationKind::CallRequirement { .. })
+                    && row.statement.contains("pair.armed == 1")
+            })),
+            "{label} with only bounds proved must reject on extra requirement: {bounds_only:?}"
+        );
+    }
+
+    // Part B: A sealed `CollectionOperationContract` with an extra well-formed
+    // `requires` clause beyond its bound must discharge ALL clauses through
+    // ordinary obligation checking: passes when whole contract holds, rejects
+    // on `CollectionRequirement { clause: 1 }` when only bounds hold.
+    let u64_scalar = ScalarType::Integer(
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+            .unwrap(),
+    );
+    let u64_int = u64_scalar.as_integer().unwrap();
+    let add_extra_clause = |mut elab: crate::lowering::Elaboration,
+                            extra: Proposition|
+     -> crate::lowering::Elaboration {
+        let machine_id = id::<MachineId>(1);
+        let tables = elab.tables.machines.get_mut(machine_id).unwrap();
+        let (contract_id, point) = {
+            let (cid, row) = tables
+                .collection_contracts
+                .iter()
+                .next()
+                .expect("at least one collection contract");
+            (cid, row.point)
+        };
+        let extra_ob = tables
+            .obligations
+            .push(terminal_check_tables::obligations::ObligationRow {
+                kind: ObligationKind::CollectionRequirement {
+                    contract: contract_id,
+                    clause: 1,
+                },
+                created_at: point,
+            });
+        elab.sources
+            .get_mut(machine_id)
+            .unwrap()
+            .obligations
+            .push(SourceOrigin::Unpositioned(Unpositioned::SpanAbsent).into());
+        let row = tables.collection_contracts.get_mut(contract_id).unwrap();
+        row.requires.push(extra);
+        row.requirement_obligations.push(extra_ob);
+        elab
+    };
+
+    let positive_index = Proposition::LessThan(
+        ScalarTerm::integer(u64_int, semantic_vocabulary::IntegerValue::Unsigned(0)).unwrap(),
+        ScalarTerm::value(id::<ValueId>(1), u64_scalar),
+    );
+    for (label, source_ok, source_bounds_only) in [
+        (
+            "slice read",
+            "machine entry(items: @[u8], i: u64) -> u8 requires 0u64 < i && i < items.length { items[i] }",
+            "machine entry(items: @[u8], i: u64) -> u8 requires i < items.length { items[i] }",
+        ),
+        (
+            "slice range",
+            "machine entry(items: @[u8], a: u64, b: u64) -> u64 requires 0u64 < a && a <= b && b <= items.length { let s: @[u8] = @items[a..b]; s.length }",
+            "machine entry(items: @[u8], a: u64, b: u64) -> u64 requires a <= b && b <= items.length { let s: @[u8] = @items[a..b]; s.length }",
+        ),
+        (
+            "fixed array read",
+            "machine entry(arr: @[u32; 4], i: u64) -> u32 requires 0u64 < i && i < 4u64 { arr[i] }",
+            "machine entry(arr: @[u32; 4], i: u64) -> u32 requires i < 4u64 { arr[i] }",
+        ),
+    ] {
+        let ok_elab = crate::tests::boundary_calls::invocation(
+            crate::tests::boundary_calls::typed(source_ok),
+        )
+        .unwrap();
+        let accepted = crate::judge(Ok(add_extra_clause(ok_elab, positive_index.clone()))).unwrap();
+        assert!(
+            matches!(accepted, RouteVerdict::Accepted(_)),
+            "{label} with extra clause proved must pass: {accepted:?}"
+        );
+
+        let bounds_elab = crate::tests::boundary_calls::invocation(
+            crate::tests::boundary_calls::typed(source_bounds_only),
+        )
+        .unwrap();
+        let rejected =
+            crate::judge(Ok(add_extra_clause(bounds_elab, positive_index.clone()))).unwrap();
+        assert!(
+            matches!(&rejected, RouteVerdict::Rejected { unproved, .. }
+                if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { clause: 1, .. }))),
+            "{label} with only bounds proved must reject on CollectionRequirement clause 1: {rejected:?}"
+        );
+    }
+}
+
+#[test]
+fn bracket_indexing_and_ranging_refuse_without_authentic_toolchain_indexing_catalog() {
+    use crate::tests::*;
+    use std::sync::Arc;
+
+    let elaborate_with_catalog = |product: &str, forged_user_catalog: bool| {
+        let mut sources = crate::source_inputs::SourceMap::default();
+        let package = semantic_vocabulary::PackageKeyIdentity::from_digest([0x5a; 32]).unwrap();
+        let id = sources
+            .add_checked_instance(
+                "pkg/main.omg".into(),
+                product,
+                "pkg".into(),
+                Some(package),
+                source_admission::SourceOrigin::User,
+                source_admission::SourceResolutionStratum::Base,
+                source_provenance::DependencyScope::Product,
+            )
+            .source_id;
+        let tokens = crate::frontend_fixture::Lexer::new(product)
+            .tokenize()
+            .unwrap();
+        let mut syntax = crate::frontend_fixture::parse_syntax_trees_with_id(id, &tokens).unwrap();
+        if forged_user_catalog {
+            let fake_id = sources
+                .add_checked_instance(
+                    "core/indexing/indexing.omg".into(),
+                    INDEXING,
+                    "core".into(),
+                    Some(package),
+                    source_admission::SourceOrigin::User,
+                    source_admission::SourceResolutionStratum::Base,
+                    source_provenance::DependencyScope::Product,
+                )
+                .source_id;
+            let fake_tokens = crate::frontend_fixture::Lexer::new(INDEXING)
+                .tokenize()
+                .unwrap();
+            crate::frontend_fixture::parse(&mut syntax, fake_id, &fake_tokens).unwrap();
+        }
+        let resolved = match crate::resolution::test_support::resolve_complete(
+            crate::resolution::ResolutionRequest {
+                syntax,
+                sources: Some(Arc::new(sources)),
+                top_level_bindings: Vec::new(),
+                retained_base: None,
+            },
+        ) {
+            Ok(resolved) => resolved,
+            Err(diagnostics) => {
+                assert!(
+                    forged_user_catalog,
+                    "missing catalog should reach stage 05 lowering, not fail resolution: {diagnostics:?}"
+                );
+                return Err(Refusal {
+                    reason: RefusalReason::Unsupported,
+                    site: terminal_check_tables::RefusalSite::Machine(
+                        MachineId::new(1).unwrap(),
+                        Construct::Machine,
+                    ),
+                    source_span: None,
+                    detail: diagnostics
+                        .iter()
+                        .map(|d| d.message.as_str())
+                        .collect::<Vec<_>>()
+                        .join("; "),
+                    obligation: None,
+                });
+            }
+        };
+        let typed = crate::typing::lower_symbol_resolved_trees(&resolved).unwrap();
+        let entry = typed
+            .machines()
+            .iter()
+            .find(|machine| machine.name.as_str() == "entry")
+            .unwrap()
+            .symbol;
+        let frozen: crate::source_state::FrozenTypedTrees = typed.into();
+        crate::lowering::elaborate_for(
+            &frozen,
+            crate::lowering::Compilation {
+                calling: None,
+                providers: None,
+                declaration_metadata: &[],
+                entries: &[entry],
+                subjects: &[],
+                purpose: source_provenance::DependencyScope::Product,
+                selected: &[],
+                bindings: &[],
+                supplies: &[],
+            },
+            terminal_codec::TerminalPublication::Invocation,
+        )
+    };
+
+    for (label, source) in [
+        (
+            "byte slice index",
+            "machine entry(items: @[u8], i: u64) -> u8 requires i < items.length { items[i] }",
+        ),
+        (
+            "element slice index",
+            "machine entry(items: @[u32], i: u64) -> u32 requires i < items.length { items[i] }",
+        ),
+        (
+            "fixed array index",
+            "machine entry(arr: @[u32; 4], i: u64) -> u32 requires i < 4u64 { arr[i] }",
+        ),
+        (
+            "slice range",
+            "machine entry(items: @[u8], a: u64, b: u64) -> u64 requires a <= b && b <= items.length { let s: @[u8] = @items[a..b]; s.length }",
+        ),
+        (
+            "array view",
+            "machine entry(arr: @[u32; 4]) -> u64 { let v: @[u32] = @arr[..]; v.length }",
+        ),
+    ] {
+        for (mode, forged) in [("missing catalog", false), ("forged user catalog", true)] {
+            let Err(refusal) = elaborate_with_catalog(source, forged) else {
+                panic!("{label} ({mode}) must refuse with no declaration-free fallback");
+            };
+            if forged {
+                assert!(
+                    refusal
+                        .detail
+                        .contains("neither a boundary signature nor a compiler-catalog primitive")
+                        || refusal
+                            .detail
+                            .contains("core indexing operation has no authenticated declaration"),
+                    "{label} ({mode}) unexpected refusal: {refusal:?}"
+                );
+            } else {
+                assert!(
+                    refusal
+                        .detail
+                        .contains("core indexing operation has no authenticated declaration"),
+                    "{label} ({mode}) unexpected refusal: {refusal:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn stage_06_retires_independent_bounds_admission_and_rejects_forged_collection_contracts() {
+    use crate::tests::*;
+    let base_slice = crate::tests::boundary_calls::invocation(crate::tests::boundary_calls::typed(
+        "machine entry(left: @[u8], right: @[u8], i: u64, j: u64) -> u8
+         requires i < left.length && j < right.length {
+             let _r: u64 = right.length;
+             left[i]
+         }",
+    ))
+    .unwrap();
+    assert!(matches!(
+        crate::judge(Ok(base_slice.clone())).unwrap(),
+        RouteVerdict::Accepted(_)
+    ));
+
+    // 1. Replacing CollectionRequirement with OperationSafety and dropping the
+    //    CollectionOperationContract must refuse (no independent bounds-only admission).
+    {
+        let mut bypassed = base_slice.clone();
+        let tables = bypassed
+            .tables
+            .machines
+            .get_mut(id::<MachineId>(1))
+            .unwrap();
+        let (contract_id, site, term_ob) = {
+            let (cid, row) = tables.collection_contracts.iter().next().unwrap();
+            (cid, row.site, row.terminal_obligation.unwrap())
+        };
+        tables.obligations.get_mut(term_ob).unwrap().kind =
+            ObligationKind::OperationSafety { site };
+        let _ = contract_id;
+        tables.collection_contracts = Default::default();
+        let err = crate::judge(Ok(bypassed)).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
+    }
+
+    // 2. Weakening the contract's `requires[0]` clause to `Truth` must refuse.
+    {
+        let mut weakened = base_slice.clone();
+        let tables = weakened
+            .tables
+            .machines
+            .get_mut(id::<MachineId>(1))
+            .unwrap();
+        let cid = tables.collection_contracts.iter().next().unwrap().0;
+        tables.collection_contracts.get_mut(cid).unwrap().requires[0] = Proposition::Truth;
+        let err = crate::judge(Ok(weakened)).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
+        assert!(
+            err.detail
+                .contains("does not cover the terminal index/range bound"),
+            "{err:?}"
+        );
+    }
+
+    // 3. Altering `scalar_actuals[0]` to a different value must refuse.
+    {
+        let mut altered_selector = base_slice.clone();
+        let tables = altered_selector
+            .tables
+            .machines
+            .get_mut(id::<MachineId>(1))
+            .unwrap();
+        let cid = tables.collection_contracts.iter().next().unwrap().0;
+        let row = tables.collection_contracts.get_mut(cid).unwrap();
+        let orig = row.scalar_actuals[0];
+        let other = tables
+            .values
+            .iter()
+            .find_map(|(vid, _)| (vid != orig).then_some(vid))
+            .unwrap();
+        row.scalar_actuals[0] = other;
+        let err = crate::judge(Ok(altered_selector)).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
+    }
+
+    // 4. Substituting a sibling view's length in `collection_length` must refuse.
+    {
+        let mut sibling_length = base_slice.clone();
+        let tables = sibling_length
+            .tables
+            .machines
+            .get_mut(id::<MachineId>(1))
+            .unwrap();
+        let cid = tables.collection_contracts.iter().next().unwrap().0;
+        let row = tables.collection_contracts.get_mut(cid).unwrap();
+        let orig_len = row.collection_length.unwrap();
+        let other_len = tables
+            .values
+            .iter()
+            .find_map(|(vid, _)| (vid != orig_len).then_some(vid))
+            .unwrap();
+        row.collection_length = Some(other_len);
+        let err = crate::judge(Ok(sibling_length)).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
+    }
+
+    // 5. Altering `extent` on a fixed-array `RuntimeIndex` contract must refuse.
+    {
+        let base_array =
+            crate::tests::boundary_calls::invocation(crate::tests::boundary_calls::typed(
+                "machine entry(arr: @[u32; 4], i: u64) -> u32 requires i < 4u64 { arr[i] }",
+            ))
+            .unwrap();
+        assert!(matches!(
+            crate::judge(Ok(base_array.clone())).unwrap(),
+            RouteVerdict::Accepted(_)
+        ));
+        let mut altered_extent = base_array;
+        let tables = altered_extent
+            .tables
+            .machines
+            .get_mut(id::<MachineId>(1))
+            .unwrap();
+        let cid = tables.collection_contracts.iter().next().unwrap().0;
+        let u64_int =
+            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
+                .unwrap();
+        tables.collection_contracts.get_mut(cid).unwrap().extent = Some(
+            ScalarTerm::integer(u64_int, semantic_vocabulary::IntegerValue::Unsigned(8)).unwrap(),
+        );
+        let err = crate::judge(Ok(altered_extent)).unwrap_err();
+        assert_eq!(err.reason, RefusalReason::ForeignIdentity, "{err:?}");
+    }
+}
+
+#[test]
+fn published_collection_contracts_verify_on_receiving_host_and_reject_tampered_bounds() {
+    use crate::tests::*;
+    let source = r#"
+machine entry(left: @[u8], right: @[u8], arr: @[u32; 4], i: u64, j: u64, a: u64, b: u64) -> u64
+requires i < left.length && j < right.length && i < 4u64 && a <= b && b <= left.length
+{
+    let _r: u64 = right.length;
+    let sub: @[u8] = @left[a..b];
+    let byte: u8 = left[i];
+    let elem: u32 = arr[i];
+    (byte as u64) +% (elem as u64) +% sub.length
+}
+"#;
+    let verdict = crate::judge(crate::tests::boundary_calls::lower_boundary(
+        crate::tests::boundary_calls::typed(source),
+        terminal_codec::TerminalPublication::Portable,
+    ))
+    .unwrap();
+    let RouteVerdict::Accepted(accepted) = verdict else {
+        panic!("indexing program must be accepted: {verdict:?}");
+    };
+    let seals = accepted.seals.clone();
+    let publication = accepted.publish().unwrap();
+    let module = terminal_codec::decode_module(publication.artifact.semantic_bytes()).unwrap();
+    terminal_codec::sealing::prepare_received_execution(&module)
+        .expect("receiving verifier must accept authentic published collection seals");
+    terminal_codec::EvidenceSealValidator::new(&module, &seals)
+        .validate_all()
+        .expect("receiving seal validator must accept authentic published collection seals");
+
+    // Tamper 1: alter the selector on `ByteSequenceRead` from `i` to `j`.
+    {
+        let mut tampered = module.clone();
+        let j_val = tampered.machines[0].parameters[1].id;
+        let mut changed = false;
+        for block in &mut tampered.machines[0].blocks {
+            for op in &mut block.operations {
+                if let terminal_psi::OperationKind::ByteSequenceRead { index, .. } = &mut op.kind {
+                    *index = j_val;
+                    changed = true;
+                }
+            }
+        }
+        assert!(changed);
+        terminal_codec::EvidenceSealValidator::new(&tampered, &seals)
+            .validate_all()
+            .expect_err("altered selector must fail receiving-host seal validation");
+    }
+
+    // Tamper 2: substitute sibling view `right`'s length on `ByteSequenceRead`.
+    {
+        let mut tampered = module.clone();
+        let mut lengths = Vec::new();
+        for block in &tampered.machines[0].blocks {
+            for op in &block.operations {
+                if matches!(
+                    op.kind,
+                    terminal_psi::OperationKind::ByteSequenceLength { .. }
+                ) && let Some(res) = op.result.scalar_ref()
+                {
+                    lengths.push(res.id);
+                }
+            }
+        }
+        assert!(
+            lengths.len() >= 2,
+            "expected measurements for both left and right"
+        );
+        let sibling_len = lengths[0];
+        let mut changed = false;
+        for block in &mut tampered.machines[0].blocks {
+            for op in &mut block.operations {
+                if let terminal_psi::OperationKind::ByteSequenceRead { length, .. } = &mut op.kind
+                    && *length != sibling_len
+                {
+                    *length = sibling_len;
+                    changed = true;
+                }
+            }
+        }
+        assert!(changed);
+        terminal_codec::EvidenceSealValidator::new(&tampered, &seals)
+            .validate_all()
+            .expect_err("sibling view length must fail receiving-host seal validation");
+    }
+
+    // Tamper 3: alter the fixed-array extent from 4 to 2 while keeping the old seal.
+    {
+        let mut tampered = module.clone();
+        let mut changed = false;
+        for decl in &mut tampered.types.structural_types {
+            if let terminal_psi::StructuralTypeShape::FixedArray {
+                length: terminal_psi::ArrayExtent::Literal(extent),
+                ..
+            } = &mut decl.shape
+            {
+                *extent = 2;
+                changed = true;
+            }
+        }
+        assert!(changed);
+        terminal_codec::EvidenceSealValidator::new(&tampered, &seals)
+            .validate_all()
+            .expect_err("altered fixed-array extent must fail receiving-host seal validation");
+    }
+}
+
+#[test]
 fn sealed_native_borrow_headers_require_the_exact_typed_declaration_and_unsafe_reach() {
     use language_core::sealed_intrinsics::NativeBorrow;
     use source_admission::SourceOrigin;

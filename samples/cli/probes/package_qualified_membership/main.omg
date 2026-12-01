@@ -14,21 +14,25 @@
 use {leaf}/outcomes/outcomes.omg;
 
 machine is_empty(value: @|outcomes|::Outcome) -> bool {
-    value in |outcomes|::Outcome::Empty
+    value.kind in |outcomes|::Outcome::Kind::Empty
 }
 
 machine has_value(value: @|outcomes|::Outcome) -> bool {
-    value in |outcomes|::Outcome::Value
+    value.kind in |outcomes|::Outcome::Kind::Value
 }
 
-machine bare() -> |outcomes|::Outcome { |outcomes|::Outcome::Empty }
-machine braces() -> |outcomes|::Outcome { |outcomes|::Outcome::Empty {} }
+machine bare() -> |outcomes|::Outcome {
+    |outcomes|::Outcome { common: 0, kind: |outcomes|::Outcome::Kind::Empty }
+}
+machine braces() -> |outcomes|::Outcome {
+    |outcomes|::Outcome { common: 0, kind: |outcomes|::Outcome::Kind::Empty {} }
+}
 
 data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
+machine main(main: @mutable Main) {
     main.hits = 0;
     let b: |outcomes|::Outcome = bare();
     let br: |outcomes|::Outcome = braces();
@@ -43,5 +47,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

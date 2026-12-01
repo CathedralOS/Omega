@@ -6,7 +6,7 @@ returns the buffer without exposing an invalid result.
 
 Fact: **Selected buffered conversions preserve caller output custody and establish a destination only with sufficient capacity.**
 
-This is part of **LIBRARY-REPRESENTATION-FAMILIES** under the
+This is part of **library representation families** under the
 [conversion contract](../../../../../wiki/spec/layouts/codecs.md).
 The nearest completed row is [representation_agreement](../../representation_agreement/README.md),
 whose conversions return fixed owned frames. This row instead passes an exclusive

@@ -8,7 +8,8 @@ mod provider_review;
 
 use authority_review::{authority, hosted_services, terminal_permissions};
 use declaration_review::{
-    callables, carried_types, contracts, declarations, numeric, services, telescope,
+    callables, carried_types, contracts, declarations, numeric, representations, services,
+    telescope,
 };
 use provider_review::{
     calling, native_bindings, provider_grants, provider_rows, providers, semantic_bindings,
@@ -91,9 +92,10 @@ impl crate::ProductStage<'_> {
     ) -> Result<CheckedPackagePolicy, Vec<Diagnostic>> {
         let product = self.product;
         let inputs = product.package_inputs().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "package review requires the acquired package graph",
-            )]
+            vec![
+                Diagnostic::error("package review requires the acquired package graph")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+            ]
         })?;
         let compiler::ReviewedPackage {
             declarations,
@@ -129,6 +131,11 @@ impl crate::ProductStage<'_> {
         let native_execution = input.native_execution(inputs, &selected)?;
         let mut accounted_services = unsafe_authority.services;
         accounted_services.extend(native_execution.services);
+        accounted_services.extend(entry_contract_services(
+            input.typed(),
+            self.source().product.targets,
+            &services,
+        ));
         accounted_services.sort_unstable();
         accounted_services.dedup();
         let policy = policy::project(
@@ -146,9 +153,10 @@ impl crate::ProductStage<'_> {
             .configuration
             .selected_machine_identity(input.typed())?
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "package review lacks the exact selected Build machine",
-                )]
+                vec![
+                    Diagnostic::error("package review lacks the exact selected Build machine")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                ]
             })?;
         Ok(CheckedPackagePolicy {
             unsafe_authority: unsafe_authority.report,
@@ -163,4 +171,49 @@ impl crate::ProductStage<'_> {
             component_description: component,
         })
     }
+}
+
+/// Entry-contract boundary schemas for all targets checked in this product
+/// (including inactive targets bound by multi-target Build rows) appear in
+/// `module.interfaces.services` without being owned by the root package or
+/// cited by its callable reach rows. Account for them by exact source file and
+/// boundary schema path.
+fn entry_contract_services(
+    typed: &source_compiler::representations::source_state::TypedTrees,
+    targets: &[source_compiler::compile_product::source_targets::SourceTarget],
+    services: &[services::ReviewedService],
+) -> Vec<semantic_vocabulary::ServiceId> {
+    let Some(source_map) = typed.symbols.source_map() else {
+        return Vec::new();
+    };
+    let mut matched = Vec::new();
+    for reviewed in services {
+        let Some(span) = typed.symbols.symbol_source_span(reviewed.owner) else {
+            continue;
+        };
+        let Some(file) = source_map
+            .files()
+            .find(|file| file.source_id == span.source_id)
+        else {
+            continue;
+        };
+        let Some(declaration) = typed.traits().iter().find(|t| t.symbol == reviewed.owner) else {
+            continue;
+        };
+        let path = typed.trait_declaration_path(declaration);
+        let is_entry_schema = targets.iter().any(|target| {
+            let Some(contract) = &target.entry_contract else {
+                return false;
+            };
+            target.boundary_schema == Some(path.as_str())
+                && file.package_identity == contract.package_owner
+                && file.package_root == contract.installed_root
+                && file.path.strip_prefix(&file.package_root).ok()
+                    == Some(std::path::Path::new(contract.relative_source))
+        });
+        if is_entry_schema {
+            matched.push(reviewed.id);
+        }
+    }
+    matched
 }

@@ -284,10 +284,11 @@ public const MAX_RANK_COMPS: u64 = 1024;
 public const MAX_CALL_EDGES: u64 = 2048;
 
 public const TERM_NONE: u8 = 0;
-public const TERM_PROMISED: u8 = 1;    // Explicit `terminates` / `terminates by` (or inherited from trait)
+public const TERM_PROMISED: u8 = 1;    // Explicit `terminates by` (or default terminating)
 public const TERM_HAS_MEASURE: u8 = 2; // Explicit `terminates by <measure>`
 public const TERM_DERIVED_OK: u8 = 4;  // Private acyclic body derived Terminates
 public const TERM_VERIFIED: u8 = 8;    // Checked in Pass 3
+public const TERM_OPT_OUT: u8 = 16;    // Explicit `terminates?` (opts out of termination default)
 
 public const RANK_VIEW_DESC: u8 = 0;         // Canonical descending (default)
 public const RANK_VIEW_INC_TO: u8 = 1;       // IncreasingTo(limit)
@@ -379,20 +380,28 @@ public data QualTypeEntry [copy] {
     cleanup_decl: u64; // Resolved unique `dropped by` DECL_MACHINE DeclId (0 if none)
 }
 
-// --- M8 Effect & Crash bitmasks ---
+// --- M8 Effect & Crash bitmasks & 3-State Modality Lattice (PR #7584) ---
+
+public const MOD_NEVER: u8 = 0; // Omitted (safe default)
+public const MOD_MAY: u8   = 1; // `?` (`suspends?`, `blocks?`, `crashes?`, `terminates?`)
+public const MOD_MUST: u8  = 2; // Bare keyword (`suspends`, `blocks`, `crashes Cause`)
 
 public const CRASH_NONE: u8 = 0;
 public const CRASH_TRAP: u8 = 1;  // bit 0
 public const CRASH_ABORT: u8 = 2; // bit 1
 
-public const EFF_SUSPENDS: u8 = 1;     // May park activation
-public const EFF_BLOCKS: u8 = 2;       // May block worker
+public const EFF_SUSPENDS: u8 = 1;     // May or must park activation
+public const EFF_BLOCKS: u8 = 2;       // May or must block worker
 public const EFF_HAS_REACHES: u8 = 4;  // Explicit `reaches` clause written
-public const EFF_HAS_CRASHES: u8 = 8;  // Explicit `crashes` clause written
+public const EFF_HAS_CRASHES: u8 = 8;  // Explicit `crashes` / `crashes?` clause written
 public const EFF_HAS_INVOKES: u8 = 16; // Explicit `invokes` clause written
-public const EFF_HAS_SUSPENDS: u8 = 32;// Explicit `suspends` / `suspends false`
-public const EFF_HAS_BLOCKS: u8 = 64;  // Explicit `blocks` / `blocks false`
+public const EFF_HAS_SUSPENDS: u8 = 32;// Explicit `suspends` / `suspends?`
+public const EFF_HAS_BLOCKS: u8 = 64;  // Explicit `blocks` / `blocks?`
 public const EFF_IS_CLEANUP: u8 = 128; // Automatic cleanup body (forbids crash/exit/suspend/block)
+
+public const EFF_MUST_SUSPENDS: u8 = 1; // Bare `suspends` (guaranteed on every normal path)
+public const EFF_MUST_BLOCKS: u8   = 2; // Bare `blocks` (guaranteed on every normal path)
+public const EFF_MUST_CRASH: u8    = 4; // Bare `crashes Cause` (no normal return)
 
 public const BOUNDARY_BIT_PROCESS_EXIT: u8 = 1;
 public const BOUNDARY_BIT_UNSAFE: u8 = 2;         // Memberless parent `Unsafe` (mask 1 << 1 = 2)
@@ -1022,6 +1031,7 @@ public data EffectTable {
     decl_crashes: [u8; 512];
     decl_invokes: [u64; 512];
     decl_op_flags: [u8; 512];
+    decl_must_flags: [u8; 512];
 
     // Derived summaries (computed in Pass 3):
     derived_reaches: [u64; 512];
@@ -1252,8 +1262,24 @@ machine decl_is_dup(src: @[u8], prog: @ProgramArena, d: Decl, cur: u64) -> bool 
     machine do_chk(src: @[u8], prog: @ProgramArena, d: Decl, cur: u64) -> bool
     requires cur < 512 terminates? {
         let ex: Decl = prog.decls[cur];
-        ex.parent_decl == d.parent_decl && ex.file_id == d.file_id && ex.kind == d.kind
-            && spans_equal_arena(src, ex.name_start, ex.name_len, d.name_start, d.name_len)
+        let base_eq: bool = ex.parent_decl == d.parent_decl && ex.file_id == d.file_id && ex.kind == d.kind
+            && spans_equal_arena(src, ex.name_start, ex.name_len, d.name_start, d.name_len);
+        transition base_eq && d.kind == DECL_DOMAIN {
+            true -> same_dom_carrier(src, prog, ex.const_val, d.const_val),
+            _ -> base_eq
+        }
+    }
+    machine same_dom_carrier(src: @[u8], prog: @ProgramArena, b1: u64, b2: u64) -> bool terminates? {
+        transition b1 >= 4 && b1 < 64 && b2 >= 4 && b2 < 64 {
+            true -> cmp_carriers(src, prog, b1, b2),
+            _ -> true
+        }
+    }
+    machine cmp_carriers(src: @[u8], prog: @ProgramArena, b1: u64, b2: u64) -> bool
+    requires b1 < 64, b2 < 64 terminates? {
+        let d1: DomainEntry = prog.domains[b1];
+        let d2: DomainEntry = prog.domains[b2];
+        spans_equal_arena(src, d1.carrier_start, d1.carrier_len, d2.carrier_start, d2.carrier_len)
     }
 }
 
@@ -1461,6 +1487,7 @@ public machine reset_effects(eff: @mutable EffectTable, prev_decls: u64) termina
         eff.decl_crashes[i] = 0;
         eff.decl_invokes[i] = 0;
         eff.decl_op_flags[i] = 0;
+        eff.decl_must_flags[i] = 0;
         eff.derived_reaches[i] = 0;
         eff.derived_crashes[i] = 0;
         eff.derived_invokes[i] = 0;
@@ -1484,6 +1511,7 @@ public machine copy_decl_effects(prog: @mutable ProgramArena, src_did: u64, dst_
         prog.effects.decl_crashes[dst_did] = prog.effects.decl_crashes[src_did];
         prog.effects.decl_invokes[dst_did] = prog.effects.decl_invokes[src_did];
         prog.effects.decl_op_flags[dst_did] = prog.effects.decl_op_flags[src_did];
+        prog.effects.decl_must_flags[dst_did] = prog.effects.decl_must_flags[src_did];
     }
 }
 

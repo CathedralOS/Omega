@@ -26,12 +26,12 @@ data Item {
     value: i32;
 }
 
-machine Item::code<Width: u32>(item: @Item) -> i32 satisfies Shape<Item>::code {
+machine item_code<Width: u32>(item: @Item) -> i32 satisfies Shape<Item>::code {
     transition { _ -> item.value }
 }
 
 Primary satisfies Shape<Item> {
-    machine code<Width: u32>(subject: @Item) -> i32 requires Width == 16 || Width == 32 { Item::code::<Width>(subject) }
+    machine code<Width: u32>(subject: @Item) -> i32 requires Width == 16 || Width == 32 { item_code::<Width>(subject) }
 }
 
 data Main {
@@ -39,7 +39,7 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
+machine main(main: @mutable Main) {
     main.hits = 0;
     main.item.value = 7;
     let selected: dyn Shape<Item> = Primary as dyn Shape<Item>;
@@ -56,5 +56,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

@@ -148,7 +148,6 @@ module_wire_record! {
             reborrow_restored_call_uses,
         },
         execution: terminal_psi::ExecutionDeclarations {
-            dynamic_dispatch,
             callables,
             packages,
             unoptimized_behavior,
@@ -215,7 +214,6 @@ module_wire_record! {
     external_providers: List<ExternalProvider>,
     provider_candidates: List<ProviderCandidate>,
     provider_instance_requirements: List<super::super::provider_candidate_wire::InstanceRequirements>,
-    dynamic_dispatch: dynamic_dispatch_wire::Catalog,
     callables: callable_values_wire::Catalog,
     float_meaning_projections: List<float_meaning_wire::Projection>,
     float_meaning_equalities: List<float_meaning_wire::Equality>,

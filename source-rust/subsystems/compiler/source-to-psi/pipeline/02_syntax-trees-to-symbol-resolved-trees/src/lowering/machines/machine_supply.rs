@@ -644,7 +644,7 @@ mod compiler_machine_tests {
             let declaration = if origin == SourceOrigin::Toolchain {
                 core
             } else {
-                "data X86StaticInterruptScope {} machine X86StaticInterruptScope::run<Table, Context>() -> bool { true }"
+                "machine X86StaticInterruptScope::run<Table, Context>() -> bool { true }"
             };
             let mut syntax = parse_into(&mut sources, declaration, "static_interrupt.omg", origin);
             if origin == SourceOrigin::Toolchain {

@@ -343,16 +343,23 @@ fn assign_expression_symbols_in_role(
                 SymbolHandle::invalid()
             } else {
                 let parameter = local(call.target.as_str()).unwrap_or_else(|| {
-                    child_symbol_by_kinds(
-                        symbols,
-                        owner_symbol,
+                    let kinds: &[SymbolKind] = if owner_symbol.is_valid()
+                        && symbols.get(owner_symbol).kind == SymbolKind::Trait
+                    {
                         &[
                             SymbolKind::Parameter,
                             SymbolKind::PropositionParameter,
                             SymbolKind::MachineParameter,
-                        ],
-                        call.target.as_str(),
-                    )
+                            SymbolKind::State,
+                        ]
+                    } else {
+                        &[
+                            SymbolKind::Parameter,
+                            SymbolKind::PropositionParameter,
+                            SymbolKind::MachineParameter,
+                        ]
+                    };
+                    child_symbol_by_kinds(symbols, owner_symbol, kinds, call.target.as_str())
                 });
                 if parameter.is_valid() {
                     parameter
@@ -539,6 +546,14 @@ fn assign_expression_symbols_in_role(
                 recurse!(field.value);
             }
             assign_struct_literal_symbols(symbols, expressions, expression);
+        }
+        ExpressionNode::RequirementBinding(binding) => {
+            recurse!(binding.machine);
+            crate::names::expressions::assign_requirement_binding_symbols(
+                symbols,
+                expressions,
+                expression,
+            );
         }
         ExpressionNode::Unary(unary) => recurse!(unary.operand),
         ExpressionNode::TypeExpression(type_reference)

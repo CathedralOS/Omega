@@ -96,6 +96,7 @@ pub(crate) enum PhysicalAuthorityUse {
 pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalAuthorityUse {
     match operation {
         AbstractOperation::EstablishNativeCodeLayout { .. }
+        | AbstractOperation::MachineAddress { .. }
         | AbstractOperation::EstablishActivationClaim { .. }
         | AbstractOperation::SplitActivationClaim { .. }
         | AbstractOperation::MergeActivationClaim { .. }
@@ -183,7 +184,6 @@ pub(crate) fn physical_authority_use(operation: &AbstractOperation) -> PhysicalA
             operation: *psi_operation,
         },
         AbstractOperation::AtomicEvent { .. }
-        | AbstractOperation::SelectImplementation { .. }
         | AbstractOperation::SelectMachine { .. }
         | AbstractOperation::WriteOnlyPrimitiveStore { .. }
         | abstract_operations::byte_sequence_write_pair_pattern!(..)

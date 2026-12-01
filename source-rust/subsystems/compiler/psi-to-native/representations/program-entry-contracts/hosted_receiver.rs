@@ -301,6 +301,7 @@ pub fn invalid(target: target::NativeTarget) -> Diagnostic {
     Diagnostic::error(format!(
         "installed private entry RAM lost exact contract, storage, or entry custody for {target:?}"
     ))
+    .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid)
 }
 
 pub fn recipe_index_for_runtime_position(

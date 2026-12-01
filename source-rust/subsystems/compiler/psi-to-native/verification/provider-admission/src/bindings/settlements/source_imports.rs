@@ -83,21 +83,26 @@ pub(super) fn derive_source_evaluated_mechanisms(
         let abi = input
             .selected_calling_abi_identity(rows.boundary)
             .map_err(|reason| {
-                vec![Diagnostic::error(format!(
-                    "source import settlement for `{requirement}` at {:?}: {reason}",
-                    rows.boundary
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "source import settlement for `{requirement}` at {:?}: {reason}",
+                        rows.boundary
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+                ]
             })?;
         require_exact_native_declaration_abi(provider_plan, row, &abi).map_err(|reason| {
             vec![Diagnostic::error(format!(
                 "source import settlement for `{requirement}` substituted its exact declaration ABI ({reason})"
-            ))]
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
         })?;
         if rows.selected_count > 1 {
-            return Err(vec![Diagnostic::error(format!(
+            return Err(
+                vec![Diagnostic::error(format!(
                 "demanded external binding `{requirement}` resolves to {} selected provider rows",
                 rows.selected_count,
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)],
+            );
         }
         let mechanism = match &row.binding {
             ProviderBinding::VtableField { .. }
@@ -105,7 +110,7 @@ pub(super) fn derive_source_evaluated_mechanisms(
             | ProviderBinding::VtableSlot { .. } => {
                 return Err(vec![Diagnostic::error(format!(
                     "legacy table binding for `{requirement}` is retired; use Build-owned FunctionFieldBinding"
-                ))]);
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
             }
             ProviderBinding::Syscall { number } => {
                 let target_profile =
@@ -121,7 +126,7 @@ pub(super) fn derive_source_evaluated_mechanisms(
                 .map_err(|error| {
                     vec![Diagnostic::error(format!(
                         "demanded syscall `{requirement}` has no exact checked argument contract: {error}"
-                    ))]
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
                 })?
             }
             ProviderBinding::Import { evaluated } => {
@@ -129,7 +134,7 @@ pub(super) fn derive_source_evaluated_mechanisms(
                     return Err(vec![Diagnostic::error(format!(
                         "demanded normalized import `{requirement}` resolves to {} retained external implementation contracts",
                         rows.external_count,
-                    ))]);
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
                 };
                 let boundary_entry_plan =
                     super::external_calling_application(external, provider_plan, &abi)?
@@ -163,7 +168,7 @@ pub(super) fn derive_source_evaluated_mechanisms(
                 .map_err(|error| {
                     vec![Diagnostic::error(format!(
                         "demanded normalized import `{requirement}` has an invalid admitted implementation contract: {error}"
-                    ))]
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
                 })?
             }
             _ => continue,
@@ -223,17 +228,19 @@ fn join_import_coverage_rows<'input>(
     let mut boundary_identities = BTreeMap::new();
     for boundary in &plan.boundary_machines {
         let requirement = plan.identities.text(boundary.identity).ok_or_else(|| {
-            vec![Diagnostic::error(
-                "external-binding boundary lost its exact requirement identity",
-            )]
+            vec![
+                Diagnostic::error("external-binding boundary lost its exact requirement identity")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         })?;
         if boundary_identities
             .insert(boundary.id, requirement)
             .is_some()
         {
-            return Err(vec![Diagnostic::error(
-                "external-binding plan repeats a boundary declaration identity",
-            )]);
+            return Err(vec![
+                Diagnostic::error("external-binding plan repeats a boundary declaration identity")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]);
         }
     }
     let mut demanded = BTreeMap::new();
@@ -271,9 +278,12 @@ fn join_import_coverage_rows<'input>(
             _ => continue,
         };
         let Some(requirement) = boundary_identities.get(boundary) else {
-            return Err(vec![Diagnostic::error(format!(
-                "external-binding demand cites absent boundary {boundary:?}"
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "external-binding demand cites absent boundary {boundary:?}"
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]);
         };
         demanded
             .entry(*boundary)
@@ -364,19 +374,23 @@ fn join_import_coverage_rows<'input>(
                 "native callback operation {} resolves to {} abstract boundary calls during source-import coverage",
                 callback.terminal_operation.get(),
                 count,
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
         };
         let requirement = boundary_identities.get(&boundary).copied().ok_or_else(|| {
-            vec![Diagnostic::error(format!(
-                "native callback operation {} cites absent boundary {:?}",
-                callback.terminal_operation.get(),
-                boundary,
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "native callback operation {} cites absent boundary {:?}",
+                    callback.terminal_operation.get(),
+                    boundary,
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         })?;
         let rows = demanded.get_mut(&boundary).ok_or_else(|| {
-            vec![Diagnostic::error(
-                "native callback has no demanded selected registrar",
-            )]
+            vec![
+                Diagnostic::error("native callback has no demanded selected registrar")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         })?;
         authenticate_callback_application(
             input,
@@ -387,9 +401,10 @@ fn join_import_coverage_rows<'input>(
             installed_calling,
         )
         .map_err(|reason| {
-            vec![Diagnostic::error(format!(
-                "native callback admission: {reason}"
-            ))]
+            vec![
+                Diagnostic::error(format!("native callback admission: {reason}"))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         })?;
         rows.callbacks.push(callback);
     }

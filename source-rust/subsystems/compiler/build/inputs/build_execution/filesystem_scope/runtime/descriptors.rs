@@ -105,7 +105,7 @@ impl BuildFilesystemRuntime {
         if count > buffer.len() as u64 {
             return Ok(Err(ErrorKind::InvalidInput));
         }
-        if path.starts_with(b"/") {
+        if self.effects.scope.delegated_filesystem().is_none() && path.starts_with(b"/") {
             return self
                 .mapped_operation(
                     path,

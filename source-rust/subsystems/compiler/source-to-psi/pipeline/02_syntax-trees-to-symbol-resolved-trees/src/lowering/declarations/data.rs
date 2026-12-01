@@ -506,31 +506,15 @@ fn lower_data_member(
     member: &syntax::item::DataMember,
 ) -> Result<DataMember, Diagnostic> {
     match member {
-        syntax::item::DataMember::Field(field) => Ok(DataMember::Field(DataField {
-            identity: field.identity,
-            symbol: SymbolHandle::invalid(),
-            name: lower_name(syntax_trees, &field.name),
-            relevance: field.relevance,
-            type_reference: lower_type_reference_handle(
-                lowerer,
-                syntax_trees,
-                field.type_reference,
-            )?,
-        })),
+        syntax::item::DataMember::Field(field) => Ok(DataMember::Field(lower_data_field(
+            lowerer,
+            syntax_trees,
+            field,
+        )?)),
         syntax::item::DataMember::Variant(variant) => {
             let mut payload = HandleSpan::empty();
             for field in syntax_trees.items.data_payload_fields(variant.payload) {
-                let lowered = DataField {
-                    identity: field.identity,
-                    symbol: SymbolHandle::invalid(),
-                    name: lower_name(syntax_trees, &field.name),
-                    relevance: field.relevance,
-                    type_reference: lower_type_reference_handle(
-                        lowerer,
-                        syntax_trees,
-                        field.type_reference,
-                    )?,
-                };
+                let lowered = lower_data_field(lowerer, syntax_trees, field)?;
                 let handle = lowerer
                     .symbol_resolved_trees
                     .tables
@@ -555,4 +539,34 @@ fn lower_data_member(
         }
         syntax::item::DataMember::Retired(_) => unreachable!("retired identities are metadata"),
     }
+}
+
+pub(crate) fn lower_data_field(
+    lowerer: &mut Lowerer,
+    syntax_trees: &SyntaxTrees,
+    field: &syntax::item::DataField,
+) -> Result<DataField, Diagnostic> {
+    let type_reference = if field.type_reference.is_valid() {
+        lower_type_reference_handle(lowerer, syntax_trees, field.type_reference)?
+    } else {
+        crate::source_resolved::types::TypeReference::Unit
+    };
+    let mathematical_type = field
+        .mathematical_type
+        .map(|handle| {
+            crate::lowering::declarations::mathematical::lower_mathematical_type(
+                lowerer,
+                syntax_trees,
+                handle,
+            )
+        })
+        .transpose()?;
+    Ok(DataField {
+        identity: field.identity,
+        symbol: SymbolHandle::invalid(),
+        name: lower_name(syntax_trees, &field.name),
+        relevance: field.relevance,
+        type_reference,
+        mathematical_type,
+    })
 }

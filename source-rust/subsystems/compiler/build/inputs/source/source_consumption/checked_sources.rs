@@ -110,7 +110,8 @@ impl CheckedSourceCustody {
         if !self.owner.is_for(program) {
             return Err(Diagnostic::error(
                 "source consumption custody belongs to another typed source owner",
-            ));
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid));
         }
         Ok(())
     }

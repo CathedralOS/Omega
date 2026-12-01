@@ -2,7 +2,7 @@
 
 Fact: the exact selected element `items[index] == 7` discharges the callee's indexed zero crash guard and returns that same 7 without a caller crash ceiling. The independent bound is `index < 2`; the consuming operation is `maybe_zero(items, index)`.
 
-This row advances **CRASH-CONTRACT**: entry-operand normalization and invocation-specific disproof for dynamic indexed integer observations. It does not close that outcome's other generic, structural, provider, or crash-execution obligations.
+This row covers crash-contract entry-operand normalization and invocation-specific disproof for dynamic indexed integer observations.
 
 The root application and nine fact-place projects expose the public omitted-cause prohibition on `read_seven`: none adds a `crashes Trap` clause there. Every pair differs only by deleting its selected-element equality requirement.
 
@@ -47,7 +47,7 @@ error: call from `read_seven` to `maybe_zero` has an uncovered Trap crash route;
 
 ## Requirements and Evidence
 
-Owning task: **CRASH-CONTRACT** (`TASKS.md`) under
+Specification reference under
 [crash call composition](../../../../../wiki/spec/terminal-psi/calls_and_outcomes.md#crash),
 [guarded crashes and public omission](../../../../../wiki/spec/language/effects.md#guarded-crashes),
 and [independent numeric formation](../../../../../wiki/spec/language/numeric_values.md).

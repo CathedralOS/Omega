@@ -45,7 +45,7 @@ measurement were refused.
 
 ## Requirements and Evidence
 
-Owning task: **CONSERVATION-CONTRACT** (`TASKS.md`) under
+Owning task: **conservation contract** (`TASKS.md`) under
 [numeric values](../../../../../wiki/spec/language/numeric_values.md#division-and-remainder)
 and [counts, indices, and addresses](../../../../../wiki/spec/language/counts_and_addresses.md#bounds-and-lowering).
 This row establishes that an unsigned remainder `value % width` with

@@ -20,8 +20,15 @@ data Packet [carry(
     address: movable,
 )] {
     id: i32;
-    case Empty;
-    case Burst(count: i32, priority: u8);
+    operation: data Operation [carry(
+        suspension: allowed,
+        cpu: any,
+        thread: any,
+        address: movable,
+    )] {
+        case Empty;
+        case Burst(count: i32, priority: u8);
+    };
 }
 
 data Envelope [carry(
@@ -35,12 +42,16 @@ data Envelope [carry(
 }
 
 machine carry_packet() {
-    let letter: Envelope = Envelope { inner: Packet::Burst { count: 3, priority: 2, id: 9 }, stamp: 7 };
-    transition letter.inner {
-        Packet { id as _, case as operation } -> match operation {
-            Packet::Burst { count, priority } -> judge(count, priority),
-            Packet::Empty -> done(71)
-        }
+    let letter: Envelope = Envelope {
+        inner: Packet {
+            id: 9,
+            operation: Packet::Operation::Burst { count: 3, priority: 2 },
+        },
+        stamp: 7,
+    };
+    transition letter.inner.operation {
+        Packet::Operation::Burst { count, priority } -> judge(count, priority),
+        Packet::Operation::Empty -> done(71)
     }
 
     machine judge(count: i32, priority: u8) {

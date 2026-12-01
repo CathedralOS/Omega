@@ -16,6 +16,7 @@ fn scalar(raw: u64) -> StructuralTypeDeclaration {
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         quotient_carrier: None,
         scalar_restriction: None,

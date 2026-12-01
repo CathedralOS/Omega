@@ -17,7 +17,7 @@ pub enum MathematicalArgument {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[derive(Debug, record_storage::Record)]
 pub enum ProofTerm {
     Mathematical {
         type_identity: String,
@@ -184,5 +184,453 @@ impl ProofTermField {
             return Err(PropositionError::EmptyProofTermFieldIdentity);
         }
         self.term.validate()
+    }
+}
+
+impl Drop for ProofTerm {
+    fn drop(&mut self) {
+        let mut pending = Vec::new();
+        let take_children = |node: &mut Self, pending: &mut Vec<Self>| match node {
+            Self::Array { elements, .. } => pending.append(elements),
+            Self::Construction { fields, .. } => {
+                pending.extend(std::mem::take(fields).into_iter().map(|field| field.term));
+            }
+            _ => {}
+        };
+        take_children(self, &mut pending);
+        while let Some(mut node) = pending.pop() {
+            take_children(&mut node, &mut pending);
+        }
+    }
+}
+
+const fn proof_term_rank(term: &ProofTerm) -> u8 {
+    match term {
+        ProofTerm::Mathematical { .. } => 0,
+        ProofTerm::MathematicalApplication { .. } => 1,
+        ProofTerm::Array { .. } => 2,
+        ProofTerm::Construction { .. } => 3,
+        ProofTerm::Formal { .. } => 4,
+        ProofTerm::InvocationFormal { .. } => 5,
+        ProofTerm::Scalar(_) => 6,
+        ProofTerm::Projection { .. } => 7,
+    }
+}
+
+impl Clone for ProofTerm {
+    fn clone(&self) -> Self {
+        use ProofTerm::*;
+        let mut pending = Vec::new();
+        let mut copies = Vec::new();
+        let mut next = (self, false);
+        loop {
+            let (node, visited) = next;
+            if !visited {
+                match node {
+                    Array { elements, .. } if !elements.is_empty() => {
+                        pending.push((node, true));
+                        let (last, rest) = elements
+                            .split_last()
+                            .expect("nonempty array has last element");
+                        pending.extend(rest.iter().map(|child| (child, false)));
+                        next = (last, false);
+                        continue;
+                    }
+                    Construction { fields, .. } if !fields.is_empty() => {
+                        pending.push((node, true));
+                        let (last, rest) =
+                            fields.split_last().expect("nonempty record has last field");
+                        pending.extend(rest.iter().map(|field| (&field.term, false)));
+                        next = (&last.term, false);
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            let copy = match node {
+                Mathematical {
+                    type_identity,
+                    certificate,
+                } => Mathematical {
+                    type_identity: type_identity.clone(),
+                    certificate: certificate.clone(),
+                },
+                MathematicalApplication {
+                    type_identity,
+                    certificate,
+                    arguments,
+                    formal_scope,
+                } => MathematicalApplication {
+                    type_identity: type_identity.clone(),
+                    certificate: certificate.clone(),
+                    arguments: arguments.clone(),
+                    formal_scope: *formal_scope,
+                },
+                Array {
+                    type_identity,
+                    elements,
+                } => Array {
+                    type_identity: type_identity.clone(),
+                    elements: elements
+                        .iter()
+                        .map(|_| copies.pop().expect("visited element before parent"))
+                        .collect(),
+                },
+                Construction {
+                    type_identity,
+                    case_identity,
+                    fields,
+                } => Construction {
+                    type_identity: type_identity.clone(),
+                    case_identity: case_identity.clone(),
+                    fields: fields
+                        .iter()
+                        .map(|field| ProofTermField {
+                            field_identity: field.field_identity.clone(),
+                            term: copies.pop().expect("visited field term before parent"),
+                        })
+                        .collect(),
+                },
+                Formal { position } => Formal {
+                    position: *position,
+                },
+                InvocationFormal { position } => InvocationFormal {
+                    position: *position,
+                },
+                Scalar(term) => Scalar(term.clone()),
+                Projection {
+                    type_identity,
+                    formal_position,
+                    fields,
+                } => Projection {
+                    type_identity: type_identity.clone(),
+                    formal_position: *formal_position,
+                    fields: fields.clone(),
+                },
+            };
+            let Some(item) = pending.pop() else {
+                return copy;
+            };
+            copies.push(copy);
+            next = item;
+        }
+    }
+}
+
+impl PartialEq for ProofTerm {
+    fn eq(&self, other: &Self) -> bool {
+        use ProofTerm::*;
+        let mut pending = Vec::new();
+        let mut current = (self, other);
+        loop {
+            let (left, right) = current;
+            if proof_term_rank(left) != proof_term_rank(right) {
+                return false;
+            }
+            let equal = match (left, right) {
+                (
+                    Mathematical {
+                        type_identity: t1,
+                        certificate: c1,
+                    },
+                    Mathematical {
+                        type_identity: t2,
+                        certificate: c2,
+                    },
+                ) => t1 == t2 && c1 == c2,
+                (
+                    MathematicalApplication {
+                        type_identity: t1,
+                        certificate: c1,
+                        arguments: a1,
+                        formal_scope: s1,
+                    },
+                    MathematicalApplication {
+                        type_identity: t2,
+                        certificate: c2,
+                        arguments: a2,
+                        formal_scope: s2,
+                    },
+                ) => t1 == t2 && c1 == c2 && a1 == a2 && s1 == s2,
+                (
+                    Array {
+                        type_identity: t1,
+                        elements: e1,
+                    },
+                    Array {
+                        type_identity: t2,
+                        elements: e2,
+                    },
+                ) => {
+                    if t1 != t2 || e1.len() != e2.len() {
+                        false
+                    } else {
+                        pending.extend(e1.iter().zip(e2).rev());
+                        true
+                    }
+                }
+                (
+                    Construction {
+                        type_identity: t1,
+                        case_identity: c1,
+                        fields: f1,
+                    },
+                    Construction {
+                        type_identity: t2,
+                        case_identity: c2,
+                        fields: f2,
+                    },
+                ) => {
+                    if t1 != t2 || c1 != c2 || f1.len() != f2.len() {
+                        false
+                    } else {
+                        let mut names_match = true;
+                        for (a, b) in f1.iter().zip(f2).rev() {
+                            if a.field_identity != b.field_identity {
+                                names_match = false;
+                                break;
+                            }
+                            pending.push((&a.term, &b.term));
+                        }
+                        names_match
+                    }
+                }
+                (Formal { position: p1 }, Formal { position: p2 })
+                | (InvocationFormal { position: p1 }, InvocationFormal { position: p2 }) => {
+                    p1 == p2
+                }
+                (Scalar(a), Scalar(b)) => a == b,
+                (
+                    Projection {
+                        type_identity: t1,
+                        formal_position: p1,
+                        fields: f1,
+                    },
+                    Projection {
+                        type_identity: t2,
+                        formal_position: p2,
+                        fields: f2,
+                    },
+                ) => t1 == t2 && p1 == p2 && f1 == f2,
+                _ => unreachable!("matching ranks have identical variants"),
+            };
+            if !equal {
+                return false;
+            }
+            match pending.pop() {
+                Some(pair) => current = pair,
+                None => return true,
+            }
+        }
+    }
+}
+
+impl Eq for ProofTerm {}
+
+enum ProofCmpStep<'a> {
+    Term(&'a ProofTerm, &'a ProofTerm),
+    Order(std::cmp::Ordering),
+}
+
+impl PartialOrd for ProofTerm {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ProofTerm {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use ProofTerm::*;
+        use std::cmp::Ordering;
+        let mut pending = Vec::new();
+        let mut current = ProofCmpStep::Term(self, other);
+        loop {
+            let (left, right) = match current {
+                ProofCmpStep::Order(Ordering::Equal) => match pending.pop() {
+                    Some(next) => {
+                        current = next;
+                        continue;
+                    }
+                    None => return Ordering::Equal,
+                },
+                ProofCmpStep::Order(order) => return order,
+                ProofCmpStep::Term(left, right) => (left, right),
+            };
+            let rank = proof_term_rank(left).cmp(&proof_term_rank(right));
+            if rank != Ordering::Equal {
+                return rank;
+            }
+            let order = match (left, right) {
+                (
+                    Mathematical {
+                        type_identity: t1,
+                        certificate: c1,
+                    },
+                    Mathematical {
+                        type_identity: t2,
+                        certificate: c2,
+                    },
+                ) => t1.cmp(t2).then_with(|| c1.cmp(c2)),
+                (
+                    MathematicalApplication {
+                        type_identity: t1,
+                        certificate: c1,
+                        arguments: a1,
+                        formal_scope: s1,
+                    },
+                    MathematicalApplication {
+                        type_identity: t2,
+                        certificate: c2,
+                        arguments: a2,
+                        formal_scope: s2,
+                    },
+                ) => t1
+                    .cmp(t2)
+                    .then_with(|| c1.cmp(c2))
+                    .then_with(|| a1.cmp(a2))
+                    .then_with(|| s1.cmp(s2)),
+                (
+                    Array {
+                        type_identity: t1,
+                        elements: e1,
+                    },
+                    Array {
+                        type_identity: t2,
+                        elements: e2,
+                    },
+                ) => {
+                    let head = t1.cmp(t2);
+                    if head != Ordering::Equal {
+                        head
+                    } else {
+                        pending.push(ProofCmpStep::Order(e1.len().cmp(&e2.len())));
+                        pending.extend(
+                            e1.iter()
+                                .zip(e2)
+                                .rev()
+                                .map(|(x, y)| ProofCmpStep::Term(x, y)),
+                        );
+                        Ordering::Equal
+                    }
+                }
+                (
+                    Construction {
+                        type_identity: t1,
+                        case_identity: c1,
+                        fields: f1,
+                    },
+                    Construction {
+                        type_identity: t2,
+                        case_identity: c2,
+                        fields: f2,
+                    },
+                ) => {
+                    let head = t1.cmp(t2).then_with(|| c1.cmp(c2));
+                    if head != Ordering::Equal {
+                        head
+                    } else {
+                        pending.push(ProofCmpStep::Order(f1.len().cmp(&f2.len())));
+                        for (a, b) in f1.iter().zip(f2).rev() {
+                            pending.push(ProofCmpStep::Term(&a.term, &b.term));
+                            pending
+                                .push(ProofCmpStep::Order(a.field_identity.cmp(&b.field_identity)));
+                        }
+                        Ordering::Equal
+                    }
+                }
+                (Formal { position: p1 }, Formal { position: p2 })
+                | (InvocationFormal { position: p1 }, InvocationFormal { position: p2 }) => {
+                    p1.cmp(p2)
+                }
+                (Scalar(a), Scalar(b)) => a.cmp(b),
+                (
+                    Projection {
+                        type_identity: t1,
+                        formal_position: p1,
+                        fields: f1,
+                    },
+                    Projection {
+                        type_identity: t2,
+                        formal_position: p2,
+                        fields: f2,
+                    },
+                ) => t1.cmp(t2).then_with(|| p1.cmp(p2)).then_with(|| f1.cmp(f2)),
+                _ => unreachable!("matching ranks have identical variants"),
+            };
+            if order != Ordering::Equal {
+                return order;
+            }
+            match pending.pop() {
+                Some(next) => current = next,
+                None => return Ordering::Equal,
+            }
+        }
+    }
+}
+
+impl std::hash::Hash for ProofTerm {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        use ProofTerm::*;
+        let mut pending = Vec::new();
+        let mut current = self;
+        loop {
+            std::mem::discriminant(current).hash(state);
+            match current {
+                Mathematical {
+                    type_identity,
+                    certificate,
+                } => {
+                    type_identity.hash(state);
+                    certificate.hash(state);
+                }
+                MathematicalApplication {
+                    type_identity,
+                    certificate,
+                    arguments,
+                    formal_scope,
+                } => {
+                    type_identity.hash(state);
+                    certificate.hash(state);
+                    arguments.hash(state);
+                    formal_scope.hash(state);
+                }
+                Array {
+                    type_identity,
+                    elements,
+                } => {
+                    type_identity.hash(state);
+                    elements.len().hash(state);
+                    pending.extend(elements.iter().rev());
+                }
+                Construction {
+                    type_identity,
+                    case_identity,
+                    fields,
+                } => {
+                    type_identity.hash(state);
+                    case_identity.hash(state);
+                    fields.len().hash(state);
+                    for field in fields {
+                        field.field_identity.hash(state);
+                    }
+                    pending.extend(fields.iter().rev().map(|field| &field.term));
+                }
+                Formal { position } | InvocationFormal { position } => position.hash(state),
+                Scalar(term) => term.hash(state),
+                Projection {
+                    type_identity,
+                    formal_position,
+                    fields,
+                } => {
+                    type_identity.hash(state);
+                    formal_position.hash(state);
+                    fields.hash(state);
+                }
+            }
+            match pending.pop() {
+                Some(next) => current = next,
+                None => return,
+            }
+        }
     }
 }

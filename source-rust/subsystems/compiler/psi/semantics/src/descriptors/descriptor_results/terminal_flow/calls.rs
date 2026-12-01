@@ -1,6 +1,5 @@
 use super::*;
 use crate::descriptors::descriptor_lifetimes::{descriptor_location, descriptor_location_type};
-use terminal_psi::BoundaryMachineResult;
 
 impl FlowAdapter<'_> {
     pub(super) fn resolve_direct_call<'op>(
@@ -79,96 +78,6 @@ impl FlowAdapter<'_> {
                 ..
             }
         ) {
-            self.graph.unresolved_contents_writes.insert(position);
-            step.may_escape = true;
-        }
-        insert_invocation(&mut self.graph.calls, position, call)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn adapt_call_dynamic(
-        &mut self,
-        position: DescriptorPosition,
-        operation: &Operation,
-        selector: semantic_vocabulary::ValueId,
-        interface: u32,
-        slot: u32,
-        structural_arguments: &[StructuralArgument],
-        arguments: &[semantic_vocabulary::ValueId],
-        result: Option<&terminal_psi::StructuralOperationResult>,
-        step: &mut DescriptorFlowStep,
-    ) -> Option<()> {
-        let effects_machine = selected_effects_machine(
-            self.module,
-            self.machine,
-            self.selector_graph,
-            selector,
-            interface,
-            slot,
-        );
-        let realizations =
-            public_realizations(&self.module.execution.dynamic_dispatch, interface, slot)?;
-        let slot = self
-            .module
-            .execution
-            .dynamic_dispatch
-            .interface(interface)?
-            .slots
-            .get(usize::try_from(slot).ok()?)?;
-        let mut call = public_invocation(
-            operation.id,
-            &self.module.types.structural_types,
-            self.slot_kind,
-            slot,
-            realizations.clone(),
-            structural_arguments,
-            result,
-            &self.graph.place_types,
-        )?;
-        let complete_contents = call.argument_contents.iter().all(Option::is_some);
-        let effects_machine = effects_machine.filter(|_| complete_contents);
-        if let Some(selected) = effects_machine {
-            self.graph.bind_terminal_native_addresses(
-                self.tracks_native_addresses,
-                &mut call,
-                self.module,
-                self.machine,
-                terminal_graph_machine(self.machines, selected)?,
-                position,
-                arguments,
-                result,
-            )?;
-        }
-        if let DescriptorInvocationTarget::Public {
-            effects_machine: target,
-            ..
-        } = &mut call.target
-        {
-            *target = effects_machine;
-        }
-        let has_stored_effects =
-            complete_contents && (effects_machine.is_some() || !realizations.is_empty());
-        if !has_stored_effects {
-            for actual in structural_arguments
-                .iter()
-                .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
-            {
-                step.definitions.extend(writable_descriptor_slots(
-                    &self.module.types.structural_types,
-                    &self.graph.place_types,
-                    actual,
-                    self.slot_kind,
-                )?);
-            }
-        }
-        if matches!(
-            call.target,
-            DescriptorInvocationTarget::Public {
-                invalidates_contents: true,
-                ..
-            }
-        ) && !has_stored_effects
-        {
             self.graph.unresolved_contents_writes.insert(position);
             step.may_escape = true;
         }
@@ -532,7 +441,10 @@ impl FlowAdapter<'_> {
             Some(terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                 language_core::sealed_intrinsics::ActivationOperation::Prepare
                 | language_core::sealed_intrinsics::ActivationOperation::StepFixed
-                | language_core::sealed_intrinsics::ActivationOperation::Resume,
+                | language_core::sealed_intrinsics::ActivationOperation::StepFixedProgress
+                | language_core::sealed_intrinsics::ActivationOperation::Resume
+                | language_core::sealed_intrinsics::ActivationOperation::OpenLease
+                | language_core::sealed_intrinsics::ActivationOperation::ResumeLease,
             )) => Some(super::super::prepared_owner::invocation(
                 self.module,
                 self.machine,
@@ -544,12 +456,42 @@ impl FlowAdapter<'_> {
             )?),
             _ => None,
         };
+        let park = super::super::boundary_calls::checked_park_anchor(
+            self.module,
+            self.machine,
+            operation,
+            declaration,
+        );
         let write_effect = boundary_call_write_effect(self.module, self.machine, operation);
+        let preserves_descriptor_liveness =
+            boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
+                || super::super::boundary_calls::boundary_completion_preserves_descriptor_storage(
+                    self.module.types.structural_types.iter(),
+                    declaration,
+                    match result {
+                        Some(result) => super::super::BoundaryCompletionResult::Structural(
+                            result.structural_type,
+                        ),
+                        None => match &operation.result {
+                            terminal_psi::OperationResult::Unit => {
+                                super::super::BoundaryCompletionResult::Unit
+                            }
+                            terminal_psi::OperationResult::Scalar(scalar) => {
+                                super::super::BoundaryCompletionResult::Scalar(scalar.scalar_type)
+                            }
+                            terminal_psi::OperationResult::Structural(_) => unreachable!(),
+                        },
+                    },
+                    false,
+                    structural_arguments,
+                    |place| self.graph.place_types.get(&place).copied(),
+                );
         if preparation.is_none()
+            && park.is_none()
             && !is_access_view_formation
             && !preserves_access_token
             && write_effect == ProviderWriteEffect::Opaque
-            && !boundary_call_preserves_descriptor_storage(self.module, self.machine, operation)
+            && !preserves_descriptor_liveness
         {
             self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
         }
@@ -560,12 +502,6 @@ impl FlowAdapter<'_> {
             .iter()
             .filter(|declaration| declaration.id == boundary);
         if let (Some(declaration), None) = (declarations.next(), declarations.next()) {
-            let park = super::super::boundary_calls::checked_park_anchor(
-                self.module,
-                self.machine,
-                operation,
-                declaration,
-            );
             if let Some(call) = preparation {
                 insert_invocation(&mut self.graph.calls, position, call)?;
             } else if let Some(shape) = park
@@ -580,7 +516,7 @@ impl FlowAdapter<'_> {
                 // The sealed park reads the stored reference, not the
                 // contents it points to. Keep that read at the actual
                 // argument path so its owner's field policy still applies.
-                let [request] = structural_arguments else {
+                let [request, ..] = structural_arguments else {
                     return None;
                 };
                 let mut anchor = descriptor_location(
@@ -597,6 +533,40 @@ impl FlowAdapter<'_> {
                 ));
                 // This graph records the operation itself. There is
                 // no implementation to call for a second summary.
+                *needs_invocation_summary = false;
+            } else if self.slot_kind == DescriptorSlotKind::AccessOrigins
+                && declaration.declaration.as_ref().is_some_and(|decl| {
+                    matches!(
+                        decl.execution,
+                        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                            language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                        )
+                    )
+                })
+            {
+                if let Some(result) = result
+                    && let Some(terminal_psi::StructuralTypeShape::Reference {
+                        referent: carrier,
+                        ..
+                    }) = self
+                        .module
+                        .structural_type(result.structural_type)
+                        .map(|ty| &ty.shape)
+                {
+                    self.graph.originations.entry(position).or_default().push((
+                        DescriptorLocation::whole(result.place),
+                        DescriptorCallOrigin::AccessFormation {
+                            machine: self.machine.id,
+                            operation: operation.id,
+                            place: result.place,
+                            carrier: *carrier,
+                            projection: Projection::new(&[]),
+                        },
+                    ));
+                }
+                // Returning the published payload reference from a SuspensionLease
+                // executes no helper body and writes no protected field.
                 *needs_invocation_summary = false;
             } else if self.slot_kind != DescriptorSlotKind::AccessOrigins {
                 let call = provider_invocation_with_write_effect(
@@ -619,6 +589,20 @@ impl FlowAdapter<'_> {
                     structural_arguments,
                     &declaration.structural_parameters,
                 );
+                if declaration.declaration.as_ref().is_some_and(|decl| {
+                    matches!(
+                        decl.execution,
+                        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                            language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                        )
+                    )
+                }) {
+                    step.activation_access = Some((
+                        operation.id,
+                        crate::descriptor_lifetimes::ActivationAccess::Resume,
+                    ));
+                }
                 insert_invocation(&mut self.graph.calls, position, call)?;
             }
         }
@@ -729,120 +713,4 @@ impl FlowAdapter<'_> {
         }
         Some(())
     }
-}
-
-fn selected_effects_machine(
-    module: &TerminalModule,
-    machine: &TerminalMachine,
-    selector_graph: Option<&[DescriptorMachine]>,
-    selector: semantic_vocabulary::ValueId,
-    interface: u32,
-    slot: u32,
-) -> Option<semantic_vocabulary::MachineId> {
-    #[derive(Clone, PartialEq, Eq)]
-    struct SelectedTable(u32);
-    let table = crate::unchanged_scalar_identity(selector, |value| {
-        let mut definitions = machine.operations().filter(|operation| {
-            operation
-                .result
-                .scalar_ref()
-                .is_some_and(|result| result.id == value)
-        });
-        if let Some(operation) = definitions.next() {
-            if definitions.next().is_some() {
-                return None;
-            }
-            if let OperationKind::SelectImplementation { table } = operation.kind {
-                return Some(crate::UnchangedScalarOrigin::Known(SelectedTable(table)));
-            }
-            let selector_machine = selector_graph?.iter().find(|row| row.id == machine.id)?;
-            let sources = super::super::unchanged_stored_scalar_sources(
-                &module.types.structural_types,
-                selector_graph?,
-                machine.id,
-                value,
-                |(block, index)| {
-                    let Some(operation) = machine
-                        .blocks
-                        .iter()
-                        .find(|row| row.id == block)
-                        .and_then(|block| block.operations.get(index as usize))
-                    else {
-                        return Vec::new();
-                    };
-                    super::super::scalar_storage_writes(
-                        module,
-                        |root| selector_machine.place_types.get(&root).copied(),
-                        operation,
-                    )
-                    .and_then(Result::ok)
-                    .unwrap_or_default()
-                },
-            )?;
-            return Some(crate::UnchangedScalarOrigin::Incoming(sources));
-        }
-        let mut owners = machine.blocks.iter().filter_map(|block| {
-            block
-                .parameters
-                .iter()
-                .position(|parameter| parameter.id == value)
-                .map(|ordinal| (block.id, ordinal))
-        });
-        let (owner, ordinal) = owners.next()?;
-        if owners.next().is_some() || owner == machine.entry {
-            return None;
-        }
-        let mut incoming = Vec::new();
-        for block in &machine.blocks {
-            if crate::control_graph::reaches_by_case(block, owner) {
-                return None;
-            }
-            for binding in crate::control_graph::forwarded_bindings(block) {
-                if binding.target == owner {
-                    incoming.push(*binding.arguments?.get(ordinal)?);
-                }
-            }
-        }
-        Some(crate::UnchangedScalarOrigin::Incoming(incoming))
-    })?
-    .0;
-    let target = super::super::selected_stored_effects_row(
-        &module.execution.dynamic_dispatch,
-        table,
-        interface,
-        slot,
-    )?;
-    let signature = module
-        .execution
-        .dynamic_dispatch
-        .interface(interface)?
-        .slots
-        .get(usize::try_from(slot).ok()?)?;
-    let mut bodies = module.machines.iter().filter(|body| body.id == target);
-    let body = bodies.next()?;
-    if bodies.next().is_some()
-        || matches!(&signature.result, BoundaryMachineResult::Scalar(result)
-            if result.qualifications != semantic_vocabulary::ScalarQualificationSetId::ZERO)
-        || !signature.result.matches_machine_result(&body.result)
-        || body.parameters.len() != signature.scalar_parameters.len()
-        || !body
-            .parameters
-            .iter()
-            .zip(&signature.scalar_parameters)
-            .all(|(actual, expected)| actual.scalar_type == *expected)
-        || body.structural_parameters.len() != signature.structural_parameters.len()
-        || !body
-            .structural_parameters
-            .iter()
-            .zip(&signature.structural_parameters)
-            .all(|(actual, expected)| {
-                actual.position == expected.position
-                    && actual.structural_type == expected.structural_type
-                    && actual.access == expected.access
-                    && actual.multiplicity == expected.multiplicity
-            })
-    {
-        return None;
-    }
-    Some(target)
 }

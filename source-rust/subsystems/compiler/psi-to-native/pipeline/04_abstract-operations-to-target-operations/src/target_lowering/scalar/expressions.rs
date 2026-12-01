@@ -131,10 +131,17 @@ pub(crate) fn negate_boolean(
 ) -> Result<KnownScalar, LoweringError> {
     match value {
         KnownScalar::Boolean(value) => Ok(KnownScalar::Boolean(!value)),
-        KnownScalar::BooleanRuntime(TargetBooleanExpression::Not { operand, .. }) => {
-            Ok(KnownScalar::BooleanRuntime(*operand))
-        }
-        KnownScalar::BooleanRuntime(expression) => {
+        KnownScalar::BooleanRuntime(mut expression) => {
+            if let TargetBooleanExpression::Not { operand, .. } = &mut expression {
+                let inner = std::mem::replace(
+                    &mut **operand,
+                    TargetBooleanExpression::Immediate {
+                        source_value: result,
+                        value: false,
+                    },
+                );
+                return Ok(KnownScalar::BooleanRuntime(inner));
+            }
             Ok(KnownScalar::BooleanRuntime(TargetBooleanExpression::Not {
                 psi_operation,
                 operand: Box::new(expression),

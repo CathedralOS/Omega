@@ -6,7 +6,6 @@ use super::declarations::unavailable;
 use super::input::PolicySource;
 use super::provider_rows;
 use diagnostics::Diagnostic;
-use language_core::core_vocabulary::CoreVocabulary;
 use review_evidence::record::{
     PackagePolicyBaseline, PackagePolicyBoundaryApplications, PackagePolicyCallables,
     PackagePolicyPublicApi, PackagePolicyRepresentation, PackagePolicyRestrictedBuildRequest,
@@ -50,6 +49,8 @@ pub(super) fn project(
         choices,
     )?;
     let opaque_declarations = check_declaration_inventory(input, package, &providers.slots)?;
+    let producer_availability = input.opaque_producer_availability(package)?;
+    let selected_opaque = input.opaque_selected_availability(package)?;
     let source = declaration_policy(
         input,
         target,
@@ -63,7 +64,7 @@ pub(super) fn project(
         &source.public_api.traits,
         unsafe_services,
     )?;
-    let native_bindings = native.finish(checked, target)?;
+    let native_bindings = native.finish(checked, target, &selected_opaque)?;
     let mut public_api = source.public_api;
     public_api.traits.extend(providers.public_traits);
     public_api
@@ -74,7 +75,30 @@ pub(super) fn project(
     callables.sort_by(|left, right| left.identity.cmp(&right.identity));
     input.populate_domain_uses(package, &mut public_api.domains, &callables)?;
     let terminal_permissions =
-        super::terminal_permissions::project(input, checked, target, package)?;
+        super::terminal_permissions::project(input, checked, target, package, &selected_opaque)?;
+    let representation_demands = super::representations::collect_demands(
+        native_bindings
+            .iter()
+            .flat_map(|binding| &binding.method.calling)
+            .chain(
+                providers
+                    .plans
+                    .iter()
+                    .flat_map(|plan| &plan.methods)
+                    .flat_map(|method| &method.calling),
+            )
+            .chain(
+                terminal_permissions
+                    .services
+                    .iter()
+                    .flat_map(|service| &service.methods)
+                    .flat_map(|method| &method.calling),
+            ),
+    );
+    let selected_availability = selected_opaque
+        .into_iter()
+        .map(|record| record.selection)
+        .collect();
     let mut semantic_dependencies = providers.semantic_dependencies;
     semantic_dependencies.extend(input.carried_dependencies(package)?);
     semantic_dependencies.sort_unstable();
@@ -100,9 +124,9 @@ pub(super) fn project(
             package,
             target: source.representation,
             declarations: opaque_declarations,
-            producer_availability: Vec::new(),
-            selected_availability: Vec::new(),
-            demands: Vec::new(),
+            producer_availability,
+            selected_availability,
+            demands: representation_demands,
         },
         native_bindings,
         external_supplies: Vec::new(),
@@ -144,12 +168,7 @@ fn declaration_policy(
     // root-grant census also contains unrelated imported toolchain claims;
     // it cannot substitute for this package's own review subject.
     let config = &declarations.build().config;
-    if !declarations
-        .typed()
-        .opaque_representation_selections
-        .is_empty()
-        || !config.default_provider_selections.is_empty()
-        || !config.opaque_representation_selections.is_empty()
+    if !config.default_provider_selections.is_empty()
         || !config.wire_compatibility_demands.is_empty()
         || !config.grants.is_empty()
         || !config.behavior_exclusions.is_empty()
@@ -178,9 +197,6 @@ fn declaration_policy(
             .interfaces
             .installed_interrupt_registrations
             .is_empty()
-        || !module.types.opaque_representations.is_empty()
-        || !module.execution.dynamic_dispatch.interfaces.is_empty()
-        || !module.execution.dynamic_dispatch.tables.is_empty()
     {
         return Err(unavailable(
             "the accepted module's boundary and physical authority inventory",
@@ -351,17 +367,6 @@ fn check_declaration_inventory(
     for declaration in typed.wire_schemas().iter().filter(|row| row.is_public) {
         if owned(declaration.symbol)? {
             return Err(unavailable("public wire-schema contracts"));
-        }
-    }
-    // A public representation producer discloses a carrier even when no Build
-    // selects it. The opaque name alone cannot account for that availability.
-    for conformance in typed.conformances() {
-        if conformance.is_public
-            && typed.core_vocabulary(conformance.trait_symbol)
-                == Some(CoreVocabulary::OpaqueRepresentation)
-            && owned(conformance.symbol)?
-        {
-            return Err(unavailable("opaque representation producer availability"));
         }
     }
     let selected_build = declarations.selected_build_symbol()?;

@@ -15,6 +15,11 @@ pub enum RefusalKind {
     Checking(CheckingRefusalKind),
     Publication(PublicationRefusalKind),
     Driver(DriverRefusalKind),
+    Native(NativeRefusalKind),
+    Build(BuildRefusalKind),
+    Psi(PsiRefusalKind),
+    Package(PackageRefusalKind),
+    Cli(CliRefusalKind),
 }
 
 impl RefusalKind {
@@ -30,6 +35,11 @@ impl RefusalKind {
             Self::Checking(kind) => kind.identity(),
             Self::Publication(kind) => kind.identity(),
             Self::Driver(kind) => kind.identity(),
+            Self::Native(kind) => kind.identity(),
+            Self::Build(kind) => kind.identity(),
+            Self::Psi(kind) => kind.identity(),
+            Self::Package(kind) => kind.identity(),
+            Self::Cli(kind) => kind.identity(),
         }
     }
 }
@@ -85,6 +95,36 @@ impl From<PublicationRefusalKind> for RefusalKind {
 impl From<DriverRefusalKind> for RefusalKind {
     fn from(kind: DriverRefusalKind) -> Self {
         Self::Driver(kind)
+    }
+}
+
+impl From<NativeRefusalKind> for RefusalKind {
+    fn from(kind: NativeRefusalKind) -> Self {
+        Self::Native(kind)
+    }
+}
+
+impl From<BuildRefusalKind> for RefusalKind {
+    fn from(kind: BuildRefusalKind) -> Self {
+        Self::Build(kind)
+    }
+}
+
+impl From<PsiRefusalKind> for RefusalKind {
+    fn from(kind: PsiRefusalKind) -> Self {
+        Self::Psi(kind)
+    }
+}
+
+impl From<PackageRefusalKind> for RefusalKind {
+    fn from(kind: PackageRefusalKind) -> Self {
+        Self::Package(kind)
+    }
+}
+
+impl From<CliRefusalKind> for RefusalKind {
+    fn from(kind: CliRefusalKind) -> Self {
+        Self::Cli(kind)
     }
 }
 
@@ -228,6 +268,8 @@ pub enum ResolutionRefusalKind {
     MissingOperatorDomainHome,
     /// A core `Content` projection did not name an owned domain or duplicated an exact qualification's projection.
     InvalidContentProjection,
+    /// A machine declaration named a data declaration as its owner (`machine Data::operation`), which is retired under `no-data-code-attachment`.
+    DataOwnedMachine,
     /// A compiler arithmetic domain policy was indexed or applied to a recast.
     InvalidArithmeticDomain,
     /// A trait `machine` requirement argument did not identify a callable declaration.
@@ -336,6 +378,7 @@ impl ResolutionRefusalKind {
             }
             Self::MissingOperatorDomainHome => "resolution:missing_operator_domain_home",
             Self::InvalidContentProjection => "resolution:invalid_content_projection",
+            Self::DataOwnedMachine => "resolution:data_owned_machine",
             Self::InvalidArithmeticDomain => "resolution:invalid_arithmetic_domain",
             Self::NonCallableRequirementArgument => "resolution:non_callable_requirement_argument",
             Self::UnsolvedStructuralEquationSelection => {
@@ -1116,6 +1159,10 @@ pub enum DriverRefusalKind {
     DeferredEvaluationUnsupported,
     /// A retained typed-source continuation was used before rejoining the current source authority.
     SourceAuthorityNotRejoined,
+    /// Top-level compiler request orchestration or outcome handling failed.
+    CompilerOrchestrationFailed,
+    /// Runtime consent validation or authorization failed.
+    RuntimeConsentInvalid,
 }
 
 impl DriverRefusalKind {
@@ -1172,6 +1219,238 @@ impl DriverRefusalKind {
             Self::FixedLayoutEvaluationFailed => "driver:fixed_layout_evaluation_failed",
             Self::DeferredEvaluationUnsupported => "driver:deferred_evaluation_unsupported",
             Self::SourceAuthorityNotRejoined => "driver:source_authority_not_rejoined",
+            Self::CompilerOrchestrationFailed => "driver:compiler_orchestration_failed",
+            Self::RuntimeConsentInvalid => "driver:runtime_consent_invalid",
+        }
+    }
+}
+
+/// Structured reasons the native compiler (`psi-to-native`) refused a program.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum NativeRefusalKind {
+    /// A program admitted for contained interpretation tried to call components or emit native code.
+    ContainedEmissionForbidden,
+    /// Native emission or runtime admission required producer authorization that was absent.
+    ProducerAuthorizationRequired,
+    /// Saved Psi lacked a source Build policy for a reachable unsafe/native-borrow operation.
+    SavedPsiPolicyMissing,
+    /// Executable or runtime admission lacked a required checked program entry root.
+    EntryRootMissing,
+    /// Runtime host/entry provision planning or finalization failed.
+    RuntimeProvisionFailed,
+    /// A private entry RAM initializer was missing a declared position or failed admission.
+    PrivateEntryRamInvalid,
+    /// An installation environment assumption did not match the reviewed program, target, or entry.
+    InstallationAssumptionInvalid,
+    /// Native constant / scalar application checking failed.
+    ScalarApplicationFailed,
+    /// Component supplier discovery, cycle checking, verification, binding, or settlement failed.
+    ComponentSupplyInvalid,
+    /// Native provider demand admission or portable component description failed.
+    NativeInputAdmissionFailed,
+    /// A selected native optimization is not implemented for the target architecture.
+    UnimplementedOptimization,
+    /// A selected native optimization failed validation in the verified physical pipeline.
+    SelectedOptimizationFailed,
+    /// Physical body planning, encoding, layout, or replay custody failed.
+    PhysicalBodyPipelineFailed,
+    /// Fragment object publication or placement failed.
+    ObjectPublicationFailed,
+    /// Native execution scope or reachability validation failed.
+    ExecutionScopeInvalid,
+    /// A target calling policy selection or application failed validation.
+    CallingPolicyInvalid,
+    /// A native `ProgramEntry` root contract, binding, or layout failed validation.
+    ProgramEntryInvalid,
+    /// Native target provider supply, realization, or installation reach failed validation.
+    TargetSupplyInvalid,
+    /// Native target binding, published application, or selected execution failed validation.
+    TargetBindingInvalid,
+    /// A behavior exclusion declaration, closure, receipt, or physical check failed.
+    BehaviorExclusionInvalid,
+    /// A target numeric intrinsic admission or direct lowering check failed.
+    NumericIntrinsicInvalid,
+    /// Published object verification or replay custody failed.
+    PublishedObjectInvalid,
+    /// A native stage validator check failed.
+    StageValidationFailed,
+    /// Target provider composition or synchronous invocation admission failed.
+    TargetProviderInvalid,
+    /// Provider correspondence, body grant, callback root, or intrinsic selection failed.
+    ProviderCorrespondenceInvalid,
+    /// Native provider admission, authority, builtin binding, entry, or access lifecycle check failed.
+    ProviderAdmissionInvalid,
+    /// Target profile or explicit target set validation failed.
+    TargetProfileInvalid,
+    /// Target-specific instruction or hosted sequence encoding failed.
+    TargetSequenceEncodingFailed,
+    /// Native realization proposal, provider demand, or verified optimization input failed validation.
+    NativeProposalInvalid,
+    /// Physical entry planning, stack switching, encoding, or entry layout failed.
+    EntryPlanningFailed,
+    /// ELF executable or shared component image emission failed.
+    ElfImageEmissionFailed,
+    /// Mach-O executable or shared component image emission failed.
+    MachoImageEmissionFailed,
+    /// PE/COFF executable or shared component image emission failed.
+    PeImageEmissionFailed,
+    /// Image relocation, symbol patching, region extent, or slot thunk layout failed.
+    ImageRelocationOrLayoutFailed,
+    /// Final native image validation, entry assembly, or object composition failed.
+    ImageEmissionFailed,
+}
+
+impl NativeRefusalKind {
+    /// Stable machine-readable identifier for this native compiler refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::ContainedEmissionForbidden => "native:contained_emission_forbidden",
+            Self::ProducerAuthorizationRequired => "native:producer_authorization_required",
+            Self::SavedPsiPolicyMissing => "native:saved_psi_policy_missing",
+            Self::EntryRootMissing => "native:entry_root_missing",
+            Self::RuntimeProvisionFailed => "native:runtime_provision_failed",
+            Self::PrivateEntryRamInvalid => "native:private_entry_ram_invalid",
+            Self::InstallationAssumptionInvalid => "native:installation_assumption_invalid",
+            Self::ScalarApplicationFailed => "native:scalar_application_failed",
+            Self::ComponentSupplyInvalid => "native:component_supply_invalid",
+            Self::NativeInputAdmissionFailed => "native:native_input_admission_failed",
+            Self::UnimplementedOptimization => "native:unimplemented_optimization",
+            Self::SelectedOptimizationFailed => "native:selected_optimization_failed",
+            Self::PhysicalBodyPipelineFailed => "native:physical_body_pipeline_failed",
+            Self::ObjectPublicationFailed => "native:object_publication_failed",
+            Self::ExecutionScopeInvalid => "native:execution_scope_invalid",
+            Self::CallingPolicyInvalid => "native:calling_policy_invalid",
+            Self::ProgramEntryInvalid => "native:program_entry_invalid",
+            Self::TargetSupplyInvalid => "native:target_supply_invalid",
+            Self::TargetBindingInvalid => "native:target_binding_invalid",
+            Self::BehaviorExclusionInvalid => "native:behavior_exclusion_invalid",
+            Self::NumericIntrinsicInvalid => "native:numeric_intrinsic_invalid",
+            Self::PublishedObjectInvalid => "native:published_object_invalid",
+            Self::StageValidationFailed => "native:stage_validation_failed",
+            Self::TargetProviderInvalid => "native:target_provider_invalid",
+            Self::ProviderCorrespondenceInvalid => "native:provider_correspondence_invalid",
+            Self::ProviderAdmissionInvalid => "native:provider_admission_invalid",
+            Self::TargetProfileInvalid => "native:target_profile_invalid",
+            Self::TargetSequenceEncodingFailed => "native:target_sequence_encoding_failed",
+            Self::NativeProposalInvalid => "native:native_proposal_invalid",
+            Self::EntryPlanningFailed => "native:entry_planning_failed",
+            Self::ElfImageEmissionFailed => "native:elf_image_emission_failed",
+            Self::MachoImageEmissionFailed => "native:macho_image_emission_failed",
+            Self::PeImageEmissionFailed => "native:pe_image_emission_failed",
+            Self::ImageRelocationOrLayoutFailed => "native:image_relocation_or_layout_failed",
+            Self::ImageEmissionFailed => "native:image_emission_failed",
+        }
+    }
+}
+
+/// Structured Build evaluation, input assembly, package review, and product planning refusals
+/// produced under `source-rust/subsystems/compiler/build/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum BuildRefusalKind {
+    /// Evaluating a Build program, activating its value, or decoding its result failed.
+    BuildEvaluationInvalid,
+    /// Admitting a Build program, host tool, or provider execution failed.
+    BuildAdmissionInvalid,
+    /// Executing a Build action or activating a Build-produced value failed.
+    BuildExecutionInvalid,
+    /// Preparing or validating a Build filesystem scope or authority boundary failed.
+    FilesystemScopeInvalid,
+    /// Validating Build output custody, snapshot requests, or staged/captured trees failed.
+    OutputCustodyInvalid,
+    /// Constructing a package input, provider default, or provider selection failed.
+    PackageConstructionInvalid,
+    /// Loading, importing, binding, or consuming Build source inputs failed.
+    SourceImportInvalid,
+    /// Assembling Build source checkpoints, scoped sources, or toolchain inputs failed.
+    SourceAssemblyInvalid,
+    /// Reviewing package boundaries, exports, or dependency compatibility failed.
+    PackageReviewInvalid,
+    /// Planning a Product, Build source recheck, or project build target failed.
+    ProductPlanningInvalid,
+}
+
+impl BuildRefusalKind {
+    /// Stable machine-readable identifier for this Build refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::BuildEvaluationInvalid => "build:evaluation_invalid",
+            Self::BuildAdmissionInvalid => "build:admission_invalid",
+            Self::BuildExecutionInvalid => "build:execution_invalid",
+            Self::FilesystemScopeInvalid => "build:filesystem_scope_invalid",
+            Self::OutputCustodyInvalid => "build:output_custody_invalid",
+            Self::PackageConstructionInvalid => "build:package_construction_invalid",
+            Self::SourceImportInvalid => "build:source_import_invalid",
+            Self::SourceAssemblyInvalid => "build:source_assembly_invalid",
+            Self::PackageReviewInvalid => "build:package_review_invalid",
+            Self::ProductPlanningInvalid => "build:product_planning_invalid",
+        }
+    }
+}
+
+/// Structured Psi artifact codec and provider-reach refusals produced under
+/// `source-rust/subsystems/compiler/psi/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum PsiRefusalKind {
+    /// Decoding, validating, or applying a canonical Psi artifact or entry receipt failed.
+    ArtifactCodecInvalid,
+    /// Validating logical or dependency provider reach for Psi execution inputs failed.
+    ProviderReachInvalid,
+}
+
+impl PsiRefusalKind {
+    /// Stable machine-readable identifier for this Psi refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::ArtifactCodecInvalid => "psi:artifact_codec_invalid",
+            Self::ProviderReachInvalid => "psi:provider_reach_invalid",
+        }
+    }
+}
+
+/// Structured package manager project, review, permission, and transaction refusals
+/// produced under `source-rust/subsystems/package-manager/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum PackageRefusalKind {
+    /// Loading, validating, or checking a project manifest, workspace, or service declaration failed.
+    ProjectConfigurationInvalid,
+    /// Reviewing a candidate package, occurrence, or restricted build grant failed.
+    PackageReviewInvalid,
+    /// Verifying permission acceptance evidence for a package failed.
+    PermissionAcceptanceInvalid,
+    /// Validating a restricted build grant in a package transaction failed.
+    TransactionGrantInvalid,
+}
+
+impl PackageRefusalKind {
+    /// Stable machine-readable identifier for this package manager refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::ProjectConfigurationInvalid => "package:project_configuration_invalid",
+            Self::PackageReviewInvalid => "package:review_invalid",
+            Self::PermissionAcceptanceInvalid => "package:permission_acceptance_invalid",
+            Self::TransactionGrantInvalid => "package:transaction_grant_invalid",
+        }
+    }
+}
+
+/// Structured CLI application refusals produced under `source-rust/application/`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, record_storage::Record)]
+pub enum CliRefusalKind {
+    /// Executing a CLI build command failed.
+    BuildCommandFailed,
+    /// Compiling a program for CLI execution failed.
+    ExecutionCompilationFailed,
+    /// Loading, decoding, or validating a saved program input failed.
+    SavedProgramInvalid,
+}
+
+impl CliRefusalKind {
+    /// Stable machine-readable identifier for this CLI refusal kind.
+    pub const fn identity(self) -> &'static str {
+        match self {
+            Self::BuildCommandFailed => "cli:build_command_failed",
+            Self::ExecutionCompilationFailed => "cli:execution_compilation_failed",
+            Self::SavedProgramInvalid => "cli:saved_program_invalid",
         }
     }
 }
@@ -1385,5 +1664,79 @@ mod tests {
         write_diagnostics(&mut plain_text, &[plain]).unwrap();
         write_diagnostics(&mut structured_text, &[structured]).unwrap();
         assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn native_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("executable admission requires a ProgramEntry root");
+        let structured = Diagnostic::error("executable admission requires a ProgramEntry root")
+            .with_refusal_kind(NativeRefusalKind::EntryRootMissing);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Native(NativeRefusalKind::EntryRootMissing))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "native:entry_root_missing"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn build_refusal_kind_attaches_with_stable_identity_and_unchanged_text() {
+        let plain = Diagnostic::error("Build filesystem scope escapes the workspace root");
+        let structured = Diagnostic::error("Build filesystem scope escapes the workspace root")
+            .with_refusal_kind(BuildRefusalKind::FilesystemScopeInvalid);
+        assert_eq!(
+            structured.refusal_kind,
+            Some(RefusalKind::Build(BuildRefusalKind::FilesystemScopeInvalid))
+        );
+        assert_eq!(
+            structured.refusal_kind.unwrap().identity(),
+            "build:filesystem_scope_invalid"
+        );
+
+        let mut plain_text = String::new();
+        let mut structured_text = String::new();
+        write_diagnostics(&mut plain_text, &[plain]).unwrap();
+        write_diagnostics(&mut structured_text, &[structured]).unwrap();
+        assert_eq!(plain_text, structured_text);
+    }
+
+    #[test]
+    fn psi_package_and_cli_refusal_kinds_attach_with_stable_identities_and_unchanged_text() {
+        for (plain_msg, kind, expected_id) in [
+            (
+                "invalid Psi artifact header",
+                RefusalKind::Psi(PsiRefusalKind::ArtifactCodecInvalid),
+                "psi:artifact_codec_invalid",
+            ),
+            (
+                "project workspace configuration invalid",
+                RefusalKind::Package(PackageRefusalKind::ProjectConfigurationInvalid),
+                "package:project_configuration_invalid",
+            ),
+            (
+                "saved program file is unreadable",
+                RefusalKind::Cli(CliRefusalKind::SavedProgramInvalid),
+                "cli:saved_program_invalid",
+            ),
+        ] {
+            let plain = Diagnostic::error(plain_msg);
+            let structured = Diagnostic::error(plain_msg).with_refusal_kind(kind);
+            assert_eq!(structured.refusal_kind, Some(kind));
+            assert_eq!(structured.refusal_kind.unwrap().identity(), expected_id);
+
+            let mut plain_text = String::new();
+            let mut structured_text = String::new();
+            write_diagnostics(&mut plain_text, &[plain]).unwrap();
+            write_diagnostics(&mut structured_text, &[structured]).unwrap();
+            assert_eq!(plain_text, structured_text);
+        }
     }
 }

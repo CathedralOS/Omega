@@ -6,7 +6,6 @@ public WindowsTimeHost satisfies |time_host|::TimeHost {
     // Failed reads return zero; Time owns degraded-clock handling.
     machine monotonic_ticks() -> u64
     reaches |time_host|::TimeHost
-    invokes |raw_time|::WindowsTimeRead
     {
         let mutable counter: i64 = 0;
         let status: i32 = |raw_time|::WindowsTimeRead::query_performance_counter(@mutable counter);
@@ -22,7 +21,6 @@ public WindowsTimeHost satisfies |time_host|::TimeHost {
 
     machine monotonic_ticks_per_second() -> u64
     reaches |time_host|::TimeHost
-    invokes |raw_time|::WindowsTimeRead
     {
         let mutable frequency: i64 = 0;
         let status: i32 = |raw_time|::WindowsTimeRead::query_performance_frequency(@mutable frequency);
@@ -38,7 +36,6 @@ public WindowsTimeHost satisfies |time_host|::TimeHost {
 
     machine wall_clock_raw() -> u64
     reaches |time_host|::TimeHost
-    invokes |raw_time|::WindowsTimeRead
     {
         let mutable file_time: u64 = 0;
         |raw_time|::WindowsTimeRead::system_time_as_file_time(@mutable file_time);
@@ -64,7 +61,6 @@ public WindowsTimeHost satisfies |time_host|::TimeHost {
     // halves and returns like the POSIX providers' split waits.
     machine sleep(milliseconds: u32)
     reaches |time_host|::TimeHost
-    invokes |raw_time|::WindowsTimeRead
     blocks?
     {
         transition milliseconds == 4294967295 {

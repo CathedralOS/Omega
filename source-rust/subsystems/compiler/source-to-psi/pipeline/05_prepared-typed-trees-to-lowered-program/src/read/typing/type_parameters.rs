@@ -193,6 +193,7 @@ impl Program<'_> {
             shape: StorageShape::TypeParameter(rigid),
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         let source = RecordSource {

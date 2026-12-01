@@ -1,6 +1,16 @@
 use calling.omg as abi;
 use entry_shapes.omg as shapes;
 use posix_byte_view_calling.omg as byte_views;
+use targets/linux_arm64/calling.omg as aapcs64;
+
+// Fixed, nonvariadic Windows ARM64 C calls (AAPCS64 classification, register
+// placement, stack layout, indirect copies, and x18-reserved clobber set).
+// https://learn.microsoft.com/en-us/cpp/build/arm64-windows-abi-conventions
+public WindowsArm64CCalling satisfies |abi|::CallingPolicy {
+    machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
+        |aapcs64|::aapcs64_c_plan(signature, false)
+    }
+}
 
 // Windows ARM64 C calls follow AAPCS64 for fixed arguments: integers and
 // pointers take x0-x7 in order, a sixteen-byte view takes two consecutive

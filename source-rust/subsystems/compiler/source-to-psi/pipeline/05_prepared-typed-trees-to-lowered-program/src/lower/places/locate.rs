@@ -295,13 +295,18 @@ impl<'a> Lowering<'a> {
                 at.record = record;
                 Ok(Reached::Value(at))
             }
-            ExpressionKind::Index { base, index } => {
+            ExpressionKind::Index {
+                base,
+                index,
+                contract,
+            } => {
                 let mut at = continuing!(self.located(base));
                 let (element, _, _) = self.array_element(at.record)?;
                 if element != record {
                     return Err(self.internal("an indexed value has another element storage type"));
                 }
-                let step = continuing!(self.index_step(at.record, element, index));
+                let step =
+                    continuing!(self.index_step(at.record, element, at.place, index, contract));
                 at.place = self.step(at.place, step)?;
                 at.path.push(step);
                 at.record = record;
@@ -362,6 +367,7 @@ impl<'a> Lowering<'a> {
                 base,
                 access,
                 element,
+                contract,
             } => {
                 let captured = continuing!(self.capture_place(base));
                 let ValueType::Record(backing, _, _) = captured.3 else {
@@ -436,6 +442,18 @@ impl<'a> Lowering<'a> {
                     },
                     record,
                 )?;
+                if let Some(contract) = contract {
+                    self.collection_requirement(
+                        (**contract).clone(),
+                        ExecutionSite::Operation(operation),
+                        before,
+                        lent.place,
+                        None,
+                        Vec::new(),
+                        Some(place),
+                        expression.source,
+                    )?;
+                }
                 let kind = match access {
                     language_core::ReferenceAccess::Shared => OperationKind::EstablishElementView {
                         destination: root,
@@ -570,7 +588,12 @@ impl<'a> Lowering<'a> {
                     fresh: true,
                 }))
             }
-            ExpressionKind::CollectionSubslice { base, start, end } => {
+            ExpressionKind::CollectionSubslice {
+                base,
+                start,
+                end,
+                contract,
+            } => {
                 // Capture the descriptor before evaluating either endpoint.
                 // A later call may replace the original descriptor home.
                 let captured = continuing!(self.record(base));
@@ -641,14 +664,38 @@ impl<'a> Lowering<'a> {
                 };
                 let operation = self.operation_identity(expression.source);
                 let before = self.here()?;
-                let obligation = self.obligation(
-                    ObligationKind::OperationSafety {
-                        site: ExecutionSite::Operation(operation),
-                    },
-                    before,
-                    expression.source,
-                );
                 let end = end.unwrap_or(length);
+                let contract_id = self.tables.collection_contracts.push(
+                    terminal_check_tables::contracts::CollectionOperationContract {
+                        site: ExecutionSite::Operation(operation),
+                        primitive: contract.primitive,
+                        terminal_obligation: None,
+                        point: before,
+                        collection_place: exact,
+                        collection_length: Some(length),
+                        extent: contract.extent.clone(),
+                        scalar_actuals: vec![start, end],
+                        result_place: None,
+                        requires: contract.requires.clone(),
+                        ensures: contract.ensures.clone(),
+                        requirement_obligations: Vec::with_capacity(contract.requires.len()),
+                    },
+                );
+                let mut obligations = Vec::with_capacity(contract.requires.len());
+                for clause in 0..contract.requires.len() {
+                    let clause = self.position(clause)?;
+                    obligations.push(self.obligation(
+                        ObligationKind::CollectionRequirement {
+                            contract: contract_id,
+                            clause,
+                        },
+                        before,
+                        expression.source,
+                    ));
+                }
+                let obligation = obligations.first().copied().ok_or_else(|| {
+                    self.internal("collection subslice contract owes no bound requirement")
+                })?;
                 let kind = if reads_elements {
                     OperationKind::ElementViewSubslice {
                         source,
@@ -667,6 +714,11 @@ impl<'a> Lowering<'a> {
                     }
                 };
                 let (root, place) = self.produce(operation, value_type, kind)?;
+                if let Some(row) = self.tables.collection_contracts.get_mut(contract_id) {
+                    row.terminal_obligation = Some(obligation);
+                    row.result_place = Some(place);
+                    row.requirement_obligations = obligations;
+                }
                 self.write(
                     place,
                     ProgramPoint::AfterOperation(operation),
@@ -873,6 +925,7 @@ impl<'a> Lowering<'a> {
             | ExpressionKind::IsCase { .. }
             | ExpressionKind::ByteElement { .. }
             | ExpressionKind::StorageLocation { .. }
+            | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::CollectionMeasure { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
             | ExpressionKind::ErasedApplication(_)
@@ -911,15 +964,6 @@ impl<'a> Lowering<'a> {
                 }
                 let reinterpret = place.result.map(ValueType::erased)
                     != Some(self.storage_value_type(referent, qualification)?.erased());
-                if reinterpret && *access != language_core::ReferenceAccess::Shared {
-                    return Err(refuse(
-                        self.id,
-                        Construct::Machine,
-                        Unserved::Expression(
-                            "exclusive reference view without restoration evidence",
-                        ),
-                    ));
-                }
                 // A persistent reference borrows the original storage. The
                 // descriptor snapshot used for a call argument expires with
                 // that call and cannot become this reference's backing.
@@ -1084,6 +1128,29 @@ impl<'a> Lowering<'a> {
                     ProgramPoint::AfterOperation(operation),
                     Content::Overwritten,
                 )?;
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
+            ExpressionKind::NativeCodeLayout { machine } => {
+                let operation = self.operation_identity(expression.source);
+                let (root, place) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::EstablishNativeCodeLayout { machine: *machine },
+                )?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                let ValueType::Record(record, ..) = value_type else {
+                    return Err(self.internal("a native code layout has no record result type"));
+                };
                 Ok(Reached::Value(Located {
                     root,
                     place,

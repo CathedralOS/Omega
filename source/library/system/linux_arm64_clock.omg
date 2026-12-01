@@ -10,7 +10,6 @@ public data LinuxArmClockSleepRequest { seconds: i64; nanoseconds: i64; }
 public LinuxArm64Clock satisfies |clock|::Clock {
     machine sleep(milliseconds: u32)
     reaches |clock|::Clock
-    invokes |wait|::LinuxArmClockWait
     blocks?
     {
         let request: LinuxArmClockSleepRequest = LinuxArmClockSleepRequest {

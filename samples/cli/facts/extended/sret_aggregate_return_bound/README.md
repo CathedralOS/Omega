@@ -1,6 +1,6 @@
 # Indirect `sret` Aggregate Return Bound Realization
 
-Parent task: **NORMALIZED-ABI-LOWERING** / **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: normalized ABI lowering (completed) / **conservation contract** (`TASKS.md`).
 
 ## Governing requirement
 
@@ -42,7 +42,7 @@ omega --check samples/cli/facts/sret_aggregate_return_bound/<place>/invalid/main
 ## Requirements and Evidence
 
 Owning requirement: `wiki/spec/layouts/plans.md#structural-records`, `wiki/spec/build/calling_plans.md#indirect-aggregate-return-sret`, and `wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals`.
-Parent task: **NORMALIZED-ABI-LOWERING** / **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: normalized ABI lowering (completed) / **conservation contract** (`TASKS.md`).
 This row establishes that returning a 24-byte three-field structural record (`Triple`) by value preserves its refined postcondition field bounds across caller-allocated stack return homes via the target ABI's indirect `sret` calling plan, discharging exact subtraction `90u64 - t.c` across all nine places.
 
 - **Establishment:** Constructing `Triple { a: 20, b: 30, c: 40 }` establishes field refinement bounds `a == 20`, `b == 30`, and `c == 40`, fulfilling postcondition `ensures result.c <= 90u64 && result.c == 40u64`. This bound directly proves that exact subtraction `remaining = 90u64 - t.c` (`90 - 40 = 50`) and subsequent subtraction `remaining - (t.a + t.b)` (`50 - 50 = 0`) cannot underflow `u64` without requiring any post-hoc caller equality guard.

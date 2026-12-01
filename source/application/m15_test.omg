@@ -52,7 +52,7 @@ machine compile_and_check(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     did: u64
-) -> bool {
+) -> bool terminates? {
     |mono|::reset_mono(mono);
     let sub: |mono|::TypeSubst = |mono|::empty_subst();
     |index|::scan_file(src, ts, prog)
@@ -67,7 +67,7 @@ machine run_single_psi(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> |psi|::PsiExecResult {
+) -> |psi|::PsiExecResult terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -84,16 +84,16 @@ machine run_single_psi(
     }
 }
 
-machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool {
+machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
-    requires i < 65534 {
+    requires i < 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
             _ -> walk(out, b0, b1, b2, i + 1)
@@ -101,16 +101,16 @@ machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool {
+machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? {
     walk(out, want, 0)
-    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
-    requires i < 65532 {
+    requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
             | ((out.bytes[i + 2] as u32) << 16)
@@ -130,7 +130,7 @@ machine test_g1_float_lex_parse(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let s1: [u8; 7] = "3.14f32";
     let p1: |lex|::ParsedFloat = |lex|::parse_float_span(@s1[..], 0, 7, false);
     let s2: [u8; 7] = "3.14f64";
@@ -176,7 +176,7 @@ machine test_g2_scalar_arith_fma(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: (1.5 + 2.5) * 3.0 / 2.0 = 6.0 (0x4018_0000_0000_0000)
     let src_ar: [u8; 83] = "machine main() -> u64 { let r: f64 = (1.5 + 2.5) * 3.0 / 2.0; |float|::to_bits(r) }";
     let r_ar: |psi|::PsiExecResult = run_single_psi(@src_ar[..], ts, prog, mono, ir, cs);
@@ -216,7 +216,7 @@ machine test_g3_ieee_cmp_soundness(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: `-0.0 == +0.0` is true (1)
     let src_z: [u8; 38] = "machine main() -> bool { -0.0 == 0.0 }";
     let rz: |psi|::PsiExecResult = run_single_psi(@src_z[..], ts, prog, mono, ir, cs);
@@ -246,13 +246,13 @@ machine test_g4_domains_policies(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive A: `Finite` admission via constant & `is_finite(x)` branch
     let src_fin: [u8; 122] = "machine ok_fin(x: f64) -> f64 in Finite { transition |float|::is_finite(x) { true -> x as +Finite, _ -> 1.0 as +Finite } }";
     let fin_ok: bool = compile_and_check(@src_fin[..], ts, prog, mono, ir, cs, 1);
 
-    // Positive B: `Trapping` with `crashes Trap` succeeds
-    let src_trp: [u8; 97] = "machine ok_trap(a: f64 in Trapping, b: f64 in Trapping) -> f64 in Trapping crashes Trap { a + b }";
+    // Positive B: `Trapping` with `crashes? Trap` succeeds
+    let src_trp: [u8; 98] = "machine ok_trap(a: f64 in Trapping, b: f64 in Trapping) -> f64 in Trapping crashes? Trap { a + b }";
     let trp_ok: bool = compile_and_check(@src_trp[..], ts, prog, mono, ir, cs, 1);
 
     // Negative twin A: `f32 in Wrapping` refused with CHK_FLOAT_WRAP_FORBIDDEN
@@ -291,7 +291,7 @@ machine test_g5_conversions(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive A: in-range finite constant `42.75 as u8` == 42
     let src_ok: [u8; 36] = "machine main() -> u8 { 42.75 as u8 }";
     let r_ok: |psi|::PsiExecResult = run_single_psi(@src_ok[..], ts, prog, mono, ir, cs);
@@ -328,7 +328,7 @@ machine test_g6_simd_int_ops(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: splat + add_wrap + min + shr_arith + extract on `Simd<i16, 8>` -> (20 + 12) >> 2 == 8
     let src_ok: [u8; 197] = "machine main() -> i16 { let a: Simd<i16, 8> = Simd::splat(20i16); let b: i16x8 = Simd::splat(12i16); let c: i16x8 = Simd::add_wrap(a, b); let d: i16x8 = Simd::shr_arith(c, 2); Simd::extract(d, 0) }";
     let r_ok: |psi|::PsiExecResult = run_single_psi(@src_ok[..], ts, prog, mono, ir, cs);
@@ -360,7 +360,7 @@ machine test_g7_simd_shuffle_float(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: packed f32x4 splat + insert + shuffle + packed add + extract -> 1.5f32 + 2.5f32 = 4.0f32 (0x40800000)
     let src_ok: [u8; 221] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = Simd::splat(2.5f32); let s: f32x4 = Simd::shuffle(a, b, 0, 4, 1, 5); let c: f32x4 = a + b; let x: f32 = Simd::extract(c, 2); |float|::to_bits(x) }";
     let r_ok: |psi|::PsiExecResult = run_single_psi(@src_ok[..], ts, prog, mono, ir, cs);
@@ -387,7 +387,7 @@ machine test_g8_simd_mem_align(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive A: unaligned 16-byte load/store on `[u8; 16]` succeeds
     let src_un: [u8; 113] = "machine ok_un() -> u8 { let mutable buf: [u8; 16]; let v: u8x16 = Simd::load(buf, 0); Simd::store(buf, 0, v); 0 }";
     let pos_un: bool = compile_and_check(@src_un[..], ts, prog, mono, ir, cs, 1);
@@ -423,7 +423,7 @@ machine test_g9_x64_sse2_emit(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let mutable img: |pe64|::Pe64Image;
     let src_flt: [u8; 161] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = a + a; let c: f64 = 1.0 + 2.0; let x: f32 = Simd::extract(b, 0); |float|::to_bits(x) }";
     let ok_chk: bool = compile_and_check(@src_flt[..], ts, prog, mono, ir, cs, 1);
@@ -450,7 +450,7 @@ machine test_g10_arm64_neon_emit(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let src_a64: [u8; 161] = "machine main() -> u32 { let a: f32x4 = Simd::splat(1.5f32); let b: f32x4 = a + a; let c: f64 = 1.0 + 2.0; let x: f32 = Simd::extract(b, 0); |float|::to_bits(x) }";
     let ok_chk: bool = compile_and_check(@src_a64[..], ts, prog, mono, ir, cs, 1);
     let ok_emit: bool = ok_chk && |a64|::emit_arm64(prog, ir, cs, |a64|::ABI_WIN_ARM64, out);
@@ -479,7 +479,7 @@ public machine run_all(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     test_g1_float_lex_parse(ts, prog, mono, ir, cs)
         && test_g2_scalar_arith_fma(ts, prog, mono, ir, cs)
         && test_g3_ieee_cmp_soundness(ts, prog, mono, ir, cs)

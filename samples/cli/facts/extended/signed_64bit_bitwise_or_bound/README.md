@@ -76,7 +76,7 @@ The positive fixtures bind `ProgramEntry` for all four hosted targets (`windows_
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `dd50e73d96ef4d2caf668f59af1fe71f`.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 64-bit signed (`i64`) bitwise OR bounds (`[numeric values](wiki/spec/language/numeric_values.md)` & `[integer certificates](wiki/spec/terminal-psi/integer_certificates.md)`). Specifically, exact 64-bit signed bitwise OR of bounded inputs (`base >= 20i64 && base <= 20i64`) with `32i64` statically establishes `combined >= 40i64 && combined <= 63i64`, discharging downstream contract requirement `res >= 40 && res <= 63` and exact subtractions `63i64 - res` and `res - 40i64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

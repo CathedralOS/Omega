@@ -349,7 +349,7 @@ machine build(b: @mutable BuildPlan) {{
         .unwrap();
         std::fs::write(
             tmp.path().join("main.omg"),
-            format!("machine main() crashes Trap {{ {body} }}"),
+            format!("machine main() crashes? Trap {{ {body} }}"),
         )
         .unwrap();
         let profile = TargetProfile::LinuxX64;

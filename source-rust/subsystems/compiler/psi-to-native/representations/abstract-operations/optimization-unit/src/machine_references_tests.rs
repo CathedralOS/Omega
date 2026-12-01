@@ -28,7 +28,6 @@ fn unit() -> PsiOptimizationUnit {
         root_service_reach: Default::default(),
         boundary_machines: Vec::new(),
         provider_candidates: Vec::new(),
-        dynamic_dispatch: Default::default(),
         callables: Default::default(),
         accepted_obligation_facts: Vec::new(),
         identities: Default::default(),

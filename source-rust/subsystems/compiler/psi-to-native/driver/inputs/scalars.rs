@@ -28,5 +28,10 @@ pub(crate) fn complete(
         receipts,
     )
     .map(Some)
-    .map_err(|reason| vec![Diagnostic::error(format!("constant checking: {reason}"))])
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(format!("constant checking: {reason}"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ScalarApplicationFailed),
+        ]
+    })
 }

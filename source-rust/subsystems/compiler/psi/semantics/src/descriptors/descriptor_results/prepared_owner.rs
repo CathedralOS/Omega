@@ -1,7 +1,9 @@
 //! An execution owner keeps both its input loan obligations and the identity
 //! of its caller-supplied stack. Only a returning step releases that stack.
 use super::*;
-use crate::calls::owned_activation::{self, PreparationShape, ResumeShape, StepShape};
+use crate::calls::owned_activation::{
+    self, OpenLeaseShape, PreparationShape, ResumeLeaseShape, ResumeShape, StepShape,
+};
 use crate::descriptors::descriptor_lifetimes::descriptor_location;
 use language_core::sealed_intrinsics::ActivationOperation;
 use semantic_vocabulary::{BoundaryMachineId, StructuralCaseId, StructuralFieldId};
@@ -11,6 +13,8 @@ enum Transfer {
     Prepare(PreparationShape),
     Step(StepShape),
     Resume(ResumeShape),
+    OpenLease(OpenLeaseShape),
+    ResumeLease(ResumeLeaseShape),
 }
 
 impl Transfer {
@@ -23,19 +27,39 @@ impl Transfer {
             ActivationOperation::Prepare => {
                 owned_activation::prepare_shape(module, boundary).map(Self::Prepare)
             }
-            ActivationOperation::StepFixed => owned_activation::step_shape(
-                module,
-                boundary,
-                owned_activation::preparation_for(module, boundary)?,
-            )
-            .map(Self::Step),
+            ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
+                owned_activation::step_shape(
+                    module,
+                    boundary,
+                    owned_activation::preparation_for(module, boundary)?,
+                )
+                .map(Self::Step)
+            }
             ActivationOperation::Resume => owned_activation::resume_shape(
                 module,
                 boundary,
                 owned_activation::preparation_for(module, boundary)?,
             )
             .map(Self::Resume),
-            ActivationOperation::Park => Err("park does not return an execution owner"),
+            ActivationOperation::OpenLease => owned_activation::open_lease_shape(
+                module,
+                boundary,
+                owned_activation::preparation_for(module, boundary)?,
+            )
+            .map(Self::OpenLease),
+            ActivationOperation::ResumeLease => owned_activation::resume_lease_shape(
+                module,
+                boundary,
+                owned_activation::preparation_for(module, boundary)?,
+            )
+            .map(Self::ResumeLease),
+            ActivationOperation::Park
+            | ActivationOperation::ParkShared
+            | ActivationOperation::ParkMutable
+            | ActivationOperation::LeaseGet
+            | ActivationOperation::LeaseGetMutable => {
+                Err("operation does not transfer an execution owner")
+            }
         }
     }
 }
@@ -112,6 +136,18 @@ pub(super) fn invocation(
             s.ready_owner,
             s.selected.preparation,
         ),
+        Transfer::OpenLease(s) => (
+            s.result,
+            field(s.leased, s.leased_field),
+            s.lease_owner,
+            s.selected.preparation,
+        ),
+        Transfer::ResumeLease(s) => (
+            s.ready_owner,
+            Vec::new(),
+            s.ready_owner,
+            s.selected.preparation,
+        ),
     };
     if out.structural_type != result
         || out.multiplicity != expected.multiplicity
@@ -169,7 +205,9 @@ pub(super) fn invocation(
             (Transfer::Resume(s), 0) => field(s.mismatch, s.mismatch_owner),
             (Transfer::Resume(s), 1) => field(s.mismatch, s.mismatch_permit),
             (Transfer::Resume(s), 2) => field(s.mismatch, s.mismatch_value),
-            (Transfer::Step(_), 0) => continue,
+            (Transfer::OpenLease(s), 0) => field(s.mismatch, s.mismatch_owner),
+            (Transfer::OpenLease(s), 1) => field(s.mismatch, s.mismatch_permit),
+            (Transfer::Step(_), 0) | (Transfer::ResumeLease(_), 0 | 1) => continue,
             _ => return None,
         };
         let forward = |tail: Vec<DescriptorPathSegment>| {
@@ -197,6 +235,8 @@ pub(super) fn invocation(
         Transfer::Prepare(s) => s.selected,
         Transfer::Step(s) => s.selected,
         Transfer::Resume(s) => s.selected,
+        Transfer::OpenLease(s) => s.selected,
+        Transfer::ResumeLease(s) => s.selected,
     };
     use crate::descriptor_lifetimes::ActivationAccess;
     let access = match &transfer {
@@ -227,6 +267,16 @@ pub(super) fn invocation(
             ));
             ActivationAccess::Resume
         }
+        Transfer::OpenLease(shape) => {
+            let mut anchor = arguments.get(1)?.as_ref()?.clone();
+            anchor.path.push(DescriptorPathSegment::Field(shape.anchor));
+            step.inputs.push((
+                Some(anchor.clone()),
+                Some((access_vocabulary::AccessOperation::Read, anchor.into())),
+            ));
+            ActivationAccess::Resume
+        }
+        Transfer::ResumeLease(_) => ActivationAccess::Resume,
     };
     step.activation_access = Some((operation.id, access));
     let worker = module.machine(selected.entry_machine)?;
@@ -303,9 +353,10 @@ pub(super) fn invocation(
         lifetime_dependencies: replay::retained_parameter_debts(
             types,
             formals.iter().enumerate().filter(|(_, formal)| {
-                // A successful reply consumes the answer permit. Its slot's loan
-                // lives on mismatch, whose result above preserves that exact permit.
-                !matches!(transfer, Transfer::Resume(_)) || formal.position != 1
+                // A successful reply or lease open consumes the answer permit. Its
+                // slot's loan lives on mismatch, whose result above preserves it.
+                !matches!(transfer, Transfer::Resume(_) | Transfer::OpenLease(_))
+                    || formal.position != 1
             }),
         )?,
     };

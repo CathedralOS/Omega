@@ -29,11 +29,16 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
         if declarations.uses.is_empty() {
             return Ok(Self::unused());
         }
-        let instances = target_provider_admission::close_checked_provider_specializations(
-            selected.clone(),
-            module,
-        )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let instances =
+            target_provider_admission::close_checked_provider_specializations(
+                selected.clone(),
+                module,
+            )
+            .map_err(|reason| {
+                vec![Diagnostic::error(reason).with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid,
+                )]
+            })?;
         let mut checked_adapters = Vec::new();
         for plan in selected.plans() {
             for row in &plan.rows {
@@ -216,9 +221,12 @@ pub fn select_callback_declarations(
         return Ok(Vec::new());
     }
     if providers.selected.is_none() {
-        return Err(vec![Diagnostic::error(
-            "callback admission requires completed whole-selected-instance preparation",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "callback admission requires completed whole-selected-instance preparation",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid),
+        ]);
     }
     let mut roots = Vec::new();
     let mut diagnostics = Vec::new();
@@ -234,7 +242,9 @@ pub fn select_callback_declarations(
         {
             Ok(foreign) => foreign,
             Err(reason) => {
-                diagnostics.push(Diagnostic::error(reason));
+                diagnostics.push(Diagnostic::error(reason).with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid,
+                ));
                 continue;
             }
         };
@@ -246,12 +256,12 @@ pub fn select_callback_declarations(
             if foreign_registration && declaration.satisfaction_is_boundary {
                 diagnostics.push(Diagnostic::error(
                     "foreign callback registration requires an explicit selected callback calling plan",
-                ));
+                ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
             } else if calling_plan_matches != 0 {
                 diagnostics.push(Diagnostic::error(format!(
                     "nominal callback use for `{}` has a target calling plan without a checked callback entry",
                     declaration.requirement_overload,
-                )));
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
             }
             continue;
         }
@@ -259,7 +269,7 @@ pub fn select_callback_declarations(
             diagnostics.push(Diagnostic::error(format!(
                 "nominal callback use for `{}` resolves to {} target calling-plan realizations; exactly one is required",
                 declaration.requirement_overload, calling_plan_matches,
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
             continue;
         }
         if foreign_registration {

@@ -50,7 +50,7 @@ pub use structural_shapes::{InvalidStructuralShape, classified_boundary_shape};
 
 pub use aggregate_layout::{
     ConventionalSumCaseLayout, ConventionalSumLayout, PackedFieldLayout,
-    evaluate_conventional_sum_layout,
+    evaluate_conventional_sum_layout, evaluate_zero_sentinel_sum_layout,
 };
 pub use boundary_application::{
     BoundaryCallbackBinding, BoundaryCallbackLayout, BoundaryCallingApplication,
@@ -77,6 +77,7 @@ pub use host_operations::{
     ExternalBindingKind, ExternalBindingRow, FunctionFieldLocation, HostCapability, HostOperation,
     InterruptGateAddress, interrupt_gate_address,
 };
+pub use layout_plans::SumDiscriminantEncoding;
 pub use plans::{
     BoundaryEntryPlan, BoundaryPlanResult, CallPlan, CallSignature, CallingPolicy,
     CallingPolicyRejection, EntryControl, EntryStack, GeneratedEntryControl,

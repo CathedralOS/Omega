@@ -16,11 +16,13 @@ use application_identity::const_value::DecodedCanonicalConstValue;
 /*
     Payload encoding and destination establishment are different judgments.
     Only the compile-time owner may keep a pending payload private or consume
-    an exact checked destination receipt. Neither encoding mode proves a fact.
+    an exact checked destination receipt. Neither encoding mode approximates
+    predicates from syntax: unchecked domain or data/case predicates are refused
+    so they route through ordinary checked evaluation.
 */
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(in crate::declarations::generic_data) enum ConstPredicateAdmission {
-    ProveSyntax,
+    RefuseUncheckedPredicates,
     CheckedDestination,
 }
 
@@ -99,7 +101,7 @@ pub(in crate::declarations::generic_data) fn canonicalize_selected_declaration_v
         syntax,
         definition,
         selection,
-        ConstPredicateAdmission::ProveSyntax,
+        ConstPredicateAdmission::RefuseUncheckedPredicates,
     )
 }
 

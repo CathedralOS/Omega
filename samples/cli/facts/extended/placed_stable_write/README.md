@@ -11,7 +11,7 @@ Externally installed entry lending and its retirement remain separate acceptance
 of that task. The [installed entry storage row](../../installed_entry_storage/README.md)
 records the previous hosted contract and the expected handback bytes.
 
-This is a prerequisite of BUMP-ALLOCATOR-CANARY, not allocator completion.
+This is a prerequisite of bump allocator canary, not allocator completion.
 The [live linear owner control](controls/live_linear_owner/main.omg) keeps an
 owned linear value across field reads and writes, then explicitly retires it.
 Its ingress claim is not a completion receipt for those borrowed operations.

@@ -5,7 +5,7 @@ fields of a value and reject malformed frames. Runtime checks call the maps
 through their ordinary fallible interface, then inspect the results independently
 of the agreement theorem.
 
-Parent: **LIBRARY-REPRESENTATION-FAMILIES**.
+Parent: **library representation families**.
 
 **Selected representation agreement preserves every semantic field through its exact fallible maps and rejects malformed frames.**
 
@@ -150,7 +150,7 @@ producer profiles, exact source snapshots and original artifacts are retained fo
 README records host coverage milestones of the repair landed in
 [PR #2045](https://github.com/CathedralOS/Omega/pull/2045).
 
-The broader LIBRARY-REPRESENTATION-FAMILIES acceptance remains open.
+The broader library representation families acceptance remains open.
 
 Current original reports, executable profiles, source bundles, exact input hashes
 and complete compressed observations are retained in

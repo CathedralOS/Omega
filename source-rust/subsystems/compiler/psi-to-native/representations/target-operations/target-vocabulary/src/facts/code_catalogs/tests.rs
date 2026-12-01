@@ -19,7 +19,7 @@ fn catalogs_share_records_and_the_existing_complete_encoding() {
         }],
         ..Default::default()
     };
-    let catalogs = NativeCodeCatalogs::seal(Default::default(), callables.clone()).unwrap();
+    let catalogs = NativeCodeCatalogs::seal(callables.clone()).unwrap();
     let copy = catalogs.clone();
     assert!(Arc::ptr_eq(&catalogs.0, &copy.0));
     assert_eq!(catalogs.callables(), &callables);

@@ -46,7 +46,6 @@ pub fn plan(
         boundary_machines: Vec::new(),
         provider_candidates: Vec::new(),
         callables: Default::default(),
-        dynamic_dispatch: Default::default(),
         identities: names.build(),
         functions: vec![function],
     }
@@ -343,6 +342,7 @@ pub fn sum_type(
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::Sum {
             cases: vec![
@@ -379,6 +379,7 @@ pub fn reference_type(
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::Reference {
             referent,
@@ -547,6 +548,7 @@ fn module_retaining(scalars: &[ScalarType]) -> terminal_codec::ClosedTerminalMod
                 no_code_affine_cleanup: false,
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
             });

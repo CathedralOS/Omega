@@ -121,14 +121,14 @@ impl PackagePolicyCallbackInlineField {}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyCallingOpaqueUse {
-    pub(crate) opaque: PackageReviewNominalIdentity,
-    pub(crate) carrier: PackageReviewNominalIdentity,
-    pub(crate) selection_owner: PackageReviewNominalOwner,
-    pub(crate) application: PackagePolicyClosedConformanceApplication,
-    pub(crate) origin: PackageReviewOpaqueRepresentationApplicationOrigin,
-    pub(crate) lifecycle: PackageReviewOpaqueRepresentationLifecycleDisposition,
-    pub(crate) copy_disposition: PackageReviewOpaqueRepresentationCopyDisposition,
-    pub(crate) occurrences: Vec<PackageReviewOpaqueRepresentationOccurrence>,
+    pub opaque: PackageReviewNominalIdentity,
+    pub carrier: PackageReviewNominalIdentity,
+    pub selection_owner: PackageReviewNominalOwner,
+    pub application: PackagePolicyClosedConformanceApplication,
+    pub origin: PackageReviewOpaqueRepresentationApplicationOrigin,
+    pub lifecycle: PackageReviewOpaqueRepresentationLifecycleDisposition,
+    pub copy_disposition: PackageReviewOpaqueRepresentationCopyDisposition,
+    pub occurrences: Vec<PackageReviewOpaqueRepresentationOccurrence>,
 }
 
 // Physical placement and interrupted-state promises (`PackagePolicyPhysicalCallingContract`).

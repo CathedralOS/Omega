@@ -138,6 +138,11 @@ define_abstract_operations! {
         result: OperationResult,
         machine: semantic_vocabulary::MachineId,
     },
+    MachineAddress {
+        psi_operation: OperationId,
+        result: AbstractResult,
+        machine: semantic_vocabulary::MachineId,
+    },
     ActivateTaskRegister {
         psi_operation: OperationId,
         service: ServiceId,
@@ -505,11 +510,6 @@ define_abstract_operations! {
         result: AbstractStructuralCallResult,
         requirement_obligations: Vec<semantic_vocabulary::ObligationId>,
         crash_continuations: Vec<CrashRouteBucket>,
-    },
-    SelectImplementation {
-        psi_operation: OperationId,
-        result: AbstractResult,
-        table: u32,
     },
     SelectMachine {
         psi_operation: OperationId,
@@ -1326,6 +1326,7 @@ impl AbstractOperation {
             | Self::EstablishZeroedStructural { psi_operation, .. }
             | Self::EstablishStructuralLocal { psi_operation, .. }
             | Self::EstablishNativeCodeLayout { psi_operation, .. }
+            | Self::MachineAddress { psi_operation, .. }
             | Self::EstablishRecord { psi_operation, .. }
             | Self::BorrowAt { psi_operation, .. }
             | Self::UpgradeMutability { psi_operation, .. }
@@ -1334,7 +1335,6 @@ impl AbstractOperation {
             | Self::ReleaseReference { psi_operation, .. }
             | Self::AtomicEvent { psi_operation, .. }
             | Self::CallStructural { psi_operation, .. }
-            | Self::SelectImplementation { psi_operation, .. }
             | Self::SelectMachine { psi_operation, .. }
             | Self::BoundaryCall { psi_operation, .. }
             | Self::PortWrite { psi_operation, .. }

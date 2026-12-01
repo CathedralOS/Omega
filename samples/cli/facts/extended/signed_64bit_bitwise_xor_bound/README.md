@@ -73,7 +73,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 64-bit signed (`i64`) bitwise XOR bounds (`[numeric values](wiki/spec/language/numeric_values.md)`). Specifically, exact 64-bit signed bitwise XOR of bounded inputs (`raw >= 59i64 && raw <= 59i64`) with `15i64` statically establishes `xored >= 40i64 && xored <= 63i64`, discharging downstream contract requirement `res >= 40 && res <= 63` and exact subtractions `63i64 - res` and `res - 40i64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

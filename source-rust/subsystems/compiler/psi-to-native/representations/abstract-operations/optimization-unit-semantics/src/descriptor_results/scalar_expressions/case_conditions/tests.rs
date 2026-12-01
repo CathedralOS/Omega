@@ -198,7 +198,6 @@ fn forwarded_graph(intervening: Vec<Operation>, forwarded: u64) -> DescriptorMac
         [],
         &types,
         &Default::default(),
-        &Default::default(),
         |_, node| Some(Cow::Borrowed(&node.operation)),
     )
     .unwrap()
@@ -242,6 +241,7 @@ fn runtime_index_case_dispatch_retains_the_captured_selector() {
         no_code_affine_cleanup: false,
         multiplicity: StructuralMultiplicity::Unrestricted,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
     };
@@ -300,7 +300,6 @@ fn runtime_index_case_dispatch_retains_the_captured_selector() {
         &functions,
         [],
         &types,
-        &Default::default(),
         &Default::default(),
         |_, node| Some(Cow::Borrowed(&node.operation)),
     )

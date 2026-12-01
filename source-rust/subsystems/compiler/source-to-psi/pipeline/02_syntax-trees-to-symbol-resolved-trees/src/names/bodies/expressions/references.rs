@@ -630,6 +630,33 @@ pub(in crate::names) fn normalize_qualified_case_value(
     true
 }
 
+pub(in crate::names) fn assign_requirement_binding_symbols(
+    symbols: &SymbolTable,
+    expression_table: &mut ExpressionTable,
+    expression: ExpressionHandle,
+) {
+    let ExpressionNode::RequirementBinding(binding) =
+        expression_table.expression(expression).clone()
+    else {
+        return;
+    };
+    let trait_symbol = top_level_symbol_for_source(symbols, SymbolKind::Trait, &binding.trait_name);
+    let requirement_symbol = if trait_symbol.is_valid() {
+        child_symbol_by_kinds(
+            symbols,
+            trait_symbol,
+            &[SymbolKind::State],
+            binding.requirement.as_str(),
+        )
+    } else {
+        SymbolHandle::invalid()
+    };
+    if let ExpressionNode::RequirementBinding(node) = expression_table.expression_mut(expression) {
+        node.trait_symbol = trait_symbol;
+        node.requirement_symbol = requirement_symbol;
+    }
+}
+
 pub(in crate::names) fn assign_struct_literal_symbols(
     symbols: &SymbolTable,
     expression_table: &mut ExpressionTable,

@@ -80,28 +80,21 @@ impl PackageReviewBoundaryValuePlacement {
     field_projection_accessors!(sliced locations: &[PackageReviewBoundaryValueLocation]);
 }
 
-pub(crate) type PackageReviewOpaqueRepresentationMovementRole =
+pub type PackageReviewOpaqueRepresentationMovementRole =
     calling_conventions::BoundaryOpaqueRepresentationMovementRole;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-#[cfg_attr(
-    not(any(test, feature = "full-policy-recovery")),
-    expect(
-        dead_code,
-        reason = "only full policy recovery constructs these wire variants"
-    )
-)]
-pub(crate) enum PackageReviewOpaqueRepresentationPathElement {
+pub enum PackageReviewOpaqueRepresentationPathElement {
     FixedArrayElement,
     RecordField { ordinal: u16 },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct PackageReviewOpaqueRepresentationOccurrence {
-    pub(crate) carrier_shape_root: u16,
-    pub(crate) role: PackageReviewOpaqueRepresentationMovementRole,
-    pub(crate) path: Vec<PackageReviewOpaqueRepresentationPathElement>,
-    pub(crate) placement: PackageReviewBoundaryValuePlacement,
+pub struct PackageReviewOpaqueRepresentationOccurrence {
+    pub carrier_shape_root: u16,
+    pub role: PackageReviewOpaqueRepresentationMovementRole,
+    pub path: Vec<PackageReviewOpaqueRepresentationPathElement>,
+    pub placement: PackageReviewBoundaryValuePlacement,
 }
 
 impl PackageReviewOpaqueRepresentationOccurrence {

@@ -79,7 +79,7 @@ cleanly during compile-time proof checking:
 ## Requirements and Evidence
 
 - **Owning requirement:** `wiki/spec/language/counts_and_addresses.md`
-- **Parent task:** `BUMP-ALLOCATOR-CANARY` (`TASKS.md`)
+- **Parent task:** `bump allocator canary` (`TASKS.md`)
 - **Reserved ticket:** `3a4e4800ae2040059680d6c228f5683f`
 
 ### Specification and Lowering Layers
@@ -95,8 +95,8 @@ cleanly during compile-time proof checking:
 
 ### What Remains Open
 
-- Real `Extent` partition: checked custody transfer from parent to children and retirement of the parent under **CONSERVATION-CONTRACT / TERMINAL-CONTENT-CLAIMS**.
-- Aligned request geometry and the counted-residual/tail relationship required by **BUMP-ALLOCATOR-CANARY**.
+- Real `Extent` partition: checked custody transfer from parent to children and retirement of the parent under **conservation contract / terminal content claims**.
+- Aligned request geometry and the counted-residual/tail relationship required by **bump allocator canary**.
 - Live backing and resident-storage establishment for the allocator itself; this row grants no storage rights.
 
 ## Build-owned target-body migration

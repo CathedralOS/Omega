@@ -21,7 +21,7 @@ machine build(builder: @mutable BuildPlan) {
 const QUEUE: &str = r#"use {system}/vec.omg as vec;
 data Message [linear] { code: u8; sequence: u64; }
 data Ticket [linear] {}
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: u64 = |vec|::capacity_for::<u8>(31);
     let messages: u64 = |vec|::capacity_for::<Message>(31);
     let tickets: u64 = |vec|::capacity_for::<Ticket>(0);
@@ -29,7 +29,7 @@ machine main() crashes Trap {
         true -> done(), false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
 

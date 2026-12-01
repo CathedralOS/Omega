@@ -385,13 +385,21 @@ impl<'program, 'selection> Collector<'program, 'selection> {
         match table.expression(expression) {
             ExpressionNode::Call(call) => {
                 self.static_arguments(&call.machine_arguments)?;
-                let native_query = program
+                let builtin = program
                     .symbols
-                    .builtin_function_for_symbol(call.target_symbol)
-                    == Some(symbols::BuiltinFunction::CodeLayout)
+                    .builtin_function_for_symbol(call.target_symbol);
+                let native_query = builtin == Some(symbols::BuiltinFunction::CodeLayout)
                     && !call.receiver.is_valid();
                 if native_query && self.deferred_machines.is_none() {
                     return Err("late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation".to_owned());
+                }
+                let address_query = builtin == Some(symbols::BuiltinFunction::AddressOf)
+                    && !call.receiver.is_valid();
+                if address_query && self.deferred_machines.is_none() {
+                    return Err(
+                        "address exposure cannot determine a portable compile-time constant"
+                            .to_owned(),
+                    );
                 }
                 let layout_query = is_data_layout_query_spelling(
                     call.target.as_str(),
@@ -399,7 +407,7 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                     call.receiver.is_valid(),
                 );
                 self.dependencies.pending_target_observation |= layout_query;
-                if !native_query && !layout_query {
+                if !native_query && !address_query && !layout_query {
                     let receiver_symbol = table
                         .name_path_node(call.receiver)
                         .map_or_else(SymbolHandle::invalid, |path| path.symbol);
@@ -454,6 +462,9 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                     return Err("constant array dependency has a stale span".to_owned());
                 }
                 self.queue_expressions(values.iter().rev().copied());
+            }
+            ExpressionNode::RequirementBinding(binding) => {
+                self.queue_expression(binding.machine);
             }
             ExpressionNode::StructLiteral(literal) => {
                 self.type_declaration(literal.type_symbol)?;

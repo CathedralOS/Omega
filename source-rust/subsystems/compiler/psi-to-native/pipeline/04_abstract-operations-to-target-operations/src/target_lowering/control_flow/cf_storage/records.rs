@@ -180,7 +180,15 @@ pub(crate) fn establish(
                 range_obligation,
             }) => {
                 let source = super::scalar_sources::source(*value, function, live)?;
-                if field_type.scalar_type() != Some(source.scalar_type())
+                let scalar_matches = field_type.scalar_type() == Some(source.scalar_type())
+                    || matches!(
+                        (field_type.scalar_type(), source.scalar_type()),
+                        (
+                            Some(semantic_vocabulary::ScalarType::Callable(_)),
+                            semantic_vocabulary::ScalarType::Callable(_),
+                        )
+                    );
+                if !scalar_matches
                     || terminal_semantics::scalar_field_requires_evidence(field_type)
                         != range_obligation.is_some()
                 {

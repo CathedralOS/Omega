@@ -50,7 +50,7 @@ fn plan_dylibs(imports: &[PreparedMachoImport]) -> Result<Vec<MachoDylib>, Diagn
         return Err(Diagnostic::error(format!(
             "Mach-O image requires {} dylib ordinals, but the current canonical bind encoding supports at most 15",
             dylibs.len(),
-        )));
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
     }
     Ok(dylibs)
 }
@@ -73,7 +73,8 @@ pub(crate) fn install_import_thunks(
         if import_handles.contains(&import.symbol_handle) {
             return Err(Diagnostic::error(
                 "Mach-O final image retains duplicate import rows for one symbol handle",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
         import_handles.push(import.symbol_handle);
         let symbol = image
@@ -83,6 +84,7 @@ pub(crate) fn install_import_thunks(
             .then(|| image.symbol_table.symbols.get(import.symbol_handle))
             .ok_or_else(|| {
                 Diagnostic::error("Mach-O final image import names an invalid symbol handle")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
             })?;
         if symbol.kind != SymbolKind::Import
             || symbol.section != FinalImageSection::None
@@ -92,7 +94,8 @@ pub(crate) fn install_import_thunks(
             return Err(Diagnostic::error(format!(
                 "Mach-O import `{}` is not an unresolved zero-width import symbol",
                 symbol.name
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
         let (library, bind_symbol) = match &import.import {
             FinalImageImportPlan::Normalized(locator) => {
@@ -106,7 +109,7 @@ pub(crate) fn install_import_thunks(
                             return Err(Diagnostic::error(format!(
                                 "normalized non-Mach-O foreign locator 0x{:016x} reached Mach-O image planning",
                                 foreign.non_authoritative_compatibility_fingerprint(),
-                            )));
+                            )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
                         };
                         (install_name.clone(), symbol.clone())
                     }
@@ -123,7 +126,7 @@ pub(crate) fn install_import_thunks(
                         locator.non_authoritative_compatibility_fingerprint(),
                         locator.target().target_name(),
                         image.target,
-                    )));
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
                 }
                 if let Some((earlier_handle, earlier_locator)) = normalized_imports
                     .iter()
@@ -139,7 +142,7 @@ pub(crate) fn install_import_thunks(
                         locator.non_authoritative_compatibility_fingerprint(),
                         earlier_handle,
                         import.symbol_handle,
-                    )));
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
                 }
                 normalized_imports.push((import.symbol_handle, locator.clone()));
                 (library, binding_symbol)
@@ -148,7 +151,8 @@ pub(crate) fn install_import_thunks(
                 return Err(Diagnostic::error(format!(
                     "Mach-O import `{}` has no retained physical import plan",
                     symbol.name
-                )));
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
             }
         };
         if referenced.contains(&import.symbol_handle) {
@@ -174,7 +178,8 @@ pub(crate) fn install_import_thunks(
             return Err(Diagnostic::error(format!(
                 "Mach-O relocation references import `{}` without one exact import row",
                 symbol.name
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
     }
 
@@ -241,6 +246,7 @@ pub(crate) fn patch_import_thunks(
 
 fn thunk_diagnostic(symbol: &str, detail: &str) -> Diagnostic {
     Diagnostic::error(format!("Mach-O import thunk `{symbol}` {detail}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
 
 pub(crate) fn validate_import_thunk_footprints(
@@ -258,9 +264,10 @@ pub(crate) fn macho_bind_info_for_segment(
     data_segment: u8,
 ) -> Result<Vec<u8>, Diagnostic> {
     if data_segment > 0xf {
-        return Err(Diagnostic::error(
-            "Mach-O bind segment index exceeds its four-bit immediate",
-        ));
+        return Err(
+            Diagnostic::error("Mach-O bind segment index exceeds its four-bit immediate")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed),
+        );
     }
     let mut bytes = Vec::new();
 
@@ -326,7 +333,7 @@ pub fn validate_macho_import_binding_pairing(
             return Err(Diagnostic::error(format!(
                 "Mach-O import thunk `{}` must bind exactly one placed binding slot at its decoded pointer address; found {matching}",
                 thunk.symbol
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
     }
     for slot in &slots {
@@ -340,7 +347,7 @@ pub fn validate_macho_import_binding_pairing(
             return Err(Diagnostic::error(format!(
                 "Mach-O import binding slot `{}` must be loaded by exactly one placed thunk; found {matching}",
                 slot.symbol
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
     }
     Ok(())

@@ -137,9 +137,14 @@ fn child(
                 .boundary_machine(id)
                 .and_then(|b| b.declaration.as_ref())
                 .ok_or("prepared frame has an undeclared boundary call")?;
-            if call.execution
-                != CheckedBoundaryExecution::OwnedActivation(ActivationOperation::Park)
-            {
+            if !matches!(
+                call.execution,
+                CheckedBoundaryExecution::OwnedActivation(
+                    ActivationOperation::Park
+                        | ActivationOperation::ParkShared
+                        | ActivationOperation::ParkMutable
+                )
+            ) {
                 return Err("prepared frame calls a boundary with no retained execution plan");
             }
         }
@@ -216,8 +221,6 @@ pub fn caller_demand(
                         );
                     }
                     children.extend(choices.map(|descriptor| descriptor.machine));
-                } else if matches!(op.kind, OperationKind::CallDynamic { .. }) {
-                    return Err("prepared frame has a dynamic call with no selected body bound");
                 }
                 let Some(crossing) = op.suspension_crossing else {
                     continue;

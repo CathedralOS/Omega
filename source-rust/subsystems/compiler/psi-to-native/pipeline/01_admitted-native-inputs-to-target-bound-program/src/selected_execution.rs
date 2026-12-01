@@ -43,9 +43,12 @@ impl SelectedExecution {
         realization: RealizedTargetSupply,
     ) -> Result<Self, Vec<Diagnostic>> {
         if realization.target() != target_profile.map(|profile| profile.target_name()) {
-            return Err(vec![Diagnostic::error(
-                "selected execution and realized provider supply name different targets",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "selected execution and realized provider supply name different targets",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+            ]);
         }
         let entry = crate::program_entry::PublishedEntryNomination::from_module(
             module,

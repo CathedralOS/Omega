@@ -52,7 +52,9 @@ data DmaHarness {
 // maintenance -> settlement, then complete -> acquire with Pending-retry
 // custody, and release the restored range.
 machine stage_dma_read(dma_harness: @DmaHarness)
+terminates?
 reaches |device|::DeviceLoanProvider
+crashes? Trap crashes? Abort
 {
     let range: |extent|::Extent = |device|::DeviceLoanProvider::reserve(4096);
     let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_read(range as + |extent|::Extent::Granted);
@@ -68,20 +70,20 @@ reaches |device|::DeviceLoanProvider
         |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
     }
 
-    machine retry(dma_harness: @DmaHarness, pending: |device|::DeviceLoan) {
+    machine retry(dma_harness: @DmaHarness, pending: |device|::DeviceLoan) terminates? crashes? Trap crashes? Abort {
         transition |device|::DeviceLoanProvider::complete(pending) {
             |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
             |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
         }
     }
-    machine acquire(dma_harness: @DmaHarness, completion: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Completion) {
+    machine acquire(dma_harness: @DmaHarness, completion: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Completion) terminates? crashes? Trap crashes? Abort {
         let acquired: |device|::DeviceAcquisitionAttempt = |device|::DeviceLoanProvider::acquire(completion);
         transition acquired {
             |device|::DeviceAcquisitionAttempt::Acquired { extent } -> release(dma_harness, extent),
             |device|::DeviceAcquisitionAttempt::Pending { completion as pending_completion } -> acquire(dma_harness, pending_completion)
         }
     }
-    machine release(dma_harness: @DmaHarness, restored: |extent|::Extent in |extent|::Extent::Granted) {
+    machine release(dma_harness: @DmaHarness, restored: |extent|::Extent in |extent|::Extent::Granted) crashes? Trap crashes? Abort {
         |device|::DeviceLoanProvider::release(restored);
     }
 }
@@ -89,7 +91,9 @@ reaches |device|::DeviceLoanProvider
 // The exclusive-borrow direction: the same ordering chain, minted under the
 // `DeviceWrites` qualification.
 machine stage_dma_write(dma_harness: @DmaHarness)
+terminates?
 reaches |device|::DeviceLoanProvider
+crashes? Trap crashes? Abort
 {
     let range: |extent|::Extent = |device|::DeviceLoanProvider::reserve(4096);
     let loan: |device|::DeviceLoan = |device|::DeviceLoanProvider::lend_for_write(range as + |extent|::Extent::Granted);
@@ -105,20 +109,20 @@ reaches |device|::DeviceLoanProvider
         |device|::DeviceCompletionAttempt::Pending { loan as pending_loan } -> retry(dma_harness, pending_loan)
     }
 
-    machine retry(dma_harness: @DmaHarness, pending: |device|::DeviceLoan) {
+    machine retry(dma_harness: @DmaHarness, pending: |device|::DeviceLoan) terminates? crashes? Trap crashes? Abort {
         transition |device|::DeviceLoanProvider::complete(pending) {
             |device|::DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
             |device|::DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
         }
     }
-    machine acquire(dma_harness: @DmaHarness, completion: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Completion) {
+    machine acquire(dma_harness: @DmaHarness, completion: |device|::DeviceOrderingEvent in |device|::DeviceOrderingEvent::Completion) terminates? crashes? Trap crashes? Abort {
         let acquired: |device|::DeviceAcquisitionAttempt = |device|::DeviceLoanProvider::acquire(completion);
         transition acquired {
             |device|::DeviceAcquisitionAttempt::Acquired { extent } -> release(dma_harness, extent),
             |device|::DeviceAcquisitionAttempt::Pending { completion as pending_completion } -> acquire(dma_harness, pending_completion)
         }
     }
-    machine release(dma_harness: @DmaHarness, restored: |extent|::Extent in |extent|::Extent::Granted) {
+    machine release(dma_harness: @DmaHarness, restored: |extent|::Extent in |extent|::Extent::Granted) crashes? Trap crashes? Abort {
         |device|::DeviceLoanProvider::release(restored);
     }
 }

@@ -426,3 +426,161 @@ machine main() { let a: [u64; 1] = [1u64]; let x: u64 = bad(@a[0..0]); }",
         assert!(!output.status.success(), "{name} should fail: {report}");
     }
 }
+
+#[test]
+fn code_layout_selected_machine_agrees_native_and_retained_psi() {
+    let positive = fixture("samples/cli/facts/extended/selected_native_code_layout/local");
+    let profile = target::TargetProfile::from_omega_target_name(None).unwrap();
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "code-layout-native-psi",
+        false,
+    )
+    .unwrap();
+    let planned = package_manager::project::open_product(
+        &positive.join("build.omg"),
+        profile,
+        false,
+        scratch.path(),
+        None,
+    )
+    .expect("open selected_native_code_layout/local product");
+    let stage = planned.product_stage(&[profile]).unwrap();
+    let program = stage.program(profile, Vec::new()).unwrap();
+    let compiler::Artifact::Native(report) = compiler::compile(
+        compiler::CompileRequest::Native {
+            program,
+            entry_memory: &[],
+        },
+        Default::default(),
+    )
+    .expect("native compilation of code_layout::<selected<u64, 7>>()")
+    .artifact
+    else {
+        panic!("expected native artifact");
+    };
+    let native = report
+        .retained_native_artifact()
+        .expect("retained native artifact");
+    let layouts = native
+        .inspect_root_code_layouts()
+        .expect("validated root code layouts");
+    assert!(
+        !layouts.is_empty(),
+        "code_layout::<selected<u64, 7>>() must retain attributed native regions"
+    );
+    let psi = retained_image_runtime::execute(
+        terminal_runtime::TerminalRuntimeRequest {
+            entry: None,
+            filesystem: Default::default(),
+            native_services: terminal_runtime::TerminalNativeServiceDelegation::Unprovided,
+            native_provider: None,
+            artifact: native.psi_artifact(),
+            target: Some(profile.target_name()),
+            provisions: report
+                .runtime_provisions()
+                .map(|runtime| runtime.execution()),
+            provider_proposal: None,
+            x86_flags: terminal_runtime::capture_host_x86_flags(profile.target_name()).unwrap(),
+            memory_ordering:
+                terminal_runtime::TerminalMemoryOrderingEnvironment::private_sequential(
+                    profile.target_name(),
+                ),
+            work_budget: 100_000,
+            domain_exit: terminal_runtime::TerminalDomainExitDelegation::IsolatedContainingDomain,
+            output_limits: None,
+            standard_input: None,
+            clock: None,
+            containment: None,
+        },
+        Some(native),
+    )
+    .expect("retained-image Psi execution of code_layout::<selected<u64, 7>>()");
+    assert!(
+        matches!(
+            psi.status,
+            terminal_runtime::TerminalExecutionStatus::Complete(_)
+        ),
+        "retained-image Psi execution must return normally: {:?}",
+        psi.status
+    );
+
+    let published = report
+        .publish(&positive.join("build.omg"), scratch.path())
+        .expect("publish native executable");
+    let executable = published
+        .checked_native_executable_path()
+        .expect("native executable path");
+    let native_run = std::process::Command::new(executable)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("launch native executable");
+    assert!(
+        native_run.status.success(),
+        "native execution failed: status={} stderr={}",
+        native_run.status,
+        String::from_utf8_lossy(&native_run.stderr)
+    );
+
+    let pure_psi = project::omega(&positive, &["run", "build.omg"]);
+    let pure_report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&pure_psi.stdout),
+        String::from_utf8_lossy(&pure_psi.stderr),
+    );
+    assert!(
+        !pure_psi.status.success() && pure_report.contains("NativeCodeLayout"),
+        "pure Psi interpretation must refuse code_layout without a native image: {pure_report}"
+    );
+
+    let negative = fixture("samples/cli/facts/extended/selected_native_code_layout/invalid_local");
+    let (neg_output, neg_report) = check(&negative, "build.omg");
+    assert!(
+        !neg_output.status.success()
+            && neg_report.contains(
+                "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation"
+            ),
+        "compile-time constant code_layout must refuse with spec reason: {neg_report}"
+    );
+}
+
+#[test]
+fn address_of_selected_machine_agrees_in_native_and_psi_and_refuses_invalid_uses() {
+    let source = r#"machine selected<T, const Salt: u64>(value: T) -> T { value }
+machine main() crashes? Trap {
+    let local_value: u64 = 42u64;
+    let first: address = address_of::<selected<u64, 7>>();
+    let second: address = address_of::<selected<u64, 7>>();
+    let storage: address = address_of(@local_value);
+    transition first != 0 && first == second && first != storage && storage != 0 {
+        true -> done(),
+        _ -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}"#;
+    let fixture = project::stage(
+        "address-of-selected-machine",
+        &[("main.omg", source), ("expected_native_exit.txt", "0")],
+    );
+    declared_exit::assert_declared_exit(fixture.path(), "main.omg");
+
+    for (name, bad_source, expected) in [
+        (
+            "address-of-data-type",
+            "data Boxed { value: u64; }\nmachine main() { _ = address_of::<Boxed>(); }",
+            "requires one exact executable machine application",
+        ),
+        (
+            "address-of-machine-in-const",
+            "machine selected(value: u64) -> u64 { value }\nconst ENTRY: address = address_of::<selected>();\nmachine main() { let observed: address = ENTRY; transition observed != 0 { true -> done(), _ -> done() } machine done() {} }",
+            "address exposure cannot determine a portable compile-time constant",
+        ),
+    ] {
+        let negative = project::stage(name, &[("main.omg", bad_source)]);
+        let (output, report) = check(negative.path(), "main.omg");
+        assert!(
+            !output.status.success() && report.contains(expected),
+            "{name} expected `{expected}` in: {report}"
+        );
+    }
+}

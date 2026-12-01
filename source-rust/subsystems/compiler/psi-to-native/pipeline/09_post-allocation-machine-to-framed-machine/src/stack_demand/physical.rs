@@ -31,11 +31,6 @@ pub fn plan_physical_stack_program_for_entry(
         .execution()
         .and_then(|facts| facts.callable_invocations_from(entry))
         .ok_or("stack entry has no prepared callable invocation context")?;
-    let catalog = program
-        .contracts
-        .publication()
-        .code_catalogs()
-        .dynamic_dispatch();
     let linkage = if program.target.architecture == Architecture::X86_64 {
         8
     } else {
@@ -125,42 +120,6 @@ pub fn plan_physical_stack_program_for_entry(
                         );
                     }
                     invocation.selected_machines.clone()
-                }
-                (
-                    NativeCallTarget::Dynamic {
-                        interface, slot, ..
-                    },
-                    SelectedCallTarget::Dynamic {
-                        interface: selected,
-                        slot: selected_slot,
-                    },
-                ) if *interface == selected && *slot == selected_slot => {
-                    let position =
-                        usize::try_from(*slot).map_err(|_| "dynamic slot exceeds usize")?;
-                    if catalog
-                        .interface(*interface)
-                        .and_then(|row| row.slots.get(position))
-                        .is_none()
-                    {
-                        return Err("dynamic stack call has no declared slot");
-                    }
-                    let mut targets = Vec::new();
-                    for table in catalog
-                        .tables
-                        .iter()
-                        .filter(|table| table.interface == *interface)
-                    {
-                        if let Some(target) = table
-                            .rows
-                            .get(position)
-                            .ok_or("dynamic stack call table is missing its slot")?
-                        {
-                            targets.push(*target);
-                        }
-                    }
-                    targets.sort_unstable();
-                    targets.dedup();
-                    targets
                 }
                 _ => return Err("physical call changed its retained target"),
             };

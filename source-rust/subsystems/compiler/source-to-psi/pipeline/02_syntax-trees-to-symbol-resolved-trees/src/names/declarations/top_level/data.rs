@@ -21,6 +21,7 @@ pub(in crate::names) fn assign_data_symbols(
     let data_type_parameters = &mut program.tables.declarations.data_type_parameters;
     let data_members = &mut program.tables.declarations.data_members;
     let data_payload_fields = &mut program.tables.declarations.data_payload_fields;
+    let mathematical_types = &mut program.tables.declarations.mathematical_types;
     let state_parameters = &mut program.tables.declarations.state_parameters;
     let child_type_references = &mut program.tables.declarations.child_type_references;
     let mut template_subjects: HashMap<String, SymbolHandle> = HashMap::new();
@@ -137,6 +138,26 @@ pub(in crate::names) fn assign_data_symbols(
             } else {
                 next_child_of_kind(&mut data_children, symbols, SymbolKind::Parameter)
             };
+            for member in data_members.span_or_empty(data_definition.members) {
+                if let DataMember::Field(field) = member
+                    && let Some(root) = field.mathematical_type
+                {
+                    for handle in crate::names::mathematical::local_arrow_binders_in_type(
+                        root,
+                        mathematical_types,
+                    ) {
+                        let local_symbol =
+                            next_child_of_kind(&mut data_children, symbols, SymbolKind::Local);
+                        if let crate::source_resolved::mathematical::MathematicalType::Arrow {
+                            binder: Some((_, symbol)),
+                            ..
+                        } = mathematical_types.get_mut(handle)
+                        {
+                            *symbol = local_symbol;
+                        }
+                    }
+                }
+            }
             if data_definition.generic_instance.is_none() {
                 template_subjects.insert(
                     data_definition.name.as_str().to_owned(),

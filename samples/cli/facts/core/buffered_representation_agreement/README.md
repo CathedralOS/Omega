@@ -9,7 +9,7 @@ other-host observations remain parent work.
 
 **A completed buffered round trip preserves every semantic field and returns the caller's output storage.**
 
-Parent: **LIBRARY-REPRESENTATION-FAMILIES**. This row tests value preservation
+Parent: **library representation families**. This row tests value preservation
 for an actual buffered conversion, including its storage, failure paths and
 three-byte capacity requirement. The earlier
 [capacity row](../../resource_representation/README.md) covers success and storage

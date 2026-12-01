@@ -2,8 +2,6 @@
 
 A foreign reference result retains the captured input backing and access through ordinary transport, so its provider write is visible and a guest write through the result changes that input while preserving its neighbors.
 
-Parent: [TERMINAL-BUILD-SEED](../../../../../TASKS.md).
-
 The ordinary C `memset` binding publishes the precondition `count == 8`.
 That bounds its write to the first `u64` of a three-word `Cell`; all bit patterns
 are valid. It always returns its valid destination under this full requirement.

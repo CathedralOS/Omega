@@ -9,7 +9,7 @@ The independent `dropped by cleanup_buffer` hook writes only the middle of a cal
 Each invalid twin adds one caller-array read while Buffer's exclusive leaf is still live. The compact unissued control proves that the domain annotation cannot replace the exact issuer. Pass/fail corpus copies retain identical authored sources and explicit zero runtime exit oracles for positive pins.
 
 This row discharges the ordinary formation and cleanup prerequisite for
-[NORMALIZED-ABI-LOWERING](../../../../../TASKS.md).
+normalized ABI lowering (completed).
 It establishes readable original-reference projection beneath a linear owner;
 retained foreign protocol completion and wider nominal descendant restoration
 remain open in the parent task.

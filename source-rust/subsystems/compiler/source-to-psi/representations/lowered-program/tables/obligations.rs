@@ -16,10 +16,10 @@ and a row in the crate README. It never adds a table or a key form.
 use language_core::{Multiplicity, ReferenceAccess};
 use semantic_vocabulary::{
     ClaimId, CrashCause, CycleComponentId, DomainSemanticId, EdgeId, ObligationId, OperationId,
-    ValueId,
+    StructuralCaseId, ValueId,
 };
 
-use crate::{ExactPlaceId, InvocationId, ProgramPoint};
+use crate::{CollectionContractId, ExactPlaceId, InvocationId, ProgramPoint};
 
 /// One obligation, indexed by the lowered form's `ObligationId`. Elaboration
 /// mints an `ObligationId` for every obligation it reconstructs, of either
@@ -81,6 +81,15 @@ pub enum ObligationKind {
     /// domain needs retained authorized provenance of this exact operand.
     /// Testing it grants no new qualification or evidence.
     ExecutableMembership { subject: MembershipSubject },
+    /// `wiki/spec/language/patterns.md#irrefutable-data-bindings`:
+    /// "The subject's checked type and live facts must prove the pattern
+    /// irrefutable: every admitted value reaches that binding."
+    /// A case-headed `let` pattern owes a proof that `place` holds `case`
+    /// at the point where the binding runs, introducing no runtime branch.
+    IrrefutableCase {
+        place: ExactPlaceId,
+        case: StructuralCaseId,
+    },
     /// A used static integer width is positive at its owning entry.
     /// `wiki/spec/language/numeric_values.md`, "Width-indexed integers":
     /// "Generic formation proves positivity under the declaration's static
@@ -100,6 +109,16 @@ pub enum ObligationKind {
     /// one exact obligation for every callee `requires` clause."
     CallRequirement {
         invocation: InvocationId,
+        clause: u32,
+    },
+    /// One `requires` clause of a selected core collection operation, by
+    /// position (`wiki/spec/language/expressions.md#contract-gated-core-operations`).
+    /// Proved by ordinary call-contract substitution against the occurrence's
+    /// exact actuals; when this obligation is the contract's
+    /// `terminal_obligation`, publication derives the Terminal Psi bound seal
+    /// directly from its accepted proof.
+    CollectionRequirement {
+        contract: CollectionContractId,
         clause: u32,
     },
     /// The safety of a partial operation, proved before it executes.
@@ -227,6 +246,7 @@ impl ObligationKind {
             Self::Loan { .. }
             | Self::OperationSafety { .. }
             | Self::CallRequirement { .. }
+            | Self::CollectionRequirement { .. }
             | Self::DataDomain { .. }
             | Self::CrashCoverage { .. } => true,
             Self::Claim { .. }
@@ -236,6 +256,7 @@ impl ObligationKind {
             | Self::IntegerWidthPositive { .. }
             | Self::RecordIndexCompatibility { .. }
             | Self::ExecutableMembership { .. }
+            | Self::IrrefutableCase { .. }
             | Self::TheoremRequirement { .. }
             | Self::ArrivalInvariant { .. }
             | Self::NormalGuarantee { .. }
@@ -742,6 +763,7 @@ mod width_inventory_tests {
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape,
             scalar_restriction: None,

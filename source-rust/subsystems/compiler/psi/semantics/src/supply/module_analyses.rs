@@ -35,7 +35,7 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use semantic_vocabulary::{MachineId, PlaceId, StructuralCaseId, StructuralTypeId};
-use terminal_psi::{OperationKind, StructuralTypeDeclaration, TerminalMachine, TerminalModule};
+use terminal_psi::{StructuralTypeDeclaration, TerminalMachine, TerminalModule};
 
 use crate::callable_values::{
     BoundCallableValues, CallableBoundaryImplementation, CallableValuePreparationError,
@@ -67,9 +67,8 @@ fn kind_index(kind: DescriptorSlotKind) -> usize {
     }
 }
 
-fn body_calls_dynamically(body: &TerminalMachine) -> bool {
-    body.operations()
-        .any(|operation| matches!(operation.kind, OperationKind::CallDynamic { .. }))
+fn body_calls_dynamically(_body: &TerminalMachine) -> bool {
+    false
 }
 
 fn push_callees(row: &DescriptorMachine, pending: &mut Vec<MachineId>) {
@@ -760,14 +759,6 @@ impl<'m> ModuleAnalyses<'m> {
     ) -> Result<ReachedBoundaryCalls, String> {
         let values = self.bound_callable_values(implementations)?;
         crate::callable_values::boundary_call_reach_in(self.module, &values, entry)
-    }
-
-    /// Whether the machine's body contains a dynamic call.
-    #[cfg(test)]
-    pub(crate) fn calls_dynamically(&self, machine: MachineId) -> bool {
-        self.machine_slots
-            .slot(machine)
-            .is_some_and(|slot| self.dynamic_slots().binary_search(&slot).is_ok())
     }
 
     /// The rows of every machine the roots reach, or the first failure among

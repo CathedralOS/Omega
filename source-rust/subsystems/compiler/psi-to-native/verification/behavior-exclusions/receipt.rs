@@ -76,15 +76,16 @@ impl CanonicalBehaviorExclusionSet {
             exclusions.services().len() + exclusions.absent_service_identities().len(),
         );
         for &service in exclusions.services() {
-            let identity = module
-                .service(service)
-                .and_then(|declaration| module.identities.text(declaration.identity))
-                .filter(|text| !text.is_empty())
-                .ok_or_else(|| {
-                    vec![Diagnostic::error(format!(
+            let identity =
+                module
+                    .service(service)
+                    .and_then(|declaration| module.identities.text(declaration.identity))
+                    .filter(|text| !text.is_empty())
+                    .ok_or_else(|| {
+                        vec![Diagnostic::error(format!(
                         "excluded service {service} has no canonical identity in the Psi module"
-                    ))]
-                })?;
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]
+                    })?;
             service_identities.push(identity.to_owned());
         }
         service_identities.extend(exclusions.absent_service_identities().iter().cloned());
@@ -180,7 +181,7 @@ impl CanonicalBehaviorExclusionSet {
                 (Some(_), Some(_)) => {
                     return Err(vec![Diagnostic::error(format!(
                         "excluded service `{identity}` has ambiguous declarations in the selected Psi artifact"
-                    ))]);
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
                 }
                 (None, _) if allow_absent_services => {
                     absent.push(identity.clone());
@@ -188,7 +189,7 @@ impl CanonicalBehaviorExclusionSet {
                 (None, _) => {
                     return Err(vec![Diagnostic::error(format!(
                         "excluded service `{identity}` has no declaration in the selected Psi artifact"
-                    ))]);
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
                 }
             }
         }
@@ -320,10 +321,13 @@ impl BehaviorExclusionReceipt {
 
     pub fn verify_integrity(&self) -> Result<(), Vec<Diagnostic>> {
         if self.schema != BEHAVIOR_EXCLUSION_SCHEMA_V1 {
-            return Err(vec![Diagnostic::error(format!(
-                "behavior exclusion receipt schema {} is unsupported; expected {}",
-                self.schema, BEHAVIOR_EXCLUSION_SCHEMA_V1
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "behavior exclusion receipt schema {} is unsupported; expected {}",
+                    self.schema, BEHAVIOR_EXCLUSION_SCHEMA_V1
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+            ]);
         }
         let expected = compute_receipt_digest(
             self.schema,
@@ -338,9 +342,12 @@ impl BehaviorExclusionReceipt {
             &self.exclusions,
         );
         if self.evidence_digest != expected {
-            return Err(vec![Diagnostic::error(
-                "behavior exclusion receipt digest does not match its retained fields",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "behavior exclusion receipt digest does not match its retained fields",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+            ]);
         }
         Ok(())
     }
@@ -425,14 +432,15 @@ pub fn verify_behavior_exclusions(
     {
         return Err(vec![Diagnostic::error(
             "physical authority closure review belongs to another artifact, target, or selected provider closure",
-        )]);
+        ).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
     }
     let module = inputs.artifact.semantic_module();
     let reconstructed_psi = inputs.artifact.view().identity();
     if reconstructed_psi != inputs.artifact.manifest().semantic() {
-        return Err(vec![Diagnostic::error(
-            "saved Psi semantic subject differs from its manifest identity",
-        )]);
+        return Err(vec![
+            Diagnostic::error("saved Psi semantic subject differs from its manifest identity")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+        ]);
     }
     let target = inputs.profile.target_name();
     exclusions.validate_semantic_scope_with_components(
@@ -474,52 +482,68 @@ pub fn verify_saved_publication_exclusions(
     claimed.verify_integrity()?;
     let artifact_identity = *inputs.artifact.manifest().identity().as_bytes();
     if claimed.artifact_identity != artifact_identity {
-        return Err(vec![Diagnostic::error(
-            "stale behavior exclusion receipt: saved publication artifact identity differs",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "stale behavior exclusion receipt: saved publication artifact identity differs",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+        ]);
     }
     let reconstructed_psi = inputs.artifact.view().identity();
     if claimed.terminal_psi != reconstructed_psi {
-        return Err(vec![Diagnostic::error(
-            "stale behavior exclusion receipt: saved publication semantic subject differs",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "stale behavior exclusion receipt: saved publication semantic subject differs",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+        ]);
     }
     if claimed.target != inputs.profile.target_name() {
-        return Err(vec![Diagnostic::error(
-            "stale behavior exclusion receipt: deployment target differs",
-        )]);
+        return Err(vec![
+            Diagnostic::error("stale behavior exclusion receipt: deployment target differs")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+        ]);
     }
     if claimed.entry != inputs.entry {
-        return Err(vec![Diagnostic::error(
-            "stale behavior exclusion receipt: selected entry differs",
-        )]);
+        return Err(vec![
+            Diagnostic::error("stale behavior exclusion receipt: selected entry differs")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+        ]);
     }
     let expected_scope =
         canonical_scope(inputs.artifact.semantic_module(), inputs.selected_machines);
     if claimed.selected_machines != expected_scope {
-        return Err(vec![Diagnostic::error(
-            "stale behavior exclusion receipt: selected execution scope differs",
-        )]);
+        return Err(vec![
+            Diagnostic::error("stale behavior exclusion receipt: selected execution scope differs")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+        ]);
     }
     if claimed.selected_provider_closure != *inputs.providers.identity_digest().as_bytes() {
-        return Err(vec![Diagnostic::error(
-            "stale behavior exclusion receipt: selected provider closure differs",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "stale behavior exclusion receipt: selected provider closure differs",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+        ]);
     }
     if claimed.terminal_authority_closure_review != inputs.closure_review.identity() {
-        return Err(vec![Diagnostic::error(
-            "stale behavior exclusion receipt: physical authority closure review differs",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "stale behavior exclusion receipt: physical authority closure review differs",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+        ]);
     }
     if claimed.realization_identity != inputs.realization_identity {
-        return Err(vec![Diagnostic::error(
-            "stale behavior exclusion receipt: realization identity differs",
-        )]);
+        return Err(vec![
+            Diagnostic::error("stale behavior exclusion receipt: realization identity differs")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+        ]);
     }
     if !claimed.exclusions.covers(required) {
         return Err(vec![Diagnostic::error(
             "behavior exclusion receipt covers a weaker policy than the receiving composition requires",
-        )]);
+        ).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
     }
     let effective = claimed.exclusions.union(required);
     let resolved = effective.resolve_in_module(inputs.artifact.semantic_module(), false)?;
@@ -536,9 +560,11 @@ pub fn verify_replacement_under_envelope(
 ) -> Result<BehaviorExclusionReceipt, Vec<Diagnostic>> {
     accepted_envelope.verify_integrity()?;
     if candidate.profile.target_name() != accepted_envelope.target {
-        return Err(vec![Diagnostic::error(
+        return Err(
+            vec![Diagnostic::error(
             "replacement candidate targets a different deployment than the accepted installation",
-        )]);
+        ).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)],
+        );
     }
     if let Some(claimed) = candidate_claimed {
         return verify_saved_publication_exclusions(

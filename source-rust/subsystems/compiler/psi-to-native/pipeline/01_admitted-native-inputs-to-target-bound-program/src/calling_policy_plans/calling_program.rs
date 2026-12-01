@@ -126,6 +126,7 @@ impl CallingProgram {
                 account,
                 admission,
             })?;
+        canonical.validate_opaque_movements(&plan, dispatch_only)?;
         canonical.native_application_with_owner(&plan, dispatch_only, owner)
     }
 

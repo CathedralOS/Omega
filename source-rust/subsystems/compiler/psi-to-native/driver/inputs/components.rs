@@ -57,20 +57,31 @@ pub(super) fn verify(
             Visit::Open(package) if verified.contains_key(&package) => continue,
             Visit::Open(package) => {
                 if !open.insert(package) {
-                    return Err(vec![Diagnostic::error(
-                        "cyclic independent supplier selection",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error("cyclic independent supplier selection")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
+                            ),
+                    ]);
                 }
                 let component = publish(package, profile)?;
                 if component.package != package {
-                    return Err(vec![Diagnostic::error(
-                        "independent supplier has a different package owner",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error("independent supplier has a different package owner")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
+                            ),
+                    ]);
                 }
-                let dependencies = component
-                    .providers
-                    .independent_packages()
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                let dependencies =
+                    component
+                        .providers
+                        .independent_packages()
+                        .map_err(|reason| {
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
+                            )]
+                        })?;
                 let children: Vec<_> = dependencies.iter().copied().map(Visit::Open).collect();
                 pending.push(Visit::Finish(Box::new(component), dependencies));
                 pending.extend(children);
@@ -84,9 +95,14 @@ pub(super) fn verify(
                             .get(&dependency)
                             .map(|supplier| (dependency, Arc::clone(&supplier.component)))
                             .ok_or_else(|| {
-                                vec![Diagnostic::error(
-                                    "independent supplier dependency was not verified",
-                                )]
+                                vec![
+                                    Diagnostic::error(
+                                        "independent supplier dependency was not verified",
+                                    )
+                                    .with_refusal_kind(
+                                        diagnostics::NativeRefusalKind::ComponentSupplyInvalid,
+                                    ),
+                                ]
                             })
                     })
                     .collect::<Result<_, _>>()?;
@@ -106,7 +122,12 @@ fn verify_publication(
     profile: target::TargetProfile,
     descriptions: BTreeMap<PackageKeyIdentity, Arc<VerifiedComponent>>,
 ) -> Result<Supplier, Vec<Diagnostic>> {
-    let refuse = |reason: String| vec![Diagnostic::error(reason)];
+    let refuse = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+        ]
+    };
     let artifact = Arc::clone(component.authorization.shared_artifact());
     let publication = component
         .providers

@@ -38,6 +38,7 @@ fn selected_cleanup_changes_structural_identity() {
             owns_linear_claim: false,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: selected.map(|(identity, machine)| {
                 terminal_psi::NominalCleanupSelection {
                     declaration: terminal_psi::NominalDeclarationIdentity::new(
@@ -79,6 +80,7 @@ fn declared_multiplicity_changes_encoded_identity() {
             owns_linear_claim: false,
             no_code_affine_cleanup: false,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             multiplicity,
             scalar_restriction: None,

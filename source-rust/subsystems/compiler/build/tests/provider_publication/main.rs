@@ -884,9 +884,9 @@ machine build(builder: @mutable BuildPlan) {
                 r"use {{omega}}/language/core/never.omg;
 use {{omega}}/language/core/process_exit.omg;
 use {{omega}}/language/core/process_exit_native.omg;
-machine exit_helper(code: i32) reaches |process_exit|::ProcessExit terminates {{ |process_exit_native|::ProcessExitPrimitive(code); }}
+machine exit_helper(code: i32) reaches |process_exit|::ProcessExit {{ |process_exit_native|::ProcessExitPrimitive(code); }}
 machine passthrough(value: i32) -> i32 {{ value }}
-machine main() reaches |process_exit|::ProcessExit terminates {{ exit_helper(passthrough({literal})); }}"
+machine main() reaches |process_exit|::ProcessExit {{ exit_helper(passthrough({literal})); }}"
             ),
         )
         .unwrap();
@@ -2182,8 +2182,10 @@ fn a_supplier_exports_one_record_without_selecting_it_for_local_calls() {
     std::fs::write(
         tmp.path().join("main.omg"),
         r#"
+        use {omega}/language/core/layout.omg as layout;
+        use {omega}/language/core/reflect/reflect.omg as reflect;
         public data Ticket { number: u64; }
-        public domain Ticket::Issued established by issue;
+        public domain Ticket::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;
         public machine issue(ticket: Ticket) -> Ticket in Issued { ticket as +Issued }
         public boundary trait Reading {
             machine value(spare: Ticket, checked: Ticket) -> u64

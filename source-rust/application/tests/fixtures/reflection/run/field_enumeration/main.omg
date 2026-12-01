@@ -10,14 +10,16 @@ machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
         false -> false
     }
     machine scan(left: @[u8], right: @[u8]) -> bool
-    requires left.length == right.length {
+    requires left.length == right.length
+    terminates by left -> Slice::Length {
         transition left.length > 0u64 {
             true -> item(left, right),
             false -> true
         }
     }
     machine item(left: @[u8], right: @[u8]) -> bool
-    requires left.length == right.length && left.length > 0u64 {
+    requires left.length == right.length && left.length > 0u64
+    terminates by left -> Slice::Length {
         transition left[0u64] == right[0u64] {
             true -> scan(@left[1u64..], @right[1u64..]),
             false -> false
@@ -27,7 +29,7 @@ machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
 machine require_true(value: bool) crashes? Trap {
     transition value { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 
 machine same_field(left: @|reflect|::FieldInfo, right: @|reflect|::FieldInfo) -> bool {
@@ -51,7 +53,7 @@ machine check_account<'graph>(fields: @|reflect|::FieldCollection<'graph>, balan
         |option|::Optional::Some { value as active } -> second(fields, balance, @active),
         |option|::Optional::None -> missing()
     }
-    machine second(fields: @|reflect|::FieldCollection<'graph>, balance: @|reflect|::FieldInfo, active: @|reflect|::FieldInfo) {
+    machine second(fields: @|reflect|::FieldCollection<'graph>, balance: @|reflect|::FieldInfo, active: @|reflect|::FieldInfo) crashes? Trap {
         require_true(equal_bytes(active.name, "active") && active.declaration_position == 0u64 && active.stable_number == 8u64);
         let next: |option|::Optional<|reflect|::FieldInfo<'graph>> = |reflect|::fields_get(fields, 1u64);
         transition next {
@@ -59,7 +61,7 @@ machine check_account<'graph>(fields: @|reflect|::FieldCollection<'graph>, balan
             |option|::Optional::None -> missing()
         }
     }
-    machine compare(fields: @|reflect|::FieldCollection<'graph>, balance: @|reflect|::FieldInfo, entry: @|reflect|::FieldInfo) {
+    machine compare(fields: @|reflect|::FieldCollection<'graph>, balance: @|reflect|::FieldInfo, entry: @|reflect|::FieldInfo) crashes? Trap {
         require_true(equal_bytes(entry.name, "balance") && entry.declaration_position == 1u64
             && entry.has_stable_number && entry.stable_number == 3u64
             && entry.source_revision.length > 0u64 && entry.owner_application.length > 0u64);
@@ -67,7 +69,7 @@ machine check_account<'graph>(fields: @|reflect|::FieldCollection<'graph>, balan
         let past: |option|::Optional<|reflect|::FieldInfo<'graph>> = |reflect|::fields_get(fields, 2u64);
         require_true(past in |option|::Optional::None);
     }
-    machine missing() { crash Trap; }
+    machine missing() crashes Trap { crash Trap; }
 }
 
 machine check_empty<'graph>(fields: @|reflect|::FieldCollection<'graph>) crashes? Trap {
@@ -80,11 +82,11 @@ machine ledger_schema<Balance>() -> |reflect|::TypeSchema {
     |reflect|::schema::<Ledger<Balance>>()
 }
 
-machine ledger_balance<Balance>() -> |reflect|::FieldInfo {
+machine ledger_balance<Balance>() -> |reflect|::FieldInfo crashes? Trap {
     |reflect|::field(Ledger::<Balance>::balance)
 }
 
-machine optional_value<Payload>() -> |reflect|::FieldInfo {
+machine optional_value<Payload>() -> |reflect|::FieldInfo crashes? Trap {
     |reflect|::field(|option|::Optional::<Payload>::Some::value)
 }
 

@@ -180,6 +180,8 @@ pub(super) enum Step {
         element: StructuralTypeId,
         selector: ValueId,
         fixed: Option<u64>,
+        collection_place: ExactPlaceId,
+        contract: usize,
     },
     Field {
         owner: StructuralTypeId,

@@ -194,6 +194,7 @@ pub(super) fn expression_contains(
             .struct_fields(literal.fields)
             .iter()
             .any(|field| contains(field.value)),
+        ExpressionNode::RequirementBinding(binding) => contains(binding.machine),
         ExpressionNode::Unary(unary) => contains(unary.operand),
         ExpressionNode::Boolean(_)
         | ExpressionNode::Float(_)

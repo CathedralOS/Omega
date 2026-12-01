@@ -33,6 +33,7 @@ fn resolve_hosted_program<Context>(
     let (context, entry, imports) = encoded.into_parts();
     let invalid = || {
         Diagnostic::error("hosted entry has a misaligned, overlapping or unresolved fixup field")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
     };
     let mut previous_end = 0;
     for fixup in &entry.fixups {
@@ -73,19 +74,22 @@ fn resolve_physical_program<Context>(
     switch.validate_bridge(&bridge)?;
     let mut previous_end = 0;
     for (_, fixup) in switch.fixups.iter() {
-        let end = fixup
-            .field
-            .checked_add(4)
-            .ok_or_else(|| Diagnostic::error("physical stack switch fixup overflows"))?;
+        let end = fixup.field.checked_add(4).ok_or_else(|| {
+            Diagnostic::error("physical stack switch fixup overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
+        })?;
         if fixup.field < previous_end || switch.bytes.get(fixup.field..end) != Some(&[0; 4]) {
             return Err(Diagnostic::error(
                 "physical stack switch fixup is outside the unresolved instruction field",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed));
         }
         previous_end = end;
     }
-    let bridge = crate::entry_layout::resolve_native_entry_bridge(bridge)
-        .map_err(|error| Diagnostic::error(error.to_string()))?;
+    let bridge = crate::entry_layout::resolve_native_entry_bridge(bridge).map_err(|error| {
+        Diagnostic::error(error.to_string())
+            .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
+    })?;
     Ok(ResolvedPhysicalProgram::from_resolution(
         RESOLVER, context, bridge, switch,
     ))

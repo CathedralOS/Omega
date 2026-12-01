@@ -1,7 +1,7 @@
 data Command { case None; case Move(dx: i32); }
 CommandEquality satisfies Equatable<Command> { }
 data Main { cmd: Command; }
-machine Main::main(main: @mutable Main) {
+machine main(main: @mutable Main) {
     main.cmd = Command::Move { dx: 7 };
     let mutable hit: bool = main.cmd == Command::None;
     transition (main.cmd != Command::None) {
@@ -25,5 +25,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

@@ -20,5 +20,5 @@ const OBSERVED: bool = witness();
 machine main() crashes? Trap {
     transition OBSERVED { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }

@@ -161,7 +161,6 @@ pub(crate) fn lower_selected_module(
             .map(|(_, candidate)| candidate.clone())
             .collect(),
         callables: module.execution.callables.clone(),
-        dynamic_dispatch: module.execution.dynamic_dispatch.clone(),
         identities: module.identities.clone(),
         functions,
     })

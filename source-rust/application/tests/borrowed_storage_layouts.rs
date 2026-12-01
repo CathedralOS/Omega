@@ -64,7 +64,7 @@ public boundary trait ReadCell {
 Reader satisfies ReadCell {
     machine word(cell: @Cell) -> u32 { cell.word }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell = Cell { prefix: 7, word: 11, suffix: 13 };
     let value: u32 = ReadCell::word(@cell);
     transition value == 11 {
@@ -72,7 +72,7 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 ";
     let scratch = project::stage(
@@ -270,4 +270,397 @@ public machine inspect(table: @|tables|::EfiSystemTable) -> u8 {{
         report.contains("reference formation changes its captured referent type"),
         "{report}"
     );
+}
+
+#[test]
+fn exclusive_total_storage_views_agree_in_native_and_psi_and_refuse_invalid_cases() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+    let target = TargetProfile::host();
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "exclusive_storage_views" };
+    Build::bind(builder, TARGET::ProgramEntry, |app|::main);
+}
+"#
+    .replace("TARGET", target.target_name());
+    let valid_source = r#"data Original { value: u32; }
+data Viewed { value: u32; }
+machine store_write(view: @write Viewed) { view.value = 73; }
+machine store_mut(view: @mutable Viewed) {
+    let current: u32 = view.value;
+    transition current < 100 {
+        true -> bump(view, current),
+        _ -> done()
+    }
+    machine bump(target: @mutable Viewed, current: u32) requires current < 100 {
+        target.value = current + 5;
+    }
+    machine done() {}
+}
+machine overwrite_direct(storage: @write Original) { store_write(storage as @write Viewed); }
+machine update_local(storage: @mutable Original) {
+    let view: @mutable Viewed = storage as @mutable Viewed;
+    store_mut(view);
+}
+machine main() crashes? Trap {
+    let mutable original: Original = Original { value: 0 };
+    overwrite_direct(@write original);
+    update_local(@mutable original);
+    transition original.value == 78 { true -> done(), _ -> bad() }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let scratch = project::stage(
+        "exclusive-total-storage-views",
+        &[("main.omg", valid_source), ("build.omg", &build)],
+    );
+    let run = |args: &[&str]| {
+        project::observe_command(
+            std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+                .current_dir(scratch.path())
+                .env("OMEGA_LIBRARY_ROOT", &library)
+                .args(args),
+        )
+    };
+    let psi = run(&["run", "build.omg"]);
+    assert!(
+        psi.status.success(),
+        "Psi run failed: {}",
+        String::from_utf8_lossy(&psi.stderr)
+    );
+    let native = project::build_and_run(scratch.path(), &["build.omg"]);
+    assert!(
+        native.status.success(),
+        "native run failed: {}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(psi.stdout, native.stdout);
+
+    let cases = [
+        (
+            "widen_write_to_mutable",
+            r#"data Original { value: u32; }
+data Viewed { value: u32; }
+machine store(view: @mutable Viewed) { view.value = 73; }
+machine overwrite(storage: @write Original) { store(storage as @mutable Viewed); }
+machine main() {
+    let mutable original: Original = Original { value: 0 };
+    overwrite(@write original);
+}
+"#,
+            "grants write-only access only",
+        ),
+        (
+            "non_total_source_requires",
+            r#"data NonNeg
+requires self.value >= 0,
+{ value: i32; }
+data Raw { value: u32; }
+machine overwrite(storage: @write NonNeg) {
+    let view: @write Raw = storage as @write Raw;
+    view.value = 1;
+}
+machine main() {
+    let mutable item: NonNeg = NonNeg { value: 0 };
+    overwrite(@write item);
+}
+"#,
+            "writable reference view cannot preserve the source's validity",
+        ),
+        (
+            "shared_non_total_target_requires",
+            r#"data Raw { value: u32; }
+data NonNeg
+requires self.value >= 0,
+{ value: i32; }
+machine observe(storage: @Raw) -> i32 {
+    let view: @NonNeg = storage as @NonNeg;
+    view.value
+}
+machine main() {
+    let raw: Raw = Raw { value: 0 };
+    _ = observe(@raw);
+}
+"#,
+            "reference view requires target validity not established by its source bits",
+        ),
+        (
+            "non_total_target_bool_field",
+            r#"data Raw { value: u8; }
+data Flag { value: bool; }
+machine overwrite(storage: @mutable Raw) {
+    let view: @mutable Flag = storage as @mutable Flag;
+    view.value = true;
+}
+machine main() {
+    let mutable raw: Raw = Raw { value: 0 };
+    overwrite(@mutable raw);
+}
+"#,
+            "reference view requires target validity not established by its source bits",
+        ),
+    ];
+    for (name, source, expected_fragment) in cases {
+        std::fs::write(scratch.path().join("main.omg"), source).unwrap();
+        let checked = run(&["--check", "build.omg"]);
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr),
+        );
+        assert!(
+            !checked.status.success(),
+            "case `{name}` unexpectedly passed:\n{report}"
+        );
+        assert!(
+            report.contains(expected_fragment),
+            "case `{name}` missing `{expected_fragment}` in:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn scalar_recast_parent_restoration_agrees_in_native_and_psi_and_refuses_invalid_bits() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+    let target = TargetProfile::host();
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "recast_parent_restoration" };
+    Build::bind(builder, TARGET::ProgramEntry, |app|::main);
+}
+"#
+    .replace("TARGET", target.target_name());
+    let valid_source = r#"public data Pair [copy]
+requires self.start >= 0 && self.start <= self.end,
+{
+    before: u32;
+    start: i32;
+    end: i32;
+    after: u32;
+}
+machine retain_view<'storage>(view: @'storage mutable u32) -> @'storage mutable u32 { view }
+machine restore(view: @mutable u32, replacement: u32)
+ensures $view == replacement,
+{ $view = 0xFFFFFFFFu32; $view = replacement; }
+public machine inspect(pair: @mutable Pair) {
+    let replacement: u32 = 0u32;
+    let formed: @mutable u32 = @mutable pair.start as @mutable u32;
+    let view: @mutable u32 = retain_view(formed);
+    restore(view, replacement);
+    pair.end = 10;
+}
+public machine inspect_direct(pair: @mutable Pair) {
+    let view: @mutable u32 = @mutable pair.start as @mutable u32;
+    $view = 4u32;
+    pair.end = 10;
+}
+machine main() crashes? Trap {
+    let mutable first: Pair = Pair { before: 0x13579BDF, start: 3, end: 10, after: 0x2468ACE0 };
+    inspect(@mutable first);
+    let mutable second: Pair = Pair { before: 0x13579BDF, start: 5, end: 10, after: 0x2468ACE0 };
+    inspect_direct(@mutable second);
+    transition first.start == 0 && first.end == 10
+        && second.start == 4 && second.end == 10
+        && first.before == 0x13579BDF && first.after == 0x2468ACE0
+        && second.before == 0x13579BDF && second.after == 0x2468ACE0 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let scratch = project::stage(
+        "scalar-recast-parent-restoration",
+        &[("main.omg", valid_source), ("build.omg", &build)],
+    );
+    let run = |args: &[&str]| {
+        project::observe_command(
+            std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+                .current_dir(scratch.path())
+                .env("OMEGA_LIBRARY_ROOT", &library)
+                .args(args),
+        )
+    };
+    let psi = run(&["run", "build.omg"]);
+    assert!(
+        psi.status.success(),
+        "Psi run failed: {}",
+        String::from_utf8_lossy(&psi.stderr)
+    );
+    let native = project::build_and_run(scratch.path(), &["build.omg"]);
+    assert!(
+        native.status.success(),
+        "native run failed: {}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(psi.stdout, native.stdout);
+
+    let negative_cases = [
+        (
+            "sign_bit_overflows_i32_nonneg",
+            "0xFFFFFFFFu32",
+            "cannot prove requires clause 1 of a data type",
+        ),
+        (
+            "in_range_u32_violates_start_le_end",
+            "20u32",
+            "cannot prove requires clause 1 of a data type",
+        ),
+    ];
+    for (name, replacement, expected_fragment) in negative_cases {
+        let source = format!(
+            r#"public data Pair [copy]
+requires self.start >= 0 && self.start <= self.end,
+{{
+    start: i32;
+    end: i32;
+}}
+machine restore(view: @mutable u32, replacement: u32)
+ensures $view == replacement,
+{{ $view = replacement; }}
+public machine inspect(pair: @mutable Pair) {{
+    let view: @mutable u32 = @mutable pair.start as @mutable u32;
+    restore(view, {replacement});
+    pair.end = 10;
+}}
+machine main() {{
+    let mutable pair: Pair = Pair {{ start: 3, end: 10 }};
+    inspect(@mutable pair);
+}}
+"#
+        );
+        std::fs::write(scratch.path().join("main.omg"), source).unwrap();
+        let checked = run(&["--check", "build.omg"]);
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr),
+        );
+        assert!(
+            !checked.status.success(),
+            "case `{name}` unexpectedly passed:\n{report}"
+        );
+        assert!(
+            report.contains(expected_fragment),
+            "case `{name}` missing `{expected_fragment}` in:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn deferred_establishment_on_exclusive_storage_cast_agrees_and_enforces_window() {
+    let library = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../source/library");
+    let target = TargetProfile::host();
+    let build = r#"use main.omg as app;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "deferred_recast_establishment" };
+    Build::bind(builder, TARGET::ProgramEntry, |app|::main);
+}
+"#
+    .replace("TARGET", target.target_name());
+    let valid_source = r#"data Raw [copy] { value: u32; }
+data NonNeg [copy]
+requires self.value >= 0,
+{ value: i32; }
+machine read_nonneg(view: @NonNeg) -> i32 { view.value }
+machine establish_and_use(storage: @mutable Raw) -> i32 {
+    let view: @mutable NonNeg = storage as @mutable NonNeg;
+    view.value = 7;
+    read_nonneg(view)
+}
+machine main() crashes? Trap {
+    let mutable raw: Raw = Raw { value: 0xFFFFFFFFu32 };
+    let observed: i32 = establish_and_use(@mutable raw);
+    transition observed == 7 && raw.value == 7u32 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+"#;
+    let scratch = project::stage(
+        "deferred-recast-establishment",
+        &[("main.omg", valid_source), ("build.omg", &build)],
+    );
+    let run = |args: &[&str]| {
+        project::observe_command(
+            std::process::Command::new(env!("CARGO_BIN_EXE_omega"))
+                .current_dir(scratch.path())
+                .env("OMEGA_LIBRARY_ROOT", &library)
+                .args(args),
+        )
+    };
+    let psi = run(&["run", "build.omg"]);
+    assert!(
+        psi.status.success(),
+        "Psi run failed: {}",
+        String::from_utf8_lossy(&psi.stderr)
+    );
+    let native = project::build_and_run(scratch.path(), &["build.omg"]);
+    assert!(
+        native.status.success(),
+        "native run failed: {}",
+        String::from_utf8_lossy(&native.stderr)
+    );
+    assert_eq!(psi.stdout, native.stdout);
+
+    let negative_cases = [
+        (
+            "consume_before_establishment",
+            r#"data Raw [copy] { value: u32; }
+data NonNeg [copy]
+requires self.value >= 0,
+{ value: i32; }
+machine read_nonneg(view: @NonNeg) -> i32 { view.value }
+machine bad_use(storage: @mutable Raw) -> i32 {
+    let view: @mutable NonNeg = storage as @mutable NonNeg;
+    read_nonneg(view)
+}
+machine main() {
+    let mutable raw: Raw = Raw { value: 0xFFFFFFFFu32 };
+    _ = bad_use(@mutable raw);
+}
+"#,
+            "is used before its requires holds",
+        ),
+        (
+            "write_negative_value_leaves_window_open",
+            r#"data Raw [copy] { value: u32; }
+data NonNeg [copy]
+requires self.value >= 0,
+{ value: i32; }
+machine read_nonneg(view: @NonNeg) -> i32 { view.value }
+machine bad_write(storage: @mutable Raw) -> i32 {
+    let view: @mutable NonNeg = storage as @mutable NonNeg;
+    view.value = -1;
+    read_nonneg(view)
+}
+machine main() {
+    let mutable raw: Raw = Raw { value: 0u32 };
+    _ = bad_write(@mutable raw);
+}
+"#,
+            "cannot prove requires clause 1 of a data type",
+        ),
+    ];
+    for (name, source, expected_fragment) in negative_cases {
+        std::fs::write(scratch.path().join("main.omg"), source).unwrap();
+        let checked = run(&["--check", "build.omg"]);
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&checked.stdout),
+            String::from_utf8_lossy(&checked.stderr),
+        );
+        assert!(
+            !checked.status.success(),
+            "case `{name}` unexpectedly passed:\n{report}"
+        );
+        assert!(
+            report.contains(expected_fragment),
+            "case `{name}` missing `{expected_fragment}` in:\n{report}"
+        );
+    }
 }

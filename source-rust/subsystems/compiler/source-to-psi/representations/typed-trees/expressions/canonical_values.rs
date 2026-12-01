@@ -116,6 +116,48 @@ fn added(first: bool) -> CastForm {
     })
 }
 
+impl TypedTrees {
+    /// Resolve a canonical static-callable declaration identity back to its
+    /// unique source machine symbol.
+    pub fn resolve_static_callable_machine(
+        &self,
+        declaration: &str,
+    ) -> Option<symbols::SymbolHandle> {
+        let sources = source_admission::source_identity::toolchain_source_identities(
+            self.symbols.source_files(),
+        )
+        .ok()?;
+        let mut selected = self
+            .machines()
+            .iter()
+            .filter(|machine| declaration.contains(self.symbols.name(machine.symbol)))
+            .filter_map(|machine| {
+                let argument = crate::source_state::expression::StaticMachineArgument {
+                    symbol: machine.symbol,
+                    ..Default::default()
+                };
+                (self
+                    .canonical_callable_selection_value(
+                        &argument,
+                        crate::source_state::static_applications::StaticMachineApplicationHandle::invalid(),
+                        None,
+                        &sources,
+                    )
+                    .ok()?
+                    == DecodedCanonicalConstValue::StaticCallable {
+                        declaration: declaration.to_owned(),
+                        application: None,
+                        requirement: None,
+                    })
+                .then_some(machine.symbol)
+            });
+        let (Some(machine), None) = (selected.next(), selected.next()) else {
+            return None;
+        };
+        Some(machine)
+    }
+}
+
 /// A named machine selection is the one source machine whose canonical
 /// callable identity is the evaluated one. The selection is materialized
 /// under the declared carrier, whose reader checks its callable refinement.
@@ -123,46 +165,50 @@ fn materialize_static_callable(
     program: &TypedTrees,
     declared_type: TypeReferenceHandle,
     declaration: &str,
+    requirement_identity: Option<&str>,
 ) -> Option<ExpressionNode> {
-    let sources = source_admission::source_identity::toolchain_source_identities(
-        program.symbols.source_files(),
-    )
-    .ok()?;
-    let mut selected = program
-        .machines()
-        .iter()
-        .filter(|machine| declaration.contains(program.symbols.name(machine.symbol)))
-        .filter_map(|machine| {
-            let argument = crate::source_state::expression::StaticMachineArgument {
-                symbol: machine.symbol,
-                ..Default::default()
+    let machine_symbol = program.resolve_static_callable_machine(declaration)?;
+    let (conformance, requirement) = match requirement_identity {
+        Some(expected_identity) => {
+            let unwrapped = program.unwrapped_type_reference(declared_type)?;
+            let TypeReferenceNode::Callable { contract } = program.type_reference_node(unwrapped)
+            else {
+                return None;
             };
-            (program
-                .canonical_callable_selection_value(
-                    &argument,
-                    crate::source_state::static_applications::StaticMachineApplicationHandle::invalid(),
-                    None,
-                    &sources,
-                )
-                .ok()?
-                == DecodedCanonicalConstValue::StaticCallable {
-                    declaration: declaration.to_owned(),
-                    application: None,
-                    requirement: None,
-                })
-            .then_some(argument)
-        });
-    let (Some(selected), None) = (selected.next(), selected.next()) else {
-        return None;
+            let expected = program
+                .runtime_callable_contract(*contract)
+                .signature
+                .symbol;
+            let (owner, signature) = program.trait_machine_signature(expected)?;
+            if program.trait_requirement_callable_identity_text(owner, signature)
+                != expected_identity
+            {
+                return None;
+            }
+            let conformance = program
+                .owned_conformance_realization(machine_symbol)
+                .filter(|(_, row)| row.requirement == expected)
+                .map_or(symbols::SymbolHandle::invalid(), |(origin, _)| {
+                    origin.symbol
+                });
+            (conformance, expected)
+        }
+        None => (
+            symbols::SymbolHandle::invalid(),
+            symbols::SymbolHandle::invalid(),
+        ),
     };
     Some(ExpressionNode::MachineValue(
         crate::source_state::callable_values::MachineValue {
             type_reference: declared_type,
-            selected,
+            selected: crate::source_state::expression::StaticMachineArgument {
+                symbol: machine_symbol,
+                ..Default::default()
+            },
             application:
                 crate::source_state::static_applications::StaticMachineApplicationHandle::invalid(),
-            conformance: symbols::SymbolHandle::invalid(),
-            requirement: symbols::SymbolHandle::invalid(),
+            conformance,
+            requirement,
         },
     ))
 }
@@ -177,8 +223,8 @@ fn materialize_carrier(
         DecodedCanonicalConstValue::StaticCallable {
             declaration,
             application: None,
-            requirement: None,
-        } => materialize_static_callable(program, carrier, declaration),
+            requirement,
+        } => materialize_static_callable(program, carrier, declaration, requirement.as_deref()),
         DecodedCanonicalConstValue::StaticCallable { .. } => None,
         DecodedCanonicalConstValue::Float { format, bits } => {
             (float_format(program, carrier)? == *format).then_some(())?;
@@ -246,6 +292,10 @@ fn aggregate_declaration<'a>(
     // the literal names that record and is applied at the storage type.
     if let Some(storage) = program.layout_storage_arguments(carrier) {
         let declaration = program.closed_data_definition(storage.semantic_type)?;
+        return (declaration.symbol.is_valid() && declaration.name.as_str() == type_name)
+            .then_some(declaration);
+    }
+    if let Some(declaration) = program.closed_data_definition(carrier) {
         return (declaration.symbol.is_valid() && declaration.name.as_str() == type_name)
             .then_some(declaration);
     }

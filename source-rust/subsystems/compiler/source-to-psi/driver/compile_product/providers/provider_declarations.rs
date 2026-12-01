@@ -3,6 +3,9 @@
 mod record;
 mod requests;
 mod retained;
+pub(crate) use record::{
+    evaluate_computed_provider_constants, evaluate_provider_request_constants,
+};
 pub(crate) use retained::{capture_provider_selection, rejoin_in_scope, rejoin_provider_defaults};
 #[cfg(test)]
 mod tests;

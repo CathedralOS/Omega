@@ -32,17 +32,21 @@ pub fn prepare_filesystem_scope(
     build_snapshot: Option<&crate::BuildSnapshotRequest>,
 ) -> Result<BuildMachineFilesystemScope, Vec<Diagnostic>> {
     if package_inputs.is_some() && anonymous_source.is_some() {
-        return Err(vec![Diagnostic::error(
-            "Build scope cannot combine anonymous source custody with supplied package inputs",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "Build scope cannot combine anonymous source custody with supplied package inputs",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+        ]);
     }
     let anonymous_input = anonymous_source
         .map(|source| source.build_input())
         .transpose()
         .map_err(|reason| {
-            vec![Diagnostic::error(format!(
-                "could not bind acquired Build input: {reason}"
-            ))]
+            vec![
+                Diagnostic::error(format!("could not bind acquired Build input: {reason}"))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+            ]
         })?;
     let retained_input = package_inputs
         .and_then(|inputs| inputs.captured_source_input(inputs.root()))
@@ -88,9 +92,10 @@ pub fn prepare_filesystem_scope(
             .with_package_activation(inputs.root(), inputs.root_role());
     }
     if retained_input.is_some() && build_snapshot.is_none() {
-        return Err(vec![Diagnostic::error(
-            "captured Build source requires a selected filesystem inventory",
-        )]);
+        return Err(vec![
+            Diagnostic::error("captured Build source requires a selected filesystem inventory")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+        ]);
     }
     if let Some(build_snapshot) = build_snapshot {
         if build_machine_filesystem_scope.sponsor.is_none() {
@@ -107,16 +112,22 @@ pub fn prepare_filesystem_scope(
                     Ok(sponsor) => break sponsor,
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                     Err(error) => {
-                        return Err(vec![Diagnostic::error(format!(
-                            "could not create private build output staging: {error}"
-                        ))]);
+                        return Err(vec![
+                            Diagnostic::error(format!(
+                                "could not create private build output staging: {error}"
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::FilesystemScopeInvalid,
+                            ),
+                        ]);
                     }
                 }
             };
             let canonical_root = sponsor.session_root().map_err(|error| {
-                vec![Diagnostic::error(format!(
-                    "could not bind build output staging: {error}"
-                ))]
+                vec![
+                    Diagnostic::error(format!("could not bind build output staging: {error}"))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+                ]
             })?;
             build_machine_filesystem_scope.build_dir = canonical_root.join("output");
             build_machine_filesystem_scope.admitted_build_dir_key =
@@ -130,17 +141,22 @@ pub fn prepare_filesystem_scope(
                     let Some(inputs) = package_inputs else {
                         return Err(vec![Diagnostic::error(
                             "a package-inventory build snapshot requires package source custody; a standalone build must declare an explicit source capture request",
-                        )]);
+                        ).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)]);
                     };
                     if inputs.canonical_source_metadata(inputs.root()).is_none() {
                         return Err(vec![Diagnostic::error(
                             "a package-inventory build snapshot requires compiler-validated canonical Source metadata",
-                        )]);
+                        ).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)]);
                     }
                     crate::capture_package_source_input(&source_root).map_err(|reason| {
-                        vec![Diagnostic::error(format!(
-                            "could not capture the build source snapshot: {reason}"
-                        ))]
+                        vec![
+                            Diagnostic::error(format!(
+                                "could not capture the build source snapshot: {reason}"
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::FilesystemScopeInvalid,
+                            ),
+                        ]
                     })?
                 }
             },
@@ -161,9 +177,17 @@ pub fn prepare_filesystem_scope(
                                 .map(|bytes| (bytes, crate::BuildSourceCaptureObligation::Required))
                         })
                         .collect::<Result<Vec<_>, _>>()
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?;
-                    inferred = crate::BuildSourceCaptureRequest::new(entries)
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                        .map_err(|reason| {
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::BuildRefusalKind::FilesystemScopeInvalid,
+                            )]
+                        })?;
+                    inferred =
+                        crate::BuildSourceCaptureRequest::new(entries).map_err(|reason| {
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::BuildRefusalKind::FilesystemScopeInvalid,
+                            )]
+                        })?;
                     &inferred
                 };
                 let captured = if let Some(complete) = retained_input {
@@ -180,9 +204,12 @@ pub fn prepare_filesystem_scope(
                     )
                 };
                 captured.map_err(|reason| {
-                    vec![Diagnostic::error(format!(
-                        "could not capture the build source snapshot: {reason}"
-                    ))]
+                    vec![
+                        Diagnostic::error(format!(
+                            "could not capture the build source snapshot: {reason}"
+                        ))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+                    ]
                 })?
             }
         };
@@ -198,7 +225,7 @@ pub fn prepare_filesystem_scope(
                             crate::capture_package_source_input(&source_root).map_err(|reason| {
                                 vec![Diagnostic::error(format!(
                                     "could not validate the scoped package source snapshot: {reason}"
-                                ))]
+                                )).with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid)]
                             })?;
                         &physical_complete
                     }
@@ -210,6 +237,8 @@ pub fn prepare_filesystem_scope(
             }
             .with_required_outputs(build_snapshot.required_outputs().iter().cloned())?;
         build_machine_filesystem_scope.directories = build_snapshot.directories().clone();
+        build_machine_filesystem_scope.delegated_filesystem =
+            build_snapshot.delegated_filesystem().cloned();
         build_machine_filesystem_scope.product_source_directory = build_snapshot
             .product_source_directory()
             .map(<[u8]>::to_vec);
@@ -236,16 +265,22 @@ fn required_source_members(
             None => path.canonicalize(),
         }
         .map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "could not resolve required source member {}: {error}",
-                path.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "could not resolve required source member {}: {error}",
+                    path.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+            ]
         })?;
         let relative = resolved.strip_prefix(root).map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "required source member {} is outside its captured root: {error}",
-                path.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "required source member {} is outside its captured root: {error}",
+                    path.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::FilesystemScopeInvalid),
+            ]
         })?;
         required_members.insert(relative.to_path_buf());
     }

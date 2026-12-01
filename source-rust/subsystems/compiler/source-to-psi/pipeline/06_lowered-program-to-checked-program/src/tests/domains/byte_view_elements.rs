@@ -1818,7 +1818,7 @@ fn a_match_arm_naming_the_backing_length_leaves_the_last_byte_unproved() {
         };
         assert!(
             unproved.iter().any(|row| {
-                matches!(row.kind, ObligationKind::OperationSafety { .. })
+                matches!(row.kind, ObligationKind::CollectionRequirement { .. })
                     && row.cause == UnprovedCause::NoDerivation
                     && row.statement.contains("machine `last_byte`")
             }),
@@ -2159,7 +2159,7 @@ machine entry() -> u32 {
     let verdict = check(&missing);
     assert!(
         matches!(verdict, Ok(RouteVerdict::Rejected { ref unproved, .. })
-        if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::OperationSafety { .. }))),
+        if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::CollectionRequirement { .. }))),
         "the record copy still owes its exact index bound: {verdict:?}"
     );
     let moving = source.replace("Cell [copy]", "Cell");

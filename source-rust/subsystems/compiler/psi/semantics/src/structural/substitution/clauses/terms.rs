@@ -158,8 +158,8 @@ pub(super) fn bound_mathematical<Error: From<&'static str>>(
                 IntegerMathTerm::MathValue { source_type, value } => {
                     embedded(bindings.value(value, ScalarType::Integer(source_type))?)?
                 }
-                IntegerMathTerm::Embed(scalar) => {
-                    embedded(bound_term(&scalar, bindings, computation_names)?)?
+                IntegerMathTerm::Embed(ref scalar) => {
+                    embedded(bound_term(scalar, bindings, computation_names)?)?
                 }
                 mut term => {
                     // Clone the tree once, then move every owned operand once.

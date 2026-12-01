@@ -1,7 +1,7 @@
 # Retained array fields in original nested backing
 
 Parents: Build-owned target selection, **BUILD-OWNED-NATIVE-BINDINGS**,
-and [NORMALIZED-ABI-LOWERING](../../../../../../TASKS.md); continuation of
+and normalized ABI lowering (completed); continuation of
 [the nested record fact](../README.md).
 
 Completion consumes Pending and returns the original nested array Buffer with its declared ResidentValue and MarkerValue predicates restored, permitting exact subtraction; C writes the middle cell to 73 while marker 91, neighbors 305419896 and 1515863100, and the earlier copy 37 stay unchanged.

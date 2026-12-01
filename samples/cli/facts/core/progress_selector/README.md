@@ -1,6 +1,6 @@
 # Finite progress subjects through selected operands
 
-Requirement: `TERMINATION-RANKING-CHECKS` / TPR6 preserves every possible exact
+Requirement: TPR6 preserves every possible exact
 progress subject when a reference is selected, passed to a call or transferred
 to another state. Build-owned selection for this row is described below.
 
@@ -71,7 +71,7 @@ additional layout/backend obligations keep their separate acceptance.
 
 ## Owned backing and additional descriptor boundaries
 
-The `TERMINATION-RANKING-CHECKS` / TPR6 continuation is in
+The TPR6 continuation is in
 [`owned_arrivals/`](owned_arrivals/local/main.omg). It copies the qualified tokens
 into separate local homes before selecting and transferring a reference. Its nine
 places are local, field, parameter, call result, match join, const name, nested
@@ -125,7 +125,7 @@ although they declare all four hosted entries, other-host execution remains
 unverified. This migration's new host results do not extend that evidence.
 Generic/dispatched helpers, arbitrary recursive arrivals, additional access
 modes, ranking and cyclic execution remain on the parent task. These finite
-productions do not close all of TPR6 or `TERMINATION-RANKING-CHECKS`.
+productions exercise the TPR6 selector slice of [termination](../../../../../wiki/spec/language/termination.md).
 
 ## Build-owned target-body migration
 

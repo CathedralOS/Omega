@@ -8,14 +8,14 @@ From this directory, publish the selected Build with the bundled library.
 omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
 ```
 
-The compiler built from `62c96cbbec870a07d107b719a0f1540f27ff3e9b` read 51 source files and published this fixture under semantic format marker 317 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `67f8c1e8b6dfe0e89482b29ea3acff510d856625c48c5775d6253a367d93ea29`. `OMEGA_LIBRARY_ROOT` selected `source/library` from `62c96cbbec870a07d107b719a0f1540f27ff3e9b`, tree `f8d477e493c6f6ef1c5da65fccdec48c1d0b7af0`.
+The compiler built from `3745cbd04eede` (with format 319 changes) read 49 source files and published this fixture under semantic format marker 319 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `b18ef15379d12f4cd6a3b1d0843261c5a492d61b5e6e48fe2f215e0397fa0082`. `OMEGA_LIBRARY_ROOT` selected `source/library` from `3745cbd04eede`.
 
-Format 317 removes retired target-family metadata (`source_target`, `authored_target`, `family_interface`, and `family_members`) from callable headers and proof-scope machine rows.
+Format 319 removes retired whole-trait dynamic dispatch section 25 (`dynamic_dispatch`) and operation tags `109` (`SelectImplementation`) and `110` (`CallDynamic`), leaving machine values and `some` packages as the sole dynamic dispatch representation.
 
 | Input or receipt | Digest |
 | --- | --- |
-| Canonical artifact manifest | `7d34bcceddb63ff7b699daee3981e6d1a7c44c1ae11f372f332cade1b89f3b56` |
-| Saved file SHA-256, 218167 bytes | `9f854cc90938865b1dc5d4ec5c6558a598cdbab7102d22511689bdd699f7613a` |
+| Canonical artifact manifest | `2bb270c7faf18f60aa86563ab317b354f16051b04968de86560591eb444a9f79` |
+| Saved file SHA-256, 226571 bytes | `c792a115959173213762d0b8bfa1c216906f4b6b51be2290466058e0e823a075` |
 | main.omg SHA-256 | `073768333496caabb3c28a753482d2888a9a527b0765f7f12941332eba6c8e58` |
 | build.omg SHA-256 | `95e9fe2fa4d640385511dfecef410202674234e1fd9181a02caaea77cc862e54` |
 | `source/library/system/targets/linux_x86_64/entry.omg` SHA-256 | `6cb0c25835eaa2cbebd60015e10f7c8c2b9e87b95ca691186ffefdc3b90e8993` |

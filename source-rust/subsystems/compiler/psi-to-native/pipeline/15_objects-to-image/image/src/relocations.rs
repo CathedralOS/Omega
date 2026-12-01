@@ -29,12 +29,13 @@ pub fn apply_relocations(
             if final_image_imports_symbol(image, relocation.symbol_handle) {
                 return Err(Diagnostic::error(format!(
                     "{output_name} cannot import `{symbol_name}` yet; use syscalls or add dynamic binding"
-                )));
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
             }
 
             return Err(Diagnostic::error(format!(
                 "{output_name} relocation references unknown symbol `{symbol_name}`"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         };
         let relocation_target = symbol_address
             .checked_add_signed(relocation.addend)
@@ -43,6 +44,7 @@ pub fn apply_relocations(
                     "{output_name} {isa} relocation target overflows after addend {}",
                     relocation.addend
                 ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             })?;
         if let Some(kind_architecture) = kind_architecture(relocation.kind)
             && kind_architecture != architecture
@@ -50,7 +52,8 @@ pub fn apply_relocations(
             return Err(Diagnostic::error(format!(
                 "{output_name} {isa} image received {} relocation",
                 architecture_name(kind_architecture)
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
 
         match relocation.kind {
@@ -59,7 +62,7 @@ pub fn apply_relocations(
                 let section_bytes = image.memory.initialized_section_mut(section).ok_or_else(|| {
                     Diagnostic::error(format!(
                         "{output_name} {isa} absolute relocation targets non-materialized section {section:?}"
-                    ))
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
                 })?;
                 patch_bytes::write_u64(section_bytes, relocation.offset, relocation_target, isa)?;
             }
@@ -69,6 +72,9 @@ pub fn apply_relocations(
                     Diagnostic::error(format!(
                         "{output_name} {isa} relative relocation has no section"
                     ))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
                 })?;
                 let relocation_address = section_address + relocation.offset as u64 + 4;
                 let delta = i128::from(relocation_target) - i128::from(relocation_address);
@@ -76,11 +82,14 @@ pub fn apply_relocations(
                     Diagnostic::error(format!(
                         "{output_name} {isa} relative relocation is out of range: {delta} byte(s)"
                     ))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
                 })?;
                 let section_bytes = image.memory.initialized_section_mut(section).ok_or_else(|| {
                     Diagnostic::error(format!(
                         "{output_name} {isa} relative relocation targets non-materialized section {section:?}"
-                    ))
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
                 })?;
                 patch_bytes::write_i32(section_bytes, relocation.offset, value, isa)?;
             }
@@ -140,22 +149,29 @@ pub fn validate_relative_relocation_target(
             (i64::from(immediate) * 4, 0)
         }
         _ => {
-            return Err(Diagnostic::error(
-                "entry body call has no relative target field",
-            ));
+            return Err(
+                Diagnostic::error("entry body call has no relative target field")
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ),
+            );
         }
     };
     let origin = section_address
-        .checked_add(
-            u64::try_from(field_offset)
-                .map_err(|_| Diagnostic::error("relative target field exceeds u64"))?,
-        )
+        .checked_add(u64::try_from(field_offset).map_err(|_| {
+            Diagnostic::error("relative target field exceeds u64")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?)
         .and_then(|address| address.checked_add(origin_bias))
-        .ok_or_else(|| Diagnostic::error("relative target origin overflows"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("relative target origin overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
     if origin.checked_add_signed(displacement) != Some(expected_target) {
         return Err(Diagnostic::error(
             "relative field does not resolve to its exact selected target",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     Ok(())
 }
@@ -217,7 +233,8 @@ fn require_text_relocation(
     } else {
         Err(Diagnostic::error(format!(
             "{output_name} {isa} instruction relocation targets non-text section {section:?}"
-        )))
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed))
     }
 }
 
@@ -235,7 +252,8 @@ fn patch_aarch64_adrp(
     if !(-(1 << 20)..(1 << 20)).contains(&page_delta) {
         return Err(Diagnostic::error(format!(
             "AArch64 ADRP relocation is out of range: {page_delta} page(s)"
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
 
     let immediate = (page_delta as u32) & 0x1f_ffff;
@@ -273,13 +291,15 @@ fn patch_aarch64_branch26(
     if byte_delta % 4 != 0 {
         return Err(Diagnostic::error(
             "AArch64 branch relocation target is not instruction-aligned",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
     let immediate = byte_delta / 4;
     if !(-(1 << 25)..(1 << 25)).contains(&immediate) {
         return Err(Diagnostic::error(format!(
             "AArch64 branch relocation is out of range: {immediate} instruction(s)"
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
 
     let mask = relocation_field_geometry(RelocationKind::Aarch64Branch26).mask as u32;

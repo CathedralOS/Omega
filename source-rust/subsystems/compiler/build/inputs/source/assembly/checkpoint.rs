@@ -42,9 +42,10 @@ impl DeferredProductSources {
         let mut checkpoint = self.checkpoint;
         checkpoint.join_product_inputs(package_inputs, timings, catalogue)?;
         let roots = checkpoint.product_roots.take().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "Product source continuation has already been consumed",
-            )]
+            vec![
+                Diagnostic::error("Product source continuation has already been consumed")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+            ]
         })?;
         checkpoint.assemble_sources(
             package_inputs,
@@ -164,6 +165,7 @@ fn seed_operand_files(
             .ok_or_else(|| {
                 vec![
                     Diagnostic::error("product operand lost its authored Build source")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid)
                         .with_source_span(span),
                 ]
             })?;
@@ -245,9 +247,14 @@ impl ImmutableSourceParseCheckpoint {
                     .cloned()
                     .map(|file| (choice, file))
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "selected Build source disappeared before package join",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "selected Build source disappeared before package join",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::SourceAssemblyInvalid,
+                            ),
+                        ]
                     })
             })
             .transpose()?;
@@ -281,9 +288,14 @@ impl ImmutableSourceParseCheckpoint {
                     .rejoined_source_id(&file)
                     .map(|id| choice.rejoined(id))
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "selected Build lost its package-join correspondence",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "selected Build lost its package-join correspondence",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::SourceAssemblyInvalid,
+                            ),
+                        ]
                     })
             })
             .transpose()?;
@@ -326,7 +338,10 @@ impl ImmutableSourceParseCheckpoint {
             .map_err(|errors| {
                 errors
                     .into_iter()
-                    .map(|error| Diagnostic::error(error.to_string()))
+                    .map(|error| {
+                        Diagnostic::error(error.to_string())
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid)
+                    })
                     .collect::<Vec<_>>()
             })?;
         Self::prepare(
@@ -411,9 +426,12 @@ impl ImmutableSourceParseCheckpoint {
             .selected_files()
             .map(|file| {
                 current.rejoined_source_id(file).ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "deferred Product source lost its executed Build correspondence",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "deferred Product source lost its executed Build correspondence",
+                        )
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+                    ]
                 })
             })
             .collect::<Result<HashSet<_>, _>>()?;
@@ -421,22 +439,26 @@ impl ImmutableSourceParseCheckpoint {
             .get(self.source_storage.syntax_trees.primary_source())
             .and_then(|file| current.rejoined_source_id(file))
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "deferred Product parser lost its primary source correspondence",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "deferred Product parser lost its primary source correspondence",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+                ]
             })?;
         if let Some(build) = self.build_source {
-            self.build_source = Some(
-                previous
-                    .get(build.source_id())
-                    .and_then(|file| current.rejoined_source_id(file))
-                    .map(|source_id| build.rejoined(source_id))
-                    .ok_or_else(|| {
-                        vec![Diagnostic::error(
+            self.build_source =
+                Some(
+                    previous
+                        .get(build.source_id())
+                        .and_then(|file| current.rejoined_source_id(file))
+                        .map(|source_id| build.rejoined(source_id))
+                        .ok_or_else(|| {
+                            vec![Diagnostic::error(
                             "deferred Product lost its authored Build source correspondence",
-                        )]
-                    })?,
-            );
+                        ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid)]
+                        })?,
+                );
         }
         let mut sources = current.clone();
         sources.retain_selected_sources(|file| selected.contains(&file.source_id));
@@ -492,9 +514,12 @@ impl ImmutableSourceParseCheckpoint {
             .as_deref()
             != self.package_source_inputs.as_deref()
         {
-            return Err(vec![Diagnostic::error(
-                "package source inputs do not match the immutable source checkpoint",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "package source inputs do not match the immutable source checkpoint",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceAssemblyInvalid),
+            ]);
         }
         if let Some(package_inputs) = package_inputs {
             package_inputs.validate_for_compilation(

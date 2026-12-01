@@ -5,11 +5,17 @@ use crate::source_state::expression::{CollectionMeasure, ExpressionNode, MemberS
 use crate::tests::boundary_calls::typed;
 
 fn members(text: &str) -> Vec<MemberSelection> {
-    typed(text)
+    let program = typed(text);
+    program
         .expression_table
         .expression_entries()
-        .filter_map(|(_, node)| match node {
-            ExpressionNode::Member(member) => Some(member.selection),
+        .filter_map(|(handle, node)| match node {
+            ExpressionNode::Member(member)
+                if program.expression_table.source_span(handle).source_id
+                    == source_text::SourceId(0) =>
+            {
+                Some(member.selection)
+            }
             _ => None,
         })
         .collect()
@@ -55,8 +61,13 @@ fn a_same_spelled_record_field_keeps_its_declaration() {
     let selections: Vec<_> = program
         .expression_table
         .expression_entries()
-        .filter_map(|(_, node)| match node {
-            ExpressionNode::Member(member) => Some(member.selection),
+        .filter_map(|(handle, node)| match node {
+            ExpressionNode::Member(member)
+                if program.expression_table.source_span(handle).source_id
+                    == source_text::SourceId(0) =>
+            {
+                Some(member.selection)
+            }
             _ => None,
         })
         .collect();
@@ -570,6 +581,17 @@ reaches Fill invokes Fill
     assert!(read < call && call < write);
     let expected_machine = machine.id;
     let expected_write = block.operations[write].id;
+    let expected_contract = elaboration
+        .tables
+        .machines
+        .get(expected_machine)
+        .unwrap()
+        .collection_contracts
+        .iter()
+        .find_map(|(id, row)| {
+            (row.site == terminal_psi::ExecutionSite::Operation(expected_write)).then_some(id)
+        })
+        .unwrap();
     let verdict = crate::tests::judge(Ok(elaboration)).unwrap();
     if let crate::tests::RouteVerdict::Rejected {
         formations,
@@ -593,9 +615,11 @@ reaches Fill invokes Fill
             unproved.iter().all(|failure| {
                 failure.machine == expected_machine
                     && failure.cause == crate::tests::UnprovedCause::NoDerivation
-                    && matches!(failure.kind,
-                    crate::tests::ObligationKind::OperationSafety { site }
-                    if site == terminal_psi::ExecutionSite::Operation(expected_write))
+                    && matches!(
+                        failure.kind,
+                        crate::tests::ObligationKind::CollectionRequirement { contract, .. }
+                        if contract == expected_contract
+                    )
             }),
             "only the actual post-call restore may lack its bounds: {unproved:?}"
         );

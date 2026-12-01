@@ -1,6 +1,7 @@
+use {omega}/build/filesystem.omg as fs;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "invalid_output_fail" };
     Build::artifact_only(builder);
-    let obligation: RequiredOutput = BuildOutput::require(@mutable builder.output, "out.bin");
-    BuildOutput::fail(@mutable builder.output, obligation, "deliberate failure probe");
+    let obligation: RequiredOutput = Build::require_artifact(builder, "out.bin");
+    Build::fail_artifact(builder, obligation, "deliberate failure probe");
 }

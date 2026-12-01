@@ -45,8 +45,8 @@ machine test_emit_mutable_flow(ts: @mutable |lex|::TokenStream, prog: @mutable |
 machine test_emit_void(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool terminates? {
     let src: [u8; 17] = "machine noop() {}";
     let ok: bool = compile_full(@src[..], ts, prog, mono, ir, cs, out);
-    // M21 frameless leaf: 0-byte prologue + 1-byte `ret` (0xC3) = 1 byte!
-    ok && out.ok && out.len == 1 && out.bytes[0] == 195
+    // M21 frameless leaf + zero-eax unit return: `xor eax, eax` (0x31 0xC0) + `ret` (0xC3) = 3 bytes!
+    ok && out.ok && out.len == 3 && out.bytes[0] == 49 && out.bytes[1] == 192 && out.bytes[2] == 195
 }
 
 machine test_emit_neg_refuses_unchecked(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> bool terminates? {

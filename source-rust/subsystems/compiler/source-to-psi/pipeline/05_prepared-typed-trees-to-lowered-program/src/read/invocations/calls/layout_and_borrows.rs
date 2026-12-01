@@ -71,6 +71,7 @@ impl<'t> Program<'t> {
             _ => false,
         };
         let mut first_element = None;
+        let mut first_element_contract = None;
         if let Some(ty @ ValueType::Record(record, _, _)) = place.result {
             if !reference && let Some((referent, _)) = self.reference_referent(id, ty)? {
                 reference = true;
@@ -82,6 +83,35 @@ impl<'t> Program<'t> {
                 };
             } else if query == StorageLocationQuery::Alignment {
                 first_element = self.alignment_view_element(id, record)?;
+                if let Some(elem) = first_element {
+                    use language_core::sealed_intrinsics::CollectionPrimitive;
+                    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+                    let u64_scalar = ScalarType::Integer(
+                        IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is valid"),
+                    );
+                    let (primitive, extent) = match self.data_type(id, record)?.shape {
+                        crate::body::StorageShape::ByteSequence(
+                            terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
+                        ) => (
+                            CollectionPrimitive::BorrowArray,
+                            Some(terminal_semantics::CollectionExtent::Fixed(capacity)),
+                        ),
+                        _ => (CollectionPrimitive::Borrow, None),
+                    };
+                    let target_symbol = self.sealed_collection_declaration(id, primitive)?;
+                    let elem_vt =
+                        self.storage_value_type(id, elem, crate::body::Qualification::NONE)?;
+                    first_element_contract = Some(Box::new(self.read_collection_contract(
+                        id,
+                        target_symbol,
+                        primitive,
+                        ty,
+                        Some(u64_scalar),
+                        Some(elem_vt),
+                        None,
+                        extent,
+                    )?));
+                }
             }
         }
         if query == StorageLocationQuery::Address && !reference {
@@ -134,6 +164,7 @@ impl<'t> Program<'t> {
                 place: Box::new(place),
                 home,
                 first_element,
+                first_element_contract,
             },
         })
     }
@@ -188,6 +219,120 @@ impl<'t> Program<'t> {
             call_context: None,
             kind: ExpressionKind::ScalarApplication { application },
             result: Some(ValueType::plain(scalar_type)),
+            source,
+        })
+    }
+
+    /// `code_layout::<SelectedMachine<Arguments>>()` creates an executable
+    /// demand on the exact closed machine application and returns its late
+    /// native `CodeLayout` record without invoking the body.
+    pub(in crate::read) fn native_code_layout_query(
+        &mut self,
+        id: MachineId,
+        handle: ExpressionHandle,
+        call: &TableCallExpression,
+        request: &crate::source_state::expression::NativeCodeLayoutRequest,
+        expected: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        if !call.arguments.is_empty()
+            || !call.evidence_arguments.is_empty()
+            || call.receiver.is_valid()
+        {
+            return unserved("code_layout requires no value, receiver, or evidence arguments");
+        }
+        if request.operand.application.is_some() {
+            return unserved("code_layout requires a closed executable machine application");
+        }
+        if !request.operand.symbol.is_valid()
+            || self
+                .typed
+                .machine_by_own_or_state_symbol(request.operand.symbol)
+                .is_none()
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "`code_layout` requires one exact executable machine application; data and proof-only declarations have no native realization",
+            ));
+        }
+        let target = self.call_target_symbol(id, request.operand.symbol)?;
+        self.visible_to(id, target)?;
+        let machine = self.machine(target)?;
+        let result_reference = self
+            .typed
+            .expression_table
+            .constructed_value_type_reference(handle);
+        if !result_reference.is_valid() {
+            return unserved("code_layout lost its canonical CodeLayout result type");
+        }
+        let result = match self.value_type(id, result_reference)? {
+            ValueType::Record(record, qualification, regions) => {
+                // `CodeLayout<'code>` points at immutable program code regions,
+                // so it satisfies any expected `'code` lifetime on the same
+                // carrier (mirroring quoted byte literals).
+                let regions = match expected {
+                    Some(ValueType::Record(expected_record, _, expected_regions))
+                        if expected_record == record
+                            && expected_regions != crate::body::Regions::NONE =>
+                    {
+                        expected_regions
+                    }
+                    _ if regions == crate::body::Regions::NONE => {
+                        let lifetime = self.fresh_region();
+                        self.intern_regions(vec![lifetime])
+                    }
+                    _ => regions,
+                };
+                ValueType::Record(record, qualification, regions)
+            }
+            other => other,
+        };
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::NativeCodeLayout { machine },
+            result: Some(result),
+            source,
+        })
+    }
+
+    /// `address_of::<SelectedMachine<Arguments>>()` creates an executable
+    /// demand on the exact closed machine application and exposes its runtime
+    /// entry address without invoking the body.
+    pub(in crate::read) fn machine_address_query(
+        &mut self,
+        id: MachineId,
+        operand: &crate::source_state::expression::StaticMachineArgument,
+        source: SourceOrigin,
+    ) -> Checked<Expression> {
+        let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
+        if operand.application.is_some() {
+            return unserved("address_of requires a closed executable machine application");
+        }
+        if !operand.symbol.is_valid()
+            || operand.const_literal.is_some()
+            || operand.evidence_projection.is_some()
+            || self
+                .typed
+                .machine_by_own_or_state_symbol(operand.symbol)
+                .is_none()
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "`address_of` requires one exact executable machine application; data and proof-only declarations have no executable address",
+            ));
+        }
+        let target = self.call_target_symbol(id, operand.symbol)?;
+        self.visible_to(id, target)?;
+        let machine = self.machine(target)?;
+        Ok(Expression {
+            call_context: None,
+            kind: ExpressionKind::MachineAddress { machine },
+            result: Some(ValueType::plain(semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::supported_address_representation(),
+            ))),
             source,
         })
     }

@@ -292,7 +292,7 @@ fn unclosed_nested_argument_lists_are_refused_without_exponential_rereading() {
         }),
     ];
     std::thread::Builder::new()
-        .stack_size(256 << 20)
+        .stack_size(2 * 1024 * 1024)
         .spawn(move || {
             for (name, shape) in shapes {
                 for depth in (4..=60).step_by(4) {

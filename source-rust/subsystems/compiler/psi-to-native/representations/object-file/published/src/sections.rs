@@ -9,7 +9,7 @@ use native_object::{
     ObjectPlan, ObjectSymbolHandle, RelocationPlan, SymbolKind, SymbolPlan, SymbolSection,
 };
 use semantic_vocabulary::MachineId;
-use terminal_psi::{TerminalCallableCatalog, TerminalDynamicDispatchCatalog};
+use terminal_psi::TerminalCallableCatalog;
 
 pub const BYTE_LITERAL_POOL_SYMBOL_NAME: &str = "omega_byte_literal_pool";
 pub const RETAINED_ENTRY_STORAGE_SYMBOL_NAME: &str = "omega_retained_entry_storage";
@@ -71,7 +71,6 @@ pub struct ObjectCodeDescriptor {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodeDescriptorSource {
-    ImplementationTable(u32),
     Machine(semantic_vocabulary::MachineDescriptorId),
 }
 
@@ -79,41 +78,15 @@ pub fn code_descriptor_address_source(
     address: &PlacedImageAddress,
 ) -> Option<CodeDescriptorSource> {
     address
-        .implementation_table()
-        .map(CodeDescriptorSource::ImplementationTable)
-        .or_else(|| {
-            address
-                .machine_descriptor()
-                .map(CodeDescriptorSource::Machine)
-        })
+        .machine_descriptor()
+        .map(CodeDescriptorSource::Machine)
 }
 
 pub fn code_descriptor_target_entries<'catalog>(
-    catalog: &'catalog TerminalDynamicDispatchCatalog,
     callables: &'catalog TerminalCallableCatalog,
     source: CodeDescriptorSource,
 ) -> Result<impl Iterator<Item = Option<MachineId>> + 'catalog, BodyObjectError> {
-    let (rows, single) = match source {
-        CodeDescriptorSource::ImplementationTable(table) => {
-            let table = catalog
-                .table(table)
-                .filter(|row| row.id == table)
-                .ok_or(BodyObjectError::Mismatch("code descriptor table is absent"))?;
-            let interface = catalog
-                .interface(table.interface)
-                .ok_or(BodyObjectError::Mismatch(
-                    "code descriptor table interface is absent",
-                ))?;
-            if table.rows.len() != interface.slots.len() {
-                return Err(BodyObjectError::Mismatch(
-                    "code descriptor table call shape changed",
-                ));
-            }
-            (
-                Some(table.rows.as_slice()),
-                table.rows.is_empty().then_some(None),
-            )
-        }
+    let single = match source {
         CodeDescriptorSource::Machine(descriptor) => {
             let selected = callables
                 .descriptor(descriptor)
@@ -123,10 +96,10 @@ pub fn code_descriptor_target_entries<'catalog>(
                     "machine descriptor has no retained contract",
                 ));
             }
-            (None, Some(Some(selected.machine)))
+            Some(selected.machine)
         }
     };
-    Ok(rows.into_iter().flatten().copied().chain(single))
+    Ok(std::iter::once(single))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

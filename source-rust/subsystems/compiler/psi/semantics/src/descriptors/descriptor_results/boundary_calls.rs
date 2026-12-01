@@ -43,12 +43,26 @@ pub fn boundary_call_preserves_descriptor_storage(
             d.execution,
             terminal_psi::CheckedBoundaryExecution::OwnedActivation(
                 language_core::sealed_intrinsics::ActivationOperation::Park
+                    | language_core::sealed_intrinsics::ActivationOperation::ParkShared
             )
         )
     }) {
         // A checked park moves the request and retains its shared anchor.
         // Neither the carrier's pointer nor the byte it names is rewritten.
         return checked_park_anchor(module, machine, operation, declaration).is_some();
+    }
+    if declaration.declaration.as_ref().is_some_and(|d| {
+        matches!(
+            d.execution,
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                    | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+            )
+        )
+    }) {
+        // Reading the published payload reference from a SuspensionLease never
+        // mutates the lease handle or its retained backing descriptor.
+        return true;
     }
     let result = match &operation.result {
         OperationResult::Unit => BoundaryCompletionResult::Unit,
@@ -103,10 +117,35 @@ pub fn boundary_call_write_effect(
     else {
         return ProviderWriteEffect::Opaque;
     };
-    if !completion_receipts.is_empty()
-        || !declaration.reference_outputs.is_empty()
+    if !declaration.reference_outputs.is_empty()
         || declaration.structural_parameters.len() != structural_arguments.len()
     {
+        return ProviderWriteEffect::Opaque;
+    }
+    // Pure compiler-supplied run-custody transfers (`retire_empty`, `split`,
+    // `merge`) carry erased content-transfer receipts after Stage 05 claim
+    // publication. They consume only owned runs, have no service reach, and
+    // perform descriptor arithmetic with no caller-storage writes.
+    let is_pure_run_custody = declaration.declaration.as_ref().is_some_and(|decl| {
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+        )
+    });
+    if is_pure_run_custody
+        && declaration.published_service_ceiling.is_empty()
+        && structural_arguments
+            .iter()
+            .zip(&declaration.structural_parameters)
+            .all(|(argument, parameter)| {
+                argument.access == StructuralAccess::Owned
+                    && parameter.access == StructuralAccess::Owned
+            })
+    {
+        return ProviderWriteEffect::None;
+    }
+    if !completion_receipts.is_empty() {
         return ProviderWriteEffect::Opaque;
     }
     let reach = declaration.published_service_ceiling.as_slice();
@@ -122,6 +161,17 @@ pub fn boundary_call_write_effect(
         if has_native_write {
             return ProviderWriteEffect::Opaque;
         }
+    }
+    if declaration.declaration.as_ref().is_some_and(|decl| {
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                    | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+            )
+        )
+    }) {
+        return ProviderWriteEffect::None;
     }
     let types = &module.types.structural_types;
     let is_access_view_execution = declaration
@@ -217,17 +267,6 @@ pub fn boundary_call_write_effect(
             }
             _ => {}
         }
-    }
-
-    let is_pure_run_custody = declaration.declaration.as_ref().is_some_and(|decl| {
-        matches!(
-            decl.execution,
-            terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
-                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
-        )
-    });
-    if is_pure_run_custody {
-        return ProviderWriteEffect::None;
     }
 
     let is_planned_access_lifecycle = declaration
@@ -431,29 +470,53 @@ pub(super) fn checked_park_anchor(
     else {
         return None;
     };
-    let [actual] = structural_arguments.as_slice() else {
+    let [actual, ..] = structural_arguments.as_slice() else {
         return None;
     };
-    let [formal] = boundary.structural_parameters.as_slice() else {
+    let [formal, ..] = boundary.structural_parameters.as_slice() else {
+        return None;
+    };
+    let execution = boundary.declaration.as_ref()?.execution;
+    let is_plain_park = execution
+        == terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::Park,
+        );
+    let is_lease_park = matches!(
+        execution,
+        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+            language_core::sealed_intrinsics::ActivationOperation::ParkShared
+                | language_core::sealed_intrinsics::ActivationOperation::ParkMutable
+        )
+    );
+    let expected_args = if is_plain_park {
+        1
+    } else if is_lease_park {
+        2
+    } else {
         return None;
     };
     if *selected != boundary.id
+        || structural_arguments.len() != expected_args
+        || boundary.structural_parameters.len() != expected_args
         || actual.access != StructuralAccess::Owned
         // Elaboration records consumption of the request's one root claim.
         // The ownership checker verifies its identity. It is not a write to
         // either the held reference or the slot to which it points.
         || !(completion_receipts.is_empty() || matches!(completion_receipts.as_slice(),
             [receipt] if receipt.argument_index == 0 && receipt.path.is_empty()))
-        || !matches!(
-            boundary.declaration.as_ref()?.execution,
-            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                language_core::sealed_intrinsics::ActivationOperation::Park
-            )
-        )
     {
         return None;
     }
-    let shape = crate::calls::owned_activation::park_shape(module, boundary).ok()?;
+    let shape = if is_plain_park {
+        crate::calls::owned_activation::park_shape(module, boundary).ok()?
+    } else {
+        let lease = crate::calls::owned_activation::lease_park_shape(module, boundary).ok()?;
+        crate::calls::owned_activation::ParkShape {
+            anchor: lease.anchor,
+            anchor_identity: lease.anchor_identity,
+            reply: lease.reply,
+        }
+    };
     let ty = crate::runtime_structural_path_tip(
         module.types.structural_types.iter(),
         machine.structural_place_type(actual.place)?,

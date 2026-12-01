@@ -184,4 +184,93 @@ impl TerminalCallableCatalog {
             .get(ordinal)
             .filter(|descriptor| descriptor.id == id)
     }
+
+    /// Whether a runtime callable value of contract `actual` may widen into
+    /// structural contract `destination` without rebinding. Only a structural
+    /// destination (`requirement.is_none()`) is eligible; a requirement-bound
+    /// destination always requires its exact route.
+    pub fn structural_widens_from(
+        &self,
+        destination: CallableContractId,
+        actual: CallableContractId,
+    ) -> bool {
+        if destination == actual {
+            return false;
+        }
+        let (Some(dst), Some(src)) = (self.contract(destination), self.contract(actual)) else {
+            return false;
+        };
+        if dst.requirement.is_some() {
+            return false;
+        }
+        let scalar_params_match = src.scalar_parameters.len() == dst.scalar_parameters.len()
+            && src
+                .scalar_parameters
+                .iter()
+                .zip(&dst.scalar_parameters)
+                .all(|(s, d)| s.value_type() == d.value_type());
+        let structural_params_match = src.structural_parameters.len()
+            == dst.structural_parameters.len()
+            && src
+                .structural_parameters
+                .iter()
+                .zip(&dst.structural_parameters)
+                .all(|(s, d)| {
+                    s.position == d.position
+                        && s.structural_type == d.structural_type
+                        && s.multiplicity == d.multiplicity
+                        && s.access == d.access
+                        && s.qualifications == d.qualifications
+                        && s.projected_qualifications == d.projected_qualifications
+                        && s.additional_input_qualifications == d.additional_input_qualifications
+                });
+        let proofs_match = src.proof.requires.is_empty()
+            && dst.proof.requires.is_empty()
+            && src.proof.source_checked_requires.is_empty()
+            && dst.proof.source_checked_requires.is_empty()
+            && src.proof.ensures.is_empty()
+            && dst.proof.ensures.is_empty()
+            && src.proof.outcome_specific_ensures.is_empty()
+            && dst.proof.outcome_specific_ensures.is_empty()
+            && src.proof.membership_requires.is_empty()
+            && dst.proof.membership_requires.is_empty()
+            && src.proof.membership_ensures.is_empty()
+            && dst.proof.membership_ensures.is_empty()
+            && src.proof.crash_routes == dst.proof.crash_routes
+            && src.proof.entry_claims.is_empty()
+            && dst.proof.entry_claims.is_empty()
+            && src.proof.content_entry_claims.is_empty()
+            && dst.proof.content_entry_claims.is_empty()
+            && src.proof.erased_scalar_formals.is_empty()
+            && dst.proof.erased_scalar_formals.is_empty()
+            && src.proof.erased_proof_formals.is_empty()
+            && dst.proof.erased_proof_formals.is_empty();
+        scalar_params_match
+            && src.parameter_order == dst.parameter_order
+            && structural_params_match
+            && src.result == dst.result
+            && src.proof_result == dst.proof_result
+            && src.entry_claim_paths == dst.entry_claim_paths
+            && src.result_claim_paths == dst.result_claim_paths
+            && src.result_reference_regions == dst.result_reference_regions
+            && proofs_match
+            && src.evidence_contract == dst.evidence_contract
+            && src
+                .envelope
+                .service_reach
+                .iter()
+                .all(|service| dst.envelope.service_reach.contains(service))
+            && src
+                .envelope
+                .invocations
+                .iter()
+                .all(|invocation| dst.envelope.invocations.contains(invocation))
+            && (!src.envelope.suspends || dst.envelope.suspends)
+            && (!src.envelope.blocks || dst.envelope.blocks)
+            && (src.envelope.termination == dst.envelope.termination
+                || matches!(
+                    dst.envelope.termination,
+                    TerminalCallableTermination::NotGuaranteed
+                ))
+    }
 }

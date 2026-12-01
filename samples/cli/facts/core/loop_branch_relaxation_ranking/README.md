@@ -81,7 +81,7 @@ the loop's own postcondition instead is rejected with
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` (`TASKS.md`)
 - **Ticket:** `5819b3f89f80429086463d3cec4a43e2`
 
 ### Specification and Lowering Layers

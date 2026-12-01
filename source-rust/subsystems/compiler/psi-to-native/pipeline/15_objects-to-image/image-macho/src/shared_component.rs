@@ -60,6 +60,7 @@ mod exports;
 
 fn invalid(reason: &str) -> Diagnostic {
     Diagnostic::error(format!("Mach-O shared component: {reason}"))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed)
 }
 
 fn selected_addresses(

@@ -24,7 +24,12 @@ pub fn derive_native_scope(
         adapters: binding.local_adapters(),
         callbacks: binding.callbacks(),
     })
-    .map_err(|reason| vec![diagnostics::Diagnostic::error(reason.to_string())])?;
+    .map_err(|reason| {
+        vec![
+            diagnostics::Diagnostic::error(reason.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+        ]
+    })?;
     binding
         .bind_target_reach(
             reach.emitted,
@@ -32,7 +37,12 @@ pub fn derive_native_scope(
             reach.assembly_returns,
             reach.prepared_workers,
         )
-        .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])
+        .map_err(|reason| {
+            vec![
+                diagnostics::Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ExecutionScopeInvalid),
+            ]
+        })
 }
 
 /// Sources of native calls for one checked proposal and entry.
@@ -195,15 +205,6 @@ impl TargetReach {
         }
         let mut visited = vec![false; module.machines.len()];
         let mut pending = vec![entry];
-        pending.extend(
-            module
-                .execution
-                .dynamic_dispatch
-                .tables
-                .iter()
-                .flat_map(|table| table.rows.iter().flatten())
-                .copied(),
-        );
         let mut machines = Vec::new();
         let mut assembly_returns = Vec::new();
         while let Some(machine) = pending.pop() {
@@ -294,9 +295,8 @@ impl TargetReach {
                             }
                             pending.push(selected.machine);
                         }
-                        OperationKind::EstablishNativeCodeLayout { machine } => {
-                            pending.push(*machine)
-                        }
+                        OperationKind::EstablishNativeCodeLayout { machine }
+                        | OperationKind::MachineAddress { machine } => pending.push(*machine),
                         OperationKind::BoundaryCall { boundary, .. } => {
                             index.retain_boundary(
                                 module,

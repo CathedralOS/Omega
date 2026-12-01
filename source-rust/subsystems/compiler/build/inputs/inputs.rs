@@ -68,18 +68,22 @@ pub fn capture_selected_anonymous_compilation_source(
         selected,
     )
     .map_err(|reason| {
-        vec![diagnostics::Diagnostic::error(format!(
-            "cannot capture anonymous source: {reason}"
-        ))]
+        vec![
+            diagnostics::Diagnostic::error(format!("cannot capture anonymous source: {reason}"))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+        ]
     })?;
     if root != root_path
         && !root_path
             .file_name()
             .is_some_and(|entry| captured.tree().is_file(std::path::Path::new(entry)))
     {
-        return Err(vec![diagnostics::Diagnostic::error(
-            "required compilation source is absent from the caller-selected inventory",
-        )]);
+        return Err(vec![
+            diagnostics::Diagnostic::error(
+                "required compilation source is absent from the caller-selected inventory",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+        ]);
     }
     Ok(captured)
 }

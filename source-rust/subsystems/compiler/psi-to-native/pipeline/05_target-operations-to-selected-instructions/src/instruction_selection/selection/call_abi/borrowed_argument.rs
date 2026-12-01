@@ -5,7 +5,8 @@ use crate::instruction_selection::selection::established_view_input::{
 use crate::instruction_selection::selection::scalar_call_abi::scalar_argument_shape;
 use crate::instruction_selection::structural_inputs::structural_reference_input::{
     bounded_byte_field_owner, fixed_byte_array_view, fixed_element_array_view,
-    internal_borrow_shape, owned_storage_shape, runtime_borrowed_projection, stored_value_shape,
+    internal_borrow_shape, owned_storage_shape, runtime_borrowed_projection,
+    runtime_borrowed_projection_at, stored_value_shape,
 };
 
 pub(crate) fn validate_borrowed_argument(
@@ -220,8 +221,15 @@ pub(crate) fn validate_borrowed_argument(
             )
         })
         .and_then(|view_type| {
-            let (selected, offset, elements) = runtime_borrowed_projection(
+            let formal = signature
+                .parameters
+                .iter()
+                .map(|parameter| &parameter.semantic)
+                .chain(source.block_structural_parameters())
+                .find(|parameter| parameter.place == semantic.place);
+            let (selected, offset, elements) = runtime_borrowed_projection_at(
                 view_type,
+                formal,
                 &semantic.path,
                 semantic.access,
                 Some(target.structural_type),

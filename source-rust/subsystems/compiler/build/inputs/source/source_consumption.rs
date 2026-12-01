@@ -65,14 +65,19 @@ pub fn derive_source_consumption_commitment(
     inputs: &crate::PackageCompilationInputs,
 ) -> Result<PackageSourceConsumptionCommitment, Vec<Diagnostic>> {
     if consumed_units.is_empty() {
-        return Err(vec![Diagnostic::error(
-            "package source consumption commitment requires retained frontend source metadata",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "package source consumption commitment requires retained frontend source metadata",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
     if consumed_units.windows(2).any(|pair| pair[0] >= pair[1]) {
-        return Err(vec![Diagnostic::error(
+        return Err(
+            vec![Diagnostic::error(
             "package source consumption commitment requires strictly ordered unique consumed units",
-        )]);
+        ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)],
+        );
     }
 
     let mut digest = crate::digest_encoder::DomainDigestEncoder::new(SOURCE_CONSUMPTION_DOMAIN);
@@ -125,9 +130,10 @@ pub(crate) fn derive_consumed_source_units<'source>(
     if (1..generated_sources.len())
         .any(|position| generated_by_id.at(position - 1).0 == generated_by_id.at(position).0)
     {
-        return Err(vec![Diagnostic::error(
-            "generated-source custody contains duplicate frontend source IDs",
-        )]);
+        return Err(vec![
+            Diagnostic::error("generated-source custody contains duplicate frontend source IDs")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
 
     let mut observed_generated = vec![false; generated_sources.len()];
@@ -143,14 +149,20 @@ pub(crate) fn derive_consumed_source_units<'source>(
         })
         .collect::<Result<Vec<_>, _>>()?;
     if observed_generated.contains(&false) {
-        return Err(vec![Diagnostic::error(
-            "generated-source custody names a source absent from the final checked closure",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "generated-source custody names a source absent from the final checked closure",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
     if units.is_empty() {
-        return Err(vec![Diagnostic::error(
-            "consumed-source projection requires retained frontend source metadata",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "consumed-source projection requires retained frontend source metadata",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
     units.sort();
     units.dedup();
@@ -158,9 +170,11 @@ pub(crate) fn derive_consumed_source_units<'source>(
         .windows(2)
         .any(|pair| same_source_coordinate(&pair[0], &pair[1]))
     {
-        return Err(vec![Diagnostic::error(
+        return Err(
+            vec![Diagnostic::error(
             "final checked closure contains distinct sources at duplicate canonical coordinates",
-        )]);
+        ).with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid)],
+        );
     }
     Ok(units)
 }
@@ -217,30 +231,44 @@ fn validate_generated_source_join(
     generated: &build_output::PackageGeneratedSource,
 ) -> Result<(), Vec<Diagnostic>> {
     if source.origin != SourceOrigin::User || source.source.as_bytes() != generated.bytes() {
-        return Err(vec![Diagnostic::error(format!(
-            "generated-source custody does not match final checked source `{}`",
-            source.path.display()
-        ))]);
+        return Err(vec![
+            Diagnostic::error(format!(
+                "generated-source custody does not match final checked source `{}`",
+                source.path.display()
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
     let relative = source
         .path
         .strip_prefix(&source.package_root)
         .map_err(|_| {
-            vec![Diagnostic::error(format!(
-                "generated source `{}` is outside its reconciled package root",
-                source.path.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "generated source `{}` is outside its reconciled package root",
+                    source.path.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
     let logical_path =
         source_admission::source_identity::canonical_path_components(relative, &source.path)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?
             .join("/");
     let expected_path = [b".omega/generated/".as_slice(), generated.relative_path()].concat();
     if logical_path.as_bytes() != expected_path {
-        return Err(vec![Diagnostic::error(format!(
-            "generated-source custody path does not match final checked source `{}`",
-            source.path.display()
-        ))]);
+        return Err(vec![
+            Diagnostic::error(format!(
+                "generated-source custody path does not match final checked source `{}`",
+                source.path.display()
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]);
     }
     Ok(())
 }
@@ -266,8 +294,12 @@ fn consumed_source_unit(
     source: &SourceFile,
     generated: bool,
 ) -> Result<ConsumedSourceUnit, Vec<Diagnostic>> {
-    source_admission::source_identity::consumed_source_unit(source, generated)
-        .map_err(|reason| vec![Diagnostic::error(reason)])
+    source_admission::source_identity::consumed_source_unit(source, generated).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]
+    })
 }
 
 fn same_source_coordinate(left: &ConsumedSourceUnit, right: &ConsumedSourceUnit) -> bool {
@@ -280,12 +312,20 @@ fn same_source_coordinate(left: &ConsumedSourceUnit, right: &ConsumedSourceUnit)
 pub fn toolchain_source_identities<'source>(
     sources: impl IntoIterator<Item = &'source SourceFile>,
 ) -> Result<Vec<(source_text::SourceId, [u8; 32])>, Vec<Diagnostic>> {
-    source_admission::source_identity::toolchain_source_identities(sources)
-        .map_err(|reason| vec![Diagnostic::error(reason)])
+    source_admission::source_identity::toolchain_source_identities(sources).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]
+    })
 }
 
 #[doc(hidden)]
 pub fn toolchain_source_identity_digest(source: &SourceFile) -> Result<[u8; 32], Vec<Diagnostic>> {
-    source_admission::source_identity::toolchain_source_identity_digest(source)
-        .map_err(|reason| vec![Diagnostic::error(reason)])
+    source_admission::source_identity::toolchain_source_identity_digest(source).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+        ]
+    })
 }

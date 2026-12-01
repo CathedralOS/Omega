@@ -336,19 +336,6 @@ impl<'module> SynchronousCallGraph<'module> {
                             );
                         }
                     }
-                    if let OperationKind::CallDynamic {
-                        interface,
-                        slot,
-                        family_actuals,
-                        ..
-                    } = &operation.kind
-                    {
-                        pending.extend(
-                            self.dynamic_callees(*interface, *slot, !family_actuals.is_empty())?
-                                .into_iter()
-                                .map(TargetMachineCallable::Machine),
-                        );
-                    }
                 }
             }
         }
@@ -404,55 +391,10 @@ impl<'module> SynchronousCallGraph<'module> {
             }
         }
     }
-
-    pub fn dynamic_callees(
-        &self,
-        interface_id: u32,
-        slot: u32,
-        finite_family: bool,
-    ) -> Result<Vec<MachineId>, String> {
-        let mut callees = Vec::new();
-        let catalog = &self.module.execution.dynamic_dispatch;
-        let interface = catalog
-            .interface(interface_id)
-            .ok_or("synchronous dynamic call has no interface")?;
-        let first = interface
-            .slots
-            .get(slot as usize)
-            .filter(|row| row.slot == slot)
-            .ok_or("synchronous dynamic call has no exact interface slot")?;
-        let slots = interface
-            .slots
-            .iter()
-            .skip(slot as usize)
-            .take_while(|row| {
-                if !finite_family {
-                    row.slot == slot
-                } else {
-                    !row.family_tuple.is_empty()
-                        && row.requirement_identity == first.requirement_identity
-                }
-            });
-        for row in slots {
-            for table in &catalog.tables {
-                if table.interface != interface.id {
-                    continue;
-                }
-                if let Some(callee) = table.rows.get(row.slot as usize).copied().flatten() {
-                    callees.push(callee);
-                }
-            }
-        }
-        Ok(callees)
-    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
-    use terminal_psi::{
-        BoundaryMachineResult, TerminalDynamicInterface, TerminalDynamicSlot, TerminalDynamicTable,
-        TerminalIdentityTableBuilder,
-    };
 
     #[test]
     fn closure_refuses_absent_machines_boundaries_and_selected_bodies() {
@@ -470,63 +412,5 @@ mod tests {
                 .is_err()
         );
         assert!(graph.with_boundary_calls([(boundary, machine)]).is_err());
-    }
-
-    #[test]
-    fn dynamic_call_follows_the_invoked_slot_or_complete_finite_roster_only() {
-        let mut identities = TerminalIdentityTableBuilder::default();
-        let interface_identity = identities.intern("Shape");
-        let first_requirement = identities.intern("Shape::first");
-        let unrelated = identities.intern("Shape::other");
-        let mut module = TerminalModule::declarations();
-        let mut slots = Vec::new();
-        for slot in 0..3 {
-            slots.push(TerminalDynamicSlot {
-                slot,
-                declaring_trait_identity: interface_identity,
-                requirement_identity: if slot < 2 {
-                    first_requirement
-                } else {
-                    unrelated
-                },
-                family_tuple: vec![terminal_psi::FiniteScalarValue::Integer(i128::from(slot))],
-                scalar_parameters: Vec::new(),
-                structural_parameters: Vec::new(),
-                entry_claim_paths: Vec::new(),
-                result: BoundaryMachineResult::Unit,
-                result_claim_paths: Vec::new(),
-                result_reference_regions: Vec::new(),
-            });
-        }
-        module
-            .execution
-            .dynamic_dispatch
-            .interfaces
-            .push(TerminalDynamicInterface {
-                id: 0,
-                identity: interface_identity,
-                slots,
-            });
-        module
-            .execution
-            .dynamic_dispatch
-            .tables
-            .push(TerminalDynamicTable {
-                id: 0,
-                interface: 0,
-                implementation_identity: identities.intern("Selected"),
-                rows: (1..=3).map(MachineId::new).collect(),
-            });
-        module.identities = identities.build();
-        let calls = SynchronousCallGraph::new(&module, None).unwrap();
-        let pending = calls.dynamic_callees(0, 0, false).unwrap();
-        assert_eq!(pending, vec![MachineId::new(1).unwrap()]);
-        let pending = calls.dynamic_callees(0, 0, true).unwrap();
-        assert_eq!(
-            pending,
-            vec![MachineId::new(1).unwrap(), MachineId::new(2).unwrap(),]
-        );
-        assert!(calls.dynamic_callees(0, 3, false).is_err());
-        assert!(calls.dynamic_callees(1, 0, false).is_err());
     }
 }

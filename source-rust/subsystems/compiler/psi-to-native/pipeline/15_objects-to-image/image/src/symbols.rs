@@ -55,13 +55,15 @@ pub fn final_image_entry_symbol<'a>(
                 "{format} entry symbol `{}` is missing from the final image",
                 final_image_symbol_name(image, image.symbol_table.entry_symbol)
             ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
         })?;
 
     if entry_symbol.section != FinalImageSection::Text {
         return Err(diagnostics::Diagnostic::error(format!(
             "{format} entry symbol `{}` is not in the text section",
             final_image_symbol_name(image, image.symbol_table.entry_symbol)
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
     }
 
     Ok(entry_symbol)

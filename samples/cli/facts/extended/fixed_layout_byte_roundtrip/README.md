@@ -2,7 +2,7 @@
 
 A byte roundtrip through an explicit fixed layout lends a decoded view only after its payload bound is established, preserving every field and neighboring storage.
 
-This row belongs to [LIBRARY-REPRESENTATION-FAMILIES](../../../../../TASKS.md).
+This row belongs to [library representation families](../../../../../TASKS.md).
 The [local program](local/main.omg) initializes a sparse 40-byte
 `LayoutStorage<Payload, Spread>` inside five words of a seven-word array, copies
 the complete byte region, and lends the decoded view after proving `second >= 42`.

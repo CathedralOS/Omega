@@ -117,10 +117,13 @@ fn settle_boundary<'request>(
         .iter()
         .any(|row| selected_plan.identities.text(row.requirement_identity) == requirement)
     {
-        return Err(vec![Diagnostic::error(format!(
-            "native provider execution for `{requirement}` is absent from selected plan `{}`",
-            selected_plan.name
-        ))]);
+        return Err(vec![
+            Diagnostic::error(format!(
+                "native provider execution for `{requirement}` is absent from selected plan `{}`",
+                selected_plan.name
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]);
     }
     let realize = |abi: &semantic_vocabulary::CallingAbiIdentity| -> Result<
         target_vocabulary::BoundarySettlementRealization,
@@ -193,9 +196,12 @@ fn settle_boundary<'request>(
         })
         .collect::<Vec<_>>();
     if matching_boundaries.is_empty() {
-        return Err(vec![Diagnostic::error(format!(
-            "native provider execution cites absent requirement `{requirement}`"
-        ))]);
+        return Err(vec![
+            Diagnostic::error(format!(
+                "native provider execution cites absent requirement `{requirement}`"
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]);
     }
     let mut admitted = Vec::with_capacity(matching_boundaries.len());
     for boundary in matching_boundaries {
@@ -207,17 +213,20 @@ fn settle_boundary<'request>(
         ) {
             return Err(vec![Diagnostic::error(format!(
                 "provider completion for `{requirement}` disagrees with its exact retained requirement contract"
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
         }
         if input.plan().boundary_machine(boundary.id).is_none() {
             continue;
         }
         let realization = realize(&input.selected_calling_abi_identity(boundary.id).map_err(
             |reason| {
-                vec![Diagnostic::error(format!(
-                    "provider settlement for `{requirement}` at {:?}: {reason}",
-                    boundary.id
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "provider settlement for `{requirement}` at {:?}: {reason}",
+                        boundary.id
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+                ]
             },
         )?)?;
         admitted.push(AdmittedBoundarySettlement {
@@ -235,14 +244,15 @@ fn external_calling_application<'row>(
     abi: &semantic_vocabulary::CallingAbiIdentity,
 ) -> Result<&'row calling_conventions::BoundaryCallingApplication, Vec<Diagnostic>> {
     let application = row.calling_application(abi).ok_or_else(|| {
-        vec![Diagnostic::error(
-            "external binding lost its exact declaration ABI application",
-        )]
+        vec![
+            Diagnostic::error("external binding lost its exact declaration ABI application")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]
     })?;
     if application.dispatch_only_formal.is_some() {
         return Err(vec![Diagnostic::error(
             "external calling application has a dispatch-only table projection outside Build-owned FunctionFieldBinding",
-        )]);
+        ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     }
     let declared = plan
         .schema
@@ -251,16 +261,21 @@ fn external_calling_application<'row>(
         .any(|application| application.abi.requirement_identity == abi.requirement_identity);
     if declared {
         let expected = plan.schema.calling_application(abi).ok_or_else(|| {
-            vec![Diagnostic::error(
-                "selected external schema has no such exact declaration ABI application",
-            )]
+            vec![
+                Diagnostic::error(
+                    "selected external schema has no such exact declaration ABI application",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         })?;
         if application.commitment != expected.commitment.as_bytes()
             || application.report_fingerprint != expected.report_fingerprint
         {
-            return Err(vec![Diagnostic::error(
+            return Err(
+                vec![Diagnostic::error(
                 "external ABI application differs from its independently selected calling policy",
-            )]);
+            ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)],
+            );
         }
     }
     Ok(application)
@@ -277,7 +292,7 @@ fn selected_plan_from_exact_evidence<'facts>(
         .ok_or_else(|| {
             vec![Diagnostic::error(format!(
                 "native provider execution for `{requirement}` does not carry exact evidence for selected plan {report_identity:#018x}"
-            ))]
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]
         })
 }
 
@@ -339,7 +354,7 @@ fn rejoin_component_call(
     {
         return Err(vec![Diagnostic::error(format!(
             "component realization for `{requirement}` lost its exact artifact, selected plan, ABI application or same-stack custody",
-        ))]);
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     }
     Ok(target_vocabulary::NormalizedForeignCallBinding {
         boundary_entry_plan: application.plan.plan().clone(),
@@ -373,7 +388,7 @@ fn rejoin_normalized_foreign_call(
     ) {
         return Err(vec![Diagnostic::error(format!(
             "normalized foreign realization for `{requirement}` does not carry same-stack custody for the exact selected provider row"
-        ))]);
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     }
     let selected_rows = selected_plan
         .rows
@@ -384,7 +399,7 @@ fn rejoin_normalized_foreign_call(
         return Err(vec![Diagnostic::error(format!(
             "normalized foreign realization for `{requirement}` resolves to {} selected provider rows",
             selected_rows.len()
-        ))]);
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     };
     let external_rows = external_binding_rows
         .iter()
@@ -394,7 +409,7 @@ fn rejoin_normalized_foreign_call(
         return Err(vec![Diagnostic::error(format!(
             "normalized foreign realization for `{requirement}` resolves to {} retained external-binding rows",
             external_rows.len()
-        ))]);
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     };
     let application = external_calling_application(external, selected_plan, abi)?;
     let boundary_entry_plan = application.plan.plan();
@@ -406,7 +421,7 @@ fn rejoin_normalized_foreign_call(
     ) {
         return Err(vec![Diagnostic::error(format!(
             "legacy table binding for `{requirement}` is retired; use Build-owned FunctionFieldBinding"
-        ))]);
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     }
     let (
         build_providers::plans::ProviderBinding::Import {
@@ -419,13 +434,13 @@ fn rejoin_normalized_foreign_call(
     else {
         return Err(vec![Diagnostic::error(format!(
             "normalized foreign realization for `{requirement}` does not rejoin an evaluated import row with a calling plan"
-        ))]);
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     };
     let selected_locator = selected_import.locator();
     if selected_locator != retained_locator || retained_locator.target().native_target() != target {
         return Err(vec![Diagnostic::error(format!(
             "normalized foreign realization for `{requirement}` does not match the exact selected locator and native target"
-        ))]);
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     }
     Ok(NormalizedForeignCallBinding {
         boundary_entry_plan: boundary_entry_plan.clone(),
@@ -444,9 +459,10 @@ fn rejoin_system_call(
     abi: &semantic_vocabulary::CallingAbiIdentity,
 ) -> Result<NormalizedForeignCallBinding, Vec<Diagnostic>> {
     let invalid = |reason| {
-        vec![Diagnostic::error(format!(
-            "syscall realization for `{requirement}` {reason}"
-        ))]
+        vec![
+            Diagnostic::error(format!("syscall realization for `{requirement}` {reason}"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]
     };
     let profile = target::TargetProfile::from_canonical_target_name(&selected_plan.target)
         .map_err(|error| vec![error])?;

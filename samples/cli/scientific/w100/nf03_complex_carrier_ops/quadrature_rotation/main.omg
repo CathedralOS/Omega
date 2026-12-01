@@ -23,18 +23,18 @@ data Main {
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     main.point = |complex|::Complex { real: 1.0, imaginary: 0.0 };
     main.rotation = |complex|::Complex { real: 0.0, imaginary: 1.0 };
-    |complex|::ComplexF32::multiply(@mutable main.first, @main.point, @main.rotation);
-    |complex|::ComplexF32::multiply(@mutable main.second, @main.first, @main.rotation);
-    |complex|::ComplexF32::multiply(@mutable main.third, @main.second, @main.rotation);
-    |complex|::ComplexF32::multiply(@mutable main.fourth, @main.third, @main.rotation);
-    |complex|::ComplexF32::add(@mutable main.pair, @main.first, @main.second);
-    |complex|::ComplexF32::add(@mutable main.triple, @main.pair, @main.third);
-    |complex|::ComplexF32::add(@mutable main.total, @main.triple, @main.fourth);
-    |complex|::ComplexF32::conjugate(@mutable main.conjugated, @main.first);
-    let first_norm: f32 = |complex|::ComplexF32::norm_squared(@main.first);
-    let second_norm: f32 = |complex|::ComplexF32::norm_squared(@main.second);
-    let third_norm: f32 = |complex|::ComplexF32::norm_squared(@main.third);
-    let fourth_norm: f32 = |complex|::ComplexF32::norm_squared(@main.fourth);
+    |complex|::multiply_f32(@mutable main.first, @main.point, @main.rotation);
+    |complex|::multiply_f32(@mutable main.second, @main.first, @main.rotation);
+    |complex|::multiply_f32(@mutable main.third, @main.second, @main.rotation);
+    |complex|::multiply_f32(@mutable main.fourth, @main.third, @main.rotation);
+    |complex|::add_f32(@mutable main.pair, @main.first, @main.second);
+    |complex|::add_f32(@mutable main.triple, @main.pair, @main.third);
+    |complex|::add_f32(@mutable main.total, @main.triple, @main.fourth);
+    |complex|::conjugate_f32(@mutable main.conjugated, @main.first);
+    let first_norm: f32 = |complex|::norm_squared_f32(@main.first);
+    let second_norm: f32 = |complex|::norm_squared_f32(@main.second);
+    let third_norm: f32 = |complex|::norm_squared_f32(@main.third);
+    let fourth_norm: f32 = |complex|::norm_squared_f32(@main.fourth);
     transition main.first.real == 0.0 && main.first.imaginary == 1.0
         && main.second.real == -1.0 && main.second.imaginary == 0.0
         && main.third.real == 0.0 && main.third.imaginary == -1.0
@@ -47,9 +47,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     }
     machine large(main: @mutable Main) {
         main.large = |complex|::Complex { real: 3.0e20, imaginary: 4.0e20 };
-        let direct: f32 = |complex|::ComplexF32::norm_squared(@main.large);
+        let direct: f32 = |complex|::norm_squared_f32(@main.large);
         let direct_finite: bool = |float_operations|::F32::is_finite(direct);
-        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::ComplexF32::try_magnitude(@main.large);
+        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::try_magnitude_f32(@main.large);
         transition direct_finite { false -> magnitude(main, outcome), _ -> bad(main) }
     }
     machine magnitude(main: @mutable Main, outcome: |complex|::ComplexMagnitude<f32>) {
@@ -72,7 +72,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     }
     machine zero(main: @mutable Main) {
         main.zero = |complex|::Complex { real: 0.0, imaginary: 0.0 };
-        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::ComplexF32::try_magnitude(@main.zero);
+        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::try_magnitude_f32(@main.zero);
         transition outcome { |complex|::ComplexMagnitude::Value { value } -> check_zero(main, value), _ -> bad(main) }
     }
     machine check_zero(main: @mutable Main, value: f32) {
@@ -81,17 +81,17 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     machine nonfinite(main: @mutable Main, zero: f32) {
         main.exceptional.real = 1.0 / zero;
         main.exceptional.imaginary = 0.0;
-        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::ComplexF32::try_magnitude(@main.exceptional);
+        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::try_magnitude_f32(@main.exceptional);
         transition outcome { |complex|::ComplexMagnitude::NonFiniteInput -> nan(main, zero), _ -> bad(main) }
     }
     machine nan(main: @mutable Main, zero: f32) {
         main.exceptional.real = zero / zero;
-        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::ComplexF32::try_magnitude(@main.exceptional);
+        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::try_magnitude_f32(@main.exceptional);
         transition outcome { |complex|::ComplexMagnitude::NonFiniteInput -> overflow(main), _ -> bad(main) }
     }
     machine overflow(main: @mutable Main) {
         main.exceptional = |complex|::Complex { real: |float|::max::<f32>(), imaginary: |float|::max::<f32>() };
-        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::ComplexF32::try_magnitude(@main.exceptional);
+        let outcome: |complex|::ComplexMagnitude<f32> = |complex|::try_magnitude_f32(@main.exceptional);
         transition outcome { |complex|::ComplexMagnitude::Overflow -> good(main), _ -> bad(main) }
     }
     machine good(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(0); }

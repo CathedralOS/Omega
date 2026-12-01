@@ -119,7 +119,7 @@ pub(super) fn render(
     writeln!(
         output,
         "  external-supplies {} (opaque executable assumptions)",
-        policy.external_supplies().len()
+        policy.external_supplies().len() + policy.native_bindings().len()
     )?;
     for supply in policy.external_supplies() {
         writeln!(output, "    external {}", names.name(supply.callable()))?;

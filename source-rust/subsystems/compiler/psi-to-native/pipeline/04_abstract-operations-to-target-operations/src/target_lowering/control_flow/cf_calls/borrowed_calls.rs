@@ -63,6 +63,7 @@ pub(crate) fn argument(
         );
     }
     if live.address_joins.contains(argument.place)
+        || live.block_views.contains(argument.place)
         || prepared.parameters.iter().any(|source| {
             source.place == argument.place
                 && (!argument.path.is_empty()
@@ -246,8 +247,9 @@ pub(crate) fn storage_argument(
         StructuralAccess::Owned => live.owned_arrivals.contains(argument.place),
     };
     let (selected, referent, offset, runs) =
-        crate::target_lowering::structural_layout::runtime_borrowed_projection(
+        crate::target_lowering::structural_layout::runtime_borrowed_projection_at(
             root_type,
+            access,
             &argument.path,
             argument.access,
             Some(declaration.structural_type),

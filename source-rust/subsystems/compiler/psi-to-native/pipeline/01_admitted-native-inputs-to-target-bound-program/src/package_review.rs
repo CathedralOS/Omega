@@ -184,9 +184,12 @@ fn numeric(
 }
 
 fn unavailable(what: &str) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(format!(
-        "package review cannot retain {what} from the accepted declaration"
-    ))]
+    vec![
+        Diagnostic::error(format!(
+            "package review cannot retain {what} from the accepted declaration"
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+    ]
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

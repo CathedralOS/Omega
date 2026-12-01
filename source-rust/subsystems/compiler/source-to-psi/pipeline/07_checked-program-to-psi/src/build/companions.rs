@@ -322,13 +322,27 @@ fn installed_request_operation(
     declared_in_companion(source, owner, file).then_some(action)
 }
 
-/// The invocation may supply the installed system's public filesystem operations.
-/// Establish its root from an already admitted core file in this compilation.
+/// The invocation may supply the installed system's or `omega::build`'s public
+/// filesystem operations.
 fn installed_filesystem_operation(
     source: &TypedTrees,
     owner: SymbolHandle,
     operation: &str,
 ) -> Option<TerminalBuildFilesystemOperation> {
+    if source.symbols.name(owner) == "MemoryFilesystemOperations"
+        && declared_in_companion(source, owner, BuildCompanionFile::BuildFilesystem)
+    {
+        return Some(match operation {
+            "create" => TerminalBuildFilesystemOperation::MemoryCreate,
+            "write" => TerminalBuildFilesystemOperation::MemoryWrite,
+            "read" => TerminalBuildFilesystemOperation::MemoryRead,
+            "into_view" => TerminalBuildFilesystemOperation::MemoryIntoView,
+            "borrow_view" => TerminalBuildFilesystemOperation::MemoryBorrowView,
+            "borrow_mutable_view" => TerminalBuildFilesystemOperation::MemoryBorrowMutableView,
+            "directory_view" => TerminalBuildFilesystemOperation::DirectoryView,
+            _ => return None,
+        });
+    }
     if source.symbols.name(owner) != "Filesystem" {
         return None;
     }
@@ -341,6 +355,9 @@ fn installed_filesystem_operation(
         "create_dir" => TerminalBuildFilesystemOperation::CreateDirectory,
         _ => return None,
     };
+    if declared_in_companion(source, owner, BuildCompanionFile::BuildFilesystem) {
+        return Some(action);
+    }
     if !declared_in_companion(source, owner, BuildCompanionFile::SystemFilesystem) {
         return None;
     }
@@ -561,12 +578,6 @@ fn filesystem_operation(name: &str) -> Result<TerminalBuildFilesystemOperation, 
         "map_directory" => Operation::MapDirectory,
         "resolve_source" => Operation::ResolveSource,
         "resolve_output" => Operation::ResolveOutput,
-        "open" => Operation::Open,
-        "read" => Operation::Read,
-        "close_source" => Operation::CloseSource,
-        "create" => Operation::Create,
-        "write" => Operation::Write,
-        "close_output" => Operation::CloseOutput,
         "require" => Operation::Require,
         "can_complete" => Operation::CanComplete,
         "complete" => Operation::Complete,

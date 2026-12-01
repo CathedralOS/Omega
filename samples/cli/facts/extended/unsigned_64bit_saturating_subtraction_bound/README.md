@@ -61,7 +61,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 64-bit unsigned saturating subtraction (`u64 in Saturating`, [numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md)). Specifically, 64-bit unsigned saturating subtraction `lhs -| rhs` with bounded interval `40u64 <= diff <= 100u64` establishes `40u64 <= diff <= 100u64` across all nine places so exact subtractions `100u64 - diff` and `diff - 40u64` are safe without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

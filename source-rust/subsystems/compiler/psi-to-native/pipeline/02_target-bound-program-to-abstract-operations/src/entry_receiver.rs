@@ -120,7 +120,8 @@ fn entry_boundary_without_receiver(
 }
 
 fn entry_error(context: &str, error: impl std::fmt::Display) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(format!(
-        "native artifact {context} failed: {error}"
-    ))]
+    vec![
+        Diagnostic::error(format!("native artifact {context} failed: {error}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+    ]
 }

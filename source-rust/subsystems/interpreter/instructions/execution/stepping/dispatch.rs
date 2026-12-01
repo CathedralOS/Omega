@@ -206,6 +206,10 @@ impl<'artifact> TerminalExecution<'artifact> {
                                         self.execute_storage_address(operation, source)?;
                                         OperationFlow::Advance
                                     }
+                                    OperationKind::MachineAddress { machine } => {
+                                        self.execute_machine_address(operation, machine)?;
+                                        OperationFlow::Advance
+                                    }
                                     OperationKind::BorrowAt { .. } => {
                                         return Err(crate::engine::capabilities::native_address_borrow_error(
                                             &self.program, self.current_machine, operation,
@@ -340,14 +344,8 @@ impl<'artifact> TerminalExecution<'artifact> {
                                         }
                                         self.store_scalar(operation, TerminalScalarValue::Callable { contract: selected.contract, descriptor })?
                                     }
-                                    OperationKind::SelectImplementation { table } => {
-                                        self.execute_select_implementation(operation, table, &program)?
-                                    }
                                     OperationKind::CallMachine { .. } => {
                                         self.execute_call_machine(operation, &program)?
-                                    }
-                                    OperationKind::CallDynamic { .. } => {
-                                        self.execute_call_dynamic(operation, &program)?
                                     }
                                     OperationKind::WriteOnlyPrimitiveStore {
                                         destination,

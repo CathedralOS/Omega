@@ -32,6 +32,8 @@ enum InvocationEntry {
     Forward,
     /// Use an ordinary entry only when its lowered calls pass the original rank value.
     ForwardPreservingRank,
+    /// Ranked non-tail recursion admitted only for compile-time evaluation.
+    NonTailRanked,
 }
 
 pub(crate) struct Components {
@@ -248,6 +250,22 @@ impl Components {
         self.invocation_entries[index(machine)] == InvocationEntry::ForwardPreservingRank
     }
 
+    pub(super) fn mark_non_tail_ranked(&mut self, machine: MachineId) {
+        self.invocation_entries[index(machine)] = InvocationEntry::NonTailRanked;
+    }
+
+    pub(super) fn is_non_tail_ranked(&self, machine: MachineId) -> bool {
+        self.invocation_entries[index(machine)] == InvocationEntry::NonTailRanked
+    }
+
+    pub(crate) fn non_tail_members(&self, machine: MachineId) -> Checked<&[MachineId]> {
+        if self.is_non_tail_ranked(machine) {
+            self.members(machine)
+        } else {
+            Ok(&[])
+        }
+    }
+
     pub(super) fn component_count(&self) -> usize {
         self.components.len()
     }
@@ -268,7 +286,7 @@ impl Components {
     /// `machine` retains the full component (making no intra-component calls).
     pub(super) fn shrunk_members(&self, machine: MachineId) -> Option<&[MachineId]> {
         match self.invocation_entries[index(machine)] {
-            InvocationEntry::Forward => Some(&[]),
+            InvocationEntry::Forward | InvocationEntry::NonTailRanked => Some(&[]),
             InvocationEntry::SubLoop { start, len } => {
                 Some(&self.sub_loop_members[start..start + len])
             }
@@ -301,7 +319,7 @@ impl Components {
     /// other machines still appear in the full member span.
     pub(crate) fn invocation_members(&self, machine: MachineId) -> Checked<&[MachineId]> {
         match self.invocation_entries[index(machine)] {
-            InvocationEntry::Forward => Ok(&[]),
+            InvocationEntry::Forward | InvocationEntry::NonTailRanked => Ok(&[]),
             InvocationEntry::SubLoop { start, len } => {
                 Ok(&self.sub_loop_members[start..start + len])
             }

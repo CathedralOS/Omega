@@ -266,7 +266,8 @@ use boundary_contracts::{
     commit_structural_guarantees, declaration_contract_commitment, requirement_application,
 };
 pub(crate) use boundary_sources::{
-    BoundaryDeclarationSource, boundary_source, intrinsic_boundary_source, provider_declaration,
+    BoundaryDeclarationSource, boundary_operator_source, boundary_source,
+    intrinsic_boundary_source, provider_declaration,
 };
 pub(crate) use machines::declare;
 pub(crate) use providers::{access_caller_route, provider_candidates};

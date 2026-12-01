@@ -232,7 +232,7 @@ machine main() crashes? Trap {
         false -> fail()
     }
     machine ok() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(QUEUE_SOURCE);
@@ -312,7 +312,7 @@ machine main() crashes? Trap {
         false -> fail()
     }
     machine ok() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(REPACK_SOURCE);
@@ -610,7 +610,7 @@ TestRoots satisfies |extent|::ExtentRootProvider {
         requires root.length <= 1048576, root.base <= 18446744073708503039
         ensures |extent|::no_wrap(result.base, result.length)
         { root }
-        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent crashes Trap { crash Trap; }
     }
 }
 
@@ -676,7 +676,7 @@ machine mutate_and_retire_word(
         true -> Settled { storage: move storage, align: retired_align, result: value.value },
         false -> bad_settle(move storage)
     }
-    machine bad_settle(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> Settled {
+    machine bad_settle(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> Settled crashes Trap {
         crash Trap;
     }
 }
@@ -699,7 +699,7 @@ machine mutate_and_retire_counter(
         true -> Settled { storage: move storage, align: retired_align, result: value.count +% value.bias },
         false -> bad_settle(move storage)
     }
-    machine bad_settle(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> Settled {
+    machine bad_settle(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> Settled crashes Trap {
         crash Trap;
     }
 }
@@ -728,7 +728,7 @@ const CAPACITY: u64 = 64;
 machine main() crashes? Trap crashes? Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
-    machine allocated(address: address) requires address != 0 {
+    machine allocated(address: address) requires address != 0 crashes? Trap crashes? Abort {
         let granted: |extent|::Extent in |extent|::Extent::Granted =
             |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
                 as + |extent|::Extent::Granted;
@@ -737,7 +737,7 @@ machine main() crashes? Trap crashes? Abort {
                 as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
         transition vacant.length == CAPACITY { true -> split_and_run(vacant), false -> bad() }
     }
-    machine split_and_run(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY {
+    machine split_and_run(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY crashes? Trap {
         let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(vacant, 32);
         transition |owned|::establish_resident::<Word in Word::Placed, PoolA, Word>(
             move parts.taken,
@@ -784,10 +784,10 @@ machine main() crashes? Trap crashes? Abort {
     machine bad_two(
         s1: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
         s2: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
-    ) {
+    ) crashes Trap {
         crash Trap;
     }
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -922,7 +922,7 @@ machine run_across_suspension(job: ResourceJob<some S>) -> u64 suspends? reaches
     let mutable held: Owner<S> = move owner;
     let before: u64 = (critical_step)(@mutable held);
     let paused: u64 = suspends? yield_point(before);
-    let settled: u64 = suspend (settle_async)(move held);
+    let settled: u64 = suspends? (settle_async)(move held);
     paused +% settled
 }
 
@@ -948,7 +948,7 @@ machine main() suspends? crashes? Trap {
         false -> fail()
     }
     machine ok() {}
-    machine fail() { crash Trap; }
+    machine fail() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -958,7 +958,7 @@ machine main() suspends? crashes? Trap {
     // must be refused by the lowered-form checker.
     let suspending_step = SOURCE.replace(
         "machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 reaches none {",
-        "machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 suspends reaches none {",
+        "machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 suspends? reaches none {",
     );
     let (output, report) = program::invoke(&suspending_step, &["--check"]);
     assert!(!output.status.success(), "{report}");
@@ -976,7 +976,7 @@ machine main() suspends? crashes? Trap {
         )
         .replace(
             "let closed: u64 = (close_sync)(move held);",
-            "let closed: u64 = suspend (settle_async)(move held);",
+            "let closed: u64 = suspends? (settle_async)(move held);",
         );
     assert_ne!(suspend_in_critical, SOURCE);
     let (output, report) = program::invoke(&suspend_in_critical, &["--check"]);
@@ -986,24 +986,24 @@ machine main() suspends? crashes? Trap {
         "expected non-suspending caller refusal:\n{report}"
     );
 
-    // Negative twin 3: invoking the suspending `settle_async` operation without a `suspend`
+    // Negative twin 3: invoking the suspending `settle_async` operation without a `suspends?`
     // acknowledgement must be refused.
     let missing_ack = SOURCE.replace(
-        "let settled: u64 = suspend (settle_async)(move held);",
+        "let settled: u64 = suspends? (settle_async)(move held);",
         "let settled: u64 = (settle_async)(move held);",
     );
     let (output, report) = program::invoke(&missing_ack, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("suspend acknowledgement"),
+        report.contains("acknowledgement") && report.contains("suspends"),
         "expected suspend acknowledgement refusal:\n{report}"
     );
 
     // Negative twin 4: crossing a suspension point while an invariant window on the package's
     // hidden owner (`self.align > 0`) is open must be refused.
     let open_window_across_suspend = SOURCE.replace(
-        "machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends reaches none {\n    let { state, align } = move owner;\n    let resumed: u64 = suspend yield_point(state);\n    resumed +% align\n}",
-        "machine settle_guard(mutable owner: Owner<LocalGuard>) -> u64 suspends reaches none {\n    owner.align = 0u64;\n    let resumed: u64 = suspend yield_point(owner.state);\n    owner.align = 8u64;\n    let { state as _, align } = move owner;\n    resumed +% align\n}",
+        "machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends? reaches none {\n    let { state, align } = move owner;\n    let resumed: u64 = suspends? yield_point(state);\n    resumed +% align\n}",
+        "machine settle_guard(mutable owner: Owner<LocalGuard>) -> u64 suspends? reaches none {\n    owner.align = 0u64;\n    let resumed: u64 = suspends? yield_point(owner.state);\n    owner.align = 8u64;\n    let { state as _, align } = move owner;\n    resumed +% align\n}",
     );
     assert_ne!(open_window_across_suspend, SOURCE);
     let (output, report) = program::invoke(&open_window_across_suspend, &["--check"]);

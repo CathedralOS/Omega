@@ -37,3 +37,57 @@ pub fn parse_file(path: &Path) -> Result<(), String> {
             diagnostic(span.start, span.end, &message)
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_file;
+    use std::path::PathBuf;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    const ONE_MIB_STACK: usize = 1024 * 1024;
+    static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+    fn temp_source_path(label: &str) -> PathBuf {
+        let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        std::env::temp_dir().join(format!(
+            "omega_source_{label}_{}_{id}.omg",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn parse_file_handles_deep_types_expressions_and_diagnostics_on_one_mib_stack() {
+        std::thread::Builder::new()
+            .stack_size(ONE_MIB_STACK)
+            .spawn(|| {
+                let accepted_type = format!("{}u8{}", "[".repeat(1000), "]".repeat(1000));
+                let accepted_expr = format!("{}1{}", "(".repeat(1000), ")".repeat(1000));
+                let accepted_source = format!(
+                    "data Boxed {{ value: {accepted_type} }}\nconst X: u64 = {accepted_expr};\n"
+                );
+                let accepted_path = temp_source_path("accepted_deep");
+                std::fs::write(&accepted_path, accepted_source).expect("write accepted source");
+                let accepted = parse_file(&accepted_path);
+                let _ = std::fs::remove_file(&accepted_path);
+                assert!(
+                    accepted.is_ok(),
+                    "1,000-level nested source should parse on 1 MiB stack: {accepted:?}"
+                );
+
+                let rejected_type = format!("{}u8{}", "[".repeat(1030), "]".repeat(1030));
+                let rejected_source = format!("data TooDeep {{ value: {rejected_type} }}\n");
+                let rejected_path = temp_source_path("rejected_deep");
+                std::fs::write(&rejected_path, rejected_source).expect("write rejected source");
+                let rejected = parse_file(&rejected_path);
+                let _ = std::fs::remove_file(&rejected_path);
+                let error = rejected.expect_err("1,030-level nested type must be refused");
+                assert!(
+                    error.contains("nesting is too deep"),
+                    "unexpected diagnostic: {error}"
+                );
+            })
+            .expect("spawn 1 MiB parse_file test thread")
+            .join()
+            .expect("parse_file must not overflow a 1 MiB stack");
+    }
+}

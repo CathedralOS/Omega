@@ -103,12 +103,10 @@ fn multi_target_build_executes_once_and_shares_checked_source_and_psi() {
         fs::write(
             root.join("build.omg"),
             format!(
-                r#"use main.omg as app;
-machine build(plan: @mutable BuildPlan) {{
-    let file: BuildPath = BuildOutput::resolve(@plan.output, "generated.omg");
-    let writer: i32 = BuildOutput::create(@mutable plan.output, file, 0);
-    _ = BuildOutput::write(@mutable plan.output, writer, "public machine answer() -> u32 {{ {answer}u32 }}");
-    _ = BuildOutput::close(@mutable plan.output, writer);
+                r#"use {{omega}}/build/filesystem.omg as fs;
+use main.omg as app;
+machine build(plan: @mutable BuildPlan) blocks? {{
+    _ = blocks? |fs|::write_all("generated.omg", "public machine answer() -> u32 {{ {answer}u32 }}");
     plan.product = BuildProduct::Application {{ name: "multi_target_shared" }};
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
     Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
@@ -122,13 +120,13 @@ machine build(plan: @mutable BuildPlan) {{
     fs::write(
         root.join("main.omg"),
         r#"use generated.omg;
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition |generated|::answer() == 42u32 {
         true -> done(),
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#,
     )
     .unwrap();
@@ -474,9 +472,9 @@ fn differing_root_grants_and_source_inputs_produce_distinct_contexts() {
         pkg.join("build.omg"),
         r#"use {system}/filesystem.omg as files;
 use {system}/filesystem_host.omg as paths;
-machine build(plan: @mutable BuildPlan) blocks {
+machine build(plan: @mutable BuildPlan) blocks? {
     let mutable data: [u8; 1] = [0u8];
-    let read: |files|::IoResult = block |files|::Filesystem::read_all(
+    let read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "/data/tag.txt" as + |paths|::Path, @mutable data[..], 1u64);
     transition read {
         |files|::IoResult::Ok { count } -> select(plan, count, data[0]),
@@ -725,9 +723,12 @@ machine build(builder: @mutable BuildPlan) {{
             "handoffs produced under host profile must refuse a different execution profile",
         );
     assert!(
-        profile_err
-            .iter()
-            .any(|d| d.message.contains("execution profile")),
+        profile_err.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }),
         "{profile_err:?}"
     );
 
@@ -736,7 +737,12 @@ machine build(builder: @mutable BuildPlan) {{
         .validate_execution_context(Some(other_target), Some(host))
         .expect_err("handoffs produced for product_target must refuse a different target");
     assert!(
-        target_err.iter().any(|d| d.message.contains("target")),
+        target_err.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }),
         "{target_err:?}"
     );
 
@@ -777,9 +783,12 @@ machine build(builder: @mutable BuildPlan) {{
             "Build-purpose compilation requires target == admitted build execution profile",
         );
     assert!(
-        purpose_err
-            .iter()
-            .any(|d| d.message.contains("admitted build execution profile")),
+        purpose_err.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }),
         "{purpose_err:?}"
     );
 }

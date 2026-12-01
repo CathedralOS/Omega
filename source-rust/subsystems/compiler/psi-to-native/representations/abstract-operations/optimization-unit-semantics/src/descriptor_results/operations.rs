@@ -375,29 +375,6 @@ where
                     &mut step,
                 )?;
             }
-            O::CallStructural {
-                callee:
-                    abstract_operations::AbstractCallTarget::Dynamic {
-                        selector,
-                        interface,
-                        slot,
-                    },
-                arguments: scalar_actuals,
-                structural_arguments,
-                ..
-            } => {
-                self.adapt_dynamic_call(
-                    position,
-                    node,
-                    *selector,
-                    *interface,
-                    *slot,
-                    scalar_actuals,
-                    structural_arguments,
-                    result,
-                    &mut step,
-                )?;
-            }
             O::CallStructural { .. } | O::Call { .. }
                 if self.track_native_address_effects
                     || matches!(operation, O::CallStructural { .. }) =>

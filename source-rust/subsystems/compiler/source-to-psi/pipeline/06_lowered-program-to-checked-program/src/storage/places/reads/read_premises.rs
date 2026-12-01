@@ -156,7 +156,15 @@ impl<'a> Storage<'a> {
             );
         };
         if held_type != result.scalar_type {
-            if terminal_semantics::packages::projects_stored_callable(
+            if matches!(
+                (result.scalar_type, held_type),
+                (ScalarType::Callable(dst), ScalarType::Callable(src))
+                    if self
+                        .module
+                        .execution
+                        .callables
+                        .structural_widens_from(dst, src)
+            ) || terminal_semantics::packages::projects_stored_callable(
                 self.module,
                 self.lowered,
                 operation,
@@ -361,6 +369,7 @@ impl<'a> Storage<'a> {
             block,
             up_to,
             concerns,
+            recast_bounds: None,
         };
         let observed = match held.case_at(&sum, case)? {
             Some(CaseAnswer::Named(name)) => ScalarTerm::value(name, ScalarType::Boolean),
@@ -793,6 +802,7 @@ impl<'a> Storage<'a> {
                         block,
                         up_to: before,
                         concerns,
+                        recast_bounds: None,
                     },
                     selected: selected.as_ref(),
                     leaf: &arrived,
@@ -817,6 +827,7 @@ impl<'a> Storage<'a> {
                         block,
                         up_to: before,
                         concerns,
+                        recast_bounds: None,
                     },
                     selected: selected.as_ref(),
                     leaf: &arrived,
@@ -1114,6 +1125,7 @@ impl<'a> Storage<'a> {
                                 block: block.id,
                                 up_to: usize::MAX,
                                 concerns: edge_concerns,
+                                recast_bounds: None,
                             };
                             match crate::substitute(clause, &mut held) {
                                 Ok(Proposition::Truth | Proposition::Falsehood) => {}
@@ -1136,6 +1148,7 @@ impl<'a> Storage<'a> {
                                 block: block.id,
                                 up_to: usize::MAX,
                                 concerns: edge_concerns,
+                                recast_bounds: None,
                             };
                             let mut adapted = super::super::establishment::SubjectBindings {
                                 subject: predicate.subject,

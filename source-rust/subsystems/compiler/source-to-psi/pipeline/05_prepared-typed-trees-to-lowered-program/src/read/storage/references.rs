@@ -145,6 +145,7 @@ impl Program<'_> {
             shape,
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         let source = RecordSource {
@@ -326,7 +327,8 @@ impl Program<'_> {
             regions: expected.regions(),
             home,
         };
-        let (value, _) = self.lent_from(machine, slots, argument, None, &formal, referent)?;
+        let (value, _) =
+            self.lent_from(machine, slots, argument, None, &formal, referent, false)?;
         if !matches!(value.kind, crate::ExpressionKind::Borrow { .. }) {
             unreachable!()
         };

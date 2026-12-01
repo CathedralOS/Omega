@@ -4,7 +4,6 @@ use terminal_psi::TerminalDynamicReferenceOrigin;
 use terminal_psi::{
     ReferenceOriginProjection, StructuralArgument, StructuralParameterDeclaration,
     StructuralPathSegment, StructuralReferenceResultSource, StructuralTypeDeclaration,
-    TerminalDynamicSlot,
 };
 
 pub enum ReferenceCallContract<'declaration> {
@@ -12,7 +11,6 @@ pub enum ReferenceCallContract<'declaration> {
         parameters: &'declaration [StructuralParameterDeclaration],
         sources: &'declaration [StructuralReferenceResultSource],
     },
-    Requirement(&'declaration TerminalDynamicSlot),
     Callable(super::super::DeclaredReferenceResult<'declaration>),
 }
 
@@ -167,9 +165,6 @@ pub fn bind_reference_call_results<'types>(
                     sources: candidates,
                 });
             }
-        }
-        ReferenceCallContract::Requirement(slot) => {
-            return bind_public_reference_call_results(types, slot, arguments);
         }
         ReferenceCallContract::Callable(contract) => {
             return bind_public_reference_call_results(types, &contract, arguments);

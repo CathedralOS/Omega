@@ -37,7 +37,7 @@ public data DepGraph {
     ok: bool;
 }
 
-public machine reset_dep_graph(g: @mutable DepGraph) {
+public machine reset_dep_graph(g: @mutable DepGraph) terminates? {
     match g.dirty != 0 {
         true -> {
             clear_nodes(g, 0);
@@ -51,28 +51,28 @@ public machine reset_dep_graph(g: @mutable DepGraph) {
     g.err_code = 0;
     g.ok = true;
 
-    machine clear_nodes(g: @mutable DepGraph, i: u64) {
+    machine clear_nodes(g: @mutable DepGraph, i: u64) terminates? {
         transition i < 16 {
             true -> step_n(g, i),
             _ -> {}
         }
     }
     machine step_n(g: @mutable DepGraph, i: u64)
-    requires i < 16 {
+    requires i < 16 terminates? {
         g.node_key_hash[i] = 0;
         g.node_res_hash[i] = 0;
         g.node_actual_reach[i] = 0;
         g.node_export_type_hash[i] = 0;
         transition { _ -> clear_nodes(g, i + 1) }
     }
-    machine clear_edges(g: @mutable DepGraph, i: u64) {
+    machine clear_edges(g: @mutable DepGraph, i: u64) terminates? {
         transition i < 32 {
             true -> step_e(g, i),
             _ -> {}
         }
     }
     machine step_e(g: @mutable DepGraph, i: u64)
-    requires i < 32 {
+    requires i < 32 terminates? {
         g.edge_from[i] = 0;
         g.edge_to[i] = 0;
         g.edge_scope[i] = 0;
@@ -90,35 +90,35 @@ public machine add_or_dedup_node(
     res_hash: u64,
     actual_reach: u64,
     export_type_hash: u64
-) -> u8 {
+) -> u8 terminates? {
     g.dirty = 1;
     walk(g, key_hash, res_hash, actual_reach, export_type_hash, 0)
-    machine walk(g: @mutable DepGraph, kh: u64, rh: u64, ar: u64, eth: u64, i: u64) -> u8 {
+    machine walk(g: @mutable DepGraph, kh: u64, rh: u64, ar: u64, eth: u64, i: u64) -> u8 terminates? {
         transition i < g.node_count && i < 16 {
             true -> step(g, kh, rh, ar, eth, i),
             _ -> append(g, kh, rh, ar, eth)
         }
     }
     machine step(g: @mutable DepGraph, kh: u64, rh: u64, ar: u64, eth: u64, i: u64) -> u8
-    requires i < 16 {
+    requires i < 16 terminates? {
         transition g.node_key_hash[i] == kh {
             true -> check_dedup(g, rh, i),
             _ -> walk(g, kh, rh, ar, eth, i + 1)
         }
     }
     machine check_dedup(g: @mutable DepGraph, rh: u64, i: u64) -> u8
-    requires i < 16 {
+    requires i < 16 terminates? {
         transition g.node_res_hash[i] == rh {
             true -> (i as u8),
             _ -> fail_conflict(g)
         }
     }
-    machine fail_conflict(g: @mutable DepGraph) -> u8 {
+    machine fail_conflict(g: @mutable DepGraph) -> u8 terminates? {
         g.err_code = CHK_GRAPH_CONFLICT;
         g.ok = false;
         255
     }
-    machine append(g: @mutable DepGraph, kh: u64, rh: u64, ar: u64, eth: u64) -> u8 {
+    machine append(g: @mutable DepGraph, kh: u64, rh: u64, ar: u64, eth: u64) -> u8 terminates? {
         let idx: u64 = g.node_count;
         transition idx < 16 {
             true -> write_node(g, idx, kh, rh, ar, eth),
@@ -126,7 +126,7 @@ public machine add_or_dedup_node(
         }
     }
     machine write_node(g: @mutable DepGraph, idx: u64, kh: u64, rh: u64, ar: u64, eth: u64) -> u8
-    requires idx < 16 {
+    requires idx < 16 terminates? {
         g.node_key_hash[idx] = kh;
         g.node_res_hash[idx] = rh;
         g.node_actual_reach[idx] = ar;
@@ -144,7 +144,7 @@ public machine add_dep_edge(
     alias_hash: u64,
     max_reach: u64,
     expect_type_hash: u64
-) -> bool {
+) -> bool terminates? {
     g.dirty = 1;
     let idx: u64 = g.edge_count;
     let valid: bool = (from as u64) < g.node_count
@@ -156,7 +156,7 @@ public machine add_dep_edge(
         _ -> false
     }
     machine write_e(g: @mutable DepGraph, idx: u64, from: u8, to: u8, scope: u8, ah: u64, mr: u64, eth: u64) -> bool
-    requires idx < 32 {
+    requires idx < 32 terminates? {
         g.edge_from[idx] = from;
         g.edge_to[idx] = to;
         g.edge_scope[idx] = scope;
@@ -169,24 +169,24 @@ public machine add_dep_edge(
 }
 
 // Monotonic staged binding reach ceiling attenuation.
-public machine attenuate_reach(parent_ceiling: u64, edge_grant: u64) -> u64 {
+public machine attenuate_reach(parent_ceiling: u64, edge_grant: u64) -> u64 terminates? {
     parent_ceiling & edge_grant
 }
 
 // Validate acyclicity (Kahn's algorithm), reach ceilings, and carried-type boundaries.
-public machine validate_dep_graph(g: @mutable DepGraph, root_ceiling: u64) -> u8 {
+public machine validate_dep_graph(g: @mutable DepGraph, root_ceiling: u64) -> u8 terminates? {
     transition !g.ok {
         true -> g.err_code,
         _ -> check_edges(g, root_ceiling, 0)
     }
-    machine check_edges(g: @mutable DepGraph, root_ceil: u64, e: u64) -> u8 {
+    machine check_edges(g: @mutable DepGraph, root_ceil: u64, e: u64) -> u8 terminates? {
         transition e < g.edge_count && e < 32 {
             true -> step_e(g, root_ceil, e),
             _ -> check_acyclic(g)
         }
     }
     machine step_e(g: @mutable DepGraph, root_ceil: u64, e: u64) -> u8
-    requires e < 32 {
+    requires e < 32 terminates? {
         let to_i: u64 = g.edge_to[e] as u64;
         transition to_i < 16 {
             true -> verify_e(g, root_ceil, e, to_i),
@@ -194,7 +194,7 @@ public machine validate_dep_graph(g: @mutable DepGraph, root_ceiling: u64) -> u8
         }
     }
     machine verify_e(g: @mutable DepGraph, root_ceil: u64, e: u64, to_i: u64) -> u8
-    requires e < 32, to_i < 16 {
+    requires e < 32, to_i < 16 terminates? {
         let eff_ceil: u64 = attenuate_reach(root_ceil, g.edge_max_reach[e]);
         let act: u64 = g.node_actual_reach[to_i];
         let exp_ty: u64 = g.edge_expect_type_hash[e];
@@ -205,7 +205,7 @@ public machine validate_dep_graph(g: @mutable DepGraph, root_ceiling: u64) -> u8
             _ -> check_edges(g, root_ceil, e + 1)
         }
     }
-    machine check_acyclic(g: @mutable DepGraph) -> u8 {
+    machine check_acyclic(g: @mutable DepGraph) -> u8 terminates? {
         let mutable indeg: [u8; 16];
         let mutable done: [u8; 16];
         init_indeg(g, @mutable indeg, 0);
@@ -215,14 +215,14 @@ public machine validate_dep_graph(g: @mutable DepGraph, root_ceiling: u64) -> u8
             _ -> fail_g(g, CHK_GRAPH_CYCLE)
         }
     }
-    machine init_indeg(g: @DepGraph, indeg: @mutable [u8; 16], e: u64) {
+    machine init_indeg(g: @DepGraph, indeg: @mutable [u8; 16], e: u64) terminates? {
         transition e < g.edge_count && e < 32 {
             true -> inc_e(g, indeg, e),
             _ -> {}
         }
     }
     machine inc_e(g: @DepGraph, indeg: @mutable [u8; 16], e: u64)
-    requires e < 32 {
+    requires e < 32 terminates? {
         let t: u64 = g.edge_to[e] as u64;
         match t < 16 {
             true -> inc_slot(indeg, t),
@@ -231,43 +231,43 @@ public machine validate_dep_graph(g: @mutable DepGraph, root_ceiling: u64) -> u8
         transition { _ -> init_indeg(g, indeg, e + 1) }
     }
     machine inc_slot(indeg: @mutable [u8; 16], t: u64)
-    requires t < 16 {
+    requires t < 16 terminates? {
         indeg[t] = match indeg[t] < 250 { true -> indeg[t] + 1, _ -> indeg[t] };
     }
-    machine peel_loop(g: @DepGraph, indeg: @mutable [u8; 16], done: @mutable [u8; 16], iter: u64, count: u64) -> u64 {
+    machine peel_loop(g: @DepGraph, indeg: @mutable [u8; 16], done: @mutable [u8; 16], iter: u64, count: u64) -> u64 terminates? {
         transition iter < 16 && count < 16 && count < g.node_count {
             true -> find_zero(g, indeg, done, iter, count, 0),
             _ -> count
         }
     }
     machine find_zero(g: @DepGraph, indeg: @mutable [u8; 16], done: @mutable [u8; 16], iter: u64, count: u64, n: u64) -> u64
-    requires iter < 16, count < 16 {
+    requires iter < 16, count < 16 terminates? {
         transition n < g.node_count && n < 16 {
             true -> check_n(g, indeg, done, iter, count, n),
             _ -> count
         }
     }
     machine check_n(g: @DepGraph, indeg: @mutable [u8; 16], done: @mutable [u8; 16], iter: u64, count: u64, n: u64) -> u64
-    requires iter < 16, count < 16, n < 16 {
+    requires iter < 16, count < 16, n < 16 terminates? {
         transition done[n] == 0 && indeg[n] == 0 {
             true -> remove_n(g, indeg, done, iter, count, n),
             _ -> find_zero(g, indeg, done, iter, count, n + 1)
         }
     }
     machine remove_n(g: @DepGraph, indeg: @mutable [u8; 16], done: @mutable [u8; 16], iter: u64, count: u64, n: u64) -> u64
-    requires iter < 16, count < 16, n < 16 {
+    requires iter < 16, count < 16, n < 16 terminates? {
         done[n] = 1;
         dec_outgoing(g, indeg, n as u8, 0);
         transition { _ -> peel_loop(g, indeg, done, iter + 1, count + 1) }
     }
-    machine dec_outgoing(g: @DepGraph, indeg: @mutable [u8; 16], from: u8, e: u64) {
+    machine dec_outgoing(g: @DepGraph, indeg: @mutable [u8; 16], from: u8, e: u64) terminates? {
         transition e < g.edge_count && e < 32 {
             true -> step_dec(g, indeg, from, e),
             _ -> {}
         }
     }
     machine step_dec(g: @DepGraph, indeg: @mutable [u8; 16], from: u8, e: u64)
-    requires e < 32 {
+    requires e < 32 terminates? {
         let t: u64 = g.edge_to[e] as u64;
         match g.edge_from[e] == from && t < 16 {
             true -> dec_slot(indeg, t),
@@ -276,10 +276,10 @@ public machine validate_dep_graph(g: @mutable DepGraph, root_ceiling: u64) -> u8
         transition { _ -> dec_outgoing(g, indeg, from, e + 1) }
     }
     machine dec_slot(indeg: @mutable [u8; 16], t: u64)
-    requires t < 16 {
+    requires t < 16 terminates? {
         indeg[t] = match indeg[t] > 0 { true -> indeg[t] - 1, _ -> 0 };
     }
-    machine fail_g(g: @mutable DepGraph, code: u8) -> u8 {
+    machine fail_g(g: @mutable DepGraph, code: u8) -> u8 terminates? {
         g.err_code = code;
         g.ok = false;
         code

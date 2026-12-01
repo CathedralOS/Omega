@@ -1,18 +1,17 @@
+use {omega}/build/filesystem.omg as fs;
 use main.omg as app;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(builder: @mutable BuildPlan) blocks? {
     builder.product = BuildProduct::Application { name: "build_required_output" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::entry);
     Build::bind(builder, linux_arm64::ProgramEntry, |app|::entry);
     Build::bind(builder, macos_arm64::ProgramEntry, |app|::entry);
     Build::bind(builder, windows_x86_64::ProgramEntry, |app|::entry);
     Build::bind(builder, windows_arm64::ProgramEntry, |app|::entry);
-    let obligation: RequiredOutput = BuildOutput::require(@mutable builder.output, "manifest.txt");
-    let path: BuildPath = BuildOutput::resolve(@builder.output, "manifest.txt");
-    let writer: i32 = BuildOutput::create(@mutable builder.output, path, 0);
-    _ = BuildOutput::write(@mutable builder.output, writer, "manifest\n");
-    let _sealed: i32 = BuildOutput::close(@mutable builder.output, writer);
-    let settled: OutputCompletion = BuildOutput::complete(@mutable builder.output, obligation, path);
+    let obligation: RequiredOutput = Build::require_artifact(builder, "manifest.txt");
+    let path: BuildPath = Build::output_path(builder, "manifest.txt");
+    _ = blocks? |fs|::write_all("manifest.txt", "manifest\n");
+    let settled: OutputCompletion = Build::complete_artifact(builder, obligation, path);
     settle(builder, settled);
 }
 
@@ -24,6 +23,6 @@ machine settle(builder: @mutable BuildPlan, completion: OutputCompletion) {
     machine sealed(builder: @mutable BuildPlan) {
     }
     machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        BuildOutput::fail(@mutable builder.output, obligation, "require did not settle");
+        Build::fail_artifact(builder, obligation, "require did not settle");
     }
 }

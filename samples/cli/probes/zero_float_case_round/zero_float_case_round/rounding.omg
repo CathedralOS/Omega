@@ -52,7 +52,7 @@ requires index >= 0 && index < 2
     application.slots[index].ready = true;
 }
 
-public machine Main::main(application: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+public machine main(application: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 invokes |console|::Console
 {
     arm(application, 0);

@@ -12,4 +12,5 @@ pub struct ConstDeclaration {
     pub materialized_initializer: crate::source_state::expression::ExpressionHandle,
     pub evaluation_entry: arena::Handle<crate::source_state::machine::Machine>,
     pub evaluation_expression: crate::source_state::expression::ExpressionHandle,
+    pub evaluated_record_conformance: SymbolHandle,
 }

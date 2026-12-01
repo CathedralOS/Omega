@@ -267,12 +267,16 @@ impl PackageCompilationInputs {
         {
             return Err(vec![Diagnostic::error(
                 "build-purpose package compilation requires its target to equal the admitted build execution profile",
-            )]);
+            ).with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid)]);
         }
         let diagnostics = |errors: Vec<PackageCompilationInputError>| {
             errors
                 .into_iter()
-                .map(|error| Diagnostic::error(error.to_string()))
+                .map(|error| {
+                    Diagnostic::error(error.to_string()).with_refusal_kind(
+                        diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                    )
+                })
                 .collect::<Vec<_>>()
         };
         self.validate_dependency_build_handoff_execution_profile(build_profile)

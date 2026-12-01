@@ -389,6 +389,9 @@ impl ArmBindings<'_> {
             ExpressionNode::TypeExpression(reference) | ExpressionNode::ZeroValue(reference) => {
                 self.type_use(*reference);
             }
+            ExpressionNode::RequirementBinding(binding) => {
+                self.expression(binding.machine);
+            }
             ExpressionNode::ArrayLiteral(values) => self.expressions_in(*values),
             ExpressionNode::Atomic(atomic) => {
                 self.expression(atomic.value);

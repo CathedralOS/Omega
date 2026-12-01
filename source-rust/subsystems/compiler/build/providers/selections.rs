@@ -125,6 +125,19 @@ impl SelectedProviderPlanFacts {
                 ));
             }
         }
+        for (index, left) in plans.iter().enumerate() {
+            for right in &plans[index + 1..] {
+                if left.target == right.target
+                    && !left.same_selected_provider(right)
+                    && left.schema.shares_receiver_application(&right.schema)
+                {
+                    return Err(format!(
+                        "selected provider plans `{}` and `{}` compete for a shared inherited receiver on target `{}`",
+                        left.name, right.name, left.target
+                    ));
+                }
+            }
+        }
 
         let report_fingerprint = selected_plans_report_fingerprint(&plans);
         let mut requirement_identities = terminal_psi::TerminalIdentityTableBuilder::default();
@@ -1066,6 +1079,127 @@ mod installation_tests {
                 .unwrap()
                 .resolved_row,
             ["Y"]
+        );
+    }
+
+    #[test]
+    fn shared_inherited_receiver_competes_when_calling_promises_agree_and_passes_when_they_differ()
+    {
+        use crate::plans::{
+            BoundaryCallingPlanCommitment, BoundaryCallingPlanPromise, ProviderIdentityTable,
+            ProviderPlanRow, ServiceCallingApplication, ServiceCallingPlan, ServiceMethod,
+            ServiceReceiverApplication, ServiceSchema, ServiceSurface,
+        };
+        use semantic_vocabulary::PackageKeyIdentity;
+        use std::sync::Arc;
+
+        let make_plan = |root_name: &str, promise_byte: u8, commitment_byte: u8| {
+            let mut surface_ids = ProviderIdentityTable::default();
+            let root = surface_ids.intern(root_name);
+            let parent = surface_ids.intern("Parent");
+            let requirement = surface_ids.intern("Parent::ping");
+            let package = Some(PackageKeyIdentity::from_digest([7; 32]).unwrap());
+            let surface = Arc::new(ServiceSurface {
+                trait_name: root,
+                trait_package_identity: package,
+                receiver_applications: vec![
+                    ServiceReceiverApplication {
+                        application: root,
+                        trait_name: root,
+                        trait_package_identity: package,
+                        argument_identities: Vec::new(),
+                        lifetime_argument_identities: Vec::new(),
+                        requirement_identities: vec![requirement],
+                    },
+                    ServiceReceiverApplication {
+                        application: parent,
+                        trait_name: parent,
+                        trait_package_identity: package,
+                        argument_identities: Vec::new(),
+                        lifetime_argument_identities: Vec::new(),
+                        requirement_identities: vec![requirement],
+                    },
+                ],
+                methods: vec![ServiceMethod {
+                    name: "ping".into(),
+                    requirement_owner: "Parent".into(),
+                    requirement_owner_package_identity: package,
+                    requirement_identity: requirement,
+                    parameter_count: 0,
+                    declared_type_signature: [1; 32],
+                    parameter_type_identities: Vec::new(),
+                    entry_claims: Vec::new(),
+                    has_result: true,
+                    result_type_identity: surface_ids.intern("u32"),
+                    result_claims: Vec::new(),
+                    domain_memberships: Default::default(),
+                    service_reach: Vec::new(),
+                    synchronous_invocations: Vec::new(),
+                    may_suspend: false,
+                    may_block: false,
+                    admitted_same_stack_bytes: 0,
+                    terminates_guarantee: true,
+                    termination_premises: Vec::new(),
+                    completion: semantic_vocabulary::BoundaryCompletion::NormalReturn,
+                }],
+                identities: surface_ids,
+            });
+            let mut schema = ServiceSchema::from_declaration(surface);
+            schema.calling_applications.push(ServiceCallingApplication {
+                requirement,
+                abi: semantic_vocabulary::CallingAbiIdentity {
+                    declaring_application: "Parent".into(),
+                    requirement_identity: "Parent::ping".into(),
+                    operands: Vec::new(),
+                },
+                plan: ServiceCallingPlan {
+                    report_fingerprint: u64::from(commitment_byte),
+                    commitment: BoundaryCallingPlanCommitment::from_digest([commitment_byte; 32]),
+                    promise: BoundaryCallingPlanPromise::from_digest([promise_byte; 32]),
+                },
+            });
+            let mut plan_ids = ProviderIdentityTable::default();
+            let req_id = plan_ids.intern("Parent::ping");
+            let machine_id = plan_ids.intern(&format!("{root_name}Impl::ping"));
+            ProviderPlan {
+                name: format!("linux_x86_64:{root_name}:{root_name}Impl"),
+                provider_type: format!("{root_name}Impl"),
+                target: "linux_x86_64".into(),
+                schema,
+                identities: plan_ids,
+                rows: vec![ProviderPlanRow {
+                    method: "ping".into(),
+                    requirement_identity: req_id,
+                    declared_requirement_identity: req_id,
+                    calling_signature: None,
+                    requirement_lifetime_partition: Vec::new(),
+                    admitted_same_stack_bytes: 0,
+                    binding: ProviderBinding::CheckedAdapter {
+                        machine_identity: machine_id,
+                        machine_package_identity: package,
+                    },
+                }],
+                origin_package_identity: package,
+                origin_package: "pkg".into(),
+                ..ProviderPlan::default()
+            }
+        };
+
+        // Different calling plan promises on the shared inherited receiver do not compete.
+        let first = make_plan("FirstChild", 1, 1);
+        let distinct_second = make_plan("SecondChild", 2, 2);
+        assert!(
+            SelectedProviderPlanFacts::from_selected_plans(vec![first.clone(), distinct_second])
+                .is_ok()
+        );
+
+        // Same calling plan promise from different owner-bound commitments still competes.
+        let competing_second = make_plan("SecondChild", 1, 2);
+        let error = SelectedProviderPlanFacts::from_selected_plans(vec![first, competing_second])
+            .unwrap_err();
+        assert!(
+            error.contains("compete for a shared inherited receiver"),
+            "{error}"
         );
     }
 }

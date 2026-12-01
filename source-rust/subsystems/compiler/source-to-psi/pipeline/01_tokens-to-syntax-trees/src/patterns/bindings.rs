@@ -310,6 +310,7 @@ fn rewrite_expression(
         | ExpressionNode::Integer(_)
         | ExpressionNode::String(_)
         | ExpressionNode::TypeExpression(_)
+        | ExpressionNode::RequirementBinding(_)
         | ExpressionNode::ZeroValue(_) => syntax_trees.expressions.expression(expression).clone(),
     };
 

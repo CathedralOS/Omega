@@ -230,6 +230,18 @@ pub fn validate_declared_boundary_reference_outputs(
     types: &[StructuralTypeDeclaration],
     boundary: &BoundaryMachineDeclaration,
 ) -> Result<(), &'static str> {
+    if boundary.declaration.as_ref().is_some_and(|decl| {
+        decl.execution
+            == terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable,
+            )
+    }) {
+        return if boundary.reference_outputs.is_empty() {
+            Ok(())
+        } else {
+            Err("lease_get_mutable cannot declare writable reference outputs")
+        };
+    }
     if !crate::descriptor_results::provider_outputs_cover_writable_slots(types, boundary) {
         return Err("boundary reference parameter contract has incomplete leaf coverage");
     }
@@ -390,6 +402,7 @@ pub fn boundary_descriptor_access(
     let stored = !path.is_empty() || crate::borrowed_storage_parameter(parameter, types.iter());
     let declared = match selected.shape {
         StructuralTypeShape::Reference { access, .. } => Some(access),
+        _ if selected.has_erased_lifetimes => Some(StructuralAccess::SharedBorrow),
         _ if stored => crate::stored_reference_access(&selected.shape),
         _ => crate::descriptor_results::descriptor_value_access(
             types.iter(),

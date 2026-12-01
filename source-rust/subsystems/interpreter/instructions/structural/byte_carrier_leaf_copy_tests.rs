@@ -35,6 +35,7 @@ fn declaration(id: u64, shape: StructuralTypeShape) -> StructuralTypeDeclaration
         multiplicity: StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,

@@ -139,7 +139,7 @@ machine main() crashes? Trap {{
         _ -> rejected()
     }}
     machine accepted() {{}}
-    machine rejected() {{ crash Trap; }}
+    machine rejected() crashes Trap {{ crash Trap; }}
 }}
 "#
         );
@@ -406,7 +406,7 @@ fn unknown_and_unproduced_validators_are_invocation_errors() {
 fn failed_target_output_directory_still_reports_and_builds_a_valid_sibling() {
     let directory = project(
         "partial-target-output",
-        "tests/fixtures/providers/run/native_boundary_supply",
+        "tests/fixtures/calls/run/scalar_contract_route_exit",
     );
     let outputs =
         platform_custody::temporary_directory::TemporaryDirectory::create("batch-targets", false)
@@ -447,4 +447,123 @@ fn failed_target_output_directory_still_reports_and_builds_a_valid_sibling() {
         "{report}"
     );
     assert!(report.contains("published native output"), "{report}");
+}
+
+#[test]
+fn multi_target_multi_root_project_passes_stage_validators_and_agrees_with_psi_on_linux_x86_64() {
+    let directory = project(
+        "multi-target-custody",
+        "tests/fixtures/calls/run/scalar_contract_route_exit",
+    );
+    let outputs =
+        platform_custody::temporary_directory::TemporaryDirectory::create("multi-target", false)
+            .unwrap();
+    let report_path = outputs.path().join("report.txt");
+    let build = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "--every-validator",
+            "--target",
+            "linux_x86_64",
+            "--target",
+            "linux_arm64",
+            "--target",
+            "macos_arm64",
+            "--target",
+            "windows_x86_64",
+            "--build-dir",
+        ])
+        .arg(outputs.path())
+        .arg("--report-file")
+        .arg(&report_path)
+        .args([
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ])
+        .current_dir(&directory)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    let report = std::fs::read_to_string(&report_path).unwrap();
+    assert!(
+        build.status.success(),
+        "multi-target build failed:\nstdout: {}\nstderr: {}\nreport:\n{}",
+        String::from_utf8_lossy(&build.stdout),
+        String::from_utf8_lossy(&build.stderr),
+        report
+    );
+    for target in [
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "windows_x86_64",
+    ] {
+        assert!(
+            report.contains(&format!("product: native artifact\ntarget: {target}")),
+            "missing native product for {target} in:\n{report}"
+        );
+        assert!(
+            report.contains(&format!(
+                "stage validator TargetOperationCorrespondence (target {target}, stage target operations): passed"
+            )),
+            "TargetOperationCorrespondence did not pass for {target} in:\n{report}"
+        );
+        assert!(
+            report.contains(&format!(
+                "stage validator FixedFrameCorrespondence (target {target}, stage fixed-frame machine code): passed"
+            )),
+            "FixedFrameCorrespondence did not pass for {target} in:\n{report}"
+        );
+    }
+
+    let psi = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "run",
+            "--target",
+            "linux_x86_64",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "build.omg",
+        ])
+        .current_dir(&directory)
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        psi.status.success(),
+        "Psi run failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&psi.stdout),
+        String::from_utf8_lossy(&psi.stderr)
+    );
+
+    #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+    {
+        let native_exe = outputs.path().join("linux_x86_64/omega-program");
+        let native = Command::new(&native_exe)
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap_or_else(|err| panic!("failed to run {}: {err}", native_exe.display()));
+        assert_eq!(
+            native.status.code(),
+            psi.status.code(),
+            "native/Psi exit mismatch"
+        );
+        assert_eq!(native.stdout, psi.stdout, "native/Psi stdout mismatch");
+        assert!(
+            native.stderr.is_empty(),
+            "unexpected native stderr: {}",
+            String::from_utf8_lossy(&native.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&psi.stderr).trim(),
+            "Psi exit 0",
+            "expected Psi exit 0 summary"
+        );
+    }
+
+    std::fs::remove_dir_all(directory).unwrap();
 }

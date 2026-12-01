@@ -446,6 +446,7 @@ impl<'t> Program<'t> {
             shape: StorageShape::Sum(Vec::new()),
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         let source = RecordSource {
@@ -723,6 +724,7 @@ impl<'t> Program<'t> {
             }]),
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         // Use the quotient's own declaration symbol so record/source rosters

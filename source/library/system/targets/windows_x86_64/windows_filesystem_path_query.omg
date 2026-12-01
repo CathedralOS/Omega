@@ -13,12 +13,12 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 // Neither a missing path nor an undersized caller buffer becomes success.
 
 machine windows_filesystem_native_canonicalize(path: @[u8] in |paths|::Path, output: @mutable [u8]) -> i32
-reaches |authority|::FilesystemMetadataQuery {
+reaches |authority|::FilesystemMetadataQuery blocks? {
     let mutable wide: [u16; 32768];
     let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
     wide[32767] = 0;
     transition count > 0 { true -> blocks? open(wide as + |win_io|::WindowsNativePath, output), false -> (-87) }
-    machine open(path: [u16; 32768] in |win_io|::WindowsNativePath, output: @mutable [u8]) -> i32 {
+    machine open(path: [u16; 32768] in |win_io|::WindowsNativePath, output: @mutable [u8]) -> i32 blocks? {
         let handle: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes(@path, 128, 7, 0, 3, 34603008, 0);
         transition handle != 0 && handle != -1 {
             true -> blocks? query(handle, output),
@@ -34,7 +34,7 @@ reaches |authority|::FilesystemMetadataQuery {
 
 machine windows_canonical_query(handle: i64, output: @mutable [u8]) -> i32
 requires handle != 0 && handle != -1
-reaches |authority|::FilesystemMetadataQuery {
+reaches |authority|::FilesystemMetadataQuery blocks? {
     // An extended-length Win32 path permits up to 32,767 UTF-16 units plus its terminator.
     let mutable resolved: [u16; 32768];
     let characters: u32 = blocks? |path_io|::WindowsFilesystemPathIo::final_path(handle, @mutable resolved, 32768, 0);
@@ -77,15 +77,17 @@ machine windows_copy_canonical_bytes(source: @[u8], output: @mutable [u8], count
     }
     machine terminated(source: @[u8], output: @mutable [u8], count: u64) -> i32
     requires count > 0 && count <= source.length && count <= output.length {
-        transition source[count - 1] == 0 { true -> copy(source, output, count, 0), false -> (-31) }
+        transition source[count - 1] == 0 { true -> copy(source, output, count, 0, count), false -> (-31) }
     }
-    machine copy(source: @[u8], output: @mutable [u8], count: u64, position: u64) -> i32
-    requires count <= source.length && count <= output.length {
-        transition position < count { true -> store(source, output, count, position), false -> 0 }
+    machine copy(source: @[u8], output: @mutable [u8], count: u64, position: u64, rem: u64) -> i32
+    requires count <= source.length && count <= output.length && position <= count && rem == count - position
+    terminates by rem {
+        transition position < count && rem > 0 { true -> store(source, output, count, position, rem), false -> 0 }
     }
-    machine store(source: @[u8], output: @mutable [u8], count: u64, position: u64) -> i32
-    requires count <= source.length && count <= output.length && position < count {
+    machine store(source: @[u8], output: @mutable [u8], count: u64, position: u64, rem: u64) -> i32
+    requires count <= source.length && count <= output.length && position < count && rem > 0 && rem == count - position
+    terminates by rem {
         output[position] = source[position];
-        transition { _ -> copy(source, output, count, position + 1) }
+        transition { _ -> copy(source, output, count, position + 1, rem - 1) }
     }
 }

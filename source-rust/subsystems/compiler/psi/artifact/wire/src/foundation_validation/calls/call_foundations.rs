@@ -12,8 +12,8 @@ use terminal_psi::{
     ClaimTransfer, ModuleInvocationInputs, Operation, OperationKind, OperationResult,
     RegisterCarrier, StructuralAccess, StructuralArgument, StructuralMultiplicity,
     StructuralOperationResult, StructuralParameterDeclaration, StructuralPathSegment,
-    StructuralResultClaimBinding, TerminalDynamicClaimPath, TerminalMachine, TerminalMachineResult,
-    TerminalModule, Terminator, call_structural_pair_pattern, find_boundary_machine,
+    StructuralResultClaimBinding, TerminalMachine, TerminalMachineResult, TerminalModule,
+    Terminator, call_structural_pair_pattern, find_boundary_machine,
     structural_type_has_borrowed_storage_by,
 };
 
@@ -347,209 +347,6 @@ pub(crate) fn validate_call_machine(
         &parameters,
         claim_transfers,
     )
-}
-
-pub(crate) fn validate_call_dynamic(
-    module: &TerminalModule,
-    machine: &TerminalMachine,
-    operation: &Operation,
-) -> Result<(), CodecError> {
-    let OperationKind::CallDynamic {
-        interface,
-        slot,
-        arguments,
-        family_actuals,
-        structural_arguments,
-        claim_transfers,
-        ..
-    } = &operation.kind
-    else {
-        unreachable!("dispatched validate_call_dynamic")
-    };
-    let Some(interface_slots) = module
-        .execution
-        .dynamic_dispatch
-        .interface(*interface)
-        .map(|interface| interface.slots.as_slice())
-    else {
-        return malformed("dynamic call names an unknown interface slot");
-    };
-    let Some(shape) = usize::try_from(*slot)
-        .ok()
-        .and_then(|index| interface_slots.get(index))
-    else {
-        return malformed("dynamic call names an unknown interface slot");
-    };
-    if !family_actuals.is_empty() {
-        let mut roster = Vec::new();
-        for candidate in interface_slots
-            .iter()
-            .skip(usize::try_from(*slot).unwrap_or(usize::MAX))
-        {
-            if candidate.family_tuple.is_empty()
-                || candidate.requirement_identity != shape.requirement_identity
-            {
-                break;
-            }
-            roster.push(&candidate.family_tuple);
-        }
-        if roster.is_empty()
-            || roster
-                .iter()
-                .any(|tuple| tuple.len() != family_actuals.len())
-            || {
-                let mut ordered = roster.clone();
-                ordered.sort();
-                ordered.windows(2).any(|pair| pair[0] >= pair[1])
-            }
-        {
-            return malformed("dynamic family call disagrees with its slot roster");
-        }
-    } else if !shape.family_tuple.is_empty() {
-        return malformed("dynamic family call carries no family actuals");
-    }
-    if !shape.matches_operation_result(&operation.result)
-        || arguments.len() != shape.scalar_parameters.len()
-        || structural_arguments.len() != shape.structural_parameters.len()
-    {
-        return malformed("dynamic call disagrees with its slot's call shape");
-    }
-    if !strictly_increasing(shape.result_claim_paths.iter()) {
-        return malformed("dynamic result claim paths are not canonical");
-    }
-    if let Some(result) = operation.result.structural() {
-        validate_structural_call_result_declaration(module, machine, operation, result)?;
-        validate_result_claim_shape(module, result, std::iter::empty())?;
-    }
-    if !strictly_increasing(shape.entry_claim_paths.iter()) {
-        return malformed("dynamic slot claim paths are not canonical");
-    }
-    for (position, expected) in shape.entry_claim_paths.iter().enumerate() {
-        let Some(formal) = shape
-            .structural_parameters
-            .get(expected.argument_index as usize)
-        else {
-            return malformed("dynamic slot claim has no structural formal");
-        };
-        if formal.access != StructuralAccess::Owned
-            || formal.multiplicity == StructuralMultiplicity::Unrestricted
-            || (expected.path.is_empty() && formal.multiplicity != StructuralMultiplicity::Linear)
-            || expected.path.iter().any(|segment| {
-                !matches!(
-                    segment,
-                    StructuralPathSegment::Field(_)
-                        | StructuralPathSegment::Case(_)
-                        | StructuralPathSegment::FixedIndex(_)
-                )
-            })
-            || shape.entry_claim_paths[..position].iter().any(|prior| {
-                prior.argument_index == expected.argument_index
-                    && expected.path.starts_with(&prior.path)
-            })
-        {
-            return malformed("dynamic slot claim is not an independent owned path");
-        }
-        validate_structural_path(module, formal.structural_type, &expected.path)?;
-    }
-    if shape
-        .structural_parameters
-        .iter()
-        .enumerate()
-        .any(|(argument_index, formal)| {
-            formal.access == StructuralAccess::Owned
-                && formal.multiplicity == StructuralMultiplicity::Linear
-                && !shape
-                    .entry_claim_paths
-                    .iter()
-                    .any(|claim| claim.argument_index as usize == argument_index)
-        })
-    {
-        return malformed("dynamic slot linear formal has no entry claim path");
-    }
-    for transfer in claim_transfers {
-        if !shape.entry_claim_paths.iter().any(|expected| {
-            expected.argument_index == transfer.argument_index && expected.path == transfer.path
-        }) {
-            return malformed("dynamic call claim path disagrees with its slot");
-        }
-    }
-    for row in module
-        .execution
-        .dynamic_dispatch
-        .tables
-        .iter()
-        .filter(|table| table.interface == *interface)
-        .filter_map(|table| table.rows.get(*slot as usize).copied().flatten())
-    {
-        let Some(callee) = module.machine(row) else {
-            return malformed("dynamic table row references an unknown machine");
-        };
-        if !shape.result.matches_machine_result(&callee.result) {
-            return malformed("dynamic row result disagrees with its slot");
-        }
-        if let Some(result) = callee.result.structural() {
-            if !terminal_semantics::reference_result_refines_regions(
-                module.types.structural_types.iter(),
-                &callee.structural_parameters,
-                result,
-                &shape.result_reference_regions,
-            ) {
-                return malformed("dynamic row returned origins exceed its public input regions");
-            }
-            if !terminal_semantics::result_claim_paths_match_returns(
-                &shape.result_claim_paths,
-                callee
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match &block.terminator {
-                        Terminator::ReturnStructural {
-                            returned_claims, ..
-                        } => Some(returned_claims.as_slice()),
-                        _ => None,
-                    }),
-            ) {
-                return malformed("dynamic row return claims disagree with its slot");
-            }
-        }
-        let mut entry_claim_paths = callee
-            .entry_claims
-            .iter()
-            .map(|claim| {
-                Some(TerminalDynamicClaimPath {
-                    argument_index: u32::try_from(
-                        callee
-                            .structural_parameters
-                            .iter()
-                            .position(|parameter| parameter.place == claim.input)?,
-                    )
-                    .ok()?,
-                    path: claim.path.clone(),
-                })
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or(CodecError::MalformedStructuralFoundation(
-                "dynamic row entry claim has no parameter",
-            ))?;
-        entry_claim_paths.sort();
-        if entry_claim_paths != shape.entry_claim_paths {
-            return malformed("dynamic row claim frontier disagrees with its slot");
-        }
-        validate_structural_arguments(
-            module,
-            machine,
-            structural_arguments,
-            &callee.structural_parameters,
-            StructuralArgumentPresentation::Ordinary,
-        )?;
-    }
-    validate_claim_actions(
-        machine,
-        structural_arguments,
-        claim_transfers
-            .iter()
-            .map(|transfer| (transfer.claim, transfer.argument_index)),
-    )?;
-    Ok(())
 }
 
 pub(crate) fn validate_call_structural_scalar(
@@ -1402,6 +1199,7 @@ mod no_normal_result_tests {
                 multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                 no_code_affine_cleanup: false,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 shape: StructuralTypeShape::Record {
                     fields: Vec::new(),

@@ -240,6 +240,7 @@ pub struct DataField {
     pub name: DiagnosticName,
     pub relevance: language_core::BindingRelevance,
     pub type_reference: TypeReference,
+    pub mathematical_type: Option<crate::source_resolved::mathematical::MathematicalTypeHandle>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]

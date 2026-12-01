@@ -425,6 +425,11 @@ pub(crate) struct Program<'t> {
     mathematical_type_binders: Vec<SymbolHandle>,
     /// Binds sibling operations while reading a law supplied by this record.
     clause_supplier: Option<SymbolHandle>,
+    /// Sibling operation selections `(requirement_symbol, selected_machine_symbol)`
+    /// active while reading an evidence field's mathematical type in a record literal.
+    sibling_operations: Vec<(SymbolHandle, SymbolHandle)>,
+    /// Checked mathematical-evidence field citations collected while reading record literals.
+    pub(crate) evidence_field_citations: Vec<terminal_check_tables::EvidenceFieldCitation>,
     /// The implementation whose rows a requirement's clauses name while its
     /// witness reads that requirement at the implementation's arguments.
     witness_conformance: Option<SymbolHandle>,
@@ -787,6 +792,8 @@ impl<'t> Program<'t> {
             rigid_storage: Vec::new(),
             mathematical_type_binders: Vec::new(),
             clause_supplier: None,
+            sibling_operations: Vec::new(),
+            evidence_field_citations: Vec::new(),
             witness_conformance: None,
             nominal_calls: Vec::new(),
             const_scope: Vec::new(),

@@ -43,6 +43,7 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
         | PackedFloatTernary { .. }
         | ReadScalarApplication { .. }
         | EstablishNativeCodeLayout { .. }
+        | MachineAddress { .. }
         | BorrowAt { .. }
         | UpgradeMutability { .. }
         | StorageAddress { .. }
@@ -95,10 +96,8 @@ pub(super) fn classify_operation(kind: &OperationKind) -> OperationObservation {
         | ElementViewWrite { .. }
         | EstablishTrivialAffineLocal { .. }
         | EstablishRecord { .. }
-        | SelectImplementation { .. }
         | SelectMachine { .. }
         | CallMachine { .. }
-        | CallDynamic { .. }
         | Call { .. }
         | CallUnit { .. }
         | CallStructuralScalar { .. }

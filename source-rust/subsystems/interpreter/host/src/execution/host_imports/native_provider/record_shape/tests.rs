@@ -47,6 +47,7 @@ fn record(id: u32, fields: Vec<StructuralFieldDeclaration>) -> StructuralTypeDec
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: false,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape: StructuralTypeShape::Record {

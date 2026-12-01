@@ -18,7 +18,6 @@ pub fn optimized_callable_values(
         &unit.callables,
         unit.structural_types.as_slice(),
         &unit.boundary_machines,
-        &unit.dynamic_dispatch,
         &unit.functions,
     )
 }
@@ -27,14 +26,12 @@ fn project<'a, 'f>(
     catalog: &'a terminal_psi::TerminalCallableCatalog,
     structural_types: &'a [terminal_psi::StructuralTypeDeclaration],
     boundaries: &[terminal_psi::BoundaryMachineDeclaration],
-    dynamic: &terminal_psi::TerminalDynamicDispatchCatalog,
     functions: &'f [PsiOptimizationFunction],
 ) -> CallableValueResult<CallableValueProgram<'a>> {
     let graph = crate::descriptor_results::optimized_reference_catalog_graph(
         functions,
         boundaries,
         structural_types,
-        dynamic,
         catalog,
         |_, node| Some(Cow::Borrowed(&node.operation)),
     )
@@ -377,7 +374,6 @@ fn invocation(
                 AbstractCallTarget::Callable { callee, contract } => {
                     CallableInvocationTarget::Value(callee, contract)
                 }
-                AbstractCallTarget::Dynamic { .. } => CallableInvocationTarget::Opaque,
             };
             Some((target, arguments, structural_arguments))
         }

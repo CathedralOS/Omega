@@ -1645,6 +1645,7 @@ fn reconvergence_types() -> [StructuralTypeDeclaration; 3] {
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         quotient_carrier: None,
         scalar_restriction: None,

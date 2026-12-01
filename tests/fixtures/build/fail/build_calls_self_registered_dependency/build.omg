@@ -11,7 +11,7 @@ suspends?
     builder.product = BuildProduct::Application { name: "build_calls_self_registered_dependency" };
     let mutable support_dependency: DependencyDescription = |dependency|::from_source(Source::Path { location: "helper" });
     |dependency|::with_alias(@mutable support_dependency, "support");
-    let support_registration: DependencyRegistration = Build::build_dependency(builder, support_dependency);
+    let support_registration: DependencyRegistration = Build::dependency(builder, support_dependency);
     suspends? Build::prepare_dependency(builder, support_registration);
     |configure|::configure(builder);
 }

@@ -48,6 +48,7 @@ pub(super) fn guard_may_change_storage(scope: &DispatchScope<'_>, root: Expressi
                 }
                 pending.extend([binary.left, binary.right]);
             }
+            ExpressionNode::RequirementBinding(binding) => pending.push(binding.machine),
             ExpressionNode::Unary(unary) => pending.push(unary.operand),
             ExpressionNode::Cast(cast) => {
                 if builtin_conversion_type(program, cast).is_none() {

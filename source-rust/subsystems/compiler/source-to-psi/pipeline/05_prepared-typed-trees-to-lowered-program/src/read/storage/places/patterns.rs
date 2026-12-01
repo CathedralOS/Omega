@@ -43,6 +43,107 @@ impl Program<'_> {
                 "record pattern with a missing type reference",
             )));
         }
+        let declaration_symbol = terminal_check_tables::row(
+            &self.record_sources,
+            record.record(),
+            id,
+            Construct::Machine,
+        )?
+        .declaration;
+        let nominal = self
+            .typed
+            .unique_data_definition_by_symbol(declaration_symbol)
+            .is_some_and(|definition| definition.cleanup_selection.is_some());
+        let owned = match place.kind {
+            ExpressionKind::Slot(slot) => {
+                slots.get(slot).is_some_and(|slot| slot.borrowed.is_none())
+            }
+            _ => false,
+        };
+        let noncopy = !self.data_type(id, record.record())?.is_copyable();
+        if declaration_symbol != local.pattern_subject {
+            if let Ok(case) = self.case_position(id, record, local.pattern_subject) {
+                let roster = self
+                    .typed
+                    .expression_table
+                    .match_fields(local.pattern_fields);
+                let payload = self.source(id, record.record())?.cases[case].1.len();
+                let mut seen = vec![false; payload];
+                let erased: Vec<usize> = self
+                    .data_type(id, record.record())?
+                    .erased
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, erased)| erased.case == Some(case))
+                    .map(|(position, _)| position)
+                    .collect();
+                let mut erased_seen = vec![false; erased.len()];
+                for field in roster {
+                    if field.component != language_core::PatternComponent::Fields {
+                        return Err(refused(Unserved::Typing("pattern that binds its case")));
+                    }
+                    if !field.field_symbol.is_valid() {
+                        return Err(refused(Unserved::Spelling(
+                            "pattern field without a symbol",
+                        )));
+                    }
+                    if let Some(position) =
+                        self.erased_member(id, record.record(), field.field_symbol)?
+                        && let Some(slot) =
+                            erased.iter().position(|candidate| *candidate == position)
+                        && matches!(field.action, MatchFieldAction::Waive)
+                    {
+                        if std::mem::replace(&mut erased_seen[slot], true) {
+                            return Err(crate::reject(
+                                id,
+                                subject.source,
+                                format!(
+                                    "this pattern names the payload field `{}` twice: a case \
+                                     pattern names each payload field once",
+                                    field.member.as_str()
+                                ),
+                            ));
+                        }
+                        continue;
+                    }
+                    let position = match self.member_of(id, record, field.field_symbol)? {
+                        Member::Payload { case: owner, field } if owner == case => field,
+                        Member::Payload { .. } | Member::Field(_) => {
+                            return Err(refused(Unserved::Typing(
+                                "pattern names a field of another case",
+                            )));
+                        }
+                    };
+                    if std::mem::replace(&mut seen[position], true) {
+                        return Err(crate::reject(
+                            id,
+                            subject.source,
+                            format!(
+                                "this pattern names the payload field `{}` twice: a case pattern \
+                                 names each payload field once",
+                                field.member.as_str()
+                            ),
+                        ));
+                    }
+                }
+                if seen.contains(&false) || erased_seen.contains(&false) {
+                    return Err(crate::reject(
+                        id,
+                        subject.source,
+                        "this case pattern misses a payload field: name every payload field or \
+                         end the pattern with `..`",
+                    ));
+                }
+                return Ok(Some(crate::body::Statement::ProveCase {
+                    subject,
+                    case,
+                    decompose: owned && (nominal || noncopy),
+                }));
+            }
+            return Err(refused(Unserved::Typing(
+                "record pattern resolved against another record",
+            )));
+        }
         if !local.type_is_inferred
             && local.type_reference.is_valid()
             && let TypeReferenceNode::Generic { .. } = types.type_reference(local.type_reference)
@@ -55,11 +156,6 @@ impl Program<'_> {
             id,
             Construct::Machine,
         )?;
-        if source.declaration != local.pattern_subject {
-            return Err(refused(Unserved::Typing(
-                "record pattern resolved against another record",
-            )));
-        }
         if !source.cases.is_empty() {
             return Err(refused(Unserved::Typing("record pattern over a sum")));
         }
@@ -71,17 +167,6 @@ impl Program<'_> {
         // covers, so a `let` pattern's roster names every field.
         let declaration = self.data_type(id, record.record())?;
         record_roster_coverage(id, &source.record_members(declaration), roster, false)?;
-        let nominal = self
-            .typed
-            .unique_data_definition_by_symbol(source.declaration)
-            .is_some_and(|definition| definition.cleanup_selection.is_some());
-        let owned = match place.kind {
-            ExpressionKind::Slot(slot) => {
-                slots.get(slot).is_some_and(|slot| slot.borrowed.is_none())
-            }
-            _ => false,
-        };
-        let noncopy = !self.data_type(id, record.record())?.is_copyable();
         if owned && (nominal || noncopy) {
             // The consuming event retains the exact qualified operand. Its
             // independent content remains an obligation of the custody checker.
@@ -452,6 +537,27 @@ impl Program<'_> {
             .map(|field| self.substitute(field, &substitution))
             .collect();
         let authored = self.typed.expression_table.struct_fields(literal.fields);
+        let mut sibling_operations: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
+        for field in authored {
+            if !field.field_symbol.is_valid() {
+                continue;
+            }
+            let selected = match self.typed.expression_table.expression(field.value) {
+                ExpressionNode::MachineValue(value) if value.selected.symbol.is_valid() => {
+                    Some(value.selected.symbol)
+                }
+                ExpressionNode::Name(path)
+                    if path.symbol.is_valid()
+                        && self.typed.machine_by_symbol(path.symbol).is_some() =>
+                {
+                    Some(path.symbol)
+                }
+                _ => None,
+            };
+            if let Some(selected) = selected {
+                sibling_operations.push((field.field_symbol, selected));
+            }
+        }
         let mut seen = vec![false; declared.len()];
         let mut erased_seen = vec![false; erased.len()];
         let mut fields = Vec::with_capacity(declared.len());
@@ -471,6 +577,23 @@ impl Program<'_> {
                     .ok_or_else(|| typing("case literal names a field of another case"))?;
                 if std::mem::replace(&mut erased_seen[slot], true) {
                     return Err(typing("record literal names a field twice"));
+                }
+                let (math_type, field_name) = {
+                    let erased_field = &self.data_type(id, record)?.erased[position];
+                    (
+                        erased_field.mathematical_type,
+                        erased_field.identity.clone(),
+                    )
+                };
+                if let Some(math_type) = math_type {
+                    self.read_evidence_field_citation(
+                        id,
+                        &field_name,
+                        math_type,
+                        field.value,
+                        &sibling_operations,
+                    )?;
+                    continue;
                 }
                 if let Some(erased_term) =
                     self.erased_field_term(id, slots, record, position, field.value)?

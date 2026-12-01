@@ -306,7 +306,23 @@ impl crate::source_state::TypedTrees {
                     .ok_or("a canonical callable lost its declaring schema")?;
                 Some(self.trait_requirement_callable_identity_text(owner, signature))
             }
-            _ => return Err("a canonical callable lost its complete requirement binding"),
+            (false, true) => {
+                let (owner, signature) = self
+                    .trait_machine_signature(value.requirement)
+                    .ok_or("a canonical callable lost its declaring schema")?;
+                if !self
+                    .machine_trait_conformances
+                    .span_or_empty(machine.satisfies)
+                    .iter()
+                    .any(|edge| edge.requirement_symbol == value.requirement)
+                {
+                    return Err("a canonical callable lost its exact requirement binding");
+                }
+                Some(self.trait_requirement_callable_identity_text(owner, signature))
+            }
+            (true, false) => {
+                return Err("a canonical callable lost its complete requirement binding");
+            }
         };
         self.canonical_callable_selection_value(
             &value.selected,

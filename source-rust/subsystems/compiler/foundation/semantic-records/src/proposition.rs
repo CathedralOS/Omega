@@ -6,6 +6,7 @@ erased proof-only terms (`proof_terms`), and dense `ValueId` remapping
 */
 
 mod expression_clone;
+mod expression_ops;
 mod integer_types;
 mod proof_terms;
 mod propositions;

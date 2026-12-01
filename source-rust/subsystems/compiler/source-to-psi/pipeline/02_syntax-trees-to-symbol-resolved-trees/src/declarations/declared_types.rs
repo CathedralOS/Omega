@@ -792,6 +792,10 @@ impl Expansion<'_, '_> {
                     let signature = syntax.items.state_signature(signature).clone();
                     self.signature(syntax, &signature, &bound)?;
                 }
+                let fields = syntax.items.trait_fields(definition.fields).to_vec();
+                for field in fields {
+                    self.reference(syntax, field.type_reference, &bound)?;
+                }
             }
             Item::Conformance(definition) => {
                 let bound =

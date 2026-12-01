@@ -277,7 +277,10 @@ impl CapturedBuildSourceInput {
 }
 
 fn diagnostics(message: impl Into<String>) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(message.into())]
+    vec![
+        Diagnostic::error(message.into())
+            .with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid),
+    ]
 }
 
 #[cfg(test)]

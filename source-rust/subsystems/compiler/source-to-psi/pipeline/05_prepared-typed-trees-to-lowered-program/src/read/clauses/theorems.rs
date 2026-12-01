@@ -578,8 +578,9 @@ impl Program<'_> {
             || source.blocks
             || source.service_reach_is_installation_bound
             || !matches!(
-                source.termination_guarantee,
-                source_declarations::TerminationGuarantee::NoGuarantee
+                &source.termination_guarantee,
+                source_declarations::TerminationGuarantee::Terminates { premises }
+                    if premises.is_empty()
             )
         {
             return Err(unavailable(
@@ -839,5 +840,155 @@ impl Program<'_> {
             }
         }
         Ok(subject)
+    }
+
+    /// Read and record a mathematical-evidence field citation in a record or
+    /// operation-record literal (`wiki/spec/proofs/mathematical_bindings.md`,
+    /// "Logical hypotheses and machine use"). Stage 06 verifies the cited
+    /// machine establishes the declared mathematical type for every admitted
+    /// input without extra premises or operational work.
+    pub(in crate::read) fn read_evidence_field_citation(
+        &mut self,
+        id: MachineId,
+        field_name: &str,
+        math_type: crate::source_state::mathematical::MathematicalTypeHandle,
+        initializer: crate::source_state::expression::ExpressionHandle,
+        sibling_operations: &[(symbols::SymbolHandle, symbols::SymbolHandle)],
+    ) -> Checked<()> {
+        use crate::source_state::expression::ExpressionNode;
+        use crate::source_state::mathematical::MathematicalType;
+        let unavailable = |reason| refuse_at(id, Unserved::Call(reason));
+        let typed = self.typed;
+        let source_span = typed.expression_table.source_span(initializer);
+        let source_span = (source_span.span.start < source_span.span.end).then_some(source_span);
+        let cited_symbol = match typed.expression_table.expression(initializer) {
+            ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                self.entered_machine(path.symbol).ok_or_else(|| {
+                    unavailable(
+                        "mathematical evidence field initializer must cite a checked machine",
+                    )
+                })?
+            }
+            _ => {
+                return Err(unavailable(
+                    "mathematical evidence field initializer must cite a checked machine",
+                ));
+            }
+        };
+        self.visible_to(id, cited_symbol)?;
+        let cited = self.machine(cited_symbol)?;
+
+        // Peel dependent arrow binders `(x: T) -> ... -> codomain`.
+        let mut binders: Vec<(symbols::SymbolHandle, ValueType)> = Vec::new();
+        let mut current = math_type;
+        while typed.mathematical_types.is_valid(current) {
+            match typed.mathematical_type(current).clone() {
+                MathematicalType::Arrow {
+                    binder,
+                    domain,
+                    codomain,
+                } => {
+                    let MathematicalType::Ordinary(domain_ref) = *typed.mathematical_type(domain)
+                    else {
+                        return Err(unavailable(
+                            "mathematical evidence field arrow domain must be a value type",
+                        ));
+                    };
+                    let domain_type = self.value_type(id, domain_ref)?;
+                    let binder_symbol = binder.unwrap_or_else(symbols::SymbolHandle::invalid);
+                    binders.push((binder_symbol, domain_type));
+                    current = codomain;
+                }
+                _ => break,
+            }
+        }
+
+        // Build formal subjects and scalar bindings for the peeled arrow binders.
+        let mut sources = Vec::with_capacity(binders.len());
+        let mut bound = Vec::with_capacity(binders.len());
+        let mut structural_count = 0u64;
+        for (position, (binder_symbol, domain_type)) in binders.iter().enumerate() {
+            match domain_type {
+                ValueType::Scalar(scalar_type, Qualification::NONE) => {
+                    let value_id = ValueId::new(position as u64 + 1).ok_or_else(|| {
+                        unavailable("mathematical evidence input identity overflow")
+                    })?;
+                    sources.push(SourceSubject::Scalar {
+                        id: value_id,
+                        scalar_type: *scalar_type,
+                    });
+                    if binder_symbol.is_valid() {
+                        bound.push((
+                            *binder_symbol,
+                            semantic_vocabulary::ScalarTerm::value(value_id, *scalar_type),
+                        ));
+                    }
+                }
+                ValueType::Record(record, Qualification::NONE, _)
+                    if matches!(
+                        self.data_type(id, *record)?.shape,
+                        crate::StorageShape::Sum(_)
+                    ) =>
+                {
+                    structural_count += 1;
+                    let place = PlaceId::new(structural_count).ok_or_else(|| {
+                        unavailable("mathematical evidence input identity overflow")
+                    })?;
+                    self.sum_shape(id, *record)?;
+                    sources.push(SourceSubject::Sum {
+                        place,
+                        structural_type: *record,
+                    });
+                }
+                ValueType::Record(record, Qualification::NONE, _) => {
+                    structural_count += 1;
+                    let place = PlaceId::new(structural_count).ok_or_else(|| {
+                        unavailable("mathematical evidence input identity overflow")
+                    })?;
+                    let data_subjects::RecordSubject { leaves, invariants } =
+                        self.record_subject(id, *record)?;
+                    sources.push(SourceSubject::Record {
+                        place,
+                        leaves,
+                        invariants,
+                    });
+                }
+                _ => {
+                    return Err(unavailable(
+                        "mathematical evidence input needs a fixed scalar, plain record, or sum type",
+                    ));
+                }
+            }
+        }
+
+        let previous_siblings =
+            std::mem::replace(&mut self.sibling_operations, sibling_operations.to_vec());
+        let owner_symbol = self.machine_symbol(id).unwrap_or(cited_symbol);
+        let scope = crate::read::contracts::ClauseScope {
+            slots: &[],
+            values: &[],
+            bound: &bound,
+            owner: owner_symbol,
+            result: crate::read::contracts::ResultTerm::Absent(
+                "result in a mathematical evidence field type",
+            ),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+        let codomain = self.read_mathematical_codomain_proposition(id, &scope, current);
+        self.sibling_operations = previous_siblings;
+        let codomain = codomain?;
+
+        let expected = data_subjects::flatten(&sources, &[], &[codomain]).map_err(unavailable)?;
+        self.evidence_field_citations
+            .push(terminal_check_tables::EvidenceFieldCitation {
+                owner: id,
+                field_name: field_name.to_owned(),
+                expected,
+                cited,
+                source_span,
+            });
+        Ok(())
     }
 }

@@ -21,7 +21,12 @@ impl MissingTargetSupplies {
         let artifact = self.artifact.view();
         let module = artifact.module();
         let target = self.target.target_name();
-        let refuse = |reason: String| vec![Diagnostic::error(reason)];
+        let refuse = |reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+            ]
+        };
         let mut proposal = self
             .rows
             .provider_proposal(artifact, settings.optimizations.identity())
@@ -80,7 +85,7 @@ impl From<MissingTargetSupplies> for Vec<Diagnostic> {
                     ),
                 },
             };
-            Diagnostic::error(message)
+            Diagnostic::error(message).with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)
         }).collect()
     }
 }

@@ -78,6 +78,10 @@ check_id!(
     "One invocation entry, ordinary or terminal (`edges::InvocationRow`). \
      `InvocationSite` is its coordinate in the lowered form, not a dense identity."
 );
+check_id!(
+    CollectionContractId,
+    "One core collection operation contract occurrence (`contracts::CollectionOperationContract`)."
+);
 
 /// A point in one machine's lowered graph at which a row becomes available.
 ///
@@ -444,6 +448,8 @@ pub struct MachineTables {
     pub obligations: CheckingRows<ObligationId, obligations::ObligationRow>,
     pub edges: CheckingRows<EdgeId, edges::EdgeRow>,
     pub invocations: CheckingRows<InvocationId, edges::InvocationRow>,
+    pub collection_contracts:
+        CheckingRows<CollectionContractId, contracts::CollectionOperationContract>,
     pub erased_field_terms: Vec<ErasedFieldTerm>,
     /// Each Identity of two classes this machine's contracts state over a
     /// quotient of data that has storage, with what relates them.
@@ -459,10 +465,25 @@ pub struct MachineTables {
     pub record_index_equalities: Vec<semantic_vocabulary::Proposition>,
 }
 
+/// One checked mathematical-evidence field citation in a record or
+/// operation-record literal (`wiki/spec/proofs/mathematical_bindings.md`,
+/// "Logical hypotheses and machine use"). Stage 06 verifies that `cited` is a
+/// pure logical machine whose contract establishes `expected` for every
+/// admitted input without unaccounted premises.
+#[derive(Debug, Clone)]
+pub struct EvidenceFieldCitation {
+    pub owner: MachineId,
+    pub field_name: String,
+    pub expected: terminal_psi::TheoremContract,
+    pub cited: MachineId,
+    pub source_span: Option<source_text::SourceSpan>,
+}
+
 /// The module: one `MachineTables` per machine.
 #[derive(Debug, Clone, Default)]
 pub struct CheckTables {
     pub machines: IdTable<MachineId, MachineTables>,
+    pub evidence_field_citations: Vec<EvidenceFieldCitation>,
 }
 
 #[cfg(test)]

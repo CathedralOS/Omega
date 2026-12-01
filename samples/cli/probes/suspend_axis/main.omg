@@ -1,5 +1,5 @@
 // `suspends` is a declared machine axis: `machine
-// Main::main(main: @mutable Main) suspends; reaches
+// main(main: @mutable Main) suspends; reaches
 // Scheduler` — and `suspend Scheduler::park()`
 // performs the suspension at a call site, after the
 // last use of a borrow-carrying record.
@@ -27,7 +27,7 @@ public boundary trait Scheduler {
 }
 
 data InlineScheduler {}
-machine InlineScheduler::park() satisfies Scheduler::park { }
+machine inline_scheduler_park() satisfies Scheduler::park { }
 
 data Main {
     cell: Cell;
@@ -38,7 +38,7 @@ machine read(cell: @Cell) -> i32 {
     transition { _ -> cell.value }
 }
 
-machine Main::main(main: @mutable Main) suspends? reaches Scheduler {
+machine main(main: @mutable Main) suspends? reaches Scheduler {
     main.hits = 0;
     main.cell.value = 5;
     let message: Message = Message { body: @main.cell };
@@ -56,5 +56,5 @@ machine Main::main(main: @mutable Main) suspends? reaches Scheduler {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() suspends? reaches Scheduler {
     let mutable entry_storage: Main;
-    suspends? Main::main(@mutable entry_storage);
+    suspends? main(@mutable entry_storage);
 }

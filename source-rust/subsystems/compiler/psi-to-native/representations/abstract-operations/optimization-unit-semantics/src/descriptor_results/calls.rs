@@ -1,7 +1,6 @@
 use super::*;
 use crate::unit_validation::operation_contracts::structural_source_contract;
 use optimization_unit::OptimizationNode;
-use terminal_psi::TerminalDynamicDispatchCatalog;
 
 impl<'a, F, P> UnitFlowAdapter<'a, F, P>
 where
@@ -117,92 +116,6 @@ where
         kernel::insert_invocation(&mut self.graph.calls, position, call)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn adapt_dynamic_call(
-        &mut self,
-        position: (BlockId, u32),
-        node: &OptimizationNode,
-        selector: ValueId,
-        interface: u32,
-        slot: u32,
-        scalar_actuals: &[ValueId],
-        structural_arguments: &[StructuralArgument],
-        result: Option<&terminal_psi::StructuralOperationResult>,
-        step: &mut DescriptorFlowStep,
-    ) -> Option<()> {
-        let effects_machine = selected_effects_machine(
-            self.dynamic_dispatch,
-            self.functions,
-            self.function,
-            self.types,
-            self.selector_graph,
-            self.operation_projection,
-            selector,
-            interface,
-            slot,
-        );
-        let realizations = kernel::public_realizations(self.dynamic_dispatch, interface, slot)?;
-        let slot = self
-            .dynamic_dispatch
-            .interface(interface)?
-            .slots
-            .get(usize::try_from(slot).ok()?)?;
-        let mut call = kernel::public_invocation(
-            node.operation.psi_operation()?,
-            self.types,
-            self.slot_kind,
-            slot,
-            realizations.clone(),
-            structural_arguments,
-            result,
-            &self.graph.place_types,
-        )?;
-        let complete_contents = call.argument_contents.iter().all(Option::is_some);
-        let effects_machine = effects_machine.filter(|_| complete_contents);
-        if let Some(machine) = effects_machine {
-            let callee = self
-                .functions
-                .iter()
-                .copied()
-                .find(|body| body.machine == machine)?;
-            self.bind_address_arguments(position, result, &mut call, callee, scalar_actuals)?;
-        }
-        if let kernel::DescriptorInvocationTarget::Public {
-            effects_machine: target,
-            ..
-        } = &mut call.target
-        {
-            *target = effects_machine;
-        }
-        let has_stored_effects =
-            complete_contents && (effects_machine.is_some() || !realizations.is_empty());
-        if !has_stored_effects {
-            for actual in structural_arguments
-                .iter()
-                .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
-            {
-                step.definitions.extend(writable_descriptor_slots(
-                    self.types,
-                    &self.graph.place_types,
-                    actual,
-                    self.slot_kind,
-                )?);
-            }
-        }
-        if matches!(
-            call.target,
-            kernel::DescriptorInvocationTarget::Public {
-                invalidates_contents: true,
-                ..
-            }
-        ) && !has_stored_effects
-        {
-            self.graph.unresolved_contents_writes.insert(position);
-            step.may_escape = true;
-        }
-        kernel::insert_invocation(&mut self.graph.calls, position, call)
-    }
-
     pub(super) fn adapt_module_call(
         &mut self,
         position: (BlockId, u32),
@@ -292,29 +205,57 @@ where
         if self.slot_kind == kernel::DescriptorSlotKind::References
             && let abstract_operations::AbstractBoundaryResult::Structural(result) = result
             && let Some(declaration) = self.boundaries.iter().find(|row| row.id == boundary)
-            && declaration.declaration.as_ref().is_some_and(|head| {
+        {
+            if declaration.declaration.as_ref().is_some_and(|head| {
                 head.execution.placement_operation()
                     == Some(terminal_psi::TerminalAccessLifecycleOperation::View)
-            })
-            && let Some((path, carrier)) =
+            }) && let Some((path, carrier)) =
                 terminal_semantics::access_view_reference_slot(self.types, result.structural_type)
-        {
-            self.graph.originations.entry(position).or_default().push((
-                descriptor_location(
-                    self.types,
-                    result.place,
-                    result.structural_type,
-                    &path,
-                    None,
-                )?,
-                kernel::DescriptorCallOrigin::AccessFormation {
-                    machine: self.function.machine,
-                    operation: operation.psi_operation()?,
-                    place: result.place,
-                    carrier,
-                    projection: Projection::new(&[]),
-                },
-            ));
+            {
+                self.graph.originations.entry(position).or_default().push((
+                    descriptor_location(
+                        self.types,
+                        result.place,
+                        result.structural_type,
+                        &path,
+                        None,
+                    )?,
+                    kernel::DescriptorCallOrigin::AccessFormation {
+                        machine: self.function.machine,
+                        operation: operation.psi_operation()?,
+                        place: result.place,
+                        carrier,
+                        projection: Projection::new(&[]),
+                    },
+                ));
+            } else if declaration.declaration.as_ref().is_some_and(|head| {
+                matches!(
+                    head.execution,
+                    terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                        language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                            | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                    )
+                )
+            }) && let Some(terminal_psi::StructuralTypeShape::Reference {
+                referent: carrier,
+                ..
+            }) = self
+                .types
+                .iter()
+                .find(|row| row.id == result.structural_type)
+                .map(|row| &row.shape)
+            {
+                self.graph.originations.entry(position).or_default().push((
+                    DescriptorLocation::whole(result.place),
+                    kernel::DescriptorCallOrigin::AccessFormation {
+                        machine: self.function.machine,
+                        operation: operation.psi_operation()?,
+                        place: result.place,
+                        carrier: *carrier,
+                        projection: Projection::new(&[]),
+                    },
+                ));
+            }
         }
         let mut declarations = self
             .boundaries
@@ -341,7 +282,22 @@ where
             ),
             _ => false,
         };
+        let is_lease_get = self
+            .boundaries
+            .iter()
+            .find(|row| row.id == boundary)
+            .and_then(|decl| decl.declaration.as_ref())
+            .is_some_and(|head| {
+                matches!(
+                    head.execution,
+                    terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                        language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                            | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                    )
+                )
+            });
         let preserved = preserved
+            || is_lease_get
             || (self.slot_kind.tracks_references()
                 && (self.preserves_boundary)(self.function, node));
         if !preserved {
@@ -360,6 +316,13 @@ where
                 && declaration.declaration.as_ref().is_some_and(|head| {
                     head.execution.placement_operation()
                         == Some(terminal_psi::TerminalAccessLifecycleOperation::View)
+                        || matches!(
+                            head.execution,
+                            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                                language_core::sealed_intrinsics::ActivationOperation::LeaseGet
+                                    | language_core::sealed_intrinsics::ActivationOperation::LeaseGetMutable
+                            )
+                        )
                 }))
         {
             kernel::insert_invocation(
@@ -473,125 +436,4 @@ pub(crate) fn scalar_call_guarantees<'function>(
     Some(kernel::instantiate_payload_scalar_guarantees(
         contract, &bindings,
     ))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn selected_effects_machine(
-    catalog: &TerminalDynamicDispatchCatalog,
-    functions: &[&PsiOptimizationFunction],
-    function: &PsiOptimizationFunction,
-    types: &[StructuralTypeDeclaration],
-    selector_graph: Option<&[DescriptorMachine]>,
-    operation: &impl for<'node> Fn(
-        &PsiOptimizationFunction,
-        &'node OptimizationNode,
-    ) -> Option<Cow<'node, O>>,
-    selector: ValueId,
-    interface: u32,
-    slot: u32,
-) -> Option<MachineId> {
-    #[derive(Clone, PartialEq, Eq)]
-    struct SelectedTable(u32);
-    let table = terminal_semantics::unchanged_scalar_identity(selector, |value| {
-        let mut definitions = function.block_nodes().filter(|node| {
-            node.definitions
-                .iter()
-                .any(|definition| definition.value == value)
-        });
-        if let Some(node) = definitions.next() {
-            if definitions.next().is_some() {
-                return None;
-            }
-            let projected = operation(function, node)?;
-            if let O::SelectImplementation { table, .. } = projected.as_ref() {
-                return Some(terminal_semantics::UnchangedScalarOrigin::Known(
-                    SelectedTable(*table),
-                ));
-            }
-            let machines = selector_graph?;
-            let machine = kernel::descriptor_machine(machines, function.machine)?;
-            let sources = kernel::unchanged_stored_scalar_sources(
-                types,
-                machines,
-                function.machine,
-                value,
-                |at| {
-                    machine
-                        .flow
-                        .get(&at)
-                        .map_or_else(Vec::new, |step| step.scalar_value_stores.clone())
-                },
-            )?;
-            return Some(terminal_semantics::UnchangedScalarOrigin::Incoming(sources));
-        }
-        let mut owners = function.blocks.iter().filter(|block| {
-            block
-                .parameters
-                .iter()
-                .any(|parameter| parameter.value == value)
-        });
-        let owner = owners.next()?;
-        if owners.next().is_some() || owner.id == function.entry {
-            return None;
-        }
-        let incoming = function
-            .block_nodes()
-            .flat_map(|node| &node.successors)
-            .filter(|edge| edge.target == owner.id)
-            .map(|edge| edge.binding(value).map(|binding| binding.argument))
-            .collect::<Option<Vec<_>>>()?;
-        Some(terminal_semantics::UnchangedScalarOrigin::Incoming(
-            incoming,
-        ))
-    })?
-    .0;
-    let target = kernel::selected_stored_effects_row(catalog, table, interface, slot)?;
-    let signature = catalog
-        .interface(interface)?
-        .slots
-        .get(usize::try_from(slot).ok()?)?;
-    let mut bodies = functions
-        .iter()
-        .copied()
-        .filter(|body| body.machine == target);
-    let body = bodies.next()?;
-    let result_matches = match &signature.result {
-        terminal_psi::BoundaryMachineResult::Unit => matches!(
-            body.result,
-            abstract_operations::AbstractFunctionResult::Unit
-        ),
-        terminal_psi::BoundaryMachineResult::Scalar(expected) => {
-            body.result.scalar().is_some_and(|result| {
-                expected.qualifications == semantic_vocabulary::ScalarQualificationSetId::ZERO
-                    && result.scalar_type == expected.scalar_type
-            })
-        }
-        terminal_psi::BoundaryMachineResult::Structural(_) => body
-            .result
-            .structural()
-            .is_some_and(|result| signature.result.matches_structural_result(result)),
-    };
-    if bodies.next().is_some()
-        || !result_matches
-        || body.parameters.len() != signature.scalar_parameters.len()
-        || !body
-            .parameters
-            .iter()
-            .zip(&signature.scalar_parameters)
-            .all(|(actual, expected)| actual.scalar_type == *expected)
-        || body.structural_parameters.len() != signature.structural_parameters.len()
-        || !body
-            .structural_parameters
-            .iter()
-            .zip(&signature.structural_parameters)
-            .all(|(actual, expected)| {
-                actual.position == expected.position
-                    && actual.structural_type == expected.structural_type
-                    && actual.access == expected.access
-                    && actual.multiplicity == expected.multiplicity
-            })
-    {
-        return None;
-    }
-    Some(target)
 }

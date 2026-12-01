@@ -495,7 +495,14 @@ pub fn from_typed_operator<'program>(
         }],
         declaration: Arc::new(ServiceSurface {
             trait_name: requirement_identity,
-            receiver_applications: Vec::new(),
+            receiver_applications: vec![service_surface::ServiceReceiverApplication {
+                application: requirement_identity,
+                trait_name: requirement_identity,
+                trait_package_identity: program.symbols.symbol_package_identity(operator.symbol),
+                argument_identities: Vec::new(),
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: vec![requirement_identity],
+            }],
             trait_package_identity: program.symbols.symbol_package_identity(operator.symbol),
             methods: vec![ServiceMethod {
                 completion: boundary_requirement_completion(program, operator.symbol),
@@ -650,6 +657,11 @@ pub fn project_boundary_machine_schema<'program>(
         parameters,
         &mut identities,
     );
+    let trait_name = if requirement.spelling.is_some() {
+        requirement_identity_id
+    } else {
+        identities.intern(&requirement_path)
+    };
     Ok(ProjectedServiceSurface {
         program,
         schema,
@@ -659,13 +671,16 @@ pub fn project_boundary_machine_schema<'program>(
             symbol: requirement.symbol,
         }],
         declaration: Arc::new(ServiceSurface {
-            trait_name: if requirement.spelling.is_some() {
-                requirement_identity_id
-            } else {
-                identities.intern(&requirement_path)
-            },
+            trait_name,
             trait_package_identity: package_identity,
-            receiver_applications: Vec::new(),
+            receiver_applications: vec![service_surface::ServiceReceiverApplication {
+                application: requirement_identity_id,
+                trait_name,
+                trait_package_identity: package_identity,
+                argument_identities: Vec::new(),
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: vec![requirement_identity_id],
+            }],
             methods: vec![ServiceMethod {
                 completion: boundary_requirement_completion(program, requirement.symbol),
                 name: method_name.to_owned(),
@@ -879,8 +894,12 @@ fn service_progress_establishment_routes(
         domain.classification,
         Some(language_core::DomainClassification::ProgressProfile)
     );
-    let mut routes = domain
-        .establishment_routes
+    let routes_slice = match domain.issuance() {
+        crate::source_state::domain::DomainIssuance::Only(routes) => routes,
+        crate::source_state::domain::DomainIssuance::Unrestricted
+        | crate::source_state::domain::DomainIssuance::Planned(_) => &[],
+    };
+    let mut routes = routes_slice
         .iter()
         .filter(|route| {
             !matches!(
@@ -1023,18 +1042,35 @@ fn for_each_establishing_domain<'scope, Visitor>(
                 let TypeConstraintNode::Domain(domain) = constraint else {
                     continue;
                 };
-                if domain.symbol.is_valid()
-                    && domain.establishment_routes.iter().any(|route| {
-                        matches!(
-                            route,
-                            source_declarations::DomainEstablishmentRoute::BoundaryRequirement {
-                                boundary_trait: route_trait,
-                                requirement: route_requirement,
-                            } if *route_trait == boundary_trait && *route_requirement == requirement
-                        )
-                    })
-                {
-                    visit(subject, domain);
+                if domain.symbol.is_valid() {
+                    let authorizes =
+                        |routes: &[source_declarations::DomainEstablishmentRoute]| {
+                            routes.iter().any(|route| {
+                            matches!(
+                                route,
+                                source_declarations::DomainEstablishmentRoute::BoundaryRequirement {
+                                    boundary_trait: route_trait,
+                                    requirement: route_requirement,
+                                } if *route_trait == boundary_trait && *route_requirement == requirement
+                            )
+                        })
+                        };
+                    let established = match program
+                        .domain_definition(domain.symbol)
+                        .map(|definition| definition.issuance())
+                    {
+                        Some(crate::source_state::domain::DomainIssuance::Only(routes)) => {
+                            authorizes(routes)
+                        }
+                        Some(
+                            crate::source_state::domain::DomainIssuance::Unrestricted
+                            | crate::source_state::domain::DomainIssuance::Planned(_),
+                        ) => false,
+                        None => authorizes(&domain.establishment_routes),
+                    };
+                    if established {
+                        visit(subject, domain);
+                    }
                 }
             }
         }

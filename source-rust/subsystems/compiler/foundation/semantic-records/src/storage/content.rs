@@ -20,7 +20,7 @@ pub struct ContentProjectionIdentity {
     pub projection_report_fingerprint: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+#[derive(Debug, record_storage::Record)]
 pub enum ContentProjectionScalar {
     SubjectField(Vec<String>),
     RuntimeScalarEmbedding(Vec<String>),
@@ -37,38 +37,248 @@ pub enum ContentProjectionExpression {
     CountedQuantity(ContentProjectionScalar),
 }
 
-impl ContentProjectionScalar {
-    fn encode_report(&self, output: &mut Vec<u8>) {
-        match self {
-            Self::SubjectField(path) | Self::RuntimeScalarEmbedding(path) => {
-                output.push(if matches!(self, Self::SubjectField(_)) {
-                    1
-                } else {
-                    2
-                });
-                wire::codec_bytes::push_encoded(output, (path.len() as u64).to_le_bytes());
-                for segment in path {
-                    encode_fingerprint_string(segment, output);
+const fn content_projection_scalar_rank(scalar: &ContentProjectionScalar) -> u8 {
+    match scalar {
+        ContentProjectionScalar::SubjectField(_) => 0,
+        ContentProjectionScalar::RuntimeScalarEmbedding(_) => 1,
+        ContentProjectionScalar::Natural(_) => 2,
+        ContentProjectionScalar::Successor(_) => 3,
+        ContentProjectionScalar::Add(_, _) => 4,
+        ContentProjectionScalar::Subtract(_, _) => 5,
+        ContentProjectionScalar::Multiply(_, _) => 6,
+    }
+}
+
+impl Clone for ContentProjectionScalar {
+    fn clone(&self) -> Self {
+        use ContentProjectionScalar::*;
+        let mut pending = Vec::new();
+        let mut copies = Vec::new();
+        let mut next = (self, false);
+        loop {
+            let (node, visited) = next;
+            if !visited {
+                match node {
+                    SubjectField(_) | RuntimeScalarEmbedding(_) | Natural(_) => {}
+                    Successor(inner) => {
+                        pending.push((node, true));
+                        next = (inner.as_ref(), false);
+                        continue;
+                    }
+                    Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
+                        pending.push((node, true));
+                        pending.push((left.as_ref(), false));
+                        next = (right.as_ref(), false);
+                        continue;
+                    }
                 }
             }
-            Self::Natural(value) => {
-                output.push(3);
-                encode_fingerprint_string(value, output);
+            let copy = match node {
+                SubjectField(path) => SubjectField(path.clone()),
+                RuntimeScalarEmbedding(path) => RuntimeScalarEmbedding(path.clone()),
+                Natural(value) => Natural(value.clone()),
+                Successor(_) => {
+                    Successor(Box::new(copies.pop().expect("visited child before parent")))
+                }
+                Add(_, _) => Add(
+                    Box::new(copies.pop().expect("visited left child before parent")),
+                    Box::new(copies.pop().expect("visited right child before parent")),
+                ),
+                Subtract(_, _) => Subtract(
+                    Box::new(copies.pop().expect("visited left child before parent")),
+                    Box::new(copies.pop().expect("visited right child before parent")),
+                ),
+                Multiply(_, _) => Multiply(
+                    Box::new(copies.pop().expect("visited left child before parent")),
+                    Box::new(copies.pop().expect("visited right child before parent")),
+                ),
+            };
+            let Some(item) = pending.pop() else {
+                return copy;
+            };
+            copies.push(copy);
+            next = item;
+        }
+    }
+}
+
+impl PartialEq for ContentProjectionScalar {
+    fn eq(&self, other: &Self) -> bool {
+        use ContentProjectionScalar::*;
+        let mut pending = Vec::new();
+        let mut current = (self, other);
+        loop {
+            let (left, right) = current;
+            let equal = match (left, right) {
+                (SubjectField(a), SubjectField(b))
+                | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a == b,
+                (Natural(a), Natural(b)) => a == b,
+                (Successor(a), Successor(b)) => {
+                    current = (a.as_ref(), b.as_ref());
+                    continue;
+                }
+                (Add(l1, r1), Add(l2, r2))
+                | (Subtract(l1, r1), Subtract(l2, r2))
+                | (Multiply(l1, r1), Multiply(l2, r2)) => {
+                    pending.push((r1.as_ref(), r2.as_ref()));
+                    current = (l1.as_ref(), l2.as_ref());
+                    continue;
+                }
+                _ => false,
+            };
+            if !equal {
+                return false;
             }
-            Self::Successor(value) => {
-                output.push(4);
-                value.encode_report(output);
+            match pending.pop() {
+                Some(pair) => current = pair,
+                None => return true,
             }
-            Self::Add(left, right) | Self::Subtract(left, right) | Self::Multiply(left, right) => {
-                output.push(5);
-                output.push(match self {
-                    Self::Add(_, _) => 1,
-                    Self::Subtract(_, _) => 2,
-                    Self::Multiply(_, _) => 3,
-                    _ => unreachable!(),
-                });
-                left.encode_report(output);
-                right.encode_report(output);
+        }
+    }
+}
+
+impl Eq for ContentProjectionScalar {}
+
+impl PartialOrd for ContentProjectionScalar {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ContentProjectionScalar {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        use ContentProjectionScalar::*;
+        use std::cmp::Ordering;
+        let mut pending = Vec::new();
+        let mut current = (self, other);
+        loop {
+            let (left, right) = current;
+            let rank =
+                content_projection_scalar_rank(left).cmp(&content_projection_scalar_rank(right));
+            if rank != Ordering::Equal {
+                return rank;
+            }
+            let order = match (left, right) {
+                (SubjectField(a), SubjectField(b))
+                | (RuntimeScalarEmbedding(a), RuntimeScalarEmbedding(b)) => a.cmp(b),
+                (Natural(a), Natural(b)) => a.cmp(b),
+                (Successor(a), Successor(b)) => {
+                    current = (a.as_ref(), b.as_ref());
+                    continue;
+                }
+                (Add(l1, r1), Add(l2, r2))
+                | (Subtract(l1, r1), Subtract(l2, r2))
+                | (Multiply(l1, r1), Multiply(l2, r2)) => {
+                    pending.push((r1.as_ref(), r2.as_ref()));
+                    current = (l1.as_ref(), l2.as_ref());
+                    continue;
+                }
+                _ => unreachable!("matching ranks have identical variants"),
+            };
+            if order != Ordering::Equal {
+                return order;
+            }
+            match pending.pop() {
+                Some(pair) => current = pair,
+                None => return Ordering::Equal,
+            }
+        }
+    }
+}
+
+impl std::hash::Hash for ContentProjectionScalar {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        use ContentProjectionScalar::*;
+        let mut pending = Vec::new();
+        let mut current = self;
+        loop {
+            std::mem::discriminant(current).hash(state);
+            match current {
+                SubjectField(path) | RuntimeScalarEmbedding(path) => path.hash(state),
+                Natural(value) => value.hash(state),
+                Successor(inner) => {
+                    current = inner.as_ref();
+                    continue;
+                }
+                Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
+                    pending.push(right.as_ref());
+                    current = left.as_ref();
+                    continue;
+                }
+            }
+            match pending.pop() {
+                Some(next) => current = next,
+                None => return,
+            }
+        }
+    }
+}
+
+impl Drop for ContentProjectionScalar {
+    fn drop(&mut self) {
+        use ContentProjectionScalar::*;
+        let mut pending = Vec::new();
+        let take_children = |node: &mut Self, pending: &mut Vec<Self>| match node {
+            SubjectField(_) | RuntimeScalarEmbedding(_) | Natural(_) => {}
+            Successor(inner) => {
+                pending.push(std::mem::replace(inner.as_mut(), Natural(String::new())));
+            }
+            Add(left, right) | Subtract(left, right) | Multiply(left, right) => {
+                pending.push(std::mem::replace(left.as_mut(), Natural(String::new())));
+                pending.push(std::mem::replace(right.as_mut(), Natural(String::new())));
+            }
+        };
+        take_children(self, &mut pending);
+        while let Some(mut node) = pending.pop() {
+            take_children(&mut node, &mut pending);
+        }
+    }
+}
+
+impl ContentProjectionScalar {
+    fn encode_report(&self, output: &mut Vec<u8>) {
+        let mut pending = Vec::new();
+        let mut current = self;
+        loop {
+            match current {
+                Self::SubjectField(path) | Self::RuntimeScalarEmbedding(path) => {
+                    output.push(if matches!(current, Self::SubjectField(_)) {
+                        1
+                    } else {
+                        2
+                    });
+                    wire::codec_bytes::push_encoded(output, (path.len() as u64).to_le_bytes());
+                    for segment in path {
+                        encode_fingerprint_string(segment, output);
+                    }
+                }
+                Self::Natural(value) => {
+                    output.push(3);
+                    encode_fingerprint_string(value, output);
+                }
+                Self::Successor(value) => {
+                    output.push(4);
+                    current = value.as_ref();
+                    continue;
+                }
+                Self::Add(left, right)
+                | Self::Subtract(left, right)
+                | Self::Multiply(left, right) => {
+                    output.push(5);
+                    output.push(match current {
+                        Self::Add(_, _) => 1,
+                        Self::Subtract(_, _) => 2,
+                        Self::Multiply(_, _) => 3,
+                        _ => unreachable!(),
+                    });
+                    pending.push(right.as_ref());
+                    current = left.as_ref();
+                    continue;
+                }
+            }
+            match pending.pop() {
+                Some(next) => current = next,
+                None => return,
             }
         }
     }

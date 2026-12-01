@@ -15,9 +15,16 @@ pub enum ProviderUse {
 }
 
 #[derive(Debug, Clone)]
+pub enum ProviderSchemaInput {
+    BoundaryTrait(TraitApplicationEnvironment),
+    BoundaryOperator(SymbolHandle),
+    BoundaryRequirement(SymbolHandle),
+}
+
+#[derive(Debug, Clone)]
 pub struct ProviderSelectionInput {
     pub use_as: ProviderUse,
-    pub schema: TraitApplicationEnvironment,
+    pub schema: ProviderSchemaInput,
     pub provider: SymbolHandle,
     pub provider_application:
         Option<Handle<crate::source_state::product_operand::ProductOperandApplication>>,

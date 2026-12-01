@@ -6,6 +6,7 @@ use diagnostics::Diagnostic;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BuildSnapshotRequest {
     directories: super::BuildDirectoryMappings,
+    delegated_filesystem: Option<super::DelegatedFilesystem>,
     required_outputs: Vec<Vec<u8>>,
     product_source_directory: Option<Vec<u8>>,
     capture: BuildSnapshotCapture,
@@ -34,6 +35,7 @@ impl BuildSnapshotRequest {
             required_outputs: Vec::new(),
             capture,
             directories: Default::default(),
+            delegated_filesystem: None,
             product_source_directory: None,
         }
     }
@@ -46,6 +48,7 @@ impl BuildSnapshotRequest {
             required_outputs: required_outputs.into_iter().collect(),
             capture: BuildSnapshotCapture::Scoped(capture),
             directories: Default::default(),
+            delegated_filesystem: None,
             product_source_directory: None,
         }
     }
@@ -71,6 +74,15 @@ impl BuildSnapshotRequest {
         &self.directories
     }
 
+    pub fn with_delegated_filesystem(mut self, filesystem: super::DelegatedFilesystem) -> Self {
+        self.delegated_filesystem = Some(filesystem);
+        self
+    }
+
+    pub fn delegated_filesystem(&self) -> Option<&super::DelegatedFilesystem> {
+        self.delegated_filesystem.as_ref()
+    }
+
     /// The caller selects a directory of this activation's private staging as
     /// a source overlay for its immediate Product. An empty path selects the
     /// staging root. Other staged files remain outside the source view.
@@ -80,9 +92,12 @@ impl BuildSnapshotRequest {
     ) -> Result<Self, Vec<Diagnostic>> {
         if !filesystem_authority::canonical_filesystem_metadata_path_is_canonical(&directory, true)
         {
-            return Err(vec![Diagnostic::error(
-                "Product source directory must be relative to the activation's private staging",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "Product source directory must be relative to the activation's private staging",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::OutputCustodyInvalid),
+            ]);
         }
         self.product_source_directory = Some(directory);
         Ok(self)

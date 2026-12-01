@@ -391,7 +391,7 @@ fn direct_leaves(
                     }
                     [] => Err(vec![diagnostics::Diagnostic::error(
                         "selected native syscall needs its exact evaluated Build receipt and calling application",
-                    )]),
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid)]),
                     _ => {
                         return Err(
                             "native syscall has competing or incompatible physical binding rows"
@@ -608,6 +608,10 @@ pub(crate) fn assess_target_supply(
             }
         }
     }
+    // Two selected owners compete for a shared inherited receiver whenever
+    // its declaration and every calling plan's promise agree (even if their
+    // owner-bound commitments differ).
+    check_shared_receiver_conflicts(&plans)?;
     let mut direct_boundary_leaves = direct_leaves(
         module,
         target,
@@ -728,5 +732,117 @@ pub(crate) fn assess_target_supply(
         ))
     } else {
         Ok(TargetSupplyCoverage::Incomplete { rows, missing })
+    }
+}
+
+fn check_shared_receiver_conflicts(
+    plans: &[ProviderPlanRealizationInput],
+) -> Result<(), TargetSupplyRealizationError> {
+    for (index, left) in plans.iter().enumerate() {
+        for right in &plans[index + 1..] {
+            if left.declaration.same_selected_provider(&right.declaration) {
+                continue;
+            }
+            check_shared_receiver_schema_conflicts(&[
+                &left.declaration.schema,
+                &right.declaration.schema,
+            ])?;
+        }
+    }
+    Ok(())
+}
+
+fn check_shared_receiver_schema_conflicts(schemas: &[&ServiceSchema]) -> Result<(), &'static str> {
+    for (index, left) in schemas.iter().enumerate() {
+        for right in &schemas[index + 1..] {
+            if left.shares_receiver_application(right) {
+                return Err(
+                    "selected providers compete for a shared inherited receiver with agreeing calling promises",
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_shared_receiver_schema_conflicts;
+    use build_providers::plans::{
+        BoundaryCallingPlanCommitment, BoundaryCallingPlanPromise, ServiceCallingApplication,
+        ServiceCallingPlan, ServiceMethod, ServiceReceiverApplication, ServiceSchema,
+        ServiceSurface,
+    };
+    use std::sync::Arc;
+
+    fn schema_with_inherited_base(
+        root_name: &str,
+        promise_byte: u8,
+        commitment_byte: u8,
+    ) -> ServiceSchema {
+        let mut surface = ServiceSurface::default();
+        surface.trait_name = surface.identities.intern(root_name);
+        let root_app = surface.identities.intern(root_name);
+        let base_name = surface.identities.intern("Base");
+        let base_app = surface.identities.intern("Base");
+        let base_req = surface.identities.intern("Base::ping");
+        surface.methods.push(ServiceMethod {
+            name: "ping".into(),
+            requirement_identity: base_req,
+            parameter_type_identities: Vec::new(),
+            result_type_identity: surface.identities.intern("u32"),
+            ..ServiceMethod::default()
+        });
+        surface
+            .receiver_applications
+            .push(ServiceReceiverApplication {
+                trait_name: surface.trait_name,
+                trait_package_identity: None,
+                application: root_app,
+                argument_identities: Vec::new(),
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: vec![base_req],
+            });
+        surface
+            .receiver_applications
+            .push(ServiceReceiverApplication {
+                trait_name: base_name,
+                trait_package_identity: None,
+                application: base_app,
+                argument_identities: Vec::new(),
+                lifetime_argument_identities: Vec::new(),
+                requirement_identities: vec![base_req],
+            });
+        let mut schema = ServiceSchema::from_declaration(Arc::new(surface));
+        schema.calling_applications.push(ServiceCallingApplication {
+            requirement: base_req,
+            abi: semantic_vocabulary::CallingAbiIdentity {
+                requirement_identity: "Base::ping".into(),
+                declaring_application: "Base".into(),
+                operands: Vec::new(),
+            },
+            plan: ServiceCallingPlan {
+                report_fingerprint: u64::from(commitment_byte),
+                commitment: BoundaryCallingPlanCommitment::from_digest([commitment_byte; 32]),
+                promise: BoundaryCallingPlanPromise::from_digest([promise_byte; 32]),
+            },
+        });
+        schema
+    }
+
+    #[test]
+    fn shared_inherited_receiver_compares_calling_promises() {
+        let left = schema_with_inherited_base("Left", 1, 1);
+        let right_same_promise = schema_with_inherited_base("Right", 1, 2);
+        let right_distinct_promise = schema_with_inherited_base("Right", 2, 2);
+
+        // Negative twin: agreeing calling promises still compete even when owner-bound commitments differ.
+        let conflict = check_shared_receiver_schema_conflicts(&[&left, &right_same_promise])
+            .expect_err("agreeing calling promises on shared Base must conflict");
+        assert!(conflict.contains("shared inherited receiver"), "{conflict}");
+
+        // Positive twin: distinct calling promises on shared Base do not compete.
+        check_shared_receiver_schema_conflicts(&[&left, &right_distinct_promise])
+            .expect("distinct calling promises on shared Base must be admitted");
     }
 }

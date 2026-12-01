@@ -51,9 +51,12 @@ pub(crate) fn settle<'a>(
             continue;
         };
         let fail = |reason: &str| {
-            vec![Diagnostic::error(format!(
-                "native fixed activation {operation:?} at {boundary:?}: {reason}"
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "native fixed activation {operation:?} at {boundary:?}: {reason}"
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
         };
         if !matches!(
             profile,
@@ -135,6 +138,10 @@ fn signature(
                         // The foreign adapter receives the view itself: a pointer and
                         // the declared length, or just the address for bounded views.
                         geometry.shape(s.structural_type).ok()
+                    } else if s.access != terminal_psi::StructuralAccess::Owned {
+                        // Foreign calls pass non-byte-descriptor borrows as raw pointer
+                        // words (`ParameterLane::Foreign`), not `BorrowedReference`.
+                        Some(ValueShape::integer(8, 8))
                     } else {
                         structural_parameter_shape(
                             s.structural_type,
@@ -216,7 +223,7 @@ fn action(
                 rejected: case(geometry, s.result, s.rejected, [s.arguments, s.retained])?,
             }
         }
-        ActivationOperation::StepFixed => {
+        ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
             let s = owned_activation::step_shape(
                 module,
                 boundary,
@@ -224,6 +231,7 @@ fn action(
             )?;
             A::Step {
                 worker: s.selected.entry_machine,
+                progress: operation == ActivationOperation::StepFixedProgress,
                 tag: tag(s.result)?,
                 returned: case(geometry, s.result, s.returned, [s.value, s.retained])?,
                 parked: case(geometry, s.result, s.parked, [s.owner])?,
@@ -260,6 +268,67 @@ fn action(
                     s.mismatch,
                     [s.mismatch_owner, s.mismatch_permit, s.mismatch_value],
                 )?,
+            }
+        }
+        ActivationOperation::ParkShared | ActivationOperation::ParkMutable => {
+            let s = owned_activation::lease_park_shape(module, boundary)?;
+            A::ParkLease {
+                mode: s.mode.code() as u8,
+                anchor: anchor(0, s.anchor)?,
+                payload_type: s.payload,
+                reply_type: s.reply,
+                reply_bytes: sig.result.map_or(0, |shape| shape.byte_size),
+            }
+        }
+        ActivationOperation::OpenLease => {
+            let s = owned_activation::open_lease_shape(
+                module,
+                boundary,
+                owned_activation::preparation_for(module, boundary)?,
+            )?;
+            A::OpenLease {
+                worker: s.selected.entry_machine,
+                mode: s.mode.code() as u8,
+                anchor: anchor(1, s.anchor)?,
+                payload_type: s.payload,
+                reply_type: s.reply,
+                tag: tag(s.result)?,
+                leased: case(geometry, s.result, s.leased, [s.leased_field])?,
+                mismatch: case(
+                    geometry,
+                    s.result,
+                    s.mismatch,
+                    [s.mismatch_owner, s.mismatch_permit],
+                )?,
+            }
+        }
+        ActivationOperation::LeaseGet | ActivationOperation::LeaseGetMutable => {
+            let s = owned_activation::lease_get_shape(
+                module,
+                boundary,
+                owned_activation::preparation_for(module, boundary)?,
+            )?;
+            A::LeaseGet {
+                worker: s.selected.entry_machine,
+                mutable_access: s.mutable_access,
+            }
+        }
+        ActivationOperation::ResumeLease => {
+            let s = owned_activation::resume_lease_shape(
+                module,
+                boundary,
+                owned_activation::preparation_for(module, boundary)?,
+            )?;
+            A::ResumeLease {
+                worker: s.selected.entry_machine,
+                mode: s.mode.code() as u8,
+                payload_type: s.payload,
+                reply_type: s.reply,
+                reply_bytes: sig
+                    .parameters
+                    .get(1)
+                    .ok_or("missing activation lease reply")?
+                    .byte_size,
             }
         }
     })

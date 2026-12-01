@@ -206,3 +206,126 @@ fn record_domain_patterns_test_membership_in_both_dispatch_forms() {
     assert_eq!(output.status.code(), Some(1), "{report}");
     assert!(report.contains("requires carrier `Other`"), "{report}");
 }
+
+#[test]
+fn case_headed_let_patterns_run_when_live_facts_prove_irrefutability_and_refuse_otherwise() {
+    const POSITIVE: &str = r#"
+data Shape [copy] {
+    case Circle(radius: u64);
+    case Square(radius: u64);
+    case Empty;
+}
+
+machine from_requires(shape: Shape) -> u64
+requires shape in Shape::Circle
+{
+    let Shape::Circle { radius } = shape;
+    radius
+}
+
+machine from_borrowed(shape: @Shape) -> u64
+requires shape in Shape::Square
+{
+    let Shape::Square { radius } = shape;
+    radius
+}
+
+machine from_guard(shape: Shape) -> u64 {
+    transition shape in Shape::Circle {
+        true -> extract(shape),
+        false -> 0u64,
+    }
+    machine extract(proved: Shape) -> u64
+    requires proved in Shape::Circle
+    {
+        let Shape::Circle { radius as r } = proved;
+        let Shape::Circle { radius as _ } = proved;
+        r
+    }
+}
+
+machine from_empty(shape: Shape) -> u64
+requires shape in Shape::Empty
+{
+    let Shape::Empty {} = shape;
+    7u64
+}
+
+machine main() crashes? Trap {
+    let c: Shape = Shape::Circle { radius: 11u64 };
+    let Shape::Circle { radius as fresh } = c;
+    let s: Shape = Shape::Square { radius: 19u64 };
+    let e: Shape = Shape::Empty;
+    let ok: bool = fresh == 11u64
+        && from_requires(c) == 11u64
+        && from_borrowed(@s) == 19u64
+        && from_guard(c) == 11u64
+        && from_empty(e) == 7u64;
+    transition ok {
+        true -> done(),
+        false -> bad(),
+    }
+    machine done() {}
+    machine bad() crashes? Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(POSITIVE);
+
+    // Negative twin 1: binding a payload field without a fact proving the case.
+    const UNPROVED_BIND: &str = r#"
+data Shape [copy] {
+    case Circle(radius: u64);
+    case Empty;
+}
+machine read(shape: Shape) -> u64 {
+    let Shape::Circle { radius } = shape;
+    radius
+}
+machine main() { let _: u64 = read(Shape::Empty); }
+"#;
+    let (output, report) = program::invoke(UNPROVED_BIND, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("case `let` pattern requires live facts")
+            || report.contains("cannot prove selected case"),
+        "{report}"
+    );
+
+    // Negative twin 2: waiving all payload fields still requires live facts proving the case.
+    const UNPROVED_WAIVE: &str = r#"
+data Shape [copy] {
+    case Circle(radius: u64);
+    case Empty;
+}
+machine check(shape: Shape) -> u64 {
+    let Shape::Circle { radius as _ } = shape;
+    1u64
+}
+machine main() { let _: u64 = check(Shape::Empty); }
+"#;
+    let (output, report) = program::invoke(UNPROVED_WAIVE, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("case `let` pattern requires live facts"),
+        "{report}"
+    );
+
+    // Negative twin 3: payload-free case without a fact proving the case.
+    const UNPROVED_EMPTY: &str = r#"
+data Shape [copy] {
+    case Circle(radius: u64);
+    case Empty;
+}
+machine check(shape: Shape) -> u64 {
+    let Shape::Empty {} = shape;
+    1u64
+}
+machine main() { let _: u64 = check(Shape::Circle { radius: 1u64 }); }
+"#;
+    let (output, report) = program::invoke(UNPROVED_EMPTY, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("case `let` pattern requires live facts"),
+        "{report}"
+    );
+}

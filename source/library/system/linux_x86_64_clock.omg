@@ -9,7 +9,6 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 public LinuxX8664Clock satisfies |clock|::Clock {
     machine sleep(milliseconds: u32)
     reaches |clock|::Clock
-    invokes |wait|::LinuxClockWait
     blocks?
     {
         transition milliseconds > 2147483647 {

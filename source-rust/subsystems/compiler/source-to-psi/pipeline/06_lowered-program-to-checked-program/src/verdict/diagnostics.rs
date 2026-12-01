@@ -24,7 +24,7 @@ fn error_at(
 
 fn obligation_refusal_kind(kind: ObligationKind) -> CheckingRefusalKind {
     match kind {
-        ObligationKind::ExecutableMembership { .. } => {
+        ObligationKind::ExecutableMembership { .. } | ObligationKind::IrrefutableCase { .. } => {
             CheckingRefusalKind::UnprovedDomainMembership
         }
         ObligationKind::IntegerWidthPositive { .. } => {
@@ -34,7 +34,9 @@ fn obligation_refusal_kind(kind: ObligationKind) -> CheckingRefusalKind {
         ObligationKind::TheoremRequirement { .. } => {
             CheckingRefusalKind::UnprovedTheoremRequirement
         }
-        ObligationKind::CallRequirement { .. } => CheckingRefusalKind::UnprovedCallRequirement,
+        ObligationKind::CallRequirement { .. } | ObligationKind::CollectionRequirement { .. } => {
+            CheckingRefusalKind::UnprovedCallRequirement
+        }
         ObligationKind::NormalGuarantee { .. } | ObligationKind::PublishedGuarantee { .. } => {
             CheckingRefusalKind::UnprovedGuarantee
         }
@@ -476,6 +478,7 @@ pub(super) fn conflict_statement(
 pub(super) fn describe_kind(kind: ObligationKind) -> String {
     match kind {
         ObligationKind::ExecutableMembership { .. } => String::from("retained domain membership"),
+        ObligationKind::IrrefutableCase { .. } => String::from("irrefutable case binding"),
         ObligationKind::IntegerWidthPositive { .. } => String::from("positive integer width"),
         ObligationKind::RecordIndexCompatibility { .. } => {
             String::from("same-family record index compatibility")
@@ -487,6 +490,12 @@ pub(super) fn describe_kind(kind: ObligationKind) -> String {
         ObligationKind::CallRequirement { clause, .. } => {
             format!(
                 "requires clause {} of the called machine",
+                u64::from(clause) + 1
+            )
+        }
+        ObligationKind::CollectionRequirement { clause, .. } => {
+            format!(
+                "requires clause {} of the collection operation",
                 u64::from(clause) + 1
             )
         }

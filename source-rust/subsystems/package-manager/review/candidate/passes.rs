@@ -138,7 +138,10 @@ fn review_pass(
         CompileResolvedPackageReviewsError::new(
             crate::review::CompileResolvedPackageReviewCause::Projection {
                 package: closure.graph().root().clone(),
-                diagnostics: vec![diagnostics::Diagnostic::error(error.to_string())],
+                diagnostics: vec![
+                    diagnostics::Diagnostic::error(error.to_string())
+                        .with_refusal_kind(diagnostics::PackageRefusalKind::PackageReviewInvalid),
+                ],
             },
         )
     })?;
@@ -146,7 +149,10 @@ fn review_pass(
         CompileResolvedPackageReviewsError::new(
             crate::review::CompileResolvedPackageReviewCause::Projection {
                 package: closure.graph().root().clone(),
-                diagnostics: vec![diagnostics::Diagnostic::error(error.to_string())],
+                diagnostics: vec![
+                    diagnostics::Diagnostic::error(error.to_string())
+                        .with_refusal_kind(diagnostics::PackageRefusalKind::PackageReviewInvalid),
+                ],
             },
         )
     })?;

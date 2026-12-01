@@ -1,6 +1,6 @@
 # Crash-entry IEEE representation views
 
-Owning requirement: **CRASH-CONTRACT**, entry-operand normalization.
+Specification: crash-contract entry-operand normalization.
 
 Fact: a checked view of an entry `i32` equal to `1065353216`, read as `f32`, discharges `maybe_zero`'s `value == 0.0` `Trap` crash guard without a caller crash ceiling.
 
@@ -63,4 +63,4 @@ measured at.
 - **Checked-to-Terminal Psi lowering (`Psi 06–08`):** the entry-integer proof and the view's IEEE record are checked and erased; the recast keeps the same scalar carrier, and the Terminal Psi interpreter executes all nine places in complete agreement with native execution (`interp exit: 0` beside `native exit 0`).
 - **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** `ProgramEntry` settles for all four hosted targets; the `i32`/`f32` view pair keeps one scalar lane with no aggregate or stack placement, and `CallPlan`/`StatePlan` place the observed value in registers.
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** both ISAs (x86_64, arm64) select the same scalar moves for the view and allocate register homes with entry prologues/epilogues honoring the state plan.
-- **Remaining open under `CRASH-CONTRACT`:** nonempty-path lengths and policy casts remain on `TASKS.md`.
+- **Scope:** covers IEEE representation views for crash-contract normalization.

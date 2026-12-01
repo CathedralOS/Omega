@@ -161,7 +161,6 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         &functions_by_machine,
         &plan.boundary_machines,
         &structural_types,
-        &plan.dynamic_dispatch,
         &plan.callables,
         &installed_by_call,
         &settlements_by_boundary,
@@ -189,7 +188,6 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
             target,
             profile,
             &functions_by_machine,
-            &plan.dynamic_dispatch,
             &plan.callables,
             borrowed_reference_sources
                 .get(&function.machine)

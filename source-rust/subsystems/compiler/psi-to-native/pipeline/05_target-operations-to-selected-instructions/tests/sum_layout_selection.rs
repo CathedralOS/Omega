@@ -126,6 +126,7 @@ fn sum_inside_record() -> String {
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::Record {
             storage: StructuralRecordStorage::Packed,
@@ -195,6 +196,8 @@ fn membership_behind_pointer() -> String {
         source: place(1),
         path: vec![StructuralPathSegment::Referent],
         tag_byte_offset: 0,
+        tag_byte_size: 4,
+        discriminant: calling_conventions::SumDiscriminantEncoding::Tagged,
         case: case_id(1),
         case_tag: 0,
         indices: Vec::new(),

@@ -3,7 +3,6 @@
 Compatible references to a live Pair expose the same nonzero address without
 retaining a loan.
 
-Task: **ADDRESS-EXPOSURE** in [TASKS.md](../../../../../TASKS.md).
 The [address exposure contract](../../../../../wiki/spec/language/counts_and_addresses.md#address-exposure)
 requires the referent's address, including when a reference passes through a
 machine parameter. An address result carries no borrow or access authority.
@@ -74,15 +73,13 @@ are retained in the worktree's
 `build/lane36-evidence` and qualification state. Matching-host Windows,
 macOS ARM64 and Linux ARM64 execution is separate from Linux x86-64 evidence.
 
-The broader ADDRESS-EXPOSURE task retains selected-machine applications,
-write-only references, and aggregate re-view windows without an exact runtime
-storage endpoint. This row establishes ordinary Pair backing through direct
+This row establishes ordinary Pair backing through direct
 and forwarded references.
 
 ## Packed-array backing control
 
 `controls/packed_array` exercises this same aggregate-address obligation on a
-packed fixed array, the backing used by **BUMP-ALLOCATOR-CANARY**. It compares
+packed fixed array, the backing used by **bump allocator canary**. It compares
 direct and forwarded addresses, checks a second live array has a different
 address, and verifies that a later write preserves the first address and its
 neighbor. The invalid twin removes only the original query's reference.
@@ -93,7 +90,7 @@ whole-array query with `VerifiedOperationMalformed`. Collection projections
 now retain their activation home and re-view window together, so address
 exposure uses the same original home as element access without copying backing.
 This control does not establish allocator reset or Vec growth: those remain
-under BUMP-ALLOCATOR-CANARY.
+under bump allocator canary.
 
 ## Build-owned target-body migration
 

@@ -28,7 +28,7 @@ asm machine answer() -> u32 {
 public machine main() crashes? Trap {
     transition answer() == 42u32 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
 
@@ -463,7 +463,7 @@ public machine acknowledge() reaches |assembly|::PortIo {
 #[test]
 fn inline_assembly_cfg_carries_working_registers_and_zero_flag_branches() {
     let positive = r#"
-machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 {
+machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 terminates? {
     let mutable output: u32 = 99;
     asm clobbers rax, rflags {
     entry:
@@ -478,11 +478,11 @@ machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 {
     output
 }
 
-machine main() crashes? Trap {
+machine main() terminates? crashes? Trap {
     let value: u32 = countdown(2);
     transition value == 0 { true -> ok(), false -> bad() }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let (run, report) = observations::run(
@@ -522,7 +522,7 @@ machine main() crashes? Trap {
     }
     transition output == 7 { true -> ok(), false -> bad() }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let (run, report) = observations::run(
@@ -557,6 +557,7 @@ machine main() crashes? Trap {
 fn asm_machine_serves_entry_register_bindings_branches_backedges_and_ensures() {
     let drain = r#"
 asm machine drain(count: u32)
+terminates?
 registers ecx = count
 {
     transition -> check;
@@ -604,12 +605,12 @@ registers eax = a, edx = b
     }
 }
 
-public machine main() crashes? Trap {
+public machine main() terminates? crashes? Trap {
     drain(3u32);
     let total: u32 = sum_pair(10u32, 32u32);
     transition total == 42u32 { true -> ok(), false -> bad() }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let (run, report) = observations::run(
@@ -666,6 +667,7 @@ fn asm_machine_conditional_branch_executes_natively_and_in_psi() {
 asm machine countdown(seed: u32) -> u32
 requires seed == 2u32
 ensures result == 0u32
+terminates?
 registers w0 = seed
 {
     transition -> loop_head;
@@ -692,10 +694,10 @@ registers w0 = seed
     }
 }
 
-public machine main() crashes? Trap {
+public machine main() terminates? crashes? Trap {
     transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#
     } else {
@@ -703,6 +705,7 @@ public machine main() crashes? Trap {
 asm machine countdown(seed: u32) -> u32
 requires seed == 2u32
 ensures result == 0u32
+terminates?
 registers eax = seed
 {
     transition -> loop_head;
@@ -729,10 +732,10 @@ registers eax = seed
     }
 }
 
-public machine main() crashes? Trap {
+public machine main() terminates? crashes? Trap {
     transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#
     };
@@ -769,7 +772,7 @@ public machine exercise() reaches MachineControl crashes? Trap {
         false -> bad()
     }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let directory = stage_source(x86_source);
@@ -890,7 +893,7 @@ public machine exercise() reaches MachineControl crashes? Trap {
         false -> bad()
     }
     machine ok() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 "#;
     let arm_dir = stage_source(arm_source);

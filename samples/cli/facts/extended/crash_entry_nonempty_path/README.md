@@ -1,6 +1,6 @@
 # Nonempty crash-entry field paths
 
-Owning requirement: **CRASH-CONTRACT**, entry-operand normalization, nonempty-path lengths.
+Specification: crash-contract entry-operand normalization, nonempty-path lengths.
 
 Fact: a crash-entry u64 equal to 7 reached through a field of a field discharges maybe_zero's value == 0 Trap crash guard without a caller crash ceiling.
 
@@ -44,4 +44,4 @@ Known precision difference, shared with the view rows: a statement that reads a 
 - **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** `Build::bind` settles `ProgramEntry` for the four hosted targets. `Packet` and `Leaf` are ordinary records.
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** the nested `u64` read, comparison, and call select native instructions inside the program entry.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** the native image exits 0 in agreement with Terminal Psi.
-- **Remaining open under `CRASH-CONTRACT`:** policy casts, Boolean and IEEE representation views, entry provenance, selected-use joins, executed outcomes, and ordered completion remain on `TASKS.md`.
+- **Scope:** covers nonempty-path lengths for crash-contract normalization.

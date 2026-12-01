@@ -214,6 +214,39 @@ impl<'a> Storage<'a> {
         }
     }
 
+    pub(crate) fn arrival_erased(
+        &self,
+        edge: EdgeId,
+        concerns: Construct,
+    ) -> Checked<&'a [ScalarTerm]> {
+        let (source, _) = self.graph.locate(ProgramPoint::Edge(edge))?;
+        let block = self.block(source)?;
+        match &block.terminator {
+            Terminator::Jump {
+                edge: found,
+                erased_arguments,
+                ..
+            } if *found == edge => Ok(erased_arguments),
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                let successor = [when_true, when_false]
+                    .into_iter()
+                    .find(|successor| successor.edge == edge)
+                    .ok_or_else(|| {
+                        self.foreign(
+                            concerns,
+                            "arrival edge is absent from its source terminator",
+                        )
+                    })?;
+                Ok(&successor.erased_arguments)
+            }
+            _ => Err(self.foreign(concerns, "arrival has no runtime argument telescope")),
+        }
+    }
+
     pub(crate) fn at_join<'s>(
         &'s self,
         references: &'s mut DescriptorAnalysis<'a>,
@@ -466,12 +499,20 @@ impl<'a> Storage<'a> {
             block,
             up_to,
             concerns,
+            recast_bounds: Some(Vec::new()),
         };
-        terminal_semantics::substitution::clauses::substitute_sufficient_clause(
+        let proposition = terminal_semantics::substitution::clauses::substitute_sufficient_clause(
             &self.clause(owner, concerns)?,
             &mut bindings,
         )
-        .map_err(|unbound| unbound.refusal(self.machine, concerns))
+        .map_err(|unbound| unbound.refusal(self.machine, concerns))?;
+        let mut bounds = bindings.recast_bounds.unwrap_or_default();
+        if bounds.is_empty() {
+            Ok(proposition)
+        } else {
+            bounds.push(proposition);
+            Ok(Proposition::Conjunction(bounds))
+        }
     }
 
     /// The goal of one `DataDomain` obligation: the clause with `self`

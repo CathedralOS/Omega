@@ -63,6 +63,7 @@ pub fn lower_symbol_resolved_trees(
         local_types: Default::default(),
         pending_blocks: Vec::new(),
         block_captures: Vec::new(),
+        pending_case_pattern_fields: std::collections::VecDeque::new(),
     };
     lowerer.typed_trees.service_reach_rows = symbol_resolved_trees.service_reach_rows.clone();
     lowerer.typed_trees.authored_service_reach_rows = symbol_resolved_trees
@@ -969,6 +970,10 @@ pub(crate) struct Lowerer<'source> {
     pub(crate) pending_blocks: Vec<PendingBlock>,
     /// The match captures visible to the block statements being lowered.
     pub(crate) block_captures: Vec<BlockCapture>,
+    /// Payload field symbols selected by a case-headed `let` pattern marker,
+    /// consumed in order by the binding locals immediately following it.
+    pub(crate) pending_case_pattern_fields:
+        std::collections::VecDeque<(SymbolHandle, crate::source_resolved::name::DiagnosticName)>,
 }
 
 /// A resolved match capture and the typed capture lowering gave it.
@@ -1012,6 +1017,7 @@ impl Lowerer<'_> {
                     crate::source_state::expression::ExpressionHandle::invalid(),
                 evaluation_entry: Default::default(),
                 evaluation_expression: Default::default(),
+                evaluated_record_conformance: symbols::SymbolHandle::invalid(),
             });
         Ok(())
     }

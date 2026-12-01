@@ -20,19 +20,22 @@ fn compound_mathematical_predicates_keep_their_operators_and_literals() {
     expected.remap_value_ids(|_| value);
     assert_eq!(instantiated, expected);
     let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Multiply(left, right), literal) =
-        instantiated
+        &instantiated
     else {
         panic!("substitution preserves mathematical multiplication and comparison");
     };
     assert_eq!(
-        *left,
-        IntegerMathTerm::MathValue {
+        left.as_ref(),
+        &IntegerMathTerm::MathValue {
             source_type: integer,
             value,
         },
     );
     assert_eq!(left, right);
-    assert_eq!(literal, IntegerMathTerm::literal(IntegerValue::Signed(100)));
+    assert_eq!(
+        literal,
+        &IntegerMathTerm::literal(IntegerValue::Signed(100))
+    );
 }
 
 #[test]

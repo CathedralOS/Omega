@@ -31,7 +31,7 @@ machine build(builder: @mutable BuildPlan) {{
             ),
             ("dep/main.omg", "public machine v() -> i32 { 7 }\n"),
         ],
-        &["--check", "build.omg"],
+        &["--check", "--target", "linux_x86_64", "build.omg"],
     )
 }
 
@@ -97,5 +97,163 @@ fn a_product_registration_cannot_supply_an_import_to_its_build() {
             && stderr.contains("Build import `{lib}/main.omg as values` has no supplied source")
             && stderr.contains("build.omg:1:5"),
         "{stderr}"
+    );
+}
+
+#[test]
+fn a_shared_file_resolves_only_the_imports_needed_by_the_selected_stage() {
+    let shared = r#"use future.omg as future;
+public machine prepare() -> bool { true }
+public machine read_future() -> i32 { |future|::value() }
+"#;
+    let positive_build = r#"use main.omg as app;
+use shared.omg as shared;
+machine build(builder: @mutable BuildPlan) {
+    let ready: bool = |shared|::prepare();
+    builder.product = BuildProduct::Application { name: "shared_stage" };
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+    let negative_build = r#"use main.omg as app;
+use shared.omg as shared;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "shared_stage" };
+    transition false {
+        true -> call_future(),
+        false -> done(builder)
+    }
+    machine call_future() {
+        _ = |shared|::read_future();
+    }
+    machine done(builder: @mutable BuildPlan) {
+        Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    }
+}
+"#;
+    let (compiled, stderr) = project::check(
+        "shared-stage-positive",
+        &[
+            ("main.omg", "machine main() {}\n"),
+            ("shared.omg", shared),
+            ("build.omg", positive_build),
+        ],
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    );
+    assert!(compiled, "{stderr}");
+
+    let (compiled, stderr) = project::check(
+        "shared-stage-negative",
+        &[
+            ("main.omg", "machine main() {}\n"),
+            ("shared.omg", shared),
+            ("build.omg", negative_build),
+        ],
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    );
+    assert!(
+        !compiled
+            && stderr.contains("no admitted logical file `future.omg`")
+            && stderr.contains("shared.omg:1:5"),
+        "{stderr}"
+    );
+}
+
+#[test]
+fn staged_handoff_replaces_retired_build_dependency_and_post_prepare_imports() {
+    let dep_build = r#"machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Package { name: "helper_pkg" };
+}
+"#;
+    let dep_main = "public machine value() -> i32 { 7 }\n";
+
+    // Positive twin: a preparing Build registers the dependency and hands off
+    // to a successor stage whose imports are fixed before entry.
+    let preparing_build = r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "../dep" });
+    |dependency|::with_alias(@mutable request, "helper");
+    _ = Build::dependency(builder, request);
+    builder.product = BuildProduct::InterpretedBuild { entry: "stage.omg" };
+}
+"#;
+    let successor_stage = r#"use main.omg as app;
+use {helper}/main.omg as helper;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "staged_handoff" };
+    let seven: i32 = |helper|::value();
+    transition seven == 7 {
+        true -> finish(builder),
+        _ -> wrong(builder)
+    }
+    machine finish(builder: @mutable BuildPlan) {
+        Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    }
+    machine wrong(builder: @mutable BuildPlan) {
+        builder.product = BuildProduct::Unselected;
+    }
+}
+"#;
+    let scratch = project::stage(
+        "staged-handoff-positive",
+        &[
+            ("dep/build.omg", dep_build),
+            ("dep/main.omg", dep_main),
+            ("app/main.omg", "machine main() {}\n"),
+            ("app/build.omg", preparing_build),
+            ("app/stage.omg", successor_stage),
+        ],
+    );
+    let (ok, report) = project::status(&project::omega(
+        &scratch.path().join("app"),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    ));
+    assert!(ok, "{report}");
+
+    // Negative twin 1: self-registration through retired `Build::build_dependency` is refused.
+    let retired_build_dependency = r#"use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    let request: DependencyDescription = |dependency|::from_source(Source::Path { location: "../dep" });
+    _ = Build::build_dependency(builder, request);
+    builder.product = BuildProduct::Package { name: "retired" };
+}
+"#;
+    std::fs::write(
+        scratch.path().join("app/build.omg"),
+        retired_build_dependency,
+    )
+    .unwrap();
+    let (ok, report) = project::status(&project::omega(
+        &scratch.path().join("app"),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    ));
+    assert!(
+        !ok && report.contains("no visible declaration") && report.contains("build.omg:4:9"),
+        "{report}"
+    );
+
+    // Negative twin 2: waiting on `Build::prepare_dependency` does not compile
+    // a successor program with the newly prepared dependency's imports.
+    let post_prepare_import = r#"use main.omg as app;
+use {helper}/main.omg as helper;
+use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) suspends? {
+    builder.product = BuildProduct::Application { name: "post_prepare" };
+    let mutable request: DependencyDescription = |dependency|::from_source(Source::Path { location: "../dep" });
+    |dependency|::with_alias(@mutable request, "helper");
+    let registered: DependencyRegistration = Build::dependency(builder, request);
+    suspends? Build::prepare_dependency(builder, registered);
+    _ = |helper|::value();
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+}
+"#;
+    std::fs::write(scratch.path().join("app/build.omg"), post_prepare_import).unwrap();
+    let (ok, report) = project::status(&project::omega(
+        &scratch.path().join("app"),
+        &["--check", "--target", "linux_x86_64", "build.omg"],
+    ));
+    assert!(
+        !ok && report.contains("Build import `{helper}/main.omg as helper` has no supplied source")
+            && report.contains("build.omg:2:5"),
+        "{report}"
     );
 }

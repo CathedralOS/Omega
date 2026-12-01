@@ -6,7 +6,6 @@ use targets/windows_x86_64/clock_impl.omg as wait;
 public WindowsX8664Clock satisfies |clock|::Clock {
     machine sleep(milliseconds: u32)
     reaches |clock|::Clock
-    invokes |wait|::WindowsClockWait
     blocks?
     {
         transition milliseconds == 4294967295 {

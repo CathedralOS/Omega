@@ -16,8 +16,15 @@ data Packet [carry(
     address: movable,
 )] {
     id: i32;
-    case Empty;
-    case Burst(count: i32, priority: u8);
+    body: data Body [carry(
+        suspension: allowed,
+        cpu: any,
+        thread: any,
+        address: movable,
+    )] {
+        case Empty;
+        case Burst(count: i32, priority: u8);
+    };
 }
 
 data Envelope [carry(
@@ -34,15 +41,18 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine Main::main(main: @mutable Main) {
+machine main(main: @mutable Main) {
     main.hits = 0;
     let envelope: Envelope = Envelope {
-        inner: Packet::Burst { count: 2, priority: 9, id: 4 },
+        inner: Packet {
+            id: 4,
+            body: Packet::Body::Burst { count: 2, priority: 9 },
+        },
         stamp: 7
     };
-    transition envelope.inner {
-        Packet::Burst { count, .. } -> burst(count, main),
-        Packet::Empty -> fail(main)
+    transition envelope.inner.body {
+        Packet::Body::Burst { count, .. } -> burst(count, main),
+        Packet::Body::Empty -> fail(main)
     }
     machine burst(count: i32, main: @mutable Main) {
         transition count == 2 {
@@ -57,5 +67,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    main(@mutable entry_storage);
 }

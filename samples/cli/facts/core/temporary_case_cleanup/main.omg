@@ -4,7 +4,9 @@ data Bonus [copy] { value: u64; }
 data Event {
     omitted: u64;
     details: Bonus;
-    case Treasure(gold: u64);
+    kind: data Kind {
+        case Treasure(gold: u64);
+    };
 }
 
 machine tick(count: @mutable u64) -> Bonus {
@@ -17,9 +19,10 @@ machine observe(event: @Event) -> bool {
 }
 
 machine selected(enabled: bool, count: @mutable u64) -> bool {
-    enabled && observe(Event::Treasure {
-        gold: tick(count).value,
-        details: tick(count)
+    enabled && observe(Event {
+        kind: Event::Kind::Treasure { gold: tick(count).value },
+        details: tick(count),
+        ..
     })
 }
 

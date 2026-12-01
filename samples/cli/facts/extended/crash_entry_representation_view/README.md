@@ -1,6 +1,6 @@
 # Crash-entry integer representation views
 
-Owning requirement: **CRASH-CONTRACT**, entry-operand normalization.
+Specification: crash-contract entry-operand normalization.
 
 Fact: a checked equal-width integer view of an entry `u64` equal to `7` discharges `maybe_zero`'s `value == 0` `Trap` crash guard without a caller crash ceiling.
 
@@ -54,4 +54,4 @@ exit 0 and binds all four hosted targets (`windows_x86_64`, `linux_x86_64`, `mac
 - **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):** `Build::bind` settles `ProgramEntry` across all four hosted targets and validates 64-bit integer layout geometry and calling plans across scalar and `@Packet` parameters.
 - **Instruction selection, register homes, and activation frame realization (`Omega 03–06`):** bit-preserving 64-bit integer view reads, comparisons, and calls select native `x86_64` and `arm64` instructions with bounded stack-frame activation storage.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07–09` + emission):** native images emit and execute with exit `0` on `windows_x86_64` and `linux_x86_64` in agreement with Terminal Psi.
-- **Remaining open under `CRASH-CONTRACT`:** nonempty-path lengths and policy casts remain open on `TASKS.md`. The entry-byte Boolean observation is `facts/crash_entry_boolean_view`. The IEEE bit view is `facts/crash_entry_ieee_view`.
+- **Scope:** covers representation views for crash-contract normalization. The entry-byte Boolean observation is `facts/crash_entry_boolean_view`. The IEEE bit view is `facts/crash_entry_ieee_view`.

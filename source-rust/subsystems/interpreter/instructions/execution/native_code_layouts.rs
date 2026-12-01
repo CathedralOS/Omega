@@ -1,15 +1,13 @@
 use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::boundary::values::{
-    StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalAggregateValue,
-    TerminalScalarValue, TerminalStructuralValue,
+    StructuralRuntimePlace, StructuralScalarRuntimeField, TerminalScalarValue,
+    TerminalStructuralValue,
 };
 use crate::engine::execution::TerminalExecution;
 use crate::storage::element_views::{ElementView, immutable_sequence::ImmutableStructuralSequence};
 use crate::storage::primitive_storage::PrimitiveStorageEndpoint;
 use crate::storage::record::storage::ConstructorStorage;
-use semantic_vocabulary::{
-    CanonicalStructuralPathSegment, IntegerType, IntegerValue, MachineId, ScalarType,
-};
+use semantic_vocabulary::{IntegerType, IntegerValue, MachineId, ScalarType};
 use terminal_psi::{
     Operation, StructuralFieldType, StructuralMultiplicity, StructuralPathSegment,
     StructuralTypeShape,
@@ -40,8 +38,10 @@ impl TerminalExecution<'_> {
                     crate::TerminalUnsupportedCapability::NativeCodeLayout { machine },
                 ))?;
         let result = operation.result.structural().ok_or(malformed())?;
-        if result.multiplicity != StructuralMultiplicity::Affine
-            || !result.claims.is_empty()
+        if !matches!(
+            result.multiplicity,
+            StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+        ) || !result.claims.is_empty()
             || !result.qualifications.is_empty()
             || !result.projected_qualifications.is_empty()
             || !result.qualification_establishments.is_empty()
@@ -103,45 +103,32 @@ impl TerminalExecution<'_> {
             number(entry_type, layout.entry),
         )?;
         let account = self.account.clone();
-        let elements = ImmutableStructuralSequence::from_values(
-            layout.regions.len(),
-            layout.regions.iter().map(|region| {
-                let mut aggregate = TerminalAggregateValue::from_scalars(
-                    element_type,
-                    None,
-                    vec![
-                        (
-                            vec![CanonicalStructuralPathSegment::Field(base_field)],
-                            number(base_type, region.base),
+        let elements =
+            ImmutableStructuralSequence::from_values(
+                layout.regions.len(),
+                layout.regions.iter().map(|region| {
+                    let element = TerminalStructuralValue::minted(
+                        self.local_structural_identities.allocate()?,
+                        element_type,
+                        Vec::new(),
+                    );
+                    let element_root = StructuralRuntimePlace::from(&element);
+                    storage.stage_scalar_endpoint(
+                        &PrimitiveStorageEndpoint::ScalarField(
+                            StructuralScalarRuntimeField::member(element_root.clone(), base_field),
                         ),
-                        (
-                            vec![CanonicalStructuralPathSegment::Field(length_field)],
-                            number(length_type, region.length),
+                        number(base_type, region.base),
+                    )?;
+                    storage.stage_scalar_endpoint(
+                        &PrimitiveStorageEndpoint::ScalarField(
+                            StructuralScalarRuntimeField::member(element_root, length_field),
                         ),
-                    ],
-                );
-                aggregate.set_declared_scalar_storage(
-                    self.structural_declaration(element_type)?,
-                    |identity| self.structural_types().get(&identity),
-                )?;
-                let element = TerminalStructuralValue::minted(
-                    self.local_structural_identities.allocate()?,
-                    element_type,
-                    Vec::new(),
-                );
-                let mut cursor = self.local_structural_identities.cursor();
-                self.stage_structural_result_contents(
-                    result.place,
-                    &element,
-                    &aggregate.canonical_contents(),
-                    &mut storage,
-                    &mut cursor,
-                )?;
-                self.local_structural_identities.commit_cursor(cursor);
-                Ok(element)
-            }),
-            account.as_ref(),
-        )?;
+                        number(length_type, region.length),
+                    )?;
+                    Ok(element)
+                }),
+                account.as_ref(),
+            )?;
         let mut descriptor = value.clone();
         descriptor.structural_type = view_type;
         descriptor

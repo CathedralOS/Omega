@@ -50,7 +50,7 @@ checking strictly refuses compilation with exit code 1 and diagnostic:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Pinned fixtures:**
 ### Specification and Lowering Layers
 

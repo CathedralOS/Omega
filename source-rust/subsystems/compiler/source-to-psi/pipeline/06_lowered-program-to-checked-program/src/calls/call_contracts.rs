@@ -321,9 +321,14 @@ pub(crate) fn tail_call<'a>(
     }
     // A head may use different value/place IDs, while retaining the exact
     // scalar types and structural access, multiplicity and qualifications.
-    if !erased.is_empty()
-        || !proofs.is_empty()
-        || !callee.erased_scalar_formals.is_empty()
+    if !proofs.is_empty()
+        || head.erased_scalar_formals.len() != erased.len()
+        || head.erased_scalar_formals.len() != callee.erased_scalar_formals.len()
+        || head
+            .erased_scalar_formals
+            .iter()
+            .zip(&callee.erased_scalar_formals)
+            .any(|(actual, formal)| actual.value_type() != formal.value_type())
         || head.parameters.len() != arguments.len()
         || head.parameters.len() != callee.parameters.len()
         || head
@@ -515,12 +520,35 @@ fn provider_forwards_result_memberships(
         let Some(domain) = module.structural_domain(*id) else {
             return false;
         };
-        domain.carrier == result.structural_type
-            && boundary.structural_parameters.iter().any(|formal| {
-                formal.access == terminal_psi::StructuralAccess::Owned
-                    && formal.structural_type == result.structural_type
-                    && formal.qualifications.contains(id)
-            })
+        if domain.carrier != result.structural_type {
+            return false;
+        }
+        let forwarded = boundary.structural_parameters.iter().any(|formal| {
+            formal.access == terminal_psi::StructuralAccess::Owned
+                && formal.structural_type == result.structural_type
+                && formal.qualifications.contains(id)
+        });
+        if forwarded {
+            return true;
+        }
+        let unconditional = domain.complete_predicate_theory
+            && domain
+                .predicate
+                .as_ref()
+                .is_some_and(|predicate| predicate.proposition == Proposition::Truth)
+            && domain.byte_predicate.is_none();
+        let authorized = domain.authorizes_boundary_requirement(
+            boundary.identity,
+            boundary
+                .declaration
+                .as_ref()
+                .map(|callable| &callable.source.state),
+        );
+        let prerequisites = domain.missing_membership_requirements(
+            &module.types.structural_domains,
+            &result.qualifications,
+        );
+        unconditional && authorized && prerequisites.is_some_and(|missing| missing.is_empty())
     })
 }
 

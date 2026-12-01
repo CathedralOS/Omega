@@ -275,16 +275,22 @@ impl PackageCompilationInputs {
             let expected_root = &record.source_root;
             match canonical_source_root(expected_root) {
                 Ok(actual_root) if actual_root == *expected_root => {}
-                Ok(actual_root) => diagnostics.push(Diagnostic::error(format!(
-                    "package source root {} changed identity before compilation (now {})",
-                    expected_root.display(),
-                    actual_root.display()
-                ))),
-                Err(reason) => diagnostics.push(Diagnostic::error(format!(
-                    "package source root {} is no longer valid for identity {}: {reason}",
-                    expected_root.display(),
-                    display_identity(*identity)
-                ))),
+                Ok(actual_root) => diagnostics.push(
+                    Diagnostic::error(format!(
+                        "package source root {} changed identity before compilation (now {})",
+                        expected_root.display(),
+                        actual_root.display()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+                ),
+                Err(reason) => diagnostics.push(
+                    Diagnostic::error(format!(
+                        "package source root {} is no longer valid for identity {}: {reason}",
+                        expected_root.display(),
+                        display_identity(*identity)
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+                ),
             }
         }
         match filesystem.canonicalize(root_path) {
@@ -293,17 +299,25 @@ impl PackageCompilationInputs {
                     .package_root(self.source.root)
                     .expect("validated package graph retains its root");
                 if self.package_for_source(&root_file) != Some(self.source.root) {
-                    diagnostics.push(Diagnostic::error(format!(
-                        "compilation root {} is outside reconciled root package {}",
-                        root_file.display(),
-                        expected_root.display()
-                    )));
+                    diagnostics.push(
+                        Diagnostic::error(format!(
+                            "compilation root {} is outside reconciled root package {}",
+                            root_file.display(),
+                            expected_root.display()
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                        ),
+                    );
                 }
             }
-            Err(error) => diagnostics.push(Diagnostic::error(format!(
-                "failed to canonicalize compilation root {}: {error}",
-                root_path.display()
-            ))),
+            Err(error) => diagnostics.push(
+                Diagnostic::error(format!(
+                    "failed to canonicalize compilation root {}: {error}",
+                    root_path.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+            ),
         }
 
         match toolchain_root.canonicalize() {
@@ -313,19 +327,27 @@ impl PackageCompilationInputs {
                     if root.starts_with(&canonical_toolchain)
                         || canonical_toolchain.starts_with(root)
                     {
-                        diagnostics.push(Diagnostic::error(format!(
-                            "package identity {} source root {} overlaps toolchain root {}",
-                            display_identity(*identity),
-                            root.display(),
-                            canonical_toolchain.display()
-                        )));
+                        diagnostics.push(
+                            Diagnostic::error(format!(
+                                "package identity {} source root {} overlaps toolchain root {}",
+                                display_identity(*identity),
+                                root.display(),
+                                canonical_toolchain.display()
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                            ),
+                        );
                     }
                 }
             }
-            Err(error) => diagnostics.push(Diagnostic::error(format!(
-                "failed to canonicalize toolchain root {} before compilation: {error}",
-                toolchain_root.display()
-            ))),
+            Err(error) => diagnostics.push(
+                Diagnostic::error(format!(
+                    "failed to canonicalize toolchain root {} before compilation: {error}",
+                    toolchain_root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
+            ),
         }
 
         if diagnostics.is_empty() {
@@ -569,20 +591,22 @@ mod tests {
         let overlap = inputs
             .validate_for_compilation(&entry, &package)
             .unwrap_err();
-        assert!(
-            overlap
-                .iter()
-                .any(|d| d.message.contains("overlaps toolchain root"))
-        );
+        assert!(overlap.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }));
 
         std::fs::remove_dir(&toolchain).unwrap();
         let unavailable = inputs
             .validate_for_compilation(&entry, &toolchain)
             .unwrap_err();
-        assert!(
-            unavailable
-                .iter()
-                .any(|d| d.message.contains("failed to canonicalize toolchain root"))
-        );
+        assert!(unavailable.iter().any(|d| {
+            d.refusal_kind
+                == Some(diagnostics::RefusalKind::Build(
+                    diagnostics::BuildRefusalKind::PackageConstructionInvalid,
+                ))
+        }));
     }
 }

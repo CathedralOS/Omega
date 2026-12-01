@@ -655,6 +655,51 @@ fn check_prepared_machine(
             "target condition lost its checked obligation",
         ));
     }
+    let irrefutable_cases: Vec<_> = tables
+        .obligations
+        .iter()
+        .enumerate()
+        .filter_map(|(index, (obligation, row))| match row.kind {
+            ObligationKind::IrrefutableCase { place, case } => {
+                Some((index, obligation, row.created_at, place, case))
+            }
+            _ => None,
+        })
+        .collect();
+    for (index, obligation, created_at, place, case) in irrefutable_cases {
+        let concerns = Construct::Obligation(obligation);
+        let (block, up_to) = graph.locate(created_at)?;
+        let verdict = match storage.judge_irrefutable_case(
+            references,
+            tables,
+            place,
+            case,
+            (block, up_to),
+            created_at,
+            concerns,
+        )? {
+            Ok(None) => Ok(Discharged::RetainedMembership),
+            Ok(Some(name)) => {
+                let goal = places::CaseGoal {
+                    at: concerns,
+                    point: created_at,
+                    names: vec![name],
+                };
+                if decide_case_goal(context, graph, tables, &mut knowledge, id, &goal, activity)? {
+                    Ok(Discharged::RetainedMembership)
+                } else {
+                    Err(refusal(
+                        RefusalReason::Unestablished,
+                        id,
+                        concerns,
+                        "a case `let` pattern requires live facts that prove the subject holds that case",
+                    ))
+                }
+            }
+            Err(rejected) => Err(rejected),
+        };
+        decided[index] = Some(verdict);
+    }
     // Published guarantees read normal-return verdicts, so finish that last
     // dependency pass before moving any certificate out of this table. Once
     // it is complete, settlement owns each result; no duplicate proof tree
@@ -696,7 +741,8 @@ fn check_prepared_machine(
         };
         let concerns = Construct::Obligation(obligation);
         let stores = storage.store(operation)?;
-        let zeroes = storage.zero_establishment(operation)?;
+        let initial = storage.zero_establishment(operation)?
+            || storage.deferred_recast_establishment(operation)?;
         settled.push(match verdict {
             // data_and_literals.md: "Construction and every restoring write
             // prove the owning default-domain clauses."
@@ -711,7 +757,7 @@ fn check_prepared_machine(
                 Ok(Discharged::Certificate(evidence))
             }
             Err(unproved)
-                if matches!(unproved.reason, RefusalReason::Unproved(_)) && (stores || zeroes) =>
+                if matches!(unproved.reason, RefusalReason::Unproved(_)) && (stores || initial) =>
             {
                 let owner = storage.owner(operation, clause, concerns)?;
                 if stores && storage.untouched(references, operation, &owner, concerns)? {
@@ -723,7 +769,7 @@ fn check_prepared_machine(
                         opened_by: operation,
                         owner: captured.owner,
                         backing: captured.backing,
-                        initial: zeroes,
+                        initial,
                         restored: Vec::new(),
                     });
                     Ok(Discharged::Window(Box::new(unproved)))

@@ -95,6 +95,7 @@ fn types() -> Vec<StructuralTypeDeclaration> {
         },
         no_code_affine_cleanup: value == 1,
         descriptor_cleanup: value == 2,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape,
         scalar_restriction: None,
@@ -220,7 +221,6 @@ fn native_cleanup_calls_keep_edge_action_owners_and_normal_return_calls() {
         [&caller, &consumer, &returning],
         [],
         &types,
-        &Default::default(),
         &Default::default(),
     )
     .unwrap();

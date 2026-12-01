@@ -402,3 +402,73 @@ machine done() {{ }}
         ))
     );
 }
+
+#[test]
+fn moving_linear_opaque_case_payload_out_of_sum_retires_the_sum_home() {
+    use crate::tests::build_purpose::{frontier_of, package, roster, symbol};
+    let positive = r#"
+public boundary data MyOpaque [linear];
+public data MySum {
+    case A(x: MyOpaque);
+    case B(y: MyOpaque);
+}
+
+machine test_local_opaque(c: MySum) -> MyOpaque {
+    transition c {
+        MySum::A { x } -> done(x),
+        MySum::B { y } -> done(y)
+    }
+    machine done(v: MyOpaque) -> MyOpaque { v }
+}
+"#;
+    let typed = frontier_of(positive, "machine build_entry() { }");
+    let elaborated = crate::lowering::elaborate_for(
+        &typed,
+        roster(
+            &[symbol(&typed, "test_local_opaque")],
+            &[Some(package())],
+            source_provenance::DependencyScope::Product,
+        ),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .unwrap();
+    let result = judge(Ok(elaborated));
+    assert!(
+        matches!(result, Ok(RouteVerdict::Accepted(_))),
+        "expected accepted, got: {result:?}"
+    );
+
+    // Negative twin: leaving a second linear opaque payload unconsumed in the
+    // matched case must still reject with an unconsumed linear value.
+    let negative = r#"
+public boundary data MyOpaque [linear];
+public data MyPairSum {
+    case A(x: MyOpaque, second: MyOpaque);
+    case B(y: MyOpaque);
+}
+
+machine test_local_opaque(c: MyPairSum) -> MyOpaque {
+    transition c {
+        MyPairSum::A { x, second } -> x,
+        MyPairSum::B { y } -> y
+    }
+}
+"#;
+    let typed = frontier_of(negative, "machine build_entry() { }");
+    let refusal = crate::lowering::elaborate_for(
+        &typed,
+        roster(
+            &[symbol(&typed, "test_local_opaque")],
+            &[Some(package())],
+            source_provenance::DependencyScope::Product,
+        ),
+        terminal_codec::TerminalPublication::Invocation,
+    )
+    .unwrap_err();
+    assert!(
+        refusal
+            .detail
+            .contains("a linear value is still held when this path leaves its storage"),
+        "expected unconsumed linear refusal, got: {refusal:?}"
+    );
+}

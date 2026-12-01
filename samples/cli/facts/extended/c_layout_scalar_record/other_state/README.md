@@ -2,7 +2,7 @@
 
 Library C layout preserves scalar values with C ABI field offsets, trailing padding and transparent alias identity.
 
-Parent: [C-layout fact row](../README.md), `LIBRARY-REPRESENTATION-FAMILIES`.
+Parent: [C-layout fact row](../README.md), `library representation families`.
 The complete C record crosses an explicit terminal call into a nested machine; nesting captures no runtime locals. Values 17/42/9, initialized independent backing, offsets 0/8/16, extent 24, alignment 8 and alias/explicit identity remain observable. The twin changes one receiving type to a distinct policy with identical geometry.
 
 Linux x86_64 native and Terminal execution exit 0; the one-type policy twin

@@ -25,23 +25,16 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Qualify migrated [range-contract customers](wiki/drafts/designs/range_suffix_migration.md) with their original results, including the filesystem programs under **FILESYSTEM-PLATFORM-SERVICES**.
 
 - **STATIC-MACHINE-MIGRATION.** (covers **NAMED-IMPLEMENTATION-CONFORMANCE-MIGRATION**, **TRAIT-IMPLEMENTATION-SOURCE-MIGRATION**) Finish static machines, implementations, `dropped by` and [callback reach](wiki/drafts/designs/deferred_callback_reach.md).
-  - Finish const-expression closure, package projection, calling policies and Omega-written frontend evidence-binder parity. In the [default package audit](wiki/spec/packages/review.md#complete-checked-findings), report external supplies, opaque representation availability and demands, and the APIs exposing root-marked critical services.
-  - Move foreign aggregate classification, register placement, stack and clobber rules into Omega policies. Check their results against target primitives and the existing clang ABI comparisons.
-  - Exercise an independently authored x86-64 policy and native callee. Passing 37 in `r10` and 5 on the stack must return 32. Assigning both live arguments to `r10` must reject. [Authorship contract](wiki/spec/build/calling_plans.md#authorship-and-evaluation)
+  - Finish const-expression closure, package projection, calling policies and Omega-written frontend evidence-binder parity.
   - Qualify `positional_implementation_binder`/`open_const_implementation`/`open_record_const_implementation`/`named_conformance_dispatch`/`generic_calling_policy`/`domain_selected_cleanup` on all hosts.
-  - Move Build facets to `Build::*` and retire `machine Data::operation` and attached helpers.
   - Keep live loans and their backing valid across suspension.
   - Migrate remaining attached machines in samples, targets and system fixtures with their original execution oracles.
 
 - **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY.** (covers **DYNAMIC-IMPLEMENTATION-SELECTION-MIGRATION**) Carry dynamic implementations through [machine values and `some` packages](wiki/drafts/designs/machine_values_some.md).
   - Complete callable contracts, package openings, loans, envelopes, indirect lowering and codec migration on all hosts.
 
-- **OPERATION-RECORD-IMPLEMENTATIONS.** Make implementations ordinary checked records of callable selections and evidence ([design](wiki/drafts/designs/operation_record_implementations.md)).
-  - Finish callable selections, typed/erased fields, constraints, open/closed contracts and static/runtime materialization.
-  - Complete general evidence citation and computed Build providers.
-
 - **OWNED-ACTIVATIONS.** Expose activation execution custody with typed replies ([design](wiki/drafts/designs/owned_activations.md)), after the record model.
-  - Suspension leases, pause-protocol/per-step progress contracts, `Split` storage plan, and rebuilding `TaskRuntime` on owned activations.
+  - `Split` storage plan (tracked under `ACTIVATION-STORAGE-PLANS`) and selected `TaskRuntime` boundary provider integration with explicit runtime authority.
 
 - **TOP-LEVEL-BOUNDARY-REQUIREMENTS.** Qualify [machine-supplied boundary operations](wiki/spec/language/machines.md#supply) through the Windows GUI provider.
   - Run the [window demo](samples/gui/window_demo/README.md) on Windows under native and Psi execution. Both executions must draw 60 frames, release the window, print `PASS: 60 frames blitted (exit 0)` and exit successfully.
@@ -55,28 +48,16 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 ## Pipeline route
 
 - **PIPELINE-ARCHITECTURE-ENFORCEMENT.** (covers **LOC-VALUE-CUSTODY**, **IMAGE-SELF-REPLAY-DELETED**) Check the [source and native pipelines](source-rust/subsystems/compiler/README.md) through the shipped compiler entry for multiple targets, multiple callable roots and independently produced components.
-  - Trace value custody from checked Psi through native verification on this route. Qualify the resulting executable on `linux_x86_64`.
   - Bound recursive term processing by available storage and retire the [large worker stack](source-rust/subsystems/compiler/foundation/worker-budget). Exercise deeply nested accepted source and diagnostics at ordinary stack sizes. [Depth requirement](wiki/spec/build/compiler_request.md)
-
-- **PROVIDER-SELECTION-AFTER-TERMINAL.** (covers **OPERATOR-BOUNDARY-CALLS**, **TARGET-SEMANTIC-APPLICATIONS**) Complete the handoff from [source provider publication](source-rust/subsystems/compiler/source-to-psi/pipeline/07_checked-program-to-psi/src/provider_supply) to [native admission](source-rust/subsystems/compiler/psi-to-native/pipeline/00_psi-to-admitted-native-inputs). Bind external realizations and calling plans to the exact requirement, provider, target and published program.
-  - Finish provider-backed operator, opaque representation, constant and review cases, including the remaining floating-point and GUI customers. Check provider-aware evaluation of constants under the plan that selected them.
 
 ## Lowering, checker, and data-flow
 
 - **NEGATIVE-TWIN-REASONS.** (covers **REQUIRES-UNIFICATION**) Make each maintained negative program reach its pinned obligation and reject there. Start with a failing positive/negative pair and preserve its input difference and expected diagnostic.
-  - A twin pins its refusal by message text, so it still passes when the program is refused for another reason that shares the words. The archived V2 compiler declares each layer's refusal kinds once and its tests compare the kind and the span, not the wording (`_recycling/omega-rust-v2/layers/01_tokens-to-syntax-trees/src/errors/parse_error_kind.rs`; `_recycling/omega-rust-v2/representations/typed/src/errors/typing_reason.rs` names a closed subset of typing refusals). Give `Diagnostic` an optional kind and convert the stages one refusal family at a time.
 
 - **OPERATION-ARITHMETIC-POLICY.** Implement [policy operators](wiki/spec/language/numeric_values.md#policy-operators) and their [declared policy-domain overloads](wiki/spec/language/numeric_values.md#policy-domains). Preserve exact qualified/plain signatures through selection, lowered-form checking and realization; no implicit conversions or surrounding-policy propagation.
   - Supply the core domains and their published overloads through ordinary declarations and imports. Migrate bare policy uses in consumers and tests, then remove the resolver's spelling fallback. Check that an imported core domain and a same-named local select their respective operators, and a bare name with no declaration is refused.
-  - Retain each selected operation's exact carrier and policy in canonical callable/index identities. Raw non-Exact recipes require that complete representation before they can publish an exact identity.
-  - Verify the SHA-256 and wire customers after static-machine and qualification migration.
 
 - **NAMED-DOMAIN-CASTS.** Implement [casts](wiki/drafts/designs/named_domain_casts.md).
-
-- **RECORD-OR-SUM-DATA.** Complete [record or sum data](wiki/drafts/designs/record_or_sum_data.md), including record decomposition and `let Pattern = expr`. Migrate the sample and test customers.
-  - A `let` pattern whose head names a case, `let Shape::Circle { radius } = shape;`, is refused in [typing](source-rust/subsystems/compiler/source-to-psi/pipeline/03_symbol-resolved-trees-to-typed-trees/src/patterns/data_patterns.rs). [patterns.md](wiki/spec/language/patterns.md#irrefutable-data-bindings) gives `let` "the same named or positional data-decomposition patterns as dispatch" and requires that "live facts must prove the pattern irrefutable"; it does not say whether a case pattern is one of them. A one-arm `match` under a fact that excludes the other cases expresses the same program today.
-
-- **INVOKES-ENTRY-CEILING.** Implement the [entry ceiling](wiki/drafts/designs/invokes_entry_ceiling.md); then strip plumbing rows.
 
 - **TYPED-STATIC-PARAMETERS.** Implement and migrate to [typed static parameters](wiki/drafts/designs/typed_static_parameters.md).
 
@@ -85,23 +66,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **CORE-INDEXING-CONTRACTS.** Implement [contract-gated core indexing](wiki/drafts/designs/core_indexing_contracts.md).
   Acceptance: independent bounds admission is retired.
 
-## Universal interpreter cutover
-
-<a id="early-terminal-jobs"></a>
-
-- **EARLY-TERMINAL-JOBS.** (covers **TERMINAL-LAYOUT-WIRE-EVALUATION**, **TERMINAL-BUILD-SEED**) Run demanded constants, layout and access policies through [ordinary checked evaluation](wiki/spec/language/evaluation.md), using the selected target, source authority and actual inputs. Start at the [source invocation driver](source-rust/subsystems/compiler/source-to-psi/driver/compile_time_invocations.rs).
-
-  - Replace syntax-based predicate approximation in [static argument canonicalization](source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/values.rs) with evidence for the selected operator, substitutions and receiving domain. Preserve literal decoding and primitive normalization.
-
 ## Immediate product closure
-
-- **STAGED-BUILD-CAPABILITIES.** Complete [delegated filesystem authority](wiki/spec/build/scoped_execution.md#delegated-files-and-configuration) and retire `BuildInputs`, `BuildSource` and `BuildOutput`.
-  - Carry the parent's selected filesystem implementation and owned or borrowed backing from the dependency description to the provider installed for the [child's Build](wiki/spec/build/scoped_execution.md#supplying-a-filesystem-to-a-child-build). Check that an override reaches only its intended child, a helper can transfer an owned view, and a borrow survives only when its backing and access remain valid through child use.
-  - Install exact `omega::build` host bindings before the single-argument Build entry. Exercise two concurrent children reading the same path from different views. Reject a missing binding before the first observable write.
-
-- **FIXED-BUILD-IMPORTS.** Resolve only the imports needed to check each selected stage against its frozen files and bindings. Keep product registration and generated source for [later compilations](wiki/spec/build/scoped_execution.md#checked-build-stages). Migrate callers and probes, then retire self-registration through `Build::build_dependency` and the route that compiles a successor program after `Build::prepare_dependency`.
-
-- **LIBRARY-REPRESENTATION-FAMILIES.** Implement [representations](wiki/spec/layouts/plans.md#representation-applications), [aliases](wiki/spec/language/generics.md#transparent-type-aliases), [conversions](wiki/spec/layouts/codecs.md#representation-conversions), and [home layouts](wiki/drafts/designs/home_layout_optimization.md).
 
 - **STATE-LOCAL-VALUE-FRONTIER.** (covers **REFERENCE-LOCAL-BINDING-ROUTES**, **BORROWED-STORAGE-RESTORATION**, **MATCH-SELECTIVE-LOWERING**) Carry exact value and backing identity through [borrows and restoration](wiki/spec/language/ownership.md#borrowed-storage-invariant-windows) and [match joins](wiki/spec/language/patterns.md). Prove valid mutable moves and repairs across aliases and suspension. Refuse shared moves, unclosed linear obligations, stale backing and joins with incompatible loan states.
 
@@ -112,37 +77,7 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Preserve carrier predicates through borrowed formals, case payloads, array elements, exclusive reference formation and a cast lent directly to a formal.
   - Establish the incoming parameter's default domain and support child domains, aliases and indexed families. Migrate `established by` declarations and delete that clause.
 
-- **TERMINATION-RANKING-CHECKS.** (covers **GENERAL-CYCLIC-EXECUTION**, **CRASH-CONTRACT**, **OUTCOME-SPECIFIC-CALL-EVIDENCE**, **UNREACHABLE-BRANCH-DIAGNOSTICS**) Complete [termination](wiki/spec/language/termination.md), evidence for crashes and other call outcomes, and [unreachable warnings](wiki/spec/language/state_contracts.md#unreachable-branches).
-  - Check loop result contracts (`ensures`), erased bindings, and the remaining storage cases. Check ranked non-tail recursion during proof or compile-time evaluation; runtime recursion remains tail-only.
-
 - **SAMPLE-CORPUS.** (covers **CANARY-CORPUS**, **SQUALR-HEADLESS**, **MACOS-APPLICATION-PUBLICATION**) Run the release programs, [Squalr](samples/apps/README.md) and [macOS application bundles](wiki/spec/build/macos_application.md) under the [release matrix](wiki/drafts/reference/rust_compiler_completion.md#release-matrix).
-
-## P1 - Authority, roots, and entry
-
-<a id="process-exit-contract"></a>
-
-- **ENTRY-CONTENT-ROOTS.** (covers **PROCESS-EXIT-CONTRACT**) Complete [provisioned entry receivers](wiki/spec/build/entry_roots.md) and [process exit](wiki/spec/language/process_exit.md) through the selected provider on each hosted target.
-
-## P2 - Materialization and access policies
-
-- **ADDRESS-EXPOSURE.** (covers **DEFERRED-RECAST-ESTABLISHMENT**, **DEVICE-EXTENT-ACCESS**, **SYMBOLIC-MATERIALIZATION**, **NATIVE-CODE-LAYOUT-QUERIES**) Complete [storage-cast windows](wiki/spec/layouts/recasts.md#deferred-establishment-on-exclusive-storage-casts), [device access](wiki/spec/resources/device_access.md) (`device_extent_access`), [symbolic storage written after handoff](wiki/spec/layouts/plans.md), and [`address_of`/`code_layout`](wiki/spec/language/counts_and_addresses.md#address-exposure).
-
-
-## P3 - Terminal Psi, proofs, and observation
-
-<a id="normalized-abi-lowering"></a>
-
-- **NORMALIZED-ABI-LOWERING.** (covers **OPAQUE-BY-VALUE-BOUNDARY-ABI**, **FOREIGN-RETAINED-ARGUMENT-BACKING**) Complete [calling plans](wiki/spec/build/calling_plans.md) and [outbound custody](wiki/spec/build/foreign_storage.md#outbound-custody).
-
-## Embedding and interpreted components
-
-- **EMBEDDING-SOURCE-TO-HOST.** (covers **INTERPRETED-CATHEDRAL**) Finish [embedding](wiki/spec/build/embedding.md), evidence-bearing qualified host inputs, and interpreted Cathedral.
-  - Exercise an [explicitly installed or embedded entry](wiki/spec/build/entry_roots.md#entry-shape-and-arrival-bridge) that lends a protected record. Check handback against the [original backing bytes](samples/cli/probes/placed_entry_ram/README.md). Reject missing arguments, forged backing and a mutable byte view of a protected field. Exercise the [Linux argument view](wiki/drafts/designs/structured_program_entry.md#how-linux-supplies-the-editors-pathname) through a static ELF entry. Check the indexed pathname, an empty argument, and refusal of a fabricated view or an out-of-range projection.
-  - Implement [independent supplier export](wiki/spec/build/provider_selection.md#independent-library-exports-and-owned-providers) and [owned providers](wiki/spec/build/component_publication.md#owned-runtime-providers). Bind a runtime-materializable R to the exact admitted installation and expose its borrowed record through `Provider::get`. Reject mismatched image/description/export custody and a projected member used after replacement or release, including through a helper.
-
-## P5 - Cathedral over general Omega primitives
-
-- **EXTENT-LIBRARY-TRANSFORMS.** (covers **CONSERVATION-CONTRACT**, **TERMINAL-CONTENT-CLAIMS**, **BOUNDARY-ISSUANCE**, **BUMP-ALLOCATOR-CANARY**, **UEFI-PHYSICAL-SEMANTIC-ENTRY**, **AP-BRINGUP**, **ADDRESS-TRANSLATION-CANARY**, **EXCEPTION-ROOTS-AND-TIMER**) Complete [extent/run contracts](wiki/spec/resources/typed_runs.md#split-and-merge-contracts), core primitives, Vec/bump, UEFI handoff and Cathedral AP/MMU/interrupt canaries.
 
 ## Rust compiler release closure
 

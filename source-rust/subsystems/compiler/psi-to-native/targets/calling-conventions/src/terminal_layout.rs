@@ -210,7 +210,11 @@ impl<'a> StructuralLayoutResolver<'a> {
         let mut known = declarations.map(|_, _| None);
         for home in inputs.execution_owners {
             if let Some(declaration) = declarations.get(home.ty())
-                && matches!(declaration.shape, StructuralTypeShape::BorrowingOpaque { lifetime_count } if lifetime_count.get() == 1)
+                && matches!(
+                    declaration.shape,
+                    StructuralTypeShape::BorrowingOpaque { lifetime_count }
+                        if matches!(lifetime_count.get(), 1 | 2)
+                )
                 && declaration.owns_linear_claim
                 && declaration.multiplicity == terminal_psi::StructuralMultiplicity::Linear
                 && let Some(slot) = known.get_mut(home.ty())
@@ -376,9 +380,14 @@ impl<'a> StructuralLayoutResolver<'a> {
                 ));
             }
         };
-        conventional_sum_layout_from_parts(structural_type, common, cases, &mut |field| {
-            self.field_shape(field, structural_type).map(Some)
-        })?
+        conventional_sum_layout_from_parts(
+            structural_type,
+            declaration,
+            &self.declarations,
+            common,
+            cases,
+            &mut |field| self.field_shape(field, structural_type).map(Some),
+        )?
         .ok_or(TerminalLayoutError::UnclosedArrayExtent(structural_type))
     }
 
@@ -594,9 +603,14 @@ impl<'a> StructuralLayouts<'a> {
                 ));
             }
         };
-        conventional_sum_layout_from_parts(structural_type, common_fields, cases, &mut |field| {
-            self.field_shape(field, structural_type).map(Some)
-        })?
+        conventional_sum_layout_from_parts(
+            structural_type,
+            declaration,
+            &self.declarations,
+            common_fields,
+            cases,
+            &mut |field| self.field_shape(field, structural_type).map(Some),
+        )?
         .ok_or(TerminalLayoutError::UnclosedArrayExtent(structural_type))
     }
 
@@ -1049,8 +1063,13 @@ fn resolve_structural_shape(
                     if length == 0 { 1 } else { element.alignment },
                 )))
             }
-            StructuralTypeShape::Sum { cases } => {
-                conventional_sum_layout_from_parts(structural_type, &[], cases, &mut |field| {
+            StructuralTypeShape::Sum { cases } => conventional_sum_layout_from_parts(
+                structural_type,
+                declaration,
+                declarations,
+                &[],
+                cases,
+                &mut |field| {
                     resolve_structural_field_shape(
                         field,
                         structural_type,
@@ -1060,11 +1079,16 @@ fn resolve_structural_shape(
                         active,
                         extent,
                     )
-                })
-                .map(|layout| layout.map(|layout| layout.shape))
-            }
-            StructuralTypeShape::Mixed { fields, cases } => {
-                conventional_sum_layout_from_parts(structural_type, fields, cases, &mut |field| {
+                },
+            )
+            .map(|layout| layout.map(|layout| layout.shape)),
+            StructuralTypeShape::Mixed { fields, cases } => conventional_sum_layout_from_parts(
+                structural_type,
+                declaration,
+                declarations,
+                fields,
+                cases,
+                &mut |field| {
                     resolve_structural_field_shape(
                         field,
                         structural_type,
@@ -1074,9 +1098,9 @@ fn resolve_structural_shape(
                         active,
                         extent,
                     )
-                })
-                .map(|layout| layout.map(|layout| layout.shape))
-            }
+                },
+            )
+            .map(|layout| layout.map(|layout| layout.shape)),
         }
     })();
     if let Some(visiting) = active.get_mut(structural_type) {
@@ -1093,6 +1117,8 @@ fn resolve_structural_shape(
 
 fn conventional_sum_layout_from_parts(
     structural_type: StructuralTypeId,
+    declaration: &StructuralTypeDeclaration,
+    declarations: &Declarations<'_>,
     common_fields: &[terminal_psi::StructuralFieldDeclaration],
     cases: &[terminal_psi::StructuralCaseDeclaration],
     field_shape: &mut dyn FnMut(
@@ -1127,9 +1153,18 @@ fn conventional_sum_layout_from_parts(
     else {
         return Ok(None);
     };
-    crate::evaluate_conventional_sum_layout(&common, &payloads)
-        .map(Some)
-        .map_err(|_| TerminalLayoutError::StructuralTypeTooLarge(structural_type))
+    let use_zero_sentinel = common.is_empty()
+        && payloads.len() == 2
+        && payloads[0].is_empty()
+        && payloads[1].len() == 1
+        && terminal_psi::sum_uses_zero_sentinel(declarations.values().copied(), declaration);
+    if use_zero_sentinel {
+        crate::evaluate_zero_sentinel_sum_layout(payloads[1][0])
+    } else {
+        crate::evaluate_conventional_sum_layout(&common, &payloads)
+    }
+    .map(Some)
+    .map_err(|_| TerminalLayoutError::StructuralTypeTooLarge(structural_type))
 }
 
 fn resolve_structural_field_shape(
@@ -1351,6 +1386,7 @@ mod storage_layout_tests {
             no_code_affine_cleanup: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             scalar_restriction: None,
         }

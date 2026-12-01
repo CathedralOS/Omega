@@ -718,6 +718,28 @@ pub(crate) fn validate_establish_structural_array(
     Ok(())
 }
 
+pub(crate) fn validate_machine_address(
+    module: &TerminalModule,
+    operation: &Operation,
+) -> Result<(), CodecError> {
+    let OperationKind::MachineAddress { machine: selected } = operation.kind else {
+        unreachable!()
+    };
+    let Some(result) = operation.result.scalar() else {
+        return malformed("machine address has no scalar result");
+    };
+    if module.machine(selected).is_none()
+        || !matches!(
+            result.scalar_type,
+            semantic_vocabulary::ScalarType::Integer(ty) if ty.is_address()
+        )
+        || !result.qualifications.is_empty()
+    {
+        return malformed("machine address has unavailable entry or non-address scalar result");
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_native_code_layout(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -730,7 +752,10 @@ pub(crate) fn validate_native_code_layout(
         return malformed("native code layout has no structural result");
     };
     if module.machine(selected).is_none()
-        || result.multiplicity != StructuralMultiplicity::Affine
+        || !matches!(
+            result.multiplicity,
+            StructuralMultiplicity::Unrestricted | StructuralMultiplicity::Affine
+        )
         || !result.claims.is_empty()
         || !result.qualifications.is_empty()
         || !result.projected_qualifications.is_empty()
@@ -827,6 +852,7 @@ mod packed_integer_tests {
                     multiplicity: StructuralMultiplicity::Unrestricted,
                     no_code_affine_cleanup: true,
                     descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
                     nominal_cleanup: None,
                     scalar_restriction: None,
                     requires: Vec::new(),
@@ -980,6 +1006,7 @@ mod packed_integer_tests {
                 multiplicity: StructuralMultiplicity::Unrestricted,
                 no_code_affine_cleanup: true,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 requires: Vec::new(),

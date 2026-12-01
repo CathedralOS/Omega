@@ -10,6 +10,7 @@ mod copied_invocation_contracts;
 mod domain_access_field_observations;
 mod evaluated_array_lengths;
 mod indexed_slice_reads;
+mod invokes_entry_ceiling;
 mod lifetime_callback_contracts;
 mod proof_goal_form_coverage;
 mod proof_only_contract_identity;

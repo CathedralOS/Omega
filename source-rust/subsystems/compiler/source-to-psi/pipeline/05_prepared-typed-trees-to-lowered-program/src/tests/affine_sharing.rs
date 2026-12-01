@@ -55,6 +55,7 @@ fn chain() -> crate::Elaboration {
                         base: Box::new(of_type(ExpressionKind::Slot(0), array)),
                         access: ReferenceAccess::Shared,
                         element: id(1),
+                        contract: None,
                     },
                     view,
                 ),

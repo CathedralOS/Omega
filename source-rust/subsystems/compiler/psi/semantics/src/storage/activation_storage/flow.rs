@@ -382,10 +382,6 @@ fn call_arguments(kind: &O) -> Option<&[StructuralArgument]> {
             structural_arguments,
             ..
         }
-        | O::CallDynamic {
-            structural_arguments,
-            ..
-        }
         | O::BoundaryCall {
             structural_arguments,
             ..
@@ -422,10 +418,7 @@ fn may_suspend(
     machines: &BTreeSet<MachineId>,
 ) -> bool {
     operation.suspension_crossing.is_some()
-        || matches!(
-            operation.kind,
-            O::BoundaryCall { .. } | O::CallDynamic { .. }
-        )
+        || matches!(operation.kind, O::BoundaryCall { .. })
         || operation
             .kind
             .direct_callee()

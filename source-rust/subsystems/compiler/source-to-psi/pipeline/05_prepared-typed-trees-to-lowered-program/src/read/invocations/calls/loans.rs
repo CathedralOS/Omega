@@ -43,12 +43,13 @@ impl<'t> Program<'t> {
         formal: &crate::body::Borrowed,
         expected: ValueType,
     ) -> Checked<(Expression, String)> {
-        self.lent_from(id, slots, argument, None, formal, expected)
+        self.lent_from(id, slots, argument, None, formal, expected, true)
     }
 
     /// `lent`, where an explicit borrow `argument` lends `beneath` in place
     /// of its own target: `@(text as +D)` lends `text`, and the caller
     /// qualifies the reference it forms (`borrow_value`).
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::read) fn lent_from(
         &mut self,
         id: MachineId,
@@ -57,6 +58,7 @@ impl<'t> Program<'t> {
         beneath: Option<ExpressionHandle>,
         formal: &crate::body::Borrowed,
         expected: ValueType,
+        materialize_recast: bool,
     ) -> Checked<(Expression, String)> {
         let unserved = |what| Err(refuse_at(id, Unserved::Call(what)));
         let source = SourceOrigin::of(self.typed.expression_table.source_span(argument));
@@ -92,7 +94,7 @@ impl<'t> Program<'t> {
         // the permission to cross into its backing, whether it came from a
         // binding, a field or another helper call. A shared parameter can
         // also lend an owned place of the declared referent type.
-        let (operand, access, explicit) = match node {
+        let (operand, mut access, mut explicit) = match node {
             ExpressionNode::Borrow(borrow) => {
                 (beneath.unwrap_or(borrow.target), borrow.access, true)
             }
@@ -120,8 +122,10 @@ impl<'t> Program<'t> {
                 (self.expression(id, slots, operand, Some(expected))?, None)
             }
             ExpressionNode::Cast(cast) if cast.form.is_recast() => {
-                if !matches!(access, ReferenceAccess::Shared | ReferenceAccess::Mutable)
-                    || cast.form.recast_access() != Some(access)
+                if !matches!(
+                    access,
+                    ReferenceAccess::Shared | ReferenceAccess::Mutable | ReferenceAccess::WriteOnly
+                ) || cast.form.recast_access() != Some(access)
                 {
                     return unserved(
                         "exclusive storage view without establishment and handback evidence",
@@ -151,10 +155,24 @@ impl<'t> Program<'t> {
                 {
                     return unserved("storage view has another retained result type");
                 }
-                (
-                    self.expression(id, slots, cast.value, None)?,
-                    Some(presentation),
-                )
+                let source_place = match self.node(id, cast.value)? {
+                    ExpressionNode::Borrow(borrow) if borrow.access == access => {
+                        explicit = true;
+                        self.place(
+                            id,
+                            slots,
+                            borrow.target,
+                            None,
+                            if access == ReferenceAccess::Shared {
+                                Access::Borrow
+                            } else {
+                                Access::Write
+                            },
+                        )?
+                    }
+                    _ => self.expression(id, slots, cast.value, None)?,
+                };
+                (source_place, Some(presentation))
             }
             _ if forwards_slot => {
                 let place = self.referenced_place(id, slots, operand, source)?.ok_or_else(||
@@ -259,12 +277,33 @@ impl<'t> Program<'t> {
             && !forwards_slot
             && (!explicit || !self.same_type(Some(value_type), expected))
         {
-            place = Expression {
-                call_context: None,
-                source: place.source,
-                kind: ExpressionKind::Referent(Box::new(place)),
-                result: Some(referent),
-            };
+            if matches!(
+                &place.kind,
+                ExpressionKind::Borrow {
+                    access: ref_access,
+                    place: inner,
+                    home: None,
+                } if ref_access.forms(formal.access) && self.same_type(inner.result, referent)
+            ) {
+                let ExpressionKind::Borrow {
+                    access: ref_access,
+                    place: inner,
+                    ..
+                } = place.kind
+                else {
+                    unreachable!();
+                };
+                access = ref_access;
+                explicit = true;
+                place = *inner;
+            } else {
+                place = Expression {
+                    call_context: None,
+                    source: place.source,
+                    kind: ExpressionKind::Referent(Box::new(place)),
+                    result: Some(referent),
+                };
+            }
         }
         if let Some(presentation) = presentation {
             let Some(backing) = place.result else {
@@ -294,11 +333,7 @@ impl<'t> Program<'t> {
                 {
                     self.domain_removal(id, domain, backing, source)?;
                 }
-            } else if access != ReferenceAccess::Shared {
-                return unserved(
-                    "exclusive storage view without establishment and handback evidence",
-                );
-            } else {
+            } else if matches!(access, ReferenceAccess::Shared | ReferenceAccess::Mutable) {
                 self.representation_read_authorized(id, &place)?;
             }
         }
@@ -389,7 +424,14 @@ impl<'t> Program<'t> {
                 .result
                 .is_some_and(|backing| backing.qualification() != shown.qualification())
         });
-        if attenuated || weaker_view.is_some() {
+        let recast_view = presentation.filter(|shown| {
+            materialize_recast
+                && weaker_view.is_none()
+                && place
+                    .result
+                    .is_some_and(|backing| !self.same_type(Some(backing), *shown))
+        });
+        if attenuated || weaker_view.is_some() || recast_view.is_some() {
             let reference = self
                 .typed
                 .expression_table
@@ -419,6 +461,12 @@ impl<'t> Program<'t> {
                 formed.qualified(backing_qualification).ok_or_else(|| {
                     refuse_at(id, Unserved::Call("storage view without its backing type"))
                 })?
+            } else if let Some(shown) = recast_view {
+                let expected_access = crate::lower::places::borrowed_access(access);
+                if reference_access != expected_access || !self.same_type(Some(referent), shown) {
+                    return unserved("storage view changes its captured referent type or access");
+                }
+                formed
             } else {
                 if reference_access != StructuralAccess::MutableBorrow
                     || !self.same_type(Some(backing), referent)
@@ -427,7 +475,7 @@ impl<'t> Program<'t> {
                 }
                 formed
             };
-            let result = place.result;
+            let result = recast_view.or(place.result);
             let value = Expression {
                 call_context: None,
                 result,
@@ -716,7 +764,7 @@ impl Touches<'_> {
         captures: &mut SavedSubjects<'a>,
     ) -> Checked<bool> {
         match &place.kind {
-            ExpressionKind::Index { base, index }
+            ExpressionKind::Index { base, index, .. }
             | ExpressionKind::ByteElement { base, index, .. } => {
                 Ok(self.selectors(base, captures)? || self.expression(index, false, captures)?)
             }
@@ -747,7 +795,7 @@ impl Touches<'_> {
         let mut root = place;
         loop {
             match &root.kind {
-                ExpressionKind::Index { base, index }
+                ExpressionKind::Index { base, index, .. }
                 | ExpressionKind::ByteElement { base, index, .. } => {
                     if self.expression(index, false, captures)? {
                         return Ok(true);
@@ -824,6 +872,8 @@ impl Touches<'_> {
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
+            | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::Zero
             | ExpressionKind::Boolean(_) => Ok(false),
             ExpressionKind::OwnedTemporary { value: operand, .. }
@@ -865,7 +915,9 @@ impl Touches<'_> {
                 }
                 Ok(false)
             }
-            ExpressionKind::CollectionSubslice { base, start, end } => {
+            ExpressionKind::CollectionSubslice {
+                base, start, end, ..
+            } => {
                 if self.expression(base, changes, captures)? {
                     return Ok(true);
                 }

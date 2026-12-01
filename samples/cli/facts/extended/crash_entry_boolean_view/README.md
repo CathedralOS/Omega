@@ -1,6 +1,6 @@
 # Crash-entry Boolean view
 
-Owning requirement: **CRASH-CONTRACT**, entry-operand normalization.
+Specification: crash-contract entry-operand normalization.
 
 Fact: a checked Boolean view of an entry `u8` equal to `1` discharges `maybe_clear`'s `value == false` `Trap` crash guard without a caller crash ceiling.
 
@@ -46,4 +46,4 @@ Corpus pins: `pass/facts/crash_entry_boolean_view_exit`, `pass/facts/crash_entry
 - **Checked-to-Terminal Psi lowering (`Psi 06–08`):** each positive executes with exit 0 in the Terminal Psi interpreter, including the writable local, whose carrier rule is resolved in checking and erased into the same scalar observation.
 - **Provider settlement through native emission (`Omega 00–09`):** `Build::bind` settles `ProgramEntry` for all four hosted targets, the Windows x86-64 image exits 0 in agreement with Terminal Psi, and on this host the `macos_x86_64` scratch image exits 0 in agreement with Terminal Psi.
 - **Known precision difference (recorded, not repaired):** the three view routes scan the consuming statement for a possible overwrite or exclusive lend, while the entry/call-substitution path authenticates that statement's prefix. A call that reads a writable local as argument 0 and lends the same local `@mutable` as argument 1 therefore refuses in the view routes (`call from read_flag to maybe_clear at statement 2 call 0 has an uncovered Trap crash route`) and is admitted on the entry path — `crash_entry_nonempty_path`'s shape with `maybe_zero(observed, @mutable observed)` exits 0 natively and in Terminal Psi. Named arguments evaluate left to right ([expressions](../../../../../wiki/spec/language/expressions.md#evaluation-schedule)), so the read precedes the lend and the admission is sound; the refusal is precision, not unsoundness. The admission does not come from the shared local carrier rule, whose pristine window ends at the declaration: it comes from the prefix the entry path authenticates. The writable-carrier pins for the other two consumers are `pass/facts/crash_entry_signed_zero_local_writable_exit` / `..._written_rejected`, `pass/facts/crash_entry_nan_equality_local_writable_exit` / `..._written_rejected`, and `pass/facts/crash_entry_nonempty_path_local_writable_exit` / `..._written_rejected`.
-- **Remaining open under `CRASH-CONTRACT`:** policy casts, IEEE representation views, and the rest of `CRASH-CONTRACT` remain on `TASKS.md`.
+- **Scope:** covers entry-byte Boolean representation views for crash-contract normalization.

@@ -346,38 +346,121 @@ pub(super) fn retain_operation_record(
     };
     let mut visited = Vec::new();
     let mut operations = Vec::new();
+    let mut declared_fields = Vec::new();
     if !collect_closed_operation_record_requirements(
         source,
         symbol,
         true,
         &mut visited,
         &mut operations,
-    ) || operations.is_empty()
+        &mut declared_fields,
+    ) || (operations.is_empty() && declared_fields.is_empty())
     {
         return;
     }
-    let type_parameters = if owner.type_parameters.is_empty() {
-        arena::HandleSpan::empty()
-    } else {
-        let Some(lowered_trait) = typed.trait_definition_by_symbol(symbol) else {
+    let mut lowered_trait_fields: Vec<(SymbolHandle, typed::data::DataField)> =
+        Vec::with_capacity(declared_fields.len());
+    for (declaring_trait, field_symbol) in &declared_fields {
+        let Some(declaring_def) = typed.trait_definition_by_symbol(*declaring_trait) else {
             return;
         };
-        lowered_trait.type_parameters
-    };
+        let Some(field) = typed
+            .trait_fields(declaring_def)
+            .iter()
+            .find(|field| field.symbol == *field_symbol)
+            .cloned()
+        else {
+            return;
+        };
+        lowered_trait_fields.push((*declaring_trait, field));
+    }
+    let (type_parameters, predicate_subject_symbol, requires_facts) =
+        if let Some(lowered_trait) = typed.trait_definition_by_symbol(symbol) {
+            (
+                if owner.type_parameters.is_empty() {
+                    arena::HandleSpan::empty()
+                } else {
+                    lowered_trait.type_parameters
+                },
+                lowered_trait.predicate_subject_symbol,
+                lowered_trait.requires_facts,
+            )
+        } else {
+            if !owner.type_parameters.is_empty() || !owner.requires_facts.is_empty() {
+                return;
+            }
+            (
+                arena::HandleSpan::empty(),
+                SymbolHandle::invalid(),
+                arena::HandleSpan::empty(),
+            )
+        };
     let mut record = typed::data::DataDefinition {
         symbol,
         name: crate::lowerer::name::lower_name(&owner.name),
         is_public: owner.is_public,
+        properties: typed::data::DataProperties {
+            multiplicity: language_core::Multiplicity::Unrestricted,
+        },
         type_parameters,
+        predicate_subject_symbol,
+        requires_facts,
         ..Default::default()
     };
+    let refinement_clauses: Vec<typed::trait_definition::TraitRefinementClause> =
+        if owner.refines.is_some() {
+            let Some(lowered_trait) = typed.trait_definition_by_symbol(symbol) else {
+                return;
+            };
+            lowered_trait.refinement_clauses.clone()
+        } else {
+            Vec::new()
+        };
     for (declaring_trait, operation) in &operations {
-        let tables = &mut typed.tables;
-        let contract = tables.runtime_callable_lowering.requirement(
-            &mut tables.runtime_callable_contracts,
-            operation.symbol,
-            *declaring_trait,
-        );
+        let matching_clauses: Vec<&typed::trait_definition::TraitRefinementClause> =
+            refinement_clauses
+                .iter()
+                .filter(|clause| {
+                    clause.requirement.is_none()
+                        || clause
+                            .requirement
+                            .as_ref()
+                            .is_some_and(|name| name.as_str() == operation.name.as_str())
+                })
+                .collect();
+        let contract = if !matching_clauses.is_empty()
+            && let Some((_, base_signature)) = typed.trait_machine_signature(operation.symbol)
+        {
+            let mut refined = base_signature.clone();
+            for clause in matching_clauses {
+                if let typed::trait_definition::TraitRefinementReach::Concrete(row) =
+                    clause.service_reach
+                {
+                    refined.service_reach_row = row;
+                    refined.contract_axes.reaches = language_core::ReachAxis::Closed;
+                }
+                if !clause.signature.suspends {
+                    refined.suspends = false;
+                }
+                if !clause.signature.blocks {
+                    refined.blocks = false;
+                }
+            }
+            typed.tables.runtime_callable_contracts.insert(
+                typed::callable_values::RuntimeCallableContract {
+                    signature: refined,
+                    lexical_owner: symbol,
+                    resolved_source: None,
+                },
+            )
+        } else {
+            let tables = &mut typed.tables;
+            tables.runtime_callable_lowering.requirement(
+                &mut tables.runtime_callable_contracts,
+                operation.symbol,
+                *declaring_trait,
+            )
+        };
         let type_reference = typed
             .type_reference_table
             .insert(typed::types::TypeReferenceNode::Callable { contract });
@@ -405,7 +488,76 @@ pub(super) fn retain_operation_record(
             }),
         );
     }
+    for (declaring_trait, mut field) in lowered_trait_fields {
+        let short_name_collides = operations
+            .iter()
+            .filter(|(_, other)| other.name.as_str() == field.name.as_str())
+            .count()
+            + declared_fields
+                .iter()
+                .filter(|(_, other_sym)| {
+                    *other_sym != field.symbol
+                        && source.symbols.name(*other_sym) == field.name.as_str()
+                })
+                .count()
+            > 0;
+        if short_name_collides {
+            field.name = typed::name::Identifier::generated(format!(
+                "{}::{}",
+                source.symbols.display_path(declaring_trait, "::"),
+                field.name.as_str()
+            ));
+        }
+        typed.push_data_member(&mut record, typed::data::DataMember::Field(field));
+    }
     typed.push_data_definition(record);
+}
+
+/// Core `Provider<R>` requires `R` to name a closed, runtime-materializable
+/// requirement trait (or an uninstantiated type parameter inside a generic
+/// declaration). Reject concrete non-trait types and non-materializable traits.
+pub(super) fn validate_owned_provider_argument(
+    source_trees: &resolved::SymbolResolvedTrees,
+    typed_trees: &typed::TypedTrees,
+    base_symbol: SymbolHandle,
+    base_span: source_text::SourceSpan,
+    arguments: &[typed::types::TypeReferenceHandle],
+) -> Result<(), Diagnostic> {
+    if source_trees.symbols.sealed_intrinsic(base_symbol)
+        != Some(language_core::sealed_intrinsics::SealedIntrinsic::OwnedProviderData)
+    {
+        return Ok(());
+    }
+    let [requirement] = arguments else {
+        return Ok(());
+    };
+    let valid = match typed_trees
+        .type_reference_table
+        .type_reference(*requirement)
+    {
+        typed::types::TypeReferenceNode::Named { symbol, .. }
+        | typed::types::TypeReferenceNode::Generic {
+            base_symbol: symbol,
+            ..
+        } if source_trees.symbols.symbols().nodes().is_valid(*symbol) => {
+            match source_trees.symbols.get(*symbol).kind {
+                symbols::SymbolKind::TypeParameter => true,
+                symbols::SymbolKind::Trait => {
+                    typed_trees.data_definition_by_symbol(*symbol).is_some()
+                }
+                _ => false,
+            }
+        }
+        _ => false,
+    };
+    if !valid {
+        return Err(Diagnostic::error(
+            "Provider<R> requires a closed, runtime-materializable requirement trait",
+        )
+        .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+        .with_source_span(base_span));
+    }
+    Ok(())
 }
 
 fn collect_closed_operation_record_requirements<'source>(
@@ -414,6 +566,7 @@ fn collect_closed_operation_record_requirements<'source>(
     allow_const_index_parameters: bool,
     visited: &mut Vec<SymbolHandle>,
     out: &mut Vec<(SymbolHandle, &'source resolved::signature::StateSignature)>,
+    out_fields: &mut Vec<(SymbolHandle, SymbolHandle)>,
 ) -> bool {
     if !trait_symbol.is_valid() || !source.symbols.symbols().nodes().is_valid(trait_symbol) {
         return false;
@@ -437,14 +590,21 @@ fn collect_closed_operation_record_requirements<'source>(
     if !owner.lifetime_parameters.is_empty()
         || !allowed_parameters
         || !owner.conformance_bounds.is_empty()
-        || owner.refines.is_some()
-        || !owner.refinement_clauses.is_empty()
-        || source
-            .symbols
-            .child_handles(trait_symbol)
-            .into_iter()
-            .flatten()
-            .any(|field| source.symbols.get(field).kind == symbols::SymbolKind::Field)
+    {
+        return false;
+    }
+    if let Some(base) = &owner.refines
+        && (!base.symbol.is_valid()
+            || !base.lifetime_arguments.is_empty()
+            || !base.arguments.is_empty()
+            || !collect_closed_operation_record_requirements(
+                source,
+                base.symbol,
+                false,
+                visited,
+                out,
+                out_fields,
+            ))
     {
         return false;
     }
@@ -464,6 +624,17 @@ fn collect_closed_operation_record_requirements<'source>(
             out.push((trait_symbol, operation));
         }
     }
+    for field in source.trait_fields(owner.fields) {
+        if !field.symbol.is_valid() || source.symbols.get(field.symbol).parent != trait_symbol {
+            return false;
+        }
+        if !out_fields
+            .iter()
+            .any(|(_, existing)| *existing == field.symbol)
+        {
+            out_fields.push((trait_symbol, field.symbol));
+        }
+    }
     for requirement in source
         .tables
         .declarations
@@ -479,6 +650,7 @@ fn collect_closed_operation_record_requirements<'source>(
                 false,
                 visited,
                 out,
+                out_fields,
             )
         {
             return false;

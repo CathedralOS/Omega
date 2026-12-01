@@ -84,6 +84,16 @@ impl CallableNamespace {
         }
     }
 
+    pub fn source_for_contract(
+        &self,
+        contract: CallableContractId,
+    ) -> Option<RuntimeCallableContractHandle> {
+        self.sources
+            .iter()
+            .flatten()
+            .find_map(|(source, id)| (*id == contract).then_some(*source))
+    }
+
     pub fn bind_source(
         &mut self,
         source: RuntimeCallableContractHandle,

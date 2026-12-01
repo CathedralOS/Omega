@@ -55,6 +55,11 @@ table spelling. An entry count larger than the remaining bytes rejects as
 truncation before any entry is read. Encoding and decoding walk a table with an
 explicit stack; nesting depth never consumes host stack.
 
+Marker 319 retires the legacy whole-trait dynamic dispatch wire forms: section
+25 (`dynamic_dispatch`) and operation tags `109` (`SelectImplementation`) and
+`110` (`CallDynamic`) are removed in favor of machine values and `some`
+packages. Earlier markers reject before reading the payload.
+
 Marker 318 appends an optional `access_policy` (same `DomainAccess` encoding as
 structural domains) to each `ScalarDomainDeclaration` row in the scalar
 qualification catalog so whole-subject scalar reader and writer rules are
@@ -1228,8 +1233,6 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 106 | StructuralByteViewFieldStore | destination place id + structural path + field id (zero: the whole destination) + source place id + predicate obligation id |
 | 107 | EstablishStructuralArray | counted structural arguments, the ordered owned elements |
 | 108 | ReleaseReference | place id + structural path; projected form requires a nonempty path (tag 70 spells the root release) |
-| 109 | SelectImplementation (legacy; migration above) | `u32` dynamic-dispatch table index |
-| 110 | CallDynamic (legacy; migration above) | selector value id + `u32` interface + `u32` slot + counted value ids + counted family actual value ids + scalar term list + proof term list + counted structural arguments + counted claim transfers + obligation id list + crash routes |
 | 111 | EstablishReference | structural argument + byte-offset value id + `u8` stored-scalar flag (1 + scalar type; 0 aggregate view); storage-view form |
 | 112 | ElementViewLength | source place id + structural access + structural path |
 | 113 | ByteSequenceSubslice | source place id + structural access + structural path + start value id + end value id + length value id + obligation id |
@@ -1267,6 +1270,7 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 147 | FixedArrayLength | shared structural argument naming the fixed array |
 | 148 | PackedFloatBinary | selector byte (0 AddF32x4, 1 SubF32x4, 2 MulF32x4), left and right structural arguments |
 | 149 | PackedFloatTernary | selector byte (0 FmaF32x4), a, b, and c structural arguments |
+| 150 | MachineAddress | machine id |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
@@ -1962,7 +1966,7 @@ authority: settlement retains the exact target-table realization and its ISA
 and floating-control obligations, and receiving checks these against the
 authenticated boundary and canonical method schema.
 Tag 12 names the issued layout target snapshot. Tag 13 carries an owned
-activation operation byte (0 for park, 2 for prepare, 3 for step_fixed and 4 for resume). Other values reject. Publication
+activation operation byte (0 for park, 2 for prepare, 3 for step_fixed, 4 for resume, 5 for park_shared, 6 for park_mutable, 7 for open_lease, 8 for lease_get, 9 for lease_get_mutable, 10 for resume_lease and 11 for step_fixed_progress). Other values reject. Publication
 and reply handles are created by checked source, not by a wire operation. A park is a
 checked specialization of core's `activation.omg` park, not an installable host
 import. Its owned request and result share the same closed reply type.
@@ -2393,7 +2397,7 @@ producer state and rederives every ordering rule.
 
 | Row | Fields |
 | --- | --- |
-| structural type declaration | `bool` quotient-carrier presence + optional quotient carrier id + structural type id + `u32` interned identity + `u32` declaration identity + `bool` owns linear claim + `bool` no-code affine cleanup authority + `bool` descriptor cleanup + structural multiplicity (`u8`: 1 unrestricted, 2 affine, 3 linear) + `bool` nominal cleanup presence + optional selected declaration identity (`u32`) and cleanup machine id + structural type shape, then the declaration's counted `requires` clauses for wrappers `17` (ordinary record shape tag + payload) or `18` (sum payload) |
+| structural type declaration | `bool` quotient-carrier presence + optional quotient carrier id + structural type id + `u32` interned identity + `u32` declaration identity + `bool` owns linear claim + `bool` no-code affine cleanup authority + `bool` descriptor cleanup + `bool` has erased lifetimes + structural multiplicity (`u8`: 1 unrestricted, 2 affine, 3 linear) + `bool` nominal cleanup presence + optional selected declaration identity (`u32`) and cleanup machine id + structural type shape, then the declaration's counted `requires` clauses for wrappers `17` (ordinary record shape tag + payload) or `18` (sum payload) |
 | structural referent identity | structural type id + canonical closed-type identity string + `bool` foreign-reference descriptor role + `bool` boundary-opaque declaration role; no storage shape |
 | structural field | structural field id + identity string + `u32` source declaration identity + binding relevance + structural field type |
 | structural case | `u32` source declaration identity + structural case id + identity string + counted payload structural fields |
@@ -3545,7 +3549,7 @@ outside this codec.
 <!-- envelope-markers -->
 | Envelope | Magic | `u16` marker | Vocabulary field |
 | --- | --- | --- | --- |
-| semantic module | `PSITERM\0` | 318 | yes |
+| semantic module | `PSITERM\0` | 319 | yes |
 | canonical artifact | `PSIART\0\0` | 3 | no |
 | published artifact | `PSIART\0\0` | 4 | no |
 | debug map | `PSIDBG\0\0` | 1 | yes |

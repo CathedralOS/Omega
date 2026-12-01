@@ -57,6 +57,8 @@ pub enum SealedIntrinsic {
     },
     /// One of the four static-interrupt operations in core `static_interrupt.omg`.
     StaticInterrupt(StaticInterruptOperation),
+    /// Core `provider.omg`'s owned runtime provider carrier `Provider<R>`.
+    OwnedProviderData,
     /// `TaskRuntime::start` in core `task.omg`.
     TaskRuntimeStart,
     /// `TaskRuntime::try_start` in core `task.omg`.
@@ -119,7 +121,14 @@ pub enum ActivationOperation {
     Park,
     Prepare,
     StepFixed,
+    StepFixedProgress,
     Resume,
+    ParkShared,
+    ParkMutable,
+    OpenLease,
+    LeaseGet,
+    LeaseGetMutable,
+    ResumeLease,
 }
 
 /// The checked packed-integer instructions. Each one is the contract of one
@@ -1435,9 +1444,57 @@ const ROWS: &[SealedIntrinsicRow] = &[
     ),
     row(
         "activation.omg",
+        "step_fixed_progress",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixedProgress),
+    ),
+    row(
+        "activation.omg",
         "resume",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::Resume),
+    ),
+    row(
+        "activation.omg",
+        "park_shared",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::ParkShared),
+    ),
+    row(
+        "activation.omg",
+        "park_mutable",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::ParkMutable),
+    ),
+    row(
+        "activation.omg",
+        "open_lease",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::OpenLease),
+    ),
+    row(
+        "activation.omg",
+        "lease_get",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGet),
+    ),
+    row(
+        "activation.omg",
+        "lease_get_mutable",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::LeaseGetMutable),
+    ),
+    row(
+        "activation.omg",
+        "resume_lease",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::ResumeLease),
+    ),
+    row(
+        "provider.omg",
+        "Provider",
+        BundledFile::CoreProvider,
+        SealedIntrinsic::OwnedProviderData,
     ),
     SealedIntrinsicRow {
         file: "task.omg",

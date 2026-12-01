@@ -14,19 +14,19 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 
 machine windows_filesystem_copy(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> |filesystem|::IoResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
-{
+blocks? terminates? {
     transition cap <= buffer.length {
         true -> blocks? acquire(from, to, buffer, cap),
         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
     }
-    machine acquire(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> |filesystem|::IoResult blocks? {
+    machine acquire(from: @[u8] in |paths|::Path, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> |filesystem|::IoResult blocks? terminates? {
         let acquired: |filesystem|::OpenResult = blocks? |handles|::windows_filesystem_open(from);
         transition acquired {
             |filesystem|::OpenResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
             |filesystem|::OpenResult::Ok { file } -> blocks? metadata(file, to, buffer, cap)
         }
     }
-    machine metadata(source: |filesystem|::File, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> |filesystem|::IoResult blocks? {
+    machine metadata(source: |filesystem|::File, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64) -> |filesystem|::IoResult blocks? terminates? {
         let result: |filesystem|::MetadataResult = blocks? |metadata|::windows_filesystem_metadata(source);
         transition result {
             |filesystem|::MetadataResult::Error { kind } -> blocks? failed(source, kind),
@@ -37,7 +37,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
         let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(file);
         |filesystem|::IoResult::Error { kind: kind }
     }
-    machine read(source: |filesystem|::File, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64, permissions: |filesystem|::Permissions) -> |filesystem|::IoResult blocks? {
+    machine read(source: |filesystem|::File, to: @[u8] in |paths|::Path, buffer: @mutable [u8], cap: u64, permissions: |filesystem|::Permissions) -> |filesystem|::IoResult blocks? terminates? {
         let result: |filesystem|::IoResult = blocks? |handles|::windows_filesystem_read(source, buffer, cap);
         let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(source);
         let finished: |filesystem|::IoResult = |sequences|::windows_filesystem_finish_read(result, released);
@@ -46,14 +46,14 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
             |filesystem|::IoResult::Ok { count } -> blocks? bounded(to, buffer, count, permissions)
         }
     }
-    machine bounded(to: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64, permissions: |filesystem|::Permissions) -> |filesystem|::IoResult blocks? {
+    machine bounded(to: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64, permissions: |filesystem|::Permissions) -> |filesystem|::IoResult blocks? terminates? {
         transition count <= buffer.length {
             true -> blocks? destination(to, buffer, count, permissions),
             false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other })
         }
     }
     machine destination(to: @[u8] in |paths|::Path, buffer: @mutable [u8], count: u64, permissions: |filesystem|::Permissions) -> |filesystem|::IoResult
-    requires count <= buffer.length blocks? {
+    requires count <= buffer.length blocks? terminates? {
         // GENERIC_WRITE plus FILE_READ_ATTRIBUTES allows the permission update
         // to preserve unrelated attributes on this same object. Ordinary write
         // opens need not acquire the extra query right just for this algorithm.
@@ -66,7 +66,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
         }
     }
     machine write(destination: |filesystem|::File, buffer: @mutable [u8], count: u64, permissions: |filesystem|::Permissions) -> |filesystem|::IoResult
-    requires count <= buffer.length blocks? {
+    requires count <= buffer.length blocks? terminates? {
         let bytes: @[u8] = @buffer[0..count];
         let result: |filesystem|::UnitResult = blocks? |sequences|::windows_filesystem_write_complete(destination, bytes);
         transition result {

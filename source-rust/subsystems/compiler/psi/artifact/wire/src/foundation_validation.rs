@@ -44,7 +44,7 @@ use crate::codec_error::{CodecError, malformed};
 use terminal_psi::TerminalIdentityIndex;
 
 use self::call_foundations::{
-    validate_boundary_call, validate_call_dynamic, validate_call_machine, validate_call_structural,
+    validate_boundary_call, validate_call_machine, validate_call_structural,
     validate_call_structural_scalar, validate_call_unit, validate_port_write,
     validate_register_access,
 };
@@ -74,7 +74,7 @@ use terminal_semantics::{
     reference_origin_type, representation_view_declaration, runtime_structural_path_tip,
     scalar_array_leaf_shape, shared_boundary_buffer_capacity, stored_view_field_presentation,
     structural_memberships_disjoint_from_write, validate_access_lifecycle_plans,
-    validate_access_view_plans, validate_dynamic_reference_regions,
+    validate_access_view_plans,
 };
 
 pub(crate) fn declared_scalar_type(
@@ -395,12 +395,6 @@ pub(crate) fn validate_structural_foundation(
         "boundary machine identity",
     )?;
 
-    for interface in &module.execution.dynamic_dispatch.interfaces {
-        for slot in &interface.slots {
-            validate_dynamic_reference_regions(module.types.structural_types.iter(), slot)
-                .map_err(CodecError::MalformedStructuralFoundation)?;
-        }
-    }
     declaration_foundations::validate_domains(module)?;
     declaration_foundations::validate_services(module)?;
     if !strictly_increasing(module.interfaces.external_providers.iter()) {
@@ -649,6 +643,7 @@ fn shared_storage_graph_preserves_codec_cycle_rejection() {
         no_code_affine_cleanup: false,
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         descriptor_cleanup: false,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         scalar_restriction: None,
         shape: StructuralTypeShape::FixedArray {

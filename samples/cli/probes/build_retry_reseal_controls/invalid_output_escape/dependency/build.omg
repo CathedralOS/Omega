@@ -1,6 +1,7 @@
+use {omega}/build/filesystem.omg as fs;
 // A generator can create files only below its writable directory.
-machine build(plan: @mutable BuildPlan) {
-    let file: BuildPath = BuildOutput::resolve(@plan.output, "../start.omg");
-    _ = BuildOutput::create(@mutable plan.output, file, 0);
+machine build(plan: @mutable BuildPlan) blocks? {
+    let file: BuildPath = Build::output_path(plan, "../start.omg");
+    _ = blocks? |fs|::write_all("../start.omg", "");
     plan.product = BuildProduct::Package { name: "custody_break" };
 }

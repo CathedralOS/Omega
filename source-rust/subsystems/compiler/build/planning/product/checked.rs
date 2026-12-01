@@ -42,10 +42,13 @@ impl CheckedProduct {
             .iter()
             .find(|row| row.target == target)
             .ok_or_else(|| {
-                vec![Diagnostic::error(format!(
-                    "the checked Product did not select deployment `{}`",
-                    target.target_name()
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "the checked Product did not select deployment `{}`",
+                        target.target_name()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
             })?;
         let advisories = deployment.result.as_ref().map_err(Clone::clone)?.clone();
         if let Err(errors) = &self.unrequested_rows {
@@ -66,10 +69,13 @@ impl CheckedProduct {
             .iter()
             .find(|row| row.target == target)
             .ok_or_else(|| {
-                vec![Diagnostic::error(format!(
-                    "the checked Product did not select deployment `{}`",
-                    target.target_name()
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "the checked Product did not select deployment `{}`",
+                        target.target_name()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
             })?;
         if let Err(errors) = &deployment.result {
             return Err(errors.clone());
@@ -78,10 +84,13 @@ impl CheckedProduct {
             return Err(errors.clone());
         }
         let program = deployment.program.as_ref().ok_or_else(|| {
-            vec![Diagnostic::error(format!(
-                "checked deployment `{}` has no checked target program to query",
-                target.target_name()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "checked deployment `{}` has no checked target program to query",
+                    target.target_name()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
         })?;
         query_checked_entry(program, target, entry)
     }
@@ -98,17 +107,23 @@ impl CheckedProduct {
             .into_iter()
             .find(|row| row.target == target)
             .ok_or_else(|| {
-                vec![Diagnostic::error(format!(
-                    "the checked Product did not select deployment `{}`",
-                    target.target_name()
-                ))]
+                vec![
+                    Diagnostic::error(format!(
+                        "the checked Product did not select deployment `{}`",
+                        target.target_name()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]
             })?;
         deployment.result?;
         deployment.program.ok_or_else(|| {
-            vec![Diagnostic::error(format!(
-                "checked deployment `{}` has no checked target program to emit",
-                target.target_name()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "checked deployment `{}` has no checked target program to emit",
+                    target.target_name()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
         })
     }
 }
@@ -137,9 +152,12 @@ impl ProductStage<'_> {
                 .iter()
                 .any(|profile| !self.deployments.contains(&profile.target_name()))
         {
-            return Err(vec![Diagnostic::error(
-                "checking requires a nonempty subset of the Product's requested deployments",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "checking requires a nonempty subset of the Product's requested deployments",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]);
         }
         let application = matches!(
             self.product.evaluated().configuration.project_declaration,

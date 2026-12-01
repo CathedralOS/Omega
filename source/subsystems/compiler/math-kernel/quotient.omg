@@ -32,82 +32,82 @@ public const QUOTIENT_ALL_ASSUMPTIONS_MASK: u64 = 446;
 
 // --- Compact term construction helpers ---
 
-machine q_ty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, p: u32) -> u32 {
+machine q_ty(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, p: u32) -> u32 terminates? {
     let lp: u16 = |lvl|::level_param(la, p);
     |tm|::term_sort(la, ta, lp, false)
 }
 
-machine q_strict(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, p: u32) -> u32 {
+machine q_strict(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, p: u32) -> u32 terminates? {
     let lp: u16 = |lvl|::level_param(la, p);
     |tm|::term_sort(la, ta, lp, true)
 }
 
-machine q_carrier_lvl(la: @mutable |lvl|::LevelArena) -> u16 {
+machine q_carrier_lvl(la: @mutable |lvl|::LevelArena) -> u16 terminates? {
     let l0: u16 = |lvl|::level_param(la, 0);
     let l1: u16 = |lvl|::level_param(la, 1);
     |lvl|::level_max(la, l0, l1)
 }
 
-machine q_c1(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32, l0: u16) -> u32 {
+machine q_c1(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32, l0: u16) -> u32 terminates? {
     let ls: [u16; 1] = [l0];
     |tm|::term_const(la, ta, decl, @ls[0..1])
 }
 
-machine q_c2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32, l0: u16, l1: u16) -> u32 {
+machine q_c2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32, l0: u16, l1: u16) -> u32 terminates? {
     let ls: [u16; 2] = [l0, l1];
     |tm|::term_const(la, ta, decl, @ls[0..2])
 }
 
-machine q_c3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32, l0: u16, l1: u16, l2: u16) -> u32 {
+machine q_c3(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32, l0: u16, l1: u16, l2: u16) -> u32 terminates? {
     let ls: [u16; 3] = [l0, l1, l2];
     |tm|::term_const(la, ta, decl, @ls[0..3])
 }
 
-machine q_uv(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32) -> u32 {
+machine q_uv(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32) -> u32 terminates? {
     let l0: u16 = |lvl|::level_param(la, 0);
     let l1: u16 = |lvl|::level_param(la, 1);
     q_c2(la, ta, decl, l0, l1)
 }
 
-machine q_uvw(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32) -> u32 {
+machine q_uvw(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, decl: u32) -> u32 terminates? {
     let l0: u16 = |lvl|::level_param(la, 0);
     let l1: u16 = |lvl|::level_param(la, 1);
     let l2: u16 = |lvl|::level_param(la, 2);
     q_c3(la, ta, decl, l0, l1, l2)
 }
 
-machine a2(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32) -> u32 {
+machine a2(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32) -> u32 terminates? {
     let t0: u32 = |tm|::term_app(ta, f, x0);
     |tm|::term_app(ta, t0, x1)
 }
 
-machine a3(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32) -> u32 {
+machine a3(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32) -> u32 terminates? {
     let t0: u32 = a2(ta, f, x0, x1);
     |tm|::term_app(ta, t0, x2)
 }
 
-machine a4(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32) -> u32 {
+machine a4(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32) -> u32 terminates? {
     let t0: u32 = a3(ta, f, x0, x1, x2);
     |tm|::term_app(ta, t0, x3)
 }
 
-machine a5(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32) -> u32 {
+machine a5(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32) -> u32 terminates? {
     let t0: u32 = a4(ta, f, x0, x1, x2, x3);
     |tm|::term_app(ta, t0, x4)
 }
 
-machine a6(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32, x5: u32) -> u32 {
+machine a6(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32, x5: u32) -> u32 terminates? {
     let t0: u32 = a5(ta, f, x0, x1, x2, x3, x4);
     |tm|::term_app(ta, t0, x5)
 }
 
-machine a7(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32, x5: u32, x6: u32) -> u32 {
+machine a7(ta: @mutable |tm|::TermArena, f: u32, x0: u32, x1: u32, x2: u32, x3: u32, x4: u32, x5: u32, x6: u32) -> u32 terminates? {
     let t0: u32 = a6(ta, f, x0, x1, x2, x3, x4, x5);
     |tm|::term_app(ta, t0, x6)
 }
 
 // Wrap `(A : Type u) -> (R : A -> A -> Type v) -> rest`
-machine wrap_ar_pi(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, rest: u32) -> u32 {
+machine wrap_ar_pi(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, rest: u32) -> u32 terminates? {
     let ty0: u32 = q_ty(la, ta, 0);
     let ty1: u32 = q_ty(la, ta, 1);
     let v0: u32 = |tm|::term_var(ta, 0);
@@ -118,7 +118,7 @@ machine wrap_ar_pi(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena,
     |tm|::term_pi(ta, ty0, p1)
 }
 
-machine wrap_ar_lam(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, body: u32) -> u32 {
+machine wrap_ar_lam(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, body: u32) -> u32 terminates? {
     let ty0: u32 = q_ty(la, ta, 0);
     let ty1: u32 = q_ty(la, ta, 1);
     let v0: u32 = |tm|::term_var(ta, 0);
@@ -131,7 +131,7 @@ machine wrap_ar_lam(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena
 
 // Q(A, R) where A is at de Bruijn `a_idx` and R is at `a_idx - 1`.
 machine q_of(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, a_idx: u32) -> u32
-requires a_idx >= 1 {
+requires a_idx >= 1 terminates? {
     let qc: u32 = q_uv(la, ta, QUOTIENT);
     let va: u32 = |tm|::term_var(ta, a_idx);
     let vr: u32 = |tm|::term_var(ta, a_idx - 1);
@@ -140,7 +140,7 @@ requires a_idx >= 1 {
 
 // project(A, R, rep) where A is at `a_idx` and R is at `a_idx - 1`.
 machine proj_of(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, a_idx: u32, rep: u32) -> u32
-requires a_idx >= 1 {
+requires a_idx >= 1 terminates? {
     let pc: u32 = q_uv(la, ta, QUOTIENT_PROJECT);
     let va: u32 = |tm|::term_var(ta, a_idx);
     let vr: u32 = |tm|::term_var(ta, a_idx - 1);
@@ -149,7 +149,7 @@ requires a_idx >= 1 {
 
 // sound(A, R, l, r, ev) where A is at `a_idx` and R is at `a_idx - 1`.
 machine sound_of(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, a_idx: u32, l: u32, r: u32, ev: u32) -> u32
-requires a_idx >= 1 {
+requires a_idx >= 1 terminates? {
     let sc: u32 = q_uv(la, ta, QUOTIENT_SOUND);
     let va: u32 = |tm|::term_var(ta, a_idx);
     let vr: u32 = |tm|::term_var(ta, a_idx - 1);
@@ -157,20 +157,20 @@ requires a_idx >= 1 {
 }
 
 // R l r where R is at `r_idx`.
-machine rel_of(ta: @mutable |tm|::TermArena, r_idx: u32, l: u32, r: u32) -> u32 {
+machine rel_of(ta: @mutable |tm|::TermArena, r_idx: u32, l: u32, r: u32) -> u32 terminates? {
     let vr: u32 = |tm|::term_var(ta, r_idx);
     a2(ta, vr, l, r)
 }
 
 // is_set[lvl](X)
-machine is_set_of(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, l: u16, xty: u32) -> u32 {
+machine is_set_of(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, l: u16, xty: u32) -> u32 terminates? {
     let ic: u32 = q_c1(la, ta, QUOTIENT_IS_SET, l);
     |tm|::term_app(ta, ic, xty)
 }
 
 // --- 0: QUOTIENT_IS_SET (theorem, level_arity=1) ---
 // (X : Type u) -> Type u := \X. (x y : X) -> (p q : Id X x y) -> Id (Id X x y) p q
-machine decl_0_is_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_0_is_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let ty0: u32 = q_ty(la, ta, 0);
     // Inside [X(4), x(3), y(2), p(1), q(0)]:
     let _h2: u32 = |tm|::term_var(ta, 4);
@@ -205,7 +205,7 @@ machine decl_0_is_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAre
 
 // --- 1: QUOTIENT (assumption, level_arity=2) ---
 // (A : Type u) -> (R : A -> A -> Type v) -> Type (max u v)
-machine decl_1_quotient(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_1_quotient(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let cl: u16 = q_carrier_lvl(la);
     let cs: u32 = |tm|::term_sort(la, ta, cl, false);
     let _h15: u32 = wrap_ar_pi(la, ta, cs);
@@ -214,7 +214,7 @@ machine decl_1_quotient(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermA
 
 // --- 2: QUOTIENT_PROJECT (assumption, level_arity=2) ---
 // (A : Type u) -> (R : A -> A -> Type v) -> A -> Q A R
-machine decl_2_project(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_2_project(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     // Under [A(2), R(1), a(0)]: Q A R
     let q2: u32 = q_of(la, ta, 2);
     let _h16: u32 = |tm|::term_var(ta, 1);
@@ -225,7 +225,7 @@ machine decl_2_project(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAr
 
 // --- 3: QUOTIENT_SET (assumption, level_arity=2) ---
 // (A : Type u) -> (R : A -> A -> Type v) -> is_set[max u v] (Q A R)
-machine decl_3_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_3_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let cl: u16 = q_carrier_lvl(la);
     let q1: u32 = q_of(la, ta, 1);
     let _h18: u32 = is_set_of(la, ta, cl, q1);
@@ -235,7 +235,7 @@ machine decl_3_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena)
 
 // --- 4: QUOTIENT_SOUND (assumption, level_arity=2) ---
 // (A : Type u) -> (R : A -> A -> Type v) -> (a b : A) -> R a b -> Id (Q A R) (proj a) (proj b)
-machine decl_4_sound(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_4_sound(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     // Under [A(4), R(3), a(2), b(1), r(0)]:
     let q4: u32 = q_of(la, ta, 4);
     let _h20: u32 = |tm|::term_var(ta, 2);
@@ -258,7 +258,7 @@ machine decl_4_sound(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAren
 
 // --- 5: QUOTIENT_EFFECTIVE (assumption, level_arity=2) ---
 // (A R) -> (prop) -> (refl) -> (sym) -> (trans) -> (a b : A) -> Id (Q A R) (proj a) (proj b) -> R a b
-machine decl_5_effective(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_5_effective(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     // Under [A(8), R(7), prop(6), refl(5), sym(4), trans(3), a(2), b(1), eq(0)]: R a b
     let _h27: u32 = |tm|::term_var(ta, 2);
     let _h28: u32 = |tm|::term_var(ta, 1);
@@ -341,7 +341,7 @@ machine decl_5_effective(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::Term
 
 // --- 6: QUOTIENT_TRANSPORT (theorem, level_arity=3) ---
 // (A R) (P : Q A R -> Type w) (a b : A) (r : R a b) (h : P (proj a)) -> P (proj b)
-machine decl_6_transport(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_6_transport(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     // Under [A(6), R(5), P(4), a(3), b(2), r(1), h(0)]:
     // motive = \y:Q. \_:Id Q (proj a) y. P y
     let q7: u32 = q_of(la, ta, 7);
@@ -402,7 +402,7 @@ machine decl_6_transport(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::Term
 
 // Helper for QUOTIENT_ELIM & QUOTIENT_BETA: wraps `(P)(sets)(d)(c) -> rest`
 // where `rest` is in context `[A(5), R(4), P(3), sets(2), d(1), c(0)]`.
-machine wrap_elim_cases(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, rest: u32) -> u32 {
+machine wrap_elim_cases(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, rest: u32) -> u32 terminates? {
     // c : (a:A)(b:A)(r:R a b) -> Id (P (proj b)) (transport A R P a b r (d a)) (d b)
     // Inside c [A(7), R(6), P(5), sets(4), d(3), a(2), b(1), r(0)]:
     let tr_c: u32 = q_uvw(la, ta, QUOTIENT_TRANSPORT);
@@ -458,7 +458,7 @@ machine wrap_elim_cases(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermA
 }
 
 // --- 7: QUOTIENT_ELIM (assumption, level_arity=3) ---
-machine decl_7_elim(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_7_elim(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     // Under [A(5), R(4), P(3), sets(2), d(1), c(0)] -> (z:Q) -> P z
     let _h141: u32 = q_of(la, ta, 5);
     let _h142: u32 = |tm|::term_var(ta, 4);
@@ -471,7 +471,7 @@ machine decl_7_elim(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena
 }
 
 // --- 8: QUOTIENT_BETA (assumption, level_arity=3) ---
-machine decl_8_beta(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_8_beta(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     // Under [A(6), R(5), P(4), sets(3), d(2), c(1), a(0)]:
     let ec: u32 = q_uvw(la, ta, QUOTIENT_ELIM);
     let _h147: u32 = |tm|::term_var(ta, 6);
@@ -500,7 +500,7 @@ machine decl_8_beta(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena
 
 // --- 9: QUOTIENT_ID_TRANS (theorem, level_arity=1) ---
 // (B:Type u)(x y z:B)(p:Id B x y)(q:Id B y z) -> Id B x z
-machine decl_9_id_trans(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_9_id_trans(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let ty0: u32 = q_ty(la, ta, 0);
     // Inside [B(5), x(4), y(3), z(2), p(1), q(0)]:
     let _h165: u32 = |tm|::term_var(ta, 6);
@@ -554,7 +554,7 @@ machine decl_9_id_trans(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermA
 
 // --- 10: QUOTIENT_TRANSPORT_CONST (theorem, level_arity=2) ---
 // (A:Type u)(B:Type v)(x y:A)(p:Id A x y)(b:B) -> Id B (J (\_ _. B) b y p) b
-machine decl_10_transport_const(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_10_transport_const(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let ty0: u32 = q_ty(la, ta, 0);
     let ty1: u32 = q_ty(la, ta, 1);
     // Inside [A(5), B(4), x(3), y(2), p(1), b(0)]:
@@ -631,7 +631,7 @@ machine decl_10_transport_const(la: @mutable |lvl|::LevelArena, ta: @mutable |tm
 // Shared helper for lift & lift_beta: builds `coherence` under `[A(a), R(a-1), B(a-2), setB(a-3), f(a-4), respect(a-5), ...]`.
 // `extra` is 1 when called under `z` or `a` (so `A` is at `6`), or 0 if `A` is at `5`.
 machine lift_coherence(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, a_idx: u32) -> u32
-requires a_idx >= 5, a_idx < 100 {
+requires a_idx >= 5, a_idx < 100 terminates? {
     // Under +3 binders [a(2), b(1), r(0)]: A is at a_idx+3, R at a_idx+2, B at a_idx+1, f at a_idx-1, respect at a_idx-2
     let ai3: u32 = a_idx + 3;
     let r3: u32 = a_idx + 2;
@@ -687,7 +687,7 @@ requires a_idx >= 5, a_idx < 100 {
 }
 
 // Wrap `(B:Type w)(setB:is_set[w] B)(f:A->B)(respect:(a b:A)->R a b -> Id B (f a)(f b))` as Pi or Lam.
-machine wrap_lift_binders(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, is_lam: bool, rest: u32) -> u32 {
+machine wrap_lift_binders(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, is_lam: bool, rest: u32) -> u32 terminates? {
     let ty2: u32 = q_ty(la, ta, 2);
     let l2: u16 = |lvl|::level_param(la, 2);
     // setB under [A(2), R(1), B(0)]: is_set[w] B
@@ -718,14 +718,14 @@ machine wrap_lift_binders(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::Ter
         true -> do_lam(la, ta, ty2, setb, fty, resp_ty, rest),
         _ -> do_pi(la, ta, ty2, setb, fty, resp_ty, rest)
     }
-    machine do_lam(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, ty2: u32, setb: u32, fty: u32, resp_ty: u32, rest: u32) -> u32 {
+    machine do_lam(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, ty2: u32, setb: u32, fty: u32, resp_ty: u32, rest: u32) -> u32 terminates? {
         let l1: u32 = |tm|::term_lam(ta, resp_ty, rest);
         let l2: u32 = |tm|::term_lam(ta, fty, l1);
         let l3: u32 = |tm|::term_lam(ta, setb, l2);
         let l4: u32 = |tm|::term_lam(ta, ty2, l3);
         wrap_ar_lam(la, ta, l4)
     }
-    machine do_pi(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, ty2: u32, setb: u32, fty: u32, resp_ty: u32, rest: u32) -> u32 {
+    machine do_pi(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, ty2: u32, setb: u32, fty: u32, resp_ty: u32, rest: u32) -> u32 terminates? {
         let p1: u32 = |tm|::term_pi(ta, resp_ty, rest);
         let p2: u32 = |tm|::term_pi(ta, fty, p1);
         let p3: u32 = |tm|::term_pi(ta, setb, p2);
@@ -735,7 +735,7 @@ machine wrap_lift_binders(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::Ter
 }
 
 // --- 11: QUOTIENT_LIFT (theorem, level_arity=3) ---
-machine decl_11_lift(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_11_lift(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     // Under [A(5), R(4), B(3), setB(2), f(1), respect(0)]: Q A R -> B
     let q5: u32 = q_of(la, ta, 5);
     let _h308: u32 = |tm|::term_var(ta, 4);
@@ -761,7 +761,7 @@ machine decl_11_lift(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAren
 
 // --- 12: QUOTIENT_ID_SYM (theorem, level_arity=1) ---
 // (X:Type u)(x y:X)(p:Id X x y) -> Id X y x
-machine decl_12_id_sym(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_12_id_sym(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let ty0: u32 = q_ty(la, ta, 0);
     // Inside [X(3), x(2), y(1), p(0)]:
     let _h317: u32 = |tm|::term_var(ta, 3);
@@ -805,7 +805,7 @@ machine decl_12_id_sym(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAr
 }
 
 // Helper: `id_trans X endpt x endpt (id_sym X x endpt proof) proof`
-machine mk_cancelled(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, vx: u32, vx0: u32, vend: u32, vprf: u32) -> u32 {
+machine mk_cancelled(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, vx: u32, vx0: u32, vend: u32, vprf: u32) -> u32 terminates? {
     let l0: u16 = |lvl|::level_param(la, 0);
     let sym_c: u32 = q_c1(la, ta, QUOTIENT_ID_SYM, l0);
     let tr_c: u32 = q_c1(la, ta, QUOTIENT_ID_TRANS, l0);
@@ -814,7 +814,7 @@ machine mk_cancelled(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAren
 }
 
 // --- 13: QUOTIENT_ID_CANCEL (theorem, level_arity=1) ---
-machine decl_13_id_cancel(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_13_id_cancel(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let ty0: u32 = q_ty(la, ta, 0);
     // Inside [X(3), x(2), y(1), p(0)]:
     let _h348: u32 = |tm|::term_var(ta, 3);
@@ -882,7 +882,7 @@ machine decl_13_id_cancel(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::Ter
 }
 
 // Helper for prop_is_set: `normal(endpt) = id_trans X x x endpt (id_sym X x x (f x x)) (f x endpt)`
-machine mk_prop_normal(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, vX: u32, vf: u32, vx: u32, vend: u32) -> u32 {
+machine mk_prop_normal(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, vX: u32, vf: u32, vx: u32, vend: u32) -> u32 terminates? {
     let l0: u16 = |lvl|::level_param(la, 0);
     let sym_c: u32 = q_c1(la, ta, QUOTIENT_ID_SYM, l0);
     let tr_c: u32 = q_c1(la, ta, QUOTIENT_ID_TRANS, l0);
@@ -893,7 +893,7 @@ machine mk_prop_normal(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAr
 }
 
 // --- 14: QUOTIENT_PROP_IS_SET (theorem, level_arity=1) ---
-machine decl_14_prop_is_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_14_prop_is_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let ty0: u32 = q_ty(la, ta, 0);
     let l0: u16 = |lvl|::level_param(la, 0);
     // is_prop under [X(0)]: (x2:X)(y2:X) -> Id X x2 y2
@@ -995,7 +995,7 @@ machine decl_14_prop_is_set(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::T
 
 // --- 15: QUOTIENT_BOX_PROP (theorem, level_arity=1) ---
 // (S:Strict u)(x y:Box S) -> Id (Box S) x y
-machine decl_15_box_prop(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_15_box_prop(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let st0: u32 = q_strict(la, ta, 0);
     // Inside [S(2), x(1), y(0)]:
     let _h468: u32 = |tm|::term_var(ta, 2);
@@ -1053,7 +1053,7 @@ machine decl_15_box_prop(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::Term
 
 // --- 16: QUOTIENT_IND_PROP (theorem, level_arity=3) ---
 // (A R)(P:Q->Strict w)(d:(a:A)->P(proj a))(z:Q) -> P z
-machine decl_16_ind_prop(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_16_ind_prop(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let l2: u16 = |lvl|::level_param(la, 2);
     // Inside [A(4), R(3), P(2), d(1), z(0)]:
     let q4: u32 = q_of(la, ta, 4);
@@ -1163,7 +1163,7 @@ machine decl_16_ind_prop(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::Term
 
 // --- 17: QUOTIENT_COVERAGE (theorem, level_arity=2) ---
 // (A R)(z:Q A R) -> Squash (Sigma a2:A. Id (Q A R) (proj a2) z)
-machine decl_17_coverage(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_17_coverage(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     // Inside [A(2), R(1), z(0)]:
     let _h576: u32 = |tm|::term_var(ta, 2);
     let _h577: u32 = q_of(la, ta, 3);
@@ -1219,7 +1219,7 @@ machine decl_17_coverage(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::Term
 }
 
 // --- 18: QUOTIENT_UNIQUE (theorem, level_arity=3) ---
-machine decl_18_unique(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_18_unique(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     let l2: u16 = |lvl|::level_param(la, 2);
     // Inside [A(7), R(6), P(5), sets(4), s1(3), s2(2), h(1), z(0)]:
     let q7: u32 = q_of(la, ta, 7);
@@ -1368,7 +1368,7 @@ machine decl_18_unique(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermAr
 }
 
 // --- 19: QUOTIENT_LIFT_BETA (theorem, level_arity=3) ---
-machine decl_19_lift_beta(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration {
+machine decl_19_lift_beta(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena) -> |tm|::Declaration terminates? {
     // Under [A(6), R(5), B(4), setB(3), f(2), respect(1), a(0)]:
     let lc: u32 = q_uvw(la, ta, QUOTIENT_LIFT);
     let _h726: u32 = |tm|::term_var(ta, 0);
@@ -1411,7 +1411,7 @@ public machine quotient_scheme(
     la: @mutable |lvl|::LevelArena,
     ta: @mutable |tm|::TermArena,
     out: @mutable [|tm|::Declaration; 64]
-) -> u32 {
+) -> u32 terminates? {
     out[0]  = decl_0_is_set(la, ta);
     out[1]  = decl_1_quotient(la, ta);
     out[2]  = decl_2_project(la, ta);

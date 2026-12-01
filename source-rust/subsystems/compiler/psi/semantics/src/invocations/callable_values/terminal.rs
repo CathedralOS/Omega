@@ -620,12 +620,7 @@ fn invocation(
             arguments,
             structural_arguments,
         )),
-        O::CallDynamic {
-            arguments,
-            structural_arguments,
-            ..
-        }
-        | O::BoundaryCall {
+        O::BoundaryCall {
             arguments,
             structural_arguments,
             ..

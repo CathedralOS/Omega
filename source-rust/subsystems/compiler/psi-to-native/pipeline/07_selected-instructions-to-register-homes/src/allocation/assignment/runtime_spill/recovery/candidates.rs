@@ -34,8 +34,15 @@ pub(super) fn is_recovery_candidate(
     match register.origin {
         VirtualRegisterOrigin::InstructionResult { .. }
         | VirtualRegisterOrigin::BlockParameter { .. }
-        | VirtualRegisterOrigin::StructuralObservation { .. }
-        | VirtualRegisterOrigin::AbiTransport { .. } => true,
+        | VirtualRegisterOrigin::StructuralObservation { .. } => true,
+        VirtualRegisterOrigin::AbiTransport { place, .. } => {
+            !body.normalized_foreign_calls.iter().any(|call| {
+                call.call
+                    .result
+                    .structural_home()
+                    .is_some_and(|home| home.place() == place)
+            })
+        }
         VirtualRegisterOrigin::InstructionScratch { instruction, .. } => {
             register
                 .scalar_type

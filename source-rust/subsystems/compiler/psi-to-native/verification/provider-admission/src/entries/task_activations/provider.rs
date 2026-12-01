@@ -38,12 +38,15 @@ pub(super) fn validate_selected_runtime(
         })
         .collect::<Vec<_>>();
     let [plan] = matches.as_slice() else {
-        return Err(vec![Diagnostic::error(match matches.len() {
-            0 => "TaskRuntime boundary slot has no retained selected provider plan".to_owned(),
-            count => format!(
-                "TaskRuntime boundary slot matches {count} retained selected provider plans"
-            ),
-        })]);
+        return Err(vec![
+            Diagnostic::error(match matches.len() {
+                0 => "TaskRuntime boundary slot has no retained selected provider plan".to_owned(),
+                count => format!(
+                    "TaskRuntime boundary slot matches {count} retained selected provider plans"
+                ),
+            })
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]);
     };
     let requirement_name = match demand.operation {
         TerminalTaskStartOperation::Start => "start",
@@ -66,7 +69,7 @@ pub(super) fn validate_selected_runtime(
                 "selected TaskRuntime provider plan `{}` has {count} `{requirement_name}` requirements; operation binding must be exact",
                 plan.name
             ),
-        })]);
+        }).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     };
     let covering_rows = plan
         .rows
@@ -77,7 +80,7 @@ pub(super) fn validate_selected_runtime(
         return Err(vec![Diagnostic::error(format!(
             "selected TaskRuntime provider plan `{}` binds `{requirement_name}` {covering_rows} times; exactly one operation realization is required",
             plan.name
-        ))]);
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)]);
     }
     nonzero(plan.report_fingerprint(), "task-runtime")?;
     Ok(())

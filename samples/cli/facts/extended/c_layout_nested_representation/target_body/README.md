@@ -2,7 +2,7 @@
 
 Library C layout preserves explicit child representation values, geometry and alias identity across transport.
 
-Parent: [explicit nested representation row](../README.md), `LIBRARY-REPRESENTATION-FAMILIES`.
+Parent: [explicit nested representation row](../README.md), `library representation families`.
 Build selects ordinary named providers whose distinct 17/29 markers independently expose incorrect provider selection while transporting the same record. Values 17, child 23/42/9 and tail 11, independent initialized backing, outer offsets 0/8/48, child offsets 0/16/32, extent 56 and alignment 8 remain observable. The twin changes only the child declaration to bare `Payload`; the C policy refuses default aggregate geometry.
 
 Linux x86_64 native and Terminal execution exit 0; the one-declaration default-child twin

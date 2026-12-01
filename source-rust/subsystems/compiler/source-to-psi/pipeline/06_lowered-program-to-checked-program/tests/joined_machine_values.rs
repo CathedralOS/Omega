@@ -505,3 +505,215 @@ fn a_joined_view_and_a_joined_machine_value_meet_at_one_call() {
         "{unbounded:?}"
     );
 }
+
+#[test]
+fn owned_provider_get_retains_owner_loan_across_projected_callables_and_helpers() {
+    let try_with_provider = |main: &str| {
+        Program::try_of(&[
+            (
+                "core/provider.omg",
+                include_str!("../../../../../../../source/library/core/provider.omg"),
+            ),
+            ("product/main.omg", main),
+        ])
+    };
+    let with_provider =
+        |main: &str| try_with_provider(main).unwrap_or_else(|refusal| panic!("{refusal:?}"));
+
+    let header = r#"
+use {omega}/language/core/provider.omg as provider;
+
+trait Preview {
+    machine read() -> i32 reaches none;
+}
+
+machine call_reader(read: Preview::read) -> i32 {
+    read()
+}
+
+machine forward_reader(read: Preview::read) -> Preview::read {
+    read
+}
+
+machine extract_reader<'owner>(p: @'owner |provider|::Provider<Preview>) -> Preview::read {
+    let ops: @'owner Preview = |provider|::get(p);
+    ops.read
+}
+
+machine consume_provider(p: |provider|::Provider<Preview>) {}
+"#;
+
+    // Positive twin: use projected callable directly, through a helper, and
+    // extracted via a helper, then replace the provider only after the last use.
+    let positive = format!(
+        r#"{header}
+machine replace_after_use(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
+crashes? Trap {{
+    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
+    let ops: @Preview = |provider|::get(@preview);
+    let read: Preview::read = ops.read;
+    let first: i32 = read();
+    let via_helper: i32 = call_reader(read);
+    let extracted: Preview::read = extract_reader(@preview);
+    let second: i32 = extracted();
+    preview = next;
+    let after: @Preview = |provider|::get(@preview);
+    let third: i32 = after.read();
+    third
+}}
+"#
+    );
+    with_provider(&positive).judged(|_| {}).accepted();
+
+    // Negative twin 1: direct use of projected callable after replacement rejects.
+    let direct_after_replace = format!(
+        r#"{header}
+machine bad_replace(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
+crashes? Trap {{
+    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
+    let ops: @Preview = |provider|::get(@preview);
+    let read: Preview::read = ops.read;
+    preview = next;
+    read()
+}}
+"#
+    );
+    let rejected = with_provider(&direct_after_replace)
+        .judged(|_| {})
+        .rejected();
+    assert!(
+        !rejected.conflicts.is_empty(),
+        "direct use after replacement must reject: {rejected:?}"
+    );
+
+    // Negative twin 2: use of projected callable after releasing/moving the provider rejects.
+    let after_release = format!(
+        r#"{header}
+machine bad_release(v1_img: @[u8], v1_desc: @[u8]) -> i32
+crashes? Trap {{
+    let preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    let ops: @Preview = |provider|::get(@preview);
+    let read: Preview::read = ops.read;
+    consume_provider(preview);
+    read()
+}}
+"#
+    );
+    let rejected = with_provider(&after_release).judged(|_| {}).rejected();
+    assert!(
+        !rejected.conflicts.is_empty(),
+        "use after release must reject: {rejected:?}"
+    );
+
+    // Negative twin 3: passing projected callable to a helper after replacement rejects.
+    let helper_call_after_replace = format!(
+        r#"{header}
+machine bad_helper_call(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
+crashes? Trap {{
+    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
+    let ops: @Preview = |provider|::get(@preview);
+    let read: Preview::read = ops.read;
+    preview = next;
+    call_reader(read)
+}}
+"#
+    );
+    let rejected = with_provider(&helper_call_after_replace)
+        .judged(|_| {})
+        .rejected();
+    assert!(
+        !rejected.conflicts.is_empty(),
+        "helper call after replacement must reject: {rejected:?}"
+    );
+
+    // Negative twin 4: callable extracted through a helper and used after replacement rejects.
+    let extracted_after_replace = format!(
+        r#"{header}
+machine bad_extract(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
+crashes? Trap {{
+    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
+    let read: Preview::read = extract_reader(@preview);
+    preview = next;
+    read()
+}}
+"#
+    );
+    let rejected = with_provider(&extracted_after_replace)
+        .judged(|_| {})
+        .rejected();
+    assert!(
+        !rejected.conflicts.is_empty(),
+        "helper-extracted callable after replacement must reject: {rejected:?}"
+    );
+
+    // Negative twin 5: callable forwarded through a helper and used after replacement rejects.
+    let forwarded_after_replace = format!(
+        r#"{header}
+machine bad_forward(v1_img: @[u8], v1_desc: @[u8], v2_img: @[u8], v2_desc: @[u8]) -> i32
+crashes? Trap {{
+    let mutable preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    let next: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v2_img, v2_desc);
+    let ops: @Preview = |provider|::get(@preview);
+    let read: Preview::read = forward_reader(ops.read);
+    preview = next;
+    read()
+}}
+"#
+    );
+    let rejected = with_provider(&forwarded_after_replace)
+        .judged(|_| {})
+        .rejected();
+    assert!(
+        !rejected.conflicts.is_empty(),
+        "helper-forwarded callable after replacement must reject: {rejected:?}"
+    );
+
+    // Negative twin 6: returning a projected callable borrowing a local owned provider rejects.
+    let escape_local = format!(
+        r#"{header}
+machine bad_escape(v1_img: @[u8], v1_desc: @[u8]) -> Preview::read
+crashes? Trap {{
+    let preview: |provider|::Provider<Preview> = |provider|::ProviderLoader::<Preview>::load_provider(v1_img, v1_desc);
+    let ops: @Preview = |provider|::get(@preview);
+    ops.read
+}}
+"#
+    );
+    let rejected = with_provider(&escape_local).judged(|_| {}).rejected();
+    assert!(
+        !rejected.conflicts.is_empty(),
+        "returning callable borrowing local provider must reject: {rejected:?}"
+    );
+
+    // Negative twin 7: Provider<R> rejects non-trait and non-materializable arguments.
+    let non_trait = r#"
+use {omega}/language/core/provider.omg as provider;
+machine bad_scalar(p: @|provider|::Provider<u32>) {}
+"#;
+    let refusal = try_with_provider(non_trait)
+        .err()
+        .expect("Provider<u32> must reject");
+    assert!(
+        refusal.message.contains("runtime-materializable"),
+        "{refusal:?}"
+    );
+
+    let open_generic_trait = r#"
+use {omega}/language/core/provider.omg as provider;
+trait OpenGeneric<T> { machine id(x: T) -> T reaches none; }
+machine bad_open(p: @|provider|::Provider<OpenGeneric>) {}
+"#;
+    let refusal = try_with_provider(open_generic_trait)
+        .err()
+        .expect("Provider<OpenGeneric> must reject");
+    assert!(
+        refusal.message.contains("runtime-materializable")
+            || refusal.message.contains("type argument")
+            || refusal.message.contains("generic"),
+        "{refusal:?}"
+    );
+}

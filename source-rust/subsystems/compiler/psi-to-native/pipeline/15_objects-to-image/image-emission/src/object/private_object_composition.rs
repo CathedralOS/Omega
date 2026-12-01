@@ -418,15 +418,17 @@ pub(crate) struct ObjectNamespace<'artifact> {
 
 impl ObjectNamespace<'_> {
     pub fn text_offset(&self, local: usize) -> Result<usize, diagnostics::Diagnostic> {
-        self.text_offset
-            .checked_add(local)
-            .ok_or_else(|| diagnostics::Diagnostic::error("private text coordinate overflows"))
+        self.text_offset.checked_add(local).ok_or_else(|| {
+            diagnostics::Diagnostic::error("private text coordinate overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+        })
     }
 
     pub fn data_offset(&self, local: usize) -> Result<usize, diagnostics::Diagnostic> {
-        self.data_offset
-            .checked_add(local)
-            .ok_or_else(|| diagnostics::Diagnostic::error("private data coordinate overflows"))
+        self.data_offset.checked_add(local).ok_or_else(|| {
+            diagnostics::Diagnostic::error("private data coordinate overflows")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+        })
     }
     pub fn symbol(&self, local: ObjectSymbolHandle) -> Result<ObjectSymbolHandle, Error> {
         match self.bindings {

@@ -65,25 +65,63 @@ impl BoundaryValueLayout {
     /// Compares one published value to its canonical layout, independent of
     /// its indices in the signature. Each field keeps its offset and carrier.
     pub fn matches_value(&self, expected: u16, actual: &BoundaryValueGraph<'_>, root: u16) -> bool {
-        let (Some(expected), Some(published)) = (
+        self.matches_value_internal(expected, actual, root, None)
+    }
+
+    /// Compares one published value to its canonical layout and appends each
+    /// matched opaque occurrence rewritten to its actual shape root in `actual`.
+    pub fn matches_value_with_opaque_occurrences(
+        &self,
+        expected: u16,
+        actual: &BoundaryValueGraph<'_>,
+        root: u16,
+        matched_opaques: &mut Vec<BoundaryOpaqueOccurrence>,
+    ) -> bool {
+        let initial_len = matched_opaques.len();
+        if self.matches_value_internal(expected, actual, root, Some(matched_opaques)) {
+            true
+        } else {
+            matched_opaques.truncate(initial_len);
+            false
+        }
+    }
+
+    fn matches_value_internal(
+        &self,
+        expected: u16,
+        actual: &BoundaryValueGraph<'_>,
+        root: u16,
+        mut matched_opaques: Option<&mut Vec<BoundaryOpaqueOccurrence>>,
+    ) -> bool {
+        let (Some(expected_shape), Some(published)) = (
             self.shapes.get(usize::from(expected)),
             actual.shapes.get(usize::from(root)),
         ) else {
             return false;
         };
-        if expected.byte_size != published.byte_size || expected.alignment != published.alignment {
+        if expected_shape.byte_size != published.byte_size
+            || expected_shape.alignment != published.alignment
+        {
             return false;
         }
         // Recursion follows the bounded, acyclic value tree built by this
         // layout. A published child index alone cannot drive traversal.
-        match (expected.class, published.class) {
+        let children_match = match (expected_shape.class, published.class) {
             (
                 BoundaryValueClass::FixedArray { element, length },
                 BoundaryValueClass::FixedArray {
                     element: other_element,
                     length: other_length,
                 },
-            ) => length == other_length && self.matches_value(element, actual, other_element),
+            ) => {
+                length == other_length
+                    && self.matches_value_internal(
+                        element,
+                        actual,
+                        other_element,
+                        matched_opaques.as_deref_mut(),
+                    )
+            }
             (
                 BoundaryValueClass::Record {
                     first_field,
@@ -103,19 +141,39 @@ impl BoundaryValueLayout {
                         .get(other_first..other_first + length)
                         .is_some_and(|fields| {
                             self.fields[first..first + length].iter().zip(fields).all(
-                                |(expected, published)| {
-                                    expected.byte_offset == published.byte_offset
-                                        && self.matches_value(
-                                            expected.shape,
+                                |(expected_field, published_field)| {
+                                    expected_field.byte_offset == published_field.byte_offset
+                                        && self.matches_value_internal(
+                                            expected_field.shape,
                                             actual,
-                                            published.shape,
+                                            published_field.shape,
+                                            matched_opaques.as_deref_mut(),
                                         )
                                 },
                             )
                         })
             }
-            _ => expected.class == published.class,
+            _ => expected_shape.class == published.class,
+        };
+        if !children_match {
+            return false;
         }
+        if let Some(matched) = matched_opaques {
+            for occurrence in self
+                .opaque_occurrences
+                .iter()
+                .filter(|occurrence| occurrence.shape_root == expected)
+            {
+                let remapped = BoundaryOpaqueOccurrence {
+                    selection_ordinal: occurrence.selection_ordinal,
+                    shape_root: root,
+                };
+                if !matched.contains(&remapped) {
+                    matched.push(remapped);
+                }
+            }
+        }
+        true
     }
 
     pub fn into_parts(
@@ -730,6 +788,7 @@ mod tests {
                     multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                     no_code_affine_cleanup: true,
                     descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
                     nominal_cleanup: None,
                     shape,
                     scalar_restriction: None,
@@ -839,6 +898,7 @@ mod tests {
                     multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
                     no_code_affine_cleanup: true,
                     descriptor_cleanup: false,
+                    has_erased_lifetimes: false,
                     nominal_cleanup: None,
                     shape,
                     scalar_restriction: None,
@@ -1148,5 +1208,80 @@ mod tests {
                 .windows(2)
                 .all(|pair| pair[0].shape_root != pair[1].shape_root)
         );
+    }
+
+    #[test]
+    fn matches_value_with_opaque_occurrences_remaps_shifted_roots_and_rolls_back_on_mismatch() {
+        use super::recipes::{BoundaryFieldRecipe, BoundaryValueRecipe, BoundaryValueRecipes};
+        let mut recipes = BoundaryValueRecipes::default();
+        let word = recipes
+            .values
+            .insert(BoundaryValueRecipe::Integer { byte_size: 4 });
+        let opaque = recipes.values.insert(BoundaryValueRecipe::Opaque {
+            name: "InternetAddress".into(),
+            carrier_name: "AddressWord".into(),
+            selection_ordinal: 7,
+            carrier: word,
+        });
+        let fields = recipes.fields.insert_many([
+            BoundaryFieldRecipe {
+                value: opaque,
+                byte_offset: None,
+            },
+            BoundaryFieldRecipe {
+                value: opaque,
+                byte_offset: None,
+            },
+        ]);
+        let pair = recipes.values.insert(BoundaryValueRecipe::Record {
+            name: "AddressPair".into(),
+            fields,
+            storage: None,
+        });
+        let target = target::TargetProfile::WindowsX64.native_target();
+        let mut expected = BoundaryValueLayout::new(target);
+        let (_, expected_root) = expected.value_type(&recipes, pair).unwrap();
+
+        // Build a published layout where an extra leading scalar shifts every
+        // shape index by 1.
+        let mut published = BoundaryValueLayout::new(target);
+        published.value_type(&recipes, word).unwrap();
+        let (_, published_root) = published.value_type(&recipes, pair).unwrap();
+        let (pub_shapes, pub_fields, pub_occurrences) = published.into_parts();
+        let actual = BoundaryValueGraph {
+            shapes: &pub_shapes,
+            fields: &pub_fields,
+        };
+
+        let mut matched = Vec::new();
+        assert!(expected.matches_value_with_opaque_occurrences(
+            expected_root,
+            &actual,
+            published_root,
+            &mut matched
+        ));
+        assert_eq!(matched, pub_occurrences);
+        assert_ne!(matched[0].shape_root, 0);
+
+        // A width mismatch in the second field must fail and roll back any
+        // partial opaque matches recorded before the failure.
+        let mut wrong_shapes = pub_shapes.clone();
+        wrong_shapes[usize::from(pub_occurrences[1].shape_root)].byte_size = 8;
+        let wrong = BoundaryValueGraph {
+            shapes: &wrong_shapes,
+            fields: &pub_fields,
+        };
+        let mut rolled_back = vec![super::BoundaryOpaqueOccurrence {
+            selection_ordinal: 99,
+            shape_root: 0,
+        }];
+        assert!(!expected.matches_value_with_opaque_occurrences(
+            expected_root,
+            &wrong,
+            published_root,
+            &mut rolled_back
+        ));
+        assert_eq!(rolled_back.len(), 1);
+        assert_eq!(rolled_back[0].selection_ordinal, 99);
     }
 }

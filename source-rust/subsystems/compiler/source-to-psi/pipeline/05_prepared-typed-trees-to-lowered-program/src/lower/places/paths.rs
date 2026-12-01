@@ -63,6 +63,34 @@ impl<'a> Lowering<'a> {
         Ok(Reached::Value(()))
     }
 
+    /// A case-headed `let` pattern (`let Shape::Circle { ... } = subject;`)
+    /// requires live facts proving `subject` holds `case`, introducing no
+    /// runtime branch or trap. When `decompose` is set, it also ends the
+    /// owned noncopy/nominal wrapper at `subject`.
+    pub(in crate::lower) fn prove_case(
+        &mut self,
+        subject: &Expression,
+        case: usize,
+        decompose: bool,
+    ) -> Evaluation<()> {
+        let at = continuing!(self.located(subject));
+        self.name_contents(at.place, ValueType::record(at.record))?;
+        let case_id = self.case_of(at.record, case)?.id;
+        let here = self.here()?;
+        self.obligation(
+            ObligationKind::IrrefutableCase {
+                place: at.place,
+                case: case_id,
+            },
+            here,
+            subject.source,
+        );
+        if decompose {
+            return self.decompose(subject);
+        }
+        Ok(Reached::Value(()))
+    }
+
     /// A complete pattern ends the wrapper at its captured place. It neither
     /// acquires another home nor copies or moves any component's contents.
     pub(in crate::lower) fn decompose(&mut self, subject: &Expression) -> Evaluation<()> {
@@ -452,6 +480,8 @@ impl<'a> Lowering<'a> {
                     owner,
                     selector,
                     fixed,
+                    collection_place,
+                    contract,
                     ..
                 } => {
                     let extent = self.index_extent(owner)?;
@@ -465,11 +495,48 @@ impl<'a> Lowering<'a> {
                         Some(index) => StructuralPathSegment::FixedIndex(index),
                         None => {
                             let before = self.here()?;
-                            let obligation = self.obligation(
-                                ObligationKind::OperationSafety { site },
-                                before,
-                                source,
-                            );
+                            let contract = self
+                                .pending_collection_contracts
+                                .get(contract)
+                                .cloned()
+                                .ok_or_else(|| {
+                                    self.internal("runtime index lost its collection contract")
+                                })?;
+                            let collection_length = if matches!(
+                                extent,
+                                CollectionExtent::StoredLength
+                                    | CollectionExtent::LiveLength { .. }
+                            ) {
+                                let (root, segments) = self.lineage(collection_place)?;
+                                let field = match segments.last() {
+                                    Some(Segment::Field(field)) => Some(*field),
+                                    _ => None,
+                                };
+                                terminal_semantics::preceding_collection_length(
+                                    &self.draft()?.operations,
+                                    root,
+                                    &path,
+                                    field,
+                                )
+                            } else {
+                                None
+                            };
+                            let obligation = self
+                                .collection_requirement(
+                                    contract,
+                                    site,
+                                    before,
+                                    collection_place,
+                                    collection_length,
+                                    vec![selector],
+                                    None,
+                                    source,
+                                )?
+                                .ok_or_else(|| {
+                                    self.internal(
+                                        "runtime index contract owes no bound requirement",
+                                    )
+                                })?;
                             StructuralPathSegment::RuntimeIndex {
                                 index: selector,
                                 obligation,
@@ -579,33 +646,36 @@ impl<'a> Lowering<'a> {
         &mut self,
         owner: StructuralTypeId,
         element: StructuralTypeId,
+        collection_place: ExactPlaceId,
         expression: &Expression,
+        contract: &crate::body::CollectionContract,
     ) -> Evaluation<Step> {
-        // A literal index the array's length admits becomes a fixed path
-        // step, which needs no proof. Any other index, a literal outside
-        // the length included, becomes a runtime step that owes the
-        // operation-safety obligation `index < length`; the lowered-form
-        // checker then refuses an out-of-range literal with the same
-        // "cannot prove index is within length" diagnostic as any other
-        // unproved index.
         let extent = self.index_extent(owner)?;
-        let fixed = match (extent, &expression.kind) {
-            (
-                CollectionExtent::Fixed(length),
-                ExpressionKind::Integer(IntegerValue::Unsigned(value)),
-            ) => u64::try_from(*value).ok().filter(|index| *index < length),
-            (
-                CollectionExtent::Fixed(length),
-                ExpressionKind::Integer(IntegerValue::Signed(value)),
-            ) => u64::try_from(*value).ok().filter(|index| *index < length),
-            _ => None,
+        let fixed = if contract.requires.len() <= 1 {
+            match (extent, &expression.kind) {
+                (
+                    CollectionExtent::Fixed(length),
+                    ExpressionKind::Integer(IntegerValue::Unsigned(value)),
+                ) => u64::try_from(*value).ok().filter(|index| *index < length),
+                (
+                    CollectionExtent::Fixed(length),
+                    ExpressionKind::Integer(IntegerValue::Signed(value)),
+                ) => u64::try_from(*value).ok().filter(|index| *index < length),
+                _ => None,
+            }
+        } else {
+            None
         };
         let selector = continuing!(self.scalar(expression));
+        let slot = self.pending_collection_contracts.len();
+        self.pending_collection_contracts.push(contract.clone());
         Ok(Reached::Value(Step::Index {
             owner,
             element,
             selector,
             fixed,
+            collection_place,
+            contract: slot,
         }))
     }
 

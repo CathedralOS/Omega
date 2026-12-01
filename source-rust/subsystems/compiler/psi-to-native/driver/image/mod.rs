@@ -85,12 +85,15 @@ pub(crate) fn selected_physical_pipeline_failed(
         .map(|optimization| optimization.build_case_name())
         .collect::<Vec<_>>()
         .join("`, `");
-    vec![Diagnostic::error(format!(
-        "selected optimization{} `{names}` failed in the complete verified optimizer pipeline during selected/physical validation: {error}; no alternate compiler route was run and no output was installed",
-        if selections.as_slice().len() == 1 {
-            ""
-        } else {
-            "s"
-        },
-    ))]
+    vec![
+        Diagnostic::error(format!(
+            "selected optimization{} `{names}` failed in the complete verified optimizer pipeline during selected/physical validation: {error}; no alternate compiler route was run and no output was installed",
+            if selections.as_slice().len() == 1 {
+                ""
+            } else {
+                "s"
+            },
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::SelectedOptimizationFailed),
+    ]
 }

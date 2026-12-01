@@ -28,14 +28,17 @@ pub fn validate_task_activations(
     }
     let reach = scope.reach();
     if reach.layouts().target() != profile.target_name() {
-        return Err(vec![Diagnostic::error(
-            "task storage was admitted for a different target",
-        )]);
+        return Err(vec![
+            Diagnostic::error("task storage was admitted for a different target")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]);
     }
-    let geometry = reach
-        .layouts()
-        .geometry(artifact)
-        .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
+    let geometry = reach.layouts().geometry(artifact).map_err(|error| {
+        vec![
+            Diagnostic::error(error.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]
+    })?;
     let witnesses = module.execution.packages.abstract_witnesses();
     let storage = TaskStorage::new(
         geometry.declarations(),
@@ -86,9 +89,12 @@ fn check_plan(
         }
         terminal_psi::TerminalActivationOrigin::Caller(entry) => {
             if Some(*entry) != prepared {
-                return Err(vec![Diagnostic::error(
-                    "caller-funded activation demand differs from its reached preparation",
-                )]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "caller-funded activation demand differs from its reached preparation",
+                    )
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+                ]);
             }
         }
     }
@@ -138,16 +144,20 @@ fn identity_text(
     identities: &TerminalIdentityTable,
     identity: TerminalIdentityIndex,
 ) -> Result<&str, Vec<Diagnostic>> {
-    identities
-        .text(identity)
-        .ok_or_else(|| vec![Diagnostic::error("task demand has an unresolved identity")])
+    identities.text(identity).ok_or_else(|| {
+        vec![
+            Diagnostic::error("task demand has an unresolved identity")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]
+    })
 }
 
 fn nonzero(value: u64, subject: &str) -> Result<u64, Vec<Diagnostic>> {
     if value == 0 {
-        return Err(vec![Diagnostic::error(format!(
-            "normalized {subject} identity cannot be zero"
-        ))]);
+        return Err(vec![
+            Diagnostic::error(format!("normalized {subject} identity cannot be zero"))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]);
     }
     Ok(value)
 }
@@ -173,7 +183,10 @@ fn validate_alignment(alignment: u64, subject: &str) -> Result<(), TaskPlanDiagn
 }
 
 fn plan_diagnostic(error: TaskPlanDiagnostic) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(error.to_string())]
+    vec![
+        Diagnostic::error(error.to_string())
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+    ]
 }
 
 #[cfg(test)]

@@ -37,6 +37,7 @@ macro_rules! bundled_library_files {
             CoreProcessExit => "core/process_exit.omg",
             CoreProcessExitNative => "core/process_exit_native.omg",
             CoreProgramImage => "core/program_image.omg",
+            CoreProvider => "core/provider.omg",
             CoreReflect => "core/reflect/reflect.omg",
             CoreRelation => "core/relation.omg",
             CoreReply => "core/reply.omg",
@@ -120,6 +121,8 @@ pub enum BuildCompanionFile {
     SandboxStreams,
     /// `Launcher::run` asks the host to launch a checked program.
     BuildProgram,
+    /// Stock Build sandbox filesystem and delegated memory-view operations.
+    BuildFilesystem,
     /// `Datagram::send` uses the invocation's fixed network peer.
     SandboxDatagram,
     /// The installed system package's public filesystem operations.
@@ -127,9 +130,10 @@ pub enum BuildCompanionFile {
 }
 
 impl BuildCompanionFile {
-    pub const ALL: [Self; 4] = [
+    pub const ALL: [Self; 5] = [
         Self::SandboxStreams,
         Self::BuildProgram,
+        Self::BuildFilesystem,
         Self::SandboxDatagram,
         Self::SystemFilesystem,
     ];
@@ -138,7 +142,7 @@ impl BuildCompanionFile {
     pub const fn package_directory(self) -> &'static str {
         match self {
             Self::SandboxStreams | Self::SandboxDatagram => "core",
-            Self::BuildProgram => "build",
+            Self::BuildProgram | Self::BuildFilesystem => "build",
             Self::SystemFilesystem => "system",
         }
     }
@@ -148,6 +152,7 @@ impl BuildCompanionFile {
         match self {
             Self::SandboxStreams => "sandbox/streams.omg",
             Self::BuildProgram => "program.omg",
+            Self::BuildFilesystem => "filesystem.omg",
             Self::SandboxDatagram => "sandbox/datagram.omg",
             Self::SystemFilesystem => "filesystem.omg",
         }

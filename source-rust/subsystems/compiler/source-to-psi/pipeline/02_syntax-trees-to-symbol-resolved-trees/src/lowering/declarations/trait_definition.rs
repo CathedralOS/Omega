@@ -43,6 +43,21 @@ pub(crate) fn lower_trait_definition(
         &trait_definition.name,
         trait_definition.machines,
     )?;
+    let mut fields = HandleSpan::empty();
+    for field in syntax_trees.items.trait_fields(trait_definition.fields) {
+        let lowered = crate::lowering::data::lower_data_field(lowerer, syntax_trees, field)?;
+        lowerer
+            .symbol_resolved_trees
+            .tables
+            .declarations
+            .trait_fields
+            .append_to_span(&mut fields, lowered);
+    }
+    let requires_facts = crate::lowering::domain::lower_proof_facts(
+        lowerer,
+        syntax_trees,
+        trait_definition.requires_facts,
+    )?;
     let refines = trait_definition
         .refines
         .map(|base| lower_trait_requirement_node(lowerer, syntax_trees, base))
@@ -103,6 +118,9 @@ pub(crate) fn lower_trait_definition(
             conformance_bounds,
             requires,
             machines,
+            fields,
+            predicate_subject_symbol: SymbolHandle::invalid(),
+            requires_facts,
             refines,
             refinement_clauses,
         },

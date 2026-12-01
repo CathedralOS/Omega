@@ -33,15 +33,16 @@ pub(crate) fn observe(
     let identity = live
         .structural_observation_type(function, *source)
         .ok_or(LoweringError::unsupported_control_flow(function.machine))?;
-    let (tag_byte_offset, case_tag, runs, pointer_slots) = case_projection(
-        identity,
-        function
-            .structural_parameter(*source)
-            .or_else(|| function.block_structural_parameter(*source)),
-        path,
-        *case,
-        types,
-    )?;
+    let (tag_byte_offset, tag_byte_size, discriminant, case_tag, runs, pointer_slots) =
+        case_projection(
+            identity,
+            function
+                .structural_parameter(*source)
+                .or_else(|| function.block_structural_parameter(*source)),
+            path,
+            *case,
+            types,
+        )?;
     if result.scalar_type != ScalarType::Boolean {
         return Err(LoweringError::unsupported_control_flow(function.machine));
     }
@@ -58,6 +59,8 @@ pub(crate) fn observe(
         source: *source,
         path: path.clone(),
         tag_byte_offset,
+        tag_byte_size,
+        discriminant,
         case: *case,
         case_tag,
         indices,
@@ -146,6 +149,8 @@ fn case_projection(
 ) -> Result<
     (
         u32,
+        u8,
+        calling_conventions::SumDiscriminantEncoding,
         u32,
         Vec<crate::target_lowering::structural_layout::RuntimeIndex>,
         Vec<target_operations::TargetCasePointerSlot>,
@@ -183,6 +188,8 @@ fn case_projection(
     else {
         return Err(invalid());
     };
+    let layout = crate::target_lowering::structural_layout::structural_sum_layout(identity, types)?;
+    let tag_byte_size = u8::try_from(layout.tag_shape.byte_size).map_err(|_| invalid())?;
     let case_tag = cases
         .iter()
         .position(|candidate| candidate.id == case)
@@ -190,6 +197,8 @@ fn case_projection(
         .ok_or_else(invalid)?;
     Ok((
         tag_byte_offset,
+        tag_byte_size,
+        layout.discriminant,
         case_tag,
         projection.elements,
         pointer_slots,

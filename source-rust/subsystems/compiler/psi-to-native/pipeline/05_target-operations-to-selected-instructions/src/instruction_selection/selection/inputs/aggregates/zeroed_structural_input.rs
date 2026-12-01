@@ -141,7 +141,9 @@ pub(crate) fn storage(
                     return None;
                 }
                 let layout = case_layout(carrier, declarations)?;
-                if scalar_shape(*scalar_type)? != layout.tag_shape {
+                if layout.discriminant == calling_conventions::SumDiscriminantEncoding::Tagged
+                    && scalar_shape(*scalar_type)? != layout.tag_shape
+                {
                     return None;
                 }
                 (

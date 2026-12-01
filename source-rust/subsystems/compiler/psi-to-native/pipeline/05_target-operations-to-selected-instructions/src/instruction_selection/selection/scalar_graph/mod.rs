@@ -504,8 +504,7 @@ pub(crate) fn select_function(
             } else {
                 match &operation.kind {
                     LegalizedScalarInstructionKind::ProgramImageAddress { .. }
-                    | LegalizedScalarInstructionKind::SelectMachine { .. }
-                    | LegalizedScalarInstructionKind::SelectImplementation { .. } => {
+                    | LegalizedScalarInstructionKind::SelectMachine { .. } => {
                         let (reference, expected_type) = match &operation.kind {
                             LegalizedScalarInstructionKind::ProgramImageAddress { .. } => (
                                 selected_instructions::SelectedImageAddressReference::RetainedEntryStorageStart,
@@ -518,10 +517,6 @@ pub(crate) fn select_function(
                                 }
                                 (selected_instructions::SelectedImageAddressReference::MachineDescriptor { descriptor: *descriptor }, scalar_type.as_checking())
                             }
-                            LegalizedScalarInstructionKind::SelectImplementation { table } => (
-                                selected_instructions::SelectedImageAddressReference::ImplementationTable { table: *table },
-                                target_vocabulary::selector_carrier_type(),
-                            ),
                             _ => return Err(invalid()),
                         };
                         if scalar_type.as_checking() != expected_type {
@@ -539,6 +534,43 @@ pub(crate) fn select_function(
                             key,
                             &[output],
                             operation_provenance(operation, vec![result.value]),
+                        )?;
+                        output
+                    }
+                    LegalizedScalarInstructionKind::MachineAddress { machine } => {
+                        let expected_type = semantic_vocabulary::ScalarType::Integer(
+                            semantic_vocabulary::IntegerType::address(64).map_err(|_| invalid())?,
+                        );
+                        if scalar_type.as_checking() != expected_type {
+                            return Err(invalid());
+                        }
+                        let image =
+                            builder.register(result.value, result.definition_site, scalar_type)?;
+                        let address_key = builder
+                            .constraints
+                            .keys
+                            .byte_literal_image_address
+                            .ok_or_else(invalid)?;
+                        let load_key = builder.constraints.keys.load64.ok_or_else(invalid)?;
+                        let provenance = operation_provenance(operation, vec![result.value]);
+                        builder.emit(
+                            SelectedInstructionKind::ImageAddress {
+                                reference:
+                                    selected_instructions::SelectedImageAddressReference::NativeCodeLayout {
+                                        machine: *machine,
+                                    },
+                            },
+                            address_key,
+                            &[image],
+                            provenance.clone(),
+                        )?;
+                        let output =
+                            builder.register(result.value, result.definition_site, scalar_type)?;
+                        builder.emit(
+                            SelectedInstructionKind::Load64 { byte_offset: 0 },
+                            load_key,
+                            &[image, output],
+                            provenance,
                         )?;
                         output
                     }
@@ -1399,7 +1431,48 @@ impl Builder<'_> {
                 VirtualRegisterOrigin::EntryParameter { source_value, .. }
                 | VirtualRegisterOrigin::BlockParameter { source_value, .. }
                 | VirtualRegisterOrigin::InstructionResult { source_value, .. } => source_value,
-                _ => return Err(SelectedInstructionError::custody()),
+                VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. } => {
+                    let scalar_type = register.scalar_type;
+                    let class = register.class;
+                    let copy_id = SelectedInstructionId(
+                        self.instructions
+                            .len()
+                            .try_into()
+                            .map_err(|_| SelectedInstructionError::custody())?,
+                    );
+                    let output = VirtualRegisterId(
+                        self.registers
+                            .len()
+                            .try_into()
+                            .map_err(|_| SelectedInstructionError::custody())?,
+                    );
+                    self.registers.push(VirtualRegister {
+                        id: output,
+                        scalar_type,
+                        class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: copy_id,
+                            operand: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    });
+                    self.emit(
+                        SelectedInstructionKind::CopyI64,
+                        self.constraints.keys.copy_i64,
+                        &[input, output],
+                        provenance.clone(),
+                    )?;
+                    observed[position] = output;
+                    continue;
+                }
+                VirtualRegisterOrigin::ActivationOwner => {
+                    return Err(SelectedInstructionError::custody());
+                }
             };
             let site = register
                 .definition_site

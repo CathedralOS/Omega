@@ -174,7 +174,12 @@ pub fn admit_prepared_native_realization<'execution>(
         .context()
         .authorization()
         .require_artifact(artifact)
-        .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
+        .map_err(|error| {
+            vec![
+                Diagnostic::error(error.to_string())
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+            ]
+        })?;
     let executed_boundaries: BTreeSet<BoundaryMachineId> = input
         .plan()
         .boundary_machines
@@ -338,9 +343,10 @@ pub fn admit_prepared_native_realization<'execution>(
     input.retain_admitted_native_callbacks(providers.take_native_callbacks());
     let installed_interrupts = providers.take_installed_interrupts();
     if installed_interrupts.psi() != input.plan().psi {
-        return Err(vec![Diagnostic::error(
-            "installed interrupt entries belong to another Terminal program",
-        )]);
+        return Err(vec![
+            Diagnostic::error("installed interrupt entries belong to another Terminal program")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),
+        ]);
     }
     input.retain_admitted_installed_interrupts(installed_interrupts);
     Ok(AdmittedNativeRealization {

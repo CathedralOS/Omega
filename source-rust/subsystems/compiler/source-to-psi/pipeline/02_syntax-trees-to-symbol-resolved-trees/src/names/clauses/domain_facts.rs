@@ -290,6 +290,40 @@ pub(in crate::names) fn assign_domain_fact_symbols(
         ))
         .chain(variant_scopes)
     }));
+    proof_fact_scopes.extend(program.roots.traits.iter().filter_map(|definition| {
+        if definition.requires_facts.is_empty() {
+            return None;
+        }
+        let mut local_symbols = resolved_declarations(program)
+            .data_type_parameters
+            .span_or_empty(definition.type_parameters)
+            .iter()
+            .map(|parameter| (parameter.name.as_str().to_owned(), parameter.symbol))
+            .collect::<Vec<_>>();
+        local_symbols.extend(
+            resolved_declarations(program)
+                .trait_fields
+                .span_or_empty(definition.fields)
+                .iter()
+                .map(|field| (field.name.as_str().to_owned(), field.symbol)),
+        );
+        local_symbols.extend(
+            resolved_declarations(program)
+                .trait_machine_signatures
+                .span_or_empty(definition.machines)
+                .iter()
+                .map(|machine| (machine.name.as_str().to_owned(), machine.symbol)),
+        );
+        if definition.predicate_subject_symbol.is_valid() {
+            local_symbols.push(("self".to_owned(), definition.predicate_subject_symbol));
+        }
+        Some((
+            definition.requires_facts,
+            local_symbols,
+            Some(definition.type_parameters),
+            true,
+        ))
+    }));
     let domain_path_members = &program.tables.declarations.domain_path_members;
     let data_type_parameters = &program.tables.declarations.data_type_parameters;
     let child_type_references = &mut program.tables.declarations.child_type_references;
@@ -1061,6 +1095,14 @@ impl ProofExpressionContext<'_> {
                     path.head_symbol = head;
                     path.symbol = symbol;
                 }
+            }
+            ExpressionNode::RequirementBinding(binding) => {
+                self.assign(binding.machine);
+                crate::names::expressions::assign_requirement_binding_symbols(
+                    self.symbols,
+                    self.expression_table,
+                    expression,
+                );
             }
             ExpressionNode::Boolean(_)
             | ExpressionNode::Float(_)

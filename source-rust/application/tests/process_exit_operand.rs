@@ -162,3 +162,168 @@ machine main() reaches |process_exit|::ProcessExit { |process_exit|::ProcessExit
         assert!(!report.contains("Psi exit 0"), "{report}");
     }
 }
+
+/// Every hosted target emits a native image through the selected `system`
+/// `ProcessExit` provider.
+#[test]
+fn selected_process_exit_emits_native_images_for_every_hosted_target() {
+    let build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process_exit.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "exit_all_targets" };
+    let adapter: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 1] = [Build::service::<|process_exit|::ProcessExit>(builder)];
+    _ = |dependency|::add(builder, adapter, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    for target in [
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "windows_x86_64",
+        "windows_arm64",
+    ] {
+        let scratch = project::stage(
+            &format!("exit-target-{target}"),
+            &[("build.omg", build), ("main.omg", QUIT)],
+        );
+        let output = project::omega(scratch.path(), &["build", "--target", target, "build.omg"]);
+        let report = format!(
+            "{}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "target {target} failed to emit native ProcessExit image:\n{report}"
+        );
+        let expected_artifact = if target.starts_with("windows_") {
+            "omega-program.exe"
+        } else {
+            "omega-program"
+        };
+        assert!(
+            scratch
+                .path()
+                .join("build")
+                .join(expected_artifact)
+                .is_file(),
+            "target {target} did not publish {expected_artifact}:\n{report}"
+        );
+    }
+}
+
+/// Conditional exit abandons an outstanding linear value on the exit branch
+/// without requiring cleanup, while the returning branch must still consume it
+/// exactly once (`wiki/spec/language/process_exit.md#abandonment-and-survivors`).
+#[test]
+fn conditional_exit_abandons_linear_value_while_returning_branch_must_consume_it() {
+    let source = |flag: &str, consume_on_return: bool| {
+        let return_arm = if consume_on_return {
+            "consume(token);"
+        } else {
+            ""
+        };
+        format!(
+            r#"use {{omega}}/language/core/process_exit.omg;
+data Ticket [linear] {{ id: u32; }}
+machine consume(ticket: Ticket) {{ let {{ id }} = move ticket; let ignored: u32 = id; }}
+machine step(abort_now: bool, token: Ticket) reaches |process_exit|::ProcessExit {{
+    transition abort_now {{
+        true -> {{ |process_exit|::ProcessExit::exit_process(11); }},
+        false -> {{ {return_arm} }}
+    }}
+}}
+machine main() reaches |process_exit|::ProcessExit {{
+    let token: Ticket = Ticket {{ id: 1u32 }};
+    step({flag}, token);
+}}
+"#
+        )
+    };
+
+    // Positive twin 1: exit branch abandons `token` and ends with status 11 in both engines.
+    exits_with(11, run("exit-linear-abandon", &source("true", true)));
+
+    // Positive twin 2: returning branch consumes `token` and completes with status 0 in both engines.
+    exits_with(0, run("exit-linear-return", &source("false", true)));
+
+    // Negative twin: omitting consumption on the returning branch must be refused.
+    for (status, report) in run("exit-linear-leak", &source("false", false)) {
+        assert_ne!(
+            status,
+            Some(0),
+            "leaking linear value on returning branch must fail:\n{report}"
+        );
+    }
+}
+
+/// Omitting `ProcessExit` reach or Build service permission rejects the program,
+/// and automatic cleanup (`Drop`) cannot permit `ProcessExit`.
+#[test]
+fn missing_process_exit_reach_or_authority_and_cleanup_exit_reject() {
+    // Negative twin 1: calling ProcessExit::exit_process without `reaches |process_exit|::ProcessExit`.
+    let missing_reach = r#"use {omega}/language/core/process_exit.omg;
+machine main() reaches none { |process_exit|::ProcessExit::exit_process(9); }
+"#;
+    for (status, report) in run("exit-missing-reach", missing_reach) {
+        assert_ne!(
+            status,
+            Some(0),
+            "missing ProcessExit reach must reject:\n{report}"
+        );
+    }
+
+    // Negative twin 2: Build dependency without ProcessExit service permission rejects.
+    let unauthorized_build = r#"use main.omg as app;
+use {omega}/build/dependency.omg;
+machine build(builder: @mutable BuildPlan) {
+    builder.product = BuildProduct::Application { name: "exit_no_grant" };
+    let adapter: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let allowed: [BoundaryServiceReference; 0] = [];
+    _ = |dependency|::add(builder, adapter, @allowed[..]);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    for (status, report) in run_build("exit-no-grant", unauthorized_build, QUIT) {
+        assert_ne!(
+            status,
+            Some(0),
+            "dependency without ProcessExit grant must reject:\n{report}"
+        );
+    }
+
+    // Negative twin 3: automatic cleanup (`Drop`) cannot call `ProcessExit::exit_process`.
+    let cleanup_exit = r#"use {omega}/language/core/drop.omg;
+use {omega}/language/core/process_exit.omg;
+data Guard { id: u32; }
+GuardDrop satisfies |drop|::Drop<Guard> {
+    machine drop(value: Guard) reaches |process_exit|::ProcessExit {
+        let ignored: u32 = value.id;
+        |process_exit|::ProcessExit::exit_process(12);
+    }
+}
+machine main() reaches |process_exit|::ProcessExit {
+    let g: Guard = Guard { id: 1u32 };
+    let ignored: u32 = g.id;
+}
+"#;
+    for (status, report) in run("exit-in-drop", cleanup_exit) {
+        assert_ne!(
+            status,
+            Some(0),
+            "ProcessExit in Drop cleanup must reject:\n{report}"
+        );
+    }
+}

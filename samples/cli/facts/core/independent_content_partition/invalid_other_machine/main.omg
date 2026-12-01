@@ -5,9 +5,11 @@ use {omega}/language/core/content.omg;
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/nat.omg;
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/reflect/reflect.omg as reflect;
 data Region [linear] dropped by drop_region { base: u64; length: u64; }
-domain Region::First established by issue;
-domain Region::Second established by issue;
+domain Region::First access |layout|::IssuedBy<|reflect|::callable(issue)>;
+domain Region::Second access |layout|::IssuedBy<|reflect|::callable(issue)>;
 machine First::content(region: @Region) -> |content|::IntervalSet<|nat|::Nat>
 satisfies |content|::Content<Region, |content|::IntervalSet<|nat|::Nat>>::project {
     |content|::IntervalSet { start: embed(region.base) as |nat|::Nat,
@@ -38,11 +40,11 @@ ensures
         right: Region { base: base + requested, length: length - requested } as +First +Second }
 }
 data Relay {}
-machine Relay::forward(whole: Region in First & Second) -> Region in First & Second
+machine forward(whole: Region in First & Second) -> Region in First & Second
 requires whole.base == 10 && whole.length == 48
 ensures result.base == 10, result.length == 48
 { whole }
-machine exercise(select: bool) -> Parts { partition(Relay::forward(issue()), 16) }
+machine exercise(select: bool) -> Parts { partition(forward(issue()), 16) }
 
 machine inspect(parts: Parts) -> bool {
     let correct: bool = parts.left.base == 10 && parts.left.length == 16

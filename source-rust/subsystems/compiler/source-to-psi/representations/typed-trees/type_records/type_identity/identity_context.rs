@@ -1491,6 +1491,23 @@ pub(crate) fn normalize_index_expression(
             let Some(carriers) = binary.policy_operands else {
                 return substitution::rejected(context);
             };
+            let is_shift = matches!(
+                binary.operator,
+                crate::source_state::expression::BinaryOperator::ShiftLeft
+                    | crate::source_state::expression::BinaryOperator::ShiftRight
+            );
+            let supports_policy = is_shift
+                || matches!(
+                    binary.operator,
+                    crate::source_state::expression::BinaryOperator::Add
+                        | crate::source_state::expression::BinaryOperator::Subtract
+                        | crate::source_state::expression::BinaryOperator::Multiply
+                        | crate::source_state::expression::BinaryOperator::Divide
+                        | crate::source_state::expression::BinaryOperator::Modulo
+                );
+            if !supports_policy || (!is_shift && carriers[0] != carriers[1]) {
+                return substitution::rejected(context);
+            }
             let policy = atom(Label::Domain, binary.policy.name());
             compound(
                 operator,

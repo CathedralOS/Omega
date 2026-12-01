@@ -86,10 +86,15 @@ pub fn open_check_subjects<'a>(
             for member in &roster.members {
                 let relative = Path::new(member.as_str());
                 let describe = |reason: String| {
-                    vec![Diagnostic::error(format!(
-                        "workspace member `{}`: {reason}",
-                        member.as_str()
-                    ))]
+                    vec![
+                        Diagnostic::error(format!(
+                            "workspace member `{}`: {reason}",
+                            member.as_str()
+                        ))
+                        .with_refusal_kind(
+                            diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                        ),
+                    ]
                 };
                 let captured = catalog
                     .source_capture()
@@ -132,20 +137,30 @@ pub fn open_check_subjects<'a>(
             .and_then(|opened| match opened {
                 OpenedRoot::Product(product, Some(name)) => {
                     if let Some(previous) = names.insert(name.clone(), member.clone()) {
-                        Err(vec![Diagnostic::error(format!(
-                            "duplicate declared name `{}` for workspace members `{}` and `{}`",
-                            name.as_str(),
-                            previous.as_str(),
-                            member.as_str()
-                        ))])
+                        Err(vec![
+                            Diagnostic::error(format!(
+                                "duplicate declared name `{}` for workspace members `{}` and `{}`",
+                                name.as_str(),
+                                previous.as_str(),
+                                member.as_str()
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                            ),
+                        ])
                     } else {
                         Ok(product)
                     }
                 }
-                _ => Err(vec![Diagnostic::error(format!(
-                    "workspace member `{}` must return a named package or application",
-                    member.as_str()
-                ))]),
+                _ => Err(vec![
+                    Diagnostic::error(format!(
+                        "workspace member `{}` must return a named package or application",
+                        member.as_str()
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::PackageRefusalKind::ProjectConfigurationInvalid,
+                    ),
+                ]),
             });
             CheckSubject { entry, products }
         })

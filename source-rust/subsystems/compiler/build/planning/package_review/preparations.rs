@@ -65,7 +65,12 @@ impl ReviewedPreparation {
                 .declaration
                 .source()
                 .logical_filename()
-                .map_err(|message| vec![Diagnostic::error(message)])?,
+                .map_err(|message| {
+                    vec![
+                        Diagnostic::error(message)
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                    ]
+                })?,
             callable: selected.callable_identity.clone(),
             successor: successor.clone(),
             observation: stage

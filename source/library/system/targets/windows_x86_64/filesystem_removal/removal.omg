@@ -14,6 +14,7 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 // the first native error while releasing the remaining private handles once.
 
 machine windows_remove_tree(path: @[u8] in |paths|::Path) -> i32
+blocks? terminates?
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration {
     let root: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? |removal|::windows_removal_open_root(path);
     transition (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 { true -> blocks? inspect(root), false -> failed() }
@@ -21,7 +22,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
         |removal_completion|::windows_removal_status(|removal_completion|::windows_removal_error(|win_io|::WindowsFilesystemIo::c_get_last_error()))
     }
     machine inspect(root: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent) -> i32
-    requires (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? {
+    requires (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? terminates? {
         let information: |attrs|::WindowsRemovalAttributes = blocks? |attrs|::windows_removal_attributes(root);
         transition information {
             |attrs|::WindowsRemovalAttributes::Error { code } -> blocks? refuse(root, code),
@@ -29,7 +30,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
         }
     }
     machine kind(root: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, attributes: u32) -> i32
-    requires (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? {
+    requires (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? terminates? {
         transition (attributes & 16) != 0 && (attributes & 1024) == 0 {
             true -> blocks? walk(root),
             false -> blocks? refuse(root, 267)
@@ -41,7 +42,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
         |removal_completion|::windows_removal_status(failure)
     }
     machine walk(root: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent) -> i32
-    requires (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? {
+    requires (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? terminates? {
         let code: u32 = blocks? |removal_traversal|::windows_removal_walk(root);
         |removal_completion|::windows_removal_status(code)
     }

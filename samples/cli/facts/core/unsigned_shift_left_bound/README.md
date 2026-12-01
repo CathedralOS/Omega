@@ -63,7 +63,7 @@ reject with that fragment (9/9).
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `8bfead69f1114e37831c300710f126ca`.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for logical left shift (`<<`) bounds. Specifically, logical left shift on a bounded unsigned `u64` value (`25u64 << 2`) establishes the exact post-shift interval (`100u64`), discharging exact subtraction `shifted - 100u64` directly across all nine language places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 - **Obligations accounted for across the 8 specification and lowering layers:**

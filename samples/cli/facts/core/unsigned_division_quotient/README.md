@@ -1,6 +1,6 @@
 # Unsigned Division Quotient
 
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 
 ## Governing requirement
 
@@ -42,7 +42,7 @@ omega --check samples/cli/facts/unsigned_division_quotient/<place>/invalid/main.
 ## Requirements and Evidence
 
 Owning requirement: `wiki/spec/language/numeric_values.md#division-and-remainder` and `wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals`.
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 This row establishes that unsigned integer division (`400u64 / 4u64`) produces an exact quotient (`100u64`) whose static bounds preserve across all nine places and discharge exact subtraction `quotient - 100u64` without underflow.
 
 - **Establishment:** Constructing and evaluating the unsigned integer division `400u64 / 4u64` satisfies `ExactDivisionDefined` with non-zero unsigned divisor `4u64 >= 1u64`, proving the quotient is representable and exact `100u64` from checking through proof admission without requiring any post-hoc caller equality guard (`transition x == 100`). Helper machines verify postcondition `ensures result >= 100 && result <= 100` or preconditions `requires quotient >= 100 && quotient <= 100`, which directly prove that exact subtraction `quotient - 100u64` cannot underflow `u64`.

@@ -75,6 +75,8 @@ pub(in crate::read) fn walk<'a, E>(
             | ExpressionKind::RequireValueIndices { .. }
             | ExpressionKind::ShortCircuit { .. }
             | ExpressionKind::NativeBorrow { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
+            | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::Call { .. } => return Ok(place),
         }
     }
@@ -184,6 +186,12 @@ mod tests {
                 field: 0,
             })),
             index: Box::new(expression(ExpressionKind::Slot(9))),
+            contract: Box::new(crate::body::CollectionContract {
+                primitive: language_core::sealed_intrinsics::CollectionPrimitive::ReadArray,
+                requires: Vec::new(),
+                ensures: Vec::new(),
+                extent: None,
+            }),
         });
         let place = expression(ExpressionKind::Payload {
             base: Box::new(expression(ExpressionKind::SavedSubject(capture))),

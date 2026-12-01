@@ -31,7 +31,7 @@ use cli_spec.omg as cspec;
 
 // --- Helper: Build a minimal 1-machine, 1-block, 1-op PsiModule returning `ret_val` ---
 
-machine build_tiny_psi_mod(m: @mutable |psi|::PsiModule, ret_val: u64) {
+machine build_tiny_psi_mod(m: @mutable |psi|::PsiModule, ret_val: u64) terminates? {
     |psi|::reset_psi_module(m);
     m.entry_machine_id = 1;
     m.machine_count = 1;
@@ -63,17 +63,17 @@ machine build_tiny_psi_mod(m: @mutable |psi|::PsiModule, ret_val: u64) {
 
 // --- Helper: Encode 32-byte Digest32 to lowercase 64-byte hex ---
 
-machine digest_to_hex64(d: |pkey|::Digest32, out: @mutable [u8; 64]) {
+machine digest_to_hex64(d: |pkey|::Digest32, out: @mutable [u8; 64]) terminates? {
     walk(d, out, 0);
     machine hex_ch(n: u8) -> u8
-    requires n < 16 {
+    requires n < 16 terminates? {
         transition n < 10 { true -> (48 + n), _ -> (87 + n) }
     }
-    machine walk(d: |pkey|::Digest32, out: @mutable [u8; 64], i: u64) {
+    machine walk(d: |pkey|::Digest32, out: @mutable [u8; 64], i: u64) terminates? {
         transition i < 32 { true -> step(d, out, i), _ -> {} }
     }
     machine step(d: |pkey|::Digest32, out: @mutable [u8; 64], i: u64)
-    requires i < 32 {
+    requires i < 32 terminates? {
         let b: u8 = d.bytes[i];
         out[i * 2]     = hex_ch((b >> 4) & 15);
         out[i * 2 + 1] = hex_ch(b & 15);
@@ -83,7 +83,7 @@ machine digest_to_hex64(d: |pkey|::Digest32, out: @mutable [u8; 64]) {
 
 // --- G1: Linear Memory & Extent Split/Merge ---
 
-machine test_g1_linear_mem_and_extents(mem: @mutable |pmem|::PsiMemArena) -> bool {
+machine test_g1_linear_mem_and_extents(mem: @mutable |pmem|::PsiMemArena) -> bool terminates? {
     |pmem|::reset_psi_mem_arena(mem);
     let root: u64 = |pmem|::psi_mem_issue_root(mem, 64, |pmem|::EXT_PERM_RWF);
 
@@ -151,7 +151,7 @@ machine test_g1_linear_mem_and_extents(mem: @mutable |pmem|::PsiMemArena) -> boo
 
 // --- G2: Cross-Frame Refs/Borrows & Record/Slice/Case Ops ---
 
-machine test_g2_refs_records_slices_cases(mem: @mutable |pmem|::PsiMemArena) -> bool {
+machine test_g2_refs_records_slices_cases(mem: @mutable |pmem|::PsiMemArena) -> bool terminates? {
     |pmem|::reset_psi_mem_arena(mem);
     let ext: u64 = |pmem|::psi_mem_issue_root(mem, 128, |pmem|::EXT_PERM_RWF);
 
@@ -205,7 +205,7 @@ machine test_g2_refs_records_slices_cases(mem: @mutable |pmem|::PsiMemArena) -> 
 
 // --- G3: Component Byte & Scalar Loans (`PsiLoanScope`) ---
 
-machine test_g3_component_loans(mem: @mutable |pmem|::PsiMemArena) -> bool {
+machine test_g3_component_loans(mem: @mutable |pmem|::PsiMemArena) -> bool terminates? {
     |pmem|::reset_psi_mem_arena(mem);
     let ext: u64 = |pmem|::psi_mem_issue_root(mem, 64, |pmem|::EXT_PERM_RWF);
 
@@ -244,7 +244,7 @@ machine test_g3_component_loans(mem: @mutable |pmem|::PsiMemArena) -> bool {
 
 // --- G4: Runtime Storage-Access Authorization (`psi_authorize_field_access`) ---
 
-machine test_g4_storage_access_auth(mem: @mutable |pmem|::PsiMemArena) -> bool {
+machine test_g4_storage_access_auth(mem: @mutable |pmem|::PsiMemArena) -> bool terminates? {
     |pmem|::reset_psi_mem_arena(mem);
     let rw_ext: u64 = |pmem|::psi_mem_issue_root(mem, 64, |pmem|::EXT_PERM_RWF);
     let ro_ext: u64 = |pmem|::psi_mem_issue_root(mem, 32, |pmem|::EXT_PERM_READ);
@@ -285,7 +285,7 @@ machine test_g4_storage_access_auth(mem: @mutable |pmem|::PsiMemArena) -> bool {
 
 // --- G5: Cooperative Suspension (`ParkOccurrence` + `psi_exec_resume_parked`) ---
 
-machine test_g5_park_and_resume(mem: @mutable |pmem|::PsiMemArena) -> bool {
+machine test_g5_park_and_resume(mem: @mutable |pmem|::PsiMemArena) -> bool terminates? {
     |pmem|::reset_psi_mem_arena(mem);
     let occ1: |pmem|::ParkOccurrence = |pmem|::ParkOccurrence { namespace: 77, visit: 3 };
     let occ_bad_ns: |pmem|::ParkOccurrence = |pmem|::ParkOccurrence { namespace: 78, visit: 3 };
@@ -321,7 +321,7 @@ machine test_g5_park_and_resume(mem: @mutable |pmem|::PsiMemArena) -> bool {
 
 // --- G6: Host Services (`PsiHostEnv`: Console, Clock, VFS, Env, Alloc, IEEE-754 FMA/Classify) ---
 
-machine test_g6_host_services(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv) -> bool {
+machine test_g6_host_services(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv) -> bool terminates? {
     |pmem|::reset_psi_mem_arena(mem);
     |phost|::reset_psi_host_env(host, |phost|::HOST_CAP_ALL);
     host.stdout_limit = 8;
@@ -404,7 +404,7 @@ machine test_g6_host_services(mem: @mutable |pmem|::PsiMemArena, host: @mutable 
 
 // --- G7: `omega psi inspect` + `TerminalTraceV1` SHA-256 Observation Profile ---
 
-machine test_g7_psi_inspect_and_profile(av: @mutable |cspec|::CliArgv) -> bool {
+machine test_g7_psi_inspect_and_profile(av: @mutable |cspec|::CliArgv) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     build_tiny_psi_mod(@mutable pm, 42);
 
@@ -451,7 +451,7 @@ machine test_g7_psi_inspect_and_profile(av: @mutable |cspec|::CliArgv) -> bool {
 
 // --- G8: `omega source parse/rewrite` & `omega packages` ---
 
-machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool {
+machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool terminates? {
     let mutable ts: |lex|::TokenStream;
     let mutable prog: |arena|::ProgramArena;
 
@@ -532,7 +532,7 @@ machine test_g8_source_and_packages(av: @mutable |cspec|::CliArgv) -> bool {
 
 // --- G9: Saved `.psi` Trust/Containment & `omega run` Batch Case Runner ---
 
-machine test_g9_saved_psi_trust_and_batch_run(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> bool {
+machine test_g9_saved_psi_trust_and_batch_run(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> bool terminates? {
     |pmem|::reset_psi_mem_arena(mem);
     let mutable pm: |psi|::PsiModule;
     let mutable exec_st: |psi|::PsiExecState;
@@ -613,7 +613,7 @@ machine test_g9_saved_psi_trust_and_batch_run(mem: @mutable |pmem|::PsiMemArena,
 
 // --- G10: Compile-Control, Build-Grant Flags & Exact `0/1/2/3/64` Exit Codes ---
 
-machine test_g10_compile_control_and_grants(av: @mutable |cspec|::CliArgv) -> bool {
+machine test_g10_compile_control_and_grants(av: @mutable |cspec|::CliArgv) -> bool terminates? {
     // Positive: `omega build --floor-only --verify --timings --disable-optimization --compare-tests --report-file r.json --allow Network --network-peer 127.0.0.1:9000 --network-max-datagram 512 --allow ProgramLaunch --program git /usr/bin/git --program-read /in --program-write /out --program-timeout 5000 build.omg`
     |cspec|::argv_reset(av);
     let a0: [u8; 5]  = "build";
@@ -715,36 +715,36 @@ machine test_g10_compile_control_and_grants(av: @mutable |cspec|::CliArgv) -> bo
 // --- Public Layer 20 Diagnostic Entry Point (returns 0 on 10/10 pass, or 1..10 failing group) ---
 // Allocates `PsiMemArena` (~20 KiB), `PsiHostEnv` (~11.5 KiB), and `CliArgv` (~2.2 KiB) strictly in this leaf frame.
 
-public machine run_all_diag() -> u64 {
+public machine run_all_diag() -> u64 terminates? {
     let mutable mem: |pmem|::PsiMemArena;
     let mutable host: |phost|::PsiHostEnv;
     let mutable av: |cspec|::CliArgv;
     transition test_g1_linear_mem_and_extents(@mutable mem) { true -> g2(@mutable mem, @mutable host, @mutable av), _ -> 1 }
-    machine g2(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 {
+    machine g2(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g2_refs_records_slices_cases(mem) { true -> g3(mem, host, av), _ -> 2 }
     }
-    machine g3(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 {
+    machine g3(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g3_component_loans(mem) { true -> g4(mem, host, av), _ -> 3 }
     }
-    machine g4(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 {
+    machine g4(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g4_storage_access_auth(mem) { true -> g5(mem, host, av), _ -> 4 }
     }
-    machine g5(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 {
+    machine g5(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g5_park_and_resume(mem) { true -> g6(mem, host, av), _ -> 5 }
     }
-    machine g6(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 {
+    machine g6(mem: @mutable |pmem|::PsiMemArena, host: @mutable |phost|::PsiHostEnv, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g6_host_services(mem, host) { true -> g7(mem, av), _ -> 6 }
     }
-    machine g7(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> u64 {
+    machine g7(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g7_psi_inspect_and_profile(av) { true -> g8(mem, av), _ -> 7 }
     }
-    machine g8(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> u64 {
+    machine g8(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g8_source_and_packages(av) { true -> g9(mem, av), _ -> 8 }
     }
-    machine g9(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> u64 {
+    machine g9(mem: @mutable |pmem|::PsiMemArena, av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g9_saved_psi_trust_and_batch_run(mem, av) { true -> g10(av), _ -> 9 }
     }
-    machine g10(av: @mutable |cspec|::CliArgv) -> u64 {
+    machine g10(av: @mutable |cspec|::CliArgv) -> u64 terminates? {
         transition test_g10_compile_control_and_grants(av) { true -> 0, _ -> 10 }
     }
 }

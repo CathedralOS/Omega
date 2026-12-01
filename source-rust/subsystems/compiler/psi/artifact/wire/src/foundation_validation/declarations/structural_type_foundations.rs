@@ -70,6 +70,16 @@ pub(crate) fn validate_catalog_type_shape(
     if declaration.owns_linear_claim && declaration.multiplicity != StructuralMultiplicity::Linear {
         return malformed("an intrinsic claim requires declared linear multiplicity");
     }
+    if declaration.has_erased_lifetimes
+        && !matches!(
+            declaration.shape,
+            StructuralTypeShape::Record { .. }
+                | StructuralTypeShape::Sum { .. }
+                | StructuralTypeShape::Mixed { .. }
+        )
+    {
+        return malformed("erased lifetime custody requires a record, sum, or mixed declaration");
+    }
     if let Some(restriction) = &declaration.scalar_restriction {
         let StructuralTypeShape::PrimitiveScalar(carrier) = declaration.shape else {
             return malformed("scalar restriction requires a primitive declaration");
@@ -469,6 +479,7 @@ mod authored_storage_envelope_tests {
                 no_code_affine_cleanup: false,
                 multiplicity: terminal_psi::StructuralMultiplicity::Affine,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 id: scalar_type,
@@ -525,6 +536,7 @@ mod authored_storage_envelope_tests {
                 no_code_affine_cleanup: false,
                 multiplicity: terminal_psi::StructuralMultiplicity::Affine,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 id: element,
@@ -544,6 +556,7 @@ mod authored_storage_envelope_tests {
                 no_code_affine_cleanup: false,
                 multiplicity: terminal_psi::StructuralMultiplicity::Affine,
                 descriptor_cleanup: false,
+                has_erased_lifetimes: false,
                 nominal_cleanup: None,
                 scalar_restriction: None,
                 id: array,

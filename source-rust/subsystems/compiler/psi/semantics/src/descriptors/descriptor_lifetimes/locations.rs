@@ -900,6 +900,7 @@ mod tests {
             owns_linear_claim: false,
             no_code_affine_cleanup: true,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             quotient_carrier: None,
             scalar_restriction: None,

@@ -45,10 +45,15 @@ pub(crate) fn admit_runtime(
 ) -> Result<native_artifact::AdmittedRuntimeProgram, Vec<Diagnostic>> {
     let prepared = inputs::prepare(&retained, request)?;
     match produce(prepared, ExecutionEngine::Psi, &Default::default())? {
-        Produced::Runtime(plan, components) => {
-            native_artifact::AdmittedRuntimeProgram::finish(retained, plan, components)
-                .map_err(|reason| vec![Diagnostic::error(reason)])
-        }
+        Produced::Runtime(plan, components) => native_artifact::AdmittedRuntimeProgram::finish(
+            retained, plan, components,
+        )
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::RuntimeProvisionFailed),
+            ]
+        }),
         Produced::Image(..) => unreachable!("runtime admission emitted an image"),
     }
 }
@@ -91,9 +96,12 @@ fn produce(
             .admit_native_emission(artifact, execution.scope().reach().machines())?;
     }
     if contained && (!exports.is_empty() || !request.suppliers.is_empty()) {
-        return Err(vec![Diagnostic::error(
-            "a program admitted for contained interpretation cannot call components",
-        )]);
+        return Err(vec![
+            Diagnostic::error(
+                "a program admitted for contained interpretation cannot call components",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ContainedEmissionForbidden),
+        ]);
     }
     let mut components = image::components::Emission {
         clock,
@@ -159,9 +167,10 @@ fn produce(
     )?;
     if engine == ExecutionEngine::Psi {
         let provisions = realization.runtime_provisions.ok_or_else(|| {
-            vec![Diagnostic::error(
-                "runtime admission requires a checked program entry",
-            )]
+            vec![
+                Diagnostic::error("runtime admission requires a checked program entry")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::EntryRootMissing),
+            ]
         })?;
         // Foreign adapters are native code; a contained program gets none.
         let provisions = if contained {
@@ -177,10 +186,12 @@ fn produce(
     }
     // Past runtime admission every stage reuses the artifact's checked
     // judgments to optimize and emit native code, so it needs producer trust.
-    retained
-        .authorization()
-        .authorized()
-        .map_err(|reason| vec![Diagnostic::error(reason.to_string())])?;
+    retained.authorization().authorized().map_err(|reason| {
+        vec![
+            Diagnostic::error(reason.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProducerAuthorizationRequired),
+        ]
+    })?;
     let planning = image::plan_callables::NativeProgramPlanningRequest {
         clock,
         proposal,
@@ -236,9 +247,10 @@ fn admit_realization<'execution>(
     let entry = proposal
         .program_entry()
         .ok_or_else(|| {
-            vec![Diagnostic::error(
-                "executable admission requires a ProgramEntry root",
-            )]
+            vec![
+                Diagnostic::error("executable admission requires a ProgramEntry root")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::EntryRootMissing),
+            ]
         })?
         .as_settlement();
     let entry_settlement = artifact_lowering::lower(artifact_lowering::ExecutableEntryAdmission {
@@ -270,7 +282,12 @@ fn admit_realization<'execution>(
             )
         })
         .transpose()
-        .map_err(|message| vec![Diagnostic::error(message)])?
+        .map_err(|message| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::RuntimeProvisionFailed),
+            ]
+        })?
         .map(|plan| {
             plan.with_private_entry_ram(input.private_entry_ram().to_vec())
                 .with_target_provider_proposals(proposal.target_provider_proposals().to_vec())

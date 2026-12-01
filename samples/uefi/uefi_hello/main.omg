@@ -83,12 +83,12 @@ public UefiHelloPhysicalEntry satisfies |firmware|::UefiPhysicalEntry {
 machine entry(
     image: |storage|::Extent in |storage|::Extent::Granted,
     initial_storage: |storage|::Extent in |storage|::Extent::Granted
-) {
+) terminates? {
     transition { _ -> retain(image, initial_storage) }
     machine retain(
         image: |storage|::Extent in |storage|::Extent::Granted,
         initial_storage: |storage|::Extent in |storage|::Extent::Granted
-    ) {
+    ) terminates? {
         transition { _ -> retain(image, initial_storage) }
     }
 }

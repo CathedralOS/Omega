@@ -527,6 +527,40 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
                 self.finish_index(syntax_trees, site, range, input)
             }
             Frame::Group => {
+                if input.at_contextual("satisfies") {
+                    let start_span = syntax_trees.expressions.source_span(value);
+                    let after_satisfies = input.take_contextual("satisfies")?;
+                    let ((trait_name, trait_lifetime_arguments, trait_arguments), rest) =
+                        crate::contracts::conformance::parse_conformance_trait_application(
+                            syntax_trees,
+                            after_satisfies,
+                        )?;
+                    if !rest.at_punctuation(PunctuationKind::ColonColon) {
+                        return Err(rest.error_here(format!(
+                            "requirement binding requires `::requirement` after `{}`",
+                            trait_name.as_str(syntax_trees),
+                        )));
+                    }
+                    let rest = rest.take_punctuation(PunctuationKind::ColonColon, "::")?;
+                    let (requirement, rest) = rest.take_identifier()?;
+                    let input = rest.take_punctuation(PunctuationKind::RightParen, ")")?;
+                    let binding =
+                        syntax_trees
+                            .expressions
+                            .insert(ExpressionNode::RequirementBinding(
+                                syntax_trees::expression::TableRequirementBinding {
+                                    machine: value,
+                                    trait_name,
+                                    trait_lifetime_arguments,
+                                    trait_arguments,
+                                    requirement,
+                                },
+                            ));
+                    syntax_trees
+                        .expressions
+                        .set_source_span(binding, start_span);
+                    return Ok(Step::Value(binding, input));
+                }
                 let input = input.take_punctuation(PunctuationKind::RightParen, ")")?;
                 Ok(Step::Value(value, input))
             }
@@ -1668,19 +1702,14 @@ fn push_destructure_field(
     member: Identifier,
     action: MatchFieldAction,
 ) -> Result<(), ParseError> {
-    let component = if member.as_str(syntax_trees) == "case" {
-        if matches!(action, MatchFieldAction::Equal(_)) {
-            return Err(field_start.error_here(
-                "the case component is bound with `case as name` or waived with `case as _`",
-            ));
-        }
-        language_core::PatternComponent::Case
-    } else {
-        language_core::PatternComponent::Fields
-    };
+    if member.as_str(syntax_trees) == "case" {
+        return Err(field_start.error_here(
+            "the `case` pattern selector is retired; hold the sum in a record field and match that field instead",
+        ));
+    }
     state.fields.push(TableMatchField {
         member,
-        component,
+        component: language_core::PatternComponent::Fields,
         selector: language_core::PatternSelector::Name,
         action,
     });

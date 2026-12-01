@@ -4,7 +4,7 @@
 `omega::language::core::float_operations`. A copy of an `f64` is not this fact.
 The values are 212.0 and 2.0, so the comparison is false.
 
-Owning task: **OPERATOR-BOUNDARY-CALLS**. This folder is the system-free witness.
+This folder is the system-free witness for the declared `f64` comparison route.
 
 Every place copies that fact sentence and the same operation: the program
 compares the two `f64` values 212.0 and 2.0 with `==` and reaches `done()`
@@ -102,10 +102,8 @@ structural moves.
 
 - **Owning contract:** [numeric values](../../../../../wiki/spec/language/numeric_values.md),
   [boundary applications](../../../../../wiki/spec/terminal-psi/boundary_calls.md#operator-applications-and-physical-children)
-- **Parent outcome:** OPERATOR-BOUNDARY-CALLS (`TASKS.md`). This witness
-  discharges the declared `f64` equality route without the float-operations
-  import, across all nine transport places. It does not close the rest of that
-  item.
+- **Scope:** This witness discharges the declared `f64` equality route without
+  the float-operations import, across all nine transport places.
 
 1. **Establishment:** The comparison itself establishes the observed truth: the
    selected `== Float::equal(left: f64, right: f64)` declaration carries
@@ -154,13 +152,12 @@ structural moves.
 
 Native execution on the four authored hosted targets: this host pins
 `macos_x86_64`, and `omega run --target` is compile-publication only, so it
-supplies no runtime claim. The rest of OPERATOR-BOUNDARY-CALLS is untouched
-here — the system-dependent `pending/arithmetic/float_computation_no_route` matrix
-still does not execute, and the float/receiver signature, recovered
-specialized-operator, directed fused-multiply-add, receiver-bearing
-requirement, and checked-interpreter multi-satisfier frontiers remain. No place
-in this row refused, so this row needed no compiler repair and changed nothing
-in `omega-rust/`.
+supplies no runtime claim. The system-dependent
+`pending/arithmetic/float_computation_no_route` matrix still does not execute,
+and the float/receiver signature, recovered specialized-operator, directed
+fused-multiply-add, receiver-bearing requirement, and checked-interpreter
+multi-satisfier frontiers remain. No place in this row refused, so this row
+needed no compiler repair and changed nothing in `omega-rust/`.
 
 ## Build-owned target-body migration
 
@@ -174,7 +171,7 @@ Linux x86-64 native and Terminal Psi agreement for the positive and source
 rejection for the twin; the other hosted targets keep their authored rows,
 unexecuted here.
 
-## Token-machine identity regression (TERMINAL-BUILD-SEED)
+## Token-machine identity regression
 
 At fixed base `bc2c778d57d90b75587d484a6a882ad2cecac9a4`, the optimized
 producer refuses the existing local place with `Terminal boundary application

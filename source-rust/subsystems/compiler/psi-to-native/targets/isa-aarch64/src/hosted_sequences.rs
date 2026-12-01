@@ -21,7 +21,8 @@ fn read_byte_home_address(
     {
         return Err(Diagnostic::error(format!(
             "{host} AArch64 read-byte home is not a word-aligned tag and payload"
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
     Ok(read_byte_payload_address(payload_byte_offset))
 }
@@ -79,11 +80,15 @@ pub fn encode_linux_write_line_literal(
         .len()
         .checked_add(1)
         .and_then(|len| u64::try_from(len).ok())
-        .ok_or_else(|| Diagnostic::error("Linux AArch64 write_line literal is too large"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("Linux AArch64 write_line literal is too large")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
+        })?;
     if payload_len >= (1 << 20) {
         return Err(Diagnostic::error(
             "Linux AArch64 write_line literal exceeds the PC-relative carrier",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
     let mut bytes = Vec::new();
     let adr_offset = bytes.len();
@@ -113,12 +118,15 @@ pub fn encode_linux_write_line_literal(
     }
     let after_data = bytes.len();
 
-    let adr_distance = i32::try_from(data_offset as i128 - adr_offset as i128)
-        .map_err(|_| Diagnostic::error("Linux AArch64 write_line ADR is out of range"))?;
+    let adr_distance = i32::try_from(data_offset as i128 - adr_offset as i128).map_err(|_| {
+        Diagnostic::error("Linux AArch64 write_line ADR is out of range")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed)
+    })?;
     if !(-(1 << 20)..(1 << 20)).contains(&adr_distance) {
-        return Err(Diagnostic::error(
-            "Linux AArch64 write_line ADR is out of range",
-        ));
+        return Err(
+            Diagnostic::error("Linux AArch64 write_line ADR is out of range")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed),
+        );
     }
     let immediate = adr_distance as u32 & 0x1f_ffff;
     let adr = 0x1000_0000 | ((immediate & 0x3) << 29) | (((immediate >> 2) & 0x7ffff) << 5) | 1;
@@ -182,7 +190,8 @@ fn encode_compare_x_immediate(register: u8, value: u32) -> Result<[u8; 4], Diagn
     if value > 4095 {
         return Err(Diagnostic::error(format!(
             "AArch64 MVP encoder cannot compare value `{value}` yet"
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
     Ok(instruction(
         0xF100001F | (value << 10) | (u32::from(register) << 5),
@@ -247,7 +256,8 @@ fn checked_instruction_distance(
     if byte_distance % 4 != 0 {
         return Err(Diagnostic::error(format!(
             "AArch64 {instruction_name} target is not instruction aligned: {byte_distance} byte(s)"
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
     let distance = byte_distance / 4;
     let min = -(1isize << (immediate_bits - 1));
@@ -255,7 +265,8 @@ fn checked_instruction_distance(
     if distance < min || distance > max {
         return Err(Diagnostic::error(format!(
             "AArch64 {instruction_name} target is out of range: {distance} instruction(s)"
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSequenceEncodingFailed));
     }
     Ok(distance)
 }

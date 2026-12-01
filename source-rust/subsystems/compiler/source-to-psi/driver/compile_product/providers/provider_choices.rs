@@ -20,7 +20,9 @@ use provider_choice_inputs::{ProviderSelection, ProviderSelectionSubject, Target
 use std::sync::Arc;
 use symbols::SymbolHandle;
 
-use lowered_source_publication::provider_selections::ProviderSelectionInput;
+use lowered_source_publication::provider_selections::{
+    ProviderSchemaInput, ProviderSelectionInput,
+};
 
 type Slot = ((u32, u32), Option<String>);
 type Provider = ((u32, u32), Option<String>);
@@ -129,7 +131,7 @@ pub(in super::super) fn prepare_export(
     }
     Ok(ProviderSelectionInput {
         use_as: lowered_source_publication::provider_selections::ProviderUse::Export,
-        schema: scope.environment(),
+        schema: ProviderSchemaInput::BoundaryTrait(scope.environment()),
         provider: provider.symbol,
         provider_application,
     })
@@ -148,12 +150,41 @@ fn shares_source_receiver(left: &[String], right: &[String]) -> bool {
     left.iter().any(|left_row| right.contains(left_row))
 }
 
+fn has_calling_policy(
+    source: &FrozenTypedTrees,
+    schema: &TraitApplicationEnvironment,
+) -> Result<bool, Vec<Diagnostic>> {
+    let scope = schema.scope(source).ok_or_else(|| {
+        diagnostic(
+            DriverRefusalKind::ProviderSelectionInvalid,
+            "provider schema scope became stale",
+        )
+    })?;
+    let scopes = projection::inherited_scopes(source, scope).map_err(|error| vec![error])?;
+    Ok(scopes.iter().any(|inherited| {
+        inherited.declaration.is_boundary
+            && source
+                .boundary_signatures()
+                .calling()
+                .requests()
+                .any(|request| request.boundary == inherited.declaration.symbol)
+    }))
+}
+
+enum SourceSubjectKind {
+    Trait,
+    OperatorFamily(Vec<SymbolHandle>),
+    StandaloneRequirement(SymbolHandle),
+}
+
 struct SourceDeclaration<'a> {
     source: &'a ProviderSelection,
+    kind: SourceSubjectKind,
     slot: (u32, u32),
     application: Option<String>,
     target: Option<String>,
     provider: Provider,
+    provider_symbol: SymbolHandle,
 }
 impl SourceDeclaration<'_> {
     fn slots(&self, available: &[Slot]) -> Vec<Slot> {
@@ -175,6 +206,55 @@ impl SourceDeclaration<'_> {
     }
 }
 
+fn validate_operand_application(
+    typed: &TypedTrees,
+    identity: &provider_choice_inputs::ProviderSelectionIdentity,
+    role: crate::declaration_selection::ProductOperandRole,
+) -> Result<(), Vec<Diagnostic>> {
+    if identity.applied {
+        if !typed
+            .product_operand_applications
+            .is_valid(provider_choice_inputs::source_application(
+                identity.application,
+            ))
+        {
+            return Err(diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
+                "provider policy lost its exact complete static application",
+            ));
+        }
+        let retained =
+            typed
+                .product_operand_applications
+                .get(provider_choice_inputs::source_application(
+                    identity.application,
+                ));
+        let actual = typed
+            .product_operand_application_identity(provider_choice_inputs::source_application(
+                identity.application,
+            ))
+            .map_err(|reason| diagnostic(DriverRefusalKind::ProviderSelectionInvalid, reason))?;
+        if retained.role != Some(role)
+            || retained.declaration != identity.symbol
+            || retained.argument.symbol != identity.symbol
+            || actual.is_none()
+            || actual != identity.application_identity
+            || retained.scope.scope(typed).is_none()
+        {
+            return Err(diagnostic(
+                DriverRefusalKind::ProviderSelectionInvalid,
+                "provider policy changed its retained declaration or complete static application",
+            ));
+        }
+    } else if identity.application.is_valid() || identity.application_identity.is_some() {
+        return Err(diagnostic(
+            DriverRefusalKind::ProviderSelectionInvalid,
+            "bare provider policy retains conflicting application metadata",
+        ));
+    }
+    Ok(())
+}
+
 fn declaration<'a>(
     typed: &TypedTrees,
     source: &'a ProviderSelection,
@@ -190,17 +270,135 @@ fn declaration<'a>(
             "provider default changed its exact source target",
         ));
     }
-    let subject = match &source.subject {
-        ProviderSelectionSubject::BoundaryTrait(subject) => subject,
-        ProviderSelectionSubject::BoundaryRequirement(_) => {
-            return Err(diagnostic(
-                DriverRefusalKind::ProviderSelectionInvalid,
-                "source provider choice needs its exact standalone-requirement record projection",
-            ));
+    if !typed
+        .symbols
+        .symbols()
+        .nodes()
+        .is_valid(source.provider_type.symbol)
+    {
+        return Err(diagnostic(
+            DriverRefusalKind::ProviderSelectionInvalid,
+            "provider policy retains a missing or stale source declaration",
+        ));
+    }
+    validate_operand_application(
+        typed,
+        &source.provider_type,
+        crate::declaration_selection::ProductOperandRole::Provider,
+    )?;
+    let provider = typed.implementation_value_head(source.provider_type.symbol);
+    if typed.conformance_by_symbol(provider).is_none() {
+        return Err(diagnostic(
+            DriverRefusalKind::ProviderNotNamedImplementation,
+            "provider position is not a complete named implementation record",
+        ));
+    }
+    let target = retained_target.or(authored_target).map(str::to_owned);
+    let provider_key = (
+        key(provider),
+        source.provider_type.application_identity.clone(),
+    );
+    match &source.subject {
+        ProviderSelectionSubject::BoundaryTrait(subject) => {
+            if !typed.symbols.symbols().nodes().is_valid(subject.symbol) {
+                return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    "provider policy retains a missing or stale source declaration",
+                ));
+            }
+            if !typed
+                .trait_definition_by_symbol(subject.symbol)
+                .is_some_and(|owner| owner.is_boundary)
+            {
+                return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    "provider selection subject is not its exact boundary schema",
+                ));
+            }
+            validate_operand_application(
+                typed,
+                subject,
+                crate::declaration_selection::ProductOperandRole::BoundarySubject,
+            )?;
+            Ok(SourceDeclaration {
+                source,
+                kind: SourceSubjectKind::Trait,
+                slot: key(subject.symbol),
+                application: subject.application_identity.clone(),
+                target,
+                provider: provider_key,
+                provider_symbol: provider,
+            })
+        }
+        ProviderSelectionSubject::BoundaryRequirement(subject) => {
+            if !typed.symbols.symbols().nodes().is_valid(subject.symbol) {
+                return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    "provider policy retains a missing or stale source declaration",
+                ));
+            }
+            if !typed
+                .machine_by_symbol(subject.symbol)
+                .is_some_and(|machine| {
+                    !machine.body_is_present
+                        && machine.supply_mode
+                            == source_declarations::MachineSupplyMode::TopLevelRequirement
+                })
+            {
+                return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    "source provider choice needs an admitted standalone boundary requirement",
+                ));
+            }
+            validate_operand_application(
+                typed,
+                subject,
+                crate::declaration_selection::ProductOperandRole::BoundarySubject,
+            )?;
+            let supply = crate::source_state::trait_definition::Supply {
+                slot: subject.symbol,
+                provider,
+            };
+            supply
+                .realization(typed, subject.symbol)
+                .map_err(|reason| {
+                    diagnostic(
+                        DriverRefusalKind::ProviderCoverageIncomplete,
+                        format!(
+                            "provider `{}` cannot cover boundary requirement `{}`: {reason}",
+                            source.provider_type.authored_path, subject.authored_path,
+                        ),
+                    )
+                })?;
+            Ok(SourceDeclaration {
+                source,
+                kind: SourceSubjectKind::StandaloneRequirement(subject.symbol),
+                slot: key(subject.symbol),
+                application: subject.application_identity.clone(),
+                target,
+                provider: provider_key,
+                provider_symbol: provider,
+            })
         }
         ProviderSelectionSubject::BoundaryOperatorFamily(family) => {
-            let provider = typed.implementation_value_head(source.provider_type.symbol);
+            let Some(first) = family.coordinates().first() else {
+                return Err(diagnostic(
+                    DriverRefusalKind::ProviderSelectionInvalid,
+                    "boundary-operator family selection has no overload coordinates",
+                ));
+            };
+            let mut coordinates = Vec::with_capacity(family.coordinates().len());
             for coordinate in family.coordinates() {
+                if !typed.symbols.symbols().nodes().is_valid(coordinate.symbol)
+                    || !typed
+                        .operator_definition_by_symbol(coordinate.symbol)
+                        .is_some_and(|operator| operator.is_boundary)
+                {
+                    return Err(diagnostic(
+                        DriverRefusalKind::ProviderSelectionInvalid,
+                        "boundary-operator family retains a missing or non-boundary coordinate",
+                    ));
+                }
                 let supply = crate::source_state::trait_definition::Supply {
                     slot: coordinate.symbol,
                     provider,
@@ -216,98 +414,19 @@ fn declaration<'a>(
                         ),
                     )
                 })?;
+                coordinates.push(coordinate.symbol);
             }
-            return Err(diagnostic(
-                DriverRefusalKind::ProviderSelectionInvalid,
-                "source provider choice needs its exact boundary-operator record projection",
-            ));
-        }
-    };
-    for symbol in [subject.symbol, source.provider_type.symbol] {
-        if !typed.symbols.symbols().nodes().is_valid(symbol) {
-            return Err(diagnostic(
-                DriverRefusalKind::ProviderSelectionInvalid,
-                "provider policy retains a missing or stale source declaration",
-            ));
+            Ok(SourceDeclaration {
+                source,
+                kind: SourceSubjectKind::OperatorFamily(coordinates),
+                slot: key(first.symbol),
+                application: Some(family.canonical_path.clone()),
+                target,
+                provider: provider_key,
+                provider_symbol: provider,
+            })
         }
     }
-    if !typed
-        .trait_definition_by_symbol(subject.symbol)
-        .is_some_and(|owner| owner.is_boundary)
-    {
-        return Err(diagnostic(
-            DriverRefusalKind::ProviderSelectionInvalid,
-            "provider selection subject is not its exact boundary schema",
-        ));
-    }
-    for (identity, role) in [
-        (
-            subject,
-            crate::declaration_selection::ProductOperandRole::BoundarySubject,
-        ),
-        (
-            &source.provider_type,
-            crate::declaration_selection::ProductOperandRole::Provider,
-        ),
-    ] {
-        if identity.applied {
-            if !typed.product_operand_applications.is_valid(
-                provider_choice_inputs::source_application(identity.application),
-            ) {
-                return Err(diagnostic(
-                    DriverRefusalKind::ProviderSelectionInvalid,
-                    "provider policy lost its exact complete static application",
-                ));
-            }
-            let retained =
-                typed
-                    .product_operand_applications
-                    .get(provider_choice_inputs::source_application(
-                        identity.application,
-                    ));
-            let actual = typed
-                .product_operand_application_identity(provider_choice_inputs::source_application(
-                    identity.application,
-                ))
-                .map_err(|reason| {
-                    diagnostic(DriverRefusalKind::ProviderSelectionInvalid, reason)
-                })?;
-            if retained.role != Some(role)
-                || retained.declaration != identity.symbol
-                || retained.argument.symbol != identity.symbol
-                || actual.is_none()
-                || actual != identity.application_identity
-                || retained.scope.scope(typed).is_none()
-            {
-                return Err(diagnostic(
-                    DriverRefusalKind::ProviderSelectionInvalid,
-                    "provider policy changed its retained declaration or complete static application",
-                ));
-            }
-        } else if identity.application.is_valid() || identity.application_identity.is_some() {
-            return Err(diagnostic(
-                DriverRefusalKind::ProviderSelectionInvalid,
-                "bare provider policy retains conflicting application metadata",
-            ));
-        }
-    }
-    let provider = typed.implementation_value_head(source.provider_type.symbol);
-    if typed.conformance_by_symbol(provider).is_none() {
-        return Err(diagnostic(
-            DriverRefusalKind::ProviderNotNamedImplementation,
-            "provider position is not a complete named implementation record",
-        ));
-    }
-    Ok(SourceDeclaration {
-        source,
-        slot: key(subject.symbol),
-        application: subject.application_identity.clone(),
-        target: retained_target.or(authored_target).map(str::to_owned),
-        provider: (
-            key(provider),
-            source.provider_type.application_identity.clone(),
-        ),
-    })
 }
 
 pub fn prepare_with_source_defaults(
@@ -358,6 +477,7 @@ pub(crate) fn prepare_in_scope(
     let mut subjects = defaults
         .iter()
         .chain(&overrides)
+        .filter(|row| matches!(row.kind, SourceSubjectKind::Trait))
         .map(|row| row.slot)
         .collect::<Vec<_>>();
     subjects.sort_unstable();
@@ -566,6 +686,53 @@ pub(crate) fn prepare_in_scope(
                         "canonical provider supply lost its source declaration",
                     )
                 })?;
+            match &origin.kind {
+                SourceSubjectKind::OperatorFamily(coordinates) => {
+                    let provider_application = origin.source.provider_type.applied.then(|| {
+                        provider_choice_inputs::source_application(
+                            origin.source.provider_type.application,
+                        )
+                    });
+                    for &coordinate in coordinates {
+                        selections.push(ProviderSelectionInput {
+                            use_as:
+                                lowered_source_publication::provider_selections::ProviderUse::Selection {
+                                    target: target.to_owned(),
+                                    composition_mode: origin.source.composition_mode,
+                                },
+                            schema: ProviderSchemaInput::BoundaryOperator(coordinate),
+                            provider: origin.provider_symbol,
+                            provider_application,
+                        });
+                    }
+                    if !origin.source.provider_type.applied {
+                        roots.push(origin.provider_symbol);
+                    }
+                    continue;
+                }
+                SourceSubjectKind::StandaloneRequirement(requirement) => {
+                    let provider_application = origin.source.provider_type.applied.then(|| {
+                        provider_choice_inputs::source_application(
+                            origin.source.provider_type.application,
+                        )
+                    });
+                    selections.push(ProviderSelectionInput {
+                        use_as:
+                            lowered_source_publication::provider_selections::ProviderUse::Selection {
+                                target: target.to_owned(),
+                                composition_mode: origin.source.composition_mode,
+                            },
+                        schema: ProviderSchemaInput::BoundaryRequirement(*requirement),
+                        provider: origin.provider_symbol,
+                        provider_application,
+                    });
+                    if !origin.source.provider_type.applied {
+                        roots.push(origin.provider_symbol);
+                    }
+                    continue;
+                }
+                SourceSubjectKind::Trait => {}
+            }
             if !available.contains(&slot) {
                 return Err(diagnostic(
                     DriverRefusalKind::ProviderSelectionInvalid,
@@ -599,10 +766,14 @@ pub(crate) fn prepare_in_scope(
                         &previous.boundary_receivers,
                         &candidate.boundary_receivers,
                     )
+                    && !has_calling_policy(source, &previous.scope)?
+                    && !has_calling_policy(source, &candidate.scope)?
                 {
                     return Err(diagnostic(
-                        DriverRefusalKind::ProviderSelectionInvalid,
-                        "source provider choices with a shared receiver need their owner-bound calling application comparison",
+                        DriverRefusalKind::ConflictingProviders,
+                        format!(
+                            "conflicting providers on target `{target}`: selected slots share an inherited boundary receiver under the default calling convention",
+                        ),
                     ));
                 }
             }
@@ -612,7 +783,7 @@ pub(crate) fn prepare_in_scope(
                     target: target.to_owned(),
                     composition_mode: origin.source.composition_mode,
                 },
-                schema: candidate.scope.clone(),
+                schema: ProviderSchemaInput::BoundaryTrait(candidate.scope.clone()),
                 provider: candidate.provider,
                 provider_application: origin.source.provider_type.applied.then(|| {
                     provider_choice_inputs::source_application(

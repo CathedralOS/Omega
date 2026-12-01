@@ -830,8 +830,7 @@ fn build_dead_tail_cutoff(
                 record(&mut touches, arg.place, block.id, ordinal);
             }
             if (operation.declared_invocation().is_some()
-                || operation.kind.callable_invocation().is_some()
-                || matches!(operation.kind, OperationKind::CallDynamic { .. }))
+                || operation.kind.callable_invocation().is_some())
                 && operation.result.as_structural().is_some_and(|result| {
                     terminal_psi::structural_type_has_borrowed_storage_by(
                         |id| module.structural_type(id),

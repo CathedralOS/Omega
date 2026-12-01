@@ -528,6 +528,7 @@ pub(crate) fn declare<'a, 'b>(
             multiplicity: record.multiplicity,
             no_code_affine_cleanup: no_code,
             descriptor_cleanup,
+            has_erased_lifetimes: record.has_erased_lifetimes,
             nominal_cleanup,
             shape,
             scalar_restriction: None,
@@ -909,6 +910,7 @@ fn append_scalar_type(
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         shape: StructuralTypeShape::PrimitiveScalar(scalar_type),
         scalar_restriction: None,
@@ -932,6 +934,7 @@ fn statement_homes<'b>(
         Statement::Observe { value, .. }
         | Statement::Bind { value, .. }
         | Statement::Decompose { subject: value }
+        | Statement::ProveCase { subject: value, .. }
         | Statement::Evaluate {
             expression: value, ..
         } => expression_homes(value, slots, homes),
@@ -1038,6 +1041,8 @@ fn expression_homes<'b>(
         | ExpressionKind::ScalarApplication { .. }
         | ExpressionKind::ByteLiteral(_)
         | ExpressionKind::MachineValue { .. }
+        | ExpressionKind::NativeCodeLayout { .. }
+        | ExpressionKind::MachineAddress { .. }
         | ExpressionKind::Zero
         | ExpressionKind::Boolean(_)
         | ExpressionKind::Slot(_) => {}
@@ -1079,7 +1084,9 @@ fn expression_homes<'b>(
                 expression_homes(element, slots, homes);
             }
         }
-        ExpressionKind::CollectionSubslice { base, start, end } => {
+        ExpressionKind::CollectionSubslice {
+            base, start, end, ..
+        } => {
             for operand in std::iter::once(base.as_ref())
                 .chain(start.as_deref())
                 .chain(end.as_deref())
@@ -1087,7 +1094,8 @@ fn expression_homes<'b>(
                 expression_homes(operand, slots, homes);
             }
         }
-        ExpressionKind::Index { base, index } | ExpressionKind::ByteElement { base, index, .. } => {
+        ExpressionKind::Index { base, index, .. }
+        | ExpressionKind::ByteElement { base, index, .. } => {
             expression_homes(base, slots, homes);
             expression_homes(index, slots, homes);
         }

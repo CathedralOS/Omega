@@ -1,25 +1,21 @@
+use {omega}/build/filesystem.omg as fs;
 use main.omg as app;
 
-machine build(plan: @mutable BuildPlan) crashes Trap {
+machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     plan.product = BuildProduct::Application { name: "captured_source_generated_constant" };
     Build::artifact_only(plan);
     transition |app|::entry() == 73u32 {
-        true -> publish(plan),
+        true -> blocks? publish(plan),
         false -> wrong()
     }
-    machine wrong() { crash Trap; }
-    machine publish(plan: @mutable BuildPlan) {
-        let path: BuildPath = BuildSource::resolve(@plan.source, "generated.omg");
-        let reader: i32 = BuildSource::open(@plan.source, path, 0);
+    machine wrong() crashes Trap { crash Trap; }
+    machine publish(plan: @mutable BuildPlan) blocks? {
         let mutable bytes: [u8; 31];
-        _ = BuildSource::read(@plan.source, reader, @mutable bytes[..], 31);
-        _ = BuildSource::close(@plan.source, reader);
-        let obligation: RequiredOutput = BuildOutput::require(@mutable plan.output, "generated.omg");
-        let file: BuildPath = BuildOutput::resolve(@plan.output, "generated.omg");
-        let writer: i32 = BuildOutput::create(@mutable plan.output, file, 0);
-        _ = BuildOutput::write(@mutable plan.output, writer, @bytes[..]);
-        _ = BuildOutput::close(@mutable plan.output, writer);
-        let completion: OutputCompletion = BuildOutput::complete(@mutable plan.output, obligation, file);
+        _ = blocks? |fs|::read_all("generated.omg", @mutable bytes[..], 31u64);
+        let obligation: RequiredOutput = Build::require_artifact(plan, "generated.omg");
+        let file: BuildPath = Build::output_path(plan, "generated.omg");
+        _ = blocks? |fs|::write_all("generated.omg", @bytes[..]);
+        let completion: OutputCompletion = Build::complete_artifact(plan, obligation, file);
         settle(plan, completion);
     }
 }
@@ -31,6 +27,6 @@ machine settle(builder: @mutable BuildPlan, completion: OutputCompletion) {
     }
     machine sealed(builder: @mutable BuildPlan) {}
     machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        BuildOutput::fail(@mutable builder.output, obligation, "generated source did not seal");
+        Build::fail_artifact(builder, obligation, "generated source did not seal");
     }
 }

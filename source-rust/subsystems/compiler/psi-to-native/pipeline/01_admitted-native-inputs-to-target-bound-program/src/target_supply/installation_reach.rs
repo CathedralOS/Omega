@@ -18,7 +18,12 @@ pub(super) fn resolve_installation_reach(
     installation_requirements: &[BoundaryMachineId],
     selected: build_providers::selections::SelectedProviderPlanFacts,
 ) -> Result<build_providers::selections::SelectedProviderPlanFacts, Vec<Diagnostic>> {
-    let fail = |reason: String| vec![Diagnostic::error(reason)];
+    let fail = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+        ]
+    };
     if installation_requirements.is_empty() {
         return if module
             .interfaces

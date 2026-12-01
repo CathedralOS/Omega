@@ -139,7 +139,19 @@ impl Field<language_core::sealed_intrinsics::HostedOperation> for HostedOperatio
 
 use language_core::sealed_intrinsics::{ActivationOperation, RunPartitionOperation};
 wire_enum! {
-    ActivationOp: ActivationOperation, "activation control operation" { 0 => Park, 2 => Prepare, 3 => StepFixed, 4 => Resume }
+    ActivationOp: ActivationOperation, "activation control operation" {
+        0 => Park,
+        2 => Prepare,
+        3 => StepFixed,
+        4 => Resume,
+        5 => ParkShared,
+        6 => ParkMutable,
+        7 => OpenLease,
+        8 => LeaseGet,
+        9 => LeaseGetMutable,
+        10 => ResumeLease,
+        11 => StepFixedProgress,
+    }
     RunPartitionOp: RunPartitionOperation, "run partition operation" { 0 => Split, 1 => Merge }
     Execution: CheckedBoundaryExecution, "checked boundary execution" {
         0 => Provider,

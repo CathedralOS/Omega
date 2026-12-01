@@ -339,7 +339,7 @@ impl LegalizedScalarInstruction {
                 indices.iter().for_each(|index| visit(index.operand.value))
             }
             LegalizedScalarInstructionKind::ProgramImageAddress { .. }
-            | LegalizedScalarInstructionKind::SelectImplementation { .. }
+            | LegalizedScalarInstructionKind::MachineAddress { .. }
             | LegalizedScalarInstructionKind::SelectMachine { .. }
             | LegalizedScalarInstructionKind::PackedIntegerUnary { .. }
             | LegalizedScalarInstructionKind::PackedIntegerBinary { .. }
@@ -588,6 +588,9 @@ pub enum LegalizedScalarInstructionKind {
     ProgramImageAddress {
         boundary: semantic_vocabulary::BoundaryMachineId,
     },
+    MachineAddress {
+        machine: semantic_vocabulary::MachineId,
+    },
     ObserveStorageLocation {
         query: terminal_psi::StorageLocationQuery,
         source: semantic_vocabulary::PlaceId,
@@ -644,9 +647,6 @@ pub enum LegalizedScalarInstructionKind {
     },
     AtomicFence {
         ordering: terminal_psi::FenceOrdering,
-    },
-    SelectImplementation {
-        table: u32,
     },
     SelectMachine {
         descriptor: semantic_vocabulary::MachineDescriptorId,
@@ -854,6 +854,8 @@ pub enum LegalizedScalarInstructionKind {
         case: semantic_vocabulary::StructuralCaseId,
         case_tag: u32,
         tag_byte_offset: u32,
+        tag_byte_size: u8,
+        discriminant: calling_conventions::SumDiscriminantEncoding,
         indices: Vec<LegalizedRuntimeIndexOperand>,
         /// Pointer words the target membership row already recorded.
         pointer_slots: Vec<target_vocabulary::TargetCasePointerSlot>,
@@ -1153,7 +1155,7 @@ impl LegalizedScalarInstructionKind {
             Self::ReleaseActivationClaim { .. }
             | Self::InstallStaticInterrupt { .. }
             | Self::ProgramImageAddress { .. }
-            | Self::SelectImplementation { .. }
+            | Self::MachineAddress { .. }
             | Self::SelectMachine { .. }
             | Self::FloatResultPolicy { .. }
             | Self::PortWrite { .. }

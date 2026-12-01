@@ -25,7 +25,12 @@ struct PublishedApplicationInputs<'a, Publisher> {
 fn prepare_published_application<Publisher>(
     inputs: PublishedApplicationInputs<'_, Publisher>,
 ) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
-    let refuse = |reason: String| vec![Diagnostic::error(reason)];
+    let refuse = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]
+    };
     let execution = inputs.execution;
     let original = execution.published_authorization();
     let artifact = execution
@@ -206,7 +211,12 @@ fn add_component_calling(
     let application = crate::calling_policy_plans::component_calling_application(
         &program, profile, boundary, calling,
     )
-    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]
+    })?;
     if !calling.contains(&application) {
         calling.push(application);
     }
@@ -222,9 +232,10 @@ pub fn bind_component_export<Publisher>(
 ) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
     let artifact = execution.published_authorization().shared_artifact();
     if selected.provider() != artifact.view().identity() {
-        return Err(vec![Diagnostic::error(
-            "component export belongs to another supplier publication",
-        )]);
+        return Err(vec![
+            Diagnostic::error("component export belongs to another supplier publication")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]);
     }
     let entry = terminal_psi::TargetMachineCallable::Machine(selected.candidate());
     let root = artifact
@@ -234,9 +245,10 @@ pub fn bind_component_export<Publisher>(
         .proof_scope
         .callable_declaration(entry)
         .ok_or_else(|| {
-            vec![Diagnostic::error(
-                "component export lacks its checked declaration",
-            )]
+            vec![
+                Diagnostic::error("component export lacks its checked declaration")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+            ]
         })?;
     project_root(
         execution,
@@ -256,7 +268,12 @@ fn project_root<Publisher>(
     settings: NativeApplicationSettings<'_>,
     exclusions: &[build_model::behavior_exclusions::PublishedBehaviorExclusion],
 ) -> Result<(RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy), Vec<Diagnostic>> {
-    let refuse = |reason: String| vec![Diagnostic::error(reason)];
+    let refuse = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]
+    };
     let realization = execution.realization();
     let declarations = realization.provider_declarations();
     let original = execution.published_authorization();
@@ -310,7 +327,12 @@ fn project_root<Publisher>(
                 &callback.calling_owner_application,
                 &calling,
             )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+                ]
+            })?;
             if !calling.contains(&application) {
                 calling.push(application);
             }
@@ -435,8 +457,12 @@ pub(crate) fn bind_published_application<Publisher>(
     (RetainedTerminalArtifact, TerminalAuthorityPermissionPolicy),
     crate::TargetPreparationError,
 > {
-    let refuse =
-        |reason: String| crate::TargetPreparationError::from(vec![Diagnostic::error(reason)]);
+    let refuse = |reason: String| {
+        crate::TargetPreparationError::from(vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ])
+    };
     let provider_demand::ProviderDemandInputs::Target { origins, .. } = admitted.inputs() else {
         return Err(refuse(
             "native application preparation requires a target-scoped provider demand".into(),

@@ -387,6 +387,8 @@ pub(super) fn encode_prepare(
         layout.reply_destination,
         layout.reply_type,
         layout.reply_size,
+        layout.lease_payload,
+        layout.lease_tag,
     ] {
         str_u64(&mut out, 31, 0, offset)?; // xzr
     }
@@ -426,6 +428,8 @@ pub(super) fn encode_park(layout: FixedControlLayout) -> Result<Vec<u8>, Adapter
     str_u64(&mut out, 1, 0, layout.reply_destination)?;
     str_u64(&mut out, 2, 0, layout.reply_type)?;
     str_u64(&mut out, 3, 0, layout.reply_size)?;
+    str_u64(&mut out, 31, 0, layout.lease_payload)?;
+    str_u64(&mut out, 31, 0, layout.lease_tag)?;
     set_phase(&mut out, 0, layout, Phase::Parked)?;
     context(&mut out, 0, layout, layout.worker_context, false)?;
     context(&mut out, 0, layout, layout.caller_context, true)?;
@@ -456,6 +460,9 @@ pub(super) fn encode_resume(layout: FixedControlLayout) -> Result<Vec<u8>, Adapt
     cmp_reg(&mut out, 9, 3);
     mismatch.push(out.len());
     emit(&mut out, 0x5400_0000 | COND_NE);
+    ldr_u64(&mut out, 9, 0, layout.lease_tag)?;
+    mismatch.push(out.len());
+    emit(&mut out, 0xb500_0009); // cbnz x9, mismatch
 
     set_phase(&mut out, 0, layout, Phase::Ready)?;
     ldr_u64(&mut out, 12, 0, layout.reply_destination)?;
@@ -481,6 +488,133 @@ pub(super) fn encode_resume(layout: FixedControlLayout) -> Result<Vec<u8>, Adapt
     }
     mov_imm64(&mut out, 0, 0);
     emit(&mut out, 0xd65f_03c0); // ret
+    Ok(out)
+}
+
+pub(super) fn encode_park_lease(
+    layout: FixedControlLayout,
+    lease_tag: u64,
+) -> Result<Vec<u8>, AdapterEncodingError> {
+    // x0 = publication, x1 = reply_dst, x2 = payload_ptr, x3 = reply_type, x4 = reply_size; x19 = owner.
+    let mut out = Vec::new();
+    mov_reg(&mut out, 10, 0); // x10 = publication
+    mov_reg(&mut out, 0, 19); // x0 = owner
+    expect_phase(&mut out, 0, layout, Phase::Running)?;
+    str_u64(&mut out, 10, 0, layout.pending_publication)?;
+    str_u64(&mut out, 1, 0, layout.reply_destination)?;
+    str_u64(&mut out, 2, 0, layout.lease_payload)?;
+    str_u64(&mut out, 3, 0, layout.reply_type)?;
+    str_u64(&mut out, 4, 0, layout.reply_size)?;
+    mov_imm64(&mut out, 11, lease_tag);
+    str_u64(&mut out, 11, 0, layout.lease_tag)?;
+    set_phase(&mut out, 0, layout, Phase::Parked)?;
+    context(&mut out, 0, layout, layout.worker_context, false)?;
+    context(&mut out, 0, layout, layout.caller_context, true)?;
+    mov_imm64(&mut out, 0, 1); // x0 = 1 (Parked)
+    emit(&mut out, 0xd65f_03c0); // ret
+    Ok(out)
+}
+
+pub(super) fn encode_open_lease(
+    layout: FixedControlLayout,
+) -> Result<Vec<u8>, AdapterEncodingError> {
+    // x0 = owner, x1 = permit_anchor, x2 = reply_type, x3 = lease_tag.
+    let mut out = Vec::new();
+    let mut mismatch = Vec::new();
+    mismatch.push(out.len());
+    emit(&mut out, 0xb400_0000); // cbz x0, mismatch
+    mismatch.push(out.len());
+    emit(&mut out, 0xb400_0001); // cbz x1, mismatch
+    ldrb_u8(&mut out, 9, 0, layout.phase)?;
+    cmp_imm12(&mut out, 9, u32::from(Phase::Parked as u8));
+    mismatch.push(out.len());
+    emit(&mut out, 0x5400_0000 | COND_NE);
+    ldr_u64(&mut out, 9, 0, layout.pending_publication)?;
+    cmp_reg(&mut out, 9, 1);
+    mismatch.push(out.len());
+    emit(&mut out, 0x5400_0000 | COND_NE);
+    ldr_u64(&mut out, 9, 0, layout.reply_type)?;
+    cmp_reg(&mut out, 9, 2);
+    mismatch.push(out.len());
+    emit(&mut out, 0x5400_0000 | COND_NE);
+    ldr_u64(&mut out, 9, 0, layout.lease_tag)?;
+    cmp_reg(&mut out, 9, 3);
+    mismatch.push(out.len());
+    emit(&mut out, 0x5400_0000 | COND_NE);
+
+    set_phase(&mut out, 0, layout, Phase::Leased)?;
+    mov_imm64(&mut out, 0, 1);
+    emit(&mut out, 0xd65f_03c0); // ret
+
+    let failure = out.len();
+    for site in mismatch {
+        patch_branch19(&mut out, site, failure)?;
+    }
+    mov_imm64(&mut out, 0, 0);
+    emit(&mut out, 0xd65f_03c0); // ret
+    Ok(out)
+}
+
+pub(super) fn encode_lease_get(
+    layout: FixedControlLayout,
+) -> Result<Vec<u8>, AdapterEncodingError> {
+    // x0 = &lease (pointer to 8-byte SuspensionLease handle).
+    let mut out = Vec::new();
+    ldr_u64(&mut out, 0, 0, 0)?; // x0 = ctrl
+    expect_phase(&mut out, 0, layout, Phase::Leased)?;
+    ldr_u64(&mut out, 0, 0, layout.lease_payload)?;
+    emit(&mut out, 0xd65f_03c0); // ret
+    Ok(out)
+}
+
+pub(super) fn encode_resume_lease(
+    layout: FixedControlLayout,
+) -> Result<Vec<u8>, AdapterEncodingError> {
+    // x0 = owner, x1 = reply_ptr, x2 = reply_size, x3 = reply_type, x4 = lease_tag.
+    let mut out = Vec::new();
+    expect_phase(&mut out, 0, layout, Phase::Leased)?;
+    let mut traps = Vec::new();
+    ldr_u64(&mut out, 9, 0, layout.reply_type)?;
+    cmp_reg(&mut out, 9, 3);
+    traps.push(out.len());
+    emit(&mut out, 0x5400_0000 | COND_NE);
+    ldr_u64(&mut out, 9, 0, layout.reply_size)?;
+    cmp_reg(&mut out, 9, 2);
+    traps.push(out.len());
+    emit(&mut out, 0x5400_0000 | COND_NE);
+    ldr_u64(&mut out, 9, 0, layout.lease_tag)?;
+    cmp_reg(&mut out, 9, 4);
+    traps.push(out.len());
+    emit(&mut out, 0x5400_0000 | COND_NE);
+
+    set_phase(&mut out, 0, layout, Phase::Ready)?;
+    ldr_u64(&mut out, 12, 0, layout.reply_destination)?;
+    for offset in [
+        layout.pending_publication,
+        layout.reply_destination,
+        layout.lease_payload,
+        layout.lease_tag,
+    ] {
+        str_u64(&mut out, 31, 0, offset)?; // xzr
+    }
+    let skip_copy = out.len();
+    emit(&mut out, 0xb400_0002); // cbz x2, done_copy
+    let copy_loop = out.len();
+    ldrb_post1(&mut out, 11, 1);
+    strb_post1(&mut out, 11, 12);
+    subs_imm1(&mut out, 2, 2);
+    let back = out.len();
+    emit(&mut out, 0x5400_0000 | COND_NE);
+    patch_branch19(&mut out, back, copy_loop)?;
+    let done_copy = out.len();
+    patch_branch19(&mut out, skip_copy, done_copy)?;
+    emit(&mut out, 0xd65f_03c0); // ret
+
+    let trap = out.len();
+    for site in traps {
+        patch_branch19(&mut out, site, trap)?;
+    }
+    emit(&mut out, 0xd420_0000); // brk #0
     Ok(out)
 }
 
@@ -564,6 +698,25 @@ pub(super) fn encode_call<Origin>(
         }
         FixedActivationAction::Resume { .. } => {
             code.extend(encode_resume(layout)?);
+            None
+        }
+        FixedActivationAction::ParkLease {
+            mode, payload_type, ..
+        } => {
+            let lease_tag = (u64::from(mode) << 32) | u64::from(payload_type.0);
+            code.extend(encode_park_lease(layout, lease_tag)?);
+            None
+        }
+        FixedActivationAction::OpenLease { .. } => {
+            code.extend(encode_open_lease(layout)?);
+            None
+        }
+        FixedActivationAction::LeaseGet { .. } => {
+            code.extend(encode_lease_get(layout)?);
+            None
+        }
+        FixedActivationAction::ResumeLease { .. } => {
+            code.extend(encode_resume_lease(layout)?);
             None
         }
     };

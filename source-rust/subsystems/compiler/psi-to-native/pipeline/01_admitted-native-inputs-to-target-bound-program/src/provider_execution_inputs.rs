@@ -21,7 +21,12 @@ pub(crate) fn plan_inputs_and_review(
     ),
     Vec<Diagnostic>,
 > {
-    let refuse = |reason: String| vec![Diagnostic::error(reason)];
+    let refuse = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+        ]
+    };
     let (artifact, inputs) = origins
         .into_inputs(profile)
         .map_err(|reason| refuse(reason.into()))?;

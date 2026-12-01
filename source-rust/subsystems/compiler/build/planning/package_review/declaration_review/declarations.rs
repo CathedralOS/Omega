@@ -21,9 +21,12 @@ use symbols::SymbolHandle;
 pub(in crate::planning::package_review) fn unavailable(
     what: impl std::fmt::Display,
 ) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(format!(
-        "package review cannot retain {what} from the accepted declaration"
-    ))]
+    vec![
+        Diagnostic::error(format!(
+            "package review cannot retain {what} from the accepted declaration"
+        ))
+        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+    ]
 }
 
 /// Both accepted source owners prepare their exact toolchain roster once.

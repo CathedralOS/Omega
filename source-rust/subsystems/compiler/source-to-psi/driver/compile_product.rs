@@ -284,6 +284,7 @@ pub(crate) fn prepare_lower_and_check(
             .resolve(&mut typed, admitted.native_bindings)
     })?;
     *accounting = initial_source_charges;
+    accounting.append(admitted.accounting);
     accounting.validate_charges().map_err(|reason| {
         vec![
             Diagnostic::error(reason)
@@ -575,6 +576,23 @@ pub(crate) fn prepare_lower_and_check(
                     ]
                 })
         })?;
+    }
+    // Refresh each native supply's service-declaration commitment on the final
+    // evaluated `TypedTrees` so domain `access Policy` plans (e.g. `IssuedBy`)
+    // that resolved during `prepare_roster` produce the same commitment as
+    // stage 05's boundary declarations.
+    for supply in &mut pass.native_supplies {
+        if let Some((owner, _)) = judged
+            .program
+            .trait_machine_signature(supply.selection.requirement)
+        {
+            supply.selection.service_declaration =
+                typed_trees::source_state::service_declarations::service_declaration_commitment(
+                    &judged.program,
+                    owner,
+                )
+                .map_err(|error| vec![error])?;
+        }
     }
     Ok(CompletedProductSource {
         reach_policy: pass.inputs.reach_policy,

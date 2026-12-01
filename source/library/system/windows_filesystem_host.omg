@@ -79,7 +79,7 @@ public boundary trait WindowsFilesystemHost {
     // refuse a reparse root. A failed native operation stops removal and
     // releases each private handle once, preserving the original failure.
     machine remove_tree(path: @[u8] in |paths|::Path) -> i32
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks? terminates?
 ;
     // Stored target bytes, not the display PrintName. Writes at most count,
     // excludes NUL, and returns that byte count; a full buffer may be a prefix.
@@ -95,7 +95,7 @@ public boundary trait WindowsFilesystemHost {
     machine unlock_file(handle: u64) -> i32 reaches none blocks?
 ;
     machine directory_nth(path: @[u8] in |paths|::Path, ordinal: u64) -> WindowsDirectoryEntryResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery blocks? terminates?
 ;
     machine canonicalize(path: @[u8] in |paths|::Path, output: @mutable [u8]) -> i32
     reaches |authority|::FilesystemMetadataQuery blocks?
@@ -103,11 +103,11 @@ public boundary trait WindowsFilesystemHost {
     // Counts every non-dot native name without UTF-8 decoding or metadata
     // queries. A private synchronous directory object owns the complete scan.
     machine directory_count(path: @[u8] in |paths|::Path) -> WindowsDirectoryCountResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? terminates?
 ;
     // Returns one after the first non-dot name, or zero at the native end.
     machine directory_has_entry(path: @[u8] in |paths|::Path) -> WindowsDirectoryCountResult
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks?
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration blocks? terminates?
 ;
     // Reopen an independent synchronous file object without increasing the
     // pinned original's granted data rights. The original cursor is untouched.

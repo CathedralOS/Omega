@@ -315,12 +315,30 @@ where
                 {
                     definitions.push(source.observation());
                 }
-                bindings.push(DescriptorFlowBinding::new(
+                let mut flow_binding = DescriptorFlowBinding::new(
                     source,
                     DescriptorLocation::whole(parameter.place),
                     binding.argument.access,
                     parameter.access,
-                )?);
+                )?;
+                if flow_binding.source.exact_location().is_none()
+                    && let Some(index) = binding
+                        .argument
+                        .path
+                        .iter()
+                        .position(|step| step.runtime_index().is_some())
+                {
+                    let descriptor = self.location(
+                        binding.argument.place,
+                        &binding.argument.path[..index],
+                        None,
+                    )?;
+                    flow_binding.captured_storage = Some((
+                        descriptor,
+                        Projection::new(&binding.argument.path[index..]).at(position),
+                    ));
+                }
+                bindings.push(flow_binding);
             }
             for action in &edge.cleanup_actions {
                 definitions.push(self.location(action.place(), action.path(), None)?);

@@ -670,6 +670,18 @@ pub(crate) mod record {
                     terminal_psi::RecordFieldValue::Scalar { value: operand, .. } => {
                         let scalar = self.scalar_value(*operand)?;
                         let matches = field_type.scalar_type() == Some(scalar.scalar_type())
+                            || matches!(
+                                (field_type.scalar_type(), scalar.scalar_type()),
+                                (
+                                    Some(semantic_vocabulary::ScalarType::Callable(dst)),
+                                    semantic_vocabulary::ScalarType::Callable(src),
+                                ) if self
+                                    .program
+                                    .catalogs
+                                    .execution
+                                    .callables
+                                    .structural_widens_from(dst, src)
+                            )
                             || checked.repacked_field(self.current_machine, operation, binding.field).is_some_and(|origin| {
                                 matches!(scalar.scalar_type(), semantic_vocabulary::ScalarType::Callable(actual)
                                     if checked.admits_descriptor(&self.program.catalogs, self.current_machine, origin, actual))

@@ -22,7 +22,7 @@ they are not observations of this explicit-identity source.
 
 The earlier row migration discharged `generic_content_transfer` under
 Build-owned target selection. It also retains the applied conservation-contract
-prerequisite of **BUMP-ALLOCATOR-CANARY**: copied contracts keep their own proof
+prerequisite of **bump allocator canary**: copied contracts keep their own proof
 context and formal parameters. This counted model does not grant access to
 storage, establish vacancy or implement initialization.
 

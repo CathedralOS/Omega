@@ -51,3 +51,242 @@ fn boolean_casts_select_zero_or_one_after_evaluating_the_operand_once() {
         .join("source-rust/application/tests/fixtures/numeric/run/boolean_integer_cast");
     declared_exit::assert_declared_exit(&fixture, "main.omg");
 }
+
+fn invoke_source(source: &str, arguments: &[&str]) -> (Output, String) {
+    let scratch = project::stage("policy-operators-source", &[("main.omg", source)]);
+    let output = project::omega(scratch.path(), &[arguments, &["main.omg"]].concat());
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    (output, report)
+}
+
+fn assert_source_silent_return(source: &str) {
+    let scratch = project::stage("policy-operators-run", &[("main.omg", source)]);
+    let observed = scratch.path().join("observed");
+    let interpreted = project::omega(
+        scratch.path(),
+        &["run", "--outputs", observed.to_str().unwrap(), "main.omg"],
+    );
+    assert!(
+        interpreted.status.success(),
+        "Psi run failed: {interpreted:?}"
+    );
+    let termination = std::fs::read_to_string(observed.join("termination.tsv")).unwrap();
+    assert_eq!(termination.trim_end(), "psi\treturn", "{termination}");
+    let built = project::build_and_run(scratch.path(), &["main.omg"]);
+    assert_eq!(
+        built.status.code(),
+        Some(0),
+        "native execution failed: {built:?}"
+    );
+    assert_eq!(
+        std::fs::read(observed.join("stdout")).unwrap(),
+        built.stdout
+    );
+    assert_eq!(
+        std::fs::read(observed.join("stderr")).unwrap(),
+        built.stderr
+    );
+}
+
+#[test]
+fn imported_core_policy_domains_run_arithmetic_and_comparisons_on_psi_and_native() {
+    assert_source_silent_return(
+        r"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+machine main() crashes? Trap {
+    let wa: u8 in |numeric_policy|::Wrapping = 250u8 as + |numeric_policy|::Wrapping;
+    let wb: u8 in |numeric_policy|::Wrapping = 10u8 as + |numeric_policy|::Wrapping;
+    let w_add_both: u8 in |numeric_policy|::Wrapping = wa + wb;
+    let w_add_right: u8 in |numeric_policy|::Wrapping = wa + 10u8;
+    let w_add_left: u8 in |numeric_policy|::Wrapping = 10u8 + wa;
+    let w_sub: u8 in |numeric_policy|::Wrapping = wb - wa;
+    let w_mul: u8 in |numeric_policy|::Wrapping = (20u8 as + |numeric_policy|::Wrapping) * 20u8;
+    let w_min: i8 in |numeric_policy|::Wrapping = (-128i8) as + |numeric_policy|::Wrapping;
+    let w_div_min: i8 in |numeric_policy|::Wrapping = w_min / (-1i8);
+    let w_rem_min: i8 in |numeric_policy|::Wrapping = w_min % (-1i8);
+
+    let sa: u8 in |numeric_policy|::Saturating = 250u8 as + |numeric_policy|::Saturating;
+    let sb: u8 in |numeric_policy|::Saturating = 10u8 as + |numeric_policy|::Saturating;
+    let s_add_both: u8 in |numeric_policy|::Saturating = sa + sb;
+    let s_add_right: u8 in |numeric_policy|::Saturating = sa + 10u8;
+    let s_add_left: u8 in |numeric_policy|::Saturating = 10u8 + sa;
+    let s_sub: u8 in |numeric_policy|::Saturating = sb - sa;
+    let s_mul: u8 in |numeric_policy|::Saturating = (20u8 as + |numeric_policy|::Saturating) * 20u8;
+    let s_min: i8 in |numeric_policy|::Saturating = (-128i8) as + |numeric_policy|::Saturating;
+    let s_div_min: i8 in |numeric_policy|::Saturating = s_min / (-1i8);
+    let s_rem_min: i8 in |numeric_policy|::Saturating = s_min % (-1i8);
+
+    let ta: u32 in |numeric_policy|::Trapping = 100u32 as + |numeric_policy|::Trapping;
+    let tb: u32 in |numeric_policy|::Trapping = 25u32 as + |numeric_policy|::Trapping;
+    let t_add_both: u32 in |numeric_policy|::Trapping = ta + tb;
+    let t_add_right: u32 in |numeric_policy|::Trapping = ta + 25u32;
+    let t_add_left: u32 in |numeric_policy|::Trapping = 25u32 + ta;
+    let t_sub: u32 in |numeric_policy|::Trapping = ta - tb;
+    let t_mul: u32 in |numeric_policy|::Trapping = ta * 3u32;
+    let t_div: u32 in |numeric_policy|::Trapping = ta / tb;
+    let t_rem: u32 in |numeric_policy|::Trapping = ta % 30u32;
+
+    let ok: bool =
+        w_add_both == 4u8
+        && 4u8 == w_add_right
+        && w_add_both == w_add_left
+        && w_sub == 16u8
+        && w_mul == 144u8
+        && w_div_min == (-128i8)
+        && w_rem_min == 0i8
+        && s_add_both == 255u8
+        && 255u8 == s_add_right
+        && s_add_both == s_add_left
+        && s_sub == 0u8
+        && s_mul == 255u8
+        && s_div_min == 127i8
+        && s_rem_min == 0i8
+        && t_add_both == 125u32
+        && 125u32 == t_add_right
+        && t_add_both == t_add_left
+        && t_sub == 75u32
+        && t_mul == 300u32
+        && t_div == 4u32
+        && t_rem == 10u32
+        && wa > wb
+        && wb < wa
+        && wa != wb
+        && sa >= 250u8
+        && 10u8 <= sb
+        && ta > 25u32
+        && 25u32 < ta;
+    transition ok {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+",
+    );
+}
+
+#[test]
+fn imported_core_policy_domain_and_same_named_local_domain_select_their_own_operators() {
+    assert_source_silent_return(
+        r"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+domain u32::Wrapping;
+
+machine + Wrapping::add_local(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping {
+    (((left as -Wrapping) +% (right as -Wrapping)) +% 100u32) as +Wrapping
+}
+
+machine main() crashes? Trap {
+    let core_a: u32 in |numeric_policy|::Wrapping = 4294967295u32 as + |numeric_policy|::Wrapping;
+    let core_b: u32 in |numeric_policy|::Wrapping = 2u32 as + |numeric_policy|::Wrapping;
+    let core_sum: u32 in |numeric_policy|::Wrapping = core_a + core_b;
+
+    let local_a: u32 in Wrapping = 10u32 as +Wrapping;
+    let local_b: u32 in Wrapping = 20u32 as +Wrapping;
+    let local_sum: u32 in Wrapping = local_a + local_b;
+
+    let core_raw: u32 = core_sum as - |numeric_policy|::Wrapping;
+    let local_raw: u32 = local_sum as -Wrapping;
+    transition core_raw == 1u32 && local_raw == 130u32 {
+        true -> done(),
+        false -> bad()
+    }
+    machine done() {}
+    machine bad() crashes Trap { crash Trap; }
+}
+",
+    );
+
+    // Mixing the imported core domain with a same-named local domain has no declared `+`.
+    let (out, report) = invoke_source(
+        r"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+domain u32::Wrapping;
+
+machine + Wrapping::add_local(left: u32 in Wrapping, right: u32 in Wrapping) -> u32 in Wrapping {
+    (((left as -Wrapping) +% (right as -Wrapping)) +% 100u32) as +Wrapping
+}
+
+machine mixed(
+    core_value: u32 in |numeric_policy|::Wrapping,
+    local_value: u32 in Wrapping
+) -> u32 in Wrapping {
+    core_value + local_value
+}
+",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("no operator `+` is declared"), "{report}");
+
+    // A same-named local domain with no `+` declaration is refused instead of falling back to core.
+    let (out, report) = invoke_source(
+        r"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+domain u32::Saturating;
+
+machine add_local(left: u32 in Saturating, right: u32 in Saturating) -> u32 in Saturating {
+    left + right
+}
+",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("no operator `+` is declared"), "{report}");
+}
+
+#[test]
+fn invalid_imported_core_policy_uses_are_refused() {
+    // Mixing two distinct imported core policies has no declared `+`.
+    let (out, report) = invoke_source(
+        r"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+
+machine mixed(
+    left: u32 in |numeric_policy|::Wrapping,
+    right: u32 in |numeric_policy|::Saturating
+) -> u32 in |numeric_policy|::Wrapping {
+    left + right
+}
+",
+        &["--check"],
+    );
+    assert!(!out.status.success(), "{report}");
+    assert!(report.contains("no operator `+` is declared"), "{report}");
+
+    // Non-fixed-width carriers reject as ineligible domain applications.
+    for (carrier, expected) in [
+        ("bool", "an ineligible carrier application is rejected"),
+        ("f64", "an ineligible carrier application is rejected"),
+        ("u", "an ineligible carrier application is rejected"),
+    ] {
+        let source = format!(
+            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;\n\
+             machine bad(value: {carrier} in |numeric_policy|::Wrapping) -> {carrier} in |numeric_policy|::Wrapping {{ value }}\n"
+        );
+        let (out, report) = invoke_source(&source, &["--check"]);
+        assert!(!out.status.success(), "{carrier}: {report}");
+        assert!(report.contains(expected), "{carrier}: {report}");
+    }
+
+    // Imported Wrapping and Saturating division still enforce a nonzero divisor.
+    for domain in ["Wrapping", "Saturating"] {
+        let source = format!(
+            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;\n\
+             machine divide_by_zero(value: u32 in |numeric_policy|::{domain}) -> u32 in |numeric_policy|::{domain} {{\n\
+                 value / 0u32\n\
+             }}\n"
+        );
+        let (out, report) = invoke_source(&source, &["--check"]);
+        assert!(!out.status.success(), "{domain}: {report}");
+    }
+}

@@ -284,14 +284,14 @@ fn mint_source_evaluated_imports<'plan>(
             Err(error) => {
                 diagnostics.push(Diagnostic::error(format!(
                     "source-evaluated import `{requirement}` cannot mint its same-stack admission receipt: {error}"
-                )));
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
                 continue;
             }
         };
         let Some(requirement_index) = identities.index_of(requirement) else {
             diagnostics.push(Diagnostic::error(format!(
                 "source-evaluated import `{requirement}` is absent from the selection identity table"
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid));
             continue;
         };
         match admit_same_stack_contribution(
@@ -314,7 +314,7 @@ fn mint_source_evaluated_imports<'plan>(
             }),
             Err(error) => diagnostics.push(Diagnostic::error(format!(
                 "source-evaluated import `{requirement}` has no admitted same-stack contribution: {error}"
-            ))),
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid)),
         }
     }
     if diagnostics.is_empty() {

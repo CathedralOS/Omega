@@ -129,7 +129,12 @@ pub(crate) fn native_calling_results(
     retained: Option<&NativeCallingResults>,
 ) -> Result<NativeCallingResults, Vec<Diagnostic>> {
     let artifact = *program.artifact.manifest().identity().as_bytes();
-    let failure = |reason: String| vec![Diagnostic::error(reason)];
+    let failure = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::CallingPolicyInvalid),
+        ]
+    };
     if retained.is_some_and(|prior| prior.target != profile || prior.artifact != artifact) {
         return Err(failure(
             "retained default calling plans name another program or deployment".into(),

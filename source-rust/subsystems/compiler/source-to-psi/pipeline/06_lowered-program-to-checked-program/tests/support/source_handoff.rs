@@ -97,6 +97,23 @@ impl Program {
     /// Run the files of one package through stage 05, or say which stage
     /// refused them, with what message, at what text.
     pub fn try_of(files: &[(&str, &str)]) -> Result<Self, EarlierRefusal> {
+        const INDEXING: &str =
+            include_str!("../../../../../../../source/library/core/indexing/indexing.omg");
+        if files
+            .iter()
+            .any(|(path, _)| *path == "core/indexing/indexing.omg")
+        {
+            Self::try_of_raw(files)
+        } else {
+            let mut seeded = files.to_vec();
+            seeded.push(("core/indexing/indexing.omg", INDEXING));
+            Self::try_of_raw(&seeded)
+        }
+    }
+
+    /// Run exactly `files` through stage 05 without auto-seeding the bundled
+    /// `core/indexing/indexing.omg` catalog.
+    pub fn try_of_raw(files: &[(&str, &str)]) -> Result<Self, EarlierRefusal> {
         let package = PackageKeyIdentity::from_digest(PACKAGE).unwrap();
         let mut sources = SourceMap::default();
         let mut syntax = None;

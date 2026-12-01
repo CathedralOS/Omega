@@ -5,7 +5,7 @@
 //! twin the closure is shared; in the dynamic twin machine 2 calls
 //! dynamically, so the closure owns rows adapted against itself.
 
-use super::{ROOT, SELECTING, call, declare_dynamic_slot, dynamic_call, id, machine};
+use super::{ROOT, SELECTING, call, id, machine};
 use crate::module_analyses::{DescriptorRows, ModuleAnalyses, kind_index};
 use crate::plain_affine::{Error, MachineAffine};
 use semantic_vocabulary::{PlaceId, StructuralFieldId, StructuralPlaceKind, StructuralTypeId};
@@ -32,6 +32,7 @@ fn declared_type(raw: u64, shape: StructuralTypeShape) -> StructuralTypeDeclarat
         multiplicity: StructuralMultiplicity::Affine,
         no_code_affine_cleanup: true,
         descriptor_cleanup: true,
+        has_erased_lifetimes: false,
         nominal_cleanup: None,
         quotient_carrier: None,
         scalar_restriction: None,
@@ -51,11 +52,9 @@ fn record(raw: u64, fields: Vec<StructuralFieldDeclaration>) -> StructuralTypeDe
 }
 
 /// Machines are declared in identity order, as affine walks require. The
-/// root borrows a reference to an empty record and calls machine 2, which in
-/// the dynamic twin calls machine 3 through the dynamic slot.
-fn affine_module(dynamic: bool) -> TerminalModule {
+/// root borrows a reference to an empty record and calls machine 2.
+fn affine_module() -> TerminalModule {
     let mut module = TerminalModule::for_entry(id(ROOT));
-    declare_dynamic_slot(&mut module, REALIZATION);
     let mut reference = declared_type(
         REFERENCE,
         StructuralTypeShape::Reference {
@@ -84,10 +83,7 @@ fn affine_module(dynamic: bool) -> TerminalModule {
     }];
     module.machines = vec![
         root,
-        machine(
-            SELECTING,
-            if dynamic { dynamic_call(2) } else { Vec::new() },
-        ),
+        machine(SELECTING, Vec::new()),
         machine(REALIZATION, Vec::new()),
     ];
     module
@@ -137,7 +133,7 @@ fn shares_row(analyses: &ModuleAnalyses<'_>, machine: u64) -> bool {
 
 #[test]
 fn bundle_walks_without_a_dynamic_call_read_the_shared_rows_and_answer_as_a_walk_alone() {
-    let module = affine_module(false);
+    let module = affine_module();
     let analyses = ModuleAnalyses::new(&module).unwrap();
     let walks = analyses.affine(id(ROOT)).unwrap();
     let expected = alone(&module, ROOT);
@@ -164,33 +160,8 @@ fn bundle_walks_without_a_dynamic_call_read_the_shared_rows_and_answer_as_a_walk
 }
 
 #[test]
-fn bundle_walks_reaching_a_dynamic_call_own_their_rows_and_answer_as_a_walk_alone() {
-    let module = affine_module(true);
-    let analyses = ModuleAnalyses::new(&module).unwrap();
-    let walks = analyses.affine(id(ROOT)).unwrap();
-    let expected = alone(&module, ROOT);
-    assert_eq!(answers(&walks), expected);
-    let plan = walks.plan().unwrap();
-    // The dynamic call reaches its realization.
-    assert_eq!(plan.graphed_machines, [id(SELECTING), id(REALIZATION)]);
-    assert!(matches!(
-        analyses.descriptor_closure(DescriptorSlotKind::BorrowedStorage, [id(ROOT)]),
-        Ok(DescriptorRows::Owned(_))
-    ));
-    // Rows adapted against this closure alone never share the bundle's
-    // summaries.
-    assert!(!analyses.holds_summary(id(SELECTING)) && !analyses.holds_summary(id(REALIZATION)));
-    for machine in [SELECTING, REALIZATION] {
-        assert_eq!(
-            answers(&analyses.affine(id(machine)).unwrap()),
-            alone(&module, machine)
-        );
-    }
-}
-
-#[test]
 fn a_machine_outside_the_catalog_is_refused_as_a_walk_alone_refuses_it() {
-    let module = affine_module(false);
+    let module = affine_module();
     let analyses = ModuleAnalyses::new(&module).unwrap();
     let refused = |walks: Result<MachineAffine<'_>, Error>| format!("{:?}", walks.err());
     assert_eq!(
@@ -202,7 +173,7 @@ fn a_machine_outside_the_catalog_is_refused_as_a_walk_alone_refuses_it() {
 
 #[test]
 fn type_permissions_are_checked_on_the_first_walk_and_refused_as_a_walk_alone_refuses_them() {
-    let module = with_invalid_type_permissions(affine_module(false));
+    let module = with_invalid_type_permissions(affine_module());
     let analyses = ModuleAnalyses::new(&module).unwrap();
     // Building the bundle checks no type.
     assert!(analyses.type_permissions.get().is_none());
@@ -224,7 +195,7 @@ fn type_permissions_are_checked_on_the_first_walk_and_refused_as_a_walk_alone_re
         alone(&module, SELECTING)
     );
 
-    let valid = affine_module(false);
+    let valid = affine_module();
     let analyses = ModuleAnalyses::new(&valid).unwrap();
     analyses.affine(id(ROOT)).unwrap().plan().unwrap();
     assert!(matches!(analyses.type_permissions.get(), Some(Ok(()))));
@@ -232,7 +203,7 @@ fn type_permissions_are_checked_on_the_first_walk_and_refused_as_a_walk_alone_re
 
 #[test]
 fn bundle_walks_can_run_on_several_threads() {
-    let module = affine_module(false);
+    let module = affine_module();
     let analyses = ModuleAnalyses::new(&module).unwrap();
     let expected = alone(&module, ROOT);
     std::thread::scope(|scope| {
@@ -248,23 +219,21 @@ fn bundle_walks_can_run_on_several_threads() {
 #[test]
 fn content_claim_checks_through_a_bundle_answer_as_a_walk_alone() {
     use crate::content_transformations::forwarding::validate_claims;
-    for dynamic in [false, true] {
-        let module = affine_module(dynamic);
-        let analyses = ModuleAnalyses::new(&module).unwrap();
-        // A bundle over an equal copy is not this module's bundle, so the
-        // check walks alone rather than reading another module's rows.
-        let copy = affine_module(dynamic);
-        let other = ModuleAnalyses::new(&copy).unwrap();
-        for machine in &module.machines {
-            let alone = validate_claims(&module, None, machine);
-            assert_eq!(validate_claims(&module, Some(&analyses), machine), alone);
-            assert_eq!(validate_claims(&module, Some(&other), machine), alone);
-        }
-        assert!(
-            other.rows[kind_index(DescriptorSlotKind::BorrowedStorage)]
-                .get()
-                .is_none()
-        );
-        assert!(shares_row(&analyses, ROOT));
+    let module = affine_module();
+    let analyses = ModuleAnalyses::new(&module).unwrap();
+    // A bundle over an equal copy is not this module's bundle, so the
+    // check walks alone rather than reading another module's rows.
+    let copy = affine_module();
+    let other = ModuleAnalyses::new(&copy).unwrap();
+    for machine in &module.machines {
+        let alone = validate_claims(&module, None, machine);
+        assert_eq!(validate_claims(&module, Some(&analyses), machine), alone);
+        assert_eq!(validate_claims(&module, Some(&other), machine), alone);
     }
+    assert!(
+        other.rows[kind_index(DescriptorSlotKind::BorrowedStorage)]
+            .get()
+            .is_none()
+    );
+    assert!(shares_row(&analyses, ROOT));
 }

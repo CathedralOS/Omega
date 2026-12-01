@@ -2,7 +2,7 @@
 
 // Fact: a 32-bit IEEE f32 ordered comparison guard (reading >= 1.25f32 && reading <= 2.75f32) establishes a finite, non-NaN sub-interval that satisfies a downstream contract requiring reading >= 1.0f32 && reading <= 3.0f32 across all nine places.
 
-Owning Task: `CONSERVATION-CONTRACT` (`TASKS.md`)
+Owning Task: `conservation contract` (`TASKS.md`)
 Claim Ticket: `b5becca237e84675af8d8e357421e5a9`
 
 ## Places
@@ -53,7 +53,7 @@ All nine reject twins refuse with `cannot prove requires contract for call verif
 ## Requirements and Evidence
 
 Owning requirement: `wiki/spec/language/numeric_values.md#bounds-as-propositions`, `wiki/spec/language/numeric_values.md#ieee-comparisons`, and `wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals`.
-Parent task: **CONSERVATION-CONTRACT** (`TASKS.md`).
+Parent task: **conservation contract** (`TASKS.md`).
 This row establishes that a 32-bit IEEE `f32` ordered comparison guard establishing `reading >= 1.25f32 && reading <= 2.75f32` refines a finite, non-NaN sub-interval that strictly satisfies a downstream contract requiring `reading >= 1.0f32 && reading <= 3.0f32` across all nine places.
 
 - **Establishment:** Constructing a bounded `Reading` (`data Reading requires value >= 1.25f32 && value <= 2.75f32`) or declaring a contract `requires reading >= 1.25f32 && reading <= 2.75f32` establishes a closed, finite 32-bit IEEE `f32` interval. Because `1.25f32 >= 1.0f32` and `2.75f32 <= 3.0f32`, this interval strictly entails the downstream precondition `reading >= 1.0f32 && reading <= 3.0f32` at `verify_f32_window(reading)`. No post-hoc equality guard is required.
@@ -65,7 +65,7 @@ This row establishes that a 32-bit IEEE `f32` ordered comparison guard establish
 - **Instruction selection, register homes, and activation frame realization (`Omega 03-06`):** The backend selects IEEE 754 32-bit ordered comparison instructions: on `x86_64`, `ucomiss` with parity flag check (`jp`/`jbe`) ensuring unordered/NaN results branch to rejection, and scalar move instructions (`movss`); on `arm64`, `fcmp s` setting condition codes (checked via `b.ls`/`b.hi` respecting unordered/NaN) and `fmov` (single-precision). Register homes in 32-bit floating-point registers and stack frames with 4-byte/8-byte alignment are assigned.
 - **Form encoding, branch relaxation, relocations, and native image emission (`Omega 07-09` + emission):** Relocation fixups resolve symbolic displacements and float literal byte-pool references, basic blocks and branch offsets reflow across entry and return epilogues, transitive machine-state footprint evidence is validated (`actual_transitive_footprint ⊆ permitted_transitive_use`), and native executable binaries (PE/ELF/Mach-O) are emitted, passing native execution and Terminal Psi agreement (exit 0) across all hosted targets.
 
-What remains open: Mixed-width float interval delivery (`f32` to `f64` conversion refinement) and non-standard subnormal flush-to-zero hardware modes under `CONSERVATION-CONTRACT`.
+What remains open: Mixed-width float interval delivery (`f32` to `f64` conversion refinement) and non-standard subnormal flush-to-zero hardware modes under `conservation contract`.
 
 ## Build-owned target-body migration
 

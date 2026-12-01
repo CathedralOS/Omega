@@ -41,7 +41,7 @@ where the checker must reject that access with `cannot prove index is within len
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 
 ### Specification and Lowering Layers
 

@@ -263,6 +263,12 @@ impl<'a> DefaultRequirements<'a> {
                 before,
                 references,
             )? {
+                while matches!(
+                    selected.last(),
+                    Some(StructuralPathSegment::RepresentationView { .. })
+                ) {
+                    selected.pop();
+                }
                 if replaces_whole {
                     visit(Changed::Replaced {
                         displayed_root: root,
@@ -298,6 +304,12 @@ impl<'a> DefaultRequirements<'a> {
                 before,
                 references,
             )? {
+                while matches!(
+                    path.last(),
+                    Some(StructuralPathSegment::RepresentationView { .. })
+                ) {
+                    path.pop();
+                }
                 // The callee maintains its displayed domains. Each possible
                 // lender still owes its own hidden and enclosing rules.
                 visit(Changed::Replaced {
@@ -662,6 +674,28 @@ impl<'a> DefaultRequirements<'a> {
                     &mut result,
                 )?;
                 return Ok(result);
+            }
+            OperationKind::EstablishReference {
+                storage: Some(_), ..
+            } => {
+                let produced = operation
+                    .result
+                    .structural()
+                    .ok_or_else(|| self.error("a storage view produces no reference"))?;
+                if let StructuralTypeShape::Reference {
+                    referent,
+                    access:
+                        terminal_psi::StructuralAccess::MutableBorrow
+                        | terminal_psi::StructuralAccess::WriteOnlyBorrow,
+                } = self.declaration(produced.structural_type)?.shape
+                {
+                    return self.at(
+                        produced.place,
+                        &[StructuralPathSegment::Referent],
+                        referent,
+                        DefaultDemand::Restoration,
+                    );
+                }
             }
             _ => {}
         }

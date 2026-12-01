@@ -9,7 +9,12 @@ pub fn direct_numeric_target(
     boundary: &terminal_psi::BoundaryMachineDeclaration,
     target: &str,
 ) -> Result<target::CanonicalFloatRealization, Vec<Diagnostic>> {
-    let fail = |reason: &str| vec![Diagnostic::error(reason)];
+    let fail = |reason: &str| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NumericIntrinsicInvalid),
+        ]
+    };
     terminal_semantics::numeric_primitives::validate_boundary(module, boundary).map_err(fail)?;
     let profile = target::TargetProfile::from_canonical_target_name(target)
         .map_err(|_| fail("numeric primitive has no recognized target"))?;
@@ -24,7 +29,7 @@ pub fn direct_numeric_target(
     if let target::CanonicalFloatRealization::Unsupported { constraint } = entry {
         return Err(vec![Diagnostic::error(format!(
             "canonical float operation `{requirement}` has no realization on target `{target}`: {constraint}"
-        ))]);
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::NumericIntrinsicInvalid)]);
     }
     Ok(entry)
 }
@@ -39,7 +44,12 @@ impl AdmittedTerminalIntrinsics {
         profile: TargetProfile,
         x86_fma: Option<target::AdmittedX86ScalarFmaProvider>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let fail = |message: &str| vec![Diagnostic::error(message)];
+        let fail = |message: &str| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NumericIntrinsicInvalid),
+            ]
+        };
         self.operations_for(&artifact.custody_identity())
             .map_err(fail)?;
         let module = artifact.module();

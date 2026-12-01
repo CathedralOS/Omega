@@ -2,7 +2,7 @@
 
 Library C layout preserves scalar values with C ABI field offsets, trailing padding and transparent alias identity.
 
-Parent: [C-layout fact row](../README.md), `LIBRARY-REPRESENTATION-FAMILIES`.
+Parent: [C-layout fact row](../README.md), `library representation families`.
 The same 17/42/9 values, initialized independent backing, offsets 0/8/16,
 24-byte extent, alignment 8 and transparent alias identity remain observable.
 The receiving field carries the selected C representation. The twin changes

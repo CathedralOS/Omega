@@ -230,6 +230,13 @@ pub(crate) fn lower_operand_with_context(
                     source_arguments,
                     exposure,
                 )?;
+                super::validate_owned_provider_argument(
+                    source_trees,
+                    typed_trees,
+                    generic.base_symbol,
+                    generic.base_name.source_span(),
+                    &lowered_arguments,
+                )?;
                 let arguments = typed_trees
                     .type_reference_table
                     .insert_type_reference_handles(lowered_arguments);

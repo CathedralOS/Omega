@@ -37,6 +37,7 @@ pub(crate) fn argument(
         return Err(invalid());
     }
     if live.address_joins.contains(argument.place)
+        || live.block_views.contains(argument.place)
         || prepared.parameters.iter().any(|parameter| {
             parameter.place == argument.place && parameter.access != StructuralAccess::Owned
         })

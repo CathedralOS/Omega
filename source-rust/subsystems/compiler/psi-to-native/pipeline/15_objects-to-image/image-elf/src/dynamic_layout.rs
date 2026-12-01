@@ -136,14 +136,16 @@ pub(crate) fn plan_dynamic_layout(
     {
         return Err(Diagnostic::error(
             "ELF interpreter profile does not match the exact final-image target",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
     }
 
     let imports = canonical_referenced_imports(image)?;
     if imports.is_empty() {
         return Err(Diagnostic::error(
             "ELF interpreter input has no referenced normalized versioned import to join",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
     }
     for import in &imports {
         let import_target = match &import.locator {
@@ -153,12 +155,15 @@ pub(crate) fn plan_dynamic_layout(
         if import_target != target {
             return Err(Diagnostic::error(
                 "versioned ELF import profile does not match the exact interpreter profile",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
         }
     }
 
-    let bss_alignment = u64::try_from(image.memory.bss_alignment)
-        .map_err(|_| Diagnostic::error("source BSS alignment exceeds Elf64_Xword"))?;
+    let bss_alignment = u64::try_from(image.memory.bss_alignment).map_err(|_| {
+        Diagnostic::error("source BSS alignment exceeds Elf64_Xword")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
     require(
         bss_alignment != 0 && bss_alignment.is_power_of_two(),
         "source BSS alignment must be a nonzero power of two",
@@ -166,11 +171,10 @@ pub(crate) fn plan_dynamic_layout(
     let entry_offset = validate_entry_symbol(image)?;
 
     image.validate_import_program()?;
-    let resolver = image
-        .import_program
-        .resolver
-        .as_ref()
-        .ok_or_else(|| Diagnostic::error("ELF imports have no previously encoded resolver"))?;
+    let resolver = image.import_program.resolver.as_ref().ok_or_else(|| {
+        Diagnostic::error("ELF imports have no previously encoded resolver")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
 
     let tables = build_dynamic_import_tables(&imports, interpreter.interpreter_path())?;
     let linkage = classify_import_relocations(target, image, &imports, &tables.contents.bindings)?;
@@ -179,6 +183,7 @@ pub(crate) fn plan_dynamic_layout(
     for slot in &linkage.slots {
         let request = imports.get(slot.request_index).ok_or_else(|| {
             Diagnostic::error("ELF import slot exceeds its closed request roster")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
         })?;
         let body = image.encoded_import_body(request.symbol_handle)?;
         plt_size = checked_sum(plt_size, body.bytes.len(), "ELF .plt payload size")?;
@@ -197,8 +202,10 @@ pub(crate) fn plan_dynamic_layout(
     )?;
     let dynamic_size = dynamic_table_byte_size(&tables.contents)?;
 
-    let verneed_count = u32::try_from(tables.contents.verneed.len())
-        .map_err(|_| Diagnostic::error("ELF version-need section info exceeds Elf64_Word"))?;
+    let verneed_count = u32::try_from(tables.contents.verneed.len()).map_err(|_| {
+        Diagnostic::error("ELF version-need section info exceeds Elf64_Word")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
     let plt_flags = match target {
         TargetProfile::LinuxX64 => SHF_ALLOC | SHF_EXECINSTR,
         TargetProfile::LinuxArm64 => SHF_ALLOC | SHF_EXECINSTR | SHF_AARCH64_PURECODE,
@@ -447,7 +454,10 @@ pub(crate) fn plan_dynamic_layout(
         shdr_table_bytes,
         "dynamic ELF total file size",
     )?)
-    .map_err(|_| Diagnostic::error("dynamic ELF file size exceeds usize"))?;
+    .map_err(|_| {
+        Diagnostic::error("dynamic ELF file size exceeds usize")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
 
     let text_address = checked_sum_u64(IMAGE_BASE, read_execute_base, "source text address")?;
     let data_address = checked_sum_u64(IMAGE_BASE, data_file_offset, "source data address")?;
@@ -460,7 +470,10 @@ pub(crate) fn plan_dynamic_layout(
 
     let entry_address = checked_sum_u64(
         text_address,
-        u64::try_from(entry_offset).map_err(|_| Diagnostic::error("entry offset overflows u64"))?,
+        u64::try_from(entry_offset).map_err(|_| {
+            Diagnostic::error("entry offset overflows u64")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?,
         "dynamic ELF entry address",
     )?;
     // Re-check against the shared entry-symbol helper for exact agreement.
@@ -552,6 +565,7 @@ fn validate_entry_symbol(image: &FinalImage) -> Result<usize, Diagnostic> {
         })
         .ok_or_else(|| {
             Diagnostic::error("dynamic ELF image has no exact final-image entry symbol")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
         })?;
     require(
         entry.section == FinalImageSection::Text,
@@ -756,9 +770,10 @@ pub(crate) fn aarch64_page_delta_covers_extent(
 }
 
 pub(crate) fn require(condition: bool, message: &'static str) -> Result<(), Diagnostic> {
-    condition
-        .then_some(())
-        .ok_or_else(|| Diagnostic::error(message))
+    condition.then_some(()).ok_or_else(|| {
+        Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })
 }
 
 pub(crate) fn checked_sum(
@@ -766,8 +781,10 @@ pub(crate) fn checked_sum(
     right: usize,
     context: &'static str,
 ) -> Result<usize, Diagnostic> {
-    left.checked_add(right)
-        .ok_or_else(|| Diagnostic::error(format!("{context} overflows usize")))
+    left.checked_add(right).ok_or_else(|| {
+        Diagnostic::error(format!("{context} overflows usize"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })
 }
 
 pub(crate) fn checked_product(
@@ -775,26 +792,38 @@ pub(crate) fn checked_product(
     right: usize,
     context: &'static str,
 ) -> Result<usize, Diagnostic> {
-    left.checked_mul(right)
-        .ok_or_else(|| Diagnostic::error(format!("{context} overflows usize")))
+    left.checked_mul(right).ok_or_else(|| {
+        Diagnostic::error(format!("{context} overflows usize"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })
 }
 
 pub(crate) fn checked_u32(value: usize, context: &'static str) -> Result<u32, Diagnostic> {
-    u32::try_from(value).map_err(|_| Diagnostic::error(format!("{context} exceeds Elf64_Word")))
+    u32::try_from(value).map_err(|_| {
+        Diagnostic::error(format!("{context} exceeds Elf64_Word"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })
 }
 
 pub(crate) fn checked_u64(value: usize, context: &str) -> Result<u64, Diagnostic> {
-    u64::try_from(value).map_err(|_| Diagnostic::error(format!("{context} exceeds Elf64_Xword")))
+    u64::try_from(value).map_err(|_| {
+        Diagnostic::error(format!("{context} exceeds Elf64_Xword"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })
 }
 
 pub(crate) fn checked_sum_u64(left: u64, right: u64, context: &str) -> Result<u64, Diagnostic> {
-    left.checked_add(right)
-        .ok_or_else(|| Diagnostic::error(format!("{context} overflows Elf64_Off")))
+    left.checked_add(right).ok_or_else(|| {
+        Diagnostic::error(format!("{context} overflows Elf64_Off"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })
 }
 
 pub(crate) fn checked_product_u64(left: u64, right: u64, context: &str) -> Result<u64, Diagnostic> {
-    left.checked_mul(right)
-        .ok_or_else(|| Diagnostic::error(format!("{context} overflows Elf64_Off")))
+    left.checked_mul(right).ok_or_else(|| {
+        Diagnostic::error(format!("{context} overflows Elf64_Off"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })
 }
 
 pub(crate) fn checked_align_u64(value: u64, alignment: u64) -> Result<u64, Diagnostic> {

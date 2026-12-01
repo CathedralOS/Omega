@@ -521,23 +521,13 @@ machine build(plan: @mutable BuildPlan) {
 
 #[test]
 fn generated_unused_declarations_are_checked_only_for_selected_subjects() {
-    let generator_build = r#"machine build(plan: @mutable BuildPlan) {
-    let api: BuildPath = BuildOutput::resolve(@plan.output, "api.omg");
-    let w1: i32 = BuildOutput::create(@mutable plan.output, api, 0);
-    _ = BuildOutput::write(@mutable plan.output, w1, "public machine count(value: u64) -> u64 { value }\n");
-    _ = BuildOutput::close(@mutable plan.output, w1);
+    let generator_build = r#"use {omega}/build/filesystem.omg as fs;
+machine build(plan: @mutable BuildPlan) blocks? {
+    _ = blocks? |fs|::write_all("api.omg", "public machine count(value: u64) -> u64 { value }\n");
+    _ = blocks? |fs|::write_all("generated.omg", "public machine unused_generated(count: u64) -> u64 { count + 1u64 }\n");
+    _ = blocks? |fs|::write_all("next.omg", "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"acceptance_vendor\" }; }\n");
 
-    let generated: BuildPath = BuildOutput::resolve(@plan.output, "generated.omg");
-    let w2: i32 = BuildOutput::create(@mutable plan.output, generated, 0);
-    _ = BuildOutput::write(@mutable plan.output, w2, "public machine unused_generated(count: u64) -> u64 { count + 1u64 }\n");
-    _ = BuildOutput::close(@mutable plan.output, w2);
-
-    let next: BuildPath = BuildOutput::resolve(@plan.output, "next.omg");
-    let w3: i32 = BuildOutput::create(@mutable plan.output, next, 0);
-    _ = BuildOutput::write(@mutable plan.output, w3, "machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: \"acceptance_vendor\" }; }\n");
-    _ = BuildOutput::close(@mutable plan.output, w3);
-
-    let directory: BuildPath = BuildOutput::resolve(@plan.output, "");
+    let directory: BuildPath = Build::output_path(plan, "");
     plan.package_root = BuildPackageRoot::Directory { path: directory };
     plan.product = BuildProduct::InterpretedBuild { entry: "next.omg" };
 }

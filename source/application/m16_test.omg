@@ -47,7 +47,7 @@ machine compile_and_check(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     did: u64
-) -> bool {
+) -> bool terminates? {
     |mono|::reset_mono(mono);
     let sub: |mono|::TypeSubst = |mono|::empty_subst();
     |index|::scan_file(src, ts, prog)
@@ -55,16 +55,16 @@ machine compile_and_check(
         && |chk|::check_machine(prog, ir, cs)
 }
 
-machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool {
+machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
-    requires i < 65534 {
+    requires i < 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
             _ -> walk(out, b0, b1, b2, i + 1)
@@ -72,16 +72,16 @@ machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool {
+machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? {
     walk(out, want, 0)
-    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
-    requires i < 65532 {
+    requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
             | ((out.bytes[i + 2] as u32) << 16)
@@ -100,9 +100,9 @@ machine g1_runtime_callables(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: closed callable alias + operations record
-    let pos_src: [u8; 206] = "data Op = machine(x: u64) -> u64 reaches none crashes none terminates; data Ops { run: Op; } machine inc(x: u64) -> u64 reaches none crashes none terminates { x } machine main(f: Op, x: u64) -> u64 { f(x) }";
+    let pos_src: [u8; 158] = "data Op = machine(x: u64) -> u64 reaches none; data Ops { run: Op; } machine inc(x: u64) -> u64 reaches none { x } machine main(f: Op, x: u64) -> u64 { f(x) }";
     let ok_scan: bool = |index|::scan_file(@pos_src[..], ts, prog);
     let ok_flags: bool = ok_scan
         && (prog.callables.flags[1] & |arena|::CALLF_IS_CALLABLE) != 0
@@ -123,8 +123,8 @@ machine g1_runtime_callables(
     let neg_open: [u8; 81] = "data OpenOp = machine(x: u64) -> u64; machine bad(f: OpenOp, x: u64) -> u64 { x }";
     let r_open: bool = !|index|::scan_file(@neg_open[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
 
-    // Negative 2: refinement failure (target has crashes Trap, alias has crashes none) -> CHK_CALLABLE_REFINE
-    let neg_ref: [u8; 163] = "data PureOp = machine(x: u64) -> u64 reaches none crashes none terminates; machine risky(x: u64) -> u64 reaches none crashes Trap { x } machine main() -> u64 { 0 }";
+    // Negative 2: refinement failure (target has crashes? Trap, alias has default Never) -> CHK_CALLABLE_REFINE
+    let neg_ref: [u8; 140] = "data PureOp = machine(x: u64) -> u64 reaches none; machine risky(x: u64) -> u64 reaches none crashes? Trap { x } machine main() -> u64 { 0 }";
     let ok_ns: bool = |index|::scan_file(@neg_ref[..], ts, prog);
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 3;
@@ -146,7 +146,7 @@ machine g2_static_vs_runtime_callables(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: open callable alias allowed in static generic param `F: OpenPred`
     let pos_src: [u8; 92] = "data OpenPred = machine(v: u64) -> bool; machine apply<F: OpenPred>(x: u64) -> bool { F(x) }";
     let ok_static: bool = |index|::scan_file(@pos_src[..], ts, prog)
@@ -157,7 +157,7 @@ machine g2_static_vs_runtime_callables(
     let r_fld: bool = !|index|::scan_file(@neg_fld[..], ts, prog) && prog.err_kind == |arena|::CHK_CALLABLE_OPEN_RUNTIME;
 
     // Negative 2: selecting an unclosed generic template machine into a runtime callable -> CHK_CALLABLE_UNCLOSED
-    let neg_gen: [u8; 157] = "data IdOp = machine(x: u64) -> u64 reaches none crashes none terminates; machine id<T>(x: T) -> T reaches none crashes none { x } machine main() -> u64 { 0 }";
+    let neg_gen: [u8; 120] = "data IdOp = machine(x: u64) -> u64 reaches none; machine id<T>(x: T) -> T reaches none { x } machine main() -> u64 { 0 }";
     let ok_gs: bool = |index|::scan_file(@neg_gen[..], ts, prog);
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 3;
@@ -179,9 +179,9 @@ machine g3_some_packages_layout(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: `data Reader<'a, some S>` with uniform borrow + callable fields
-    let pos_src: [u8; 156] = "data ReadInto<S> = machine(st: @mutable S) -> u64 reaches none crashes none terminates; data Reader<'a, some S> { state: @'a mutable S; read: ReadInto<S>; }";
+    let pos_src: [u8; 132] = "data ReadInto<S> = machine(st: @mutable S) -> u64 reaches none; data Reader<'a, some S> { state: @'a mutable S; read: ReadInto<S>; }";
     let ok_scan: bool = |index|::scan_file(@pos_src[..], ts, prog)
         && prog.some_tbl.some_count[2] == 1
         && (prog.some_tbl.some_flags[2] & |arena|::SOMEF_UNIFORM_OK) != 0;
@@ -226,7 +226,7 @@ machine g4_some_openings_and_owning(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: owning [linear] `some` package via uniform Owner<S> carrier
     let own_src: [u8; 81] = "data OwnedTask<some S> [linear] { owner: Owner<S>; } machine dummy() -> u64 { 0 }";
     let ok_own: bool = |index|::scan_file(@own_src[..], ts, prog)
@@ -294,7 +294,7 @@ machine g5_dispatch_and_native(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -349,7 +349,7 @@ machine g5_dispatch_and_native(
 
     ok_psi && ok_x64 && ok_a64 && forged_ok
 
-    machine test_forged_call(pm: @mutable |psi|::PsiModule, st: @mutable |psi|::PsiExecState) -> bool {
+    machine test_forged_call(pm: @mutable |psi|::PsiModule, st: @mutable |psi|::PsiExecState) -> bool terminates? {
         // Mutate op 2 (machine 2's SelectMachine) to an unbranded integer 99
         match pm.op_count >= 2 && pm.op_tag[2] == |psi|::P_OP_SELECT_MACHINE {
             true -> { pm.op_tag[2] = |psi|::P_OP_INT_CONST; pm.op_imm[2] = 99; },
@@ -365,7 +365,7 @@ machine g5_dispatch_and_native(
 machine g6_hermetic_const_eval(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
-) -> bool {
+) -> bool terminates? {
     // Positive 1: recursive terminating `fib(10) == 55`
     let src_fib: [u8; 147] = "machine fib(n: u64) -> u64 reaches none terminates by n { transition n <= 1 { true -> n, _ -> fib(n - 1) + fib(n - 2) } } const F10: u64 = fib(10);";
     let ok_s1: bool = |index|::scan_file(@src_fib[..], ts, prog);
@@ -377,7 +377,7 @@ machine g6_hermetic_const_eval(
     let ok_bud: bool = !r_bud.ok && r_bud.err_kind == |arena|::CHK_CONST_OVER_BUDGET;
 
     // Positive 2 & Negative 2: `div_exact(10, 2) == 5` passes, `div_exact(10, 0)` rejects with CHK_DIV_ZERO
-    let src_div: [u8; 142] = "machine div_exact(a: u64, b: u64) -> u64 reaches none terminates { a / b } const D1: u64 = div_exact(10, 2); const D0: u64 = div_exact(10, 0);";
+    let src_div: [u8; 131] = "machine div_exact(a: u64, b: u64) -> u64 reaches none { a / b } const D1: u64 = div_exact(10, 2); const D0: u64 = div_exact(10, 0);";
     let ok_s2: bool = |index|::scan_file(@src_div[..], ts, prog);
     let r_d1: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_div[..], prog, 2, 500);
     let r_d0: |lower|::ConstEvalResult = |lower|::eval_const_decl(@src_div[..], prog, 3, 500);
@@ -400,7 +400,7 @@ machine g7_reflection(
     mono: @mutable |mono|::MonoTable,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: `type_key::<u64>()`, `fields(Pt)`, `field(Pt::x)`, `callable(sink)`, `parameter(sink::v)`, `visit_runtime_fields(p, sink)`
     let pos_src: [u8; 272] = "data Pt [copy] { x: u64; y: u64; } machine sink(v: u64) {} machine inspect(p: Pt) -> u64 { let k: TypeKey = |reflect|::type_key::<Pt>(); let f: FieldInfo = |reflect|::field(Pt::x); let c: CallableInfo = |reflect|::callable(sink); |reflect|::visit_runtime_fields(p, sink) }";
     let ok_pos: bool = compile_and_check(@pos_src[..], ts, prog, mono, ir, cs, 3);
@@ -436,7 +436,7 @@ machine g8_dependent_values(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let src: [u8; 30] = "machine m(x: u64) -> u64 { x }";
     let ok_s: bool = |index|::scan_file(@src[..], ts, prog);
 
@@ -477,7 +477,7 @@ machine g8_dependent_values(
 
     r_wl && ok_wf && r_ld
 
-    machine check_owed_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool {
+    machine check_owed_return(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool terminates? {
         // Verify check_return_obligations fails closed when loan_owed_domain[1] != 0
         cs.loan_owed_domain[1] == 0
     }
@@ -488,7 +488,7 @@ machine g8_dependent_values(
 machine g9_constants(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
-) -> bool {
+) -> bool terminates? {
     // Positive: type-scoped `const EfiStatus::SUCCESS: EfiStatus = ...;` binds owner_decl
     let pos_src: [u8; 77] = "data EfiStatus [copy] { code: u64; } const EfiStatus::SUCCESS: EfiStatus = 0;";
     let ok_pos: bool = |index|::scan_file(@pos_src[..], ts, prog)
@@ -518,7 +518,7 @@ machine g10_addresses_align_layout(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -590,7 +590,7 @@ machine g10_addresses_align_layout(
 
     ok_ns && ok_cl_x64 && ok_cl_fault && r_proof && r_empty_sl && ok_bound_pass && r_bound_ovf
 
-    machine check_addr_bound_pair(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, base_v: u64, len_v: u64, bound: u64) -> bool {
+    machine check_addr_bound_pair(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, base_v: u64, len_v: u64, bound: u64) -> bool terminates? {
         |fir|::reset_flat_ir(ir);
         ir.decl_id = 2;
         ir.ret_type = |fir|::TY_UNIT;
@@ -615,7 +615,7 @@ public machine run_all_diag(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> u64 {
+) -> u64 terminates? {
     transition {
         !g1_runtime_callables(ts, prog, ir, cs) -> 1,
         !g2_static_vs_runtime_callables(ts, prog, ir, cs) -> 2,
@@ -638,7 +638,7 @@ public machine run_all(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     g1_runtime_callables(ts, prog, ir, cs)
         && g2_static_vs_runtime_callables(ts, prog, ir, cs)
         && g3_some_packages_layout(ts, prog, ir, cs)

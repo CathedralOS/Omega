@@ -835,6 +835,7 @@ mod conformance_storage_tests {
             local_types: Default::default(),
             pending_blocks: Vec::new(),
             block_captures: Vec::new(),
+            pending_case_pattern_fields: std::collections::VecDeque::new(),
         };
         complete_machine_body(&mut lowerer, &machine, &mut typed_machine).unwrap();
         assert!(std::ptr::eq(

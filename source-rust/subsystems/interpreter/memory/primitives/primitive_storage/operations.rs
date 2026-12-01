@@ -201,7 +201,17 @@ impl TerminalExecution<'_> {
                 field: observed.declaration.id,
             },
         )?;
-        if value.scalar_type() != observed.stored_type {
+        let widens = matches!(
+            (observed.stored_type, value.scalar_type()),
+            (ScalarType::Callable(dst), ScalarType::Callable(src))
+                if self
+                    .program
+                    .catalogs
+                    .execution
+                    .callables
+                    .structural_widens_from(dst, src)
+        );
+        if value.scalar_type() != observed.stored_type && !widens {
             return Err(malformed());
         }
         if observed.stored_type != scalar_type {

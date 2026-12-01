@@ -32,16 +32,16 @@ use {compiler_psi_to_native}/emit_arm64.omg as a64;
 
 // --- Compact byte-pattern helpers for native barrier/claim verification ---
 
-machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool {
+machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
-    requires i < 65534 {
+    requires i < 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
             _ -> walk(out, b0, b1, b2, i + 1)
@@ -49,16 +49,16 @@ machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool {
+machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? {
     walk(out, want, 0)
-    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
-    requires i < 65532 {
+    requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
             | ((out.bytes[i + 2] as u32) << 16)
@@ -70,7 +70,7 @@ machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool {
     }
 }
 
-machine seed_u64_place(ir: @mutable |fir|::FlatIR, kind: u8, mut_f: u8, copy_k: u8, fc: u64) -> u64 {
+machine seed_u64_place(ir: @mutable |fir|::FlatIR, kind: u8, mut_f: u8, copy_k: u8, fc: u64) -> u64 terminates? {
     |fir|::push_place_sized(ir, |fir|::Place {
         kind: kind,
         mutable_flag: mut_f,
@@ -86,7 +86,7 @@ machine seed_u64_place(ir: @mutable |fir|::FlatIR, kind: u8, mut_f: u8, copy_k: 
     }, 8, 8, 0)
 }
 
-machine emit_const_u64(ir: @mutable |fir|::FlatIR, val: u64) -> u64 {
+machine emit_const_u64(ir: @mutable |fir|::FlatIR, val: u64) -> u64 terminates? {
     let di: u64 = match ir.inst_count < 512 { true -> ir.inst_count + 1, _ -> 0 };
     let v: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: |fir|::TY_U64, def_inst: di, src_tok: 0 }, 0);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: |fir|::TY_U64, dst: v, arg0: 0, arg1: 0, imm: val, src_tok: 0 }, 0);
@@ -100,7 +100,7 @@ machine g1_suspension(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Negative 1: `carry(...)` on nominal data rejected with CHK_CARRY_FORBIDDEN
     let bad_carry1: [u8; 34] = "data Bad carry(Send) { x: u64; }  ";
     let r_c1: bool = !|index|::scan_file(@bad_carry1[..], ts, prog) && prog.err_kind == |arena|::CHK_CARRY_FORBIDDEN;
@@ -153,7 +153,7 @@ machine g2_task_runtime(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     |arena|::reset_program(prog);
     let ap1: u64 = |arena|::push_act_plan(prog, 1, |arena|::ACT_PLAN_FIXED, |arena|::ACTF_HAS_AUTHORITY, 4096, 0, 4096);
     let ap2: u64 = |arena|::push_act_plan(prog, 2, |arena|::ACT_PLAN_SPLIT, |arena|::ACTF_HAS_AUTHORITY, 1024, 2048, 3072);
@@ -212,7 +212,7 @@ machine g3_owned_activations(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Leaf-allocated Psi containers (zero stack impact on main.omg or other groups!):
     let mutable pm: |psi|::PsiModule;
     let mutable pm2: |psi|::PsiModule;
@@ -285,7 +285,7 @@ machine g4_activation_claims(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     |arena|::reset_program(prog);
     // Positive: nested claims (64 + 128 = 192 <= 256) released in strict LIFO order + native emission
     |fir|::reset_flat_ir(ir);
@@ -349,7 +349,7 @@ machine g5_typed_runs(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     |arena|::reset_program(prog);
     // Positive: init(count=4, stride=8) -> split(cut=1) -> merge(adj=1) -> relocate -> extract(singleton ZST)
     |fir|::reset_flat_ir(ir);
@@ -422,7 +422,7 @@ machine g6_device_access(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     |arena|::reset_program(prog);
     // Positive: DMA read loan with confinement + full 5-role sequence + release + real x86-64/ARM64 barriers
     |fir|::reset_flat_ir(ir);
@@ -490,7 +490,7 @@ machine g7_content_custody(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     |arena|::reset_program(prog);
     let s_iv: u64 = |index|::register_content_schema_checked(prog, 1, 10, |arena|::ALG_INTERVAL_SET, |arena|::CONTF_OWNER_MATCH | |arena|::CONTF_PURE, 1001, 0, 1);
     let s_qt: u64 = |index|::register_content_schema_checked(prog, 2, 11, |arena|::ALG_COUNTED_QUANTITY, |arena|::CONTF_OWNER_MATCH | |arena|::CONTF_PURE, 2002, 0, 0);
@@ -560,7 +560,7 @@ machine g8_bounded_growth(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     |arena|::reset_program(prog);
     // Positive: FixedVec<u8, 16> init_zero -> push(4) -> loop_append(3 * 4 = 12) -> borrow_slice(16)
     |fir|::reset_flat_ir(ir);
@@ -612,7 +612,7 @@ machine g9_bounded_input(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     |arena|::reset_program(prog);
     // Positive: LineComplete(12 <= 32) -> explicit UTF-8 re-validation -> UTF-8 use
     |fir|::reset_flat_ir(ir);
@@ -670,7 +670,7 @@ machine g10_entry_stacks(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     |arena|::reset_program(prog);
     // Realization 1 (positive): Enter(64) -> Body(128 + 256 body_wcsu = 384) -> Exit(64), Nestable(2) => max = 768 <= 1024
     let e1: u64 = |arena|::push_entry_stack_epoch(prog, |arena|::EPOCH_ENTER, |arena|::EDOM_INTERRUPTED, |arena|::NEST_NESTABLE, 64, 0);
@@ -734,37 +734,37 @@ public machine run_all_diag(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> u64 {
+) -> u64 terminates? {
     |mono|::reset_mono(mono);
     transition g1_suspension(ts, prog, ir, cs) {
         true -> step2(prog, ir, cs, out),
         _ -> 1
     }
-    machine step2(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 {
+    machine step2(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g2_task_runtime(prog, ir, cs) { true -> step3(prog, ir, cs, out), _ -> 2 }
     }
-    machine step3(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 {
+    machine step3(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g3_owned_activations(prog, ir, cs) { true -> step4(prog, ir, cs, out), _ -> 3 }
     }
-    machine step4(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 {
+    machine step4(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g4_activation_claims(prog, ir, cs, out) { true -> step5(prog, ir, cs, out), _ -> 4 }
     }
-    machine step5(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 {
+    machine step5(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g5_typed_runs(prog, ir, cs) { true -> step6(prog, ir, cs, out), _ -> 5 }
     }
-    machine step6(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 {
+    machine step6(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer) -> u64 terminates? {
         transition g6_device_access(prog, ir, cs, out) { true -> step7(prog, ir, cs), _ -> 6 }
     }
-    machine step7(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    machine step7(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
         transition g7_content_custody(prog, ir, cs) { true -> step8(prog, ir, cs), _ -> 7 }
     }
-    machine step8(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    machine step8(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
         transition g8_bounded_growth(prog, ir, cs) { true -> step9(prog, ir, cs), _ -> 8 }
     }
-    machine step9(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    machine step9(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
         transition g9_bounded_input(prog, ir, cs) { true -> step10(prog, ir, cs), _ -> 9 }
     }
-    machine step10(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 {
+    machine step10(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
         transition g10_entry_stacks(prog, ir, cs) { true -> 0, _ -> 10 }
     }
 }

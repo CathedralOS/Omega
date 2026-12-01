@@ -68,7 +68,7 @@ fragment (9/9).
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for unsigned `u64` exact subtraction interval synthesis and consuming bound discharge. Specifically, subtracting two bounded unsigned integers (`80u64 <= minuend <= 100u64` and `20u64 <= subtrahend <= 30u64`) statically establishes the difference interval `50u64 <= diff <= 80u64`, discharging both exact unsigned subtractions `diff - 50u64` (lower bound safety) and `80u64 - diff` (upper bound safety) across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

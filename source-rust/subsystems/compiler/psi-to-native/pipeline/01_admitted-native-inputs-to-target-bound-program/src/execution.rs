@@ -39,8 +39,12 @@ pub fn plan_unscoped_execution(
     artifact: terminal_codec::TerminalArtifactView<'_>,
     roots: &[MachineId],
 ) -> Result<SelectedExecution, Vec<Diagnostic>> {
-    let realization = RealizedTargetSupply::unscoped(artifact, roots)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let realization = RealizedTargetSupply::unscoped(artifact, roots).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ]
+    })?;
     SelectedExecution::from_realization(artifact.module(), None, realization)
 }
 
@@ -162,15 +166,19 @@ fn plan_identified_target_execution(
         .windows(2)
         .any(|pair| pair[0].boundary == pair[1].boundary)
     {
-        return Err(Admission(vec![Diagnostic::error(
-            "chosen provider has competing exact bodies for one boundary application",
-        )])
+        return Err(Admission(vec![
+            Diagnostic::error(
+                "chosen provider has competing exact bodies for one boundary application",
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ])
         .into());
     }
     if selected != bindings {
-        return Err(Admission(vec![Diagnostic::error(
-            "native planning changed a closed logical provider body",
-        )])
+        return Err(Admission(vec![
+            Diagnostic::error("native planning changed a closed logical provider body")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+        ])
         .into());
     }
     let realization = match coverage {
@@ -190,7 +198,11 @@ fn plan_identified_target_execution(
             program,
             &module.installation_reach_requirements(),
         )
-        .map_err(|reason| Admission(vec![Diagnostic::error(reason)]))?;
+        .map_err(|reason| {
+            Admission(vec![Diagnostic::error(reason).with_refusal_kind(
+                diagnostics::NativeRefusalKind::TargetBindingInvalid,
+            )])
+        })?;
     SelectedExecution::from_realization(module, Some(target), realization)
         .map_err(|errors| Admission(errors).into())
 }
@@ -220,7 +232,13 @@ pub(super) fn selected_boundary_implementations(
         }
         let selected =
             target_provider_admission::selected_provider_candidate_rows(declaration, module)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                .map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::NativeRefusalKind::TargetBindingInvalid,
+                        ),
+                    ]
+                })?;
         for row in selected {
             for position in row.candidate_positions {
                 let candidate = module
@@ -228,9 +246,14 @@ pub(super) fn selected_boundary_implementations(
                     .provider_candidates
                     .get(position)
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "chosen provider lost its authenticated candidate coordinate",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "chosen provider lost its authenticated candidate coordinate",
+                            )
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::TargetBindingInvalid,
+                            ),
+                        ]
                     })?;
                 bindings.push(CallableBoundaryImplementation {
                     boundary: candidate.boundary,
@@ -245,16 +268,24 @@ pub(super) fn selected_boundary_implementations(
         else {
             continue;
         };
-        let boundary = leaf
-            .bound_calling_declaration(module)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let boundary = leaf.bound_calling_declaration(module).map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+            ]
+        })?;
         let (_, candidate) =
             terminal_semantics::numeric_primitives::checked_float_machine_candidate(
                 module,
                 boundary.id,
                 machine,
             )
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetBindingInvalid),
+                ]
+            })?;
         bindings.push(CallableBoundaryImplementation {
             boundary: candidate.boundary,
             machine: candidate.candidate,

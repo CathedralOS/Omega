@@ -42,12 +42,29 @@ pub(crate) fn build(
     let Some((last, tested)) = cases.split_last() else {
         return Err(invalid());
     };
+    let tag_byte_size = match layout.discriminant {
+        calling_conventions::SumDiscriminantEncoding::Tagged => {
+            if layout.tag_byte_offset != 0
+                || layout.tag_shape != calling_conventions::ValueShape::integer(4, 4)
+            {
+                return Err(invalid());
+            }
+            4u32
+        }
+        calling_conventions::SumDiscriminantEncoding::ZeroSentinel => {
+            if cases.len() != 2
+                || layout.tag_byte_offset != 0
+                || !matches!(layout.tag_shape.byte_size, 1 | 2 | 4 | 8)
+            {
+                return Err(invalid());
+            }
+            layout.tag_shape.byte_size
+        }
+    };
     if cases
         .iter()
         .enumerate()
         .any(|(ordinal, case)| usize::try_from(case.case_tag) != Ok(ordinal))
-        || layout.tag_byte_offset != 0
-        || layout.tag_shape != calling_conventions::ValueShape::integer(4, 4)
     {
         return Err(invalid());
     }
@@ -209,24 +226,50 @@ pub(crate) fn build(
         subject.place(),
         pointer,
         *byte_offset,
-        4,
+        tag_byte_size,
         Default::default(),
     )?;
-    let tag = register(builder, subject.place(), *byte_offset, 32, true)?;
+    let tag_bits = u16::try_from(tag_byte_size * 8).map_err(|_| invalid())?;
+    let tag = register(builder, subject.place(), *byte_offset, tag_bits, true)?;
     super::super::structural::runtime_address::footprint_at_origin(
         builder,
         SelectedMemoryAccessOrigin::Block(*psi_block),
         subject.place(),
         *byte_offset,
-        4,
+        tag_byte_size,
         indices,
         super::super::structural::runtime_address::Written::None,
     )?;
+    let (load_kind, load_key) = match tag_byte_size {
+        1 => (
+            SelectedInstructionKind::Load8 {
+                byte_offset: displacement,
+            },
+            builder.constraints.keys.load8,
+        ),
+        2 => (
+            SelectedInstructionKind::Load16 {
+                byte_offset: displacement,
+            },
+            builder.constraints.keys.load16,
+        ),
+        4 => (
+            SelectedInstructionKind::Load32 {
+                byte_offset: displacement,
+            },
+            builder.constraints.keys.load32,
+        ),
+        8 => (
+            SelectedInstructionKind::Load64 {
+                byte_offset: displacement,
+            },
+            builder.constraints.keys.load64,
+        ),
+        _ => return Err(invalid()),
+    };
     builder.emit(
-        SelectedInstructionKind::Load32 {
-            byte_offset: displacement,
-        },
-        builder.constraints.keys.load32.ok_or_else(|| invalid())?,
+        load_kind,
+        load_key.ok_or_else(|| invalid())?,
         &[pointer, tag],
         Default::default(),
     )?;

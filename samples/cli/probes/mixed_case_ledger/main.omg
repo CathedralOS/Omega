@@ -16,8 +16,10 @@
 data Event {
     consumed: bool;
     bonus: i32;
-    case Nothing;
-    case Treasure(gold: i32);
+    kind: data Kind {
+        case Nothing;
+        case Treasure(gold: i32);
+    };
 }
 
 data Point
@@ -35,7 +37,11 @@ requires
 }
 
 machine mixed_case_ledger() {
-    let event: Event = Event::Treasure { gold: 50, consumed: true };
+    let event: Event = Event {
+        consumed: true,
+        kind: Event::Kind::Treasure { gold: 50 },
+        ..
+    };
     transition event.consumed {
         true -> check_default(event),
         _ -> done(71)

@@ -144,7 +144,17 @@ impl<'a> Lowering<'a> {
                 .result
                 .and_then(ValueType::scalar)
                 .ok_or_else(|| self.internal("a scalar place has no scalar result"))?;
-            return self.read_element_view(&view, index, suffix, scalar, expression.source);
+            let Step::Index { contract, .. } = steps[position] else {
+                return Err(self.internal("an element view read lost its collection contract"));
+            };
+            return self.read_element_view(
+                &view,
+                index,
+                contract,
+                suffix,
+                scalar,
+                expression.source,
+            );
         }
         self.name_passed_clauses(root, steps)?;
         self.read_primitive_leaf(root, leaf, steps, expression)
@@ -322,11 +332,12 @@ impl<'a> Lowering<'a> {
         &mut self,
         base: &Expression,
         index: &Expression,
+        contract: &crate::body::CollectionContract,
         expression: &Expression,
     ) -> Evaluation<Value> {
         let at = continuing!(self.located(base));
         let (element, _, _) = self.array_element(at.record)?;
-        let step = continuing!(self.index_step(at.record, element, index));
+        let step = continuing!(self.index_step(at.record, element, at.place, index, contract));
         let leaf = self.step(at.place, step)?;
         let mut steps = at.path;
         steps.push(step);
@@ -338,6 +349,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         at: &Located,
         index: ValueId,
+        contract: usize,
         steps: &[Step],
         scalar_type: ScalarType,
         source: SourceOrigin,
@@ -359,13 +371,23 @@ impl<'a> Lowering<'a> {
         let site = ExecutionSite::Operation(operation);
         let descriptor = self.storage_path(&at.path, site, source)?;
         let path = self.storage_path(steps, site, source)?;
-        let obligation = self.obligation(
-            ObligationKind::OperationSafety {
-                site: ExecutionSite::Operation(operation),
-            },
-            self.here()?,
-            source,
-        );
+        let contract = self
+            .pending_collection_contracts
+            .get(contract)
+            .cloned()
+            .ok_or_else(|| self.internal("an element view read lost its collection contract"))?;
+        let obligation = self
+            .collection_requirement(
+                contract,
+                site,
+                self.here()?,
+                at.place,
+                Some(length),
+                vec![index],
+                None,
+                source,
+            )?
+            .ok_or_else(|| self.internal("element view read contract owes no bound requirement"))?;
         self.emit(
             operation,
             Some(scalar_type),
@@ -551,6 +573,7 @@ impl<'a> Lowering<'a> {
         query: terminal_psi::StorageLocationQuery,
         place: &Expression,
         first_element: Option<StructuralTypeId>,
+        first_element_contract: Option<&crate::body::CollectionContract>,
         result: ScalarType,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
@@ -562,7 +585,10 @@ impl<'a> Lowering<'a> {
                 result: Some(ValueType::plain(result)),
                 kind: ExpressionKind::Integer(IntegerValue::Unsigned(0)),
             };
-            let first = continuing!(self.index_step(at.record, element, &zero));
+            let contract = first_element_contract.ok_or_else(|| {
+                self.internal("storage location first-element index lost its collection contract")
+            })?;
+            let first = continuing!(self.index_step(at.record, element, at.place, &zero, contract));
             let mut path = at.path;
             path.push(first);
             (at.root, path)
@@ -726,6 +752,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         base: &Expression,
         index: &Expression,
+        contract: &crate::body::CollectionContract,
         source: SourceOrigin,
     ) -> Evaluation<Value> {
         use terminal_psi::control_flow::ByteSequenceOperand;
@@ -735,13 +762,18 @@ impl<'a> Lowering<'a> {
         let length = measured.length();
         let operation = self.operation_identity(source);
         let before = self.here()?;
-        let obligation = self.obligation(
-            ObligationKind::OperationSafety {
-                site: ExecutionSite::Operation(operation),
-            },
-            before,
-            source,
-        );
+        let obligation = self
+            .collection_requirement(
+                contract.clone(),
+                ExecutionSite::Operation(operation),
+                before,
+                at.place,
+                Some(length),
+                vec![selector],
+                None,
+                source,
+            )?
+            .ok_or_else(|| self.internal("byte element read contract owes no bound requirement"))?;
         let read = match measured {
             ByteSequenceOperand::Field {
                 source: view,

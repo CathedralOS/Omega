@@ -157,10 +157,6 @@ pub enum TargetUnitOperation {
         psi_operation: OperationId,
         ordering: terminal_psi::FenceOrdering,
     },
-    SelectImplementation {
-        result_home: TargetUnitScalarHomeRequirement,
-        table: u32,
-    },
     SelectMachine {
         result_home: TargetUnitScalarHomeRequirement,
         descriptor: semantic_vocabulary::MachineDescriptorId,
@@ -208,6 +204,11 @@ pub enum TargetUnitOperation {
         execution: BoundaryExecutionBinding,
         result_home: TargetUnitScalarHomeRequirement,
     },
+    MachineAddress {
+        psi_operation: OperationId,
+        machine: semantic_vocabulary::MachineId,
+        result_home: TargetUnitScalarHomeRequirement,
+    },
     NearestIeeeFloatArithmetic {
         psi_operation: OperationId,
         boundary: BoundaryMachineId,
@@ -250,6 +251,8 @@ pub enum TargetUnitOperation {
         source: PlaceId,
         path: Vec<terminal_psi::StructuralPathSegment>,
         tag_byte_offset: u32,
+        tag_byte_size: u8,
+        discriminant: calling_conventions::SumDiscriminantEncoding,
         case: semantic_vocabulary::StructuralCaseId,
         case_tag: u32,
         indices: Vec<TargetStructuralRuntimeIndex>,

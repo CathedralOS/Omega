@@ -23,6 +23,7 @@ mod snapshot_request;
 pub use build_admission::{SelectedBuildMachine, admit_build_machine, select_build_machine};
 pub use completed_outputs::RetainedBuildOutputs;
 pub use execution_inputs::{BuildExecutionContract, BuildExecutionInputs, BuildNetworkInvocation};
+pub use filesystem_scope::delegated::{DelegatedFilesystem, MemoryFilesystemTree};
 pub use filesystem_scope::preparation::prepare_filesystem_scope;
 pub use filesystem_scope::runtime::{
     BuildFileError, BuildFilesystemEffects, BuildFilesystemRuntime,
@@ -68,14 +69,16 @@ impl<'scope> CapturedBuildObservations<'scope> {
         effects: BuildFilesystemEffects,
     ) -> Result<(), Vec<Diagnostic>> {
         if effects.scope != *self.scope {
-            return Err(vec![Diagnostic::error(
-                "Build filesystem effects belong to another admitted scope",
-            )]);
+            return Err(vec![
+                Diagnostic::error("Build filesystem effects belong to another admitted scope")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildExecutionInvalid),
+            ]);
         }
         if self.filesystem_effects_retained {
-            return Err(vec![Diagnostic::error(
-                "Build filesystem effects were retained more than once",
-            )]);
+            return Err(vec![
+                Diagnostic::error("Build filesystem effects were retained more than once")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildExecutionInvalid),
+            ]);
         }
         self.filesystem_host_observed = !effects.attempts.is_empty();
         self.filesystem_operation_attempts = effects.attempts;
@@ -103,9 +106,10 @@ impl<'scope> CapturedBuildObservations<'scope> {
 
     pub fn retain_build_log(&mut self, log: Vec<u8>) -> Result<(), Vec<Diagnostic>> {
         if !self.build_log.is_empty() {
-            return Err(vec![Diagnostic::error(
-                "Build log was retained more than once",
-            )]);
+            return Err(vec![
+                Diagnostic::error("Build log was retained more than once")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildExecutionInvalid),
+            ]);
         }
         self.build_log = log;
         Ok(())
@@ -121,7 +125,7 @@ impl<'scope> CapturedBuildObservations<'scope> {
         if self.filesystem_host_observed && !filesystem_reachable {
             return Err(vec![Diagnostic::error(format!(
                 "build-time evaluation of `{machine_name}` observed filesystem host state without admitted filesystem reach"
-            ))]);
+            )).with_refusal_kind(diagnostics::BuildRefusalKind::BuildExecutionInvalid)]);
         }
         let required_output_settlements = output_custody::settle_build_output_obligations(
             &self.output_obligations,
@@ -135,7 +139,7 @@ impl<'scope> CapturedBuildObservations<'scope> {
                 let staging = staged_output_tree.as_ref().ok_or_else(|| {
                     vec![Diagnostic::error(
                         "a selected Product source directory requires private activation staging",
-                    )]
+                    ).with_refusal_kind(diagnostics::BuildRefusalKind::BuildExecutionInvalid)]
                 })?;
                 Some(staging.select_directory(directory)?)
             }

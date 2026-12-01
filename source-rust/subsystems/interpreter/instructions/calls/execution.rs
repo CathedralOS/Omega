@@ -37,38 +37,6 @@ impl<'artifact> TerminalExecution<'artifact> {
         )
     }
 
-    pub(crate) fn execute_select_implementation(
-        &mut self,
-        operation: &terminal_psi::Operation,
-        table: u32,
-        program: &std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram>,
-    ) -> Result<OperationFlow, TerminalInterpretError> {
-        let result = operation.result.scalar().ok_or(malformed())?;
-        let scalar_type =
-            semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 64)
-                .map_err(|_| malformed())?;
-        if result.scalar_type.as_integer() != Some(scalar_type) {
-            return Err(malformed());
-        }
-        if program
-            .catalogs
-            .execution
-            .dynamic_dispatch
-            .table(table)
-            .is_none()
-        {
-            return Err(malformed());
-        }
-        self.values.insert(
-            result.id,
-            crate::boundary::values::TerminalScalarValue::Integer {
-                scalar_type,
-                value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(table)),
-            },
-        )?;
-        Ok(OperationFlow::Advance)
-    }
-
     pub(crate) fn execute_call_machine(
         &mut self,
         operation: &terminal_psi::Operation,
@@ -99,6 +67,13 @@ impl<'artifact> TerminalExecution<'artifact> {
             {
                 return Err(malformed());
             }
+            actual
+        } else if let crate::boundary::values::TerminalScalarValue::Callable {
+            contract: actual,
+            ..
+        } = descriptor
+            && catalog.structural_widens_from(contract, actual)
+        {
             actual
         } else {
             contract
@@ -171,76 +146,6 @@ impl<'artifact> TerminalExecution<'artifact> {
             }
         }
         Ok(references)
-    }
-
-    pub(crate) fn execute_call_dynamic(
-        &mut self,
-        operation: &terminal_psi::Operation,
-        program: &std::sync::Arc<crate::embedding::program::AdmittedTerminalProgram>,
-    ) -> Result<OperationFlow, TerminalInterpretError> {
-        dispatched_operation!(operation => CallDynamic {
-            selector, interface, slot, ref arguments, ref family_actuals, ref structural_arguments,
-            ref claim_transfers, ..
-        });
-        let Some(crate::boundary::values::TerminalScalarValue::Integer {
-            value: semantic_vocabulary::IntegerValue::Unsigned(table),
-            ..
-        }) = self.values.get(&selector).cloned()
-        else {
-            return Err(TerminalInterpretError::VerifiedValueMissing(selector));
-        };
-        let catalog = &program.catalogs.execution.dynamic_dispatch;
-        let table = u32::try_from(table).map_err(|_| malformed())?;
-        if catalog.table(table).map(|table| table.interface) != Some(interface) {
-            return Err(malformed());
-        }
-        let slot = if family_actuals.is_empty() {
-            slot
-        } else {
-            let interface_slots = catalog
-                .interface(interface)
-                .map(|interface| interface.slots.as_slice())
-                .ok_or(malformed())?;
-            let base = interface_slots
-                .get(usize::try_from(slot).map_err(|_| malformed())?)
-                .ok_or(malformed())?;
-            let actuals = family_actuals
-                .iter()
-                .map(|actual| self.family_actual_value(*actual))
-                .collect::<Result<Vec<_>, _>>()?;
-            let mut matched = None;
-            for (index, candidate) in interface_slots
-                .iter()
-                .enumerate()
-                .skip(usize::try_from(slot).map_err(|_| malformed())?)
-            {
-                if candidate.family_tuple.is_empty() {
-                    break;
-                }
-                if candidate.requirement_identity != base.requirement_identity {
-                    break;
-                }
-                if candidate.family_tuple.len() == actuals.len()
-                    && candidate
-                        .family_tuple
-                        .iter()
-                        .zip(&actuals)
-                        .all(|(value, actual)| value == actual)
-                {
-                    matched = Some(u32::try_from(index).map_err(|_| malformed())?);
-                    break;
-                }
-            }
-            matched.ok_or(malformed())?
-        };
-        let callee = catalog.row(table, slot).ok_or(malformed())?;
-        self.execute_selected_call(
-            operation,
-            callee,
-            arguments,
-            structural_arguments,
-            claim_transfers,
-        )
     }
 
     fn execute_selected_call(
@@ -1039,31 +944,5 @@ impl<'artifact> TerminalExecution<'artifact> {
         self.current = callee.entry;
         self.next_operation = 0;
         Ok(OperationFlow::Redispatch)
-    }
-}
-
-impl TerminalExecution<'_> {
-    fn family_actual_value(
-        &self,
-        actual: semantic_vocabulary::ValueId,
-    ) -> Result<terminal_psi::FiniteScalarValue, TerminalInterpretError> {
-        use terminal_psi::FiniteScalarValue;
-        match self.values.get(&actual).cloned() {
-            Some(crate::boundary::values::TerminalScalarValue::Integer {
-                value: semantic_vocabulary::IntegerValue::Signed(value),
-                ..
-            }) => Ok(FiniteScalarValue::Integer(value)),
-            Some(crate::boundary::values::TerminalScalarValue::Integer {
-                value: semantic_vocabulary::IntegerValue::Unsigned(value),
-                ..
-            }) => i128::try_from(value)
-                .map(FiniteScalarValue::Integer)
-                .map_err(|_| malformed()),
-            Some(crate::boundary::values::TerminalScalarValue::Boolean(value)) => {
-                Ok(FiniteScalarValue::Boolean(value))
-            }
-            Some(_) => Err(malformed()),
-            None => Err(TerminalInterpretError::VerifiedValueMissing(actual)),
-        }
     }
 }

@@ -45,6 +45,7 @@ fn structural_observations_read_only_the_active_case_at_the_selected_call() {
             multiplicity: StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: true,
             descriptor_cleanup: true,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: StructuralTypeShape::Sum {
                 cases: vec![variant(1, 1), variant(2, 5), variant(3, 0)],

@@ -540,6 +540,17 @@ impl ExpressionSymbolContext<'_, '_> {
                     expression,
                 );
             }
+            ExpressionNode::RequirementBinding(binding) => {
+                self.assign_expression_table_symbols(binding.machine);
+                for reference in binding.trait_arguments.handles() {
+                    self.reassign_type_reference(reference);
+                }
+                super::references::assign_requirement_binding_symbols(
+                    self.symbols,
+                    self.expression_table,
+                    expression,
+                );
+            }
             ExpressionNode::StructLiteral(struct_literal) => {
                 self.reassign_type_reference(struct_literal.application_type);
                 let count = struct_literal.fields.count();

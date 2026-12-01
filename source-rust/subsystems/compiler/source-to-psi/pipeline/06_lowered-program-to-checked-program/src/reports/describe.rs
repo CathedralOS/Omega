@@ -50,6 +50,9 @@ pub(crate) fn unproved(
         ObligationKind::ExecutableMembership { .. } => {
             String::from("the tested value must retain authorized provenance for this domain")
         }
+        ObligationKind::IrrefutableCase { .. } => String::from(
+            "a case `let` pattern requires live facts that prove the subject holds that case",
+        ),
         ObligationKind::IntegerWidthPositive { parameter } => {
             let binder = tables
                 .values
@@ -184,6 +187,53 @@ pub(crate) fn unproved(
                 None => statement,
             }
         }
+        ObligationKind::CollectionRequirement { contract, clause } => {
+            let Some(row) = tables.collection_contracts.get(contract) else {
+                return format!(
+                    "cannot prove requires clause {} of collection operation in {}",
+                    u64::from(clause) + 1,
+                    owner(names, site)
+                );
+            };
+            if row.terminal_obligation == Some(obligation) {
+                let statement = match row.site {
+                    ExecutionSite::Operation(operation) => {
+                        operation_safety(elaboration, machine, names, operation, site)
+                    }
+                    ExecutionSite::Block(_) => format!(
+                        "cannot prove storage index bounds in {}",
+                        owner(names, site)
+                    ),
+                };
+                match indexed_extent(&elaboration.module, machine, row.site, obligation) {
+                    Some(IndexedExtent::Fixed {
+                        index: Some(index),
+                        extent,
+                    }) => format!(
+                        "{statement}: cannot prove index `{index}` is within length {extent}"
+                    ),
+                    Some(IndexedExtent::Fixed {
+                        index: None,
+                        extent,
+                    }) => format!("{statement}: cannot prove index is within length {extent}"),
+                    Some(IndexedExtent::Runtime) => format!(
+                        "cannot prove storage index bounds in {}",
+                        owner(names, site)
+                    ),
+                    Some(IndexedExtent::View) => {
+                        format!("{statement}: cannot prove index is within length")
+                    }
+                    None => statement,
+                }
+            } else {
+                format!(
+                    "cannot prove requires clause {} of core indexing operation `{:?}` in {}",
+                    u64::from(clause) + 1,
+                    row.primitive,
+                    owner(names, site)
+                )
+            }
+        }
         ObligationKind::DataDomain { clause, .. } => format!(
             "cannot prove requires clause {} of a data type in {}",
             u64::from(clause) + 1,
@@ -284,6 +334,12 @@ fn established_predicate_arrival(
         EstablishedCondition::RankRange => {
             return Some(format!(
                 "cannot prove the normalized `terminates by` measure lies in its declared rank range in {}",
+                owner(names, site)
+            ));
+        }
+        EstablishedCondition::RankDecrease => {
+            return Some(format!(
+                "cannot prove the `terminates by` measure decreases at this call in {}",
                 owner(names, site)
             ));
         }

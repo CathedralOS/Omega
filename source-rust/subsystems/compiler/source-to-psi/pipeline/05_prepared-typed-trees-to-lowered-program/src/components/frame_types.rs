@@ -226,7 +226,9 @@ impl FrameTypeMap {
             | Statement::Witness { term: value, .. } => {
                 self.rebind_expression(value);
             }
-            Statement::Decompose { subject } => self.rebind_expression(subject),
+            Statement::Decompose { subject } | Statement::ProveCase { subject, .. } => {
+                self.rebind_expression(subject)
+            }
             Statement::Store {
                 destination, value, ..
             } => {
@@ -356,6 +358,8 @@ impl FrameTypeMap {
             | ExpressionKind::Boolean(_)
             | ExpressionKind::Zero
             | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
+            | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }
@@ -401,12 +405,15 @@ impl FrameTypeMap {
                 base,
                 index,
                 element,
+                ..
             } => {
                 self.rebind_expression(base);
                 self.rebind_expression(index);
                 *element = self.structural_type(*element);
             }
-            ExpressionKind::CollectionSubslice { base, start, end } => {
+            ExpressionKind::CollectionSubslice {
+                base, start, end, ..
+            } => {
                 self.rebind_expression(base);
                 if let Some(start) = start {
                     self.rebind_expression(start);
@@ -424,7 +431,7 @@ impl FrameTypeMap {
                     self.rebind_expression(element);
                 }
             }
-            ExpressionKind::Index { base, index } => {
+            ExpressionKind::Index { base, index, .. } => {
                 self.rebind_expression(base);
                 self.rebind_expression(index);
             }

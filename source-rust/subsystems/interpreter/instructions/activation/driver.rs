@@ -110,16 +110,28 @@ impl OwnedActivations {
 
 impl StepControl {
     pub(crate) fn retain_storage(&self, kept: &mut RetainedStorage) {
-        if let Self::Answered(answer) = self {
-            let reply = &answer.1.completed;
-            if let crate::TerminalExecutionResult::Structural(value) = &reply.value {
-                kept.value(&value.value);
+        match self {
+            Self::Running => {}
+            Self::Waiting(parked) | Self::Leased(parked) => {
+                if let Some(referent) = parked
+                    .lease
+                    .as_ref()
+                    .and_then(|lease| lease.referent.as_ref())
+                {
+                    kept.reference(referent);
+                }
             }
-            if let Some(binding) = &reply.byte_sequence {
-                kept.byte_binding(binding);
-            }
-            if let Some(view) = &reply.element_view {
-                view.retain_storage(kept);
+            Self::Answered(answer) => {
+                let reply = &answer.1.completed;
+                if let crate::TerminalExecutionResult::Structural(value) = &reply.value {
+                    kept.value(&value.value);
+                }
+                if let Some(binding) = &reply.byte_sequence {
+                    kept.byte_binding(binding);
+                }
+                if let Some(view) = &reply.element_view {
+                    view.retain_storage(kept);
+                }
             }
         }
     }
@@ -280,7 +292,10 @@ impl TerminalExecution<'_> {
             .parked
             .get(&token)
             .ok_or(malformed())?;
-        if matches!(parked.control, StepControl::Waiting(_)) {
+        if matches!(
+            parked.control,
+            StepControl::Waiting(_) | StepControl::Leased(_)
+        ) {
             return Err(malformed());
         }
         let shape = owned_activation::step_shape(
@@ -436,6 +451,315 @@ impl TerminalExecution<'_> {
             self.owned_activations.parked.insert_vacant(token, parked)?;
             self.return_mismatched_reply(operation, &shape)?;
         }
+        Ok(OperationFlow::Advance)
+    }
+
+    pub(super) fn park_activation_lease(
+        &mut self,
+        operation: &Operation,
+        boundary: &BoundaryMachineDeclaration,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        use terminal_psi::{StructuralAccess, StructuralTypeShape};
+        let OperationKind::BoundaryCall {
+            boundary: boundary_id,
+            arguments,
+            structural_arguments,
+            completion_receipts,
+            ..
+        } = &operation.kind
+        else {
+            return Err(malformed());
+        };
+        let owner =
+            self.owned_step
+                .as_mut()
+                .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
+                    "park requires a caller stepping this activation",
+                ))?;
+        let [request, payload] = structural_arguments.as_slice() else {
+            return Err(malformed());
+        };
+        if !arguments.is_empty() || request.access != StructuralAccess::Owned {
+            return Err(malformed());
+        }
+        match owner {
+            StepControl::Running => {}
+            StepControl::Waiting(_) | StepControl::Leased(_) => return Err(malformed()),
+            StepControl::Answered(_) => {
+                let StepControl::Answered(answer) = std::mem::take(owner) else {
+                    unreachable!()
+                };
+                return self.finish_owned_park(operation, request, completion_receipts, answer.1);
+            }
+        }
+        let shape = owned_activation::lease_park_shape(&self.program.catalogs, boundary)
+            .map_err(|_| malformed())?;
+        let expected_access = match shape.mode {
+            owned_activation::LeaseMode::Shared => StructuralAccess::SharedBorrow,
+            owned_activation::LeaseMode::Mutable => StructuralAccess::MutableBorrow,
+        };
+        if payload.access != expected_access {
+            return Err(malformed());
+        }
+        let slot = publication_slot(self, request, shape.anchor_identity)?;
+        let reply: std::sync::Arc<str> = self
+            .program
+            .catalogs
+            .identities
+            .text(shape.reply)
+            .ok_or(malformed())?
+            .into();
+        let payload_type: std::sync::Arc<str> = self
+            .program
+            .catalogs
+            .identities
+            .text(shape.payload)
+            .ok_or(malformed())?
+            .into();
+        let ref_type = self
+            .program
+            .catalogs
+            .types
+            .structural_types
+            .iter()
+            .find(|ty| {
+                matches!(
+                    ty.shape,
+                    StructuralTypeShape::Reference { referent, access }
+                        if referent == shape.payload_type && access == expected_access
+                )
+            })
+            .or_else(|| {
+                (expected_access == StructuralAccess::MutableBorrow)
+                    .then(|| {
+                        self.program
+                            .catalogs
+                            .types
+                            .structural_types
+                            .iter()
+                            .find(|ty| {
+                                matches!(
+                                    ty.shape,
+                                    StructuralTypeShape::Reference { referent, access }
+                                        if referent == shape.payload_type
+                                            && access == StructuralAccess::SharedBorrow
+                                )
+                            })
+                    })
+                    .flatten()
+            })
+            .map(|ty| ty.id);
+        let referent = if let Some(ref_type) = ref_type {
+            let mut cursor = self.local_structural_identities.cursor();
+            let prepared = self.capture_reference(payload, ref_type, &[], None, &mut cursor)?;
+            self.local_structural_identities.commit_cursor(cursor);
+            Some(prepared.referent)
+        } else {
+            None
+        };
+        let site = crate::TerminalEffectWait {
+            program: self.program.identity.clone(),
+            machine: self.current_machine,
+            block: self.current,
+            operation: operation.id,
+            boundary: *boundary_id,
+        };
+        let occurrence = crate::suspension::ParkOccurrence::fresh(
+            self.local_structural_identities.exposure_namespace,
+            &mut self.last_park,
+        )?;
+        self.owned_step
+            .as_mut()
+            .ok_or(malformed())?
+            .park_with_lease(
+                crate::TerminalSuspension { site, occurrence },
+                slot,
+                reply,
+                super::ParkedLease {
+                    mode: shape.mode,
+                    payload_type,
+                    referent,
+                },
+            )?;
+        self.publish_parked_activation()
+    }
+
+    pub(super) fn open_activation_lease(
+        &mut self,
+        operation: &Operation,
+        boundary: &BoundaryMachineDeclaration,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let OperationKind::BoundaryCall {
+            structural_arguments,
+            ..
+        } = &operation.kind
+        else {
+            return Err(malformed());
+        };
+        let [owner, permit] = structural_arguments.as_slice() else {
+            return Err(malformed());
+        };
+        let token = self.activation_token(owner)?;
+        let parked = self
+            .owned_activations
+            .parked
+            .get(&token)
+            .ok_or(malformed())?;
+        let StepControl::Waiting(waiting) = &parked.control else {
+            return Err(malformed());
+        };
+        let occurrence = waiting.suspension.clone();
+        let program = std::sync::Arc::clone(&self.program);
+        let shape = owned_activation::open_lease_shape(
+            &program.catalogs,
+            boundary,
+            parked.selected.preparation,
+        )
+        .map_err(|_| malformed())?;
+        let slot = publication_slot(self, permit, shape.anchor_identity)?;
+        let payload_type = program
+            .catalogs
+            .identities
+            .text(shape.payload)
+            .ok_or(malformed())?;
+        let reply_type = program
+            .catalogs
+            .identities
+            .text(shape.reply)
+            .ok_or(malformed())?;
+        let mut parked = self
+            .owned_activations
+            .parked
+            .remove(&token)
+            .ok_or(malformed())?;
+        if parked
+            .control
+            .open_lease(&occurrence, &slot, shape.mode, payload_type, reply_type)
+        {
+            self.consume_activation_inputs(operation, &[owner, permit])?;
+            let token = self.owned_activations.insert(parked)?;
+            self.issue_activation_owner(operation, shape.leased, shape.leased_field, token)?;
+        } else {
+            self.owned_activations.parked.insert_vacant(token, parked)?;
+            self.return_mismatched_lease(operation, &shape)?;
+        }
+        Ok(OperationFlow::Advance)
+    }
+
+    pub(super) fn lease_get_activation(
+        &mut self,
+        operation: &Operation,
+        boundary: &BoundaryMachineDeclaration,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let OperationKind::BoundaryCall {
+            structural_arguments,
+            ..
+        } = &operation.kind
+        else {
+            return Err(malformed());
+        };
+        let [lease] = structural_arguments.as_slice() else {
+            return Err(malformed());
+        };
+        let token = self.activation_token_borrowed(lease)?;
+        let parked = self
+            .owned_activations
+            .parked
+            .get(&token)
+            .ok_or(malformed())?;
+        let shape = owned_activation::lease_get_shape(
+            &self.program.catalogs,
+            boundary,
+            parked.selected.preparation,
+        )
+        .map_err(|_| malformed())?;
+        let StepControl::Leased(leased) = &parked.control else {
+            return Err(malformed());
+        };
+        let parked_lease = leased.lease.as_ref().ok_or(malformed())?;
+        if parked_lease.mode != shape.mode
+            || (shape.mutable_access && parked_lease.mode != owned_activation::LeaseMode::Mutable)
+        {
+            return Err(malformed());
+        }
+        let referent = parked_lease.referent.clone().ok_or(malformed())?;
+        let dest = operation.result.as_structural().ok_or(malformed())?;
+        if dest.structural_type != shape.result_reference
+            || self.structural_values.contains_key(&dest.place)
+        {
+            return Err(malformed());
+        }
+        let loans = self.loan_completions_for_operation(operation.id)?;
+        let carrier = crate::boundary::values::TerminalStructuralValue::minted(
+            self.local_structural_identities.allocate()?,
+            dest.structural_type,
+            dest.qualifications.clone(),
+        );
+        self.reference_referents.insert(
+            crate::boundary::values::StructuralRuntimePlace::from(&carrier),
+            referent,
+        )?;
+        self.structural_values.insert(dest.place, carrier)?;
+        self.track_affine_result(dest);
+        self.complete_loan_custody(&loans)?;
+        Ok(OperationFlow::Advance)
+    }
+
+    pub(super) fn resume_activation_lease(
+        &mut self,
+        operation: &Operation,
+        boundary: &BoundaryMachineDeclaration,
+    ) -> Result<OperationFlow, TerminalInterpretError> {
+        let OperationKind::BoundaryCall {
+            structural_arguments,
+            ..
+        } = &operation.kind
+        else {
+            return Err(malformed());
+        };
+        let [lease, ..] = structural_arguments.as_slice() else {
+            return Err(malformed());
+        };
+        let token = self.activation_token(lease)?;
+        let parked = self
+            .owned_activations
+            .parked
+            .get(&token)
+            .ok_or(malformed())?;
+        let program = std::sync::Arc::clone(&self.program);
+        let shape = owned_activation::resume_lease_shape(
+            &program.catalogs,
+            boundary,
+            parked.selected.preparation,
+        )
+        .map_err(|_| malformed())?;
+        let payload_type = program
+            .catalogs
+            .identities
+            .text(shape.payload)
+            .ok_or(malformed())?;
+        let reply_type = program
+            .catalogs
+            .identities
+            .text(shape.reply)
+            .ok_or(malformed())?;
+        let mut parked = self
+            .owned_activations
+            .parked
+            .remove(&token)
+            .ok_or(malformed())?;
+        if !parked
+            .control
+            .answer_lease(shape.mode, payload_type, reply_type, self, |sender| {
+                sender.take_lease_answer(operation)
+            })?
+        {
+            self.owned_activations.parked.insert_vacant(token, parked)?;
+            return Err(malformed());
+        }
+        self.consume_activation_input(operation, lease)?;
+        let token = self.owned_activations.insert(parked)?;
+        self.issue_direct_activation_owner(operation, token)?;
         Ok(OperationFlow::Advance)
     }
 }

@@ -182,19 +182,22 @@ fn emit_macho_container_contents(
     if identity.is_some() != !exports.is_empty() {
         return Err(Diagnostic::error(
             "Mach-O container kind differs from its exact export roster",
-        ));
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
     }
     if code_signature_identifier.is_empty() {
-        return Err(Diagnostic::error(
-            "Mach-O code signature identifier is empty",
-        ));
+        return Err(
+            Diagnostic::error("Mach-O code signature identifier is empty")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed),
+        );
     }
     if MachoIsa::from_format(image.target.object_format, image.target.architecture) != Some(isa) {
         return Err(Diagnostic::error(format!(
             "Mach-O {} emission cannot supply an image whose target is {:?}",
             isa.format_name(),
             image.target,
-        )));
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
     }
     let imports = install_import_thunks(&mut image, isa)?;
     let import_thunks = imports.thunks;
@@ -240,7 +243,8 @@ fn emit_macho_container_contents(
         if plan.text_offset != text_offset || plan.data_segment_index != data_segment {
             return Err(Diagnostic::error(
                 "Mach-O linkedit layout changed its admitted segment geometry",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
         }
     }
     let entry_offset = if identity.is_none() {

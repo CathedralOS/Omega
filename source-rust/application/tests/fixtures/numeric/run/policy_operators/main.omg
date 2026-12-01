@@ -124,5 +124,5 @@ machine main() crashes? Trap {
         signed_count_result == 2147483648u32 &&
         exact == 2147483648u32 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }

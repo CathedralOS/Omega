@@ -11,7 +11,10 @@ use terminal_semantics::callable_values::{
 };
 
 fn error(message: impl Into<String>) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(message)]
+    vec![
+        Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::PsiRefusalKind::ProviderReachInvalid),
+    ]
 }
 
 fn name<'a>(

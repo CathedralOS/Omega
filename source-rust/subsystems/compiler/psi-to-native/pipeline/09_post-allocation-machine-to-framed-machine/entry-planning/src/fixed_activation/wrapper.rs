@@ -16,6 +16,7 @@ const TRANSPORT: &str = "fixed activation value has no complete target ABI trans
 
 struct HelperAbi {
     args: [R; 5],
+    ret: R,
     prepare_owner_ret: R,
     indirect_ret: Option<R>,
 }
@@ -25,11 +26,13 @@ impl HelperAbi {
         match policy {
             CallingPolicy::SystemVAMD64 => Ok(Self {
                 args: [R::X86Rdi, R::X86Rsi, R::X86Rdx, R::X86Rcx, R::X86R8],
+                ret: R::X86Rax,
                 prepare_owner_ret: R::X86Rdx,
                 indirect_ret: Some(R::X86Rax),
             }),
             CallingPolicy::MicrosoftX64 => Ok(Self {
                 args: [R::X86Rcx, R::X86Rdx, R::X86R8, R::X86R9, R::X86R10],
+                ret: R::X86Rax,
                 prepare_owner_ret: R::X86Rdx,
                 indirect_ret: Some(R::X86Rax),
             }),
@@ -41,6 +44,7 @@ impl HelperAbi {
                     R::Aarch64X(3),
                     R::Aarch64X(4),
                 ],
+                ret: R::Aarch64X(0),
                 prepare_owner_ret: R::Aarch64X(2),
                 indirect_ret: None,
             }),
@@ -67,7 +71,7 @@ pub fn plan_call(
     if fixed.target.native_target() != target {
         return Err("fixed activation target differs from body target");
     }
-    if matches!(fixed.action, Action::Park { .. }) {
+    if matches!(fixed.action, Action::Park { .. } | Action::ParkLease { .. }) {
         require_stepped_park(body, fixed.boundary)?;
     }
     let frame = Frame::for_binding(binding).ok_or("invalid fixed activation ABI frame")?;
@@ -294,6 +298,89 @@ pub fn plan_call(
             for (field, source) in mismatch.fields.into_iter().zip([*owner, *permit, *reply]) {
                 wrap.field(&mut zero, field, source)?;
             }
+        }
+        Action::ParkLease {
+            anchor,
+            reply_type,
+            reply_bytes,
+            ..
+        } => {
+            let [publication, payload] = frame.inputs.as_slice() else {
+                return Err(TRANSPORT);
+            };
+            if payload.1 != 8 || reply_bytes != frame.result.1 {
+                return Err(TRANSPORT);
+            }
+            wrap.load(
+                &mut before,
+                helper_abi.args[0],
+                sub(*publication, anchor, 8)?,
+            )?;
+            wrap.address(&mut before, helper_abi.args[1], frame.result.0)?;
+            wrap.load(&mut before, helper_abi.args[2], payload.0)?;
+            constant(&mut before, helper_abi.args[3], u64::from(reply_type.0));
+            constant(&mut before, helper_abi.args[4], u64::from(reply_bytes));
+        }
+        Action::OpenLease {
+            mode,
+            anchor,
+            payload_type,
+            reply_type,
+            tag,
+            leased,
+            mismatch,
+            ..
+        } => {
+            let [owner, permit] = frame.inputs.as_slice() else {
+                return Err(TRANSPORT);
+            };
+            if owner.1 != 8 {
+                return Err(TRANSPORT);
+            }
+            let lease_tag = (u64::from(mode) << 32) | u64::from(payload_type.0);
+            wrap.load(&mut before, helper_abi.args[0], owner.0)?;
+            wrap.load(&mut before, helper_abi.args[1], sub(*permit, anchor, 8)?)?;
+            constant(&mut before, helper_abi.args[2], u64::from(reply_type.0));
+            constant(&mut before, helper_abi.args[3], lease_tag);
+            let matched = nonzero.insert(Ops::new(architecture));
+            wrap.tag(matched, tag, leased)?;
+            wrap.field(matched, leased.fields[0], *owner)?;
+            wrap.tag(&mut zero, tag, mismatch)?;
+            for (field, source) in mismatch.fields.into_iter().zip([*owner, *permit]) {
+                wrap.field(&mut zero, field, source)?;
+            }
+        }
+        Action::LeaseGet { .. } => {
+            let [lease] = frame.inputs.as_slice() else {
+                return Err(TRANSPORT);
+            };
+            if lease.1 != 8 || frame.result.1 != 8 {
+                return Err(TRANSPORT);
+            }
+            wrap.load(&mut before, helper_abi.args[0], lease.0)?;
+            enc.memory(&mut zero, helper_abi.ret, frame.result.0, 8, false)
+                .map_err(|_| TRANSPORT)?;
+        }
+        Action::ResumeLease {
+            mode,
+            payload_type,
+            reply_type,
+            reply_bytes,
+            ..
+        } => {
+            let [lease, reply] = frame.inputs.as_slice() else {
+                return Err(TRANSPORT);
+            };
+            if lease.1 != 8 || reply.1 != reply_bytes || frame.result.1 != 8 {
+                return Err(TRANSPORT);
+            }
+            let lease_tag = (u64::from(mode) << 32) | u64::from(payload_type.0);
+            wrap.load(&mut before, helper_abi.args[0], lease.0)?;
+            wrap.address(&mut before, helper_abi.args[1], reply.0)?;
+            constant(&mut before, helper_abi.args[2], u64::from(reply_bytes));
+            constant(&mut before, helper_abi.args[3], u64::from(reply_type.0));
+            constant(&mut before, helper_abi.args[4], lease_tag);
+            wrap.copy(&mut zero, *lease, frame.result)?;
         }
     }
     match output {

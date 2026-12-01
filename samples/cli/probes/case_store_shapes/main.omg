@@ -17,8 +17,10 @@ domain i32::Ten requires self >= 0 && self <= 10;
 
 data Slot {
     stamp: u32;
-    case Idle;
-    case Ready(level: i32 in Ten);
+    operation: data Operation {
+        case Idle;
+        case Ready(level: i32 in Ten);
+    };
 }
 
 machine scale(level: i32) -> i32
@@ -28,11 +30,9 @@ requires level in Ten
 }
 
 machine read(slot: @Slot) -> i32 in Wrapping {
-    transition slot {
-        Slot { stamp as _, case as operation } -> match operation {
-            Slot::Ready { level } -> value(scale(level) as i32 +Wrapping),
-            Slot::Idle -> value(0)
-        }
+    transition slot.operation {
+        Slot::Operation::Ready { level } -> value(scale(level) as i32 +Wrapping),
+        Slot::Operation::Idle -> value(0)
     }
     machine value(code: i32 in Wrapping) -> i32 in Wrapping { code }
 }
@@ -44,8 +44,8 @@ data Main {
 
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as +Wrapping;
-    main.slot = Slot::Ready { level: 5, stamp: 9 };
-    let fresh: Slot = Slot::Ready { level: 3 };
+    main.slot = Slot { stamp: 9, operation: Slot::Operation::Ready { level: 5 } };
+    let fresh: Slot = Slot { operation: Slot::Operation::Ready { level: 3 }, .. };
     main.slot = fresh;
     transition main.slot.stamp == 0 && read(@main.slot) == 3 {
         true -> pass(main),

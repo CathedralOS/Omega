@@ -78,6 +78,9 @@ impl ExtentKind {
             .checked_add(section_offset as u64)
             .ok_or_else(|| {
                 Diagnostic::error(format!("final {} gap address overflows", self.name))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
             })?;
         let gap_bytes = &bytes[section_offset..section_offset + byte_count];
         Ok(PlacedGap {
@@ -109,6 +112,7 @@ impl ExtentKind {
                     "final {extent_name} region `{}` {claim}",
                     row.symbol()
                 ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
             };
             if row.byte_count() == 0 {
                 return Err(region("has zero width"));
@@ -131,6 +135,9 @@ impl ExtentKind {
             }
             let address = base_address.checked_add(start as u64).ok_or_else(|| {
                 Diagnostic::error(format!("final {extent_name} region address overflows"))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
             })?;
             cursor = end;
             let region_bytes = &bytes[start..end];
@@ -165,17 +172,19 @@ impl ExtentKind {
             return Err(Diagnostic::error(format!(
                 "final {name} inventory records {byte_count} {noun} byte(s), but final {noun} contains {}",
                 bytes.len()
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         if extent_digest != self.extent_digest(bytes) {
             return Err(Diagnostic::error(format!(
                 "final {name} inventory {whole}digest does not match final {noun}"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         if extent_fingerprint != byte_report_fingerprint(bytes) {
             return Err(Diagnostic::error(format!(
                 "final {name} inventory {whole}fingerprint does not match final {noun}"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
 
         let mut expected_gaps = Vec::new();
@@ -183,6 +192,9 @@ impl ExtentKind {
         for row in regions {
             let region = |claim: &str| {
                 Diagnostic::error(format!("placed {name} region `{}` {claim}", row.symbol()))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
             };
             if row.byte_count() == 0 {
                 return Err(region("has zero width"));
@@ -200,6 +212,9 @@ impl ExtentKind {
             }
             let expected_address = base_address.checked_add(start as u64).ok_or_else(|| {
                 Diagnostic::error(format!("placed {name} region address overflows"))
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
             })?;
             if row.address() != expected_address {
                 return Err(region(&format!(
@@ -223,7 +238,8 @@ impl ExtentKind {
         if gaps != expected_gaps.as_slice() {
             return Err(Diagnostic::error(format!(
                 "final {name} inventory gap partition does not match final {noun} regions"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
 
         let fingerprint = inventory_report_fingerprint(
@@ -236,14 +252,16 @@ impl ExtentKind {
         if inventory_fingerprint != fingerprint {
             return Err(Diagnostic::error(format!(
                 "final {name} inventory fingerprint does not match its retained rows"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         let digest: I =
             self.inventory_digest(base_address, byte_count, extent_digest, regions, gaps);
         if inventory_digest != digest {
             return Err(Diagnostic::error(format!(
                 "final {name} inventory digest does not match its retained rows"
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         Ok(())
     }

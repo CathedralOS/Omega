@@ -29,9 +29,11 @@ pub fn visit_selected_intrinsics<'a>(
     let identities = &module.identities;
     let plans = selected.plans();
     if plans.len() != provenance.len() {
-        return Err(vec![Diagnostic::error(
+        return Err(
+            vec![Diagnostic::error(
             "selected provider plans are not aligned with compiler-intrinsic settlement provenance",
-        )]);
+        ).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)],
+        );
     }
     let mut selected_rows = Vec::new();
     for (plan_index, (plan, retained)) in plans.iter().zip(provenance).enumerate() {
@@ -42,7 +44,7 @@ pub fn visit_selected_intrinsics<'a>(
             return Err(vec![Diagnostic::error(format!(
                 "selected compiler-intrinsic plan `{}` has misaligned retained settlement provenance",
                 plan.name,
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)]);
         }
         if demanded_boundaries.is_empty() {
             continue;
@@ -91,7 +93,7 @@ pub fn visit_selected_intrinsics<'a>(
             if !matches.is_empty() {
                 diagnostics.push(Diagnostic::error(format!(
                     "Terminal boundary `{requirement}` resolves to {} selected compiler-intrinsic rows", matches.len(),
-                )));
+                )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
             }
             continue;
         };
@@ -102,13 +104,16 @@ pub fn visit_selected_intrinsics<'a>(
         else {
             diagnostics.push(Diagnostic::error(format!(
                 "compiler-builtin proposal for `{requirement}` does not rejoin one Terminal boundary"
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
             continue;
         };
         let Some(callable) = boundary.declaration.as_ref() else {
-            diagnostics.push(Diagnostic::error(format!(
-                "compiler-builtin `{requirement}` has no checked callable declaration"
-            )));
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "compiler-builtin `{requirement}` has no checked callable declaration"
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid),
+            );
             continue;
         };
         if let Err(error) = visit(requirement, selected_row, boundary, callable) {

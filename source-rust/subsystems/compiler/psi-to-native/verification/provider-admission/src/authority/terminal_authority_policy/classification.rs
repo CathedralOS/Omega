@@ -28,7 +28,7 @@ use semantic_vocabulary::{TerminalAuthorityClass, TerminalAuthorityDisposition};
 use super::UnclassifiedTerminalMechanism;
 
 pub(super) const CLOSED_POLICY_ROW_COUNT: u32 = {
-    let mut count = 52;
+    let mut count = 59;
     let mut ordinal = 0;
     while ordinal < BuiltinFunction::COUNT {
         if !BuiltinFunction::ALL[ordinal].0.is_source_special_form() {
@@ -64,8 +64,20 @@ pub(super) fn closed_policy_mechanisms() -> Vec<CompilerIntrinsicExecutionIdenti
     );
     use language_core::sealed_intrinsics::ActivationOperation as Op;
     mechanisms.extend(
-        [Op::Prepare, Op::StepFixed, Op::Park, Op::Resume]
-            .map(CompilerIntrinsicExecutionIdentity::FixedActivation),
+        [
+            Op::Prepare,
+            Op::StepFixed,
+            Op::StepFixedProgress,
+            Op::Park,
+            Op::Resume,
+            Op::ParkShared,
+            Op::ParkMutable,
+            Op::OpenLease,
+            Op::LeaseGet,
+            Op::LeaseGetMutable,
+            Op::ResumeLease,
+        ]
+        .map(CompilerIntrinsicExecutionIdentity::FixedActivation),
     );
     mechanisms.push(CompilerIntrinsicExecutionIdentity::TaskRegisterActivate);
     mechanisms.push(CompilerIntrinsicExecutionIdentity::TaskRegisterRead);

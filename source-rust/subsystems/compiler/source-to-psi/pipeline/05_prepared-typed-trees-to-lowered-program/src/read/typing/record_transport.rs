@@ -410,6 +410,68 @@ impl Program<'_> {
         true
     }
 
+    pub(in crate::read) fn structural_callable_widens_from(
+        &self,
+        destination: semantic_vocabulary::CallableContractId,
+        actual: semantic_vocabulary::CallableContractId,
+    ) -> bool {
+        if destination == actual {
+            return false;
+        }
+        let (Some(dst), Some(src)) = (
+            self.callables.contracts.get(destination),
+            self.callables.contracts.get(actual),
+        ) else {
+            return false;
+        };
+        if dst.requirement.is_some() {
+            return false;
+        }
+        // Only widen when both contracts have no uncompared proof clauses or
+        // lifetime binder mismatches.
+        let source_contracts_empty = |contract_id| {
+            self.callables
+                .source_for_contract(contract_id)
+                .is_some_and(|handle| {
+                    let sig = &self.typed.runtime_callable_contract(handle).signature;
+                    self.typed
+                        .signature_contracts
+                        .span(sig.contracts)
+                        .is_some_and(|clauses| {
+                            clauses.iter().all(|clause| {
+                                !matches!(
+                                    clause.kind,
+                                    crate::source_state::signature::SignatureContractKind::Requires
+                                        | crate::source_state::signature::SignatureContractKind::Ensures
+                                )
+                            })
+                        })
+                })
+        };
+        src.lifetimes.is_empty()
+            && dst.lifetimes.is_empty()
+            && src.signature == dst.signature
+            && source_contracts_empty(actual)
+            && source_contracts_empty(destination)
+            && src
+                .envelope
+                .service_reach
+                .iter()
+                .all(|service| dst.envelope.service_reach.contains(service))
+            && src
+                .envelope
+                .invocations
+                .iter()
+                .all(|invocation| dst.envelope.invocations.contains(invocation))
+            && (!src.envelope.suspends || dst.envelope.suspends)
+            && (!src.envelope.blocks || dst.envelope.blocks)
+            && (src.envelope.termination == dst.envelope.termination
+                || matches!(
+                    dst.envelope.termination,
+                    terminal_psi::TerminalCallableTermination::NotGuaranteed
+                ))
+    }
+
     /// Transport a record value expression across two same-family applications
     /// of the same originating record declaration by reconstructing the
     /// destination record from its exact corresponding fields after recording
@@ -420,6 +482,16 @@ impl Program<'_> {
         value: crate::body::Expression,
         expected: ValueType,
     ) -> Result<crate::body::Expression, crate::body::Expression> {
+        if let (
+            Some(ValueType::Scalar(semantic_vocabulary::ScalarType::Callable(src), src_qual)),
+            ValueType::Scalar(semantic_vocabulary::ScalarType::Callable(dst), dst_qual),
+        ) = (value.result, expected)
+            && src != dst
+            && src_qual == dst_qual
+            && self.structural_callable_widens_from(dst, src)
+        {
+            return Ok(value);
+        }
         let (Some(ValueType::Record(src, _, _)), ValueType::Record(dst, _, _)) =
             (value.result, expected)
         else {

@@ -459,6 +459,29 @@ fn private_transport(
                         && !operand.early_clobber
                 })
         }
+        SelectedInstructionKind::Store64 {
+            slot:
+                Local(LocalStorageSlotId::Spill {
+                    register: slot_register,
+                }),
+            byte_offset: 0,
+        } => {
+            let [input, scratch] = instruction.operands.as_slice() else {
+                return false;
+            };
+            provenance.values.is_empty()
+                && input.access == RegisterOperandAccess::Use
+                && scratch.access == RegisterOperandAccess::Def
+                && instruction.implicit_defs.is_empty()
+                && function.local_storage_slots.iter().any(|home| {
+                    home.id
+                        == LocalStorageSlotId::Spill {
+                            register: slot_register,
+                        }
+                        && home.byte_size == 8
+                        && home.alignment == 8
+                })
+        }
         SelectedInstructionKind::FrameAddress {
             slot:
                 Local(LocalStorageSlotId::Spill {

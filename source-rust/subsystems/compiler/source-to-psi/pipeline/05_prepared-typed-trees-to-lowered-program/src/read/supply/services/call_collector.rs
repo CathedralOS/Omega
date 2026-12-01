@@ -275,7 +275,7 @@ impl<'a> CallCollector<'a> {
                 }
                 true
             }
-            E::Index { base, index } => {
+            E::Index { base, index, .. } => {
                 let is_fixed_array = matches!(
                     base.result.as_ref(),
                     Some(ValueType::Record(id, _, _))
@@ -364,7 +364,8 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
         | Statement::Evaluate {
             expression: value, ..
         }
-        | Statement::Decompose { subject: value } => collect_expression(value, calls),
+        | Statement::Decompose { subject: value }
+        | Statement::ProveCase { subject: value, .. } => collect_expression(value, calls),
         Statement::Store {
             destination, value, ..
         } => {
@@ -557,7 +558,9 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
                 collect_expression(element, calls);
             }
         }
-        E::CollectionSubslice { base, start, end } => {
+        E::CollectionSubslice {
+            base, start, end, ..
+        } => {
             collect_expression(base, calls);
             if let Some(start) = start {
                 collect_expression(start, calls);
@@ -566,7 +569,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
                 collect_expression(end, calls);
             }
         }
-        E::Index { base, index } | E::ByteElement { base, index, .. } => {
+        E::Index { base, index, .. } | E::ByteElement { base, index, .. } => {
             collect_expression(base, calls);
             collect_expression(index, calls);
         }
@@ -585,6 +588,8 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         | E::WideInteger(_)
         | E::Boolean(_)
         | E::Slot(_)
-        | E::MachineValue { .. } => {}
+        | E::MachineValue { .. }
+        | E::NativeCodeLayout { .. }
+        | E::MachineAddress { .. } => {}
     }
 }

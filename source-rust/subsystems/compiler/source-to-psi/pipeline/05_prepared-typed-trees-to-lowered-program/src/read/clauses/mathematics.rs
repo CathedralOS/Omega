@@ -471,6 +471,118 @@ impl<'t> Program<'t> {
         self.definition_body(id, &scope, definition, body)
     }
 
+    /// Read the codomain of an explicitly typed mathematical-evidence field
+    /// (`positive [erased]: (value: u32) -> positive_number(encode(value));`)
+    /// as a checked `Proposition` under `scope` (which binds the arrow's
+    /// formals and any active sibling operation selections).
+    pub(in crate::read) fn read_mathematical_codomain_proposition(
+        &mut self,
+        id: MachineId,
+        scope: &ClauseScope<'_>,
+        codomain: crate::source_state::mathematical::MathematicalTypeHandle,
+    ) -> Checked<Proposition> {
+        let unserved = |what| refuse_at(id, Unserved::Contract(what));
+        if !self.typed.mathematical_types.is_valid(codomain) {
+            return Err(unserved(
+                "mathematical evidence field has no formed codomain",
+            ));
+        }
+        match self.typed.mathematical_type(codomain).clone() {
+            MathematicalType::Application { callee, arguments } => {
+                let MathematicalType::Ordinary(callee_ref) = *self.typed.mathematical_type(callee)
+                else {
+                    return Err(unserved(
+                        "mathematical evidence codomain callee is not a named predicate",
+                    ));
+                };
+                let callee_symbol = match self.typed.type_reference_table.type_reference(callee_ref)
+                {
+                    TypeReferenceNode::Named { symbol, .. } => *symbol,
+                    TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
+                    _ => {
+                        return Err(unserved(
+                            "mathematical evidence codomain callee is not a named predicate",
+                        ));
+                    }
+                };
+                let (definition_index, definition) =
+                    self.mathematical_definition(callee_symbol).ok_or_else(|| {
+                        unserved(
+                            "mathematical evidence codomain must name a transparent mathematical predicate",
+                        )
+                    })?;
+                self.served(id, definition.symbol)?;
+                let parameters = self.typed.mathematical_parameters(definition.parameters);
+                let arg_handles = self
+                    .typed
+                    .expression_table
+                    .expression_handles(arguments)
+                    .to_vec();
+                if parameters.len() != arg_handles.len() {
+                    return Err(unserved(
+                        "mathematical evidence codomain argument count differs from predicate",
+                    ));
+                }
+                let mut bound = Vec::with_capacity(parameters.len());
+                let actual_inputs = MathematicalInputs::empty();
+                for (parameter, argument) in parameters.iter().zip(arg_handles) {
+                    if !self.typed.mathematical_types.is_valid(parameter.ty) {
+                        return Err(unserved("mathematical predicate input has no formed type"));
+                    }
+                    let MathematicalType::Ordinary(reference) =
+                        self.typed.mathematical_type(parameter.ty)
+                    else {
+                        return Err(unserved("higher-order mathematical predicate input"));
+                    };
+                    let scalar = crate::read::logical::scalar_type(
+                        self.typed,
+                        id,
+                        *reference,
+                        MathematicalAddressContext::of(scope),
+                    )?;
+                    let (term, actual) = self
+                        .clause_term(id, scope, argument, ClauseUse::Scalar(Some(scalar)))?
+                        .scalar(id)?;
+                    if actual
+                        != crate::body::ValueType::Scalar(scalar, crate::body::Qualification::NONE)
+                    {
+                        return Err(unserved("mathematical predicate input carrier differs"));
+                    }
+                    bound.push((parameter.symbol, term));
+                }
+                let address = MathematicalAddressContext::of(scope);
+                let expanding = scope.logical.map_or(&[][..], |logical| logical.expanding);
+                let body = self.mathematical_predicate_definition(
+                    id,
+                    definition_index,
+                    address,
+                    expanding,
+                )?;
+                let mut expanding = expanding.to_vec();
+                expanding.push(definition.symbol);
+                let inner_scope = ClauseScope {
+                    slots: &[],
+                    values: &[],
+                    bound: &bound,
+                    owner: definition.symbol,
+                    result: ResultTerm::Absent("result in a mathematical evidence codomain"),
+                    subject: None,
+                    formal_fields: true,
+                    logical: Some(actual_inputs.scope(id, address, &expanding)),
+                };
+                match self.definition_body(id, &inner_scope, definition, body)? {
+                    MathematicalPredicateBody::Proposition(proposition) => Ok(proposition),
+                    MathematicalPredicateBody::TypeParameter(_) => Err(unserved(
+                        "mathematical evidence codomain is an abstract type parameter",
+                    )),
+                }
+            }
+            MathematicalType::Ordinary(_) | MathematicalType::Arrow { .. } => Err(unserved(
+                "mathematical evidence field codomain must apply a mathematical predicate",
+            )),
+        }
+    }
+
     fn definition_body(
         &mut self,
         id: MachineId,

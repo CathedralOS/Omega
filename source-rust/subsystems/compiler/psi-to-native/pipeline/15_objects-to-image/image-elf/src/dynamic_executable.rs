@@ -186,7 +186,8 @@ fn emit_dynamic_bytes(
         _ => {
             return Err(Diagnostic::error(
                 "dynamic ELF emission requires an exact Linux x86-64 or AArch64 target",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed));
         }
     };
 
@@ -324,13 +325,19 @@ fn write_fragment(
     file_offset: u64,
     bytes: &[u8],
 ) -> Result<(), Diagnostic> {
-    let start = usize::try_from(file_offset)
-        .map_err(|_| Diagnostic::error("dynamic ELF file offset exceeds usize"))?;
-    let end = start
-        .checked_add(bytes.len())
-        .ok_or_else(|| Diagnostic::error("dynamic ELF fragment end overflows usize"))?;
+    let start = usize::try_from(file_offset).map_err(|_| {
+        Diagnostic::error("dynamic ELF file offset exceeds usize")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
+    let end = start.checked_add(bytes.len()).ok_or_else(|| {
+        Diagnostic::error("dynamic ELF fragment end overflows usize")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+    })?;
     file.get_mut(start..end)
-        .ok_or_else(|| Diagnostic::error("dynamic ELF fragment exceeds allocated file"))?
+        .ok_or_else(|| {
+            Diagnostic::error("dynamic ELF fragment exceeds allocated file")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ElfImageEmissionFailed)
+        })?
         .copy_from_slice(bytes);
     if start < end {
         fragments.push(start..end);

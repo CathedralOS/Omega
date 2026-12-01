@@ -104,6 +104,15 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
             }
             continue;
         };
+        if super::const_type_requires_declaration_proof_in_application(
+            syntax,
+            parameter_type,
+            &application_scope,
+            &mut Vec::new(),
+            selection,
+        ) {
+            return Ok(None);
+        }
         match syntax_type_references(syntax)
             .type_reference(*argument)
             .clone()
@@ -134,6 +143,19 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
                     let Some(definition) = selection.select(syntax, &name)? else {
                         continue;
                     };
+                    if definition.preparation().pending_qualification.is_some()
+                        || crate::constants::requires_const_initializer_evaluation(
+                            syntax,
+                            &definition,
+                        )
+                        || crate::declarations::generic_data::const_destination_requires_proof(
+                            syntax,
+                            &definition,
+                            Some(selection),
+                        )
+                    {
+                        return Ok(None);
+                    }
                     let value = super::values::canonicalize_selected_const_definition_in_application(syntax, &definition, parameter_type, Some(selection), &application_scope)
                     .map_err(|reason| {
                         Diagnostic::error(format!(
@@ -214,6 +236,7 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
                 if matches!(
                     syntax.expressions.expression(expression),
                     syntax_trees::expression::ExpressionNode::Call(_)
+                        | syntax_trees::expression::ExpressionNode::Cast(_)
                 ) {
                     return Ok(None);
                 }

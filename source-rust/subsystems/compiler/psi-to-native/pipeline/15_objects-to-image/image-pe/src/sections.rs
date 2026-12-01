@@ -59,7 +59,7 @@ fn next_section_rva(start: u32, size: usize, section: &str) -> Result<u32, Diagn
         .ok_or_else(|| {
             Diagnostic::error(format!(
                 "PE `{section}` of {size} bytes at RVA {start:#x} exceeds the 32-bit PE address space"
-            ))
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
         })
 }
 

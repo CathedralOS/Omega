@@ -193,8 +193,6 @@ The match and transition forms remain valid, including an irrefutable
 one-arm outer match followed by an inner case match. Prefer a local binding when
 only decomposition is intended. There is no separate `match expression as Pattern`
 header form. Ordinary scalar local declarations are unchanged.
-`RECORD-OR-SUM-DATA` in [TASKS.md](../../../TASKS.md) owns implementation and
-source/tooling acceptance of this binding spelling.
 
 ## Coverage and domain tests
 

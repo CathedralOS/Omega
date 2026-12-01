@@ -311,9 +311,12 @@ pub(super) fn query_checked_entry(
     implementations.dedup_by_key(|row| (row.boundary, row.machine));
 
     let analyses = terminal_semantics::synchronous_calls::call_analyses(module).map_err(|err| {
-        vec![Diagnostic::error(format!(
-            "cannot analyze outgoing operations for `{entry_identity}`: {err}"
-        ))]
+        vec![
+            Diagnostic::error(format!(
+                "cannot analyze outgoing operations for `{entry_identity}`: {err}"
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+        ]
     })?;
     let graph = analyses
         .calls()
@@ -323,16 +326,22 @@ pub(super) fn query_checked_entry(
                 .map(|row| (row.boundary, row.machine)),
         )
         .map_err(|err| {
-            vec![Diagnostic::error(format!(
-                "cannot build call graph for `{entry_identity}`: {err}"
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot build call graph for `{entry_identity}`: {err}"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
         })?;
     let scalar_roots = graph
         .scalar_evaluation_roots(&[entry_machine_id], Some(target.target_name()))
         .map_err(|err| {
-            vec![Diagnostic::error(format!(
-                "cannot determine scalar evaluation roots for `{entry_identity}`: {err}"
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot determine scalar evaluation roots for `{entry_identity}`: {err}"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
         })?;
 
     let mut roots = vec![entry_machine_id];
@@ -354,14 +363,20 @@ pub(super) fn query_checked_entry(
     let values = analyses
         .bound_callable_values(&implementations)
         .map_err(|err| {
-            vec![Diagnostic::error(format!(
-                "cannot resolve callable values for `{entry_identity}`: {err}"
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot resolve callable values for `{entry_identity}`: {err}"
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+            ]
         })?;
     let reached = reachable_callable_invocations(&values, roots).map_err(|err| {
-        vec![Diagnostic::error(format!(
-            "cannot compute reachable invocations for `{entry_identity}`: {err}"
-        ))]
+        vec![
+            Diagnostic::error(format!(
+                "cannot compute reachable invocations for `{entry_identity}`: {err}"
+            ))
+            .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+        ]
     })?;
 
     let mut operations: BoundaryTable<OutgoingBoundaryOperation> =
@@ -746,17 +761,20 @@ fn resolve_entry_machine(
             } else {
                 Err(vec![Diagnostic::error(
                     "the checked Product's root entry machine is absent from its Terminal Psi module",
-                )])
+                ).with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid)])
             }
         }
         CheckedEntry::Machine(id) => {
             if module.machine(id).is_some() {
                 Ok(id)
             } else {
-                Err(vec![Diagnostic::error(format!(
-                    "checked Product has no machine with ID {}",
-                    id.get()
-                ))])
+                Err(vec![
+                    Diagnostic::error(format!(
+                        "checked Product has no machine with ID {}",
+                        id.get()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ])
             }
         }
         CheckedEntry::Named(name) => {
@@ -770,9 +788,12 @@ fn resolve_entry_machine(
                 return Ok(exact[0]);
             }
             if exact.len() > 1 {
-                return Err(vec![Diagnostic::error(format!(
-                    "entry name `{name}` matches multiple checked machines"
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "entry name `{name}` matches multiple checked machines"
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]);
             }
             let suffix = format!("::{name}");
             let matched: Vec<MachineId> = module
@@ -783,12 +804,16 @@ fn resolve_entry_machine(
                 .collect();
             match matched.as_slice() {
                 [only] => Ok(*only),
-                [] => Err(vec![Diagnostic::error(format!(
-                    "checked Product has no entry named `{name}`"
-                ))]),
-                _ => Err(vec![Diagnostic::error(format!(
-                    "entry name `{name}` is ambiguous across multiple checked machines"
-                ))]),
+                [] => Err(vec![
+                    Diagnostic::error(format!("checked Product has no entry named `{name}`"))
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]),
+                _ => Err(vec![
+                    Diagnostic::error(format!(
+                        "entry name `{name}` is ambiguous across multiple checked machines"
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::ProductPlanningInvalid),
+                ]),
             }
         }
     }

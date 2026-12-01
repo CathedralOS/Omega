@@ -88,9 +88,12 @@ impl DeclarationLookup {
             .sources
             .rejoined_source_id(&self.author)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "Product query author lost its admitted source correspondence",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "Product query author lost its admitted source correspondence",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
             })?;
         if let Some(alias) = &self.alias {
             return super::super::files::product_file_sources(

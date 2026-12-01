@@ -1,7 +1,9 @@
 //! A saved program must not turn its own bodyless declaration into a park
 //! operation, or use one publication to request a different reply.
 mod demand;
+mod lease;
 mod preparation;
+mod progress;
 mod resume;
 mod step;
 use application_identity::{
@@ -14,7 +16,15 @@ use application_identity::{
 };
 pub use demand::caller_demand;
 use language_core::sealed_intrinsics::ActivationOperation;
+pub use lease::{
+    LeaseGetShape, LeaseMode, LeaseParkShape, OpenLeaseShape, ResumeLeaseShape, lease_get_shape,
+    lease_park_shape, open_lease_shape, resume_lease_shape,
+};
 pub use preparation::PreparationShape;
+pub use progress::{
+    PauseProtocolKind, PauseProtocolSummary, PauseSite, infer_pause_protocol,
+    verify_per_step_progress,
+};
 pub use resume::{ResumeShape, resume_shape};
 pub use step::{StepShape, step_shape};
 use terminal_psi::{
@@ -58,10 +68,14 @@ fn toolchain_name(name: &str) -> String {
 
 /// These results transfer the original backing through distinct cases.
 pub const fn transfers_owner(execution: terminal_psi::CheckedBoundaryExecution) -> bool {
-    use ActivationOperation::{Prepare, Resume, StepFixed};
+    use ActivationOperation::{
+        OpenLease, Prepare, Resume, ResumeLease, StepFixed, StepFixedProgress,
+    };
     matches!(
         execution,
-        terminal_psi::CheckedBoundaryExecution::OwnedActivation(Prepare | StepFixed | Resume)
+        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+            Prepare | StepFixed | StepFixedProgress | Resume | OpenLease | ResumeLease
+        )
     )
 }
 
@@ -452,13 +466,29 @@ fn same_preparation(
     };
     preparation.execution == OwnedActivation(ActivationOperation::Prepare)
         && match (operation.execution, operation.method_arguments.as_slice()) {
-            (OwnedActivation(ActivationOperation::StepFixed), [a, r, w]) => {
+            (
+                OwnedActivation(
+                    ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress,
+                ),
+                [a, r, w],
+            ) => {
                 (a, r, w) == (args, result, worker)
                     && matches!(plan, ClosedReachArgument::Const(plan) if
                         module.identities.text(*plan).and_then(TerminalActivationStorage::from_core_argument)
                             == Some(TerminalActivationStorage::Fixed))
             }
             (OwnedActivation(ActivationOperation::Resume), [a, r, _, w, p]) => {
+                (a, r, w, p) == (args, result, worker, plan)
+            }
+            (
+                OwnedActivation(
+                    ActivationOperation::OpenLease
+                    | ActivationOperation::LeaseGet
+                    | ActivationOperation::ResumeLease,
+                ),
+                [a, r, _, _, _, w, p],
+            ) => (a, r, w, p) == (args, result, worker, plan),
+            (OwnedActivation(ActivationOperation::LeaseGetMutable), [a, r, _, _, w, p]) => {
                 (a, r, w, p) == (args, result, worker, plan)
             }
             _ => false,
@@ -614,7 +644,7 @@ fn reply_result_matches(
     }
 }
 
-fn scalar_identity(scalar: semantic_vocabulary::ScalarType) -> Option<String> {
+pub fn scalar_identity(scalar: semantic_vocabulary::ScalarType) -> Option<String> {
     use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, ScalarType};
     let atom = match scalar {
         ScalarType::Boolean => "bool".into(),
@@ -668,7 +698,7 @@ fn checked_reply(
         || boundary.completion != BoundaryCompletion::NormalReturn
         || !source.published_may_suspend
         || source.published_may_block
-        || boundary.unconditional_termination
+        || !boundary.unconditional_termination
         || !boundary.crash_routes.is_empty()
         || !boundary.fixed_service_reach.is_empty()
         || !boundary.published_service_ceiling.is_empty()
@@ -862,16 +892,29 @@ fn publication_shape(
         .access_policy
         .as_ref()
         .ok_or("publication lost its issuance policy")?;
-    let Some([(_, terminal_psi::StructuralEstablishmentRoute::ExactMachine { declaration, .. })]) =
-        plan.issuance.as_deref()
-    else {
+    let Some(routes) = plan.issuance.as_deref() else {
         return Err("only the checked reply issuer may mint a publication");
     };
-    let expected_issuer = core_owner(
+    let reply_issuer = core_owner(
         &language_core::bundled_files::core_revision::REPLY,
         "new_reply_pair",
     );
-    if text(declaration.identity()) != Some(expected_issuer.as_str())
+    let lease_issuer = core_owner(
+        &language_core::bundled_files::core_revision::REPLY,
+        "new_lease_pair",
+    );
+    let valid_routes = !routes.is_empty()
+        && routes.len() <= 2
+        && routes.iter().all(|(_, route)| match route {
+            terminal_psi::StructuralEstablishmentRoute::ExactMachine { declaration, .. } => {
+                matches!(
+                    text(declaration.identity()),
+                    Some(name) if name == reply_issuer || name == lease_issuer
+                )
+            }
+            _ => false,
+        });
+    if !valid_routes
         || qualified.carrier != carrier.id
         || !matches!(plan.writers.as_slice(), [((root, Some(path)), writers)]
             if *root == plan.schema.root() && path.is_empty() && writers.is_empty())

@@ -114,6 +114,7 @@ pub fn derive_component_inventory(
             for operation in &block.operations {
                 match &operation.kind {
                     OperationKind::EstablishNativeCodeLayout { .. }
+                    | OperationKind::MachineAddress { .. }
                     | OperationKind::ReadScalarApplication { .. } => {}
                     OperationKind::BoundaryCall {
                         boundary,
@@ -182,7 +183,6 @@ pub fn derive_component_inventory(
                     | OperationKind::CallStructural { .. }
                     | OperationKind::CallStructuralScalar { .. }
                     | OperationKind::CallStructuralWithScalarArguments { .. }
-                    | OperationKind::CallDynamic { .. }
                     | OperationKind::CallMachine { .. } => {}
                     OperationKind::EstablishAccessReference { .. }
                     | OperationKind::BorrowAt { .. }
@@ -239,7 +239,6 @@ pub fn derive_component_inventory(
                     | OperationKind::ElementViewSubslice { .. }
                     | OperationKind::ElementViewFixedArray { .. } => {}
                     OperationKind::IntegerConstant { .. }
-                    | OperationKind::SelectImplementation { .. }
                     | OperationKind::SelectMachine { .. }
                     | OperationKind::BooleanConstant { .. }
                     | OperationKind::IeeeFloatConstant { .. }

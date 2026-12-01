@@ -1369,6 +1369,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
     let mut records = IdTable::default();
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,
@@ -1381,6 +1382,7 @@ fn records() -> IdTable<StructuralTypeId, RecordType> {
     });
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,
@@ -1706,6 +1708,7 @@ fn an_affine_empty_case_cannot_be_moved_twice() {
     let mut records = IdTable::default();
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Affine,
         cleanup: None,
@@ -3231,6 +3234,7 @@ fn every_use_of_storage_has_exactly_one_verdict() {
     let mut types = records();
     types.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,
@@ -3392,6 +3396,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
     let mut records = IdTable::default();
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,
@@ -3404,6 +3409,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
     });
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,
@@ -3422,6 +3428,7 @@ fn sums() -> IdTable<StructuralTypeId, RecordType> {
     });
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,
@@ -4082,6 +4089,7 @@ fn constrained() -> IdTable<StructuralTypeId, RecordType> {
     ) -> RecordType {
         RecordType {
             authored_layout: false,
+            has_erased_lifetimes: false,
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             cleanup: None,
             identity: spelled.to_owned(),
@@ -4114,6 +4122,7 @@ fn constrained() -> IdTable<StructuralTypeId, RecordType> {
     ));
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,
@@ -5675,6 +5684,7 @@ fn windowed() -> IdTable<StructuralTypeId, RecordType> {
     let mut records = constrained();
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,
@@ -5684,6 +5694,7 @@ fn windowed() -> IdTable<StructuralTypeId, RecordType> {
     });
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,
@@ -5693,6 +5704,7 @@ fn windowed() -> IdTable<StructuralTypeId, RecordType> {
     });
     records.push(RecordType {
         authored_layout: false,
+        has_erased_lifetimes: false,
         erased: Vec::new(),
         multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
         cleanup: None,

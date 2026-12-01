@@ -107,11 +107,14 @@ pub(crate) fn unimplemented_optimization(
         target::Architecture::X86_64 => "x86_64",
         target::Architecture::Aarch64 => "arm64",
     };
-    vec![diagnostics::Diagnostic::error(format!(
-        "not supported yet: native optimization `{}` is not implemented for {target} targets; \
-         remove it from the build's optimizations; no output was installed",
-        optimization.build_case_name(),
-    ))]
+    vec![
+        diagnostics::Diagnostic::error(format!(
+            "not supported yet: native optimization `{}` is not implemented for {target} targets; \
+             remove it from the build's optimizations; no output was installed",
+            optimization.build_case_name(),
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::UnimplementedOptimization),
+    ]
 }
 
 pub(crate) type PreparedPhysicalBody = PhysicalBody<entry_planning::PreparedFunctionBody>;
@@ -133,7 +136,12 @@ impl PreparedPhysicalBody {
             handlers,
             root,
         })
-        .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                diagnostics::Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
+            ]
+        })?;
         Ok(PhysicalBody {
             stage,
             originals: self.originals,
@@ -151,8 +159,12 @@ pub(crate) fn prepare_physical_body(
         plan,
         replay: target_operations,
     } = target;
-    let body_error =
-        |reason| BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(reason)]);
+    let body_error = |reason| {
+        BodyEmissionError::Object(vec![
+            diagnostics::Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
+        ])
+    };
     if plan.semantic_facts().retains_stage_inputs() != target_operations.is_some()
         || target_operations
             .as_ref()
@@ -224,7 +236,8 @@ pub(crate) fn prepare_physical_body(
             return Err(BodyEmissionError::Object(vec![
                 diagnostics::Diagnostic::error(
                     "target, allocation and machine lowering disagree on requested replay evidence",
-                ),
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
             ]));
         }
     };
@@ -291,7 +304,11 @@ pub(crate) fn encode_physical_body(
                 OptimizedVerifiedPhysicalPipelineError::Encoding(error).into()
             }
             native_encoding::FunctionBodyEncodingError::BodyContracts(reason) => {
-                BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(reason)])
+                BodyEmissionError::Object(vec![
+                    diagnostics::Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
+                    ),
+                ])
             }
             native_encoding::FunctionBodyEncodingError::FrameProtocol(error) => {
                 BodyEmissionError::from(
@@ -300,7 +317,11 @@ pub(crate) fn encode_physical_body(
             }
             native_encoding::FunctionBodyEncodingError::WindowsInternet(reason)
             | native_encoding::FunctionBodyEncodingError::FixedActivation(reason) => {
-                BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(reason)])
+                BodyEmissionError::Object(vec![
+                    diagnostics::Diagnostic::error(reason).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed,
+                    ),
+                ])
             }
         })?;
     Ok(EncodedBody { program, originals })
@@ -339,7 +360,8 @@ pub(crate) fn layout_encoded_body(
             return Err(BodyEmissionError::Object(vec![
                 diagnostics::Diagnostic::error(
                     "layout and encoding disagree on independent replay custody",
-                ),
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
             ]));
         }
     };
@@ -350,7 +372,8 @@ pub(crate) fn layout_encoded_body(
         return Err(BodyEmissionError::Object(vec![
             diagnostics::Diagnostic::error(
                 "retained physical inputs belong to another relaxed layout",
-            ),
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
         ]));
     }
     let placed = observation
@@ -368,9 +391,10 @@ pub(crate) fn layout_encoded_body(
             function_layout::FunctionTextLayoutError::Realization(error) => {
                 BodyEmissionError::from(error)
             }
-            error => {
-                BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(error.to_string())])
-            }
+            error => BodyEmissionError::Object(vec![
+                diagnostics::Diagnostic::error(error.to_string())
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PhysicalBodyPipelineFailed),
+            ]),
         })?;
     Ok(LaidOutBody {
         originals: retained,
@@ -396,9 +420,12 @@ pub(crate) fn construct_body_object(body: LaidOutBody) -> Result<BodyObject, Bod
 fn object_publication_error(
     error: published_object::RelocationFreeObjectContainerError,
 ) -> BodyEmissionError {
-    BodyEmissionError::Object(vec![diagnostics::Diagnostic::error(format!(
-        "native artifact fragment object placement failed: {error}"
-    ))])
+    BodyEmissionError::Object(vec![
+        diagnostics::Diagnostic::error(format!(
+            "native artifact fragment object placement failed: {error}"
+        ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ObjectPublicationFailed),
+    ])
 }
 
 pub(crate) enum BodyEmissionError {
@@ -416,5 +443,26 @@ impl From<OptimizedVerifiedPhysicalPipelineError> for BodyEmissionError {
 impl From<FunctionRelativeOptimizationRealizationError> for BodyEmissionError {
     fn from(error: FunctionRelativeOptimizationRealizationError) -> Self {
         Self::Physical(OptimizedVerifiedPhysicalPipelineError::FunctionRelativeRealization(error))
+    }
+}
+
+#[cfg(test)]
+mod refusal_kind_tests {
+    use super::unimplemented_optimization;
+    use diagnostics::{NativeRefusalKind, RefusalKind};
+
+    #[test]
+    fn unimplemented_optimization_attaches_native_refusal_kind() {
+        let diagnostics = unimplemented_optimization(
+            optimization_core::Optimization::ALL[0],
+            target::Architecture::X86_64,
+        );
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(
+            diagnostics[0].refusal_kind,
+            Some(RefusalKind::Native(
+                NativeRefusalKind::UnimplementedOptimization
+            ))
+        );
     }
 }

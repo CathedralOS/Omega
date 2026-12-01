@@ -46,14 +46,14 @@ public data Sha256Ctx {
 }
 
 machine rotr32(x: u32, n: u8) -> u32
-requires n >= 1, n < 32 {
+requires n >= 1, n < 32 terminates? {
     let r: u32 = x >> n;
     let xw: u32 in Wrapping = x as +Wrapping;
     let lw: u32 in Wrapping = xw << (32 - n);
     r | (lw as u32)
 }
 
-machine sha256_k(i: u64) -> u32 {
+machine sha256_k(i: u64) -> u32 terminates? {
     transition i {
         0 -> 1116352408,  1 -> 1899447441,  2 -> 3049323471,  3 -> 3921009573,
         4 -> 961987163,   5 -> 1508970993,  6 -> 2453635748,  7 -> 2870763221,
@@ -74,21 +74,21 @@ machine sha256_k(i: u64) -> u32 {
     }
 }
 
-machine sha256_compress_block(ctx: @mutable Sha256Ctx) {
+machine sha256_compress_block(ctx: @mutable Sha256Ctx) terminates? {
     load_w(ctx, 0);
     expand_w(ctx, 16);
     let a0: u32 = ctx.h[0]; let b0: u32 = ctx.h[1]; let c0: u32 = ctx.h[2]; let d0: u32 = ctx.h[3];
     let e0: u32 = ctx.h[4]; let f0: u32 = ctx.h[5]; let g0: u32 = ctx.h[6]; let h0: u32 = ctx.h[7];
     rounds(ctx, 0, a0, b0, c0, d0, e0, f0, g0, h0);
 
-    machine load_w(ctx: @mutable Sha256Ctx, j: u64) {
+    machine load_w(ctx: @mutable Sha256Ctx, j: u64) terminates? {
         transition j < 16 {
             true -> step_l(ctx, j),
             _ -> {}
         }
     }
     machine step_l(ctx: @mutable Sha256Ctx, j: u64)
-    requires j < 16 {
+    requires j < 16 terminates? {
         let p: u64 = j * 4;
         let b0: u32 = (ctx.buf[p] as u32) << 24;
         let b1: u32 = (ctx.buf[p + 1] as u32) << 16;
@@ -97,14 +97,14 @@ machine sha256_compress_block(ctx: @mutable Sha256Ctx) {
         ctx.w[j] = b0 | b1 | b2 | b3;
         transition { _ -> load_w(ctx, j + 1) }
     }
-    machine expand_w(ctx: @mutable Sha256Ctx, i: u64) {
+    machine expand_w(ctx: @mutable Sha256Ctx, i: u64) terminates? {
         transition i >= 16 && i < 64 {
             true -> step_w(ctx, i),
             _ -> {}
         }
     }
     machine step_w(ctx: @mutable Sha256Ctx, i: u64)
-    requires i >= 16, i < 64 {
+    requires i >= 16, i < 64 terminates? {
         let wm15: u32 = ctx.w[i - 15];
         let wm2: u32  = ctx.w[i - 2];
         let s0: u32 = rotr32(wm15, 7) ^ rotr32(wm15, 18) ^ (wm15 >> 3);
@@ -113,14 +113,14 @@ machine sha256_compress_block(ctx: @mutable Sha256Ctx) {
         ctx.w[i] = sum as u32;
         transition { _ -> expand_w(ctx, i + 1) }
     }
-    machine rounds(ctx: @mutable Sha256Ctx, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) {
+    machine rounds(ctx: @mutable Sha256Ctx, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
         transition i < 64 {
             true -> step_r(ctx, i, a, b, c, d, e, f, g, hh),
             _ -> finish(ctx, a, b, c, d, e, f, g, hh)
         }
     }
     machine step_r(ctx: @mutable Sha256Ctx, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32)
-    requires i < 64 {
+    requires i < 64 terminates? {
         let s1: u32 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
         let ch: u32 = (e & f) ^ ((~e) & g);
         let t1: u32 in Wrapping = (hh as +Wrapping) + (s1 as +Wrapping) + (ch as +Wrapping) + (sha256_k(i) as +Wrapping) + (ctx.w[i] as +Wrapping);
@@ -131,7 +131,7 @@ machine sha256_compress_block(ctx: @mutable Sha256Ctx) {
         let na: u32 in Wrapping = t1 + t2;
         transition { _ -> rounds(ctx, i + 1, na as u32, a, b, c, nd as u32, e, f, g) }
     }
-    machine finish(ctx: @mutable Sha256Ctx, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) {
+    machine finish(ctx: @mutable Sha256Ctx, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
         ctx.h[0] = ((ctx.h[0] as +Wrapping) + (a as +Wrapping)) as u32;
         ctx.h[1] = ((ctx.h[1] as +Wrapping) + (b as +Wrapping)) as u32;
         ctx.h[2] = ((ctx.h[2] as +Wrapping) + (c as +Wrapping)) as u32;
@@ -143,7 +143,7 @@ machine sha256_compress_block(ctx: @mutable Sha256Ctx) {
     }
 }
 
-public machine sha256_init(ctx: @mutable Sha256Ctx) {
+public machine sha256_init(ctx: @mutable Sha256Ctx) terminates? {
     ctx.h[0] = 1779033703;
     ctx.h[1] = 3144134277;
     ctx.h[2] = 1013904242;
@@ -156,14 +156,14 @@ public machine sha256_init(ctx: @mutable Sha256Ctx) {
     ctx.total_bytes = 0;
 }
 
-public machine sha256_update_byte(ctx: @mutable Sha256Ctx, b: u8) {
+public machine sha256_update_byte(ctx: @mutable Sha256Ctx, b: u8) terminates? {
     let pos: u64 = ctx.buf_len;
     transition pos < 64 && ctx.total_bytes < 1000000000 {
         true -> push_b(ctx, pos, b),
         _ -> {}
     }
     machine push_b(ctx: @mutable Sha256Ctx, pos: u64, b: u8)
-    requires pos < 64, ctx.total_bytes < 1000000000 {
+    requires pos < 64, ctx.total_bytes < 1000000000 terminates? {
         ctx.buf[pos] = b;
         ctx.total_bytes = ctx.total_bytes + 1;
         let nlen: u64 = pos + 1;
@@ -179,41 +179,41 @@ public machine sha256_update_byte(ctx: @mutable Sha256Ctx, b: u8) {
     }
 }
 
-public machine sha256_update_bytes(ctx: @mutable Sha256Ctx, data: @[u8]) {
+public machine sha256_update_bytes(ctx: @mutable Sha256Ctx, data: @[u8]) terminates? {
     walk(ctx, data, 0);
-    machine walk(ctx: @mutable Sha256Ctx, data: @[u8], i: u64) {
+    machine walk(ctx: @mutable Sha256Ctx, data: @[u8], i: u64) terminates? {
         transition i < data.length {
             true -> step(ctx, data, i),
             _ -> {}
         }
     }
     machine step(ctx: @mutable Sha256Ctx, data: @[u8], i: u64)
-    requires i < data.length {
+    requires i < data.length terminates? {
         sha256_update_byte(ctx, data[i]);
         transition { _ -> walk(ctx, data, i + 1) }
     }
 }
 
-public machine sha256_update_span(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64) {
+public machine sha256_update_span(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64) terminates? {
     transition start <= data.length && len <= data.length - start {
         true -> walk(ctx, data, start, len, 0),
         _ -> {}
     }
     machine walk(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64, i: u64)
-    requires start <= data.length, len <= data.length - start {
+    requires start <= data.length, len <= data.length - start terminates? {
         transition i < len {
             true -> step(ctx, data, start, len, i),
             _ -> {}
         }
     }
     machine step(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64, i: u64)
-    requires start <= data.length, len <= data.length - start, i < len {
+    requires start <= data.length, len <= data.length - start, i < len terminates? {
         sha256_update_byte(ctx, data[start + i]);
         transition { _ -> walk(ctx, data, start, len, i + 1) }
     }
 }
 
-public machine sha256_update_u64_be(ctx: @mutable Sha256Ctx, v: u64) {
+public machine sha256_update_u64_be(ctx: @mutable Sha256Ctx, v: u64) terminates? {
     sha256_update_byte(ctx, ((v >> 56) & 255) as u8);
     sha256_update_byte(ctx, ((v >> 48) & 255) as u8);
     sha256_update_byte(ctx, ((v >> 40) & 255) as u8);
@@ -225,17 +225,17 @@ public machine sha256_update_u64_be(ctx: @mutable Sha256Ctx, v: u64) {
 }
 
 // Hash field: 8-byte unsigned big-endian length followed by value bytes.
-public machine sha256_update_field(ctx: @mutable Sha256Ctx, data: @[u8]) {
+public machine sha256_update_field(ctx: @mutable Sha256Ctx, data: @[u8]) terminates? {
     sha256_update_u64_be(ctx, data.length);
     sha256_update_bytes(ctx, data);
 }
 
-public machine sha256_update_field_span(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64) {
+public machine sha256_update_field_span(ctx: @mutable Sha256Ctx, data: @[u8], start: u64, len: u64) terminates? {
     sha256_update_u64_be(ctx, len);
     sha256_update_span(ctx, data, start, len);
 }
 
-public machine sha256_final(ctx: @mutable Sha256Ctx) -> Digest32 {
+public machine sha256_final(ctx: @mutable Sha256Ctx) -> Digest32 terminates? {
     let total_bits: u64 = match ctx.total_bytes <= 1000000000 { true -> ctx.total_bytes * 8, _ -> 0 };
     sha256_update_byte(ctx, 128);
     pad_zeros(ctx);
@@ -251,18 +251,18 @@ public machine sha256_final(ctx: @mutable Sha256Ctx) -> Digest32 {
     write_word(@mutable out, 28, ctx.h[7]);
     out
 
-    machine pad_zeros(ctx: @mutable Sha256Ctx) {
+    machine pad_zeros(ctx: @mutable Sha256Ctx) terminates? {
         transition ctx.buf_len != 56 {
             true -> step_pad(ctx),
             _ -> {}
         }
     }
-    machine step_pad(ctx: @mutable Sha256Ctx) {
+    machine step_pad(ctx: @mutable Sha256Ctx) terminates? {
         sha256_update_byte(ctx, 0);
         transition { _ -> pad_zeros(ctx) }
     }
     machine write_word(out: @mutable Digest32, off: u64, w: u32)
-    requires off <= 28 {
+    requires off <= 28 terminates? {
         out.bytes[off]     = ((w >> 24) & 255) as u8;
         out.bytes[off + 1] = ((w >> 16) & 255) as u8;
         out.bytes[off + 2] = ((w >> 8) & 255) as u8;
@@ -272,16 +272,16 @@ public machine sha256_final(ctx: @mutable Sha256Ctx) -> Digest32 {
 
 // --- Digest comparisons & hex verification ---
 
-public machine digest_eq(a: Digest32, b: Digest32) -> bool {
+public machine digest_eq(a: Digest32, b: Digest32) -> bool terminates? {
     walk(a, b, 0)
-    machine walk(a: Digest32, b: Digest32, i: u64) -> bool {
+    machine walk(a: Digest32, b: Digest32, i: u64) -> bool terminates? {
         transition i < 32 {
             true -> step(a, b, i),
             _ -> true
         }
     }
     machine step(a: Digest32, b: Digest32, i: u64) -> bool
-    requires i < 32 {
+    requires i < 32 terminates? {
         transition a.bytes[i] == b.bytes[i] {
             true -> walk(a, b, i + 1),
             _ -> false
@@ -289,7 +289,7 @@ public machine digest_eq(a: Digest32, b: Digest32) -> bool {
     }
 }
 
-machine hex_nibble(c: u8) -> u8 {
+machine hex_nibble(c: u8) -> u8 terminates? {
     transition {
         c >= 48 && c <= 57  -> (c - 48),
         c >= 97 && c <= 102 -> (c - 87),
@@ -298,20 +298,20 @@ machine hex_nibble(c: u8) -> u8 {
     }
 }
 
-public machine digest_matches_hex(d: Digest32, hex64: @[u8]) -> bool {
+public machine digest_matches_hex(d: Digest32, hex64: @[u8]) -> bool terminates? {
     transition hex64.length == 64 {
         true -> walk(d, hex64, 0),
         _ -> false
     }
     machine walk(d: Digest32, hex64: @[u8], i: u64) -> bool
-    requires hex64.length == 64 {
+    requires hex64.length == 64 terminates? {
         transition i < 32 {
             true -> step(d, hex64, i),
             _ -> true
         }
     }
     machine step(d: Digest32, hex64: @[u8], i: u64) -> bool
-    requires hex64.length == 64, i < 32 {
+    requires hex64.length == 64, i < 32 terminates? {
         let hi: u8 = hex_nibble(hex64[i * 2]);
         let lo: u8 = hex_nibble(hex64[i * 2 + 1]);
         let byte_ok: bool = hi < 16 && lo < 16 && (((hi << 4) | lo) == d.bytes[i]);
@@ -324,7 +324,7 @@ public machine digest_matches_hex(d: Digest32, hex64: @[u8]) -> bool {
 
 // --- `PackageKeyIdentity` Computation for all 6 Lineage Families ---
 
-machine init_pkg_key_ctx(ctx: @mutable Sha256Ctx, pkg_name: @[u8], family_str: @[u8]) {
+machine init_pkg_key_ctx(ctx: @mutable Sha256Ctx, pkg_name: @[u8], family_str: @[u8]) terminates? {
     let prefix: [u8; 29] = "omega-package-key-identity-v1";
     sha256_init(ctx);
     sha256_update_field(ctx, @prefix[..]);
@@ -332,73 +332,73 @@ machine init_pkg_key_ctx(ctx: @mutable Sha256Ctx, pkg_name: @[u8], family_str: @
     sha256_update_field(ctx, family_str);
 }
 
-machine hash_port_decimal(ctx: @mutable Sha256Ctx, port: u16) {
+machine hash_port_decimal(ctx: @mutable Sha256Ctx, port: u16) terminates? {
     let mutable tmp: [u8; 5];
     let len: u64 = format_u16(port, @mutable tmp);
     sha256_update_u64_be(ctx, len);
     emit_digits(ctx, @tmp, len, 0);
 
-    machine format_u16(v: u16, buf: @mutable [u8; 5]) -> u64 {
+    machine format_u16(v: u16, buf: @mutable [u8; 5]) -> u64 terminates? {
         transition v == 0 {
             true -> write_zero(buf),
             _ -> rev_loop(v, buf, 0)
         }
-        machine write_zero(buf: @mutable [u8; 5]) -> u64 {
+        machine write_zero(buf: @mutable [u8; 5]) -> u64 terminates? {
             buf[0] = 48;
             1
         }
-        machine rev_loop(cur: u16, buf: @mutable [u8; 5], n: u64) -> u64 {
+        machine rev_loop(cur: u16, buf: @mutable [u8; 5], n: u64) -> u64 terminates? {
             transition cur > 0 && n < 5 {
                 true -> step_d(cur, buf, n),
                 _ -> reverse_in_place(buf, n)
             }
         }
         machine step_d(cur: u16, buf: @mutable [u8; 5], n: u64) -> u64
-        requires n < 5 {
+        requires n < 5 terminates? {
             let dig: u8 = ((cur % 10) as u8) + 48;
             buf[n] = dig;
             transition { _ -> rev_loop(cur / 10, buf, n + 1) }
         }
-        machine reverse_in_place(buf: @mutable [u8; 5], n: u64) -> u64 {
+        machine reverse_in_place(buf: @mutable [u8; 5], n: u64) -> u64 terminates? {
             transition n <= 5 {
                 true -> swap_loop(buf, 0, n),
                 _ -> n
             }
         }
         machine swap_loop(buf: @mutable [u8; 5], lo: u64, n: u64) -> u64
-        requires lo <= 5, n <= 5 {
+        requires lo <= 5, n <= 5 terminates? {
             transition lo < 5 && n > 1 && lo < n - 1 && lo < (n - 1) - lo {
                 true -> do_swap(buf, lo, (n - 1) - lo, n),
                 _ -> n
             }
         }
         machine do_swap(buf: @mutable [u8; 5], lo: u64, hi: u64, n: u64) -> u64
-        requires lo < 5, hi < 5, n <= 5 {
+        requires lo < 5, hi < 5, n <= 5 terminates? {
             let t: u8 = buf[lo];
             buf[lo] = buf[hi];
             buf[hi] = t;
             transition { _ -> swap_loop(buf, lo + 1, n) }
         }
     }
-    machine emit_digits(ctx: @mutable Sha256Ctx, buf: @[u8; 5], len: u64, i: u64) {
+    machine emit_digits(ctx: @mutable Sha256Ctx, buf: @[u8; 5], len: u64, i: u64) terminates? {
         transition i < len && i < 5 {
             true -> step_e(ctx, buf, len, i),
             _ -> {}
         }
     }
     machine step_e(ctx: @mutable Sha256Ctx, buf: @[u8; 5], len: u64, i: u64)
-    requires i < 5 {
+    requires i < 5 terminates? {
         sha256_update_byte(ctx, buf[i]);
         transition { _ -> emit_digits(ctx, buf, len, i + 1) }
     }
 }
 
-public machine compute_key_github(pkg_name: @[u8], owner: @[u8], repo: @[u8]) -> PackageKeyIdentity {
+public machine compute_key_github(pkg_name: @[u8], owner: @[u8], repo: @[u8]) -> PackageKeyIdentity terminates? {
     transition pkg_name.length > 0 && owner.length > 0 && repo.length > 0 {
         true -> ok_gh(pkg_name, owner, repo),
         _ -> fail_key()
     }
-    machine ok_gh(pkg_name: @[u8], owner: @[u8], repo: @[u8]) -> PackageKeyIdentity {
+    machine ok_gh(pkg_name: @[u8], owner: @[u8], repo: @[u8]) -> PackageKeyIdentity terminates? {
         let fam: [u8; 6] = "github";
         let mutable ctx: Sha256Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
@@ -407,18 +407,18 @@ public machine compute_key_github(pkg_name: @[u8], owner: @[u8], repo: @[u8]) ->
         let d: Digest32 = sha256_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GITHUB, err_code: 0, ok: true }
     }
-    machine fail_key() -> PackageKeyIdentity {
+    machine fail_key() -> PackageKeyIdentity terminates? {
         let mutable z: Digest32;
         PackageKeyIdentity { digest: z, family: LIN_GITHUB, err_code: CHK_PKG_KEY_INVALID, ok: false }
     }
 }
 
-public machine compute_key_gitlab(pkg_name: @[u8], repo_path: @[u8]) -> PackageKeyIdentity {
+public machine compute_key_gitlab(pkg_name: @[u8], repo_path: @[u8]) -> PackageKeyIdentity terminates? {
     transition pkg_name.length > 0 && repo_path.length > 0 {
         true -> ok_gl(pkg_name, repo_path),
         _ -> fail_key()
     }
-    machine ok_gl(pkg_name: @[u8], repo_path: @[u8]) -> PackageKeyIdentity {
+    machine ok_gl(pkg_name: @[u8], repo_path: @[u8]) -> PackageKeyIdentity terminates? {
         let fam: [u8; 6] = "gitlab";
         let mutable ctx: Sha256Ctx;
         init_pkg_key_ctx(@mutable ctx, pkg_name, @fam[..]);
@@ -426,7 +426,7 @@ public machine compute_key_gitlab(pkg_name: @[u8], repo_path: @[u8]) -> PackageK
         let d: Digest32 = sha256_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GITLAB, err_code: 0, ok: true }
     }
-    machine fail_key() -> PackageKeyIdentity {
+    machine fail_key() -> PackageKeyIdentity terminates? {
         let mutable z: Digest32;
         PackageKeyIdentity { digest: z, family: LIN_GITLAB, err_code: CHK_PKG_KEY_INVALID, ok: false }
     }
@@ -441,13 +441,13 @@ public machine compute_key_git(
     has_port: bool,
     port: u16,
     repo_path: @[u8]
-) -> PackageKeyIdentity {
+) -> PackageKeyIdentity terminates? {
     let valid_t: bool = transport <= 2;
     transition valid_t && pkg_name.length > 0 && host.length > 0 && repo_path.length > 0 {
         true -> ok_git(pkg_name, transport, has_user, user, host, has_port, port, repo_path),
         _ -> fail_key()
     }
-    machine ok_git(pkg_name: @[u8], transport: u8, has_user: bool, user: @[u8], host: @[u8], has_port: bool, port: u16, repo_path: @[u8]) -> PackageKeyIdentity {
+    machine ok_git(pkg_name: @[u8], transport: u8, has_user: bool, user: @[u8], host: @[u8], has_port: bool, port: u16, repo_path: @[u8]) -> PackageKeyIdentity terminates? {
         let fam: [u8; 3] = "git";
         let t_https: [u8; 5] = "https";
         let t_ssh: [u8; 7]   = "ssh-url";
@@ -482,19 +482,19 @@ public machine compute_key_git(
         let d: Digest32 = sha256_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: LIN_GIT, err_code: 0, ok: true }
     }
-    machine fail_key() -> PackageKeyIdentity {
+    machine fail_key() -> PackageKeyIdentity terminates? {
         let mutable z: Digest32;
         PackageKeyIdentity { digest: z, family: LIN_GIT, err_code: CHK_PKG_KEY_INVALID, ok: false }
     }
 }
 
-public machine compute_key_digest_path(pkg_name: @[u8], family: u8, ctx_digest: @[u8], path: @[u8]) -> PackageKeyIdentity {
+public machine compute_key_digest_path(pkg_name: @[u8], family: u8, ctx_digest: @[u8], path: @[u8]) -> PackageKeyIdentity terminates? {
     let valid_fam: bool = family == LIN_WORKSPACE || family == LIN_EXTERNAL_LOCAL || family == LIN_BUNDLED;
     transition valid_fam && pkg_name.length > 0 && ctx_digest.length == 32 && path.length > 0 {
         true -> ok_dp(pkg_name, family, ctx_digest, path),
         _ -> fail_key(family)
     }
-    machine ok_dp(pkg_name: @[u8], family: u8, ctx_digest: @[u8], path: @[u8]) -> PackageKeyIdentity {
+    machine ok_dp(pkg_name: @[u8], family: u8, ctx_digest: @[u8], path: @[u8]) -> PackageKeyIdentity terminates? {
         let f_ws: [u8; 9]  = "workspace";
         let f_ex: [u8; 14] = "external-local";
         let f_bu: [u8; 7]  = "bundled";
@@ -509,7 +509,7 @@ public machine compute_key_digest_path(pkg_name: @[u8], family: u8, ctx_digest: 
         let d: Digest32 = sha256_final(@mutable ctx);
         PackageKeyIdentity { digest: d, family: family, err_code: 0, ok: true }
     }
-    machine fail_key(family: u8) -> PackageKeyIdentity {
+    machine fail_key(family: u8) -> PackageKeyIdentity terminates? {
         let mutable z: Digest32;
         PackageKeyIdentity { digest: z, family: family, err_code: CHK_PKG_KEY_INVALID, ok: false }
     }
@@ -518,20 +518,20 @@ public machine compute_key_digest_path(pkg_name: @[u8], family: u8, ctx_digest: 
 // --- Fail-closed Structured Lineage Wire Validator (exact consumption, reject unknown tags & trailing bytes) ---
 
 machine rd_u32_le_wire(buf: @[u8], pos: u64) -> u64
-requires pos < 1000000, pos + 4 <= buf.length {
+requires pos < 1000000, pos + 4 <= buf.length terminates? {
     (buf[pos] as u64)
         | ((buf[pos + 1] as u64) << 8)
         | ((buf[pos + 2] as u64) << 16)
         | ((buf[pos + 3] as u64) << 24)
 }
 
-machine skip_wire_bytes(buf: @[u8], pos: u64) -> u64 {
+machine skip_wire_bytes(buf: @[u8], pos: u64) -> u64 terminates? {
     transition pos < 1000000 && pos + 4 <= buf.length {
         true -> check_len(buf, pos),
         _ -> 18446744073709551615
     }
     machine check_len(buf: @[u8], pos: u64) -> u64
-    requires pos < 1000000, pos + 4 <= buf.length {
+    requires pos < 1000000, pos + 4 <= buf.length terminates? {
         let l: u64 = rd_u32_le_wire(buf, pos);
         let next: u64 = pos + 4;
         transition l <= 1000000 && l <= buf.length - next {
@@ -541,12 +541,12 @@ machine skip_wire_bytes(buf: @[u8], pos: u64) -> u64 {
     }
 }
 
-public machine validate_lineage_wire(buf: @[u8]) -> u8 {
+public machine validate_lineage_wire(buf: @[u8]) -> u8 terminates? {
     transition buf.length >= 1 {
         true -> dispatch(buf, buf[0]),
         _ -> CHK_PKG_KEY_INVALID
     }
-    machine dispatch(buf: @[u8], tag: u8) -> u8 {
+    machine dispatch(buf: @[u8], tag: u8) -> u8 terminates? {
         transition tag {
             0 -> chk_two_strings(buf, 1),
             1 -> chk_one_string(buf, 1),
@@ -557,40 +557,40 @@ public machine validate_lineage_wire(buf: @[u8]) -> u8 {
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_one_string(buf: @[u8], pos: u64) -> u8 {
+    machine chk_one_string(buf: @[u8], pos: u64) -> u8 terminates? {
         let p1: u64 = skip_wire_bytes(buf, pos);
         transition p1 == buf.length {
             true -> 0,
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_two_strings(buf: @[u8], pos: u64) -> u8 {
+    machine chk_two_strings(buf: @[u8], pos: u64) -> u8 terminates? {
         let p1: u64 = skip_wire_bytes(buf, pos);
         transition p1 <= buf.length {
             true -> chk_one_string(buf, p1),
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_digest_and_string(buf: @[u8], pos: u64) -> u8 {
+    machine chk_digest_and_string(buf: @[u8], pos: u64) -> u8 terminates? {
         transition pos < 1000000 && pos + 32 <= buf.length {
             true -> chk_one_string(buf, pos + 32),
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_git(buf: @[u8], pos: u64) -> u8 {
+    machine chk_git(buf: @[u8], pos: u64) -> u8 terminates? {
         transition pos < buf.length && buf[pos] <= 2 {
             true -> chk_opt_user(buf, pos + 1),
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_opt_user(buf: @[u8], pos: u64) -> u8 {
+    machine chk_opt_user(buf: @[u8], pos: u64) -> u8 terminates? {
         transition pos < buf.length {
             true -> step_user(buf, pos),
             _ -> CHK_PKG_KEY_INVALID
         }
     }
     machine step_user(buf: @[u8], pos: u64) -> u8
-    requires pos < buf.length {
+    requires pos < buf.length terminates? {
         let opt: u8 = buf[pos];
         transition opt {
             0 -> chk_host(buf, pos + 1),
@@ -598,13 +598,13 @@ public machine validate_lineage_wire(buf: @[u8]) -> u8 {
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine after_user(buf: @[u8], pos: u64) -> u8 {
+    machine after_user(buf: @[u8], pos: u64) -> u8 terminates? {
         transition pos <= buf.length {
             true -> chk_host(buf, pos),
             _ -> CHK_PKG_KEY_INVALID
         }
     }
-    machine chk_host(buf: @[u8], pos: u64) -> u8 {
+    machine chk_host(buf: @[u8], pos: u64) -> u8 terminates? {
         let p1: u64 = skip_wire_bytes(buf, pos);
         transition p1 < buf.length {
             true -> step_port(buf, p1),
@@ -612,7 +612,7 @@ public machine validate_lineage_wire(buf: @[u8]) -> u8 {
         }
     }
     machine step_port(buf: @[u8], pos: u64) -> u8
-    requires pos < buf.length {
+    requires pos < buf.length terminates? {
         let opt: u8 = buf[pos];
         transition opt {
             0 -> chk_one_string(buf, pos + 1),

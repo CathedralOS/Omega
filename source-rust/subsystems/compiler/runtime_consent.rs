@@ -35,9 +35,12 @@ pub fn reviewed_service_declaration<'a>(
     });
     match (services.next(), services.next()) {
         (Some(service), None) => Ok(service),
-        _ => Err(vec![Diagnostic::error(format!(
-            "no unique checked Product service declaration for `{path}`"
-        ))]),
+        _ => Err(vec![
+            Diagnostic::error(format!(
+                "no unique checked Product service declaration for `{path}`"
+            ))
+            .with_refusal_kind(diagnostics::DriverRefusalKind::RuntimeConsentInvalid),
+        ]),
     }
 }
 
@@ -49,9 +52,12 @@ pub fn reviewed_nominal_identity(
     toolchain_digest: impl FnOnce(&source_admission::SourceFile) -> Result<[u8; 32], String>,
 ) -> Result<PackageReviewNominalIdentity, Vec<Diagnostic>> {
     let unavailable = |reason: &str| {
-        vec![Diagnostic::error(format!(
-            "cannot identify the accepted declaration: {reason}"
-        ))]
+        vec![
+            Diagnostic::error(format!(
+                "cannot identify the accepted declaration: {reason}"
+            ))
+            .with_refusal_kind(diagnostics::DriverRefusalKind::RuntimeConsentInvalid),
+        ]
     };
     let symbols = &source.symbols;
     if !symbols.symbols().nodes().is_valid(symbol) {
@@ -144,10 +150,12 @@ pub(super) fn component_assumptions<'a>(
 ) -> Result<Vec<review_evidence::record::PackagePolicyComponentAssumption>, Vec<Diagnostic>> {
     let mut rows = Vec::new();
     for (component, verified) in components {
-        for (assumption, bound_rows) in verified
-            .assumption_rows()
-            .map_err(|reason| vec![Diagnostic::error(reason)])?
-        {
+        for (assumption, bound_rows) in verified.assumption_rows().map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::DriverRefusalKind::RuntimeConsentInvalid),
+            ]
+        })? {
             rows.push(review_evidence::record::PackagePolicyComponentAssumption {
                 component,
                 assumption,
@@ -170,7 +178,7 @@ pub(super) fn compare(
     let package = package.ok_or_else(|| {
         vec![Diagnostic::error(
             "locked runtime permission comparison requires the source Product's package identity",
-        )]
+        ).with_refusal_kind(diagnostics::DriverRefusalKind::RuntimeConsentInvalid)]
     })?;
     let proposal = program.native_realization_proposal();
     // The locked source and target were checked before this Build ran. Its root grants
@@ -179,7 +187,12 @@ pub(super) fn compare(
     super::selected_provider_grants(&proposal.providers().selection, grants)
         .map_err(|error| vec![error])?;
     let mut rows = Vec::new();
-    let error = |reason: &str| vec![Diagnostic::error(reason)];
+    let error = |reason: &str| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::DriverRefusalKind::RuntimeConsentInvalid),
+        ]
+    };
     let realized = RealizedServicePermissions::new(
         proposal.package_terminal_authority_permissions(),
         proposal.package_terminal_authority_permission_identities(),

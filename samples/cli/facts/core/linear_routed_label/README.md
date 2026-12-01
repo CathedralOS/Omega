@@ -4,7 +4,7 @@ Fact: an issued linear claim can gain a route-free label without losing its
 issued qualification. Each place observes payload 29 after qualification and
 consumes the same linear claim exactly once. Both control branches run.
 
-This is a prerequisite for BUMP-ALLOCATOR-CANARY: the compiler must use declared
+This is a prerequisite for bump allocator canary: the compiler must use declared
 custody routes, not infer restrictions from unrelated domains on a linear
 carrier. It does not implement allocation, placement initialization or retirement.
 

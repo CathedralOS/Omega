@@ -37,9 +37,12 @@ impl CompletedAnonymousSource {
         capture: Option<&crate::CapturedLocalSource>,
     ) -> Result<(), Vec<diagnostics::Diagnostic>> {
         if !capture.is_some_and(|source| Arc::ptr_eq(source.tree(), self.acquisition.tree())) {
-            return Err(vec![diagnostics::Diagnostic::error(
-                "anonymous Build product belongs to another captured source",
-            )]);
+            return Err(vec![
+                diagnostics::Diagnostic::error(
+                    "anonymous Build product belongs to another captured source",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
         Ok(())
     }
@@ -136,7 +139,12 @@ impl AnonymousSourceCapture {
             self.semantic_dependencies.iter().copied(),
             dependencies,
         )
-        .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])
+        .map_err(|reason| {
+            vec![
+                diagnostics::Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
+        })
     }
 
     pub(crate) fn complete_product<'a>(
@@ -145,9 +153,12 @@ impl AnonymousSourceCapture {
     ) -> Result<CompletedAnonymousSource, Vec<diagnostics::Diagnostic>> {
         let owner = self.completed_owner(dependencies)?;
         let acquisition = self.acquisition.ok_or_else(|| {
-            vec![diagnostics::Diagnostic::error(
-                "anonymous Build product lost its original source acquisition",
-            )]
+            vec![
+                diagnostics::Diagnostic::error(
+                    "anonymous Build product lost its original source acquisition",
+                )
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
         Ok(CompletedAnonymousSource { owner, acquisition })
     }

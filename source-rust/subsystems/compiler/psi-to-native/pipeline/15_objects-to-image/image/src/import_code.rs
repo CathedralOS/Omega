@@ -11,27 +11,35 @@ impl FinalImage {
         symbol: FinalImageSymbolHandle,
     ) -> Result<&NormalizedImportLocator, Diagnostic> {
         if !self.symbol_table.symbols.is_valid(symbol) {
-            return Err(Diagnostic::error(
-                "encoded import references an invalid image symbol",
-            ));
+            return Err(
+                Diagnostic::error("encoded import references an invalid image symbol")
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ),
+            );
         }
         let mut rows = self
             .symbol_table
             .imports
             .iter()
             .filter(|(_, row)| row.symbol_handle == symbol);
-        let (_, row) = rows
-            .next()
-            .ok_or_else(|| Diagnostic::error("encoded import has no exact image import row"))?;
+        let (_, row) = rows.next().ok_or_else(|| {
+            Diagnostic::error("encoded import has no exact image import row")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)
+        })?;
         if rows.next().is_some() {
-            return Err(Diagnostic::error(
-                "encoded import has duplicate image import rows",
-            ));
+            return Err(
+                Diagnostic::error("encoded import has duplicate image import rows")
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ),
+            );
         }
         match &row.import {
             FinalImageImportPlan::None => Err(Diagnostic::error(
                 "image import has no retained physical import plan",
-            )),
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed)),
             FinalImageImportPlan::Normalized(locator) => Ok(locator),
         }
     }
@@ -43,12 +51,16 @@ impl FinalImage {
         if self.import_program.target != self.target {
             return Err(Diagnostic::error(
                 "encoded import program belongs to another image target",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         self.import_program
             .body(self.import_locator(symbol)?)
             .ok_or_else(|| {
                 Diagnostic::error("image import lacks one exact previously encoded body")
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    )
             })
     }
 
@@ -58,7 +70,8 @@ impl FinalImage {
         {
             return Err(Diagnostic::error(
                 "image import rows differ from the closed encoded program",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         for (_, row) in self.symbol_table.imports.iter() {
             self.encoded_import_body(row.symbol_handle)?;
@@ -68,7 +81,8 @@ impl FinalImage {
         if self.import_program.resolver.is_some() != resolver_required {
             return Err(Diagnostic::error(
                 "encoded import resolver does not match the image import roster",
-            ));
+            )
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
         Ok(())
     }

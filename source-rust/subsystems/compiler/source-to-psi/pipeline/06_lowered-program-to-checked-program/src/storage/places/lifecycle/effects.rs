@@ -577,6 +577,7 @@ impl<'a> Storage<'a> {
                     block,
                     up_to,
                     concerns,
+                    recast_bounds: None,
                 };
                 match observation.case_at(&sum, *case)? {
                     Some(CaseAnswer::Holds(true)) => {}
@@ -592,6 +593,46 @@ impl<'a> Storage<'a> {
             }
         }
         Ok(Ok(resting))
+    }
+
+    /// Judge whether `place` is established as `case` at `(block, up_to)` for
+    /// an `IrrefutableCase` `let` pattern obligation.
+    /// Returns `Ok(Ok(None))` when structure alone establishes the case,
+    /// `Ok(Ok(Some(name)))` when `name == true` must be proved from live facts,
+    /// or `Ok(Err(_))` when the case is ruled out or unestablished.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn judge_irrefutable_case(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        tables: &MachineTables,
+        place: ExactPlaceId,
+        case: StructuralCaseId,
+        (block, up_to): (BlockId, usize),
+        point: ProgramPoint,
+        concerns: Construct,
+    ) -> Checked<Checked<Option<ValueId>>> {
+        let sum = crate::storage::places::lineage(self.machine, &tables.places, place)?;
+        let mut observation = Held {
+            point: Some(point),
+            storage: self,
+            references,
+            tables,
+            place: &sum,
+            block,
+            up_to,
+            concerns,
+            recast_bounds: None,
+        };
+        match observation.case_at(&sum, case)? {
+            Some(CaseAnswer::Holds(true)) => Ok(Ok(None)),
+            Some(CaseAnswer::Named(name)) => Ok(Ok(Some(name))),
+            Some(CaseAnswer::Holds(false)) | None => Ok(Err(refusal(
+                RefusalReason::Unestablished,
+                self.machine,
+                concerns,
+                "a case `let` pattern requires live facts that prove the subject holds that case",
+            ))),
+        }
     }
 
     /// Whether a dispatch lists every declared case of the sum it observes

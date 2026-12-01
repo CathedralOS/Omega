@@ -24,7 +24,7 @@ mod statements;
 pub use content_contracts::{ContentEquation, ProjectedContent};
 pub(crate) use expressions::scalar_clause_value;
 pub use expressions::{
-    AppliedHead, AtomicAccess, AtomicOperation, CallTarget, CaseSelector,
+    AppliedHead, AtomicAccess, AtomicOperation, CallTarget, CaseSelector, CollectionContract,
     DescriptorControlOperation, DesignatedOperands, Expression, ExpressionKind, MatchOperand,
     PackedIntegerOperation, PassedMachine, ProofSupply, ReadResidentReference, Selector,
     ValueIndexExpectation,
@@ -365,6 +365,9 @@ pub struct RecordType {
     /// is left without contents (constants.md: "Semantically unobservable
     /// padding is emitted as zero").
     pub authored_layout: bool,
+    /// Whether this record or sum declares at least one lifetime parameter that
+    /// does not appear in any runtime reference or view field.
+    pub has_erased_lifetimes: bool,
     /// The declaration's `[erased]` fields and payload fields, outside
     /// `shape`: an erased binding "remains in checking and semantic identity
     /// but contributes no runtime field, address, read, or cleanup"
@@ -392,6 +395,8 @@ pub struct ErasedField {
     /// (`read::families`); a running machine passes it as a witness nothing
     /// reads.
     pub evidence: bool,
+    /// Mathematical type of an explicitly typed evidence field, when present.
+    pub mathematical_type: Option<crate::source_state::mathematical::MathematicalTypeHandle>,
     /// True when this erased field stands for an independent runtime-capable
     /// `Value` binder of the data declaration (`data Index<Limit: u32>`),
     /// rather than an authored `[erased]` field. Construction supplies it

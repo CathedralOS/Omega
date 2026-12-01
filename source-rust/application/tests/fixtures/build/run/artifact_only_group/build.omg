@@ -1,13 +1,13 @@
-machine build(builder: @mutable BuildPlan) {
+use {omega}/build/filesystem.omg as fs;
+
+machine build(builder: @mutable BuildPlan) blocks? {
     builder.product = BuildProduct::Application { name: "build_artifact_only" };
     Build::artifact_only(builder);
     _ = builder.tests.group::<Tests::arithmetic>();
-    let obligation: RequiredOutput = BuildOutput::require(@mutable builder.output, "blob.bin");
-    let path: BuildPath = BuildOutput::resolve(@builder.output, "blob.bin");
-    let writer: i32 = BuildOutput::create(@mutable builder.output, path, 0);
-    _ = BuildOutput::write(@mutable builder.output, writer, "blobdata\n");
-    let _sealed: i32 = BuildOutput::close(@mutable builder.output, writer);
-    let settled: OutputCompletion = BuildOutput::complete(@mutable builder.output, obligation, path);
+    let obligation: RequiredOutput = Build::require_artifact(builder, "blob.bin");
+    let path: BuildPath = Build::output_path(builder, "blob.bin");
+    _ = blocks? |fs|::write_all("blob.bin", "blobdata\n");
+    let settled: OutputCompletion = Build::complete_artifact(builder, obligation, path);
     settle(builder, settled);
 }
 
@@ -19,6 +19,6 @@ machine settle(builder: @mutable BuildPlan, completion: OutputCompletion) {
     machine sealed(builder: @mutable BuildPlan) {
     }
     machine failed(builder: @mutable BuildPlan, obligation: RequiredOutput) {
-        BuildOutput::fail(@mutable builder.output, obligation, "require did not settle");
+        Build::fail_artifact(builder, obligation, "require did not settle");
     }
 }

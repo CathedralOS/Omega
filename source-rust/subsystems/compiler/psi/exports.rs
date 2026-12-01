@@ -22,9 +22,7 @@ pub use crate::execution::{
     TerminalPackageSchema, TerminalPackageSite, static_reach,
 };
 pub use crate::execution::{
-    TerminalDynamicClaimPath, TerminalDynamicDispatchCatalog, TerminalDynamicInterface,
-    TerminalDynamicReferenceOrigin, TerminalDynamicReferenceRegion, TerminalDynamicSlot,
-    TerminalDynamicStructuralFormal, TerminalDynamicTable,
+    TerminalDynamicClaimPath, TerminalDynamicReferenceOrigin, TerminalDynamicReferenceRegion,
 };
 pub use crate::execution::{
     TerminalSuspensionCallPlan, TerminalSuspensionCallSite, TerminalSuspensionCallTarget,
@@ -123,12 +121,13 @@ pub use crate::types::{
     StructuralContentProjection, StructuralDomainAccessPlan, StructuralDomainDeclaration,
     StructuralDomainPredicate, StructuralEstablishmentRoute, StructuralFieldDeclaration,
     StructuralFieldType, StructuralPathQualification, StructuralQualificationChange,
-    StructuralReferentIdentity, StructuralTypeDeclaration, StructuralTypeShape, field_by_identity,
-    find_structural_case, find_structural_type, live_field, live_field_by_id,
-    live_field_by_identity, live_field_entry, structural_case_by_identity,
+    StructuralReferentIdentity, StructuralTypeDeclaration, StructuralTypeShape,
+    ZeroSentinelSumInfo, field_by_identity, find_structural_case, find_structural_type, live_field,
+    live_field_by_id, live_field_by_identity, live_field_entry, structural_case_by_identity,
     structural_case_initializer_path, structural_case_position, structural_children,
     structural_type_by_identity, structural_type_contains_reference,
     structural_type_contains_reference_by, structural_type_has_borrowed_storage_by,
+    sum_uses_zero_sentinel, sum_zero_sentinel_info, sum_zero_sentinel_total_integer,
     unique_structural_declaration,
 };
 pub use crate::types::{

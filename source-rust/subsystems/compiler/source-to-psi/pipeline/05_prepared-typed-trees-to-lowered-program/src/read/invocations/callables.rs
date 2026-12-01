@@ -167,14 +167,34 @@ impl<'t> Program<'t> {
         if self.callables.resolving.contains(&source) {
             return Err(unavailable(machine, "recursive runtime callable signature"));
         }
-        let declared = &typed.runtime_callable_contract(source).signature;
+        let declared_contract = typed.runtime_callable_contract(source);
+        let declared = &declared_contract.signature;
+        let refined_ceiling_closed = !declared.contract_axes.reaches.is_open()
+            && typed
+                .trait_definition_by_symbol(declared_contract.lexical_owner)
+                .is_some_and(|trait_def| trait_def.refines.is_some());
         if !declared.type_parameters.is_empty() {
             return Err(unavailable(
                 machine,
                 "runtime callable has open static parameters",
             ));
         }
-        self.require_closed_callable(machine, declared, "runtime callable")?;
+        if refined_ceiling_closed {
+            if let Err(open_axis) = declared.contract_axes.require_closed() {
+                return Err(crate::reject(
+                    machine,
+                    SourceOrigin::of(
+                        typed
+                            .symbols
+                            .symbol_provenance_source_span(declared.symbol)
+                            .unwrap_or_default(),
+                    ),
+                    open_axis.closed_position_message("runtime callable"),
+                ));
+            }
+        } else {
+            self.require_closed_callable(machine, declared, "runtime callable")?;
+        }
         let envelope = self.signature_envelope(machine, declared)?;
         self.callables.resolving.push(source);
         let signature = self.runtime_callable_signature(machine, declared);
@@ -335,7 +355,14 @@ impl<'t> Program<'t> {
             ));
         }
         self.applies_nothing(machine, owner, value.application, &[])?;
-        let target = self.machine(owner)?;
+        let target = if value.requirement.is_valid()
+            && let Some((declaring_trait, _)) = typed.trait_machine_signature(value.requirement)
+            && declaring_trait.is_boundary
+        {
+            self.provider(owner, declaring_trait.symbol, value.requirement)?
+        } else {
+            self.machine(owner)?
+        };
         // A stored selection opens the helper's possible-use boundary: a
         // particular caller cannot narrow the callable's public inputs or
         // supply private body facts to an unknown call of the value.
@@ -375,8 +402,9 @@ impl<'t> Program<'t> {
                     Some(identity(value.conformance)?),
                     Some(identity(value.requirement)?),
                 ),
+                (false, true) => (None, Some(identity(value.requirement)?)),
                 (false, false) => (None, None),
-                _ => {
+                (true, false) => {
                     return Err(unavailable(
                         machine,
                         "machine value lost its conformance requirement",

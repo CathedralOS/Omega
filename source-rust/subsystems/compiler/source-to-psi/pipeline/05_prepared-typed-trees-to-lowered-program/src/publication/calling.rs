@@ -570,6 +570,7 @@ mod tests {
             multiplicity: terminal_psi::StructuralMultiplicity::Unrestricted,
             no_code_affine_cleanup: false,
             descriptor_cleanup: false,
+            has_erased_lifetimes: false,
             nominal_cleanup: None,
             shape: terminal_psi::StructuralTypeShape::PrimitiveScalar(
                 semantic_vocabulary::ScalarType::Boolean,

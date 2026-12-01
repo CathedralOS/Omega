@@ -109,7 +109,7 @@ surviving folding. The halves below separate those.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for shared borrow `@` structural field projection and read-only loan authority. Specifically, projecting a bounded field (`view.used <= 90u64`) through a shared borrow (`@Window`) preserves its exact static upper bound without moving or consuming the backing record, discharging exact subtraction `90u64 - used` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

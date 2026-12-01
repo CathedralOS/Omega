@@ -1,0 +1,24 @@
+// Owned runtime provider for a closed, runtime-materializable requirement R.
+//
+// `Provider<R>` owns callable access to one admitted, installed export of `R`
+// and retains its installation for the lifetime of that access. It is affine
+// (not `[copy]`): moving transfers custody, and replacing or releasing a
+// `Provider<R>` is permitted only after every borrowed `@R` record and every
+// callable projected from it has ended.
+public data Provider<R> {
+    operations: R;
+    installation: u64;
+}
+
+public boundary trait ProviderLoader<R> {
+    machine load_provider(image: @[u8], description: @[u8]) -> Provider<R>
+    reaches none crashes? Trap;
+}
+
+// Project the borrowed operation record `@'owner R` from an owned `Provider<R>`.
+// Every callable field projected from the returned record retains the `'owner`
+// loan until its last use.
+public machine get<'owner, R>(provider: @'owner Provider<R>) -> @'owner R
+reaches none {
+    @provider.operations
+}

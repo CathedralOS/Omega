@@ -13,8 +13,6 @@ pub(crate) mod component_contents;
 pub(crate) mod component_empty_arguments;
 pub(crate) mod component_scalar_arguments;
 mod execution;
-#[cfg(test)]
-mod finite_family_tests;
 pub(crate) mod frames;
 #[cfg(test)]
 mod port_output_tests;

@@ -53,7 +53,10 @@ pub(crate) fn verify_stack_switch_bytes(
     switch: &StackSwitch,
     bytes: &[u8],
 ) -> Result<(), Diagnostic> {
-    let invalid = |reason: &str| Diagnostic::error(format!("physical image entry: {reason}"));
+    let invalid = |reason: &str| {
+        Diagnostic::error(format!("physical image entry: {reason}"))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ImageEmissionFailed)
+    };
     let changed = || invalid("physical entry changed outside its declared relocation fields");
     if bytes.len() != switch.bytes.len() {
         return Err(changed());

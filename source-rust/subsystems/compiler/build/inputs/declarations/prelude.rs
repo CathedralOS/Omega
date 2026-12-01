@@ -42,14 +42,6 @@ const MODULES: &[(&str, &str)] = &[
         include_str!("prelude/modules/build_operations.omg"),
     ),
     (
-        "BuildSource",
-        include_str!("prelude/modules/build_source.omg"),
-    ),
-    (
-        "BuildOutput",
-        include_str!("prelude/modules/build_output.omg"),
-    ),
-    (
         "RequiredOutput",
         include_str!("prelude/modules/required_output.omg"),
     ),

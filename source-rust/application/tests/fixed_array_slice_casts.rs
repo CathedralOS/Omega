@@ -18,6 +18,10 @@ const BUILD: &str = "use main.omg as app;
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: \"casts\" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(builder, windows_arm64::ProgramEntry, |app|::main);
 }
 ";
 
@@ -33,7 +37,7 @@ fn a_fixed_array_reference_casts_to_a_slice_of_its_whole_extent() {
     (items[0] as u64) + (items[1] as u64) + (items[2] as u64) + (items[3] as u64)
 }
 machine via(lane: @[u8; 4]) -> u64 { total(lane as @[u8]) }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let row: [u8; 4] = [1u8, 2u8, 3u8, 40u8];
     let borrowed: u64 = total(@row as @[u8]);
     let held: @[u8; 4] = @row;
@@ -44,7 +48,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 ";
     observations::assert_silent_return(|| stage("array-to-slice", main), &["build.omg"]);
@@ -79,14 +83,14 @@ machine whole(row: @[u8]) -> u64 requires row.length == 4 {
     let lane: @[u8; 4] = row as @[u8; 4];
     total(lane)
 }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let data: [u8; 6] = [1u8, 2u8, 3u8, 40u8, 5u8, 60u8];
     let w: u64 = window(@data as @[u8]);
     let a: [u8; 4] = [1u8, 2u8, 3u8, 40u8];
     let h: u64 = whole(@a as @[u8]);
     transition w == 63u64 && h == 41u64 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 ";
 
@@ -139,7 +143,7 @@ machine direct(row: @mutable [u8]) requires row.length >= 2 {
     let lane: @mutable [u8; 2] = @mutable row[0..2] as @mutable [u8; 2];
     lane[1] = 8u8;
 }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let mutable data: [u8; 6] = [1u8, 2u8, 3u8, 40u8, 5u8, 60u8];
     window(@mutable data[..]);
     direct(@mutable data[..]);
@@ -149,7 +153,7 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 ";
 

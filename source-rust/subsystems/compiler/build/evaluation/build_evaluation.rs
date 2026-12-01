@@ -152,7 +152,11 @@ impl PreparedBuildEvaluation {
             .validate_source_join(inputs, initially_unbound)
             .map_err(|reason| {
                 CompileFailure::source_completion(
-                    vec![Diagnostic::error(reason)],
+                    vec![
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
+                        ),
+                    ],
                     self.source_completion_accounting.clone(),
                 )
             })?;
@@ -192,9 +196,10 @@ impl PreparedBuildEvaluation {
             CompileFailure::source_completion(diagnostics, source_completion_accounting.clone())
         };
         if !returned.validation_requests.is_empty() {
-            return Err(failure(vec![Diagnostic::error(
-                "Build validation requires its registered package occurrence",
-            )]));
+            return Err(failure(vec![
+                Diagnostic::error("Build validation requires its registered package occurrence")
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+            ]));
         }
         let dependency_validation = std::mem::take(&mut returned.validation_subjects);
         let configuration = Arc::new(settle(execution, returned).map_err(failure)?);
@@ -252,22 +257,26 @@ pub fn prepare_build_evaluation(
     let build_directory = build_directory.as_deref();
     let snapshot = snapshot.as_ref();
     let build_source = build_source.ok_or_else(|| {
-        vec![Diagnostic::error(
-            "Build execution requires its source-owned selection",
-        )]
+        vec![
+            Diagnostic::error("Build execution requires its source-owned selection")
+                .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+        ]
     })?;
     let selected_machine = select_build_machine(typed, build_source)?.symbol;
     if build_source.is_default() && artifact_only {
         return Err(vec![Diagnostic::error(
             "an artifact-only application requires a build machine that completes at least one required output",
-        )]
+        ).with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid)]
         .into());
     } else if build_source.is_default()
         && snapshot.is_some_and(|snapshot| !snapshot.required_outputs().is_empty())
     {
-        return Err(vec![Diagnostic::error(
-            "a required-output request requires a build machine that completes those outputs",
-        )]
+        return Err(vec![
+            Diagnostic::error(
+                "a required-output request requires a build machine that completes those outputs",
+            )
+            .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+        ]
         .into());
     }
     let base_source_consumption_commitment = package_inputs
@@ -303,9 +312,12 @@ pub fn prepare_build_evaluation(
         Some(stage) => capture
             .and_then(|capture| stage.supplied_libraries_for(capture, typed))
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "the Build library inputs belong to another source activation",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "the Build library inputs belong to another source activation",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::BuildEvaluationInvalid),
+                ]
             })?,
         None => Arc::default(),
     };
@@ -411,13 +423,22 @@ pub fn prepare_build_evaluation(
                         &typed.symbols,
                         selected_machine,
                     )
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
-                let build_entries = package_compilation::PackageBuildEntries::from_selected(
-                    capture.canonical_live_root(),
-                    capture.tree(),
-                    preceding_entries.into_iter().chain([&declaration]),
-                )
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
+                        )]
+                    })?;
+                let build_entries =
+                    package_compilation::PackageBuildEntries::from_selected(
+                        capture.canonical_live_root(),
+                        capture.tree(),
+                        preceding_entries.into_iter().chain([&declaration]),
+                    )
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::BuildRefusalKind::BuildEvaluationInvalid,
+                        )]
+                    })?;
                 Ok::<_, Vec<Diagnostic>>(Arc::new(crate::activation::OriginalBuildSources {
                     capture: capture.clone(),
                     libraries,

@@ -577,7 +577,6 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             value_foundations::validate_establish_byte_sequence_literal(module, machine, operation)?
         }
         OperationKind::CallUnit { .. } => validate_call_unit(module, operation)?,
-        OperationKind::CallDynamic { .. } => validate_call_dynamic(module, machine, operation)?,
         OperationKind::CallMachine { .. } => validate_call_machine(
             module,
             machine,
@@ -620,6 +619,9 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
         }
         OperationKind::EstablishNativeCodeLayout { .. } => {
             value_foundations::validate_native_code_layout(module, machine, operation)?;
+        }
+        OperationKind::MachineAddress { .. } => {
+            value_foundations::validate_machine_address(module, operation)?;
         }
         OperationKind::EstablishRecord { .. } => value_foundations::validate_establish_record(
             module,

@@ -273,9 +273,7 @@ fn copied_parts(
                     // installed interrupt requests; specialization substitutes
                     // their static operands and clears prepared registrations
                     // so the copied machine prepares its own closed registrar.
-                    call.native_code_layout.is_none()
-                        && call.quotient_operation.is_none()
-                        && call.private_layout_operation.is_none()
+                    call.quotient_operation.is_none() && call.private_layout_operation.is_none()
                 }
                 ExpressionNode::Cast(cast) => cast_indices_can_be_copied(program, cast),
                 _ => true,

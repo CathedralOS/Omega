@@ -1198,58 +1198,6 @@ machine entry() reaches Fs invokes Fs {
 }
 
 #[test]
-fn a_dynamic_view_without_declared_logical_lifetimes_is_refused() {
-    let elaborated = elaborate(PROVIDER_VIEW).unwrap();
-    let caller = elaborated
-        .module
-        .machines
-        .iter()
-        .find(|machine| {
-            machine
-                .operations()
-                .any(|operation| operation.declared_invocation().is_some())
-        })
-        .unwrap();
-    let mut operation = caller
-        .operations()
-        .find(|operation| {
-            operation.result.as_structural().is_some() && operation.declared_invocation().is_some()
-        })
-        .unwrap()
-        .clone();
-    operation.kind = terminal_psi::OperationKind::CallDynamic {
-        selector: semantic_vocabulary::ValueId::new(1).unwrap(),
-        interface: 0,
-        slot: 0,
-        arguments: Vec::new(),
-        family_actuals: Vec::new(),
-        erased_arguments: Vec::new(),
-        erased_proof_arguments: Vec::new(),
-        structural_arguments: Vec::new(),
-        claim_transfers: Vec::new(),
-        requirement_obligations: Vec::new(),
-        crash_continuations: Vec::new(),
-    };
-    let mut analysis = terminal_semantics::descriptor_results::DescriptorAnalysis::new(
-        &elaborated.module.types.structural_types,
-        &[],
-    );
-    let refusal = match terminal_semantics::reference_call_lifetimes(
-        &elaborated.module,
-        caller,
-        &operation,
-        &mut analysis,
-    ) {
-        Err(error) => error,
-        Ok(_) => panic!("a dynamic view still needs its declared lifetime contract"),
-    };
-    assert_eq!(
-        refusal.detail(),
-        Some("returned dynamic view needs its declared lifetime contract")
-    );
-}
-
-#[test]
 fn a_nested_boundary_view_keeps_its_input_loan() {
     let source = r#"
 data Token { id: u64; }
@@ -1445,7 +1393,7 @@ machine entry() crashes? Trap {
     let result = crate::judge(elaborate(&beyond)).unwrap();
     assert!(
         matches!(&result, RouteVerdict::Rejected { unproved, .. }
-            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::OperationSafety { .. }))),
+            if unproved.iter().any(|row| matches!(row.kind, ObligationKind::CollectionRequirement { .. }))),
         "{result:?}"
     );
 }
@@ -1472,7 +1420,7 @@ machine entry() {
     let unbounded = crate::judge(elaborate(&beyond));
     assert!(
         matches!(&unbounded, Ok(RouteVerdict::Rejected { unproved, .. })
-            if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::OperationSafety { .. }))),
+            if unproved.iter().any(|failure| matches!(failure.kind, ObligationKind::CollectionRequirement { .. }))),
         "the borrowed element still owes its own live bound: {unbounded:?}"
     );
     let wrong_type = source.replace("value: @u8", "value: @u16");
@@ -1701,5 +1649,58 @@ requires index < 4u64 {
         verdict(&conflict_write).starts_with("rejected:"),
         "{}",
         verdict(&conflict_write)
+    );
+}
+
+#[test]
+fn erased_lifetime_boundary_token_retains_loan_until_consumed() {
+    let shared = r#"
+data Buffer [linear] dropped by drop_buffer { value: u64; }
+machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
+data Pending<'source> [linear] { slot: u64; }
+data Capacity [linear] { token: u64; }
+boundary trait Reader {
+    machine acquire() -> Capacity reaches none;
+    machine register<'source>(capacity: Capacity, buffer: @'source Buffer) -> Pending<'source> reaches none;
+    machine complete<'source>(pending: Pending<'source>, observed: @mutable u64) -> Capacity reaches none;
+    machine release(capacity: Capacity) reaches none;
+}
+machine entry() -> u64 reaches Reader {
+    let capacity: Capacity = Reader::acquire();
+    let mutable buffer: Buffer = Buffer { value: 37u64 };
+    let pending: Pending = Reader::register(capacity, @buffer);
+    let mutable observed: u64 = 0u64;
+    let returned: Capacity = Reader::complete(pending, @mutable observed);
+    Reader::release(returned);
+    let value: u64 = buffer.value;
+    drop_buffer(buffer);
+    value
+}
+"#;
+    assert_eq!(verdict(shared), "accepted");
+    let write_while_live = shared.replace(
+        "    let mutable observed: u64 = 0u64;",
+        "    buffer.value = 99u64;\n    let mutable observed: u64 = 0u64;",
+    );
+    assert!(
+        verdict(&write_while_live).starts_with("rejected:"),
+        "writing buffer while shared Pending<'source> is live must reject: {}",
+        verdict(&write_while_live)
+    );
+    let mutable = shared
+        .replace("buffer: @'source Buffer", "buffer: @'source mutable Buffer")
+        .replace(
+            "Reader::register(capacity, @buffer)",
+            "Reader::register(capacity, @mutable buffer)",
+        );
+    assert_eq!(verdict(&mutable), "accepted");
+    let read_while_live = mutable.replace(
+        "    let mutable observed: u64 = 0u64;",
+        "    let _peek: u64 = buffer.value;\n    let mutable observed: u64 = 0u64;",
+    );
+    assert!(
+        verdict(&read_while_live).starts_with("rejected:"),
+        "reading buffer while mutable Pending<'source> is live must reject: {}",
+        verdict(&read_while_live)
     );
 }

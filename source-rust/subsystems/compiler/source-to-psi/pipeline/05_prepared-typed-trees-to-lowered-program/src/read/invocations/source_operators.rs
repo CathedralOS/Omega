@@ -445,7 +445,7 @@ impl Program<'_> {
                 Ok(())
             }
             (
-                ExpressionKind::Index { base, index }
+                ExpressionKind::Index { base, index, .. }
                 | ExpressionKind::ByteElement { base, index, .. },
                 ExpressionNode::Indexed(indexed),
             ) => {
@@ -492,7 +492,7 @@ impl Program<'_> {
                     | ExpressionKind::ShortCircuit { left, right, .. } => {
                         [left.result, right.result]
                     }
-                    ExpressionKind::Index { base, index }
+                    ExpressionKind::Index { base, index, .. }
                     | ExpressionKind::ByteElement { base, index, .. } => {
                         [base.result, index.result]
                     }

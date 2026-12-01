@@ -174,7 +174,9 @@ pub(super) fn visit_declarations_with_sidecars(
             visit_type_reference(program, retained, *argument);
         }
         visit_proof_facts(program, retained, domain.facts);
-        visit_domain_establishment_routes(retained, &domain.establishment_routes);
+        if let crate::source_state::domain::DomainIssuance::Only(routes) = domain.issuance() {
+            visit_domain_establishment_routes(retained, routes);
+        }
         retained.extend(domain.content_projections.iter().copied());
         // A reached domain reaches the policy that states its issuance, as
         // it reaches its routes.
@@ -439,10 +441,16 @@ pub(super) fn visit_data(
         match member {
             crate::source_state::data::DataMember::Field(field) => {
                 visit_type_reference(program, retained, field.type_reference);
+                if let Some(math_type) = field.mathematical_type {
+                    visit_mathematical_type(program, retained, math_type);
+                }
             }
             crate::source_state::data::DataMember::Variant(variant) => {
                 for field in program.data_payload_fields(variant) {
                     visit_type_reference(program, retained, field.type_reference);
+                    if let Some(math_type) = field.mathematical_type {
+                        visit_mathematical_type(program, retained, math_type);
+                    }
                 }
                 visit_proof_facts(program, retained, variant.requires_facts);
             }
@@ -482,6 +490,14 @@ pub(super) fn visit_trait(
     for signature in program.trait_machine_signatures(definition) {
         visit_signature(program, retained, signature);
     }
+    for field in program.trait_fields(definition) {
+        visit_symbol(retained, field.symbol);
+        visit_type_reference(program, retained, field.type_reference);
+        if let Some(math_type) = field.mathematical_type {
+            visit_mathematical_type(program, retained, math_type);
+        }
+    }
+    visit_proof_facts(program, retained, definition.requires_facts);
     if include_derived {
         for contract in program.applied_trait_contracts(definition.symbol) {
             if let Some(scope) = contract.trait_scope {

@@ -224,7 +224,7 @@ fn verify_fixed_image_member(
 
 // Neither an address observation nor an ordinary storage transfer can issue roots.
 fn no_additional_obligations(boundary: &terminal_psi::BoundaryMachineDeclaration) -> bool {
-    !boundary.unconditional_termination
+    boundary.unconditional_termination
         && boundary.numeric_intrinsic.is_none()
         && boundary.attachment.is_none()
         && boundary.result_lifetimes.as_deref() == Some(&[])

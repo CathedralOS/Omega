@@ -11,7 +11,7 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 // FILE_WRITE_DATA merely because the current ACL would allow ReOpenFile to do so.
 
 machine windows_filesystem_native_read_at(handle: u64, buffer: @mutable [u8], count: u64, offset: i64) -> i64
-reaches |authority|::FilesystemContentRead {
+reaches |authority|::FilesystemContentRead blocks? {
     transition offset >= 0 && count <= buffer.length && count <= 4294967295 {
         true -> blocks? pin(handle, buffer, count, offset),
         false -> (-87)
@@ -56,7 +56,7 @@ reaches |authority|::FilesystemContentRead {
 }
 
 machine windows_filesystem_native_write_at(handle: u64, bytes: @[u8], offset: i64) -> i64
-reaches |authority|::FilesystemContentWrite {
+reaches |authority|::FilesystemContentWrite blocks? {
     transition offset >= 0 && bytes.length <= 4294967295 {
         true -> blocks? pin(handle, bytes, offset),
         false -> (-87)

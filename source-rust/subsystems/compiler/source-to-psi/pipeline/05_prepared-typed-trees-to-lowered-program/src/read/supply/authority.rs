@@ -202,6 +202,13 @@ impl Program<'_> {
                 StorageShape::Record(fields) => {
                     pending.extend(fields.iter().map(|field| field.value_type))
                 }
+                StorageShape::Sum(cases) => {
+                    pending.extend(
+                        cases
+                            .iter()
+                            .flat_map(|case| case.fields.iter().map(|field| field.value_type)),
+                    );
+                }
                 StorageShape::FixedArray {
                     element,
                     qualification,

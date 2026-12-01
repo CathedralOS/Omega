@@ -76,10 +76,6 @@ impl SelectedInstruction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelectedCallTarget {
     Machine(MachineId),
-    Dynamic {
-        interface: u32,
-        slot: u32,
-    },
     Callable {
         contract: semantic_vocabulary::CallableContractId,
     },
@@ -89,9 +85,6 @@ impl SelectedCallTarget {
     pub const fn from_native(target: target_vocabulary::NativeCallTarget) -> Self {
         match target {
             target_vocabulary::NativeCallTarget::Machine(machine) => Self::Machine(machine),
-            target_vocabulary::NativeCallTarget::Dynamic {
-                interface, slot, ..
-            } => Self::Dynamic { interface, slot },
             target_vocabulary::NativeCallTarget::Callable { contract, .. } => {
                 Self::Callable { contract }
             }
@@ -101,16 +94,14 @@ impl SelectedCallTarget {
     pub const fn machine(self) -> Option<MachineId> {
         match self {
             Self::Machine(machine) => Some(machine),
-            Self::Dynamic { .. } | Self::Callable { .. } => None,
+            Self::Callable { .. } => None,
         }
     }
 
-    /// Both indirect carriers point at code-address cells. A machine descriptor
-    /// has one target-owned cell; a legacy interface selects a cell by slot.
+    /// A machine descriptor has one target-owned code-address cell at offset 0.
     pub const fn indirect_code_offset(self) -> Option<u64> {
         match self {
             Self::Machine(_) => None,
-            Self::Dynamic { slot, .. } => Some(slot as u64 * 8),
             Self::Callable { .. } => Some(0),
         }
     }
@@ -128,9 +119,6 @@ pub enum SelectedImageAddressReference {
     ByteLiteral {
         operation: OperationId,
         place: PlaceId,
-    },
-    ImplementationTable {
-        table: u32,
     },
     MachineDescriptor {
         descriptor: semantic_vocabulary::MachineDescriptorId,
@@ -157,10 +145,6 @@ impl SelectedImageAddressReference {
             Self::NativeCodeLayout { machine } => {
                 bytes.push(2);
                 crate::codec_bytes::push_encoded(bytes, machine.get().to_le_bytes());
-            }
-            Self::ImplementationTable { table } => {
-                bytes.push(1);
-                crate::codec_bytes::push_encoded(bytes, table.to_le_bytes());
             }
         }
     }

@@ -70,7 +70,6 @@ pub(crate) use payload_versions::{
     require_unchanged_produced_payload, require_unchanged_produced_payload_in,
     unchanged_stored_projection_sources_in,
 };
-pub(crate) use scalar_captures::scalar_storage_writes;
 pub use scalar_captures::{
     CapturedScalarOperand, ResidentValueCapture, ResidentValueCaptures, ResidentValueTransfer,
     TerminalScalarCaptures, terminal_resident_value_transfers,
@@ -80,7 +79,6 @@ pub use transfer_sources::validate_transfer_source_memberships;
 pub(crate) mod owned_shape;
 pub(crate) use owned_shape::{owned_shared_byte_descriptor_shape, plain_owned_shape};
 pub(crate) mod invocation;
-pub use invocation::selected_stored_effects_row;
 mod private_parameters;
 pub use private_parameters::PrivateStorage;
 pub(crate) mod provider_invocation;
@@ -92,7 +90,7 @@ mod definitions;
 pub(crate) mod terminal_flow;
 pub use invocation::{
     DescriptorMachineSignature, machine_invocation_for_signature, public_invocation,
-    public_realizations, writable_descriptor_slots,
+    writable_descriptor_slots,
 };
 pub(crate) use invocation::{machine_invocation, public_result_slots};
 pub use replay::{

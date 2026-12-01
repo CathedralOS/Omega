@@ -77,13 +77,13 @@ machine recover_work<'slot>(work: Work<'slot>, short: @mutable [u8]) -> Work<'sl
         move work
     }
 }
-machine until_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot> blocks? crashes? Trap crashes? Abort {
+machine until_park<'back, 'slot>(ready: Ready<'back, 'slot>) -> Parked<'back, 'slot> blocks? crashes? Trap crashes? Abort terminates? {
     match blocks? |activation|::step_fixed::<Work<'slot>, u32, produce>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> move owner,
         |activation|::ActivationStep::Returned { value, retained } -> failed()
     }
 }
-machine until_return<'back, 'slot>(ready: Ready<'back, 'slot>, mark: u8) -> u32 blocks? crashes? Trap crashes? Abort {
+machine until_return<'back, 'slot>(ready: Ready<'back, 'slot>, mark: u8) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
     match blocks? |activation|::step_fixed::<Work<'slot>, u32, produce>(move ready) {
         |activation|::ActivationStep::Parked { owner } -> failed(),
         |activation|::ActivationStep::Returned { value, retained } -> mark_backing(retained, value, mark)
@@ -130,7 +130,7 @@ machine empty_slot() -> |generator|::Slot<Mailbox> reaches none {
         endpoint: move box
     }
 }
-public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort {
+public machine main() reaches |process_exit|::ProcessExit blocks? crashes? Trap crashes? Abort terminates? {
     let mutable left_slot: |generator|::Slot<Mailbox> = empty_slot();
     let mutable right_slot: |generator|::Slot<Mailbox> = empty_slot();
     let mutable left_stack: [u8; 65536];
@@ -150,7 +150,7 @@ machine interleave<'left, 'right, 'left_back, 'right_back>(
     left_slot: @'left mutable |generator|::Slot<Mailbox>, right_slot: @'right mutable |generator|::Slot<Mailbox>,
     left_audit: @'left Audit, right_audit: @'right Audit,
     left_stack: @'left_back mutable [u8], right_stack: @'right_back mutable [u8]
-) blocks? crashes? Trap crashes? Abort {
+) blocks? crashes? Trap crashes? Abort terminates? {
     let left: |generator|::Pair<'left, Mailbox, u32, MailboxOps> = |generator|::open::<Mailbox, u32, MailboxOps>(left_slot);
     let right: |generator|::Pair<'right, Mailbox, u32, MailboxOps> = |generator|::open::<Mailbox, u32, MailboxOps>(right_slot);
     let mutable guard: [u8; 3] = [23u8, 19u8, 41u8];

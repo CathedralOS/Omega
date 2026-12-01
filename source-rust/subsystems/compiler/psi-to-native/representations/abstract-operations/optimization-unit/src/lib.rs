@@ -95,7 +95,6 @@ pub struct PsiOptimizationUnit {
     pub root_service_reach: TerminalRootServiceReach, // Current-revision closure of services executable from `entry`.
     pub boundary_machines: Vec<BoundaryMachineDeclaration>,
     pub provider_candidates: Vec<ProviderCandidateConformance>,
-    pub dynamic_dispatch: terminal_psi::TerminalDynamicDispatchCatalog,
     pub callables: terminal_psi::TerminalCallableCatalog,
     pub accepted_obligation_facts: Vec<AcceptedObligationFact>,
     pub identities: terminal_psi::TerminalIdentityTable, // Sealed module table that every `TerminalIdentityIndex` resolves against.
@@ -182,17 +181,13 @@ impl PsiOptimizationUnit {
         &'a self,
         operation: &'a AbstractOperation,
     ) -> impl Iterator<Item = CallMachineReference> + 'a {
-        let (machine, dynamic, callable) = if let Some(callee) = direct_call_machine(operation) {
-            (Some(callee), None, None)
+        let (machine, callable) = if let Some(callee) = direct_call_machine(operation) {
+            (Some(callee), None)
         } else {
             match operation {
                 AbstractOperation::CallStructural { callee, .. } => match callee {
-                    abstract_operations::AbstractCallTarget::Machine(_) => (None, None, None),
-                    abstract_operations::AbstractCallTarget::Dynamic {
-                        interface, slot, ..
-                    } => (None, Some((*interface, *slot)), None),
+                    abstract_operations::AbstractCallTarget::Machine(_) => (None, None),
                     abstract_operations::AbstractCallTarget::Callable { callee, contract } => (
-                        None,
                         None,
                         Some(CallMachineReference::Callable {
                             callee: *callee,
@@ -200,21 +195,11 @@ impl PsiOptimizationUnit {
                         }),
                     ),
                 },
-                _ => (None, None, None),
+                _ => (None, None),
             }
         };
         machine
             .into_iter()
-            .chain(
-                self.dynamic_dispatch
-                    .tables
-                    .iter()
-                    .filter_map(move |table| {
-                        let (interface, slot) = dynamic?;
-                        (table.interface == interface).then_some(())?;
-                        *table.rows.get(usize::try_from(slot).ok()?)?
-                    }),
-            )
             .map(CallMachineReference::Declaration)
             .chain(callable)
     }
@@ -223,42 +208,21 @@ impl PsiOptimizationUnit {
         &'a self,
         operation: &'a AbstractOperation,
     ) -> impl Iterator<Item = MachineId> + 'a {
-        let (machine, table, interface) = if let Some(callee) = direct_call_machine(operation) {
-            (Some(callee), None, None)
+        let machine = if let Some(callee) = direct_call_machine(operation) {
+            Some(callee)
         } else {
             match operation {
-                AbstractOperation::EstablishNativeCodeLayout { machine, .. } => {
-                    (Some(*machine), None, None)
-                }
-                AbstractOperation::CallStructural { callee, .. } => match callee {
-                    abstract_operations::AbstractCallTarget::Machine(_) => (None, None, None),
-                    abstract_operations::AbstractCallTarget::Dynamic { interface, .. } => {
-                        (None, None, Some(*interface))
-                    }
-                    // Runtime code has no nominal reference. Its construction
-                    // retains the selected body through SelectMachine below.
-                    abstract_operations::AbstractCallTarget::Callable { .. } => (None, None, None),
-                },
-                AbstractOperation::SelectMachine { descriptor, .. } => (
-                    self.callables
-                        .descriptor(*descriptor)
-                        .map(|row| row.machine),
-                    None,
-                    None,
-                ),
-                AbstractOperation::SelectImplementation { table, .. } => (None, Some(*table), None),
-                _ => (None, None, None),
+                AbstractOperation::EstablishNativeCodeLayout { machine, .. }
+                | AbstractOperation::MachineAddress { machine, .. } => Some(*machine),
+                AbstractOperation::CallStructural { .. } => None,
+                AbstractOperation::SelectMachine { descriptor, .. } => self
+                    .callables
+                    .descriptor(*descriptor)
+                    .map(|row| row.machine),
+                _ => None,
             }
         };
-        machine.into_iter().chain(
-            self.dynamic_dispatch
-                .tables
-                .iter()
-                .filter(move |candidate| {
-                    table == Some(candidate.id) || interface == Some(candidate.interface)
-                })
-                .flat_map(|table| table.rows.iter().copied().flatten()),
-        )
+        machine.into_iter()
     }
 }
 

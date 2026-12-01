@@ -47,10 +47,13 @@ impl NamedSource {
             return Ok(None);
         };
         if candidates.next().is_some() {
-            return Err(vec![Diagnostic::error(format!(
-                "multiple free main machines in {}",
-                self.path.display()
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "multiple free main machines in {}",
+                    self.path.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
         Ok(Some(
             source_admission::RetainedDeclaration::from_source_occurrence(
@@ -106,9 +109,12 @@ impl<'a> CapturedBuildEntry<'a> {
                 .then_some(root)
             })
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "a successor Build entry requires its issuing stage's frozen source",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "a successor Build entry requires its issuing stage's frozen source",
+                    )
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
             })?;
         let filename = path.strip_prefix(package_root).ok().and_then(Path::to_str);
         if !filename.is_some_and(|name| {
@@ -117,10 +123,13 @@ impl<'a> CapturedBuildEntry<'a> {
             )
             .is_ok()
         }) {
-            return Err(vec![Diagnostic::error(format!(
-                "successor Build entry {} must name a canonical .omg file in its frozen source",
-                path.display()
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "successor Build entry {} must name a canonical .omg file in its frozen source",
+                    path.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
         Ok(())
     }
@@ -151,22 +160,28 @@ impl StageRoots {
             root.to_owned()
         };
         let path = filesystem.canonicalize(&path).map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "cannot select source {}: {error}",
-                path.display()
-            ))]
+            vec![
+                Diagnostic::error(format!("cannot select source {}: {error}", path.display()))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
         if successor && (!same_file_spelling(&path, root) || !filesystem.is_file(&path)) {
-            return Err(vec![Diagnostic::error(format!(
-                "successor Build entry {} must select a regular file directly",
-                root.display()
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "successor Build entry {} must select a regular file directly",
+                    root.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
         let source = filesystem.read_to_string(&path).map_err(|error| {
-            vec![Diagnostic::error(format!(
-                "cannot read selected source {}: {error}",
-                path.display()
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "cannot read selected source {}: {error}",
+                    path.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]
         })?;
         let unit = LoadedSource {
             source_id: SourceId(usize::MAX),
@@ -178,23 +193,34 @@ impl StageRoots {
         let syntax = SourceInput([unit].into_iter().collect())
             .into_parsed_units(&mut CompileTimings::default())?
             .pop()
-            .ok_or_else(|| vec![Diagnostic::error("parser lost the selected source")])?;
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error("parser lost the selected source")
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]
+            })?;
         let build_name = {
             let mut names = syntax.free_machines("build");
             let first = names.next();
             if names.next().is_some() {
-                return Err(vec![Diagnostic::error(format!(
-                    "multiple free build machines in {}",
-                    path.display()
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "multiple free build machines in {}",
+                        path.display()
+                    ))
+                    .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                ]);
             }
             first
         };
         if successor && build_name.is_none() {
-            return Err(vec![Diagnostic::error(format!(
-                "successor Build entry {} declares no free build machine",
-                path.display()
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "successor Build entry {} declares no free build machine",
+                    path.display()
+                ))
+                .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+            ]);
         }
         let has_main = syntax.free_machines("main").next().is_some();
         let product = if build_name.is_none() || has_main {
@@ -235,10 +261,13 @@ impl StageRoots {
                     })
                     .map(|file| file.source_span(*name))
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(format!(
-                            "selected build source {} was not admitted",
-                            path.display()
-                        ))]
+                        vec![
+                            Diagnostic::error(format!(
+                                "selected build source {} was not admitted",
+                                path.display()
+                            ))
+                            .with_refusal_kind(diagnostics::BuildRefusalKind::SourceImportInvalid),
+                        ]
                     })
             })
             .transpose()

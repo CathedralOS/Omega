@@ -53,7 +53,7 @@ The row's requirement: the leaf field bound `40u64 <= outer.mid.inner.val <= 80u
 
 ## Requirements and Evidence
 
-- **Owning board item:** `CONSERVATION-CONTRACT / TERMINAL-CONTENT-CLAIMS` (`TASKS.md`).
+- **Owning board item:** `conservation contract / terminal content claims` (`TASKS.md`).
 - **Claim ticket:** `fc59a1c41954417d9af5e321683f992b`.
 - **Requirement established:** Target-neutral compile-time multi-level nested record projection bounds analysis (`Psi 06–08`) and native realization (`Omega 00–09`). Specifically, projecting the leaf field of a 3-level nested structural record `Outer { mid: Middle { inner: Inner { val: u64 } } }` preserves the static leaf interval bound (`outer.mid.inner.val >= 40u64 && outer.mid.inner.val <= 80u64`), discharging exact 64-bit unsigned subtractions `80u64 - res` and `res - 40u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

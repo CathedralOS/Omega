@@ -46,7 +46,9 @@ pub const REPLY_TYPE: u32 = REPLY_DESTINATION + WORD;
 pub const REPLY_SIZE: u32 = REPLY_TYPE + WORD;
 pub const PHASE: u32 = REPLY_SIZE + WORD;
 pub const BACKING_BASE: u32 = PHASE + WORD;
-pub const CONTROL_BYTES: u32 = BACKING_BASE + WORD;
+pub const LEASE_PAYLOAD: u32 = BACKING_BASE + WORD;
+pub const LEASE_TAG: u32 = LEASE_PAYLOAD + WORD;
+pub const CONTROL_BYTES: u32 = LEASE_TAG + WORD;
 
 /// Target-specific control-block layout inside the aligned activation header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +62,8 @@ pub struct FixedControlLayout {
     pub reply_size: u32,
     pub phase: u32,
     pub backing_base: u32,
+    pub lease_payload: u32,
+    pub lease_tag: u32,
     pub control_bytes: u32,
     /// Offset within a context block for MXCSR (x86-64) or FPCR (AArch64).
     pub fp_control_offset: u32,
@@ -99,7 +103,9 @@ impl FixedControlLayout {
         let reply_size = reply_type + WORD;
         let phase = reply_size + WORD;
         let backing_base = phase + WORD;
-        let control_bytes = backing_base + WORD;
+        let lease_payload = backing_base + WORD;
+        let lease_tag = lease_payload + WORD;
+        let control_bytes = lease_tag + WORD;
         Self {
             caller_context,
             worker_context,
@@ -110,6 +116,8 @@ impl FixedControlLayout {
             reply_size,
             phase,
             backing_base,
+            lease_payload,
+            lease_tag,
             control_bytes,
             fp_control_offset,
             vector_offset,
@@ -124,6 +132,7 @@ pub enum Phase {
     Running = 1,
     Parked = 2,
     Finished = 3,
+    Leased = 4,
 }
 
 /// The fixed worker runs on the stack its physical frame planner measured.

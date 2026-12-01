@@ -36,16 +36,16 @@ use {compiler_psi_to_native}/pe64.omg as pe64;
 
 // --- Compact byte-pattern helpers for native emission verification ---
 
-machine has_x64_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool {
+machine has_x64_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
     walk(out, b0, b1, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool terminates? {
         transition i < 65535 && i + 1 < out.len {
             true -> step(out, b0, b1, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool
-    requires i < 65535 {
+    requires i < 65535 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 {
             true -> true,
             _ -> walk(out, b0, b1, i + 1)
@@ -53,16 +53,16 @@ machine has_x64_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool {
     }
 }
 
-machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool {
+machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition i < 65534 && i + 2 < out.len {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
-    requires i < 65534 {
+    requires i < 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
             _ -> walk(out, b0, b1, b2, i + 1)
@@ -70,16 +70,16 @@ machine has_x64_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool {
+machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool terminates? {
     walk(out, want, 0)
-    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool terminates? {
         transition i < 65532 && i + 3 < out.len {
             true -> step(out, want, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, want: u32, i: u64) -> bool
-    requires i < 65532 {
+    requires i < 65532 terminates? {
         let w: u32 = (out.bytes[i] as u32)
             | ((out.bytes[i + 1] as u32) << 8)
             | ((out.bytes[i + 2] as u32) << 16)
@@ -92,19 +92,19 @@ machine has_a64_word(out: @|emit|::OutputBuffer, want: u32) -> bool {
 }
 
 machine rd_u16_pe(img: @|pe64|::Pe64Image, pos: u64) -> u16
-requires pos < 66559 {
+requires pos < 66559 terminates? {
     (img.bytes[pos] as u16) | ((img.bytes[pos + 1] as u16) << 8)
 }
 
 machine rd_u32_pe(img: @|pe64|::Pe64Image, pos: u64) -> u32
-requires pos < 66557 {
+requires pos < 66557 terminates? {
     (img.bytes[pos] as u32)
         | ((img.bytes[pos + 1] as u32) << 8)
         | ((img.bytes[pos + 2] as u32) << 16)
         | ((img.bytes[pos + 3] as u32) << 24)
 }
 
-machine reset_unit_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR) -> u64 {
+machine reset_unit_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
     |arena|::reset_program(prog);
     prog.ok = true;
     |fir|::reset_flat_ir(ir);
@@ -112,7 +112,7 @@ machine reset_unit_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::
     |fir|::open_block(ir, 0)
 }
 
-machine close_unit_ir(ir: @mutable |fir|::FlatIR) -> bool {
+machine close_unit_ir(ir: @mutable |fir|::FlatIR) -> bool terminates? {
     let rt: u64 = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_RETURN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     let ok: bool = |fir|::close_block(ir, rt, 0);
     ir.ok = ok;
@@ -127,7 +127,7 @@ machine g1_asm_cfg_clobbers(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     // Positive A: Lexer recognizes `asm` and `clobbers` keywords
     let kw_src: [u8; 16] = "asm clobbers { }";
     let lex_ok: bool = |lex|::lex_slice(@kw_src[..], ts)
@@ -181,7 +181,7 @@ machine g1_asm_cfg_clobbers(
     lex_ok && pos_ok && emit_with_tr && zero_byte_ok && emit_no_tr
         && neg_raw && neg_lbl && neg_iret && neg_sysr && neg_ret && neg_clob && neg_fall
 
-    machine chk_bad_asm_op(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, bad_op: u64) -> bool {
+    machine chk_bad_asm_op(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, bad_op: u64) -> bool terminates? {
         _ = reset_unit_ir(prog, ir);
         _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 0, arg1: 1, imm: 3, src_tok: 0 }, 0);
         _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_INST, type_id: |fir|::TY_UNIT, dst: 0, arg0: bad_op, arg1: 0, imm: 0, src_tok: 0 }, 0);
@@ -197,7 +197,7 @@ machine g2_asm_regs_mxcsr_barriers(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     // Positive: parallel registers, provenanced memory load, mfence barrier, MXCSR modify + restore
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_ASM_BEGIN, type_id: |fir|::TY_UNIT, dst: 0, arg0: 4, arg1: 3, imm: 3, src_tok: 0 }, 0);
@@ -252,7 +252,7 @@ machine g3_hw_materialization(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: checked writer -> pure validator (reaches=0, crashes=0) -> authorized provider installer
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_HW_WRITE, type_id: |fir|::TY_UNIT, dst: 0, arg0: 1, arg1: 2, imm: 0, src_tok: 0 }, 0);
@@ -287,7 +287,7 @@ machine g4_interrupt_obligations(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: save_and_mask -> acquire Pending ack -> complete ack -> restore mask, reaches <= MachineControl + PortIo
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_IRQ_MASK, type_id: |fir|::TY_UNIT, dst: 1, arg0: 0, arg1: 1, imm: 0, src_tok: 0 }, 0);
@@ -321,7 +321,7 @@ machine g5_uefi_pe64(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let mutable efi_img: |pe64|::Pe64Image;
 
     // Positive: valid UEFI image check + real PE32+ EFI Application emission
@@ -370,7 +370,7 @@ machine g6_foreign_bindings(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     // Negative 1: Retired `via` and `ExternalBinding` rejected in Pass 1 with CHK_FOREIGN_RETIRED_VIA
     let bad_via: [u8; 32] = "machine f() via c_lib { 0 }     ";
     let r_via: bool = !|index|::scan_file(@bad_via[..], ts, prog) && prog.err_kind == |arena|::CHK_FOREIGN_RETIRED_VIA;
@@ -416,7 +416,7 @@ machine g7_foreign_storage(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: inert `Ptr<T>` marshal + `@write` init
     _ = reset_unit_ir(prog, ir);
     _ = |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_PTR_MARSHAL, type_id: |fir|::TY_PTR_BASE + 5, dst: 0, arg0: 1, arg1: 0, imm: 0, src_tok: 0 }, 0);
@@ -447,7 +447,7 @@ machine g8_opaque_representations(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: reference-only Unbound opaque allowed; Selected + Inert by-value allowed
     _ = reset_unit_ir(prog, ir);
     let o_unb: u64 = |index|::register_opaque_repr_checked(prog, 10, |arena|::OPAQUE_UNBOUND, |arena|::OPQ_REF_ONLY, 0, 0, 0);
@@ -478,7 +478,7 @@ machine g9_private_callbacks(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     // Positive: cited callback slot with acyclic invokes (slot 1 -> bit 2, slot 2 -> 0) + 1-to-1 thunk emission
     _ = reset_unit_ir(prog, ir);
     let c1: u64 = |index|::register_callback_slot_checked(prog, 20, 21, 22, |arena|::CBF_CITED | |arena|::CBF_DIRECT_SYNC, 4, 4096, 777);
@@ -508,7 +508,7 @@ machine g9_private_callbacks(
 machine g10_assumed_contracts_removed(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |arena|::ProgramArena
-) -> bool {
+) -> bool terminates? {
     let bad_src: [u8; 56] = "machine b() { let x = Build::assume_binding_contract; } ";
     let neg_ok: bool = !|index|::scan_file(@bad_src[..], ts, prog) && prog.err_kind == |arena|::CHK_ASSUMED_CONTRACT_REMOVED;
 
@@ -524,7 +524,7 @@ machine g11_external_roots_ap(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     // Positive: unique external root installed -> interruption_fence -> AP Admitted(1)->Invoked(2)->Started(3)
     _ = reset_unit_ir(prog, ir);
     let r1: u64 = |index|::register_ext_root_checked(prog, 30, 1, |arena|::EROOT_AP_ENTRY, |arena|::AP_ADMITTED, 1, 500, 16384);
@@ -557,7 +557,7 @@ machine g12_state_plan_and_psi_halt(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable pb: |psi|::PsiBuffer;
     let mutable pst: |psi|::PsiExecState;
@@ -633,7 +633,7 @@ public machine run_all_diag(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> u64 {
+) -> u64 terminates? {
     transition {
         !g1_asm_cfg_clobbers(ts, prog, ir, cs, out)      -> 1,
         !g2_asm_regs_mxcsr_barriers(prog, ir, cs, out)   -> 2,

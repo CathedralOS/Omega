@@ -299,6 +299,10 @@ impl ReachedSolver<'_, '_> {
                             .body(caller)?
                             .package_sites
                             .admits_descriptor(invocation, descriptor.contract)
+                        && !self
+                            .program
+                            .catalog
+                            .structural_widens_from(contract, descriptor.contract)
                     {
                         return Err("reached callable descriptor changes its evaluated contract");
                     }

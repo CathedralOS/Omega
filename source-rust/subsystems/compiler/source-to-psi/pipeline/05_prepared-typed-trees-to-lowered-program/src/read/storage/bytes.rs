@@ -315,8 +315,10 @@ impl Program<'_> {
         slots: &[crate::read::Slot],
         base: Expression,
         index: crate::source_state::expression::ExpressionHandle,
+        access: crate::read::authority::Access,
         source: SourceOrigin,
     ) -> Checked<Expression> {
+        use language_core::sealed_intrinsics::CollectionPrimitive;
         use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
         let scalar = |bits| {
             ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, bits).expect("valid width"))
@@ -328,14 +330,44 @@ impl Program<'_> {
                 Unserved::Typing("byte view index that is not a u64"),
             ));
         }
+        let primitive = match access {
+            crate::read::authority::Access::Read => CollectionPrimitive::Read,
+            crate::read::authority::Access::Borrow => CollectionPrimitive::Borrow,
+            crate::read::authority::Access::Write | crate::read::authority::Access::Replace => {
+                CollectionPrimitive::Write
+            }
+        };
+        let target_symbol = self.sealed_collection_declaration(machine, primitive)?;
+        let collection_type = base
+            .result
+            .ok_or_else(|| refuse_at(machine, Unserved::Typing("byte view base has no type")))?;
+        let byte_value = ValueType::plain(scalar(8));
+        let contract = self.read_collection_contract(
+            machine,
+            target_symbol,
+            primitive,
+            collection_type,
+            Some(scalar(64)),
+            Some(byte_value),
+            if matches!(
+                access,
+                crate::read::authority::Access::Write | crate::read::authority::Access::Replace
+            ) {
+                None
+            } else {
+                Some(byte_value)
+            },
+            None,
+        )?;
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::ByteElement {
                 base: Box::new(base),
                 index: Box::new(index),
                 element: self.plain_scalar_storage(machine, scalar(8))?,
+                contract: Box::new(contract),
             },
-            result: Some(ValueType::plain(scalar(8))),
+            result: Some(byte_value),
             source,
         })
     }
@@ -514,14 +546,37 @@ impl Program<'_> {
                 source,
             }));
         }
+        let primitive = match self.data_type(machine, row)?.shape {
+            StorageShape::ByteSequence(ByteSequenceCarrier::BorrowedView {
+                access: Some(StructuralAccess::MutableBorrow),
+            })
+            | StorageShape::ElementView {
+                access: Some(StructuralAccess::MutableBorrow),
+                ..
+            } => language_core::sealed_intrinsics::CollectionPrimitive::RangeMut,
+            _ => language_core::sealed_intrinsics::CollectionPrimitive::Range,
+        };
+        let target_symbol = self.sealed_collection_declaration(machine, primitive)?;
+        let result_vt = ValueType::Record(row, Qualification::NONE, regions);
+        let contract = self.read_collection_contract(
+            machine,
+            target_symbol,
+            primitive,
+            base.result.unwrap_or(result_vt),
+            Some(count),
+            None,
+            Some(result_vt),
+            None,
+        )?;
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::CollectionSubslice {
                 base: Box::new(base),
                 start,
                 end,
+                contract: Box::new(contract),
             },
-            result: Some(ValueType::Record(row, Qualification::NONE, regions)),
+            result: Some(result_vt),
             source,
         })
     }
@@ -668,6 +723,7 @@ impl Program<'_> {
                 base: Box::new(value),
                 access: language_core::ReferenceAccess::Mutable,
                 element,
+                contract: None,
             },
             source,
         })
@@ -946,6 +1002,7 @@ impl Program<'_> {
             shape: StorageShape::ByteSequence(carrier),
             requires: Vec::new(),
             authored_layout: false,
+            has_erased_lifetimes: false,
             erased: Vec::new(),
         };
         let source = RecordSource {

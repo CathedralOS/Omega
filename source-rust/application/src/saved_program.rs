@@ -21,11 +21,11 @@ pub(crate) fn configured_host_packages() -> Result<Option<ReviewedHostPackages>,
         (Some(path), Some(digest)) => {
             ReviewedHostPackages::open(Path::new(&path), digest.to_str().unwrap_or_default())
                 .map(Some)
-                .map_err(|reason| vec![Diagnostic::error(reason)])
+                .map_err(|reason| vec![Diagnostic::error(reason).with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid)])
         }
         _ => Err(vec![Diagnostic::error(
             "set OMEGA_HOST_PACKAGE_LOCK and OMEGA_HOST_PACKAGE_LOCK_SHA256 together to select reviewed host packages",
-        )]),
+        ).with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid)]),
     }
 }
 
@@ -38,7 +38,12 @@ pub(crate) fn installation(
         Some(packages) => packages
             .providers(profile)
             .map(|providers| providers.for_program(program))
-            .map_err(|reason| vec![Diagnostic::error(reason)]),
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::CliRefusalKind::SavedProgramInvalid),
+                ]
+            }),
         None => Ok(TargetProviderInstallation::new(
             program.identity(),
             profile,

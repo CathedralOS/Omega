@@ -257,19 +257,20 @@ impl VerifiedPsiOptimizationInput {
         >],
     ) -> Result<native_behavior_exclusions::BehaviorExclusionReceipt, Vec<diagnostics::Diagnostic>>
     {
-        let machines = match self.native_execution_scope.as_deref() {
-            Some(scope) => {
-                if scope.selected_provider_closure() != *providers.identity_digest().as_bytes()
-                    || scope.reach().target_context().target() != profile.target_name()
-                {
-                    return Err(vec![diagnostics::Diagnostic::error(
+        let machines =
+            match self.native_execution_scope.as_deref() {
+                Some(scope) => {
+                    if scope.selected_provider_closure() != *providers.identity_digest().as_bytes()
+                        || scope.reach().target_context().target() != profile.target_name()
+                    {
+                        return Err(vec![diagnostics::Diagnostic::error(
                         "behavior exclusions belong to another target or selected provider closure",
-                    )]);
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)]);
+                    }
+                    Some(scope.reach().machines())
                 }
-                Some(scope.reach().machines())
-            }
-            None => None,
-        };
+                None => None,
+            };
         let inputs = native_behavior_exclusions::BehaviorExclusionVerificationInputs {
             artifact,
             entry: self.plan.entry,
@@ -292,19 +293,20 @@ impl VerifiedPsiOptimizationInput {
         if !exclusions.has_semantic_exclusions() {
             return Ok(());
         }
-        let machines = match self.native_execution_scope.as_deref() {
-            Some(scope) => {
-                if scope.selected_provider_closure() != *providers.identity_digest().as_bytes()
-                    || scope.reach().target_context().target() != profile.target_name()
-                {
-                    return Err(vec![diagnostics::Diagnostic::error(
+        let machines =
+            match self.native_execution_scope.as_deref() {
+                Some(scope) => {
+                    if scope.selected_provider_closure() != *providers.identity_digest().as_bytes()
+                        || scope.reach().target_context().target() != profile.target_name()
+                    {
+                        return Err(vec![diagnostics::Diagnostic::error(
                         "behavior exclusions belong to another target or selected provider closure",
-                    )]);
+                    ).with_refusal_kind(diagnostics::NativeRefusalKind::NativeProposalInvalid)]);
+                    }
+                    Some(scope.reach().machines())
                 }
-                Some(scope.reach().machines())
-            }
-            None => None,
-        };
+                None => None,
+            };
         exclusions.validate_semantic_scope(
             self.context.module(),
             self.plan.entry,
