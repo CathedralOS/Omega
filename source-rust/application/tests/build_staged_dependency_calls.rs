@@ -1062,7 +1062,7 @@ fn an_open_reader_and_writer_keep_their_cursor_and_staged_bytes_across_preparati
     }
     machine read_is_one(result: |fs|::IoResult) -> bool {
         transition result {
-            |fs|::IoResult::Ok { count } -> count == 1u64,
+            |fs|::IoResult::Ok { count } -> (count == 1u64),
             |fs|::IoResult::Error { kind } -> false
         }
     }
