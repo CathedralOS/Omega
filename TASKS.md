@@ -194,8 +194,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **RC-RELEASE-RECORD-AND-CLOSURE.** (covers **RC-BUILD-AND-PACKAGES**, **MACOS-X64-HOST-PROFILE**) Close all six [release gates](wiki/drafts/reference/rust_compiler_completion.md#release-matrix) on one revision across `linux_x86_64`, `linux_arm64`, `macos_arm64`, `windows_x86_64` and `windows_arm64`. Keep lock, closure, target and acceptance isolated per root. Exercise the [public CLI](wiki/spec/build/command_line.md).
   - Establish repository, source semantics, Build and packages, native matrix, diagnostics and representative programs independently. Record expected outputs, intended rejection reasons and matching-host native runs. Include saved-Psi consumption after the producer exits. A gate with missing coverage stays open.
 
-- **PUBLIC-COMPILER-REPORT.** Publish a reproducible public compiler report under [measurements](wiki/drafts/measurements/README.md) once it reflects release-grade behavior rather than a dev-profile snapshot. Measure with a release-profile compiler and runtime-input workloads from [omega-bench-workload](tools/benchmark/src/bin/omega-bench-workload.rs), resolve the diagnostic mismatch in [samples/cli/facts/core/length/invalid_local](samples/cli/facts/core/length/invalid_local/sample.json), and reproduce exclusively through repository commands (`mbx xtask sample-gate`, `omega build --compare-tests`, `omega-bench`) rather than PR-comment scripts.
-
 ## Omega-written compiler
 
 - **OMEGA-PRODUCT-COMPILER-SOURCE.** Compile the [Omega compiler](source/README.md) through its [public request](wiki/spec/build/compiler_request.md) and [construction application](source/application/construction/README.md).
