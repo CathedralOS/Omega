@@ -660,12 +660,51 @@ pub(crate) fn prepare_named_value(
     } else {
         (Vec::new(), Vec::new())
     };
-    if program.machine_callable_parameters(machine).len() != static_arguments.len() {
+    let family = program.finite_callable_family(contract).map_err(|reason| {
+        Diagnostic::error(reason)
+            .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+            .with_source_span(program.expression_table.source_span(value))
+    })?;
+    let family_params = family.as_ref().map_or(0, |family| family.parameters.len());
+    let machine_params = program.machine_callable_parameters(machine);
+    if machine_params.len() != static_arguments.len() + family_params {
         return Err(Diagnostic::error(
             "runtime machine value requires every static argument closed before construction",
         )
         .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
         .with_source_span(program.expression_table.source_span(value)));
+    }
+    if let Some(family) = &family {
+        for (machine_param, family_param) in machine_params[static_arguments.len()..]
+            .iter()
+            .zip(&family.parameters)
+        {
+            let (machine_is_const, machine_ty) = match machine_param.kind {
+                typed::data::TypeParameterKind::Const { type_reference } => (true, type_reference),
+                typed::data::TypeParameterKind::Value { type_reference } => (false, type_reference),
+                _ => {
+                    return Err(Diagnostic::error(
+                        "finite-family machine value requires matching value or `const` parameters",
+                    )
+                    .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                    .with_source_span(program.expression_table.source_span(value)));
+                }
+            };
+            if machine_is_const && !family_param.is_const {
+                return Err(Diagnostic::error(
+                    "a `const`-only machine cannot satisfy a runtime-capable finite value family",
+                )
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                .with_source_span(program.expression_table.source_span(value)));
+            }
+            if program.finite_family_carrier(machine_ty) != Some(family_param.carrier) {
+                return Err(Diagnostic::error(
+                    "finite-family machine value parameter carrier disagrees with the callable contract",
+                )
+                .with_refusal_kind(TypingRefusalKind::RuntimeCallableInvalid)
+                .with_source_span(program.expression_table.source_span(value)));
+            }
+        }
     }
     let (conformance, requirement, requirement_binding) = if !conformance.is_valid() {
         if let Some((origin, row)) = program.owned_conformance_realization(machine.symbol) {

@@ -7,6 +7,7 @@ pub struct TypedTreeTables {
     pub runtime_callable_contracts:
         arena::RootedArena<crate::source_state::callable_values::RuntimeCallableContract>,
     pub runtime_callable_lowering: crate::source_state::callable_values::RuntimeCallableLowering,
+    pub finite_family_tables: crate::callables::finite_family::FiniteFamilyTables,
     pub designated_static_type_arguments: arena::RootedArena<DesignatedStaticTypeArgument>,
     pub retained_product_application_handles: arena::RootedArena<Handle<ProductOperandApplication>>,
     pub product_input_selections:

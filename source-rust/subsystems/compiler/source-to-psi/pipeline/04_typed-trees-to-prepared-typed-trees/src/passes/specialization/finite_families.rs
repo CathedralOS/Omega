@@ -1,0 +1,1025 @@
+//! Specialize and lower finite generic value-family contracts and machine values.
+//!
+//! Each finite-family callable contract (`machine<const Width: u32>() -> ... requires Width == 16 || Width == 32`)
+//! expands to one closed row contract per canonical tuple in its declared
+//! roster. Each `MachineValue` constructing that family specializes the
+//! selected machine family at every tuple and lowers to a `[copy]` record of
+//! ordinary closed callable descriptors (`row_0`, `row_1`, ...).
+//!
+//! Calls through a finite-family value lower after specialization completes:
+//! - Static calls (`f::<16>(args)`) project `f.row_k` and invoke it directly
+//!   under its closed row contract.
+//! - Runtime calls (`f::<width>(args)`) call a generated dispatch machine that
+//!   retains the family's `requires`/`ensures`/operational contracts and
+//!   dispatches by value match over the declared canonical tuple roster.
+
+use std::collections::HashMap;
+
+use crate::source_state::SubtreeEdges;
+use crate::source_state::TypedTrees;
+use crate::source_state::callable_values::{
+    MachineValue, RuntimeCallBinding, RuntimeCallableContractHandle,
+};
+use crate::source_state::data::{DataDefinition, DataField, DataMember, DataProperties};
+use crate::source_state::expression::{
+    ExpressionHandle, ExpressionNode, MatchPattern, MemberSelection, NamePath,
+    StaticMachineArgument, TableCallExpression, TableMatchArm, TableMatchExpression,
+    TableMemberExpression, TableStructLiteral, TableStructLiteralField,
+};
+use crate::source_state::machine::{Machine, MachineBodyStatus};
+use crate::source_state::name::Identifier;
+use crate::source_state::signature::StateParameter;
+use crate::source_state::state::State;
+use crate::source_state::statement::StatementNode;
+use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
+use arena::HandleSpan;
+use symbols::{SymbolHandle, SymbolKind};
+use typed_trees::finite_family::{
+    FiniteCallableFamily, FiniteFamilyCarrier, FiniteFamilyMachineRow, FiniteFamilyValue,
+};
+use typed_trees::static_operand_binding::{Served, Stop, unserved};
+
+use super::GeneratedMachines;
+use super::application::specialize_application;
+use super::sites::entered_machine;
+
+pub(super) fn ensure_contract_rows(
+    program: &mut TypedTrees,
+    contract: RuntimeCallableContractHandle,
+    family: &FiniteCallableFamily,
+) -> Served<Vec<RuntimeCallableContractHandle>> {
+    if let Some(existing) = program.finite_family_tables.contract_rows(contract) {
+        return Ok(existing.to_vec());
+    }
+    let mut rows = Vec::with_capacity(family.rows.len());
+    for row in &family.rows {
+        let row_contract = program
+            .instantiate_finite_family_row_contract(contract, family, row)
+            .map_err(unserved)?;
+        rows.push(row_contract);
+    }
+    program
+        .finite_family_tables
+        .retain_contract_rows(contract, rows.clone());
+    Ok(rows)
+}
+
+pub(super) fn specialize_machine_value(
+    program: &mut TypedTrees,
+    expr_handle: ExpressionHandle,
+    generated: &mut GeneratedMachines,
+) -> Served<bool> {
+    let ExpressionNode::MachineValue(value) =
+        program.expression_table.expression(expr_handle).clone()
+    else {
+        return Ok(false);
+    };
+    let mut carrier = value.type_reference;
+    let contract = loop {
+        if !program
+            .type_reference_table
+            .contains_type_reference(carrier)
+        {
+            return Ok(false);
+        }
+        match program.type_reference_table.type_reference(carrier) {
+            TypeReferenceNode::Constrained { base_type, .. } => carrier = *base_type,
+            TypeReferenceNode::Callable { contract } => break *contract,
+            _ => return Ok(false),
+        }
+    };
+    let Ok(Some(family)) = program.finite_callable_family(contract) else {
+        return Ok(false);
+    };
+    if program
+        .finite_family_tables
+        .machine_value_rows(expr_handle)
+        .is_some()
+    {
+        return Ok(true);
+    }
+    let row_contracts = ensure_contract_rows(program, contract, &family)?;
+    let target = value.selected.symbol;
+    let Some((declaration, _)) = entered_machine(program, target) else {
+        return Err(unserved(
+            "finite-family machine value target is not a declared machine",
+        ));
+    };
+    let parameters =
+        program
+            .machine_callable_parameters(program.machine_by_symbol(declaration).ok_or_else(
+                || unserved("finite-family machine value lost its target declaration"),
+            )?)
+            .to_vec();
+    let (outer_args, outer_lifetimes, lexical_owner) = if value.application.is_valid() {
+        let app = program
+            .expression_table
+            .static_machine_application(value.application);
+        let owner = app.lexical_owner;
+        let lifetimes = program
+            .expression_table
+            .static_machine_application_lifetimes(value.application)
+            .to_vec();
+        let args = program
+            .expression_table
+            .static_machine_application_arguments(value.application)
+            .to_vec();
+        (args, lifetimes, owner)
+    } else {
+        (Vec::new(), Vec::new(), declaration)
+    };
+    let target_name = program.symbols.name(declaration).to_owned();
+    let mut specialized_rows = Vec::with_capacity(family.rows.len());
+    for (row_contract, row) in row_contracts.into_iter().zip(&family.rows) {
+        let mut row_args = outer_args.clone();
+        for (fparam, val) in family.parameters.iter().zip(&row.values) {
+            row_args.push(val.to_static_argument(program, fparam.carrier));
+        }
+        let row_app = program.expression_table.retain_static_machine_application(
+            declaration,
+            Identifier::from(target_name.as_str()),
+            &row_args,
+        );
+        if !outer_lifetimes.is_empty() {
+            program
+                .expression_table
+                .set_static_machine_application_lifetimes(row_app, declaration, &outer_lifetimes);
+        }
+        let app_row = program
+            .expression_table
+            .static_machine_application_mut(row_app);
+        app_row.lexical_owner = lexical_owner;
+        app_row.binding_declaration = declaration;
+        let Some((_entry, specialized_machine)) = specialize_application(
+            program,
+            declaration,
+            &parameters,
+            row_app,
+            &mut row_args,
+            generated,
+        )?
+        else {
+            return Err(unserved(
+                "finite-family machine value row could not be closed",
+            ));
+        };
+        specialized_rows.push(FiniteFamilyMachineRow {
+            contract: row_contract,
+            machine: specialized_machine,
+            application: row_app,
+        });
+    }
+    program
+        .finite_family_tables
+        .retain_machine_value_rows(expr_handle, specialized_rows);
+    Ok(true)
+}
+
+#[derive(Clone)]
+struct LoweredFamily {
+    record_symbol: SymbolHandle,
+    record_name: Identifier,
+    field_symbols: Vec<SymbolHandle>,
+    field_names: Vec<Identifier>,
+    row_contracts: Vec<RuntimeCallableContractHandle>,
+    family: FiniteCallableFamily,
+}
+
+struct ContractTable<T> {
+    slots: Vec<Option<T>>,
+    count: usize,
+}
+
+impl<T> Default for ContractTable<T> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            count: 0,
+        }
+    }
+}
+
+impl<T> ContractTable<T> {
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    fn len(&self) -> usize {
+        self.count
+    }
+
+    fn contains(&self, handle: RuntimeCallableContractHandle) -> bool {
+        self.get(handle).is_some()
+    }
+
+    fn get(&self, handle: RuntimeCallableContractHandle) -> Option<&T> {
+        self.slots
+            .get(handle.arena_index() as usize)
+            .and_then(Option::as_ref)
+    }
+
+    fn insert(&mut self, handle: RuntimeCallableContractHandle, value: T) {
+        let index = handle.arena_index() as usize;
+        if index >= self.slots.len() {
+            self.slots.resize_with(index + 1, || None);
+        }
+        if self.slots[index].is_none() {
+            self.count += 1;
+        }
+        self.slots[index] = Some(value);
+    }
+}
+
+/// Lower every finite-family callable contract, `MachineValue`, and call site
+/// in `program` into ordinary closed callable descriptor records and dispatch
+/// machines. Runs after specialization finishes so generic bodies have already
+/// substituted their static value parameters.
+pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
+    // Phase 1: synthesize (and deduplicate by canonical identity) one `[copy]`
+    // descriptor record per finite-family callable contract. Iterate by index
+    // so nested finite-family contracts cloned while instantiating row
+    // contracts are also discovered and mapped to the same descriptor record.
+    let mut by_identity: HashMap<
+        String,
+        (
+            SymbolHandle,
+            Identifier,
+            Vec<SymbolHandle>,
+            Vec<Identifier>,
+            Vec<RuntimeCallableContractHandle>,
+        ),
+    > = HashMap::new();
+    let mut lowered: ContractTable<LoweredFamily> = ContractTable::default();
+    let mut family_counter = 0usize;
+    let mut visited = 0usize;
+
+    loop {
+        let handles: Vec<RuntimeCallableContractHandle> = program
+            .runtime_callable_contracts
+            .iter()
+            .skip(visited)
+            .map(|(handle, _)| handle)
+            .collect();
+        if handles.is_empty() {
+            break;
+        }
+        visited += handles.len();
+
+        for contract in handles {
+            let Ok(Some(family)) = program.finite_callable_family(contract) else {
+                continue;
+            };
+            let identity_key = program
+                .runtime_callable_contract_identity(contract, &[])
+                .ok();
+            let (record_symbol, record_name, field_symbols, field_names, row_contracts) =
+                if let Some(key) = &identity_key
+                    && let Some(existing) = by_identity.get(key)
+                {
+                    existing.clone()
+                } else {
+                    let row_contracts = ensure_contract_rows(program, contract, &family)?;
+                    let declared_symbol = program
+                        .runtime_callable_contracts
+                        .get(contract)
+                        .signature
+                        .symbol;
+                    let spelling = format!("$finite_family_{family_counter}");
+                    family_counter += 1;
+                    let record_symbol = program.symbols.insert_generated_root_from(
+                        declared_symbol,
+                        SymbolKind::Data,
+                        &spelling,
+                    );
+                    let record_name = Identifier::generated(&spelling);
+                    let mut field_names = Vec::with_capacity(row_contracts.len());
+                    for index in 0..row_contracts.len() {
+                        field_names.push(Identifier::generated(format!("row_{index}")));
+                    }
+                    let field_span = program.symbols.insert_generated_children_from(
+                        record_symbol,
+                        field_names
+                            .iter()
+                            .map(|name| (declared_symbol, SymbolKind::Field, name.as_str())),
+                    );
+                    let field_symbols: Vec<SymbolHandle> = field_span.handles().collect();
+                    let mut members = Vec::with_capacity(row_contracts.len());
+                    for ((&field_symbol, field_name), &row_contract) in
+                        field_symbols.iter().zip(&field_names).zip(&row_contracts)
+                    {
+                        let field_type =
+                            program
+                                .type_reference_table
+                                .insert(TypeReferenceNode::Callable {
+                                    contract: row_contract,
+                                });
+                        members.push(DataMember::Field(DataField {
+                            symbol: field_symbol,
+                            name: field_name.clone(),
+                            type_reference: field_type,
+                            ..Default::default()
+                        }));
+                    }
+                    let members_span = program.data_members.insert_many(members);
+                    program.push_data_definition(DataDefinition {
+                        symbol: record_symbol,
+                        name: record_name.clone(),
+                        properties: DataProperties {
+                            multiplicity: language_core::Multiplicity::Unrestricted,
+                        },
+                        members: members_span,
+                        ..Default::default()
+                    });
+                    program
+                        .finite_family_tables
+                        .retain_record_fields(record_symbol, field_names.clone());
+                    let entry = (
+                        record_symbol,
+                        record_name,
+                        field_symbols,
+                        field_names,
+                        row_contracts,
+                    );
+                    if let Some(key) = identity_key {
+                        by_identity.insert(key, entry.clone());
+                    }
+                    entry
+                };
+            lowered.insert(
+                contract,
+                LoweredFamily {
+                    record_symbol,
+                    record_name,
+                    field_symbols,
+                    field_names,
+                    row_contracts,
+                    family,
+                },
+            );
+        }
+    }
+
+    if lowered.is_empty() {
+        return Ok(());
+    }
+
+    // Phase 2: rewrite each specialized finite-family `MachineValue` into a
+    // `StructLiteral` constructing its descriptor record from closed row
+    // `MachineValue`s.
+    let machine_value_entries = program.finite_family_tables.machine_values.clone();
+    for entry in machine_value_entries {
+        let ExpressionNode::MachineValue(value) = program
+            .expression_table
+            .expression(entry.expression)
+            .clone()
+        else {
+            continue;
+        };
+        let Some(contract) = callable_contract_of(program, value.type_reference) else {
+            continue;
+        };
+        let Some(info) = lowered.get(contract) else {
+            continue;
+        };
+        let mut fields = Vec::with_capacity(entry.rows.len());
+        for ((row, &field_symbol), field_name) in entry
+            .rows
+            .iter()
+            .zip(&info.field_symbols)
+            .zip(&info.field_names)
+        {
+            let row_type = program
+                .type_reference_table
+                .insert(TypeReferenceNode::Callable {
+                    contract: row.contract,
+                });
+            let row_target_name = Identifier::generated(program.symbols.name(row.machine));
+            let row_selected = StaticMachineArgument {
+                path: Box::new([row_target_name]),
+                symbol: row.machine,
+                requirement_binding: value.requirement_binding.clone(),
+                ..Default::default()
+            };
+            let row_expr = program
+                .expression_table
+                .insert(ExpressionNode::MachineValue(MachineValue {
+                    type_reference: row_type,
+                    selected: row_selected,
+                    application: row.application,
+                    conformance: value.conformance,
+                    requirement: value.requirement,
+                    requirement_binding: value.requirement_binding.clone(),
+                }));
+            fields.push(TableStructLiteralField {
+                name: field_name.clone(),
+                field_symbol,
+                value: row_expr,
+            });
+        }
+        let fields_span = program.expression_table.insert_struct_fields(fields);
+        *program.expression_table.expression_mut(entry.expression) =
+            ExpressionNode::StructLiteral(TableStructLiteral {
+                application_type: value.type_reference,
+                type_name: info.record_name.clone(),
+                type_symbol: info.record_symbol,
+                fields: fields_span,
+                ..Default::default()
+            });
+    }
+
+    // Phase 3: replace every `TypeReferenceNode::Callable { contract }` for a
+    // lowered finite family with `TypeReferenceNode::Named { symbol, name }`
+    // pointing to its synthetic `[copy]` descriptor record. Run before
+    // synthesizing dispatch machines so remapping a dispatch signature sees
+    // the lowered descriptor record rather than cloning an open family contract.
+    let replacements: Vec<(TypeReferenceHandle, TypeReferenceNode)> = program
+        .type_reference_table
+        .type_reference_rows()
+        .filter_map(|(handle, node)| {
+            let TypeReferenceNode::Callable { contract } = node else {
+                return None;
+            };
+            let info = lowered.get(*contract)?;
+            Some((
+                handle,
+                TypeReferenceNode::Named {
+                    symbol: info.record_symbol,
+                    name: info.record_name.clone(),
+                },
+            ))
+        })
+        .collect();
+    for (handle, replacement) in replacements {
+        program
+            .type_reference_table
+            .replace_type_reference(handle, replacement);
+    }
+
+    // Phase 4: lower finite-family call expressions and call statements in
+    // non-deferred machines (including generic templates checked under their
+    // binders, where enclosing generic value/const parameters remain valid
+    // arguments for `const` family parameters).
+    let mut dispatch_machines: ContractTable<(SymbolHandle, Identifier)> = ContractTable::default();
+    let machine_count = program.machines().len();
+    let mut expr_calls: Vec<(ExpressionHandle, RuntimeCallBinding, Vec<SymbolHandle>)> = Vec::new();
+    let mut stmt_calls: Vec<(
+        crate::source_state::statement::StatementHandle,
+        RuntimeCallBinding,
+        Vec<SymbolHandle>,
+    )> = Vec::new();
+    for position in 0..machine_count {
+        let machine = &program.machines()[position];
+        if machine.body_status == MachineBodyStatus::Deferred {
+            continue;
+        }
+        let enclosing_static_params: Vec<SymbolHandle> = program
+            .machine_callable_parameters(machine)
+            .iter()
+            .filter(|param| {
+                matches!(
+                    param.kind,
+                    crate::source_state::data::TypeParameterKind::Const { .. }
+                        | crate::source_state::data::TypeParameterKind::Value { .. }
+                )
+            })
+            .map(|param| param.symbol)
+            .collect();
+        let states = program.machine_states(machine).to_vec();
+        for state in states {
+            for stmt_handle in state.statement_nodes.handles() {
+                if let StatementNode::Call(call) = program.statement_table.statement(stmt_handle)
+                    && let Some(binding) = call.runtime_call
+                    && lowered.contains(binding.contract)
+                {
+                    stmt_calls.push((stmt_handle, binding, enclosing_static_params.clone()));
+                }
+                let statement = program.statement_table.statement(stmt_handle);
+                for (_, root) in program.tables.expression_roots(statement) {
+                    if !root.is_valid() {
+                        continue;
+                    }
+                    program.subtree_for_each(root, SubtreeEdges::default(), |expr_handle, node| {
+                        if let ExpressionNode::Call(call) = node
+                            && let Some(binding) = call.runtime_call
+                            && lowered.contains(binding.contract)
+                        {
+                            expr_calls.push((
+                                expr_handle,
+                                binding,
+                                enclosing_static_params.clone(),
+                            ));
+                        }
+                    });
+                }
+            }
+        }
+    }
+
+    for (expr_handle, binding, enclosing_static_params) in expr_calls {
+        let Some(info) = lowered.get(binding.contract).cloned() else {
+            continue;
+        };
+        let (machine_arguments, orig_arguments) = {
+            let ExpressionNode::Call(call) = program.expression_table.expression(expr_handle)
+            else {
+                continue;
+            };
+            (
+                call.machine_arguments.to_vec(),
+                program
+                    .expression_table
+                    .expression_handles(call.arguments)
+                    .to_vec(),
+            )
+        };
+        match classify_call_arguments(
+            program,
+            &info.family,
+            &machine_arguments,
+            &enclosing_static_params,
+        )? {
+            CallDispatchKind::StaticRow(row_index) => {
+                let member_expr = program.expression_table.insert(ExpressionNode::Member(
+                    TableMemberExpression {
+                        receiver: binding.callee,
+                        selection: MemberSelection::Field(info.field_symbols[row_index]),
+                        member: info.field_names[row_index].clone(),
+                        case_variant: None,
+                    },
+                ));
+                let ExpressionNode::Call(call) =
+                    program.expression_table.expression_mut(expr_handle)
+                else {
+                    continue;
+                };
+                if let Some(rc) = &mut call.runtime_call {
+                    rc.callee = member_expr;
+                    rc.contract = info.row_contracts[row_index];
+                }
+                call.authored_machine_application = Default::default();
+                call.machine_arguments = Box::default();
+            }
+            CallDispatchKind::RuntimeValues(index_exprs) => {
+                let (dispatch_symbol, dispatch_name) = ensure_dispatch_machine(
+                    program,
+                    binding.contract,
+                    &info,
+                    &mut dispatch_machines,
+                )?;
+                let mut new_args = Vec::with_capacity(1 + index_exprs.len() + orig_arguments.len());
+                new_args.push(binding.callee);
+                new_args.extend(index_exprs);
+                new_args.extend(orig_arguments);
+                let args_span = program.expression_table.insert_expression_handles(new_args);
+                let selection = {
+                    let ExpressionNode::Call(call) =
+                        program.expression_table.expression_mut(expr_handle)
+                    else {
+                        continue;
+                    };
+                    call.runtime_call = None;
+                    call.authored_call_binding = None;
+                    call.target_symbol = dispatch_symbol;
+                    call.target = dispatch_name;
+                    call.authored_machine_application = Default::default();
+                    call.machine_arguments = Box::default();
+                    call.arguments = args_span;
+                    call.authored_call_selection
+                };
+                if let Some(occurrence) = selection {
+                    let _ = program.finalize_authored_declaration_selection(
+                        occurrence,
+                        source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
+                        dispatch_symbol,
+                    );
+                }
+            }
+        }
+    }
+
+    for (stmt_handle, binding, enclosing_static_params) in stmt_calls {
+        let Some(info) = lowered.get(binding.contract).cloned() else {
+            continue;
+        };
+        let (machine_arguments, orig_arguments) = {
+            let StatementNode::Call(call) = program.statement_table.statement(stmt_handle) else {
+                continue;
+            };
+            (
+                call.machine_arguments.to_vec(),
+                program
+                    .expression_table
+                    .expression_handles(call.arguments)
+                    .to_vec(),
+            )
+        };
+        match classify_call_arguments(
+            program,
+            &info.family,
+            &machine_arguments,
+            &enclosing_static_params,
+        )? {
+            CallDispatchKind::StaticRow(row_index) => {
+                let member_expr = program.expression_table.insert(ExpressionNode::Member(
+                    TableMemberExpression {
+                        receiver: binding.callee,
+                        selection: MemberSelection::Field(info.field_symbols[row_index]),
+                        member: info.field_names[row_index].clone(),
+                        case_variant: None,
+                    },
+                ));
+                let StatementNode::Call(call) = program.statement_table.statement_mut(stmt_handle)
+                else {
+                    continue;
+                };
+                if let Some(rc) = &mut call.runtime_call {
+                    rc.callee = member_expr;
+                    rc.contract = info.row_contracts[row_index];
+                }
+                call.authored_machine_application = Default::default();
+                call.machine_arguments = Box::default();
+            }
+            CallDispatchKind::RuntimeValues(index_exprs) => {
+                let (dispatch_symbol, dispatch_name) = ensure_dispatch_machine(
+                    program,
+                    binding.contract,
+                    &info,
+                    &mut dispatch_machines,
+                )?;
+                let mut new_args = Vec::with_capacity(1 + index_exprs.len() + orig_arguments.len());
+                new_args.push(binding.callee);
+                new_args.extend(index_exprs);
+                new_args.extend(orig_arguments);
+                let args_span = program.expression_table.insert_expression_handles(new_args);
+                let selection = {
+                    let StatementNode::Call(call) =
+                        program.statement_table.statement_mut(stmt_handle)
+                    else {
+                        continue;
+                    };
+                    call.runtime_call = None;
+                    call.target_symbol = dispatch_symbol;
+                    call.target = dispatch_name;
+                    call.authored_machine_application = Default::default();
+                    call.machine_arguments = Box::default();
+                    call.arguments = args_span;
+                    call.authored_call_selection
+                };
+                if let Some(occurrence) = selection {
+                    let _ = program.finalize_authored_declaration_selection(
+                        occurrence,
+                        source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
+                        dispatch_symbol,
+                    );
+                }
+            }
+        }
+    }
+
+    Ok(())
+}
+
+enum CallDispatchKind {
+    StaticRow(usize),
+    RuntimeValues(Vec<ExpressionHandle>),
+}
+
+fn classify_call_arguments(
+    program: &mut TypedTrees,
+    family: &FiniteCallableFamily,
+    arguments: &[StaticMachineArgument],
+    enclosing_static_params: &[SymbolHandle],
+) -> Served<CallDispatchKind> {
+    if arguments.len() != family.parameters.len() {
+        return Err(Stop::Rejected(format!(
+            "finite-family callable expects {} family argument(s), got {}",
+            family.parameters.len(),
+            arguments.len()
+        )));
+    }
+    let mut static_values: Vec<Option<FiniteFamilyValue>> = Vec::with_capacity(arguments.len());
+    for (arg, fparam) in arguments.iter().zip(&family.parameters) {
+        let resolved = extract_argument_static_value(program, arg, fparam.carrier);
+        let is_enclosing_static_param =
+            arg.symbol.is_valid() && enclosing_static_params.contains(&arg.symbol);
+        if resolved.is_none() && fparam.is_const && !is_enclosing_static_param {
+            return Err(Stop::Rejected(format!(
+                "cannot pass a runtime value to `const` finite-family parameter `{}`",
+                fparam.name.as_str()
+            )));
+        }
+        static_values.push(resolved);
+    }
+    if static_values.iter().all(Option::is_some) {
+        let tuple: Vec<FiniteFamilyValue> = static_values.into_iter().flatten().collect();
+        let Some(index) = family.row_index(&tuple) else {
+            return Err(Stop::Rejected(
+                "static argument tuple is not in the declared finite family roster".to_owned(),
+            ));
+        };
+        return Ok(CallDispatchKind::StaticRow(index));
+    }
+    let mut runtime_exprs = Vec::with_capacity(arguments.len());
+    for ((arg, fparam), static_val) in arguments.iter().zip(&family.parameters).zip(static_values) {
+        if let Some(val) = static_val {
+            runtime_exprs.push(val.to_expression(program, fparam.carrier));
+        } else if arg.symbol.is_valid() {
+            let name = arg
+                .path
+                .last()
+                .cloned()
+                .unwrap_or_else(|| Identifier::generated(program.symbols.name(arg.symbol)));
+            let path = NamePath::resolved(vec![name], arg.symbol, arg.symbol);
+            runtime_exprs.push(program.expression_table.insert_name_path(&path));
+        } else if arg.type_reference.is_valid()
+            && let TypeReferenceNode::ConstExpression(expr) = *program
+                .type_reference_table
+                .type_reference(arg.type_reference)
+        {
+            runtime_exprs.push(expr);
+        } else {
+            return Err(Stop::Rejected(format!(
+                "finite-family runtime argument for `{}` is not a valid value expression",
+                fparam.name.as_str()
+            )));
+        }
+    }
+    Ok(CallDispatchKind::RuntimeValues(runtime_exprs))
+}
+
+fn extract_argument_static_value(
+    program: &TypedTrees,
+    arg: &StaticMachineArgument,
+    carrier: FiniteFamilyCarrier,
+) -> Option<FiniteFamilyValue> {
+    if let Some(literal) = &arg.const_literal
+        && let FiniteFamilyCarrier::Integer(landed) = carrier
+    {
+        let value = literal.value_bignum()?;
+        if landed.admits(&value) {
+            return Some(FiniteFamilyValue::Integer(value));
+        }
+        return None;
+    }
+    if arg.type_reference.is_valid()
+        && let Some(val) = program.extract_static_family_value(arg.type_reference, carrier)
+    {
+        return Some(val);
+    }
+    if let Some(val) = program.extract_const_symbol_family_value(arg.symbol, carrier) {
+        return Some(val);
+    }
+    if carrier == FiniteFamilyCarrier::Boolean && arg.path.len() == 1 {
+        match arg.path[0].as_str() {
+            "true" => return Some(FiniteFamilyValue::Boolean(true)),
+            "false" => return Some(FiniteFamilyValue::Boolean(false)),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn ensure_dispatch_machine(
+    program: &mut TypedTrees,
+    contract: RuntimeCallableContractHandle,
+    info: &LoweredFamily,
+    cache: &mut ContractTable<(SymbolHandle, Identifier)>,
+) -> Served<(SymbolHandle, Identifier)> {
+    if let Some(existing) = cache.get(contract) {
+        return Ok(existing.clone());
+    }
+    let declared = program.runtime_callable_contracts.get(contract).clone();
+    let origin = declared.signature.symbol;
+    let spelling = format!("$finite_dispatch_{}", cache.len());
+    let machine_symbol =
+        program
+            .symbols
+            .insert_generated_root_from(origin, SymbolKind::Machine, &spelling);
+    let machine_name = Identifier::generated(&spelling);
+    let entry_symbol = program
+        .symbols
+        .insert_generated_children_from(machine_symbol, [(origin, SymbolKind::State, "entry")])
+        .handle_at(0);
+
+    let orig_params = program
+        .state_signature_parameters(&declared.signature)
+        .to_vec();
+    let callee_type = program
+        .type_reference_table
+        .insert(TypeReferenceNode::Named {
+            symbol: info.record_symbol,
+            name: info.record_name.clone(),
+        });
+
+    let mut param_specs: Vec<(String, TypeReferenceHandle)> =
+        Vec::with_capacity(1 + info.family.parameters.len() + orig_params.len());
+    param_specs.push(("$callee".to_owned(), callee_type));
+    for (idx, fparam) in info.family.parameters.iter().enumerate() {
+        param_specs.push((format!("$idx_{idx}"), fparam.type_reference));
+    }
+    for param in &orig_params {
+        param_specs.push((param.name.as_str().to_owned(), param.type_reference));
+    }
+
+    let param_symbols: Vec<SymbolHandle> = program
+        .symbols
+        .insert_generated_children_from(
+            entry_symbol,
+            param_specs
+                .iter()
+                .map(|(name, _)| (origin, SymbolKind::Parameter, name.as_str())),
+        )
+        .handles()
+        .collect();
+
+    let callee_sym = param_symbols[0];
+    let idx_syms = &param_symbols[1..1 + info.family.parameters.len()];
+    let orig_param_syms = &param_symbols[1 + info.family.parameters.len()..];
+
+    // Substitute the contract's signature (contracts, return_type, reaches,
+    // invokes, crashes) replacing family parameters with `$idx_k` and ordinary
+    // parameters with the dispatch machine's parameters.
+    let mut symbol_pairs: Vec<(SymbolHandle, SymbolHandle)> = Vec::new();
+    symbol_pairs.push((origin, entry_symbol));
+    for (fparam, &idx_sym) in info.family.parameters.iter().zip(idx_syms) {
+        symbol_pairs.push((fparam.symbol, idx_sym));
+    }
+    for (orig_param, &new_sym) in orig_params.iter().zip(orig_param_syms) {
+        symbol_pairs.push((orig_param.symbol, new_sym));
+    }
+
+    let substituted = program
+        .remap_finite_family_dispatch_signature(contract, entry_symbol, symbol_pairs)
+        .map_err(unserved)?;
+
+    // Build the body expression: match over `($idx_0, ...)` dispatching to
+    // `($callee.row_i)(p_0, ...)`.
+    let make_row_call = |program: &mut TypedTrees, row_idx: usize| -> ExpressionHandle {
+        let callee_path = NamePath::resolved(
+            vec![Identifier::generated("$callee")],
+            callee_sym,
+            callee_sym,
+        );
+        let callee_expr = program.expression_table.insert_name_path(&callee_path);
+        let member_expr =
+            program
+                .expression_table
+                .insert(ExpressionNode::Member(TableMemberExpression {
+                    receiver: callee_expr,
+                    selection: MemberSelection::Field(info.field_symbols[row_idx]),
+                    member: info.field_names[row_idx].clone(),
+                    case_variant: None,
+                }));
+        let mut call_args = Vec::with_capacity(orig_params.len());
+        for (orig_param, &new_sym) in orig_params.iter().zip(orig_param_syms) {
+            let arg_path = NamePath::resolved(vec![orig_param.name.clone()], new_sym, new_sym);
+            call_args.push(program.expression_table.insert_name_path(&arg_path));
+        }
+        let args_span = program
+            .expression_table
+            .insert_expression_handles(call_args);
+        let origin_span = program
+            .symbols
+            .symbol_provenance_source_span(origin)
+            .unwrap_or_default();
+        let occurrence = program
+            .record_late_bound_authored_declaration_selection(
+                origin_span,
+                source_declarations::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                source_declarations::declaration_selection::AuthoredDeclarationSelectionKind::Call,
+                source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
+            )
+            .ok();
+        let call_expr =
+            program
+                .expression_table
+                .insert(ExpressionNode::Call(TableCallExpression {
+                    runtime_call: Some(RuntimeCallBinding {
+                        callee: member_expr,
+                        contract: info.row_contracts[row_idx],
+                    }),
+                    authored_call_selection: occurrence,
+                    target: Identifier::generated("$callable"),
+                    arguments: args_span,
+                    ..Default::default()
+                }));
+        if let Some(occurrence) = occurrence {
+            program
+                .expression_table
+                .attach_authored_selection_occurrences(call_expr, [occurrence]);
+        }
+        call_expr
+    };
+
+    let body_expr = if info.row_contracts.len() == 1 {
+        make_row_call(program, 0)
+    } else {
+        let mut captures = Vec::with_capacity(idx_syms.len());
+        for (i, &idx_sym) in idx_syms.iter().enumerate() {
+            let idx_path = NamePath::resolved(
+                vec![Identifier::generated(format!("$idx_{i}"))],
+                idx_sym,
+                idx_sym,
+            );
+            let idx_expr = program.expression_table.insert_name_path(&idx_path);
+            captures.push(program.expression_table.insert_match_subject(idx_expr));
+        }
+        let subjects_span = program.expression_table.insert_match_captures(captures);
+        let last_row = info.row_contracts.len() - 1;
+        let mut arms = Vec::with_capacity(info.row_contracts.len());
+        for (row_idx, row) in info.family.rows.iter().enumerate() {
+            let patterns: Vec<MatchPattern> = if row_idx == last_row {
+                vec![MatchPattern::Wildcard; info.family.parameters.len()]
+            } else {
+                info.family
+                    .parameters
+                    .iter()
+                    .zip(&row.values)
+                    .map(|(fparam, val)| {
+                        MatchPattern::Value(val.to_expression(program, fparam.carrier))
+                    })
+                    .collect()
+            };
+            let patterns_span = program.expression_table.insert_match_patterns(patterns);
+            let value = make_row_call(program, row_idx);
+            arms.push(TableMatchArm {
+                patterns: patterns_span,
+                guard: ExpressionHandle::invalid(),
+                value,
+                source_span: Default::default(),
+            });
+        }
+        let arms_span = program.expression_table.insert_match_arms(arms);
+        program
+            .expression_table
+            .insert(ExpressionNode::Match(TableMatchExpression {
+                subjects: subjects_span,
+                arms: arms_span,
+            }))
+    };
+
+    let mut statement_nodes = HandleSpan::empty();
+    program
+        .statement_table
+        .push_statement(&mut statement_nodes, StatementNode::Expression(body_expr));
+
+    let mut entry = State {
+        symbol: entry_symbol,
+        name: Identifier::generated("entry"),
+        return_type: substituted.return_type,
+        statement_nodes,
+        ..Default::default()
+    };
+    for ((name, ty), sym) in param_specs.into_iter().zip(param_symbols) {
+        program.push_state_parameter(
+            &mut entry,
+            StateParameter {
+                symbol: sym,
+                name: Identifier::generated(&name),
+                type_reference: ty,
+                ..Default::default()
+            },
+        );
+    }
+    let states = program.machine_states.insert_many([entry]);
+    program.push_machine(Machine {
+        symbol: machine_symbol,
+        name: machine_name.clone(),
+        body_is_present: true,
+        lifetime_parameters: declared.signature.lifetime_parameters.clone(),
+        contracts: substituted.contracts,
+        service_reach_row: substituted.service_reach_row,
+        // Omit `invokes` so the lowered-form checker infers the exact union
+        // of the row contracts' invocations plus `$callee.row_k` and forwards
+        // them to callers.
+        suspends: substituted.suspends,
+        blocks: substituted.blocks,
+        suspend_modality: substituted.suspend_modality,
+        block_modality: substituted.block_modality,
+        states,
+        ..Default::default()
+    });
+
+    cache.insert(contract, (machine_symbol, machine_name.clone()));
+    Ok((machine_symbol, machine_name))
+}
+
+fn callable_contract_of(
+    program: &TypedTrees,
+    mut carrier: TypeReferenceHandle,
+) -> Option<RuntimeCallableContractHandle> {
+    let mut seen = Vec::new();
+    while program
+        .type_reference_table
+        .contains_type_reference(carrier)
+        && !seen.contains(&carrier)
+    {
+        seen.push(carrier);
+        match program.type_reference_table.type_reference(carrier) {
+            TypeReferenceNode::Constrained { base_type, .. } => carrier = *base_type,
+            TypeReferenceNode::Callable { contract } => return Some(*contract),
+            _ => return None,
+        }
+    }
+    None
+}

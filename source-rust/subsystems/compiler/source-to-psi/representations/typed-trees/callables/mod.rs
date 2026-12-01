@@ -6,6 +6,7 @@ pub mod callable_lifetimes;
 pub mod callable_signature_shapes;
 pub mod callable_values;
 pub(crate) mod calls_and_control_flow;
+pub mod finite_family;
 pub(crate) mod machine_instances;
 pub(crate) mod machine_specializations;
 pub(crate) mod private_callback_slots;

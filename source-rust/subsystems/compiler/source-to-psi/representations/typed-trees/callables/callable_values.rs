@@ -358,13 +358,16 @@ impl crate::source_state::TypedTrees {
                 let Some(binding) = call.runtime_call else {
                     return Ok(None);
                 };
+                let is_finite_family = self
+                    .finite_callable_family(binding.contract)
+                    .is_ok_and(|family| family.is_some());
                 if call.target_symbol.is_valid()
                     || call.static_machine_parameter.is_valid()
                     || call.receiver.is_valid()
                     || call.static_requirement_dispatch.is_some()
-                    || call.authored_machine_application.is_valid()
+                    || (!is_finite_family && call.authored_machine_application.is_valid())
                     || call.requirement_application.is_valid()
-                    || !call.machine_arguments.is_empty()
+                    || (!is_finite_family && !call.machine_arguments.is_empty())
                 {
                     return Err("callable type query retains conflicting static call metadata");
                 }

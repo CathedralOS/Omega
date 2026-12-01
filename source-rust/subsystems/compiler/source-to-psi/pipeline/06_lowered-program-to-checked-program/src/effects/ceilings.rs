@@ -571,11 +571,11 @@ impl Calls<'_> {
                     Entry::Service(service) => {
                         union(&mut reached.entries, [Entry::Service(*service)]);
                     }
-                    Entry::Parameter(_) | Entry::ProjectedParameter { .. } => {
-                        return Err(self.unsupported(
-                            "nested callable invocation needs its exact invocation actual mapping",
-                        ));
-                    }
+                    Entry::Parameter(position) => parameter(*position, &[], reached)?,
+                    Entry::ProjectedParameter {
+                        parameter: position,
+                        path,
+                    } => parameter(*position, path, reached)?,
                 }
             }
         }
@@ -588,11 +588,11 @@ impl Calls<'_> {
                     Entry::Service(service) => {
                         union(&mut reached.entries, [Entry::Service(*service)]);
                     }
-                    Entry::Parameter(_) | Entry::ProjectedParameter { .. } => {
-                        return Err(self.unsupported(
-                            "nested callable invocation needs its exact invocation actual mapping",
-                        ));
-                    }
+                    Entry::Parameter(position) => parameter(*position, &[], reached)?,
+                    Entry::ProjectedParameter {
+                        parameter: position,
+                        path,
+                    } => parameter(*position, path, reached)?,
                 }
             }
         }
@@ -742,10 +742,11 @@ impl Calls<'_> {
         path: &[InvocationPathSegment],
         site: InvocationSite,
         call: &crate::call_contracts::Invocation<'_>,
+        checked_callee_body: bool,
         reached: &mut Contributions,
     ) -> Checked<()> {
         let (contract, query) = self.parameter_query(position, path, site, call)?;
-        self.invoke_value(elaboration, contract, query, reached)
+        self.invoke_value(elaboration, contract, query, checked_callee_body, reached)
     }
 
     fn tail_parameter_query(
@@ -853,10 +854,11 @@ impl Calls<'_> {
         position: u32,
         path: &[InvocationPathSegment],
         call: &crate::call_contracts::TailCall<'_>,
+        checked_callee_body: bool,
         reached: &mut Contributions,
     ) -> Checked<()> {
         let (contract, query) = self.tail_parameter_query(position, path, call)?;
-        self.invoke_value(elaboration, contract, query, reached)
+        self.invoke_value(elaboration, contract, query, checked_callee_body, reached)
     }
 
     fn invoke_value(
@@ -864,15 +866,20 @@ impl Calls<'_> {
         elaboration: &terminal_check_tables::program::Elaboration,
         _contract: CallableContractId,
         query: CallableValueQuery,
+        checked_callee_body: bool,
         reached: &mut Contributions,
     ) -> Checked<()> {
         self.resolved_callable(
             elaboration,
             query,
             &mut |_, _, _| {
-                Err(self.unsupported(
-                    "nested callable invocation needs its exact invocation actual mapping",
-                ))
+                if checked_callee_body {
+                    Ok(())
+                } else {
+                    Err(self.unsupported(
+                        "nested callable invocation needs its exact invocation actual mapping",
+                    ))
+                }
             },
             reached,
         )
@@ -1374,7 +1381,15 @@ fn judge_axes(
                         contract,
                     },
                     &mut |position, path, reached| {
-                        context.parameter(elaboration, position, path, row.site, &call, reached)
+                        context.parameter(
+                            elaboration,
+                            position,
+                            path,
+                            row.site,
+                            &call,
+                            false,
+                            reached,
+                        )
                     },
                     &mut reached,
                 )?;
@@ -1401,13 +1416,27 @@ fn judge_axes(
             }
             let applied =
                 crate::static_reach::call_reach(elaboration, caller.id, row.site, call.inputs)?;
+            let checked_callee_body = call.inputs.required_contract.is_none()
+                && matches!(
+                    call.inputs.callee,
+                    Callee::Declared(TargetMachineCallable::Machine(callee))
+                        if !elaboration.requirements.contains(&callee)
+                );
             contribution(
                 elaboration,
                 &context,
                 envelope,
                 applied,
                 &mut |position, path, reached| {
-                    context.parameter(elaboration, position, path, row.site, &call, reached)
+                    context.parameter(
+                        elaboration,
+                        position,
+                        path,
+                        row.site,
+                        &call,
+                        checked_callee_body,
+                        reached,
+                    )
                 },
                 (call.inputs.callee, call.inputs.required_contract),
                 &mut found,
@@ -1489,13 +1518,21 @@ fn tail_contribution(
         callee,
         edge,
     )?;
+    let checked_callee_body = !elaboration.requirements.contains(&callee);
     contribution(
         elaboration,
         &context,
         machine_envelope(elaboration, callee)?,
         None,
         &mut |position, path, reached| {
-            context.tail_parameter(elaboration, position, path, &tail, reached)
+            context.tail_parameter(
+                elaboration,
+                position,
+                path,
+                &tail,
+                checked_callee_body,
+                reached,
+            )
         },
         (Callee::Declared(callee.into()), None),
         found,

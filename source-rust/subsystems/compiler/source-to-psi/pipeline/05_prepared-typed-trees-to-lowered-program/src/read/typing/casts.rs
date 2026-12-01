@@ -83,14 +83,26 @@ impl Program<'_> {
             {
                 return unserved("storage view outside reference formation");
             }
-            if !matches!(
-                self.typed.type_reference_table.type_reference(reference),
-                TypeReferenceNode::Reference {
-                    referee,
-                    access: retained,
-                    ..
-                } if *referee == cast.target_type && *retained == access
-            ) {
+            let TypeReferenceNode::Reference {
+                referee,
+                access: retained,
+                ..
+            } = *self.typed.type_reference_table.type_reference(reference)
+            else {
+                return unserved("storage view differs from its retained reference type");
+            };
+            let same_referee = referee == cast.target_type
+                || (self.typed.normalized_type_identity(referee).is_valid()
+                    && self.typed.normalized_type_identity(referee)
+                        == self.typed.normalized_type_identity(cast.target_type))
+                || matches!(
+                    (
+                        self.value_type(id, referee),
+                        self.value_type(id, cast.target_type),
+                    ),
+                    (Ok(left), Ok(right)) if left == right
+                );
+            if retained != access || !same_referee {
                 return unserved("storage view differs from its retained reference type");
             }
             if let Some(view) = self.view_type(id, reference)? {

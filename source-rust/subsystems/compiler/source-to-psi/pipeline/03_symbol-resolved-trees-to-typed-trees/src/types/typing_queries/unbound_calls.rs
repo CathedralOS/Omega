@@ -402,6 +402,9 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                                         diagnostics::TypingRefusalKind::TypingStateDefect,
                                     )
                                 })?;
+                            let is_finite_family = program
+                                .finite_callable_family(binding.contract)
+                                .is_ok_and(|family| family.is_some());
                             if !program.expression_table.expression_is_valid(binding.callee)
                                 || call.target_symbol.is_valid()
                                 || call.receiver_symbol.is_valid()
@@ -412,8 +415,9 @@ pub(crate) fn defer_unbound_calls_in_cohort(
                                     .is_empty()
                                 || call.static_machine_parameter.is_valid()
                                 || call.static_requirement_dispatch.is_some()
-                                || call.authored_machine_application.is_valid()
-                                || !call.machine_arguments.is_empty()
+                                || (!is_finite_family
+                                    && call.authored_machine_application.is_valid())
+                                || (!is_finite_family && !call.machine_arguments.is_empty())
                             {
                                 return Err(crate::unavailable_judgment(
                                     "conflicting runtime statement-call metadata",
