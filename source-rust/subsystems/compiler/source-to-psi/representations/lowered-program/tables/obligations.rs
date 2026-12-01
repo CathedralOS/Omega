@@ -16,7 +16,7 @@ and a row in the crate README. It never adds a table or a key form.
 use language_core::{Multiplicity, ReferenceAccess};
 use semantic_vocabulary::{
     ClaimId, CrashCause, CycleComponentId, DomainSemanticId, EdgeId, ObligationId, OperationId,
-    ValueId,
+    StructuralCaseId, ValueId,
 };
 
 use crate::{ExactPlaceId, InvocationId, ProgramPoint};
@@ -81,6 +81,15 @@ pub enum ObligationKind {
     /// domain needs retained authorized provenance of this exact operand.
     /// Testing it grants no new qualification or evidence.
     ExecutableMembership { subject: MembershipSubject },
+    /// `wiki/spec/language/patterns.md#irrefutable-data-bindings`:
+    /// "The subject's checked type and live facts must prove the pattern
+    /// irrefutable: every admitted value reaches that binding."
+    /// A case-headed `let` pattern owes a proof that `place` holds `case`
+    /// at the point where the binding runs, introducing no runtime branch.
+    IrrefutableCase {
+        place: ExactPlaceId,
+        case: StructuralCaseId,
+    },
     /// A used static integer width is positive at its owning entry.
     /// `wiki/spec/language/numeric_values.md`, "Width-indexed integers":
     /// "Generic formation proves positivity under the declaration's static
@@ -236,6 +245,7 @@ impl ObligationKind {
             | Self::IntegerWidthPositive { .. }
             | Self::RecordIndexCompatibility { .. }
             | Self::ExecutableMembership { .. }
+            | Self::IrrefutableCase { .. }
             | Self::TheoremRequirement { .. }
             | Self::ArrivalInvariant { .. }
             | Self::NormalGuarantee { .. }

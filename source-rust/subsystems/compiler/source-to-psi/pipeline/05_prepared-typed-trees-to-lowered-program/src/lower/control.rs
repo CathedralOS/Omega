@@ -616,6 +616,11 @@ impl Lowering<'_> {
                 Ok(Reached::Value(()))
             }
             Statement::Decompose { subject } => self.decompose(subject),
+            Statement::ProveCase {
+                subject,
+                case,
+                decompose,
+            } => self.prove_case(subject, *case, *decompose),
             Statement::Witness { slot, term } => {
                 let witness = self.witness(term)?;
                 *self.slot_mut(*slot)? = Some(Bound::Erased(witness));

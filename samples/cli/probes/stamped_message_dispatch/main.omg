@@ -4,21 +4,23 @@
 data Cell { value: u64; }
 data Message<'input> {
     stamp: u64;
-    case Missing;
-    case Received(cell: @'input Cell);
+    body: data Body {
+        case Missing;
+        case Received(cell: @'input Cell);
+    };
 }
 
 machine receive<'input>(cell: @'input Cell, present: bool) -> Message<'input> {
     transition present {
-        true -> Message::Received { stamp: 73, cell: cell },
-        false -> Message::Missing { stamp: 41 }
+        true -> Message { stamp: 73, body: Message::Body::Received { cell: cell } },
+        false -> Message { stamp: 41, body: Message::Body::Missing }
     }
 }
 
 machine read(message: @Message) -> u64 {
-    transition message {
-        Message::Missing -> 0,
-        Message::Received { cell, .. } -> cell.value
+    transition message.body {
+        Message::Body::Missing -> 0,
+        Message::Body::Received { cell } -> cell.value
     }
 }
 

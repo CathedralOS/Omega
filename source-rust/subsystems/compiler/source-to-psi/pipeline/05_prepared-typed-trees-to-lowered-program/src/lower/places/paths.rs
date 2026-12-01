@@ -63,6 +63,34 @@ impl<'a> Lowering<'a> {
         Ok(Reached::Value(()))
     }
 
+    /// A case-headed `let` pattern (`let Shape::Circle { ... } = subject;`)
+    /// requires live facts proving `subject` holds `case`, introducing no
+    /// runtime branch or trap. When `decompose` is set, it also ends the
+    /// owned noncopy/nominal wrapper at `subject`.
+    pub(in crate::lower) fn prove_case(
+        &mut self,
+        subject: &Expression,
+        case: usize,
+        decompose: bool,
+    ) -> Evaluation<()> {
+        let at = continuing!(self.located(subject));
+        self.name_contents(at.place, ValueType::record(at.record))?;
+        let case_id = self.case_of(at.record, case)?.id;
+        let here = self.here()?;
+        self.obligation(
+            ObligationKind::IrrefutableCase {
+                place: at.place,
+                case: case_id,
+            },
+            here,
+            subject.source,
+        );
+        if decompose {
+            return self.decompose(subject);
+        }
+        Ok(Reached::Value(()))
+    }
+
     /// A complete pattern ends the wrapper at its captured place. It neither
     /// acquires another home nor copies or moves any component's contents.
     pub(in crate::lower) fn decompose(&mut self, subject: &Expression) -> Evaluation<()> {

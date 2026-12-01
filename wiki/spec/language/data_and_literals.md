@@ -12,10 +12,9 @@ no fields, cases, nominal carrier or storage wrapper.
 
 ## Records, sums and nested declarations
 
-Named decision: `record-or-sum-data`, settled 2026-11-10;
-[the design draft](../../drafts/designs/record_or_sum_data.md) records the
-migration. A data body that declares both a field and a case rejects. Common
-fields and alternatives are combined by holding a sum in a record's field:
+Named decision: `record-or-sum-data`, settled 2026-11-10. A data body that
+declares both a field and a case rejects. Common fields and alternatives are
+combined by holding a sum in a record's field:
 
 ```omega
 data Command {

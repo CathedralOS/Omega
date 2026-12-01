@@ -265,22 +265,60 @@ fn lower_local(
     let expressions = crate::tables::resolved_expressions(lowerer.source_trees);
     let written = expressions.match_fields(local_data.pattern_fields);
     let placed = if role == language_core::LocalBindingRole::RecordPattern {
-        let record = if local_data.type_is_inferred {
-            ExpressionTypes::in_state(lowerer).record(local_data.initial_value)?
+        if local_data.type_is_inferred {
+            let record = ExpressionTypes::in_state(lowerer).record(local_data.initial_value)?;
+            crate::patterns::data_patterns::field_rows(
+                expressions,
+                local_data.initial_value,
+                written,
+                record,
+            )?
         } else {
-            Ok(crate::patterns::data_patterns::check_head(
+            match crate::patterns::data_patterns::check_head(
                 lowerer.source_trees,
                 expressions,
                 local_data.initial_value,
                 type_references(lowerer.source_trees).type_reference(local_data.type_reference),
-            )?)
-        };
-        crate::patterns::data_patterns::field_rows(
-            expressions,
-            local_data.initial_value,
-            written,
-            record,
-        )?
+            )? {
+                crate::patterns::data_patterns::PatternHead::Record(record) => {
+                    crate::patterns::data_patterns::field_rows(
+                        expressions,
+                        local_data.initial_value,
+                        written,
+                        Ok(record),
+                    )?
+                }
+                crate::patterns::data_patterns::PatternHead::Case(case) => {
+                    let variant_name = case.variant.name.clone();
+                    let placed = crate::patterns::data_patterns::case_field_rows(
+                        expressions,
+                        local_data.initial_value,
+                        written,
+                        &case,
+                    )?;
+                    for row in &placed.fields {
+                        if matches!(row.action, resolved::expression::MatchFieldAction::Bind(_)) {
+                            lowerer
+                                .pending_case_pattern_fields
+                                .push_back((row.field.symbol, variant_name.clone()));
+                        }
+                    }
+                    Some(placed)
+                }
+            }
+        }
+    } else {
+        None
+    };
+    let pending_case_field = if role == language_core::LocalBindingRole::Value
+        && observed_result_slot.is_none()
+        && local_data.initial_value.is_valid()
+        && !lowerer.pending_case_pattern_fields.is_empty()
+        && matches!(
+            expressions.expression(local_data.initial_value),
+            resolved::expression::ExpressionNode::Member(member) if member.position.is_none()
+        ) {
+        lowerer.pending_case_pattern_fields.pop_front()
     } else {
         None
     };
@@ -320,6 +358,30 @@ fn lower_local(
     };
     let pattern_fields =
         crate::tables::expression_table_mut(&mut lowerer.typed_trees).insert_match_fields(roster);
+    let initial_value = match observed_result_slot {
+        Some(value) => value,
+        None => {
+            let value = local_data
+                .initial_value
+                .is_valid()
+                .then(|| lower_statement_expression(lowerer, local_data.initial_value))
+                .transpose()?
+                .unwrap_or_else(typed::expression::ExpressionHandle::invalid);
+            if let Some((field_symbol, variant_name)) = pending_case_field
+                && value.is_valid()
+                && let typed::expression::ExpressionNode::Member(member) =
+                    lowerer.typed_trees.expression_table.expression_mut(value)
+            {
+                member.selection = typed::expression::MemberSelection::Field(field_symbol);
+                member.case_variant = Some(crate::lowerer::name::lower_name(&variant_name));
+                crate::expressions::expression::table::member_binding::finalize_authored_member_selection(
+                    &mut lowerer.typed_trees,
+                    value,
+                )?;
+            }
+            value
+        }
+    };
     Ok(TableLocalData {
         pattern_fields,
         pattern_subject,
@@ -327,15 +389,7 @@ fn lower_local(
         symbol: local_data.symbol,
         name: crate::lowerer::name::lower_name(&local_data.name),
         type_reference,
-        initial_value: match observed_result_slot {
-            Some(value) => value,
-            None => local_data
-                .initial_value
-                .is_valid()
-                .then(|| lower_statement_expression(lowerer, local_data.initial_value))
-                .transpose()?
-                .unwrap_or_else(typed::expression::ExpressionHandle::invalid),
-        },
+        initial_value,
         is_mutable: local_data.is_mutable,
         type_is_inferred: local_data.type_is_inferred,
         is_operand_capture: local_data.is_operand_capture,

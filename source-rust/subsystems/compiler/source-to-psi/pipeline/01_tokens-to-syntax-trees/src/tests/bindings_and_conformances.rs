@@ -84,22 +84,31 @@ fn parses_independently_numbered_cases_and_structured_payloads() {
 #[test]
 fn parses_field_relevance_on_record_and_case_payload_bindings() {
     let source = r#"
-        data Certified {
+        data CertifiedRecord {
             value: i32;
             proof [erased]: i32;
+        }
+        data CertifiedSum {
             case Wrapped(witness [erased]: i32);
         }
     "#;
     let parsed = crate::tests::parse_source(source);
-    let data = crate::tests::root_data(&parsed, "data declaration");
-    let members = parsed.items.data_members(data.members);
-    let syntax_trees::item::DataMember::Field(value) = &members[0] else {
+    let mut items = parsed.root_items();
+    let Some(syntax_trees::item::Item::Data(record)) = items.next() else {
+        panic!("record data declaration");
+    };
+    let Some(syntax_trees::item::Item::Data(sum)) = items.next() else {
+        panic!("sum data declaration");
+    };
+    let record_members = parsed.items.data_members(record.members);
+    let syntax_trees::item::DataMember::Field(value) = &record_members[0] else {
         panic!("value field");
     };
-    let syntax_trees::item::DataMember::Field(proof) = &members[1] else {
+    let syntax_trees::item::DataMember::Field(proof) = &record_members[1] else {
         panic!("proof field");
     };
-    let syntax_trees::item::DataMember::Variant(wrapped) = &members[2] else {
+    let sum_members = parsed.items.data_members(sum.members);
+    let syntax_trees::item::DataMember::Variant(wrapped) = &sum_members[0] else {
         panic!("wrapped case");
     };
     let [witness] = parsed.items.data_payload_fields(wrapped.payload) else {
@@ -240,13 +249,37 @@ fn parses_zero_value_of_nested_generic_type_without_spacing_closes() {
 }
 
 #[test]
-fn numbered_mixed_data_is_independent_of_member_order() {
+fn rejects_mixed_record_and_case_data_regardless_of_member_order() {
     for source in [
         "data Mixed { #1 common: u8; #1 case First; }",
         "data Mixed { #1 case First; #1 common: u8; }",
+        "data Mixed { common: u8; case First; }",
     ] {
-        crate::tests::parse_source(source);
+        let error = crate::tests::parse_error(source);
+        assert!(
+            error.message.contains("either fields or cases, not both")
+                && error.message.contains("data Kind"),
+            "unexpected diagnostic for `{source}`: {}",
+            error.message
+        );
     }
+}
+
+#[test]
+fn rejects_retired_case_pattern_selector() {
+    let source = r#"
+        machine inspect(command: Command) -> u64 {
+            match command {
+                Command { id as _, case as op } -> 0,
+            }
+        }
+    "#;
+    let error = crate::tests::parse_error(source);
+    assert!(
+        error.message.contains("`case` pattern selector is retired"),
+        "unexpected diagnostic: {}",
+        error.message
+    );
 }
 
 #[test]

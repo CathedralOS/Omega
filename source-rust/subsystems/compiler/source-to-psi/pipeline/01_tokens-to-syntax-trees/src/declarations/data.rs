@@ -383,6 +383,20 @@ fn parse_data_members<'tokens, 'source>(
     }
 
     let members = members;
+    let mut has_field = false;
+    let mut has_case = false;
+    for member in syntax_trees.items.data_members(members) {
+        match member {
+            DataMember::Field(_) => has_field = true,
+            DataMember::Variant(_) => has_case = true,
+            _ => {}
+        }
+    }
+    if has_field && has_case {
+        return Err(input.error_here(
+            "a `data` body declares either fields or cases, not both; hold the sum in a field of a record instead: `data Outer { field: T; kind: data Kind { case A; case B; }; }`",
+        ));
+    }
     validate_data_identity_modes(syntax_trees.items.data_members(members), input)?;
     Ok((members, input))
 }

@@ -284,6 +284,7 @@ fn lower_seeded_extension(
         local_types: Default::default(),
         pending_blocks: Vec::new(),
         block_captures: Vec::new(),
+        pending_case_pattern_fields: std::collections::VecDeque::new(),
     };
     if let Err(error) = type_resolved_cohort(&mut lowerer, &cohort) {
         return Err(SeededContinuationError::Lowering(error));
@@ -367,6 +368,7 @@ fn lower_body_completion(
         local_types: Default::default(),
         pending_blocks: Vec::new(),
         block_captures: Vec::new(),
+        pending_case_pattern_fields: std::collections::VecDeque::new(),
     };
     type_resolved_cohort(&mut lowerer, &cohort)?;
     for forwarding in source

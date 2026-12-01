@@ -104,6 +104,7 @@ fn statements(machine: MachineId, statements: &[Statement]) -> Checked<()> {
             Statement::Observe { value, .. }
             | Statement::Bind { value, .. }
             | Statement::Decompose { subject: value }
+            | Statement::ProveCase { subject: value, .. }
             | Statement::Evaluate {
                 expression: value, ..
             }

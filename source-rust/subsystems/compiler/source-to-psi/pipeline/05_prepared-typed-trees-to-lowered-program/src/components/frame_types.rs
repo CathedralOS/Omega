@@ -226,7 +226,9 @@ impl FrameTypeMap {
             | Statement::Witness { term: value, .. } => {
                 self.rebind_expression(value);
             }
-            Statement::Decompose { subject } => self.rebind_expression(subject),
+            Statement::Decompose { subject } | Statement::ProveCase { subject, .. } => {
+                self.rebind_expression(subject)
+            }
             Statement::Store {
                 destination, value, ..
             } => {

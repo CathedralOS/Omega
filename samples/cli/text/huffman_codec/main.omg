@@ -25,16 +25,18 @@ domain u8::HuffmanSymbol
 requires
     self == 65 || self == 66 || self == 67 || self == 68 || self == 82;
 
-data TreeNode [copy] 
-    requires (self in TreeNode::Empty) || (self in TreeNode::Leaf) || ((self in TreeNode::Branch) && (self.left < 9 && self.right < 9))
-{
+data TreeNode [copy] {
     weight: u32 in Wrapping;
     parent: u64 in Wrapping;
     parent_bit: u8 in Wrapping;
     active: bool;
-    case Empty;
-    case Leaf(symbol: u8);
-    case Branch(left: u64, right: u64);
+    kind: data Kind [copy]
+        requires (self in TreeNode::Kind::Empty) || (self in TreeNode::Kind::Leaf) || ((self in TreeNode::Kind::Branch) && (self.left < 9 && self.right < 9))
+    {
+        case Empty;
+        case Leaf(symbol: u8);
+        case Branch(left: u64, right: u64);
+    };
 }
 
 data Main {
@@ -203,12 +205,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine write_leaf(main: @mutable Main)
     requires main.cursor < 5 {
-        main.nodes[main.cursor] = TreeNode::Leaf {
+        main.nodes[main.cursor] = TreeNode {
             weight: main.frequencies[main.cursor],
             parent: 9,
             parent_bit: 0,
             active: true,
-            symbol: main.alphabet[main.cursor],
+            kind: TreeNode::Kind::Leaf { symbol: main.alphabet[main.cursor] },
         };
         main.cursor = main.cursor + 1;
         transition { _ -> init_leaves_loop(main) }
@@ -223,11 +225,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine write_empty_branch(main: @mutable Main)
     requires main.cursor < 9 {
-        main.nodes[main.cursor] = TreeNode::Empty {
+        main.nodes[main.cursor] = TreeNode {
             weight: 0,
             parent: 9,
             parent_bit: 0,
             active: false,
+            kind: TreeNode::Kind::Empty,
         };
         main.cursor = main.cursor + 1;
         transition { _ -> init_branches_loop(main) }
@@ -346,13 +349,15 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.nodes[main.second_min].parent = branch_idx as +Wrapping;
         main.nodes[main.second_min].parent_bit = 1;
         let combined: u32 in Wrapping = main.nodes[main.first_min].weight + main.nodes[main.second_min].weight;
-        main.nodes[branch_idx] = TreeNode::Branch {
+        main.nodes[branch_idx] = TreeNode {
             weight: combined,
             parent: 9,
             parent_bit: 0,
             active: true,
-            left: main.first_min,
-            right: main.second_min,
+            kind: TreeNode::Kind::Branch {
+                left: main.first_min,
+                right: main.second_min,
+            },
         };
         let next_step: u64 in Wrapping = (main.step as u64 +Wrapping) + 1;
         main.step = next_step as u64;
@@ -575,10 +580,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine decode_inspect_node(main: @mutable Main)
     requires main.walk_node < 9 {
         let current: TreeNode = main.nodes[main.walk_node];
-        transition current {
-            TreeNode::Leaf { symbol, .. } -> decode_emit_symbol(main, symbol),
-            TreeNode::Branch { left, right, .. } -> decode_step_branch(main, left, right),
-            TreeNode::Empty { .. } -> fail(main)
+        transition current.kind {
+            TreeNode::Kind::Leaf { symbol } -> decode_emit_symbol(main, symbol),
+            TreeNode::Kind::Branch { left, right } -> decode_step_branch(main, left, right),
+            TreeNode::Kind::Empty -> fail(main)
         }
     }
 

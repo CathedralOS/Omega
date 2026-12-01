@@ -364,7 +364,8 @@ fn collect_statement<'a>(statement: &'a Statement, calls: &mut CallCollector<'a>
         | Statement::Evaluate {
             expression: value, ..
         }
-        | Statement::Decompose { subject: value } => collect_expression(value, calls),
+        | Statement::Decompose { subject: value }
+        | Statement::ProveCase { subject: value, .. } => collect_expression(value, calls),
         Statement::Store {
             destination, value, ..
         } => {

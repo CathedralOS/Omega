@@ -14,15 +14,19 @@
 use {leaf}/outcomes/outcomes.omg;
 
 machine is_empty(value: @|outcomes|::Outcome) -> bool {
-    value in |outcomes|::Outcome::Empty
+    value.kind in |outcomes|::Outcome::Kind::Empty
 }
 
 machine has_value(value: @|outcomes|::Outcome) -> bool {
-    value in |outcomes|::Outcome::Value
+    value.kind in |outcomes|::Outcome::Kind::Value
 }
 
-machine bare() -> |outcomes|::Outcome { |outcomes|::Outcome::Empty }
-machine braces() -> |outcomes|::Outcome { |outcomes|::Outcome::Empty {} }
+machine bare() -> |outcomes|::Outcome {
+    |outcomes|::Outcome { common: 0, kind: |outcomes|::Outcome::Kind::Empty }
+}
+machine braces() -> |outcomes|::Outcome {
+    |outcomes|::Outcome { common: 0, kind: |outcomes|::Outcome::Kind::Empty {} }
+}
 
 data Main {
     hits: i32 in Wrapping;

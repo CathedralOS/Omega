@@ -24,7 +24,7 @@ fn error_at(
 
 fn obligation_refusal_kind(kind: ObligationKind) -> CheckingRefusalKind {
     match kind {
-        ObligationKind::ExecutableMembership { .. } => {
+        ObligationKind::ExecutableMembership { .. } | ObligationKind::IrrefutableCase { .. } => {
             CheckingRefusalKind::UnprovedDomainMembership
         }
         ObligationKind::IntegerWidthPositive { .. } => {
@@ -476,6 +476,7 @@ pub(super) fn conflict_statement(
 pub(super) fn describe_kind(kind: ObligationKind) -> String {
     match kind {
         ObligationKind::ExecutableMembership { .. } => String::from("retained domain membership"),
+        ObligationKind::IrrefutableCase { .. } => String::from("irrefutable case binding"),
         ObligationKind::IntegerWidthPositive { .. } => String::from("positive integer width"),
         ObligationKind::RecordIndexCompatibility { .. } => {
             String::from("same-family record index compatibility")

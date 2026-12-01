@@ -4,16 +4,19 @@
 use {leaf}/outcomes/outcomes.omg;
 
 machine is_empty(value: @|outcomes|::Outcome) -> bool {
-    value in |outcomes|::Outcome::Empty
+    value.kind in |outcomes|::Outcome::Kind::Empty
 }
 machine has_value(value: @|outcomes|::Outcome) -> bool {
-    value in |outcomes|::Outcome::Value
+    value.kind in |outcomes|::Outcome::Kind::Value
 }
 
 data Main {}
 
 machine main(main: @mutable Main) {
-    let v: |outcomes|::Outcome = |outcomes|::Outcome::Value { item: 3, common: 1 };
+    let v: |outcomes|::Outcome = |outcomes|::Outcome {
+        common: 1,
+        kind: |outcomes|::Outcome::Kind::Value { item: 3 },
+    };
     let yes: bool = has_value(@v);
     let no: bool = is_empty(@v);
 }

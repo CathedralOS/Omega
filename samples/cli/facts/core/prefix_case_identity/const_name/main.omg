@@ -5,8 +5,10 @@ domain u64::PayloadValue requires self <= 50;
 
 data Reading [copy] {
     #1 common: u64;
-    #90 case Sample(#1 value: u64 in PayloadValue, retired #2);
-    #7 case Empty;
+    #2 kind: data Kind [copy] {
+        #90 case Sample(#1 value: u64 in PayloadValue, retired #2);
+        #7 case Empty;
+    };
 }
 
 data Neighbors [copy] {
@@ -15,8 +17,8 @@ data Neighbors [copy] {
     right: u64;
 }
 
-const NAMED_SAMPLE: Reading = Reading::Sample { common: 91, value: 32 };
-const NAMED_EMPTY: Reading = Reading::Empty { common: 73 };
+const NAMED_SAMPLE: Reading = Reading { common: 91, kind: Reading::Kind::Sample { value: 32 } };
+const NAMED_EMPTY: Reading = Reading { common: 73, kind: Reading::Kind::Empty };
 
 machine evaluate(reading: Reading, expected_common: u64) -> u64
 ensures result <= 60
@@ -28,9 +30,9 @@ crashes? Trap
         _ -> bad()
     }
     machine inspect(selected: Reading) -> u64 {
-        transition selected {
-            Reading::Sample { value, .. } -> (value + 10),
-            Reading::Empty { .. } -> 3
+        transition selected.kind {
+            Reading::Kind::Sample { value } -> (value + 10),
+            Reading::Kind::Empty -> 3
         }
     }
     machine bad() -> u64 { crash Trap; }

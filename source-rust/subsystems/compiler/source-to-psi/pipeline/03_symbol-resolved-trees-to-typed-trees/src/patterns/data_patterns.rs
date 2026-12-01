@@ -19,7 +19,7 @@ use crate::lowerer::exact_field_symbol;
 use crate::source_resolved as resolved;
 use diagnostics::{Diagnostic, TypingRefusalKind};
 use language_core::PatternSelector;
-use resolved::data::{DataDefinition, DataField, DataMember};
+use resolved::data::{DataDefinition, DataField, DataMember, DataVariant};
 use resolved::expression::{ExpressionHandle, ExpressionTable, MatchFieldAction, TableMatchField};
 use resolved::types::TypeReference;
 use source_text::SourceSpan;
@@ -29,6 +29,20 @@ use source_text::SourceSpan;
 pub(crate) struct Record<'program> {
     pub(crate) definition: &'program DataDefinition,
     pub(crate) fields: Vec<&'program DataField>,
+}
+
+/// A sum case and its payload fields in declaration order.
+pub(crate) struct CasePattern<'program> {
+    pub(crate) sum: &'program DataDefinition,
+    pub(crate) variant: &'program DataVariant,
+    pub(crate) fields: Vec<&'program DataField>,
+}
+
+/// The nominal head a `let Pattern = subject;` names: either a record or one
+/// case of a sum.
+pub(crate) enum PatternHead<'program> {
+    Record(Record<'program>),
+    Case(CasePattern<'program>),
 }
 
 /// Why a subject has no fields for a pattern to select.
@@ -383,18 +397,95 @@ fn no_rest(
     .with_source_span(at)
 }
 
-/// `let Pair { first, second } = subject;` names the record it decomposes.
-/// The name has to be the subject's own record: a pattern that named another
-/// type would bind fields the subject does not have.
+/// The rows of a case-headed `let` pattern (`let Shape::Circle { radius } = s;`),
+/// each naming one declared payload field of that case.
+pub(crate) fn case_field_rows<'program>(
+    expressions: &ExpressionTable,
+    subject: ExpressionHandle,
+    rows: &[TableMatchField],
+    case: &CasePattern<'program>,
+) -> Result<FieldRows<'program>, Diagnostic> {
+    let whole = written_span(rows, expressions.source_span(subject));
+    let mut selected = vec![false; case.fields.len()];
+    let mut resolved = Vec::with_capacity(case.fields.len());
+    let mut rest = None;
+    for row in rows {
+        match row.selector {
+            PatternSelector::Position(_) => {
+                return Err(Diagnostic::error(format!(
+                    "a case pattern names payload fields of `{}::{}` in braces, not by position",
+                    case.sum.name.as_str(),
+                    case.variant.name.as_str(),
+                ))
+                .with_refusal_kind(TypingRefusalKind::PatternSubjectNotRecord)
+                .with_source_span(whole));
+            }
+            PatternSelector::Name => {
+                let mut named = case
+                    .fields
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, field)| field.name.as_str() == row.member.as_str());
+                let Some((position, field)) = named.next() else {
+                    return Err(Diagnostic::error(format!(
+                        "`{}::{}` has no payload field `{}` for this pattern to name",
+                        case.sum.name.as_str(),
+                        case.variant.name.as_str(),
+                        row.member.as_str()
+                    ))
+                    .with_refusal_kind(TypingRefusalKind::PatternFieldNotFound)
+                    .with_source_span(row.member.source_span()));
+                };
+                if named.next().is_some() {
+                    return Err(Diagnostic::error(format!(
+                        "`{}::{}` has more than one payload field `{}` for this pattern to name",
+                        case.sum.name.as_str(),
+                        case.variant.name.as_str(),
+                        row.member.as_str()
+                    ))
+                    .with_refusal_kind(TypingRefusalKind::PatternFieldAmbiguous)
+                    .with_source_span(row.member.source_span()));
+                }
+                selected[position] = true;
+                resolved.push(FieldRow {
+                    field,
+                    action: row.action.clone(),
+                    written: true,
+                });
+            }
+            PatternSelector::Rest => rest = Some(row),
+        }
+    }
+    if rest.is_some() {
+        for (field, taken) in case.fields.iter().zip(&selected) {
+            if !taken {
+                resolved.push(FieldRow {
+                    field,
+                    action: MatchFieldAction::Waive,
+                    written: false,
+                });
+            }
+        }
+    }
+    Ok(FieldRows {
+        record: case.variant.symbol,
+        fields: resolved,
+    })
+}
+
+/// `let Pair { first, second } = subject;` or `let Shape::Circle { radius } = subject;`
+/// names the record or sum case it decomposes. The name has to match the subject's own
+/// declaration: a pattern that named another type would bind fields the subject does not have.
 ///
-/// A subject whose record is not declared here passes: the lowered-form
-/// reader still compares the marker's record with the value it opens.
+/// A subject whose data declaration is not known here passes: the lowered-form
+/// reader still compares the marker's record or case with the value it opens,
+/// and the lowered-form checker requires live facts proving a case pattern irrefutable.
 pub(crate) fn check_head<'program>(
     program: &'program resolved::SymbolResolvedTrees,
     expressions: &ExpressionTable,
     subject: ExpressionHandle,
     head: &resolved::types::TypeReferenceNode,
-) -> Result<Record<'program>, Diagnostic> {
+) -> Result<PatternHead<'program>, Diagnostic> {
     use resolved::types::TypeReferenceNode;
     let (symbol, name, at) = match head {
         TypeReferenceNode::Named { symbol, name } => (*symbol, name.as_str(), name.source_span()),
@@ -405,7 +496,7 @@ pub(crate) fn check_head<'program>(
         } => (*base_symbol, base_name.as_str(), base_name.source_span()),
         _ => {
             return Err(Diagnostic::error(
-                "a data pattern names the record it decomposes, and this is not a record's name",
+                "a data pattern names the record or case it decomposes, and this is not a data or case name",
             )
             .with_refusal_kind(TypingRefusalKind::PatternHeadNotRecord)
             .with_source_span(expressions.source_span(subject)));
@@ -417,16 +508,69 @@ pub(crate) fn check_head<'program>(
             .with_source_span(at))
     };
     if symbol.is_valid() && program.symbols.get(symbol).kind == symbols::SymbolKind::Variant {
-        // patterns.md does not say whether a `let` may name a case that the
-        // subject's facts prove. A one-arm `match` expresses that program,
-        // so the pattern is refused instead of guessed at.
-        return refused(
-            TypingRefusalKind::PatternHeadNotRecord,
-            format!(
-                "a `let` pattern names the record it decomposes, and `{name}` is a case: match \
-                 the subject by case instead"
+        let mut found = None;
+        for definition in &program.data_definitions {
+            for member in program.data_members(definition.members) {
+                if let DataMember::Variant(variant) = member
+                    && variant.symbol == symbol
+                    && found.replace((definition, variant)).is_some()
+                {
+                    return refused(
+                        TypingRefusalKind::PatternHeadNotRecord,
+                        format!("`{name}` resolves to more than one case declaration"),
+                    );
+                }
+            }
+        }
+        let Some((sum, variant)) = found else {
+            return refused(
+                TypingRefusalKind::PatternHeadNotRecord,
+                format!("`{name}` does not name a declared sum case"),
+            );
+        };
+        let fields = program
+            .data_payload_fields(variant.payload)
+            .iter()
+            .collect();
+        let shown = shown(expressions, subject);
+        return match subject_record(program, expressions, subject) {
+            Err(NoRecord::Sum(actual)) if actual.symbol == sum.symbol => {
+                Ok(PatternHead::Case(CasePattern {
+                    sum,
+                    variant,
+                    fields,
+                }))
+            }
+            Err(NoRecord::Sum(actual)) => refused(
+                TypingRefusalKind::PatternRecordMismatch,
+                format!(
+                    "this pattern names `{name}`, which is a case of `{}`, but {shown} is a `{}`",
+                    sum.name.as_str(),
+                    actual.name.as_str()
+                ),
             ),
-        );
+            Ok(actual) => refused(
+                TypingRefusalKind::PatternRecordMismatch,
+                format!(
+                    "this pattern names `{name}`, which is a case of the sum `{}`, but {shown} is \
+                     the record `{}`",
+                    sum.name.as_str(),
+                    actual.definition.name.as_str()
+                ),
+            ),
+            Err(NoRecord::NotData) => refused(
+                TypingRefusalKind::PatternSubjectNotRecord,
+                format!(
+                    "this pattern names `{name}`, which is a case of `{}`, but {shown} is not a sum",
+                    sum.name.as_str()
+                ),
+            ),
+            Err(NoRecord::UnknownType) => Ok(PatternHead::Case(CasePattern {
+                sum,
+                variant,
+                fields,
+            })),
+        };
     }
     let definition = program
         .data_definitions
@@ -441,7 +585,8 @@ pub(crate) fn check_head<'program>(
             return refused(
                 TypingRefusalKind::PatternHeadNotRecord,
                 format!(
-                    "a `let` pattern decomposes a record, and `{}` is a sum: match its cases instead",
+                    "a `let` pattern decomposes a record or a specific case, and `{}` is a sum: \
+                     name the proved case or match its cases instead",
                     sum.name.as_str()
                 ),
             );
@@ -450,15 +595,17 @@ pub(crate) fn check_head<'program>(
             return refused(
                 TypingRefusalKind::PatternHeadNotRecord,
                 format!(
-                    "`{name}` does not name a record: a `let` pattern names the record it \
-                     decomposes, and a case is matched in a `match` or `transition` arm"
+                    "`{name}` does not name a record or sum case: a `let` pattern names the \
+                     record or proved case it decomposes"
                 ),
             );
         }
     };
     let shown = shown(expressions, subject);
     match subject_record(program, expressions, subject) {
-        Ok(actual) if actual.definition.symbol == named.definition.symbol => Ok(named),
+        Ok(actual) if actual.definition.symbol == named.definition.symbol => {
+            Ok(PatternHead::Record(named))
+        }
         Ok(actual) => refused(
             TypingRefusalKind::PatternRecordMismatch,
             format!(
@@ -478,6 +625,6 @@ pub(crate) fn check_head<'program>(
             TypingRefusalKind::PatternSubjectNotRecord,
             format!("this pattern names the record `{name}`, but {shown} is not a record"),
         ),
-        Err(NoRecord::UnknownType) => Ok(named),
+        Err(NoRecord::UnknownType) => Ok(PatternHead::Record(named)),
     }
 }
