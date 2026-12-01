@@ -356,6 +356,7 @@ impl FrameTypeMap {
             | ExpressionKind::Boolean(_)
             | ExpressionKind::Zero
             | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::ErasedApplication(_)
             | ExpressionKind::ScalarApplication { .. }

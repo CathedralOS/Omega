@@ -280,6 +280,7 @@ fn same_under_captures(
                 | ExpressionKind::Borrow { .. }
                 | ExpressionKind::EstablishAccessReference { .. }
                 | ExpressionKind::NativeBorrow { .. }
+                | ExpressionKind::NativeCodeLayout { .. }
                 | ExpressionKind::Referent(_),
                 _,
             ) => false,

@@ -225,6 +225,7 @@ fn prepare_site(
                 serve(program, site, generated)
             }
         })
+        .and_then(|()| application::prepare_native_code_layout(program, holder, site, generated))
         .and_then(|()| {
             let Some(call) = site.call(program) else {
                 return Ok(());

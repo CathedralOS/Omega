@@ -644,6 +644,7 @@ impl<'b> Walk<'b> {
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
             | ExpressionKind::Boolean(_)
             | ExpressionKind::Slot(_) => Ok(true),
             ExpressionKind::Zero => Ok(!crate::body::inhabitation::excludes_result(

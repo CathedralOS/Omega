@@ -585,6 +585,7 @@ fn collect_expression<'a>(expression: &'a Expression, calls: &mut CallCollector<
         | E::WideInteger(_)
         | E::Boolean(_)
         | E::Slot(_)
-        | E::MachineValue { .. } => {}
+        | E::MachineValue { .. }
+        | E::NativeCodeLayout { .. } => {}
     }
 }

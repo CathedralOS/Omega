@@ -824,6 +824,7 @@ impl Touches<'_> {
             | ExpressionKind::ScalarApplication { .. }
             | ExpressionKind::ByteLiteral(_)
             | ExpressionKind::MachineValue { .. }
+            | ExpressionKind::NativeCodeLayout { .. }
             | ExpressionKind::Zero
             | ExpressionKind::Boolean(_) => Ok(false),
             ExpressionKind::OwnedTemporary { value: operand, .. }

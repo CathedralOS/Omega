@@ -1092,6 +1092,29 @@ impl<'a> Lowering<'a> {
                     fresh: true,
                 }))
             }
+            ExpressionKind::NativeCodeLayout { machine } => {
+                let operation = self.operation_identity(expression.source);
+                let (root, place) = self.produce(
+                    operation,
+                    value_type,
+                    OperationKind::EstablishNativeCodeLayout { machine: *machine },
+                )?;
+                self.write(
+                    place,
+                    ProgramPoint::AfterOperation(operation),
+                    Content::Overwritten,
+                )?;
+                let ValueType::Record(record, ..) = value_type else {
+                    return Err(self.internal("a native code layout has no record result type"));
+                };
+                Ok(Reached::Value(Located {
+                    root,
+                    place,
+                    path: Vec::new(),
+                    record,
+                    fresh: true,
+                }))
+            }
             ExpressionKind::NativeBorrow {
                 operation: form,
                 operand,

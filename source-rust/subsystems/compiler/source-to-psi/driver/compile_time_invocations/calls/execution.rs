@@ -241,7 +241,12 @@ impl PreparedBuildMachineEntry {
                 target_machines: selected,
                 target_layouts: layouts,
             })
-            .map_err(|error| format!("source invocation target supplies: {error:?}"))
+            .map_err(|error| match error {
+                terminal_interpreter::TerminalInterpretError::UnsupportedCapability(
+                    terminal_interpreter::TerminalUnsupportedCapability::NativeCodeLayout { .. },
+                ) => "late native code-layout metadata is unavailable to same-product semantic constant, type, layout, or optimization evaluation".to_owned(),
+                other => format!("source invocation target supplies: {other:?}"),
+            })
     }
 
     fn execute_invocation(
