@@ -28,6 +28,11 @@ A reader should be able to tell what changed, what still fails, and how to check
 
 The [benchmark runner](../../../tools/benchmark/README.md) can chart a completed comparison directly from its journal. Keep the summary in a dated folder here and share raw outputs separately.
 
+- [Public compiler report (2026-12-01, `macos_arm64`)](public_compiler_report_2026_12_01/README.md):
+  release-profile compiler and runtime-input measurements, Stage 06 view-index
+  diagnostic repair (`samples/cli/facts/core/length/invalid_*`), open progress
+  workload failures, and exact repository replay commands.
+
 ## Records without a run folder
 
 - [Exact declaration lookup during typing](declaration_lookups_2026_11_14.md):
