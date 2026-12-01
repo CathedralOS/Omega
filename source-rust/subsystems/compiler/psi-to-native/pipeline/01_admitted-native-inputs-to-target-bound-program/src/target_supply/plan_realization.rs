@@ -738,8 +738,18 @@ pub(crate) fn assess_target_supply(
 fn check_shared_receiver_conflicts(
     plans: &[ProviderPlanRealizationInput],
 ) -> Result<(), TargetSupplyRealizationError> {
-    let schemas: Vec<&ServiceSchema> = plans.iter().map(|plan| &plan.declaration.schema).collect();
-    check_shared_receiver_schema_conflicts(&schemas).map_err(Into::into)
+    for (index, left) in plans.iter().enumerate() {
+        for right in &plans[index + 1..] {
+            if left.declaration.same_selected_provider(&right.declaration) {
+                continue;
+            }
+            check_shared_receiver_schema_conflicts(&[
+                &left.declaration.schema,
+                &right.declaration.schema,
+            ])?;
+        }
+    }
+    Ok(())
 }
 
 fn check_shared_receiver_schema_conflicts(schemas: &[&ServiceSchema]) -> Result<(), &'static str> {

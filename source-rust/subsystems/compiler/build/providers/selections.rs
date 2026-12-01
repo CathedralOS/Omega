@@ -128,6 +128,7 @@ impl SelectedProviderPlanFacts {
         for (index, left) in plans.iter().enumerate() {
             for right in &plans[index + 1..] {
                 if left.target == right.target
+                    && !left.same_selected_provider(right)
                     && left.schema.shares_receiver_application(&right.schema)
                 {
                     return Err(format!(
