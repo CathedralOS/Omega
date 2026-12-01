@@ -10,7 +10,7 @@ boundary trait UnusedChild: ValuePlan {
 }
 UnusedChildPlan satisfies UnusedChild {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
-        |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "unused descendant must not execute" as +Utf8 } }
+        |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "unused descendant must not execute" as + |calling|::Utf8 } }
     }
     machine unused() -> u64 { 13 }
 }
@@ -18,7 +18,7 @@ SysVValuePlan satisfies ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
         transition LocalEntry::value() == 42 {
             true -> scalar_plan(signature, allow_vectors, width, |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 0),
-            false -> |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "selected helper returned the wrong scalar" as +Utf8 } }
+            false -> |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "selected helper returned the wrong scalar" as + |calling|::Utf8 } }
         }
     }
 }
@@ -26,7 +26,7 @@ MicrosoftValuePlan satisfies ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
         transition LocalEntry::value() == 42 {
             true -> scalar_plan(signature, allow_vectors, width, |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 32),
-            false -> |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "selected helper returned the wrong scalar" as +Utf8 } }
+            false -> |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "selected helper returned the wrong scalar" as + |calling|::Utf8 } }
         }
     }
 }
@@ -34,7 +34,7 @@ AapcsValuePlan satisfies ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
         transition LocalEntry::value() == 42 {
             true -> scalar_plan(signature, allow_vectors, width, |calling|::MachineRegister::Aarch64X { index: 0 }, |calling|::MachineRegime::Aarch64A64 { exception_level: 0 }, 0),
-            false -> |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "selected helper returned the wrong scalar" as +Utf8 } }
+            false -> |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "selected helper returned the wrong scalar" as + |calling|::Utf8 } }
         }
     }
 }
@@ -81,7 +81,7 @@ machine scalar_plan(signature: |calling|::BoundarySignature, allow_vectors: bool
         |calling|::BoundaryPlanResult::Accepted { plan: plan }
     }
     machine reject() -> |calling|::BoundaryPlanResult {
-        |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "one scalar result" as +Utf8 } }
+        |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "one scalar result" as + |calling|::Utf8 } }
     }
 }
 
@@ -98,7 +98,7 @@ machine main() reaches LocalEntry crashes? Trap {
     let value: u64 = Acquire::acquire();
     transition value == 42 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
 boundary trait Acquire { machine acquire() -> u64 reaches LocalEntry; }
