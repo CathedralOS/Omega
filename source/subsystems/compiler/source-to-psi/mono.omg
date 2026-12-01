@@ -1364,8 +1364,19 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     }
 
     machine do_named_app(src: @[u8], prog: @|arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, ns: u64, nl: u64, args_s: u64, args_e: u64) {
-        let alias_id: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_ALIAS, false, ns, nl);
-        let data_id: u64 = match alias_id == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, ns, nl), _ -> 0 };
+        let qn: |arena|::QualNameSpan = |arena|::split_file_qual_span(src, ns, nl);
+        let afid: u64 = prog.mods.active_fid;
+        let alias_id: u64 = match qn.is_qual {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_ALIAS),
+            _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_ALIAS, false, ns, nl)
+        };
+        let data_id: u64 = match alias_id == 0 {
+            true -> match qn.is_qual {
+                true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_DATA),
+                _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_DATA, false, ns, nl)
+            },
+            _ -> 0
+        };
         let target: u64 = match alias_id > 0 { true -> alias_id, _ -> data_id };
         let is_al: u64 = match alias_id > 0 { true -> 1, _ -> 0 };
         let want_cnt: u64 = count_non_lt_gparams(prog, target);
@@ -1395,10 +1406,27 @@ machine tws_step_resolve(src: @[u8], prog: @mutable |arena|::ProgramArena, mono:
     }
 
     machine do_plain_decl(src: @[u8], prog: @|arena|::ProgramArena, mono: @mutable MonoTable, stk: @mutable TypeWorkStack, s: u64, l: u64) {
-        let aid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_ALIAS, false, s, l);
-        let did: u64 = match aid == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_DATA, false, s, l), _ -> 0 };
-        let cdid: u64 = match aid == 0 && did == 0 { true -> |arena|::lookup_decl_scoped(src, prog, 0, 0, |arena|::DECL_CALLABLE_ALIAS, false, s, l), _ -> 0 };
-        let rtid: u16 = match aid == 0 && did == 0 && cdid == 0 { true -> match_m16_desc_ty(src, s, l), _ -> 0 };
+        let qn: |arena|::QualNameSpan = |arena|::split_file_qual_span(src, s, l);
+        let afid: u64 = prog.mods.active_fid;
+        let aid: u64 = match qn.is_qual {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_ALIAS),
+            _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_ALIAS, false, s, l)
+        };
+        let did: u64 = match aid == 0 {
+            true -> match qn.is_qual {
+                true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_DATA),
+                _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_DATA, false, s, l)
+            },
+            _ -> 0
+        };
+        let cdid: u64 = match aid == 0 && did == 0 {
+            true -> match qn.is_qual {
+                true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, qn.name_s, qn.name_l, |arena|::DECL_CALLABLE_ALIAS),
+                _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_CALLABLE_ALIAS, false, s, l)
+            },
+            _ -> 0
+        };
+        let rtid: u16 = match !qn.is_qual && aid == 0 && did == 0 && cdid == 0 { true -> match_m16_desc_ty(src, s, l), _ -> 0 };
         transition {
             aid > 0 && aid < 512 -> expand_plain_al(prog, mono, stk, aid, s),
             did > 0 && did < 512 -> use_plain_d(prog, mono, stk, did, s),

@@ -654,6 +654,7 @@ machine map_fir_op_to_psi(op: u8, dst: u64) -> u8 {
         42 -> P_OP_SLICE_WRITE,  // OP_SLICE_WRITE
         44 -> P_OP_MAKE_CASE,    // OP_MAKE_CASE
         45 -> P_OP_GET_TAG,      // OP_GET_TAG
+        51 -> P_OP_READ,         // OP_MOVE (by-value read/move)
         59 -> P_OP_INT_WIDEN,    // OP_ADMIT_DOMAIN (runtime identity)
         60 -> P_OP_INT_WIDEN,    // OP_STRIP_DOMAIN (runtime identity)
         88 -> P_OP_FLOAT_CONST,  // OP_CONST_FLOAT
@@ -2355,6 +2356,10 @@ requires f < 16, oidx < 2048 {
         2  -> do_set(st, f, dst, imm & 1),
         62 -> do_read_p(st, f, dst, a0, pv),
         43 -> do_store_p(st, f, dst, a0, v0),
+        42 -> do_make_case(st, f, dst, imm),
+        46 -> do_field_write(st, f, dst, v0),
+        47 -> do_set(st, f, dst, pv),
+        66 -> do_set(st, f, dst, pv),
         44 -> do_set(st, f, dst, imm),
         45 -> do_ffma(st, f, dst, rty, v0, v1, v2),
         65 -> do_fcmp(st, f, dst, v0, v1, imm),
@@ -2424,6 +2429,16 @@ requires f < 16, oidx < 2048 {
     requires f < 16 {
         set_place(st, f, dst, v);
         match dst < 64 { true -> { st.places_hi[dst] = get_vec_hi(st, src_v); }, _ -> {} };
+        true
+    }
+    machine do_make_case(st: @mutable PsiExecState, f: u64, dst: u64, tag: u64) -> bool
+    requires f < 16 {
+        set_place(st, f, dst, tag);
+        true
+    }
+    machine do_field_write(st: @mutable PsiExecState, f: u64, dst: u64, v: u64) -> bool
+    requires f < 16 {
+        set_place(st, f, dst, v);
         true
     }
     machine do_ffma(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, c: u64) -> bool

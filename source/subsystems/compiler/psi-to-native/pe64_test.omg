@@ -99,11 +99,12 @@ machine test_pe64_multi_file_modules(
         && |pe64|::compile_indexed_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 
-    // Negative twin: calling non-public `secret` across module boundary via `|m|::secret(42)` -> MUST FAIL!
-    let neg: [u8; 108] = "math.omgmain.omgmachine secret(a: u8) -> u8 { a }use math.omg as m; machine main() -> u8 { |m|::secret(42) }";
+    // Negative twin: calling non-public `secret` across package boundary via `use {dep}/math.omg as m; |m|::secret(42)` -> MUST FAIL!
+    let neg: [u8; 117] = "depmath.omgmain.omgmachine secret(a: u8) -> u8 { a }use {dep}/math.omg as m; machine main() -> u8 { |m|::secret(42) }";
     |arena|::reset_program(prog);
-    let ok_n: bool = |index|::scan_file_append(@neg[..], 0, 8, 16, 33, ts, prog)
-        && |index|::scan_file_append(@neg[..], 8, 8, 49, 59, ts, prog)
+    let ok_n: bool = |arena|::register_pkg_dep(prog, |arena|::PKG_ROOT, 1, 0, 3, 0)
+        && |index|::scan_file_in_pkg(@neg[..], 1, 0, 3, 8, 19, 33, ts, prog)
+        && |index|::scan_file_in_pkg(@neg[..], |arena|::PKG_ROOT, 0, 11, 8, 52, 65, ts, prog)
         && !|pe64|::compile_indexed_to_pe64_mono(@neg[..], ts, prog, mono, ir, cs, out, img)
         && !img.ok;
 

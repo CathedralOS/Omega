@@ -64,10 +64,80 @@ machine test_index_neg_malformed(ts: @mutable |lex|::TokenStream, prog: @mutable
     r1 && r2 && r3 && r4
 }
 
+machine test_index_exact_file_imports_and_refusals(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
+    // Positive: exact-file imports (explicit alias, default stem alias, package-rooted `{omega}`) + `module satisfies` conformance.
+    let pos: [u8; 138] = "use m/value-cell.omg as cell; use m/b.omg; use {omega}/language/core/numeric_conversion.omg as numeric; trait Ev {} module satisfies Ev {}";
+    let ok_p: bool = |index|::scan_file(@pos[..], ts, prog)
+        && prog.ok
+        && prog.import_count == 3
+        && prog.mods.imp_root_len[1] == 0
+        && prog.mods.imp_rel_len[1] == 16
+        && prog.mods.imp_eff_alias_len[1] == 4
+        && prog.mods.imp_root_len[2] == 0
+        && prog.mods.imp_rel_len[2] == 7
+        && prog.mods.imp_eff_alias_len[2] == 1
+        && prog.mods.imp_root_len[3] == 5
+        && prog.mods.imp_rel_len[3] == 36
+        && prog.mods.imp_eff_alias_len[3] == 7;
+
+    // Negative path forms: directory, item, backslash, leading slash, relative, double slash, non-.omg, hyphenated stem/alias.
+    let n1: [u8; 12] = "use helpers;";
+    let n2: [u8; 10] = "use dir/a;";
+    let n3: [u8; 22] = "use net::wire::Packet;";
+    let n4: [u8; 18] = "use a/b.omg::Item;";
+    let n5: [u8; 17] = "use net\\wire.omg;";
+    let n6: [u8; 11] = "use /a.omg;";
+    let n7: [u8; 13] = "use ../a.omg;";
+    let n8: [u8; 17] = "use {dep}//x.omg;";
+    let n9: [u8; 14] = "use dir/a.txt;";
+    let n10: [u8; 21] = "use m/value-cell.omg;";
+    let n11: [u8; 32] = "use dir/value.omg as value-cell;";
+    let ok_paths: bool =
+        (!|index|::scan_file(@n1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n5[..], ts, prog) && !prog.ok)
+        && (!|index|::scan_file(@n6[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n7[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n8[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n9[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n10[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH)
+        && (!|index|::scan_file(@n11[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_INVALID_PATH);
+
+    // Negative builtin type aliases.
+    let b1: [u8; 16] = "use a.omg as u8;";
+    let b2: [u8; 17] = "use a.omg as i32;";
+    let b3: [u8; 16] = "use a.omg as u0;";
+    let b4: [u8; 18] = "use a.omg as bool;";
+    let ok_bi: bool =
+        (!|index|::scan_file(@b1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
+        && (!|index|::scan_file(@b2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
+        && (!|index|::scan_file(@b3[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS)
+        && (!|index|::scan_file(@b4[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_BUILTIN_ALIAS);
+
+    // Negative duplicate aliases in one file (default stem and explicit).
+    let d1: [u8; 25] = "use a/x.omg; use b/x.omg;";
+    let d2: [u8; 31] = "use a.omg as m; use b.omg as m;";
+    let ok_dup: bool =
+        (!|index|::scan_file(@d1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS)
+        && (!|index|::scan_file(@d2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_IMPORT_DUP_ALIAS);
+
+    // Negative retired `module` headers.
+    let m1: [u8; 26] = "module foo; machine m() {}";
+    let m2: [u8; 33] = "public module foo; machine m() {}";
+    let ok_mod: bool =
+        (!|index|::scan_file(@m1[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED)
+        && (!|index|::scan_file(@m2[..], ts, prog) && !prog.ok && prog.err_kind == |arena|::CHK_MODULE_HEADER_RETIRED);
+
+    ok_p && ok_paths && ok_bi && ok_dup && ok_mod
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool {
     |index|::lifecycle_example()
         && test_index_file(ts, prog)
         && test_index_bare_use_empty_data_void_machine(ts, prog)
         && test_index_braces_in_strings_and_comments(ts, prog)
         && test_index_neg_malformed(ts, prog)
+        && test_index_exact_file_imports_and_refusals(ts, prog)
 }

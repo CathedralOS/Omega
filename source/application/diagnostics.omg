@@ -280,6 +280,13 @@ public machine chk_message(code: u8) -> @[u8] {
         179 -> "executable image section overflow",
         180 -> "build dependency graph contains cycle",
         181 -> "invalid host filesystem path",
+        182 -> "invalid exact-file import path or missing alias",
+        183 -> "duplicate file import alias in source file",
+        184 -> "file import alias names a builtin type",
+        185 -> "missing file or non-direct package dependency",
+        186 -> "private declaration cannot be selected across packages",
+        187 -> "duplicate logical filename in package source view",
+        188 -> "retired module header is not valid; use exact file imports",
         _   -> "unknown compiler diagnostic code"
     }
 }
