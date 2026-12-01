@@ -158,6 +158,7 @@ pub(crate) fn plan_then_apply_with<Plan: Send, Error>(
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
@@ -180,12 +181,25 @@ pub(crate) fn plan_then_apply_with_reusable<Plan: Send, Error>(
     )
 }
 
+/// Effect of applying one machine's plan on the module and on downstream callers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApplyOutcome {
+    /// The machine was not modified.
+    Unchanged,
+    /// The machine was modified locally in a way that cannot affect any caller's
+    /// descriptor summary or call fence (e.g. store dispositions or non-invoking
+    /// `DiscardRoot` / `RetireHome` cleanup actions).
+    LocalOnly,
+    /// The machine was modified in a way that may affect callers (e.g. adding or
+    /// removing an `InvokeOwned` cleanup call), so downstream readers must re-plan.
+    AffectsCallers,
+}
+
 /// Speculatively plan every machine in one parallel pass against the starting
 /// module, then apply in topological order and re-plan only machines whose
-/// read set actually mutated. Best for passes where mutations are rare (e.g.
-/// claim publication), avoiding dozens of wave barriers.
+/// read set actually mutated with `ApplyOutcome::AffectsCallers`.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn plan_then_apply_speculative<Plan: Send, Error>(
+pub(crate) fn plan_then_apply_speculative_outcomes<Plan: Send, Error>(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     parallel: bool,
@@ -193,7 +207,7 @@ pub(crate) fn plan_then_apply_speculative<Plan: Send, Error>(
     dirty: &[usize],
     plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
     reads: impl Fn(&Plan) -> Option<&[MachineId]>,
-    mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
+    mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<ApplyOutcome, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
     let count = module.machines.len();
     let advance: Vec<Option<Plan>> =
@@ -223,7 +237,7 @@ pub(crate) fn plan_then_apply_speculative<Plan: Send, Error>(
         } else {
             (0..count).map(|_| None).collect()
         };
-    plan_then_apply_from_advance(
+    plan_then_apply_from_advance_outcomes(
         module,
         nominal_calls,
         advance,
@@ -234,6 +248,40 @@ pub(crate) fn plan_then_apply_speculative<Plan: Send, Error>(
     )
 }
 
+/// Speculatively plan every machine in one parallel pass against the starting
+/// module, then apply in topological order and re-plan only machines whose
+/// read set actually mutated. Best for passes where mutations are rare (e.g.
+/// claim publication), avoiding dozens of wave barriers.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn plan_then_apply_speculative<Plan: Send, Error>(
+    module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    parallel: bool,
+    carried: Option<ReusableModuleAnalyses>,
+    dirty: &[usize],
+    plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
+    reads: impl Fn(&Plan) -> Option<&[MachineId]>,
+    mut apply: impl FnMut(&mut TerminalMachine, Plan) -> Result<bool, Error>,
+) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+    plan_then_apply_speculative_outcomes(
+        module,
+        nominal_calls,
+        parallel,
+        carried,
+        dirty,
+        plan,
+        reads,
+        |machine, planned| {
+            Ok(if apply(machine, planned)? {
+                ApplyOutcome::AffectsCallers
+            } else {
+                ApplyOutcome::Unchanged
+            })
+        },
+    )
+}
+
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_then_apply_with_reusable_and_types<Plan: Send, Error>(
     module: &mut TerminalModule,
@@ -262,6 +310,7 @@ pub(crate) fn plan_then_apply_with_reusable_and_types<Plan: Send, Error>(
     )
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn plan_then_apply_filtered_with_reusable_and_types<Plan: Send, Error>(
     module: &mut TerminalModule,
@@ -301,6 +350,7 @@ pub(crate) fn plan_then_apply_filtered_with_reusable_and_types<Plan: Send, Error
 /// read set mentions an unapplied machine (e.g. indirect/cleanup callees or
 /// call cycles) or returns `None` is deferred and finished after the static
 /// waves with exact staleness checks.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 fn plan_then_apply_static_waves<Plan: Send, Error>(
     module: &mut TerminalModule,
@@ -613,7 +663,38 @@ fn plan_then_apply_static_waves<Plan: Send, Error>(
     Ok((carried, dirty_slots))
 }
 
+#[cfg(test)]
 pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
+    module: &mut TerminalModule,
+    nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
+    advance: Vec<Option<Plan>>,
+    carried: Option<ReusableModuleAnalyses>,
+    plan: impl Fn(&ModuleWalks<'_>, &TerminalMachine) -> Plan + Sync,
+    reads: impl Fn(&Plan) -> Option<&[MachineId]>,
+    mut apply: impl FnMut(
+        &mut TerminalMachine,
+        &[terminal_psi::StructuralTypeDeclaration],
+        Plan,
+    ) -> Result<bool, Error>,
+) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
+    plan_then_apply_from_advance_outcomes(
+        module,
+        nominal_calls,
+        advance,
+        carried,
+        plan,
+        reads,
+        |machine, types, planned| {
+            Ok(if apply(machine, types, planned)? {
+                ApplyOutcome::AffectsCallers
+            } else {
+                ApplyOutcome::Unchanged
+            })
+        },
+    )
+}
+
+fn plan_then_apply_from_advance_outcomes<Plan: Send, Error>(
     module: &mut TerminalModule,
     nominal_calls: &[terminal_psi::generic_calls::NominalCallType],
     mut advance: Vec<Option<Plan>>,
@@ -624,7 +705,7 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
         &mut TerminalMachine,
         &[terminal_psi::StructuralTypeDeclaration],
         Plan,
-    ) -> Result<bool, Error>,
+    ) -> Result<ApplyOutcome, Error>,
 ) -> Result<(Option<ReusableModuleAnalyses>, Vec<usize>), Error> {
     let count = module.machines.len();
     // When every machine has an advance plan with a known read set, apply in
@@ -716,7 +797,8 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
                     &mut module.machines[index],
                     &module.types.structural_types,
                     planned,
-                )? {
+                )? == ApplyOutcome::AffectsCallers
+                {
                     mutated.insert(id);
                     dirty_slots.push(index);
                 }
@@ -753,7 +835,8 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
                 &mut module.machines[ordinal - 1],
                 &module.types.structural_types,
                 next,
-            )? && let Err(position) = changed.binary_search(&id)
+            )? == ApplyOutcome::AffectsCallers
+                && let Err(position) = changed.binary_search(&id)
             {
                 changed.insert(position, id);
             }
@@ -761,8 +844,11 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
         if ordinal >= count {
             break;
         }
-        // Until an application changes a machine, the module stays as it is
-        // here, so the walks planned again share one `ModuleWalks` round.
+        // Until an application changes a machine in a way callers observe, the
+        // module stays as it is here, so the walks planned again share one
+        // `ModuleWalks` round. Local-only edits are buffered and committed once
+        // the borrow on `module` ends.
+        let mut local_edits: Vec<(usize, TerminalMachine)> = Vec::new();
         let edit = {
             let module = &*module;
             let walks = ModuleWalks::new(module, nominal_calls);
@@ -785,13 +871,19 @@ pub(crate) fn plan_then_apply_from_advance<Plan: Send, Error>(
                     _ => plan(&walks, machine),
                 };
                 let mut applied = machine.clone();
-                let mutated = apply(&mut applied, &module.types.structural_types, next)?;
+                let outcome = apply(&mut applied, &module.types.structural_types, next)?;
+                let slot = ordinal;
                 ordinal += 1;
-                if mutated {
-                    break Some(applied);
+                match outcome {
+                    ApplyOutcome::Unchanged => {}
+                    ApplyOutcome::LocalOnly => local_edits.push((slot, applied)),
+                    ApplyOutcome::AffectsCallers => break Some(applied),
                 }
             }
         };
+        for (slot, edited) in local_edits {
+            module.machines[slot] = edited;
+        }
         if let Some(applied) = edit {
             let id = applied.id;
             module.machines[ordinal - 1] = applied;
