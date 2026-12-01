@@ -85,8 +85,6 @@ superseded run is not a current correctness or performance claim.
 - [Build libraries and services](designs/build_library_and_service_inputs.md) compares parent-supplied imports, staged source, recorded inputs and live host delegation.
 - [Required automatic discharge](designs/required_automatic_discharge.md):
   implement the proof floor and `--floor-only`, then delete the plan.
-- [Record or sum data](designs/record_or_sum_data.md): data holds fields or cases;
-  migrate users instead of keeping two source dialects, then delete the plan.
 - [Typed static parameters](designs/typed_static_parameters.md): static callable
   values and exact binding; delete after migration.
 - [Activation storage](designs/activation_storage_plans.md): explicit backing at

@@ -247,6 +247,7 @@ pub(crate) fn stated_goal<'a>(
         | ObligationKind::DomainDebt { .. }
         | ObligationKind::EstablishmentDebt { .. }
         | ObligationKind::ExecutableMembership { .. }
+        | ObligationKind::IrrefutableCase { .. }
         | ObligationKind::WellFoundedness { .. } => Err(refusal(
             RefusalReason::Unsupported,
             id,

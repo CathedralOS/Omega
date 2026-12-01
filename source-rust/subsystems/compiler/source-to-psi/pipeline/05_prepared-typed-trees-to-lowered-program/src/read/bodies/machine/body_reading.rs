@@ -553,6 +553,7 @@ fn bindings(statement: &Statement, slot_names: &[String], out: &mut Vec<(SourceS
         | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
+        | Statement::ProveCase { .. }
         | Statement::Declare { .. }
         | Statement::Witness { .. }
         | Statement::Store { .. }
@@ -578,6 +579,7 @@ fn value_exits(statement: &Statement, exits: &mut Vec<(SourceSpan, usize)>) {
         | Statement::GlobalDescriptorTable { .. }
         | Statement::CaptureReference { .. }
         | Statement::Decompose { .. }
+        | Statement::ProveCase { .. }
         | Statement::Declare { .. }
         | Statement::Witness { .. }
         | Statement::Observe { .. }

@@ -1668,19 +1668,14 @@ fn push_destructure_field(
     member: Identifier,
     action: MatchFieldAction,
 ) -> Result<(), ParseError> {
-    let component = if member.as_str(syntax_trees) == "case" {
-        if matches!(action, MatchFieldAction::Equal(_)) {
-            return Err(field_start.error_here(
-                "the case component is bound with `case as name` or waived with `case as _`",
-            ));
-        }
-        language_core::PatternComponent::Case
-    } else {
-        language_core::PatternComponent::Fields
-    };
+    if member.as_str(syntax_trees) == "case" {
+        return Err(field_start.error_here(
+            "the `case` pattern selector is retired; hold the sum in a record field and match that field instead",
+        ));
+    }
     state.fields.push(TableMatchField {
         member,
-        component,
+        component: language_core::PatternComponent::Fields,
         selector: language_core::PatternSelector::Name,
         action,
     });

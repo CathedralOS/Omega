@@ -488,7 +488,8 @@ impl<'b> Walk<'b> {
             match statement {
                 Statement::Observe { value, .. }
                 | Statement::Bind { value, .. }
-                | Statement::Decompose { subject: value } => {
+                | Statement::Decompose { subject: value }
+                | Statement::ProveCase { subject: value, .. } => {
                     if !self.expression(machine, value)? {
                         return Ok(normal);
                     }

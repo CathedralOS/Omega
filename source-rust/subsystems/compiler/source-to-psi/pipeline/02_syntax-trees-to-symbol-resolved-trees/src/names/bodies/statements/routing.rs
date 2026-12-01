@@ -235,6 +235,40 @@ pub(in crate::names) fn assign_statement_symbols(
                 &mut local_data.type_reference,
                 symbols,
             );
+            if local_data.role == language_core::LocalBindingRole::RecordPattern
+                && let crate::source_resolved::types::TypeReference::Named { symbol, name, .. } =
+                    &mut local_data.type_reference
+                && !symbol.is_valid()
+                && let Some((owner, case)) = name.as_str().rsplit_once("::")
+            {
+                let reference = name.source_span();
+                if let crate::source_symbols::SymbolLookup::Unique(owner_symbol) = symbols
+                    .lookup_top_level_by_name_and_kinds_from_source_matching(
+                        owner,
+                        &[SymbolKind::Data],
+                        reference,
+                        |candidate| {
+                            crate::names::lookup::child_symbol_by_kinds(
+                                symbols,
+                                candidate,
+                                &[SymbolKind::Variant],
+                                case,
+                            )
+                            .is_valid()
+                        },
+                    )
+                {
+                    let variant = crate::names::lookup::child_symbol_by_kinds(
+                        symbols,
+                        owner_symbol,
+                        &[SymbolKind::Variant],
+                        case,
+                    );
+                    if variant.is_valid() {
+                        *symbol = variant;
+                    }
+                }
+            }
             if local_data.initial_value.is_valid() {
                 assign_expr!(local_data.initial_value);
             }

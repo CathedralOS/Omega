@@ -5,8 +5,10 @@ domain u64::PayloadValue requires self <= 50;
 
 data Reading [copy] {
     #1 common: u64;
-    #90 case Sample(#1 value: u64 in PayloadValue, retired #2);
-    #7 case Empty;
+    #2 kind: data Kind [copy] {
+        #90 case Sample(#1 value: u64 in PayloadValue, retired #2);
+        #7 case Empty;
+    };
 }
 
 data Neighbors [copy] {
@@ -24,9 +26,9 @@ crashes? Trap
         _ -> bad()
     }
     machine inspect(selected: Reading) -> u64 {
-        transition selected {
-            Reading::Sample { value, .. } -> (value + 10),
-            Reading::Empty { .. } -> 3
+        transition selected.kind {
+            Reading::Kind::Sample { value } -> (value + 10),
+            Reading::Kind::Empty -> 3
         }
     }
     machine bad() -> u64 { crash Trap; }
@@ -35,10 +37,10 @@ crashes? Trap
 machine main() crashes? Trap {
     let neighbors: Neighbors = Neighbors {
         left: 305419896,
-        reading: Reading::Sample { common: 91, value: 32 },
+        reading: Reading { common: 91, kind: Reading::Kind::Sample { value: 32 } },
         right: 1515863100,
     };
-    let fallback: Reading = Reading::Empty { common: 73 };
+    let fallback: Reading = Reading { common: 73, kind: Reading::Kind::Empty };
     let zero_value: Reading;
     let sample_result: u64 = evaluate(neighbors.reading, 91);
     let fallback_result: u64 = evaluate(fallback, 73);

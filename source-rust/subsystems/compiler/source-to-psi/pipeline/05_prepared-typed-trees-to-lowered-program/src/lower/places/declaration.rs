@@ -932,6 +932,7 @@ fn statement_homes<'b>(
         Statement::Observe { value, .. }
         | Statement::Bind { value, .. }
         | Statement::Decompose { subject: value }
+        | Statement::ProveCase { subject: value, .. }
         | Statement::Evaluate {
             expression: value, ..
         } => expression_homes(value, slots, homes),

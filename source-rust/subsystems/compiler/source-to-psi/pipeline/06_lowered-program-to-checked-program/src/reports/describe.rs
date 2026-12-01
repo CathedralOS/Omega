@@ -50,6 +50,9 @@ pub(crate) fn unproved(
         ObligationKind::ExecutableMembership { .. } => {
             String::from("the tested value must retain authorized provenance for this domain")
         }
+        ObligationKind::IrrefutableCase { .. } => String::from(
+            "a case `let` pattern requires live facts that prove the subject holds that case",
+        ),
         ObligationKind::IntegerWidthPositive { parameter } => {
             let binder = tables
                 .values

@@ -1021,6 +1021,7 @@ fn statements<'body>(statements: &'body [Statement], sites: &mut BodyWalk<'body,
             Statement::Observe { value, .. }
             | Statement::Bind { value, .. }
             | Statement::Decompose { subject: value }
+            | Statement::ProveCase { subject: value, .. }
             | Statement::Evaluate {
                 expression: value, ..
             } => expression(value, false, sites),
