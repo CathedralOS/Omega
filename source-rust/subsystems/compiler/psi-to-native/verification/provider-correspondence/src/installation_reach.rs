@@ -75,11 +75,11 @@ pub fn resolve_installation_reach(
             Diagnostic::error(format!(
                 "selected provider row `{}` realization `{}` of provider `{}` retains {} unresolved installation-bound requirement(s); its checked reach is a conservative bound, not a resolved row",
                 row.requirement_identity, row.realization_name, row.provider_name, count,
-            ))
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)
         }).collect(),
         ReachResolutionError::InvalidDependency { row, dependency } => vec![Diagnostic::error(format!(
             "installation reach row {row} has invalid dependency {dependency}",
-        ))],
+        )).with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)],
     })?;
     let mut identities = TerminalIdentityTableBuilder::default();
     let resolutions = rows

@@ -12,7 +12,10 @@ use target::TargetProfile;
 use terminal_psi::{CallingPolicyInstance, TerminalIdentityIndex};
 
 fn refuse(reason: String) -> Vec<Diagnostic> {
-    vec![Diagnostic::error(reason)]
+    vec![
+        Diagnostic::error(reason)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::CallingPolicyInvalid),
+    ]
 }
 
 pub(crate) fn refuse_at_calling_declaration(
@@ -20,7 +23,8 @@ pub(crate) fn refuse_at_calling_declaration(
     declaration: TerminalIdentityIndex,
     reason: String,
 ) -> Vec<Diagnostic> {
-    let mut diagnostic = Diagnostic::error(reason);
+    let mut diagnostic = Diagnostic::error(reason)
+        .with_refusal_kind(diagnostics::NativeRefusalKind::CallingPolicyInvalid);
     if let Some(location) = artifact
         .publication_metadata()
         .and_then(|metadata| metadata.calling_relationship_location(declaration))

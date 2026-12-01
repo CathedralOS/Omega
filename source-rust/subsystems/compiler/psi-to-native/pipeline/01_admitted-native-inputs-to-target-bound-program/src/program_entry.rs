@@ -28,7 +28,12 @@ impl SelectedCompilerProgramEntry {
         machine: semantic_vocabulary::MachineId,
         slot: target::ProgramEntrySlotDeclaration,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let refuse = |reason: String| vec![Diagnostic::error(reason)];
+        let refuse = |reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+            ]
+        };
         let body = module.machine(machine).ok_or_else(|| {
             refuse("the selected entry has no independently published machine".into())
         })?;
@@ -86,7 +91,12 @@ impl SelectedCompilerProgramEntry {
             self.machine_name(),
             None,
         )
-        .map_err(|reason| vec![Diagnostic::error(reason.to_string())])
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason.to_string())
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+            ]
+        })
     }
 
     pub fn with_calling_plans(
@@ -94,7 +104,12 @@ impl SelectedCompilerProgramEntry {
         plans: SelectedProgramEntryCallingPlans,
     ) -> Result<Self, Vec<Diagnostic>> {
         let slot = self.signature.target_slot();
-        let refuse = |reason: &str| vec![Diagnostic::error(reason)];
+        let refuse = |reason: &str| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+            ]
+        };
         if plans.storage_entry.target_slot() != slot
             || plans.semantic_calling_application.target != slot.owner.native_target()
             || plans.physical_calling_application.target != slot.owner.native_target()
@@ -131,10 +146,12 @@ impl SelectedCompilerProgramEntry {
         ] {
             if application.commitment == [0; 32]
                 || application.report_fingerprint == 0
-                || application
-                    .recomputed_commitment()
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?
-                    != application.commitment
+                || application.recomputed_commitment().map_err(|reason| {
+                    vec![
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                    ]
+                })? != application.commitment
             {
                 return Err(refuse(
                     "entry arrival plan lost its checked calling application",
@@ -162,17 +179,19 @@ impl SelectedCompilerProgramEntry {
             return Ok(());
         };
         let contract = plans.storage_entry.physical_contract().ok_or_else(|| {
-            vec![Diagnostic::error(
-                "selected entry lost its physical contract",
-            )]
+            vec![
+                Diagnostic::error("selected entry lost its physical contract")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+            ]
         })?;
         let requirement = contract
             .identities()
             .text(contract.requirement_identity())
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "physical contract lost its requirement identity",
-                )]
+                vec![
+                    Diagnostic::error("physical contract lost its requirement identity")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                ]
             })?;
         let mut selected = None;
         for declaration in declarations {
@@ -182,9 +201,10 @@ impl SelectedCompilerProgramEntry {
                     continue;
                 }
                 let owner = declaration.provider_declaration.as_deref().ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "physical entry adapter lost its selecting owner",
-                    )]
+                    vec![
+                        Diagnostic::error("physical entry adapter lost its selecting owner")
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                    ]
                 })?;
                 let mut choices = module
                     .interfaces
@@ -203,64 +223,95 @@ impl SelectedCompilerProgramEntry {
                                 })
                     });
                 if choices.next().is_none() || choices.next().is_some() {
-                    return Err(vec![Diagnostic::error(
-                        "physical entry adapter has no unique explicit source provider choice",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error(
+                            "physical entry adapter has no unique explicit source provider choice",
+                        )
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                    ]);
                 }
                 if !matches!(
                     row.binding,
                     build_providers::plans::ProviderBinding::CheckedAdapter { .. }
                 ) {
-                    return Err(vec![Diagnostic::error(
-                        "selected physical entry adapter is absent",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error("selected physical entry adapter is absent")
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                    ]);
                 }
                 let header =
                     target_provider_admission::selected_checked_adapter_header(plan, row, module)
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                        .map_err(|reason| {
+                        vec![
+                            Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProgramEntryInvalid,
+                            ),
+                        ]
+                    })?;
                 if !header.supplies_checked_body || header.type_parameter_count != 0 {
-                    return Err(vec![Diagnostic::error(
-                        "physical entry adapter must have a checked source body",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error("physical entry adapter must have a checked source body")
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                    ]);
                 }
                 let rows =
                     target_provider_admission::selected_provider_candidate_rows(plan, module)
-                        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                        .map_err(|reason| {
+                            vec![Diagnostic::error(reason).with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProgramEntryInvalid,
+                            )]
+                        })?;
                 let candidates = rows
                     .iter()
                     .find(|candidate| candidate.row == row)
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "physical entry adapter lost its exact requirement row",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "physical entry adapter lost its exact requirement row",
+                            )
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                        ]
                     })?;
                 let [position] = candidates.candidate_positions.as_slice() else {
-                    return Err(vec![Diagnostic::error(format!(
+                    return Err(
+                        vec![Diagnostic::error(format!(
                         "physical entry requirement has {} canonical realizations instead of one",
                         candidates.candidate_positions.len(),
-                    ))]);
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid)],
+                    );
                 };
                 let candidate = &module.interfaces.provider_candidates[*position];
                 let machine = module.machine(candidate.candidate).ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "selected physical entry adapter is absent",
-                    )]
+                    vec![
+                        Diagnostic::error("selected physical entry adapter is absent")
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                    ]
                 })?;
                 let declaration = machine
                     .declaration
                     .as_ref()
                     .and_then(|declaration| module.identities.text(declaration.machine.identity()))
                     .ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "physical entry adapter lost its nominal declaration",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "physical entry adapter lost its nominal declaration",
+                            )
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                        ]
                     })?;
-                let root = terminal_psi::PreparedNominalRoot::new(declaration, "", None)
-                    .map_err(|reason| vec![Diagnostic::error(reason.to_string())])?;
+                let root =
+                    terminal_psi::PreparedNominalRoot::new(declaration, "", None).map_err(
+                        |reason| {
+                            vec![Diagnostic::error(reason.to_string()).with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProgramEntryInvalid,
+                            )]
+                        },
+                    )?;
                 if selected.replace(root).is_some() {
-                    return Err(vec![Diagnostic::error(
-                        "physical arrival has more than one selected adapter",
-                    )]);
+                    return Err(vec![
+                        Diagnostic::error("physical arrival has more than one selected adapter")
+                            .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                    ]);
                 }
             }
         }

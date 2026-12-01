@@ -21,7 +21,12 @@ impl<'a> PublishedNativeEntry<'a> {
         artifact: &'a Arc<CanonicalTerminalArtifact>,
         execution: &'a PublishedSelection<Publisher, SelectedExecution>,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let refuse = |reason: String| vec![Diagnostic::error(reason)];
+        let refuse = |reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+            ]
+        };
         let realization = execution.realization();
         realization
             .require_program(artifact.view().identity())

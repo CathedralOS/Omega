@@ -53,8 +53,12 @@ pub fn admit_terminal_intrinsics<'selection>(
     demanded: &std::collections::BTreeSet<String>,
 ) -> Result<AdmittedTerminalIntrinsics, Vec<Diagnostic>> {
     let module = artifact.module();
-    validate_external_provider_owners(module, selected)
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    validate_external_provider_owners(module, selected).map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NumericIntrinsicInvalid),
+        ]
+    })?;
     let mut operations = Vec::new();
     provider_correspondence::intrinsic_selection::visit_selected_intrinsics(
         selected,
@@ -82,12 +86,14 @@ pub fn admit_terminal_intrinsics<'selection>(
             })
             .map_err(|reason| {
                 Diagnostic::error(format!("Terminal boundary `{requirement}` {reason}"))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NumericIntrinsicInvalid)
             })?;
             let refuse = |reason: &str| {
                 Diagnostic::error(format!(
                     "selected Terminal intrinsic `{}` {reason}",
                     row.requirement_identity
                 ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NumericIntrinsicInvalid)
             };
             let identity = identity.ok_or_else(|| refuse("has no closed catalog execution"))?;
             if !identity.is_numeric() {

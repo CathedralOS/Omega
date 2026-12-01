@@ -196,7 +196,7 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
             diagnostics.push(diagnostics::Diagnostic::error(format!(
                 "ProviderPlan `{}` synchronous rows have absent or repeated selected applications",
                 source.name
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
             continue;
         }
         for binding in &source.rows {
@@ -212,23 +212,29 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 })
                 .collect::<Vec<_>>();
             let [method] = methods.as_slice() else {
-                diagnostics.push(diagnostics::Diagnostic::error(format!(
-                    "ProviderPlan `{}` synchronous row `{}` binds {} exact schema methods",
-                    source.name,
-                    binding.method,
-                    methods.len(),
-                )));
+                diagnostics.push(
+                    diagnostics::Diagnostic::error(format!(
+                        "ProviderPlan `{}` synchronous row `{}` binds {} exact schema methods",
+                        source.name,
+                        binding.method,
+                        methods.len(),
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid),
+                );
                 continue;
             };
             if let Err(reason) = ServiceSynchronousInvocation::validate_entries(
                 &method.synchronous_invocations,
                 method.parameter_count,
             ) {
-                diagnostics.push(diagnostics::Diagnostic::error(format!(
-                    "ProviderPlan `{}` exact overload `{}`: {reason}",
-                    source.name,
-                    source.schema.identity_text(method.requirement_identity),
-                )));
+                diagnostics.push(
+                    diagnostics::Diagnostic::error(format!(
+                        "ProviderPlan `{}` exact overload `{}`: {reason}",
+                        source.name,
+                        source.schema.identity_text(method.requirement_identity),
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid),
+                );
                 continue;
             }
             // The iteration already names the selected call. Several closed
@@ -290,7 +296,7 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                         source.schema.identity_text(source.schema.declaration.trait_name),
                         method.name,
                         matching_targets.len(),
-                    ))),
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)),
                 }
             }
             rows_by_plan[source_index].push(RowComposition {
@@ -328,7 +334,7 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                 .join(" -> ");
             return Err(vec![diagnostics::Diagnostic::error(format!(
                 "selected providers realize a cyclic synchronous `invokes` graph: {names}; break one edge with a mailbox, queue, scheduler handoff, or other new activation",
-            ))]);
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)]);
         }
     }
 
@@ -344,7 +350,7 @@ pub(crate) fn validate_selected_synchronous_composition<'plan>(
                         selected[row.plan_index].name,
                         row.requirement,
                         entry.display_name(),
-                    )));
+                    )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
                 }
             }
         }
@@ -398,16 +404,22 @@ fn exact_selected_synchronous_plans<'plan>(
     let mut seen_plans = Vec::new();
     for plan in selected_plans {
         if plan.name.is_empty() {
-            diagnostics.push(diagnostics::Diagnostic::error(
-                "selected synchronous-invocation ProviderPlan name is empty",
-            ));
+            diagnostics.push(
+                diagnostics::Diagnostic::error(
+                    "selected synchronous-invocation ProviderPlan name is empty",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid),
+            );
             continue;
         }
         if seen_plans.contains(&plan) {
-            diagnostics.push(diagnostics::Diagnostic::error(format!(
-                "selected synchronous-invocation ProviderPlan `{}` is listed more than once",
-                plan.name,
-            )));
+            diagnostics.push(
+                diagnostics::Diagnostic::error(format!(
+                    "selected synchronous-invocation ProviderPlan `{}` is listed more than once",
+                    plan.name,
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid),
+            );
             continue;
         }
         seen_plans.push(plan);
@@ -424,7 +436,7 @@ fn exact_selected_synchronous_plans<'plan>(
             diagnostics.push(diagnostics::Diagnostic::error(format!(
                 "selected synchronous-invocation ProviderPlan `{}` has an empty exact schema identity",
                 plan.name,
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
             continue;
         }
         let schema_identity = plan.schema.selection_slot_identity();
@@ -432,7 +444,7 @@ fn exact_selected_synchronous_plans<'plan>(
             diagnostics.push(diagnostics::Diagnostic::error(format!(
                 "selected synchronous-invocation schema `{}` is realized by more than one selected ProviderPlan",
                 plan.schema.identity_text(plan.schema.declaration.trait_name),
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid));
             continue;
         }
         seen_schemas.push(schema_identity);
@@ -482,6 +494,7 @@ fn exact_authored_invocations(
             plan.name,
             plan.schema.identity_text(method.requirement_identity),
         ))
+        .with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)
     })?;
     method
         .synchronous_invocations
@@ -491,12 +504,12 @@ fn exact_authored_invocations(
             ServiceSynchronousInvocation::ProjectedParameter { parameter, path } => Err(diagnostics::Diagnostic::error(format!(
                 "ProviderPlan `{}` exact overload `{}` has no checked invocation target for parameter {parameter}{}",
                 plan.name, plan.schema.identity_text(method.requirement_identity), semantic_vocabulary::display_invocation_path(path),
-            ))),
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)),
             ServiceSynchronousInvocation::Parameter(position) => Err(diagnostics::Diagnostic::error(format!(
                 "ProviderPlan `{}` exact overload `{}` has no checked invocation target for callable parameter {position}",
                 plan.name,
                 plan.schema.identity_text(method.requirement_identity),
-            ))),
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::TargetProviderInvalid)),
         })
         .collect()
 }

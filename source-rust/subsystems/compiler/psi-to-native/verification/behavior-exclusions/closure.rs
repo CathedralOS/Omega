@@ -224,9 +224,12 @@ impl BehaviorExclusions {
         };
         if let Some(machines) = selected_machines {
             if machines.binary_search(&entry).is_err() {
-                return Err(vec![Diagnostic::error(
-                    "selected behavior scope does not cover its entry",
-                )]);
+                return Err(vec![
+                    Diagnostic::error("selected behavior scope does not cover its entry")
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::BehaviorExclusionInvalid,
+                        ),
+                ]);
             }
             return check(machines).require_satisfied(module);
         }
@@ -241,7 +244,7 @@ impl BehaviorExclusions {
         if report.verdict() != BehaviorExclusionVerdict::Satisfied {
             return Err(vec![Diagnostic::error(
                 "behavior exclusions need the selected execution scope because the whole module cannot establish their absence",
-            )]);
+            ).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid)]);
         }
         Ok(())
     }
@@ -270,15 +273,18 @@ impl BehaviorExclusionReport {
             diagnostics.push(Diagnostic::error(format!(
                 "behavior exclusion violated: {exclusion} is reachable in Terminal machine {} from entry {} at {}{qualified_service}",
                 finding.machine, finding.entry, finding.site.describe(module)
-            )));
+            )).with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid));
         }
         for gap in self.gaps {
-            diagnostics.push(Diagnostic::error(format!(
-                "cannot establish behavior exclusions for entry {} in machine {}: {}",
-                gap.entry,
-                gap.machine,
-                gap.kind.describe()
-            )));
+            diagnostics.push(
+                Diagnostic::error(format!(
+                    "cannot establish behavior exclusions for entry {} in machine {}: {}",
+                    gap.entry,
+                    gap.machine,
+                    gap.kind.describe()
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::BehaviorExclusionInvalid),
+            );
         }
         Err(diagnostics)
     }

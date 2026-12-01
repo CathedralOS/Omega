@@ -36,9 +36,12 @@ impl<'a> VerifiedDirectProviderSelection<'a> {
                 .text(boundary.identity)
                 .filter(|s| !s.is_empty())
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "native execution boundary has no exact identity",
-                    )]
+                    vec![
+                        Diagnostic::error("native execution boundary has no exact identity")
+                            .with_refusal_kind(
+                                diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid,
+                            ),
+                    ]
                 })?;
             if authored.selected_requirement_row(name).is_none() {
                 unbound.insert(name);
@@ -50,20 +53,34 @@ impl<'a> VerifiedDirectProviderSelection<'a> {
                 .iter()
                 .map(|leaf| leaf.matches_any_requirement(&unbound)),
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason).with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid,
+                ),
+            ]
+        })?;
         let direct = nominees
             .iter()
             .map(|&i| {
                 let leaf = &leaves[i];
                 leaf.validate_bound_calling_custody(module)
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?;
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid,
+                        )]
+                    })?;
                 Ok(leaf.plan.clone())
             })
             .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
         let selection = authored
             .clone()
             .with_direct_boundary_plans(direct)
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![Diagnostic::error(reason).with_refusal_kind(
+                    diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid,
+                )]
+            })?;
         Ok(Self {
             module,
             source: authored,

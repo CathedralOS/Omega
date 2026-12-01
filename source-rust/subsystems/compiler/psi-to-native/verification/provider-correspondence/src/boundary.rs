@@ -27,7 +27,12 @@ pub fn select_boundary_applications(
     demands: &terminal_psi::TerminalBoundaryApplicationDemands,
 ) -> Result<boundary_applications::TerminalBoundaryApplicationRealizations, Vec<Diagnostic>> {
     use boundary_applications::BoundaryApplicationRealization as Realization;
-    let error = |message| vec![Diagnostic::error(message)];
+    let error = |message| {
+        vec![
+            Diagnostic::error(message)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid),
+        ]
+    };
     let plans = selected.plans();
     if plans.len() != provenance.len() {
         return Err(error(
@@ -94,7 +99,11 @@ pub fn select_boundary_applications(
                     *execution,
                     *external_realization,
                 )
-                .map_err(|message| vec![Diagnostic::error(message)])?;
+                .map_err(|message| {
+                    vec![Diagnostic::error(message).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid,
+                    )]
+                })?;
                 Realization::ExactCompilerIntrinsic {
                     execution: execution.ok_or_else(|| {
                         error("selected intrinsic has no canonical or admitted execution identity")

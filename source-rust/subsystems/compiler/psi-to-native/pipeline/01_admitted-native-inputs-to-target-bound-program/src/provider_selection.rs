@@ -135,9 +135,11 @@ fn plan_provider_inputs(
         components,
     )
     .map_err(|error| match error {
-        TargetPlanningRefusal::Invalid(NativeProgramPlanningError::Supply(error)) => {
-            vec![Diagnostic::error(error.diagnostic(module))].into()
-        }
+        TargetPlanningRefusal::Invalid(NativeProgramPlanningError::Supply(error)) => vec![
+            Diagnostic::error(error.diagnostic(module))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::TargetSupplyInvalid),
+        ]
+        .into(),
         TargetPlanningRefusal::Invalid(NativeProgramPlanningError::Admission(diagnostics)) => {
             diagnostics.into()
         }

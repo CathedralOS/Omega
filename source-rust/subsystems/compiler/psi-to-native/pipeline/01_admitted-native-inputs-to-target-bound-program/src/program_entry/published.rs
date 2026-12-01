@@ -24,7 +24,12 @@ impl PublishedEntryNomination {
         let profile = target.unwrap_or_else(target::TargetProfile::host);
         let contract = module
             .program_entry_contract(profile.target_name())
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+                ]
+            })?;
         let selected = SelectedCompilerProgramEntry::from_terminal(
             module,
             contract.entry,
@@ -55,7 +60,12 @@ pub fn plan_published_entry_calling_conventions(
     requester: DeclarationCustody,
     permissions: Option<&ProductDeclarationScope>,
 ) -> Result<SelectedCompilerProgramEntry, Vec<Diagnostic>> {
-    let refuse = |reason: String| vec![Diagnostic::error(reason)];
+    let refuse = |reason: String| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ProgramEntryInvalid),
+        ]
+    };
     let selected = nomination.selected.clone();
     let slot = selected.source_signature().target_slot();
     let module = artifact.semantic_module();

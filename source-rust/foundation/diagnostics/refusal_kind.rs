@@ -1218,6 +1218,28 @@ pub enum NativeRefusalKind {
     PhysicalBodyPipelineFailed,
     /// Fragment object publication or placement failed.
     ObjectPublicationFailed,
+    /// Native execution scope or reachability validation failed.
+    ExecutionScopeInvalid,
+    /// A target calling policy selection or application failed validation.
+    CallingPolicyInvalid,
+    /// A native `ProgramEntry` root contract, binding, or layout failed validation.
+    ProgramEntryInvalid,
+    /// Native target provider supply, realization, or installation reach failed validation.
+    TargetSupplyInvalid,
+    /// Native target binding, published application, or selected execution failed validation.
+    TargetBindingInvalid,
+    /// A behavior exclusion declaration, closure, receipt, or physical check failed.
+    BehaviorExclusionInvalid,
+    /// A target numeric intrinsic admission or direct lowering check failed.
+    NumericIntrinsicInvalid,
+    /// Published object verification or replay custody failed.
+    PublishedObjectInvalid,
+    /// A native stage validator check failed.
+    StageValidationFailed,
+    /// Target provider composition or synchronous invocation admission failed.
+    TargetProviderInvalid,
+    /// Provider correspondence, body grant, callback root, or intrinsic selection failed.
+    ProviderCorrespondenceInvalid,
 }
 
 impl NativeRefusalKind {
@@ -1238,6 +1260,17 @@ impl NativeRefusalKind {
             Self::SelectedOptimizationFailed => "native:selected_optimization_failed",
             Self::PhysicalBodyPipelineFailed => "native:physical_body_pipeline_failed",
             Self::ObjectPublicationFailed => "native:object_publication_failed",
+            Self::ExecutionScopeInvalid => "native:execution_scope_invalid",
+            Self::CallingPolicyInvalid => "native:calling_policy_invalid",
+            Self::ProgramEntryInvalid => "native:program_entry_invalid",
+            Self::TargetSupplyInvalid => "native:target_supply_invalid",
+            Self::TargetBindingInvalid => "native:target_binding_invalid",
+            Self::BehaviorExclusionInvalid => "native:behavior_exclusion_invalid",
+            Self::NumericIntrinsicInvalid => "native:numeric_intrinsic_invalid",
+            Self::PublishedObjectInvalid => "native:published_object_invalid",
+            Self::StageValidationFailed => "native:stage_validation_failed",
+            Self::TargetProviderInvalid => "native:target_provider_invalid",
+            Self::ProviderCorrespondenceInvalid => "native:provider_correspondence_invalid",
         }
     }
 }

@@ -44,12 +44,16 @@ impl<'plan> CheckedBodySelection<'plan> {
             return Err(Diagnostic::error(format!(
                 "ProviderPlan `{}` is not a checked-body selection",
                 plan.name
-            )));
+            ))
+            .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid));
         };
         if *machine_package_identity != plan.origin_package_identity {
-            return Err(Diagnostic::error(
-                "selected checked body belongs to a different package",
-            ));
+            return Err(
+                Diagnostic::error("selected checked body belongs to a different package")
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid,
+                    ),
+            );
         }
         Ok(Self {
             callable: plan.identity_text(*machine_identity),
@@ -99,7 +103,8 @@ pub(crate) fn select_terminal_checked_body<'module>(
         (Some(candidate), None) => Ok(&candidate.body),
         _ => Err(Diagnostic::error(
             "selected boundary body has no unique checked Terminal candidate",
-        )),
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderCorrespondenceInvalid)),
     }
 }
 
