@@ -1455,6 +1455,346 @@ machine main() suspends? {
 }
 
 #[test]
+fn mutable_and_write_only_incoming_borrows_retain_their_referents_across_suspension() {
+    use terminal_psi::{
+        StructuralAccess, TerminalSuspensionLoanBacking, TerminalSuspensionLoanResource,
+        TerminalSuspensionPlace, TerminalSuspensionStorage, TerminalSuspensionValueLoans,
+    };
+
+    let source = r#"
+data Cell { mark: u32; }
+public machine may_wait() -> u32 suspends? { 7u32 }
+machine main(mut_cell: @mutable Cell, out_cell: @write Cell) suspends? {
+    let seven: u32 = suspends? may_wait();
+    mut_cell.mark = seven;
+    $out_cell = Cell { mark: seven };
+}
+"#;
+    let mut lowered = invocation(source).unwrap();
+    let crate::RouteVerdict::Accepted(closure) = crate::judge(Ok(lowered.clone())).unwrap() else {
+        panic!("mutable and write-only incoming borrows must check and publish");
+    };
+    closure
+        .publish_invocation()
+        .expect("mutable and write-only incoming borrow plan must pass wire validation");
+    let [plan] = lowered.module.execution.suspension_call_plans.as_slice() else {
+        panic!("one suspension call plan");
+    };
+    let machine = lowered
+        .module
+        .machines
+        .iter()
+        .find(|body| body.operation(plan.operation).is_some())
+        .unwrap();
+    let [mut_param, out_param] = machine.structural_parameters.as_slice() else {
+        panic!("two borrowed parameters");
+    };
+    let mut observed = Vec::new();
+    for (param, expected_access) in [
+        (mut_param, StructuralAccess::MutableBorrow),
+        (out_param, StructuralAccess::WriteOnlyBorrow),
+    ] {
+        let row = plan
+            .live_values
+            .iter()
+            .find(|row| {
+                row.storage == TerminalSuspensionStorage::Parameter
+                    && matches!(&row.place, TerminalSuspensionPlace::Structural(arg) if arg.place == param.place)
+            })
+            .expect("incoming parameter row");
+        let TerminalSuspensionValueLoans::Retained { links } = row.loans else {
+            panic!("expected retained incoming loan, got {row:?}");
+        };
+        let [link] = plan.loans.value_links.span_or_empty(links) else {
+            panic!("expected one incoming loan link");
+        };
+        let loan = plan.loans.occurrences.get(*link);
+        assert_eq!(
+            loan.resource,
+            TerminalSuspensionLoanResource::IncomingReference
+        );
+        assert_eq!(loan.access, expected_access);
+        assert!(loan.active_at_call);
+        let TerminalSuspensionLoanBacking::IncomingReferent { argument } = &loan.backing else {
+            panic!("expected incoming referent backing, got {:?}", loan.backing);
+        };
+        assert_eq!(argument.place, param.place);
+        assert_eq!(argument.access, expected_access);
+        observed.push(*link);
+    }
+
+    // Negative twin: downgrading the mutable incoming loan's access must reject.
+    let plan = &mut lowered.module.execution.suspension_call_plans[0];
+    plan.loans.occurrences.get_mut(observed[0]).access = StructuralAccess::SharedBorrow;
+    let site = lowered
+        .module
+        .execution
+        .suspension_call_sites
+        .iter_mut()
+        .find(|site| site.crossing == plan.crossing)
+        .unwrap();
+    site.frontier_commitment =
+        terminal_psi::suspension_frontier_commitment(&lowered.module.identities, plan);
+    let refused = crate::operational::judge(&lowered).unwrap_err();
+    assert_eq!(
+        refused.detail,
+        "a suspension plan is not the live frontier of its call"
+    );
+}
+
+#[test]
+fn reborrowing_an_incoming_parameter_across_suspension_retains_parent_lineage_without_later_use() {
+    use terminal_psi::{
+        StructuralAccess, TerminalSuspensionLoanBacking, TerminalSuspensionLoanCapture,
+        TerminalSuspensionLoanResource, TerminalSuspensionPlace, TerminalSuspensionStorage,
+        TerminalSuspensionValueLoans,
+    };
+
+    let source = r#"
+data Cell { mark: u32; }
+public machine may_wait() -> u32 suspends? { 7u32 }
+machine main(cell: @mutable Cell) suspends? {
+    let held: @mutable u32 = @mutable cell.mark;
+    let seven: u32 = suspends? may_wait();
+    $held = seven;
+}
+"#;
+    let mut lowered = invocation(source).unwrap();
+    let crate::RouteVerdict::Accepted(closure) = crate::judge(Ok(lowered.clone())).unwrap() else {
+        panic!("reborrow of incoming parameter must check and publish");
+    };
+    closure
+        .publish_invocation()
+        .expect("reborrow suspension plan must pass wire validation");
+    let [plan] = lowered.module.execution.suspension_call_plans.as_slice() else {
+        panic!("one suspension call plan");
+    };
+    let machine = lowered
+        .module
+        .machines
+        .iter()
+        .find(|body| body.operation(plan.operation).is_some())
+        .unwrap();
+    let [cell_param] = machine.structural_parameters.as_slice() else {
+        panic!("one incoming mutable parameter");
+    };
+    let param_row = plan
+        .live_values
+        .iter()
+        .find(|row| {
+            row.storage == TerminalSuspensionStorage::Parameter
+                && matches!(&row.place, TerminalSuspensionPlace::Structural(arg) if arg.place == cell_param.place)
+        })
+        .expect("incoming parameter stays live to back the reborrow");
+    let TerminalSuspensionValueLoans::Retained { links: param_links } = param_row.loans else {
+        panic!("expected incoming loan on parameter, got {param_row:?}");
+    };
+    let [parent_loan] = plan.loans.value_links.span_or_empty(param_links) else {
+        panic!("one incoming parent loan");
+    };
+    let (reborrow_handle, reborrow) = plan
+        .loans
+        .occurrences
+        .iter()
+        .find(|(_, loan)| {
+            loan.resource == TerminalSuspensionLoanResource::Reborrow
+                && matches!(
+                    loan.capture,
+                    TerminalSuspensionLoanCapture::Reference { .. }
+                )
+        })
+        .expect("local field reborrow publishes a Reborrow loan");
+    assert_eq!(reborrow.parent, *parent_loan);
+    assert_eq!(reborrow.access, StructuralAccess::MutableBorrow);
+    assert!(reborrow.active_at_call);
+    let TerminalSuspensionLoanCapture::Reference {
+        source,
+        source_access,
+        source_path,
+        ..
+    } = reborrow.capture
+    else {
+        unreachable!();
+    };
+    assert_eq!(source, cell_param.place);
+    assert_eq!(source_access, StructuralAccess::MutableBorrow);
+    assert_eq!(plan.loans.paths.span_or_empty(source_path).len(), 1);
+    let TerminalSuspensionLoanBacking::IncomingReferent { argument } = &reborrow.backing else {
+        panic!(
+            "expected incoming referent backing, got {:?}",
+            reborrow.backing
+        );
+    };
+    assert_eq!(argument.place, cell_param.place);
+
+    // Negative twin: severing parent lineage must reject.
+    let plan = &mut lowered.module.execution.suspension_call_plans[0];
+    plan.loans.occurrences.get_mut(reborrow_handle).parent = arena::Handle::invalid();
+    let site = lowered
+        .module
+        .execution
+        .suspension_call_sites
+        .iter_mut()
+        .find(|site| site.crossing == plan.crossing)
+        .unwrap();
+    site.frontier_commitment =
+        terminal_psi::suspension_frontier_commitment(&lowered.module.identities, plan);
+    let refused = crate::operational::judge(&lowered).unwrap_err();
+    assert_eq!(
+        refused.detail,
+        "a suspension plan is not the live frontier of its call"
+    );
+}
+
+#[test]
+fn borrowed_call_arguments_keep_their_owner_and_incoming_backing_alive_across_suspension() {
+    use terminal_psi::{
+        StructuralAccess, TerminalSuspensionLoanBacking, TerminalSuspensionLoanCapture,
+        TerminalSuspensionLoanResource, TerminalSuspensionPlace, TerminalSuspensionStorage,
+        TerminalSuspensionValueLoans,
+    };
+
+    // 1. Direct local owner lent to a suspending call with no later use in the caller.
+    let local_source = r#"
+public data Cell { mark: u32; }
+public machine wait_mut(cell: @mutable Cell) -> u32 suspends? { cell.mark }
+machine main() -> u32 suspends? {
+    let mutable cell: Cell = Cell { mark: 3u32 };
+    let out: u32 = suspends? wait_mut(@mutable cell);
+    out
+}
+"#;
+    let mut lowered = invocation(local_source).unwrap();
+    let crate::RouteVerdict::Accepted(closure) = crate::judge(Ok(lowered.clone())).unwrap() else {
+        panic!("borrowed local call argument must check and publish");
+    };
+    closure
+        .publish_invocation()
+        .expect("borrowed local call argument plan must pass wire validation");
+    let [plan] = lowered.module.execution.suspension_call_plans.as_slice() else {
+        panic!("one suspension call plan");
+    };
+    let (arg_idx, arg_row) = plan
+        .live_values
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.storage == TerminalSuspensionStorage::CallArgument)
+        .expect("borrowed call argument row");
+    let TerminalSuspensionValueLoans::Retained { links } = arg_row.loans else {
+        panic!("expected retained loan on call argument, got {arg_row:?}");
+    };
+    let [link] = plan.loans.value_links.span_or_empty(links) else {
+        panic!("one call-argument loan");
+    };
+    let loan = plan.loans.occurrences.get(*link);
+    assert_eq!(loan.resource, TerminalSuspensionLoanResource::DirectRoot);
+    assert_eq!(loan.access, StructuralAccess::MutableBorrow);
+    assert!(loan.active_at_call);
+    assert_eq!(
+        loan.capture,
+        TerminalSuspensionLoanCapture::RetainedValue {
+            live_value: arg_idx as u32,
+            path: arena::HandleSpan::empty(),
+        }
+    );
+    let TerminalSuspensionLoanBacking::RetainedOwner {
+        live_value: owner_idx,
+    } = loan.backing
+    else {
+        panic!("expected RetainedOwner backing, got {:?}", loan.backing);
+    };
+    let owner_row = &plan.live_values[owner_idx as usize];
+    assert_eq!(owner_row.storage, TerminalSuspensionStorage::Local);
+    assert_eq!(owner_row.loans, TerminalSuspensionValueLoans::ViewFree);
+    let (
+        TerminalSuspensionPlace::Structural(arg_place),
+        TerminalSuspensionPlace::Structural(owner_place),
+    ) = (&arg_row.place, &owner_row.place)
+    else {
+        panic!("structural places");
+    };
+    assert_eq!(arg_place.place, owner_place.place);
+
+    // Negative twin: dropping the unreferenced local owner row must reject.
+    let plan = &mut lowered.module.execution.suspension_call_plans[0];
+    plan.live_values.remove(owner_idx as usize);
+    plan.live_value_count = plan.live_values.len() as u32;
+    let site = lowered
+        .module
+        .execution
+        .suspension_call_sites
+        .iter_mut()
+        .find(|site| site.crossing == plan.crossing)
+        .unwrap();
+    site.frontier_commitment =
+        terminal_psi::suspension_frontier_commitment(&lowered.module.identities, plan);
+    let refused = crate::operational::judge(&lowered).unwrap_err();
+    assert_eq!(
+        refused.detail,
+        "a suspension plan is not the live frontier of its call"
+    );
+
+    // 2. Reborrowing an incoming borrowed parameter directly into a suspending call with no later use.
+    let relay_source = r#"
+public data Cell { mark: u32; }
+public machine wait_field(mark: @mutable u32) -> u32 suspends? { $mark }
+machine main(cell: @mutable Cell) -> u32 suspends? {
+    let out: u32 = suspends? wait_field(@mutable cell.mark);
+    out
+}
+"#;
+    let lowered = invocation(relay_source).unwrap();
+    let crate::RouteVerdict::Accepted(closure) = crate::judge(Ok(lowered.clone())).unwrap() else {
+        panic!("reborrowed incoming call argument must check and publish");
+    };
+    closure
+        .publish_invocation()
+        .expect("reborrowed incoming call argument plan must pass wire validation");
+    let [plan] = lowered.module.execution.suspension_call_plans.as_slice() else {
+        panic!("one suspension call plan");
+    };
+    let param_row = plan
+        .live_values
+        .iter()
+        .find(|row| row.storage == TerminalSuspensionStorage::Parameter)
+        .expect("incoming parameter row kept alive");
+    let TerminalSuspensionValueLoans::Retained { links: param_links } = param_row.loans else {
+        panic!("expected incoming loan, got {param_row:?}");
+    };
+    let [parent_loan] = plan.loans.value_links.span_or_empty(param_links) else {
+        panic!("one parent loan");
+    };
+    let (arg_idx, arg_row) = plan
+        .live_values
+        .iter()
+        .enumerate()
+        .find(|(_, row)| row.storage == TerminalSuspensionStorage::CallArgument)
+        .expect("call argument row");
+    let TerminalSuspensionValueLoans::Retained { links: arg_links } = arg_row.loans else {
+        panic!("expected reborrow loan on call argument, got {arg_row:?}");
+    };
+    let [arg_loan_handle] = plan.loans.value_links.span_or_empty(arg_links) else {
+        panic!("one call-argument reborrow loan");
+    };
+    let arg_loan = plan.loans.occurrences.get(*arg_loan_handle);
+    assert_eq!(arg_loan.resource, TerminalSuspensionLoanResource::Reborrow);
+    assert_eq!(arg_loan.parent, *parent_loan);
+    assert_eq!(arg_loan.access, StructuralAccess::MutableBorrow);
+    assert!(arg_loan.active_at_call);
+    assert_eq!(
+        arg_loan.capture,
+        TerminalSuspensionLoanCapture::RetainedValue {
+            live_value: arg_idx as u32,
+            path: arena::HandleSpan::empty(),
+        }
+    );
+    assert!(matches!(
+        arg_loan.backing,
+        TerminalSuspensionLoanBacking::IncomingReferent { .. }
+    ));
+}
+
+#[test]
 fn generic_body_with_question_mark_shares_sync_and_async_callbacks() {
     let shared = r#"
         public data Transform = machine(value: u32) -> u32 suspends? terminates?;

@@ -24,17 +24,18 @@ local is defined by its establishing operation's destination even though
 that operation has a Unit result.
 
 What the plan does not resolve yet: the loan lineage of a live value that
-holds a reference or a view after descriptor transport. A direct formation
-and a shared entry borrow of view-free storage retain their known origin.
-Rows awaiting descriptor-flow evidence say
-`Unresolved`. The checker judges loans across the call by its own loan
-analysis, which a suspension does not interrupt (ownership.md: "Suspension
-does not end a loan, restore its parent's access or transfer ownership of its
-referent"); a native realization that needs the lineage has nothing to read
-until it is published.
+holds a reference or a view after descriptor transport (such as a reference
+stored in an aggregate or returned by a call). Direct formations, incoming
+borrows of any access, reborrows from incoming borrows, and borrowed call
+arguments to the suspending call retain their known origin and keep their
+backing in the frontier even without a later caller use.
+Rows awaiting descriptor-flow evidence say `Unresolved`. The checker judges
+loans across the call by its own loan analysis, which a suspension does not
+interrupt (ownership.md: "Suspension does not end a loan, restore its parent's
+access or transfer ownership of its referent").
 */
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::descriptor_results::DescriptorSlotKind;
 use crate::descriptors::row_source::DescriptorRowSource;
@@ -260,27 +261,30 @@ fn loans_of(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LoanOrigin {
+    DirectOwner,
+    IncomingBorrow(StructuralAccess),
+}
+
 struct LoanFormation<'a> {
     operation: OperationId,
     carrier: PlaceId,
     source: &'a StructuralArgument,
     lifetime: crate::descriptor_lifetimes::DescriptorLifetime,
-    direct: bool,
+    origin: Option<LoanOrigin>,
     delegated_from: Vec<(BlockId, u32)>,
 }
 
-fn direct_storage(
+fn loan_origin(
     module: &TerminalModule,
     machine: &TerminalMachine,
     source: &StructuralArgument,
-) -> bool {
-    machine
-        .structural_parameter(source.place)
-        .is_none_or(|param| param.access == StructuralAccess::Owned)
-        && machine
-            .structural_place_type(source.place)
-            .is_some_and(|root| !contains_borrows(module, root))
-        && source.path.iter().all(|segment| {
+) -> Option<LoanOrigin> {
+    if !machine
+        .structural_place_type(source.place)
+        .is_some_and(|root| !contains_borrows(module, root))
+        || !source.path.iter().all(|segment| {
             matches!(
                 segment,
                 StructuralPathSegment::Field(_)
@@ -288,6 +292,21 @@ fn direct_storage(
                     | StructuralPathSegment::FixedIndex(_)
             )
         })
+    {
+        return None;
+    }
+    match machine.structural_parameter(source.place) {
+        None => Some(LoanOrigin::DirectOwner),
+        Some(param) if param.access == StructuralAccess::Owned => Some(LoanOrigin::DirectOwner),
+        Some(param)
+            if machine
+                .signature_structural_parameter(source.place)
+                .is_some() =>
+        {
+            Some(LoanOrigin::IncomingBorrow(param.access))
+        }
+        Some(_) => None,
+    }
 }
 
 /// A later reborrow cannot change an earlier crossing. Record the first
@@ -449,8 +468,8 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                     at,
                     &DescriptorLocation::whole(result.place),
                 );
-                let direct = direct_storage(self.module, self.machine, source);
-                let delegated_from = if direct {
+                let origin = loan_origin(self.module, self.machine, source);
+                let delegated_from = if origin.is_some() {
                     delegation_frontier(self.module, self.machine, &lifetime)
                 } else {
                     Vec::new()
@@ -460,7 +479,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                     carrier: result.place,
                     source,
                     lifetime,
-                    direct,
+                    origin,
                     delegated_from,
                 });
             }
@@ -517,7 +536,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
             {
                 continue;
             }
-            if !formation.direct
+            if formation.origin.is_none()
                 || formation
                     .delegated_from
                     .binary_search_by_key(&at.0, |(block, _)| *block)
@@ -574,6 +593,15 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
         let direct_loans = self.direct_loans((block.id, position as u32), call, &live);
         for (formation, _) in &direct_loans {
             live.insert(Name::Root(formation.source.place));
+        }
+        // Keep the backing of any borrowed call argument live even when the
+        // caller has no later use of it after the suspending call returns.
+        for argument in terminal_psi::call_structural_arguments(&call.kind) {
+            if argument.access != StructuralAccess::Owned
+                && loan_origin(module, machine, argument).is_some()
+            {
+                live.insert(Name::Root(argument.place));
+            }
         }
 
         let scalar_type = |value: ValueId| {
@@ -663,6 +691,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
         let live_value_count = u32::try_from(rows.len())
             .map_err(|_| "a suspension frontier holds more rows than a plan can count")?;
         let mut loans = TerminalSuspensionLoans::default();
+        let mut incoming_loans = BTreeMap::new();
         for (i, row) in rows.iter_mut().enumerate() {
             let (
                 TerminalSuspensionPlace::Structural(argument),
@@ -672,7 +701,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                 continue;
             };
             if row.storage != TerminalSuspensionStorage::Parameter
-                || argument.access != StructuralAccess::SharedBorrow
+                || argument.access == StructuralAccess::Owned
                 || machine
                     .signature_structural_parameter(argument.place)
                     .is_none()
@@ -693,6 +722,7 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
                 active_at_call: true,
                 ..Default::default()
             });
+            incoming_loans.insert(argument.place, (occurrence, argument.clone()));
             row.loans = TerminalSuspensionValueLoans::Retained {
                 links: loans.value_links.insert_many([occurrence]),
             };
@@ -713,35 +743,122 @@ impl<'a, 'r> MachineFrontiers<'a, 'r> {
         let mut last_loan = None;
         for (formation, carrier) in direct_loans {
             let source = formation.source;
-            let backing = locate(&rows, source.place)
-                .ok_or("a suspended reference lost its backing storage")?;
             let descriptor =
                 locate(&rows, carrier).ok_or("a suspended reference lost its descriptor")?;
             let occurrence = match last_loan {
                 Some((id, occurrence)) if id == formation.operation => occurrence,
                 _ => {
                     let source_path = loans.paths.insert_many(source.path.iter().cloned());
-                    let occurrence = loans.occurrences.insert(TerminalSuspensionLoan {
-                        capture: TerminalSuspensionLoanCapture::Reference {
-                            formation: formation.operation,
-                            carrier: formation.carrier,
-                            source: source.place,
-                            source_access: StructuralAccess::Owned,
-                            source_path,
-                        },
-                        backing: TerminalSuspensionLoanBacking::RetainedOwner {
-                            live_value: backing as u32,
-                        },
-                        resource: TerminalSuspensionLoanResource::DirectRoot,
-                        access: source.access,
-                        active_at_call: true,
-                        ..Default::default()
-                    });
+                    let occurrence = match formation.origin {
+                        Some(LoanOrigin::DirectOwner) => {
+                            let backing = locate(&rows, source.place)
+                                .ok_or("a suspended reference lost its backing storage")?;
+                            loans.occurrences.insert(TerminalSuspensionLoan {
+                                capture: TerminalSuspensionLoanCapture::Reference {
+                                    formation: formation.operation,
+                                    carrier: formation.carrier,
+                                    source: source.place,
+                                    source_access: StructuralAccess::Owned,
+                                    source_path,
+                                },
+                                backing: TerminalSuspensionLoanBacking::RetainedOwner {
+                                    live_value: backing as u32,
+                                },
+                                resource: TerminalSuspensionLoanResource::DirectRoot,
+                                access: source.access,
+                                active_at_call: true,
+                                ..Default::default()
+                            })
+                        }
+                        Some(LoanOrigin::IncomingBorrow(source_access)) => {
+                            let (parent, parent_arg) = incoming_loans
+                                .get(&source.place)
+                                .ok_or("a suspended reborrow lost its incoming referent")?;
+                            loans.occurrences.insert(TerminalSuspensionLoan {
+                                capture: TerminalSuspensionLoanCapture::Reference {
+                                    formation: formation.operation,
+                                    carrier: formation.carrier,
+                                    source: source.place,
+                                    source_access,
+                                    source_path,
+                                },
+                                backing: TerminalSuspensionLoanBacking::IncomingReferent {
+                                    argument: parent_arg.clone(),
+                                },
+                                resource: TerminalSuspensionLoanResource::Reborrow,
+                                parent: *parent,
+                                access: source.access,
+                                active_at_call: true,
+                                ..Default::default()
+                            })
+                        }
+                        None => return Err("a suspended reference lost its loan origin"),
+                    };
                     last_loan = Some((formation.operation, occurrence));
                     occurrence
                 }
             };
             rows[descriptor].loans = TerminalSuspensionValueLoans::Retained {
+                links: loans.value_links.insert_many([occurrence]),
+            };
+        }
+        for i in 0..rows.len() {
+            if rows[i].storage != TerminalSuspensionStorage::CallArgument {
+                continue;
+            }
+            let (
+                TerminalSuspensionPlace::Structural(argument),
+                TerminalSuspensionValueType::Structural(ty),
+            ) = (&rows[i].place, rows[i].value_type)
+            else {
+                continue;
+            };
+            if argument.access == StructuralAccess::Owned || contains_borrows(module, ty) {
+                continue;
+            }
+            let Some(origin) = loan_origin(module, machine, argument) else {
+                continue;
+            };
+            let loan = match origin {
+                LoanOrigin::DirectOwner => {
+                    let backing = locate(&rows, argument.place)
+                        .ok_or("a suspended call argument lost its backing storage")?;
+                    TerminalSuspensionLoan {
+                        capture: TerminalSuspensionLoanCapture::RetainedValue {
+                            live_value: i as u32,
+                            path: Default::default(),
+                        },
+                        backing: TerminalSuspensionLoanBacking::RetainedOwner {
+                            live_value: backing as u32,
+                        },
+                        resource: TerminalSuspensionLoanResource::DirectRoot,
+                        access: argument.access,
+                        active_at_call: true,
+                        ..Default::default()
+                    }
+                }
+                LoanOrigin::IncomingBorrow(_) => {
+                    let (parent, parent_arg) = incoming_loans
+                        .get(&argument.place)
+                        .ok_or("a suspended call argument reborrow lost its incoming referent")?;
+                    TerminalSuspensionLoan {
+                        capture: TerminalSuspensionLoanCapture::RetainedValue {
+                            live_value: i as u32,
+                            path: Default::default(),
+                        },
+                        backing: TerminalSuspensionLoanBacking::IncomingReferent {
+                            argument: parent_arg.clone(),
+                        },
+                        resource: TerminalSuspensionLoanResource::Reborrow,
+                        parent: *parent,
+                        access: argument.access,
+                        active_at_call: true,
+                        ..Default::default()
+                    }
+                }
+            };
+            let occurrence = loans.occurrences.insert(loan);
+            rows[i].loans = TerminalSuspensionValueLoans::Retained {
                 links: loans.value_links.insert_many([occurrence]),
             };
         }
