@@ -21,6 +21,21 @@ impl<'t> Program<'t> {
                 self.required_machine(id, implementation, "generic witness implementation")?;
             self.scope = self.generic_scope(id, machine)?;
             self.retain_rigid_scope();
+            let mut source = (*self.source_scope).clone();
+            source.rigid_parameters.extend(
+                self.typed
+                    .machine_type_parameters(machine)
+                    .iter()
+                    .filter_map(|parameter| {
+                        matches!(
+                            parameter.kind,
+                            crate::source_state::data::TypeParameterKind::Const { .. }
+                                | crate::source_state::data::TypeParameterKind::Value { .. }
+                        )
+                        .then_some(parameter.symbol)
+                    }),
+            );
+            self.source_scope = std::sync::Arc::new(source);
         }
         let mut declared = self.declared_requirement(id, declaring_trait, requirement)?;
         // An owning body's unique map is also the witness's application.
@@ -92,7 +107,16 @@ impl<'t> Program<'t> {
                     program.witnessed_signature(declared, arguments, expected)
                 })
             } else {
-                program.witnessed_signature(declared, arguments, expected)
+                let sources = if !arguments.is_empty()
+                    && let Some(machine) = program.typed.machine_by_symbol(implementation)
+                {
+                    program.conformer_value_bindings(id, machine, declared)?.1
+                } else {
+                    Vec::new()
+                };
+                program.with_conformer_source_scope(sources, |program| {
+                    program.witnessed_signature(declared, arguments, expected)
+                })
             }
         });
         self.signature_view_owner = outer;

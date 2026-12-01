@@ -15,15 +15,27 @@ impl Program<'_> {
         self.array_storage_matches_by(actual, expected, length_matches, |a, b| a == b)
     }
 
-    /// Compare successive array dimensions, then compare the storage at their leaf.
+    /// Compare successive array dimensions (and records containing them), then
+    /// compare the storage at their leaf.
     pub(in crate::read) fn array_storage_matches_by(
         &self,
-        mut actual: StructuralTypeId,
-        mut expected: StructuralTypeId,
+        actual: StructuralTypeId,
+        expected: StructuralTypeId,
         length_matches: impl Fn(&ArrayExtent, &ArrayExtent) -> bool,
         leaf_matches: impl Fn(StructuralTypeId, StructuralTypeId) -> bool,
     ) -> bool {
-        for _ in 0..=self.records.len() {
+        self.array_storage_matches_depth(actual, expected, &length_matches, &leaf_matches, 0)
+    }
+
+    fn array_storage_matches_depth(
+        &self,
+        mut actual: StructuralTypeId,
+        mut expected: StructuralTypeId,
+        length_matches: &impl Fn(&ArrayExtent, &ArrayExtent) -> bool,
+        leaf_matches: &impl Fn(StructuralTypeId, StructuralTypeId) -> bool,
+        depth: usize,
+    ) -> bool {
+        for step in depth..=self.records.len() {
             if leaf_matches(actual, expected) {
                 return true;
             }
@@ -31,34 +43,79 @@ impl Program<'_> {
             else {
                 return false;
             };
-            let (
-                StorageShape::FixedArray {
-                    element: actual_element,
-                    qualification: actual_qualification,
-                    length: actual_length,
-                },
-                StorageShape::FixedArray {
-                    element: expected_element,
-                    qualification: expected_qualification,
-                    length: expected_length,
-                },
-            ) = (&left.shape, &right.shape)
-            else {
-                return false;
-            };
-            if actual_qualification != expected_qualification
-                || left.multiplicity != right.multiplicity
-                || !left.requires.is_empty()
-                || !right.requires.is_empty()
-                || left.cleanup.is_some()
-                || right.cleanup.is_some()
-                || (actual_length != expected_length
-                    && !length_matches(actual_length, expected_length))
-            {
-                return false;
+            match (&left.shape, &right.shape) {
+                (
+                    StorageShape::FixedArray {
+                        element: actual_element,
+                        qualification: actual_qualification,
+                        length: actual_length,
+                    },
+                    StorageShape::FixedArray {
+                        element: expected_element,
+                        qualification: expected_qualification,
+                        length: expected_length,
+                    },
+                ) => {
+                    if actual_qualification != expected_qualification
+                        || left.multiplicity != right.multiplicity
+                        || !left.requires.is_empty()
+                        || !right.requires.is_empty()
+                        || left.cleanup.is_some()
+                        || right.cleanup.is_some()
+                        || (actual_length != expected_length
+                            && !length_matches(actual_length, expected_length))
+                    {
+                        return false;
+                    }
+                    actual = *actual_element;
+                    expected = *expected_element;
+                }
+                (StorageShape::Record(actual_fields), StorageShape::Record(expected_fields)) => {
+                    let same_declaration = self
+                        .record_sources
+                        .get(actual)
+                        .zip(self.record_sources.get(expected))
+                        .is_some_and(|(a, e)| {
+                            a.declaration.is_valid() && a.declaration == e.declaration
+                        });
+                    if !same_declaration
+                        || left.multiplicity != right.multiplicity
+                        || !left.requires.is_empty()
+                        || !right.requires.is_empty()
+                        || left.cleanup.is_some()
+                        || right.cleanup.is_some()
+                        || left.authored_layout != right.authored_layout
+                        || left.has_erased_lifetimes != right.has_erased_lifetimes
+                        || left.erased != right.erased
+                        || actual_fields.len() != expected_fields.len()
+                    {
+                        return false;
+                    }
+                    return actual_fields.iter().zip(expected_fields).all(|(af, ef)| {
+                        if af.identity != ef.identity || af.byte_predicates != ef.byte_predicates {
+                            return false;
+                        }
+                        if af.value_type == ef.value_type {
+                            return true;
+                        }
+                        match (af.value_type, ef.value_type) {
+                            (
+                                ValueType::Record(a_st, a_qual, a_reg),
+                                ValueType::Record(e_st, e_qual, e_reg),
+                            ) if a_qual == e_qual && a_reg == e_reg => self
+                                .array_storage_matches_depth(
+                                    a_st,
+                                    e_st,
+                                    length_matches,
+                                    leaf_matches,
+                                    step + 1,
+                                ),
+                            _ => false,
+                        }
+                    });
+                }
+                _ => return false,
             }
-            actual = *actual_element;
-            expected = *expected_element;
         }
         false
     }

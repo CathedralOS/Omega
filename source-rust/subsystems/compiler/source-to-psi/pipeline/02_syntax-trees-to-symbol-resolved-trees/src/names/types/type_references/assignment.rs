@@ -707,7 +707,8 @@ pub(in crate::names) fn assign_trait_implementation_argument_symbols(
         .iter_mut()
         .zip(parameters)
     {
-        if symbols.get(parameter).kind != SymbolKind::ConformanceParameter {
+        let kind = symbols.get(parameter).kind;
+        if kind != SymbolKind::ConformanceParameter && kind != SymbolKind::TypeParameter {
             continue;
         }
         let (selected, name) = match argument {
@@ -717,11 +718,17 @@ pub(in crate::names) fn assign_trait_implementation_argument_symbols(
             }
             _ => continue,
         };
-        *selected = local_type_parameters
+        if kind == SymbolKind::TypeParameter && selected.is_valid() {
+            continue;
+        }
+        let resolved = local_type_parameters
             .iter()
             .find(|parameter| parameter.name.as_str() == name.as_str())
             .map(|parameter| parameter.symbol)
             .unwrap_or_else(|| top_level_symbol_for_source(symbols, SymbolKind::Conformance, name));
+        if kind == SymbolKind::ConformanceParameter || resolved.is_valid() {
+            *selected = resolved;
+        }
     }
 }
 
@@ -1233,6 +1240,13 @@ pub(crate) fn bind_service_application_arguments(
             &local,
             arguments,
         );
+        assign_trait_implementation_argument_symbols(
+            &program.symbols,
+            actuals,
+            &local,
+            target,
+            arguments,
+        );
         super::value_expressions::assign_type_argument_value_expression_symbols(
             &program.symbols,
             &scope,
@@ -1303,7 +1317,19 @@ pub(in crate::names) fn resolve_value_in_type_symbol(
             parameter.name.as_str() == name.as_str() && introduces_value(&parameter.kind)
         })
         .map(|parameter| parameter.symbol)
-        .unwrap_or_else(|| top_level_symbol_for_source(symbols, SymbolKind::Const, name))
+        .unwrap_or_else(|| {
+            symbols
+                .find_top_level_by_name_and_kinds_from_source(
+                    name.as_str(),
+                    &[
+                        SymbolKind::Const,
+                        SymbolKind::Conformance,
+                        SymbolKind::Machine,
+                    ],
+                    name.source_span(),
+                )
+                .unwrap_or_else(SymbolHandle::invalid)
+        })
 }
 
 pub(in crate::names) fn introduces_value(kind: &TypeParameterKind) -> bool {

@@ -88,6 +88,8 @@ impl<'program> Program<'program> {
             matches!(
                 parameter.kind,
                 TypeParameterKind::Type
+                    | TypeParameterKind::Const { .. }
+                    | TypeParameterKind::Value { .. }
                     | TypeParameterKind::Machine { .. }
                     | TypeParameterKind::Implementation
             )
@@ -105,6 +107,21 @@ impl<'program> Program<'program> {
         let mut bindings = Vec::new();
         let mut sources = Vec::new();
         for (public, private) in parameters.iter().zip(member_parameters.iter()) {
+            if matches!(
+                public.kind,
+                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+            ) {
+                if matches!(
+                    private.kind,
+                    TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+                ) && let Some(reference) = typed
+                    .type_reference_table
+                    .find_named_type_reference(private.symbol)
+                {
+                    sources.push((public.symbol, reference));
+                }
+                continue;
+            }
             if public.kind != TypeParameterKind::Type {
                 continue;
             }

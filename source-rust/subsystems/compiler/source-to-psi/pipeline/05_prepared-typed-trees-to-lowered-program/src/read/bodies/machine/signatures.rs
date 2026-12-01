@@ -90,7 +90,9 @@ impl<'t> Program<'t> {
             ));
         }
         self.read_theorem_parameters(id, machine)?;
-        if matches!(reading, Reading::GenericEntry | Reading::Alternative(_)) {
+        if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
+            || (self.rigid && matches!(reading, Reading::Implementation))
+        {
             // Definition arguments belong to this preceding scope. Keep their
             // const binders and carrier-family type binders here before adding
             // any definition frame; actual scalar input identities are still
@@ -215,7 +217,9 @@ impl<'t> Program<'t> {
                 synthetic_width_values.push(width_value);
             }
         }
-        if matches!(reading, Reading::GenericEntry | Reading::Alternative(_)) {
+        if matches!(reading, Reading::GenericEntry | Reading::Alternative(_))
+            || (self.rigid && matches!(reading, Reading::Implementation))
+        {
             // Equality does not establish the formation of either operand.
             // Read each definition through ordinary storage/type formation
             // before its identity can simplify the written requirement.
@@ -368,13 +372,15 @@ impl<'t> Program<'t> {
             || matches!(reading, Reading::Applied(_)) && self.unapplied_map_body(symbol))
             && let Some((owner, requirement)) = self.conformer_requirement(id, machine)?
         {
-            let arguments = self.conformer_value_arguments(id, machine, requirement)?;
+            let (arguments, sources) = self.conformer_value_bindings(id, machine, requirement)?;
             // The requirement's clauses name the rows of this member's
             // implementation, as the member's own clauses do.
             let (routed, routed_names) =
                 self.with_member_conformance(machine.symbol, |program| {
                     program.with_boundary_provider_requirement(requirement.symbol, |program| {
-                        program.requirement_signature(id, requirement, &arguments)
+                        program.with_conformer_source_scope(sources, |program| {
+                            program.requirement_signature(id, requirement, &arguments)
+                        })
                     })
                 })?;
             self.same_conformer_shape(id, &signature, &routed, machine.symbol)?;

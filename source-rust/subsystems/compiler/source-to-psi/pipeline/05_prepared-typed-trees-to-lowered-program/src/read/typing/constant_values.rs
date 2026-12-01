@@ -421,6 +421,32 @@ impl Program<'_> {
                 materialized.result,
                 Some(ValueType::Scalar(ScalarType::Callable(_), _))
             ),
+            (
+                DecodedCanonicalConstValue::StaticCallable { .. },
+                ExpressionKind::Record { fields, .. },
+            ) => {
+                let Some(ValueType::Record(structural_type, _, _)) = materialized.result else {
+                    return Ok(false);
+                };
+                let is_finite_family =
+                    self.record_sources
+                        .get(structural_type)
+                        .is_some_and(|source| {
+                            self.typed
+                                .finite_family_tables
+                                .record_fields(source.declaration)
+                                .is_some()
+                        });
+                is_finite_family
+                    && !fields.is_empty()
+                    && fields.iter().all(|(_, field)| {
+                        matches!(field.kind, ExpressionKind::MachineValue { .. })
+                            && matches!(
+                                field.result,
+                                Some(ValueType::Scalar(ScalarType::Callable(_), _))
+                            )
+                    })
+            }
             (DecodedCanonicalConstValue::Boolean(value), ExpressionKind::Boolean(current)) => {
                 *value == *current
             }

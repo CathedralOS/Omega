@@ -148,6 +148,9 @@ pub(crate) fn prepare_selected(
     for (holder, site) in type_expressions::call_sites(program) {
         prepare_site(program, holder, site, &mut generated, &mut captures, true)?;
     }
+    for (holder, site) in sites::const_finite_family_sites(program) {
+        prepare_site(program, holder, site, &mut generated, &mut captures, false)?;
+    }
     // A generated machine is appended to the machines and read in its turn.
     let mut selected_methods = provider_methods::SelectedMethods::new(program, &selected_providers);
     let mut position = 0;

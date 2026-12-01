@@ -290,6 +290,140 @@ fn static_callable(
     })
 }
 
+/// Synthetic `$finite_family_<N>` descriptor records lower a finite-family
+/// callable into one specialized row per tuple in the family's declared roster.
+fn is_finite_family_descriptor_record(
+    program: &TerminalProgram<'_>,
+    type_name: &str,
+    fields: &[StructuralFieldDeclaration],
+) -> bool {
+    let tail = type_name
+        .rsplit("::")
+        .next()
+        .unwrap_or(type_name)
+        .trim_end_matches([')', '\\']);
+    let Some(suffix) = tail.strip_prefix("$finite_family_") else {
+        return false;
+    };
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return false;
+    }
+    let relevant: Vec<_> = fields.iter().filter(|f| !f.relevance.is_erased()).collect();
+    !relevant.is_empty()
+        && relevant.iter().all(|field| {
+            let is_callable = match field.field_type {
+                StructuralFieldType::Scalar(ScalarType::Callable(_)) => true,
+                StructuralFieldType::Structural(child) => {
+                    program.structural_type(child).is_some_and(|decl| {
+                        matches!(
+                            decl.shape,
+                            StructuralTypeShape::PrimitiveScalar(ScalarType::Callable(_))
+                        )
+                    })
+                }
+                _ => false,
+            };
+            is_callable
+                && label(program, field.identity).is_ok_and(|name| {
+                    let field_tail = name
+                        .rsplit("::")
+                        .next()
+                        .unwrap_or(name)
+                        .trim_end_matches([')', '\\']);
+                    field_tail.strip_prefix("row_").is_some_and(|digits| {
+                        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
+                    })
+                })
+        })
+}
+
+/// Project a `$finite_family_<N>` descriptor record back to the single uncaptured
+/// template machine family whose specializations populate every row.
+fn read_finite_family_callable(
+    instance: &TerminalInstance<'_, '_>,
+    root: TerminalObservationRoot,
+    fields: &[StructuralFieldDeclaration],
+    path: &mut Vec<Path>,
+) -> Result<BuildTimeValue, String> {
+    let program = instance.program();
+    let module = program.module();
+    let mut selected: Option<(String, String, Option<String>)> = None;
+    for field in fields {
+        if field.relevance.is_erased() {
+            continue;
+        }
+        path.push(Path::Field(field.id));
+        let observed = instance.observe_storage(root, path);
+        path.pop();
+        let observed = observed.map_err(|error| {
+            format!(
+                "Terminal finite-family result field {}: {error:?}",
+                label(program, field.identity).unwrap_or("?")
+            )
+        })?;
+        let TerminalStorageObservationValue::Storage(TerminalStorageContents::Scalar {
+            value:
+                TerminalScalarValue::Callable {
+                    contract,
+                    descriptor,
+                },
+            ..
+        }) = observed
+        else {
+            return Err("Terminal finite-family result row is not a callable descriptor".into());
+        };
+        let descriptor = module
+            .execution
+            .callables
+            .descriptor(descriptor)
+            .filter(|row| row.contract == contract)
+            .ok_or("Terminal finite-family result row has no descriptor for its contract")?;
+        let requirement = descriptor
+            .origin
+            .requirement
+            .map(|id| label(program, id).map(str::to_owned))
+            .transpose()?;
+        let declaration = module
+            .machine(descriptor.machine)
+            .and_then(|machine| machine.declaration.as_ref())
+            .ok_or("Terminal finite-family result row selects a machine without its declaration")?;
+        let Some(specialization) = declaration.specialization.as_ref() else {
+            return Err(
+                "Terminal finite-family result row is not a specialized family member".into(),
+            );
+        };
+        if specialization.capture.is_some() {
+            return Err(
+                "Terminal finite-family result captures outer state and cannot be a constant"
+                    .into(),
+            );
+        }
+        let row_identity = (
+            label(program, specialization.template.identity())?.to_owned(),
+            label(program, specialization.template_callable)?.to_owned(),
+            requirement,
+        );
+        match &selected {
+            None => selected = Some(row_identity),
+            Some(existing) if *existing == row_identity => {}
+            Some(_) => {
+                return Err(
+                    "Terminal finite-family result rows select different template declarations"
+                        .into(),
+                );
+            }
+        }
+    }
+    let Some((owner, callable, requirement)) = selected else {
+        return Err("Terminal finite-family result has no rows".into());
+    };
+    Ok(BuildTimeValue::StaticCallable {
+        owner,
+        callable,
+        requirement,
+    })
+}
+
 /// Convert a returned scalar to the compiler's value vocabulary.
 pub fn scalar_result(
     program: &TerminalProgram<'_>,
@@ -436,10 +570,16 @@ fn read_structural(
             }
             Ok(value.clone())
         }
-        StructuralTypeShape::Record { fields, .. } => Ok(BuildTimeValue::Struct {
-            type_name: label(program, declaration.identity)?.to_owned(),
-            fields: read_fields(instance, root, fields, path, opaque_inputs)?,
-        }),
+        StructuralTypeShape::Record { fields, .. } => {
+            let type_name = label(program, declaration.identity)?;
+            if is_finite_family_descriptor_record(program, type_name, fields) {
+                return read_finite_family_callable(instance, root, fields, path);
+            }
+            Ok(BuildTimeValue::Struct {
+                type_name: type_name.to_owned(),
+                fields: read_fields(instance, root, fields, path, opaque_inputs)?,
+            })
+        }
         StructuralTypeShape::Sum { cases } => {
             let observed = instance
                 .observe_storage(root, path)

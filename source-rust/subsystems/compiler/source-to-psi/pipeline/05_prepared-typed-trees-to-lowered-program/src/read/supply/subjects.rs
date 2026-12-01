@@ -1782,10 +1782,40 @@ fn served_trait_parameters(
                     | crate::source_state::data::MachineParameterContract::Structural(_),
             } => {}
             TypeParameterKind::Const { type_reference }
+            | TypeParameterKind::Value { type_reference }
                 if crate::source_state::canonical_const_carrier_is_supported(
                     typed,
                     type_reference,
-                ) => {}
+                ) || {
+                    use crate::source_state::types::TypeReferenceNode;
+                    let base = typed
+                        .type_reference_table
+                        .unconstrained_type_reference(type_reference);
+                    let is_trait_or_callable_alias = |symbol: SymbolHandle| {
+                        typed.trait_definition_by_symbol(symbol).is_some()
+                            || typed.type_aliases().iter().any(|alias| {
+                                alias.symbol == symbol
+                                    && matches!(
+                                        typed.type_reference_table.type_reference(
+                                            typed
+                                                .type_reference_table
+                                                .unconstrained_type_reference(alias.expansion)
+                                        ),
+                                        TypeReferenceNode::Callable { .. }
+                                    )
+                            })
+                    };
+                    match typed.type_reference_table.type_reference(base) {
+                        TypeReferenceNode::Callable { .. } => true,
+                        TypeReferenceNode::Named { symbol, .. } => {
+                            is_trait_or_callable_alias(*symbol)
+                        }
+                        TypeReferenceNode::Generic { base_symbol, .. } => {
+                            is_trait_or_callable_alias(*base_symbol)
+                        }
+                        _ => false,
+                    }
+                } => {}
             TypeParameterKind::Proposition { .. } => {}
             TypeParameterKind::Implementation => {
                 implementations += 1;

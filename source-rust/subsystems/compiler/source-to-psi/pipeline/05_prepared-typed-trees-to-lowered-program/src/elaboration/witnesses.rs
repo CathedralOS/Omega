@@ -207,6 +207,7 @@ fn witness_call(
         terminal_check_tables::row(&program.signatures, entry, entry, Construct::Machine)?.clone();
     let mut supplied =
         terminal_check_tables::row(&program.signatures, callee, entry, Construct::Machine)?.clone();
+    program.record_witness_nominal_call(entry, callee, &required, &supplied)?;
     program.apply_forwarded_array_lengths(entry, callee, &required, &mut supplied);
     let supplied_machine = program
         .symbols

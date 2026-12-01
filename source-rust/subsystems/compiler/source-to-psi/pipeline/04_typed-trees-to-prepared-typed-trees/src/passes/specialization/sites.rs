@@ -239,6 +239,32 @@ pub(super) struct StaticCallFields<'a> {
     pub(super) application: StaticMachineApplicationHandle,
 }
 
+/// Collect finite-family `MachineValue`s in constant declarations' initializers
+/// so `const CHOSEN: FamilyRow = Selected::row;` specializes and lowers
+/// alongside machine bodies.
+pub(super) fn const_finite_family_sites(program: &TypedTrees) -> Vec<(SymbolHandle, Site)> {
+    let mut sites = Vec::new();
+    for constant in program.const_declarations() {
+        for root in [
+            constant.authored_initializer,
+            constant.materialized_initializer,
+            constant.evaluation_expression,
+        ] {
+            if !root.is_valid() {
+                continue;
+            }
+            program.subtree_for_each(root, SubtreeEdges::default(), |handle, node| {
+                if let ExpressionNode::MachineValue(value) = node
+                    && is_finite_family_machine_value(program, value.type_reference)
+                {
+                    sites.push((constant.symbol, Site::MachineValue(handle)));
+                }
+            });
+        }
+    }
+    sites
+}
+
 /// Every call written in the bodies of the machine at `position`.
 pub(super) fn call_sites(program: &TypedTrees, position: usize) -> Vec<Site> {
     let machine = &program.machines()[position];

@@ -102,7 +102,19 @@ impl<'t> Program<'t> {
         // Reading that metadata must preserve the executable closure's scope;
         // a standalone generic check form owns its binders in generic_trait.
         let outer = std::mem::replace(&mut self.scope, scope.values);
-        let outer_source = std::mem::replace(&mut self.source_scope, scope.source);
+        let source_scope = if binders.is_empty() {
+            scope.source
+        } else {
+            let mut source = (*scope.source).clone();
+            source.rigid_parameters.extend(
+                binders
+                    .iter()
+                    .filter(|binder| binder.symbol.is_valid())
+                    .map(|binder| binder.symbol),
+            );
+            std::sync::Arc::new(source)
+        };
+        let outer_source = std::mem::replace(&mut self.source_scope, source_scope);
         let declared = if abstract_schema {
             Declarer::Schema {
                 declares_no_crash_route: signature.contract_axes.declares_no_crash_route(),
@@ -358,11 +370,36 @@ impl<'t> Program<'t> {
         }
         // A rigid reading keeps each `const` binder as this machine's input,
         // so a formal sized by one (`items: @[u8; Count]`) names that input.
-        let inputs = if rigid.is_empty() {
+        let mut inputs = if rigid.is_empty() {
             Vec::new()
         } else {
             self.requirement_const_inputs(id, requirement)?
         };
+        if !inputs.is_empty() {
+            let mut aliases = Vec::new();
+            for input in &inputs {
+                if let Some(argument) = self.source_scope.argument_for_parameter(input.symbol)
+                    && let Ok(supplied) = argument
+                        .scope
+                        .supplied_type_reference(self.typed, argument.reference)
+                    && let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } =
+                        self.typed
+                            .type_reference_table
+                            .type_reference(supplied.reference)
+                    && *symbol != input.symbol
+                {
+                    let mut aliased = *input;
+                    aliased.symbol = *symbol;
+                    aliases.push(aliased);
+                }
+            }
+            if !aliases.is_empty() {
+                inputs.extend(aliases);
+                inputs.sort_unstable_by_key(|binding| {
+                    (binding.symbol.arena_index(), binding.symbol.generation())
+                });
+            }
+        }
         // A free machine owns its effects and application. Its entry owns the
         // reserved result in its clauses, just as for a machine with a body.
         let clause_owner = match self.typed.machine_by_symbol(requirement.symbol) {
@@ -375,6 +412,21 @@ impl<'t> Program<'t> {
             _ => requirement.symbol,
         };
         let outer = std::mem::replace(&mut self.const_scope, inputs);
+        let outer_source = if rigid.is_empty() {
+            None
+        } else {
+            let mut source = (*self.source_scope).clone();
+            source.rigid_parameters.extend(
+                rigid
+                    .iter()
+                    .filter(|binder| binder.symbol.is_valid())
+                    .map(|binder| binder.symbol),
+            );
+            Some(std::mem::replace(
+                &mut self.source_scope,
+                std::sync::Arc::new(source),
+            ))
+        };
         let read = self.contract(
             id,
             clause_owner,
@@ -385,6 +437,9 @@ impl<'t> Program<'t> {
             &rigid,
             &bound,
         );
+        if let Some(outer_source) = outer_source {
+            self.source_scope = outer_source;
+        }
         self.const_scope = outer;
         let (signature, mut names) = read?;
         names.machine = requirement.name.as_str().to_owned();

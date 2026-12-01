@@ -48,14 +48,29 @@ fn has_calling_interface(
     let Some([parameter]) = program.trait_type_parameters(calling).as_array() else {
         return false;
     };
-    let [bound] = calling.conformance_bounds.as_slice() else {
-        return false;
+    let valid_policy_binder = match parameter.kind {
+        TypeParameterKind::Implementation => matches!(
+            calling.conformance_bounds.as_slice(),
+            [bound]
+                if bound.binder == parameter.symbol
+                    && bound.trait_symbol == policy.symbol
+                    && bound.lifetime_arguments.is_empty()
+                    && bound.arguments.is_empty()
+        ),
+        TypeParameterKind::Const { type_reference } => {
+            calling.conformance_bounds.is_empty()
+                && matches!(
+                    program.type_reference_table.type_reference(
+                        program
+                            .type_reference_table
+                            .unconstrained_type_reference(type_reference)
+                    ),
+                    TypeReferenceNode::Named { symbol, .. } if *symbol == policy.symbol
+                )
+        }
+        _ => false,
     };
-    if parameter.kind != TypeParameterKind::Implementation
-        || bound.binder != parameter.symbol
-        || bound.trait_symbol != policy.symbol
-        || !bound.lifetime_arguments.is_empty()
-        || !bound.arguments.is_empty()
+    if !valid_policy_binder
         || !program.trait_machine_signatures(calling).is_empty()
         || !program.trait_type_parameters(policy).is_empty()
     {
