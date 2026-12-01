@@ -65,4 +65,15 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-None.
+### 1. Foreign shared-library exports and relocatable static data (`foreign-shared-library-exports`)
+
+- **Customer / use case:** Building foreign-facing C-ABI shared libraries (Windows `.dll`, Linux `.so`, macOS `.dylib`) such as CLAP and VST3 audio plugins in plain Omega, replacing the temporary `#7724` `OMEGA_WINDOWS_DLL` / `clap_entry` shortcut in `image-pe`.
+- **Contracts checked and found silent:**
+  - [wiki/spec/build/declarations.md](wiki/spec/build/declarations.md) (`BuildProduct` covers `Package`, `Application`, `Workspace`, `InterpretedBuild`, not a foreign-facing shared library).
+  - [wiki/spec/build/provider_selection.md](wiki/spec/build/provider_selection.md#independent-library-exports-and-owned-providers) and [wiki/spec/build/component_publication.md](wiki/spec/build/component_publication.md) (`Build::export_provider` covers Omega-to-Omega component slots, not named C-ABI function/data exports).
+  - [wiki/spec/build/foreign_bindings.md](wiki/spec/build/foreign_bindings.md) (covers inbound foreign imports and function tables, not outbound foreign symbol exports).
+  - [wiki/spec/build/external_roots.md](wiki/spec/build/external_roots.md) and [wiki/spec/language/constants.md](wiki/spec/language/constants.md) (do not specify authored relocatable immutable static records containing function pointers or process-lifetime mutable static storage for foreign-loaded libraries).
+- **Decisions needed:**
+  1. **Build surface:** Should foreign shared-library exports use a new `BuildProduct::SharedLibrary { name }` plus `Build::export_native::<Decl>(plan, target, "symbol")`, or extend `BuildProduct::Package` / `Build::export_provider` with an explicit foreign-ABI export mode?
+  2. **Source surface for static data:** How should Omega declare (a) relocatable immutable static records with closed C layout containing function/data pointers (e.g. `clap_entry`), and (b) process-lifetime mutable static storage in `.data`/`.bss` that satisfies [concurrency.md](wiki/spec/language/concurrency.md) when entered from foreign-managed threads?
+- **Design draft:** [wiki/drafts/designs/foreign_shared_library_exports.md](wiki/drafts/designs/foreign_shared_library_exports.md)
