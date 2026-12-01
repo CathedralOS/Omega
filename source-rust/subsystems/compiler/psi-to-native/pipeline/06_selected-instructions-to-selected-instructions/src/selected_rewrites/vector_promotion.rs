@@ -24,8 +24,8 @@ use selected_instructions::{
     FrameStorageSlotId, LocalStorageSlotId, SelectedBlock, SelectedBlockId, SelectedBlocks,
     SelectedConstraintKeys, SelectedFunction, SelectedInstruction, SelectedInstructionId,
     SelectedInstructionKind, SelectedInstructionProvenance, SelectedMemoryAccessRole,
-    SelectedOperand, SelectedTerminator, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
-    terminator_instruction, terminator_successors,
+    SelectedOperand, SelectedTerminator, SelectedValueTransport, VirtualRegister,
+    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_successors,
 };
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarType};
 use std::collections::{HashMap, HashSet};
@@ -110,6 +110,23 @@ struct PackedRegKeys {
     sub_f32x4_reg: Option<RegisterConstraintKey>,
     mul_f32x4_reg: Option<RegisterConstraintKey>,
     fma_f32x4_reg: Option<RegisterConstraintKey>,
+    abs_diff_i16x8_reg: Option<RegisterConstraintKey>,
+    bit_select_i16x8_reg: Option<RegisterConstraintKey>,
+    mul_i16x8_reg: Option<RegisterConstraintKey>,
+    tbl_u8x16_reg: Option<RegisterConstraintKey>,
+    bit_or_u8x16_reg: Option<RegisterConstraintKey>,
+    mul_i32x4_reg: Option<RegisterConstraintKey>,
+    shift_right_i32x4_reg: Option<RegisterConstraintKey>,
+    widen_i16x4_to_i32x4_reg: Option<RegisterConstraintKey>,
+    narrow_i32x4_to_i16x4_reg: Option<RegisterConstraintKey>,
+    sub_i32x4_reg: Option<RegisterConstraintKey>,
+    pack_i32x4_pair_to_i16x8_reg: Option<RegisterConstraintKey>,
+    narrow_pair_i16x8_to_u8x16_reg: Option<RegisterConstraintKey>,
+    widen_dup_u8x4_to_i16x8_reg: Option<RegisterConstraintKey>,
+    rounding_shift_right_i32x4_reg: Option<RegisterConstraintKey>,
+    widen_low_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
+    widen_high_i16x8_to_i32x4_reg: Option<RegisterConstraintKey>,
+    interleave_rg_b_to_rgba32_reg: Option<RegisterConstraintKey>,
 }
 
 impl PackedRegKeys {
@@ -148,6 +165,23 @@ impl PackedRegKeys {
             sub_f32x4_reg: keys.packed_sub_f32x4_reg,
             mul_f32x4_reg: keys.packed_mul_f32x4_reg,
             fma_f32x4_reg: keys.packed_fma_f32x4_reg,
+            abs_diff_i16x8_reg: keys.packed_abs_diff_i16x8_reg,
+            bit_select_i16x8_reg: keys.packed_bit_select_i16x8_reg,
+            mul_i16x8_reg: keys.packed_mul_i16x8_reg,
+            tbl_u8x16_reg: keys.packed_tbl_u8x16_reg,
+            bit_or_u8x16_reg: keys.packed_bit_or_u8x16_reg,
+            mul_i32x4_reg: keys.packed_mul_i32x4_reg,
+            shift_right_i32x4_reg: keys.packed_shift_right_i32x4_reg,
+            widen_i16x4_to_i32x4_reg: keys.packed_widen_i16x4_to_i32x4_reg,
+            narrow_i32x4_to_i16x4_reg: keys.packed_narrow_i32x4_to_i16x4_saturating_reg,
+            sub_i32x4_reg: keys.packed_sub_i32x4_reg,
+            pack_i32x4_pair_to_i16x8_reg: keys.packed_pack_i32x4_pair_to_i16x8_saturating_reg,
+            narrow_pair_i16x8_to_u8x16_reg: keys.packed_narrow_pair_i16x8_to_u8x16_saturating_reg,
+            widen_dup_u8x4_to_i16x8_reg: keys.packed_widen_dup_u8x4_to_i16x8_reg,
+            rounding_shift_right_i32x4_reg: keys.packed_rounding_shift_right_i32x4_reg,
+            widen_low_i16x8_to_i32x4_reg: keys.packed_widen_low_i16x8_to_i32x4_reg,
+            widen_high_i16x8_to_i32x4_reg: keys.packed_widen_high_i16x8_to_i32x4_reg,
+            interleave_rg_b_to_rgba32_reg: keys.packed_interleave_rg_b_to_rgba32_reg,
         };
         for key in [
             out.load_128,
@@ -271,7 +305,15 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
         | SelectedInstructionKind::PackedClmulStepU64x2
         | SelectedInstructionKind::PackedAddF32x4
         | SelectedInstructionKind::PackedSubF32x4
-        | SelectedInstructionKind::PackedMulF32x4 => Some(PackedOpSpec {
+        | SelectedInstructionKind::PackedMulF32x4
+        | SelectedInstructionKind::PackedAbsDiffI16x8
+        | SelectedInstructionKind::PackedMulI16x8
+        | SelectedInstructionKind::PackedTblU8x16
+        | SelectedInstructionKind::PackedBitOrU8x16
+        | SelectedInstructionKind::PackedMulI32x4
+        | SelectedInstructionKind::PackedSubI32x4
+        | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
+        | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating => Some(PackedOpSpec {
             in_widths: [16, 16, 0],
             in_count: 2,
             out_bytes: 16,
@@ -282,23 +324,30 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
+        | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
+        | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
+        | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
+        | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
         | SelectedInstructionKind::PackedAbsI16x8 => Some(PackedOpSpec {
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
         SelectedInstructionKind::PackedWidenU8x8ToI16x8
-        | SelectedInstructionKind::PackedLoadI16x4ZeroExtend => Some(PackedOpSpec {
+        | SelectedInstructionKind::PackedLoadI16x4ZeroExtend
+        | SelectedInstructionKind::PackedWidenI16x4ToI32x4 => Some(PackedOpSpec {
             in_widths: [8, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
-        SelectedInstructionKind::PackedWidenU8x4ToI16x8 => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedWidenU8x4ToI16x8
+        | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8 => Some(PackedOpSpec {
             in_widths: [4, 0, 0],
             in_count: 1,
             out_bytes: 16,
         }),
-        SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating => Some(PackedOpSpec {
+        SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
+        | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating => Some(PackedOpSpec {
             in_widths: [16, 0, 0],
             in_count: 1,
             out_bytes: 8,
@@ -313,11 +362,48 @@ fn packed_op_spec(kind: &SelectedInstructionKind) -> Option<PackedOpSpec> {
 }
 
 /// Coalesce straight-line single-predecessor `Jump` chains produced by acyclic
-/// call inlining (`psi_edge: None`, no edge bindings/work/case, pure provenance)
-/// so intra-block vector promotion keeps vectors in registers across inlined calls.
+/// call inlining (`psi_edge: None`, no structural bindings/work/case, pure provenance),
+/// substituting pure SSA edge value bindings (`parameter -> argument`), so
+/// intra-block vector promotion and scalar immediate folding work across inlined calls.
 fn merge_linear_jump_blocks(function: &mut SelectedFunction) {
     let mut blocks: Vec<SelectedBlock> = function.blocks.iter().cloned().collect();
     let mut any_merged = false;
+    let mut eliminated_params: HashSet<VirtualRegisterId> = HashSet::new();
+
+    let vreg_class: HashMap<VirtualRegisterId, RegisterClassId> = function
+        .virtual_registers
+        .iter()
+        .map(|v| (v.id, v.class))
+        .collect();
+    let multi_def_vregs = collect_multi_def_vregs(function);
+
+    let mut structural_vregs: HashSet<VirtualRegisterId> = HashSet::new();
+    for block in &blocks {
+        for succ in terminator_successors(&block.terminator) {
+            if !succ.structural_bindings.is_empty() || succ.structural_case.is_some() {
+                successor_registers(succ, |_, reg| {
+                    structural_vregs.insert(reg);
+                });
+            }
+        }
+    }
+
+    let mut fixed_vregs: HashSet<VirtualRegisterId> = HashSet::new();
+    for block in &blocks {
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if op.fixed_view.is_some() || op.tied_to.is_some() {
+                    fixed_vregs.insert(op.virtual_register);
+                }
+            }
+        }
+        let term = terminator_instruction(&block.terminator);
+        for op in &term.operands {
+            if op.fixed_view.is_some() || op.tied_to.is_some() {
+                fixed_vregs.insert(op.virtual_register);
+            }
+        }
+    }
 
     loop {
         let mut pred_counts: HashMap<SelectedBlockId, usize> = HashMap::new();
@@ -326,16 +412,19 @@ fn merge_linear_jump_blocks(function: &mut SelectedFunction) {
                 *pred_counts.entry(succ.block).or_insert(0) += 1;
             }
         }
-        let block_param_blocks: HashSet<SelectedBlockId> = function
-            .virtual_registers
-            .iter()
-            .filter_map(|v| match v.origin {
-                VirtualRegisterOrigin::BlockParameter { block, .. } => Some(block),
-                _ => None,
-            })
-            .collect();
+        let mut block_params_by_block: HashMap<SelectedBlockId, Vec<VirtualRegisterId>> =
+            HashMap::new();
+        for v in &function.virtual_registers {
+            if eliminated_params.contains(&v.id) {
+                continue;
+            }
+            if let VirtualRegisterOrigin::BlockParameter { block, .. } = v.origin {
+                block_params_by_block.entry(block).or_default().push(v.id);
+            }
+        }
 
-        let mut merge_pair: Option<(usize, usize)> = None;
+        let mut merge_pair: Option<(usize, usize, HashMap<VirtualRegisterId, VirtualRegisterId>)> =
+            None;
         for (a_idx, block) in blocks.iter().enumerate() {
             let SelectedTerminator::Jump {
                 instruction,
@@ -348,23 +437,58 @@ fn merge_linear_jump_blocks(function: &mut SelectedFunction) {
             if target_id == block.id
                 || target_id == function.entry_block
                 || successor.psi_edge.is_some()
-                || !successor.bindings.is_empty()
                 || !successor.structural_bindings.is_empty()
                 || successor.structural_case.is_some()
                 || !successor.work.is_empty()
                 || !is_pure_provenance(&instruction.provenance)
                 || pred_counts.get(&target_id).copied().unwrap_or(0) != 1
-                || block_param_blocks.contains(&target_id)
             {
                 continue;
             }
+            let target_params = block_params_by_block
+                .get(&target_id)
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
+            let mut param_to_arg: HashMap<VirtualRegisterId, VirtualRegisterId> = HashMap::new();
+            let mut ok = true;
+            for binding in &successor.bindings {
+                match binding.transport {
+                    SelectedValueTransport::Unused => {}
+                    SelectedValueTransport::Registers {
+                        argument,
+                        parameter,
+                    } => {
+                        if !target_params.contains(&parameter)
+                            || param_to_arg.contains_key(&parameter)
+                            || multi_def_vregs.contains(&argument)
+                            || multi_def_vregs.contains(&parameter)
+                            || structural_vregs.contains(&parameter)
+                            || fixed_vregs.contains(&parameter)
+                            || vreg_class.get(&argument) != vreg_class.get(&parameter)
+                        {
+                            ok = false;
+                            break;
+                        }
+                        param_to_arg.insert(parameter, argument);
+                    }
+                }
+            }
+            if !ok {
+                continue;
+            }
+            if target_params.iter().any(|p| !param_to_arg.contains_key(p)) {
+                continue;
+            }
+            if param_to_arg.values().any(|a| param_to_arg.contains_key(a)) {
+                continue;
+            }
             if let Some(b_idx) = blocks.iter().position(|b| b.id == target_id) {
-                merge_pair = Some((a_idx, b_idx));
+                merge_pair = Some((a_idx, b_idx, param_to_arg));
                 break;
             }
         }
 
-        let Some((mut a_idx, b_idx)) = merge_pair else {
+        let Some((mut a_idx, b_idx, param_to_arg)) = merge_pair else {
             break;
         };
         let b = blocks.remove(b_idx);
@@ -373,11 +497,106 @@ fn merge_linear_jump_blocks(function: &mut SelectedFunction) {
         }
         blocks[a_idx].instructions.extend(b.instructions);
         blocks[a_idx].terminator = b.terminator;
+        if !param_to_arg.is_empty() {
+            for &p in param_to_arg.keys() {
+                eliminated_params.insert(p);
+            }
+            let subst = |r: &mut VirtualRegisterId| {
+                if let Some(&arg) = param_to_arg.get(r) {
+                    *r = arg;
+                }
+            };
+            for blk in &mut blocks {
+                for inst in &mut blk.instructions {
+                    for op in &mut inst.operands {
+                        subst(&mut op.virtual_register);
+                    }
+                }
+                match &mut blk.terminator {
+                    SelectedTerminator::Jump {
+                        instruction,
+                        successor,
+                    } => {
+                        for op in &mut instruction.operands {
+                            subst(&mut op.virtual_register);
+                        }
+                        for bind in &mut successor.bindings {
+                            if let SelectedValueTransport::Registers { argument, .. } =
+                                &mut bind.transport
+                            {
+                                subst(argument);
+                            }
+                        }
+                    }
+                    SelectedTerminator::ConditionalBranch {
+                        instruction,
+                        when_nonzero,
+                        when_zero,
+                        ..
+                    } => {
+                        for op in &mut instruction.operands {
+                            subst(&mut op.virtual_register);
+                        }
+                        for succ in [when_nonzero, when_zero] {
+                            for bind in &mut succ.bindings {
+                                if let SelectedValueTransport::Registers { argument, .. } =
+                                    &mut bind.transport
+                                {
+                                    subst(argument);
+                                }
+                            }
+                        }
+                    }
+                    SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction,
+                        when_less,
+                        when_not_less,
+                        ..
+                    }
+                    | SelectedTerminator::ConditionalBranchI64LessThan {
+                        instruction,
+                        when_less,
+                        when_not_less,
+                        ..
+                    } => {
+                        for op in &mut instruction.operands {
+                            subst(&mut op.virtual_register);
+                        }
+                        for succ in [when_less, when_not_less] {
+                            for bind in &mut succ.bindings {
+                                if let SelectedValueTransport::Registers { argument, .. } =
+                                    &mut bind.transport
+                                {
+                                    subst(argument);
+                                }
+                            }
+                        }
+                    }
+                    SelectedTerminator::Return { instruction, .. }
+                    | SelectedTerminator::Crash { instruction, .. }
+                    | SelectedTerminator::EliminateEmpty { instruction, .. }
+                    | SelectedTerminator::InvokeNoNormal { instruction, .. }
+                    | SelectedTerminator::OperationInvokeNoNormal { instruction, .. }
+                    | SelectedTerminator::OperationTrap { instruction, .. }
+                    | SelectedTerminator::HostedExitProcess { instruction, .. } => {
+                        for op in &mut instruction.operands {
+                            subst(&mut op.virtual_register);
+                        }
+                    }
+                }
+            }
+        }
         any_merged = true;
     }
 
     if !any_merged {
         return;
+    }
+
+    if !eliminated_params.is_empty() {
+        function
+            .virtual_registers
+            .retain(|v| !eliminated_params.contains(&v.id));
     }
 
     let mut id_map: HashMap<SelectedBlockId, SelectedBlockId> =
@@ -483,6 +702,11 @@ fn promote_function(
     merge_linear_jump_blocks(function);
 
     let multi_def_vregs_pre = collect_multi_def_vregs(function);
+    cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
+    if cleanup::fold_boolean_branches(function, &multi_def_vregs_pre) {
+        cleanup::fold_scalar_immediates(function, environment, keys, &multi_def_vregs_pre);
+    }
+    cleanup::thread_empty_jump_blocks(function);
     let empty_non_escaping = HashMap::new();
     let empty_folded = HashSet::new();
     dce_and_copy_prop(
@@ -567,6 +791,8 @@ fn promote_function(
             ext_load_pair_vec: HashMap::new(),
             ext_load_single_vec: HashMap::new(),
             clmul_origin: HashMap::new(),
+            bit_and_origin: HashMap::new(),
+            bit_andnot_origin: HashMap::new(),
             folded_ext_load_groups: &mut folded_ext_load_groups,
             mem_remap: &mut mem_remap,
             mem_delete: &mut mem_delete,
@@ -588,6 +814,14 @@ fn promote_function(
             ctx.mem_remap,
             ctx.mem_delete,
         )?;
+        coalesce_packed_dest_copies(
+            &mut block.instructions,
+            block_idx,
+            &function.blocks,
+            &multi_def_vregs,
+            ctx.mem_remap,
+            ctx.mem_delete,
+        );
         function.blocks[block_idx] = block;
     }
 
@@ -606,6 +840,18 @@ fn promote_function(
         &multi_def_vregs,
         &folded_ext_load_ids,
     );
+
+    // AArch64 NEON register-level fusion (mla.4s, sqrshrn/sqrshrn2) runs after
+    // dead local stores are eliminated so promoted vregs have single-use counts.
+    if cleanup::fuse_neon_reg_ops(function, environment, packed_keys, &multi_def_vregs) {
+        dce_and_copy_prop(
+            function,
+            &slot_sizes,
+            &non_escaping_by_block,
+            &multi_def_vregs,
+            &folded_ext_load_ids,
+        );
+    }
 
     // Map any deleted external Load64 halves onto their replacement PackedLoad* instruction.
     if !folded_ext_load_groups.is_empty() {
@@ -663,8 +909,8 @@ use cleanup::{
     is_pure_provenance, make_operands, match_gpr_bytes, match_vec_lanes, reconcile_memory_accesses,
 };
 use external_coalescing::{
-    coalesce_external_stores, collect_block_local_ptrs, pointer_access, register_op_purity,
-    slot_read_later,
+    coalesce_external_stores, coalesce_packed_dest_copies, collect_block_local_ptrs,
+    pointer_access, register_op_purity, slot_read_later,
 };
 use slot_analysis::{analyze_non_escaping_slots, collect_multi_def_vregs};
 

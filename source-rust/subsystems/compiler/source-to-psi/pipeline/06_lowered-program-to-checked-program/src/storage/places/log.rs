@@ -667,15 +667,20 @@ impl<'a> Storage<'a> {
                         "packed arithmetic has another result shape or authority",
                     ));
                 }
-                for argument in [left, right] {
+                for (index, argument) in [left, right].into_iter().enumerate() {
                     let place = self.argument(argument, concerns)?;
+                    let role = if index == 1 {
+                        terminal_semantics::PackedArrayRole::RightInput
+                    } else {
+                        terminal_semantics::PackedArrayRole::Input
+                    };
                     if argument.access != StructuralAccess::SharedBorrow
                         || self.projection_type(&place, concerns).is_none_or(|ty| {
                             terminal_semantics::packed_integer_array_type(
                                 self.types.iter(),
                                 ty,
                                 *primitive,
-                                terminal_semantics::PackedArrayRole::Input,
+                                role,
                             )
                             .is_none()
                         })

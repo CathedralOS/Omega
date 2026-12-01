@@ -88,6 +88,18 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
                 | MachineSemanticKind::PackedAddF32x4
                 | MachineSemanticKind::PackedSubF32x4
                 | MachineSemanticKind::PackedMulF32x4
+                | MachineSemanticKind::PackedAbsDiffI16x8
+                | MachineSemanticKind::PackedMulI16x8
+                | MachineSemanticKind::PackedTblU8x16
+                | MachineSemanticKind::PackedBitOrU8x16
+                | MachineSemanticKind::PackedMulI32x4
+                | MachineSemanticKind::PackedSubI32x4
+                | MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating
+                | MachineSemanticKind::PackedConcatU8x8
+                | MachineSemanticKind::PackedInterleaveRgBToRgba32
+                | MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
+                | MachineSemanticKind::PackedYuv420Bt601Chroma32
+                | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating
         ) && declaration.memory == crate::MachineMemoryEffect::PackedBinary16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
@@ -147,7 +159,15 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
         ) if matches!(
             declaration.semantic,
             MachineSemanticKind::PackedShiftRightArithmeticI16x8
+                | MachineSemanticKind::PackedShiftRightArithmeticI32x4
+                | MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4
                 | MachineSemanticKind::PackedAbsI16x8
+                | MachineSemanticKind::PackedRgb24ToRgba16
+                | MachineSemanticKind::PackedRgbaToRgb24_16
+                | MachineSemanticKind::PackedRgb24ToRgba64
+                | MachineSemanticKind::PackedRgbaToRgb24_64
+                | MachineSemanticKind::PackedWidenLowI16x8ToI32x4
+                | MachineSemanticKind::PackedWidenHighI16x8ToI32x4
         ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
@@ -169,6 +189,7 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             declaration.semantic,
             MachineSemanticKind::PackedWidenU8x8ToI16x8
                 | MachineSemanticKind::PackedLoadI16x4ZeroExtend
+                | MachineSemanticKind::PackedWidenI16x4ToI32x4
         ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary8To16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
@@ -186,8 +207,11 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
-            && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To8BytesV1
+        ) if matches!(
+            declaration.semantic,
+            MachineSemanticKind::PackedNarrowI16x8ToU8x8Saturating
+                | MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating
+        ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary16To8BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1]
@@ -204,8 +228,11 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             },
             MachineEncodedStackEffect::UnchangedV1,
             MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
-        ) if declaration.semantic == MachineSemanticKind::PackedWidenU8x4ToI16x8
-            && declaration.memory == crate::MachineMemoryEffect::PackedUnary4To16BytesV1
+        ) if matches!(
+            declaration.semantic,
+            MachineSemanticKind::PackedWidenU8x4ToI16x8
+                | MachineSemanticKind::PackedWidenDupU8x4ToI16x8
+        ) && declaration.memory == crate::MachineMemoryEffect::PackedUnary4To16BytesV1
             && declaration.trap == MayArchitecturalFaultV1
             && encoded.control == MachineEncodedControlEffect::FallThroughV1
             && encoded.external_operand_reads == [0, 1]
@@ -283,6 +310,24 @@ pub(super) fn matches_hosted_packed_or_byte_memory(
             && encoded.external_operand_reads == [0, 1]
             && encoded.external_operand_writes.is_empty()
             && positional_roster(constraint, 2, 2)
+            && implicit_roster_matches(encoded, constraint) =>
+        {
+            true
+        }
+        (
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+            MachineEncodedStackEffect::UnchangedV1,
+            MachineEncodedTrapBehavior::MayArchitecturalFaultV1,
+        ) if declaration.semantic == MachineSemanticKind::PackedInterleaveRgBToRgba32Reg
+            && declaration.memory == crate::MachineMemoryEffect::PackedVectorStoreBytesV1
+            && declaration.trap == MayArchitecturalFaultV1
+            && encoded.control == MachineEncodedControlEffect::FallThroughV1
+            && encoded.external_operand_reads == [0, 1, 2]
+            && encoded.external_operand_writes.is_empty()
+            && positional_roster(constraint, 3, 3)
             && implicit_roster_matches(encoded, constraint) =>
         {
             true

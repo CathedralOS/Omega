@@ -1728,7 +1728,13 @@ fn folds_repeated_indexed_element_addresses_for_adjacent_blocks() {
     let kinds: Vec<_> = func.blocks[0].instructions.iter().map(|i| i.kind).collect();
     let mul_count = kinds
         .iter()
-        .filter(|k| matches!(k, SelectedInstructionKind::WrappingMultiplyI64))
+        .filter(|k| {
+            matches!(
+                k,
+                SelectedInstructionKind::WrappingMultiplyI64
+                    | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+            )
+        })
         .count();
     let bva_count = kinds
         .iter()
@@ -2115,7 +2121,13 @@ fn folds_paired_external_load64_through_local_slot_to_packed_load128_and_drops_d
         .count();
     let mul_count = kinds
         .iter()
-        .filter(|k| matches!(k, SelectedInstructionKind::WrappingMultiplyI64))
+        .filter(|k| {
+            matches!(
+                k,
+                SelectedInstructionKind::WrappingMultiplyI64
+                    | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+            )
+        })
         .count();
     assert_eq!(load128_count, 2, "kinds={kinds:?}");
     assert_eq!(scalar_load64_count, 0, "kinds={kinds:?}");

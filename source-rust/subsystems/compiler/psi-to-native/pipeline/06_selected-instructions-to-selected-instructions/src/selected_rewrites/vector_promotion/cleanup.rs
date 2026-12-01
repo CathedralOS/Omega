@@ -1,5 +1,1122 @@
 use super::*;
 
+/// Intra-block scalar constant and u12 immediate folding for three-address targets (AArch64):
+/// - `MultiplyI64` / `WrappingAddI64` / `ByteViewAddress` on two constants -> `MaterializeI64`
+/// - `WrappingAddI64` / `ByteViewAddress` with u12 constant -> `CopyI64` (0) or `AddressOffset`
+/// - `ExactAddI64` / `ExactSubtractI64` with u12 constant -> `ExactAddI64Immediate` / `ExactSubtractI64Immediate`
+/// - `CompareI64` with 0 or u12 constant -> `CompareI64Zero` / `CompareI64Immediate`
+pub(super) fn fold_scalar_immediates(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+) {
+    let mat_row = environment.constraint(keys.materialize_i64);
+    let copy_row = environment.constraint(keys.copy_i64);
+    let ao_key = keys.address_offset;
+    let ao_row = ao_key.and_then(|k| environment.constraint(k));
+    let add_imm_row = environment.constraint(keys.add_i64_immediate);
+    let sub_imm_row = environment.constraint(keys.subtract_i64_immediate);
+    let cmp0_row = environment.constraint(keys.compare_i64_zero);
+    let cmp_imm_row = environment.constraint(keys.compare_i64_immediate);
+
+    let is_untied = |row: &RegisterInstructionConstraint, expected_len: usize| -> bool {
+        row.operands.len() == expected_len
+            && row
+                .operands
+                .iter()
+                .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
+    };
+    let mut const_defs: HashMap<VirtualRegisterId, (usize, usize)> = HashMap::new();
+    let mut folded_into: HashMap<VirtualRegisterId, (usize, usize)> = HashMap::new();
+
+    for (b_idx, block) in function.blocks.iter_mut().enumerate() {
+        let mut consts: HashMap<VirtualRegisterId, u64> = HashMap::new();
+        let mut u8_clean: HashSet<VirtualRegisterId> = HashSet::new();
+        let mut u16_clean: HashSet<VirtualRegisterId> = HashSet::new();
+        let mut u32_clean: HashSet<VirtualRegisterId> = HashSet::new();
+        for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
+            let mut rewrite = |inst: &mut SelectedInstruction,
+                               kind: SelectedInstructionKind,
+                               key: RegisterConstraintKey,
+                               row: &RegisterInstructionConstraint,
+                               vregs: &[VirtualRegisterId]| {
+                for op in &inst.operands {
+                    if matches!(
+                        op.access,
+                        RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                    ) && const_defs.contains_key(&op.virtual_register)
+                        && !vregs.contains(&op.virtual_register)
+                    {
+                        folded_into
+                            .entry(op.virtual_register)
+                            .or_insert((b_idx, i_idx));
+                    }
+                }
+                inst.kind = kind;
+                inst.constraint = key;
+                inst.operands = make_operands(row, vregs);
+                inst.implicit_uses = row.implicit_uses.clone();
+                inst.implicit_defs = row.implicit_defs.clone();
+                inst.clobbers = row.clobbers.clone();
+            };
+            let has_fixed_or_tied = inst
+                .operands
+                .iter()
+                .any(|o| o.fixed_view.is_some() || o.tied_to.is_some());
+            if !has_fixed_or_tied {
+                match inst.kind {
+                    SelectedInstructionKind::MaterializeI64 { value }
+                        if inst.operands.len() == 1 =>
+                    {
+                        let dst = inst.operands[0].virtual_register;
+                        if !multi_def_vregs.contains(&dst)
+                            && inst.provenance.edges.is_empty()
+                            && inst.provenance.obligations.is_empty()
+                        {
+                            const_defs.insert(dst, (b_idx, i_idx));
+                        }
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        if !multi_def_vregs.contains(&dst)
+                            && let Some(v) = integer_value_to_u64(value)
+                        {
+                            consts.insert(dst, v);
+                            if v <= 0xff {
+                                u8_clean.insert(dst);
+                            }
+                            if v <= 0xffff {
+                                u16_clean.insert(dst);
+                            }
+                            if v <= 0xffff_ffff {
+                                u32_clean.insert(dst);
+                            }
+                        } else {
+                            consts.remove(&dst);
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        if !multi_def_vregs.contains(&dst) {
+                            if let Some(&v) = consts.get(&src) {
+                                consts.insert(dst, v);
+                            } else {
+                                consts.remove(&dst);
+                            }
+                            if u8_clean.contains(&src) {
+                                u8_clean.insert(dst);
+                            }
+                            if u16_clean.contains(&src) {
+                                u16_clean.insert(dst);
+                            }
+                            if u32_clean.contains(&src) {
+                                u32_clean.insert(dst);
+                            }
+                        } else {
+                            consts.remove(&dst);
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::Load8 { .. }
+                    | SelectedInstructionKind::Load8Indexed => {
+                        if let Some(dst_op) = inst
+                            .operands
+                            .iter()
+                            .find(|o| o.access == RegisterOperandAccess::Def)
+                        {
+                            let dst = dst_op.virtual_register;
+                            consts.remove(&dst);
+                            if !multi_def_vregs.contains(&dst) {
+                                u8_clean.insert(dst);
+                                u16_clean.insert(dst);
+                                u32_clean.insert(dst);
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::Load16 { .. }
+                    | SelectedInstructionKind::Load16Indexed => {
+                        if let Some(dst_op) = inst
+                            .operands
+                            .iter()
+                            .find(|o| o.access == RegisterOperandAccess::Def)
+                        {
+                            let dst = dst_op.virtual_register;
+                            consts.remove(&dst);
+                            u8_clean.remove(&dst);
+                            if !multi_def_vregs.contains(&dst) {
+                                u16_clean.insert(dst);
+                                u32_clean.insert(dst);
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::Load32 { .. }
+                    | SelectedInstructionKind::Load32Indexed => {
+                        if let Some(dst_op) = inst
+                            .operands
+                            .iter()
+                            .find(|o| o.access == RegisterOperandAccess::Def)
+                        {
+                            let dst = dst_op.virtual_register;
+                            consts.remove(&dst);
+                            u8_clean.remove(&dst);
+                            u16_clean.remove(&dst);
+                            if !multi_def_vregs.contains(&dst) {
+                                u32_clean.insert(dst);
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::ZeroExtendU8 if inst.operands.len() == 2 => {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if u8_clean.contains(&src)
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::CopyI64,
+                                keys.copy_i64,
+                                row,
+                                &[src, dst],
+                            );
+                        }
+                        consts.remove(&dst);
+                        if !multi_def_vregs.contains(&dst) {
+                            u8_clean.insert(dst);
+                            u16_clean.insert(dst);
+                            u32_clean.insert(dst);
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::ZeroExtendU16 if inst.operands.len() == 2 => {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if u16_clean.contains(&src)
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::CopyI64,
+                                keys.copy_i64,
+                                row,
+                                &[src, dst],
+                            );
+                        }
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        if !multi_def_vregs.contains(&dst) {
+                            if u8_clean.contains(&src) {
+                                u8_clean.insert(dst);
+                            }
+                            u16_clean.insert(dst);
+                            u32_clean.insert(dst);
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::ZeroExtendU32 if inst.operands.len() == 2 => {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if u32_clean.contains(&src)
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::CopyI64,
+                                keys.copy_i64,
+                                row,
+                                &[src, dst],
+                            );
+                        }
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        if !multi_def_vregs.contains(&dst) {
+                            if u8_clean.contains(&src) {
+                                u8_clean.insert(dst);
+                            }
+                            if u16_clean.contains(&src) {
+                                u16_clean.insert(dst);
+                            }
+                            u32_clean.insert(dst);
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::BitwiseAndI64 if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        let pair = consts
+                            .get(&rhs)
+                            .copied()
+                            .map(|c| (lhs, c))
+                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
+                        if let Some((base, c)) = pair
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            if (c == 0xff && u8_clean.contains(&base))
+                                || (c == 0xffff && u16_clean.contains(&base))
+                                || (c == 0xffff_ffff && u32_clean.contains(&base))
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CopyI64,
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                            } else if (1..=0x7fff_ffff).contains(&c) && (c & (c + 1)) == 0 {
+                                let width = (c + 1).trailing_zeros() as u8;
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::BitwiseAndI64Mask { width },
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                            }
+                        }
+                        consts.remove(&dst);
+                        u8_clean.remove(&dst);
+                        u16_clean.remove(&dst);
+                        u32_clean.remove(&dst);
+                        if !multi_def_vregs.contains(&dst)
+                            && let Some((_, c)) = pair
+                        {
+                            if c <= 0xff {
+                                u8_clean.insert(dst);
+                            }
+                            if c <= 0xffff {
+                                u16_clean.insert(dst);
+                            }
+                            if c <= 0xffff_ffff {
+                                u32_clean.insert(dst);
+                            }
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::WrappingMultiplyI64
+                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
+                        if inst.operands.len() == 3 =>
+                    {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let (Some(&a), Some(&b), Some(row)) =
+                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let prod = a.wrapping_mul(b);
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(prod)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, prod);
+                            }
+                            continue;
+                        }
+                        let pair = consts
+                            .get(&rhs)
+                            .copied()
+                            .map(|c| (lhs, c))
+                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
+                        if let Some((base, c)) = pair
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            if c == 1 {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CopyI64,
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                                consts.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                continue;
+                            } else if c >= 2 && c.is_power_of_two() {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::ShiftLeftI64Immediate {
+                                        shift: c.trailing_zeros() as u8,
+                                    },
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                                consts.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                continue;
+                            }
+                        }
+                    }
+                    SelectedInstructionKind::WrappingShiftLeftI64
+                    | SelectedInstructionKind::ExactShiftLeftI64 { .. }
+                        if inst.operands.len() == 3 =>
+                    {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let Some(&c) = consts.get(&rhs)
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            if c == 0 {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CopyI64,
+                                    keys.copy_i64,
+                                    row,
+                                    &[lhs, dst],
+                                );
+                                consts.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                continue;
+                            } else if (1..=63).contains(&c) {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::ShiftLeftI64Immediate {
+                                        shift: c as u8,
+                                    },
+                                    keys.copy_i64,
+                                    row,
+                                    &[lhs, dst],
+                                );
+                                consts.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                continue;
+                            }
+                        }
+                    }
+                    SelectedInstructionKind::WrappingShiftRightU64
+                    | SelectedInstructionKind::ExactShiftRightU64 { .. }
+                        if inst.operands.len() == 3 =>
+                    {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let Some(&c) = consts.get(&rhs)
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            if c == 0 {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CopyI64,
+                                    keys.copy_i64,
+                                    row,
+                                    &[lhs, dst],
+                                );
+                                consts.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                continue;
+                            } else if (1..=63).contains(&c) {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::ShiftRightU64Immediate {
+                                        shift: c as u8,
+                                    },
+                                    keys.copy_i64,
+                                    row,
+                                    &[lhs, dst],
+                                );
+                                consts.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                if !multi_def_vregs.contains(&dst) {
+                                    if c >= 56 {
+                                        u8_clean.insert(dst);
+                                    }
+                                    if c >= 48 {
+                                        u16_clean.insert(dst);
+                                    }
+                                    if c >= 32 {
+                                        u32_clean.insert(dst);
+                                    }
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    SelectedInstructionKind::WrappingShiftRightI64
+                    | SelectedInstructionKind::ExactShiftRightI64 { .. }
+                        if inst.operands.len() == 3 =>
+                    {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let Some(&c) = consts.get(&rhs)
+                            && let Some(row) = copy_row
+                            && is_untied(row, 2)
+                        {
+                            if c == 0 {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CopyI64,
+                                    keys.copy_i64,
+                                    row,
+                                    &[lhs, dst],
+                                );
+                                consts.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                continue;
+                            } else if (1..=63).contains(&c) {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::ShiftRightI64Immediate {
+                                        shift: c as u8,
+                                    },
+                                    keys.copy_i64,
+                                    row,
+                                    &[lhs, dst],
+                                );
+                                consts.remove(&dst);
+                                u8_clean.remove(&dst);
+                                u16_clean.remove(&dst);
+                                u32_clean.remove(&dst);
+                                continue;
+                            }
+                        }
+                    }
+                    SelectedInstructionKind::WrappingSubtractI64 if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let (Some(&a), Some(&b), Some(row)) =
+                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let diff = a.wrapping_sub(b);
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(diff)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, diff);
+                            }
+                            continue;
+                        }
+                    }
+                    SelectedInstructionKind::WrappingAddI64
+                    | SelectedInstructionKind::ByteViewAddress
+                        if inst.operands.len() == 3 =>
+                    {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let (Some(&a), Some(&b), Some(row)) =
+                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let sum = a.wrapping_add(b);
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(sum)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, sum);
+                            }
+                            continue;
+                        }
+                        let imm_pair = consts
+                            .get(&rhs)
+                            .copied()
+                            .map(|c| (lhs, c))
+                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
+                        if let Some((base, c)) = imm_pair {
+                            if c == 0
+                                && let Some(row) = copy_row
+                                && is_untied(row, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CopyI64,
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                                consts.remove(&dst);
+                                continue;
+                            } else if c <= 4095
+                                && let (Some(key), Some(row)) = (ao_key, ao_row)
+                                && is_untied(row, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::AddressOffset {
+                                        byte_offset: c as u32,
+                                    },
+                                    key,
+                                    row,
+                                    &[base, dst],
+                                );
+                                consts.remove(&dst);
+                                continue;
+                            }
+                        }
+                    }
+                    SelectedInstructionKind::ExactAddI64 {
+                        obligation,
+                        accepted_fact,
+                    } if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        let imm_pair = consts
+                            .get(&rhs)
+                            .copied()
+                            .map(|c| (lhs, c))
+                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
+                        if let Some((base, c)) = imm_pair
+                            && c <= 4095
+                            && let Some(row) = add_imm_row
+                            && is_untied(row, 2)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::ExactAddI64Immediate {
+                                    immediate: IntegerValue::Unsigned(u128::from(c)),
+                                    obligation,
+                                    accepted_fact,
+                                },
+                                keys.add_i64_immediate,
+                                row,
+                                &[base, dst],
+                            );
+                            consts.remove(&dst);
+                            continue;
+                        }
+                    }
+                    SelectedInstructionKind::ExactSubtractI64 {
+                        obligation,
+                        accepted_fact,
+                    } if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let Some(&c) = consts.get(&rhs)
+                            && c <= 4095
+                            && let Some(row) = sub_imm_row
+                            && is_untied(row, 2)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::ExactSubtractI64Immediate {
+                                    immediate: IntegerValue::Unsigned(u128::from(c)),
+                                    obligation,
+                                    accepted_fact,
+                                },
+                                keys.subtract_i64_immediate,
+                                row,
+                                &[lhs, dst],
+                            );
+                            consts.remove(&dst);
+                            continue;
+                        }
+                    }
+                    SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        if let Some(&c) = consts.get(&rhs) {
+                            if c == 0
+                                && let Some(row) = cmp0_row
+                                && is_untied(row, 1)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CompareI64Zero,
+                                    keys.compare_i64_zero,
+                                    row,
+                                    &[lhs],
+                                );
+                                continue;
+                            } else if c <= 4095
+                                && let Some(row) = cmp_imm_row
+                                && is_untied(row, 1)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CompareI64Immediate {
+                                        immediate: IntegerValue::Unsigned(u128::from(c)),
+                                    },
+                                    keys.compare_i64_immediate,
+                                    row,
+                                    &[lhs],
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    consts.remove(&op.virtual_register);
+                    u8_clean.remove(&op.virtual_register);
+                    u16_clean.remove(&op.virtual_register);
+                    u32_clean.remove(&op.virtual_register);
+                }
+            }
+        }
+    }
+
+    if !folded_into.is_empty() {
+        let used = collect_used_vregs(function);
+        for (const_vreg, (cons_b, cons_i)) in folded_into {
+            if used.contains(&const_vreg) || multi_def_vregs.contains(&const_vreg) {
+                continue;
+            }
+            let Some(&(mat_b, mat_i)) = const_defs.get(&const_vreg) else {
+                continue;
+            };
+            if (mat_b, mat_i) == (cons_b, cons_i) {
+                continue;
+            }
+            let (ops, work) = {
+                let mat = &mut function.blocks[mat_b].instructions[mat_i];
+                if !mat.provenance.edges.is_empty() || !mat.provenance.obligations.is_empty() {
+                    continue;
+                }
+                (
+                    std::mem::take(&mut mat.provenance.operations),
+                    std::mem::take(&mut mat.provenance.work),
+                )
+            };
+            let cons = &mut function.blocks[cons_b].instructions[cons_i];
+            let mut merged_ops = ops;
+            merged_ops.extend(std::mem::take(&mut cons.provenance.operations));
+            cons.provenance.operations = merged_ops;
+            let mut merged_work = work;
+            merged_work.extend(std::mem::take(&mut cons.provenance.work));
+            cons.provenance.work = merged_work;
+        }
+    }
+}
+
+fn is_materialize_boolean(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanU64LessThan
+            | SelectedInstructionKind::MaterializeBooleanI64LessThan
+            | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+            | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+    )
+}
+
+fn is_scalar_compare(kind: &SelectedInstructionKind) -> bool {
+    matches!(
+        kind,
+        SelectedInstructionKind::CompareI64
+            | SelectedInstructionKind::CompareI64Zero
+            | SelectedInstructionKind::CompareI64Immediate { .. }
+    )
+}
+
+fn collect_vreg_use_counts(function: &SelectedFunction) -> HashMap<VirtualRegisterId, usize> {
+    let mut counts: HashMap<VirtualRegisterId, usize> = HashMap::new();
+    for block in &function.blocks {
+        for inst in &block.instructions {
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Use | RegisterOperandAccess::UseDef
+                ) {
+                    *counts.entry(op.virtual_register).or_insert(0) += 1;
+                }
+            }
+        }
+        let term = terminator_instruction(&block.terminator);
+        for op in &term.operands {
+            *counts.entry(op.virtual_register).or_insert(0) += 1;
+        }
+        for succ in terminator_successors(&block.terminator) {
+            successor_registers(succ, |role, register| {
+                if !matches!(role, EdgeRegister::Parameter | EdgeRegister::CaseParameter) {
+                    *counts.entry(register).or_insert(0) += 1;
+                }
+            });
+        }
+    }
+    counts
+}
+
+fn merge_provenance_into(
+    target: &mut SelectedInstructionProvenance,
+    source: SelectedInstructionProvenance,
+) {
+    let mut ops = source.operations;
+    ops.extend(std::mem::take(&mut target.operations));
+    target.operations = ops;
+    let mut work = source.work;
+    work.extend(std::mem::take(&mut target.work));
+    target.work = work;
+}
+
+fn term_prov_mut(term: &mut SelectedTerminator) -> &mut SelectedInstructionProvenance {
+    match term {
+        SelectedTerminator::EliminateEmpty { instruction, .. }
+        | SelectedTerminator::InvokeNoNormal { instruction, .. }
+        | SelectedTerminator::OperationInvokeNoNormal { instruction, .. }
+        | SelectedTerminator::OperationTrap { instruction, .. }
+        | SelectedTerminator::Crash { instruction, .. }
+        | SelectedTerminator::HostedExitProcess { instruction, .. }
+        | SelectedTerminator::Jump { instruction, .. }
+        | SelectedTerminator::ConditionalBranch { instruction, .. }
+        | SelectedTerminator::ConditionalBranchU64LessThan { instruction, .. }
+        | SelectedTerminator::ConditionalBranchI64LessThan { instruction, .. }
+        | SelectedTerminator::Return { instruction, .. } => &mut instruction.provenance,
+    }
+}
+
+/// Eliminate dead `MaterializeBoolean*` / `CompareI64*` pairs (such as fallthrough
+/// `cmp x, #0; cset dead, eq`) and fuse `Compare + MaterializeBoolean + CompareZero +
+/// ConditionalBranch` directly into `Compare + ConditionalBranch*`.
+pub(super) fn fold_boolean_branches(
+    function: &mut SelectedFunction,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+) -> bool {
+    let mut changed = false;
+
+    // Pass 1: Remove dead `MaterializeBoolean*` and dead `CompareI64*` (moving their
+    // provenance onto the block terminator so work/operation accounting is preserved).
+    let use_counts = collect_vreg_use_counts(function);
+    let protected_origin_insts: HashSet<SelectedInstructionId> = function
+        .virtual_registers
+        .iter()
+        .filter(|r| use_counts.contains_key(&r.id))
+        .filter_map(|r| match r.origin {
+            VirtualRegisterOrigin::InstructionScratch { instruction, .. }
+            | VirtualRegisterOrigin::StructuralObservation { instruction, .. }
+            | VirtualRegisterOrigin::ScalarAbiAddress { instruction, .. }
+            | VirtualRegisterOrigin::SpillAddress { instruction, .. }
+            | VirtualRegisterOrigin::AbiTransport { instruction, .. }
+            | VirtualRegisterOrigin::InstructionResult { instruction, .. } => Some(instruction),
+            _ => None,
+        })
+        .collect();
+
+    for block in &mut function.blocks {
+        let mut nzcv_live = matches!(
+            block.terminator,
+            SelectedTerminator::ConditionalBranch { .. }
+                | SelectedTerminator::ConditionalBranchU64LessThan { .. }
+                | SelectedTerminator::ConditionalBranchI64LessThan { .. }
+        );
+        let mut remove_indices = Vec::new();
+        for idx in (0..block.instructions.len()).rev() {
+            let inst = &block.instructions[idx];
+            if is_materialize_boolean(&inst.kind) && inst.operands.len() == 1 {
+                let dst = inst.operands[0].virtual_register;
+                if use_counts.get(&dst).copied().unwrap_or(0) == 0
+                    && !multi_def_vregs.contains(&dst)
+                    && !protected_origin_insts.contains(&inst.id)
+                    && inst.provenance.edges.is_empty()
+                    && inst.provenance.obligations.is_empty()
+                {
+                    remove_indices.push(idx);
+                    continue;
+                }
+                nzcv_live = true;
+            } else if is_scalar_compare(&inst.kind) {
+                if !nzcv_live
+                    && !protected_origin_insts.contains(&inst.id)
+                    && inst.provenance.edges.is_empty()
+                    && inst.provenance.obligations.is_empty()
+                {
+                    remove_indices.push(idx);
+                    continue;
+                }
+                nzcv_live = false;
+            } else if !inst.implicit_uses.is_empty() {
+                nzcv_live = true;
+            } else if !inst.implicit_defs.is_empty() || !inst.clobbers.is_empty() {
+                nzcv_live = false;
+            }
+        }
+        if !remove_indices.is_empty() {
+            let mut removed_provs = Vec::with_capacity(remove_indices.len());
+            for idx in remove_indices {
+                let inst = block.instructions.remove(idx);
+                removed_provs.push(inst.provenance);
+            }
+            let tp = term_prov_mut(&mut block.terminator);
+            for p in removed_provs.into_iter().rev() {
+                merge_provenance_into(tp, p);
+            }
+            changed = true;
+        }
+    }
+
+    // Pass 2: Fuse `[Compare, MaterializeBoolean, CompareZero] + ConditionalBranch`
+    // directly into `[Compare] + ConditionalBranch*`.
+    let use_counts = collect_vreg_use_counts(function);
+
+    for block in &mut function.blocks {
+        while matches!(
+            block.terminator,
+            SelectedTerminator::ConditionalBranch { .. }
+        ) && block.instructions.len() >= 3
+        {
+            let n = block.instructions.len();
+            let cmp_ok = is_scalar_compare(&block.instructions[n - 3].kind);
+            let cset_kind = block.instructions[n - 2].kind;
+            let cmpz_ok = matches!(
+                block.instructions[n - 1].kind,
+                SelectedInstructionKind::CompareI64Zero
+            );
+            if !cmp_ok
+                || !cmpz_ok
+                || !is_materialize_boolean(&cset_kind)
+                || block.instructions[n - 2].operands.len() != 1
+                || block.instructions[n - 1].operands.len() != 1
+            {
+                break;
+            }
+            let c = block.instructions[n - 2].operands[0].virtual_register;
+            if block.instructions[n - 1].operands[0].virtual_register != c
+                || use_counts.get(&c).copied().unwrap_or(0) != 1
+                || multi_def_vregs.contains(&c)
+                || !block.instructions[n - 2].provenance.edges.is_empty()
+                || !block.instructions[n - 2].provenance.obligations.is_empty()
+                || !block.instructions[n - 1].provenance.edges.is_empty()
+                || !block.instructions[n - 1].provenance.obligations.is_empty()
+            {
+                break;
+            }
+
+            let can_swap_le = matches!(
+                cset_kind,
+                SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
+                    | SelectedInstructionKind::MaterializeBooleanI64LessOrEqual
+            ) && matches!(
+                block.instructions[n - 3].kind,
+                SelectedInstructionKind::CompareI64
+            ) && block.instructions[n - 3].operands.len() == 2
+                && block.instructions[n - 3]
+                    .operands
+                    .iter()
+                    .all(|o| o.fixed_view.is_none() && o.tied_to.is_none());
+
+            let supported = matches!(
+                cset_kind,
+                SelectedInstructionKind::MaterializeBooleanEqual
+                    | SelectedInstructionKind::MaterializeBooleanU64LessThan
+                    | SelectedInstructionKind::MaterializeBooleanI64LessThan
+            ) || can_swap_le;
+            if !supported {
+                break;
+            }
+
+            let cmpz_inst = block.instructions.pop().unwrap();
+            let cset_inst = block.instructions.pop().unwrap();
+            let cmp_inst = block.instructions.last_mut().unwrap();
+            merge_provenance_into(&mut cmp_inst.provenance, cset_inst.provenance);
+            merge_provenance_into(&mut cmp_inst.provenance, cmpz_inst.provenance);
+
+            if can_swap_le {
+                let a = cmp_inst.operands[0].virtual_register;
+                let b = cmp_inst.operands[1].virtual_register;
+                cmp_inst.operands[0].virtual_register = b;
+                cmp_inst.operands[1].virtual_register = a;
+            }
+
+            let SelectedTerminator::ConditionalBranch {
+                mut instruction,
+                when_nonzero,
+                when_zero,
+            } = block.terminator.clone()
+            else {
+                unreachable!()
+            };
+            block.terminator = match cset_kind {
+                SelectedInstructionKind::MaterializeBooleanEqual => {
+                    SelectedTerminator::ConditionalBranch {
+                        instruction,
+                        when_nonzero: when_zero,
+                        when_zero: when_nonzero,
+                    }
+                }
+                SelectedInstructionKind::MaterializeBooleanU64LessThan => {
+                    instruction.kind = SelectedInstructionKind::ConditionalBranchU64LessThan;
+                    SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction,
+                        when_less: when_nonzero,
+                        when_not_less: when_zero,
+                    }
+                }
+                SelectedInstructionKind::MaterializeBooleanI64LessThan => {
+                    instruction.kind = SelectedInstructionKind::ConditionalBranchI64LessThan;
+                    SelectedTerminator::ConditionalBranchI64LessThan {
+                        instruction,
+                        when_less: when_nonzero,
+                        when_not_less: when_zero,
+                    }
+                }
+                SelectedInstructionKind::MaterializeBooleanU64LessOrEqual => {
+                    instruction.kind = SelectedInstructionKind::ConditionalBranchU64LessThan;
+                    SelectedTerminator::ConditionalBranchU64LessThan {
+                        instruction,
+                        when_less: when_zero,
+                        when_not_less: when_nonzero,
+                    }
+                }
+                SelectedInstructionKind::MaterializeBooleanI64LessOrEqual => {
+                    instruction.kind = SelectedInstructionKind::ConditionalBranchI64LessThan;
+                    SelectedTerminator::ConditionalBranchI64LessThan {
+                        instruction,
+                        when_less: when_zero,
+                        when_not_less: when_nonzero,
+                    }
+                }
+                _ => unreachable!(),
+            };
+            changed = true;
+        }
+    }
+
+    changed
+}
+
+/// Redirect branch/jump successors that target an empty jump-only block (no
+/// instructions, no bindings, no work/edges) directly to that block's target.
+pub(super) fn thread_empty_jump_blocks(function: &mut SelectedFunction) {
+    let mut forward: HashMap<SelectedBlockId, SelectedBlockId> = HashMap::new();
+    for block in &function.blocks {
+        if !block.instructions.is_empty() {
+            continue;
+        }
+        let SelectedTerminator::Jump {
+            instruction,
+            successor,
+        } = &block.terminator
+        else {
+            continue;
+        };
+        if instruction.provenance.work.is_empty()
+            && instruction.provenance.edges.is_empty()
+            && instruction.provenance.obligations.is_empty()
+            && successor.bindings.is_empty()
+            && successor.structural_bindings.is_empty()
+            && successor.structural_case.is_none()
+            && successor.work.is_empty()
+            && successor.psi_edge.is_none()
+            && successor.block != block.id
+        {
+            forward.insert(block.id, successor.block);
+        }
+    }
+    if forward.is_empty() {
+        return;
+    }
+    let resolve = |mut target: SelectedBlockId| -> SelectedBlockId {
+        for _ in 0..8 {
+            if let Some(&next) = forward.get(&target) {
+                target = next;
+            } else {
+                break;
+            }
+        }
+        target
+    };
+    let mut redirected = false;
+    for block in &mut function.blocks {
+        match &mut block.terminator {
+            SelectedTerminator::Jump { successor, .. } => {
+                let next = resolve(successor.block);
+                if next != successor.block {
+                    successor.block = next;
+                    redirected = true;
+                }
+            }
+            SelectedTerminator::ConditionalBranch {
+                when_nonzero,
+                when_zero,
+                ..
+            } => {
+                let n1 = resolve(when_nonzero.block);
+                if n1 != when_nonzero.block {
+                    when_nonzero.block = n1;
+                    redirected = true;
+                }
+                let n2 = resolve(when_zero.block);
+                if n2 != when_zero.block {
+                    when_zero.block = n2;
+                    redirected = true;
+                }
+            }
+            SelectedTerminator::ConditionalBranchU64LessThan {
+                when_less,
+                when_not_less,
+                ..
+            }
+            | SelectedTerminator::ConditionalBranchI64LessThan {
+                when_less,
+                when_not_less,
+                ..
+            } => {
+                let n1 = resolve(when_less.block);
+                if n1 != when_less.block {
+                    when_less.block = n1;
+                    redirected = true;
+                }
+                let n2 = resolve(when_not_less.block);
+                if n2 != when_not_less.block {
+                    when_not_less.block = n2;
+                    redirected = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    let _ = redirected;
+}
+
 pub(super) fn eliminate_dead_local_stores(
     insts: &mut Vec<SelectedInstruction>,
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
@@ -180,7 +1297,14 @@ pub(super) fn dce_and_copy_prop(
                                 | SelectedInstructionKind::ZeroBytes
                         ) || pointer_access(&inst.kind).is_some()))
                         || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
-                        || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
+                        || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count)
+                        || (pos < 2
+                            && matches!(
+                                inst.kind,
+                                SelectedInstructionKind::PackedInterleaveRgBToRgba32
+                                    | SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba
+                                    | SelectedInstructionKind::PackedYuv420Bt601Chroma32
+                            ));
                     let is_call_arg = matches!(
                         inst.kind,
                         SelectedInstructionKind::CallUnit { .. }
@@ -597,4 +1721,121 @@ pub(super) fn match_gpr_bytes(slice: &[SymByte]) -> Option<VirtualRegisterId> {
         }
     }
     Some(vreg)
+}
+
+/// AArch64 post-promotion NEON register-level fusion:
+/// - `PackedMulI32x4Reg(a, b) + PackedAddU32x4Reg(c, prod)` -> `PackedMulAddI32x4Reg(a, b, c)` (`mla.4s`)
+/// - `2x PackedRoundingShiftRightArithmeticI32x4Reg { count } + PackedPackI32x4PairToI16x8SaturatingReg`
+///   -> `PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { count }` (`sqrshrn.4h` + `sqrshrn2.8h`)
+pub(super) fn fuse_neon_reg_ops(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    packed_keys: &PackedRegKeys,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+) -> bool {
+    if environment.physical().model().architecture != target::Architecture::Aarch64 {
+        return false;
+    }
+    let fma_key = packed_keys.fma_f32x4_reg;
+    let fma_row = fma_key.and_then(|k| environment.constraint(k));
+    let pack_key = packed_keys.pack_i32x4_pair_to_i16x8_reg;
+    let pack_row = pack_key.and_then(|k| environment.constraint(k));
+    if fma_row.is_none() && pack_row.is_none() {
+        return false;
+    }
+
+    let use_counts = collect_vreg_use_counts(function);
+    let mut fused_transfers: Vec<(usize, usize, usize)> = Vec::new();
+
+    for (b_idx, block) in function.blocks.iter_mut().enumerate() {
+        let mut mul_defs: HashMap<
+            VirtualRegisterId,
+            (usize, VirtualRegisterId, VirtualRegisterId),
+        > = HashMap::new();
+        let mut srshr_defs: HashMap<VirtualRegisterId, (usize, u8, VirtualRegisterId)> =
+            HashMap::new();
+
+        for (i_idx, inst) in block.instructions.iter_mut().enumerate() {
+            match inst.kind {
+                SelectedInstructionKind::PackedMulI32x4Reg if inst.operands.len() == 3 => {
+                    let a = inst.operands[0].virtual_register;
+                    let b = inst.operands[1].virtual_register;
+                    let dst = inst.operands[2].virtual_register;
+                    if inst.provenance.edges.is_empty()
+                        && !multi_def_vregs.contains(&dst)
+                        && !multi_def_vregs.contains(&a)
+                        && !multi_def_vregs.contains(&b)
+                        && use_counts.get(&dst).copied() == Some(1)
+                    {
+                        mul_defs.insert(dst, (i_idx, a, b));
+                    }
+                }
+                SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { count }
+                    if (1..=16).contains(&count) && inst.operands.len() == 2 =>
+                {
+                    let src = inst.operands[0].virtual_register;
+                    let dst = inst.operands[1].virtual_register;
+                    if inst.provenance.edges.is_empty()
+                        && !multi_def_vregs.contains(&dst)
+                        && !multi_def_vregs.contains(&src)
+                        && use_counts.get(&dst).copied() == Some(1)
+                    {
+                        srshr_defs.insert(dst, (i_idx, count, src));
+                    }
+                }
+                SelectedInstructionKind::PackedAddU32x4Reg if inst.operands.len() == 3 => {
+                    if let (Some(key), Some(row)) = (fma_key, fma_row) {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        let matched = if let Some(&(mul_idx, a, b)) = mul_defs.get(&rhs) {
+                            Some((mul_idx, a, b, lhs))
+                        } else if let Some(&(mul_idx, a, b)) = mul_defs.get(&lhs) {
+                            Some((mul_idx, a, b, rhs))
+                        } else {
+                            None
+                        };
+                        if let Some((mul_idx, a, b, c)) = matched {
+                            inst.kind = SelectedInstructionKind::PackedMulAddI32x4Reg;
+                            inst.constraint = key;
+                            inst.operands = make_operands(row, &[a, b, c, dst]);
+                            fused_transfers.push((b_idx, mul_idx, i_idx));
+                        }
+                    }
+                }
+                SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+                    if inst.operands.len() == 3 =>
+                {
+                    if let (Some(key), Some(row)) = (pack_key, pack_row) {
+                        let left = inst.operands[0].virtual_register;
+                        let right = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if left != right
+                            && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
+                                (srshr_defs.get(&left), srshr_defs.get(&right))
+                            && l_count == r_count
+                        {
+                            inst.kind =
+                                SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
+                                    count: l_count,
+                                };
+                            inst.constraint = key;
+                            inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                            fused_transfers.push((b_idx, l_idx, i_idx));
+                            fused_transfers.push((b_idx, r_idx, i_idx));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    let changed = !fused_transfers.is_empty();
+    for (b_idx, prod_idx, cons_idx) in fused_transfers {
+        let block = &mut function.blocks[b_idx];
+        let prod_prov = std::mem::take(&mut block.instructions[prod_idx].provenance);
+        merge_provenance_into(&mut block.instructions[cons_idx].provenance, prod_prov);
+    }
+    changed
 }

@@ -165,6 +165,29 @@ machine_semantic_kinds! {
     { fixed PackedSubF32x4 },
     { fixed PackedMulF32x4 },
     { fixed PackedFmaF32x4 },
+    { fixed PackedAbsDiffI16x8 },
+    { fixed PackedMulI16x8 },
+    { fixed PackedTblU8x16 },
+    { fixed PackedBitOrU8x16 },
+    { fixed PackedMulI32x4 },
+    { fixed PackedShiftRightArithmeticI32x4 },
+    { fixed PackedWidenI16x4ToI32x4 },
+    { fixed PackedNarrowI32x4ToI16x4Saturating },
+    { fixed PackedSubI32x4 },
+    { fixed PackedPackI32x4PairToI16x8Saturating },
+    { fixed PackedRgb24ToRgba16 },
+    { fixed PackedRgbaToRgb24_16 },
+    { fixed PackedConcatU8x8 },
+    { fixed PackedInterleaveRgBToRgba32 },
+    { fixed PackedYuv420Bt601Row16ToRgba },
+    { fixed PackedYuv420Bt601Chroma32 },
+    { fixed PackedNarrowPairI16x8ToU8x16Saturating },
+    { fixed PackedRgb24ToRgba64 },
+    { fixed PackedRgbaToRgb24_64 },
+    { fixed PackedWidenDupU8x4ToI16x8 },
+    { fixed PackedRoundingShiftRightArithmeticI32x4 },
+    { fixed PackedWidenLowI16x8ToI32x4 },
+    { fixed PackedWidenHighI16x8ToI32x4 },
     { fixed PackedAddU32x4Reg },
     { fixed PackedUdotU8x16ToU32x4Reg },
     { fixed PackedBitXorU64x2Reg },
@@ -174,6 +197,25 @@ machine_semantic_kinds! {
     { fixed PackedSubF32x4Reg },
     { fixed PackedMulF32x4Reg },
     { fixed PackedFmaF32x4Reg },
+    { fixed PackedAbsDiffI16x8Reg },
+    { fixed PackedBitSelectI16x8Reg },
+    { fixed PackedMulI16x8Reg },
+    { fixed PackedTblU8x16Reg },
+    { fixed PackedBitOrU8x16Reg },
+    { fixed PackedMulI32x4Reg },
+    { fixed PackedShiftRightArithmeticI32x4Reg },
+    { fixed PackedWidenI16x4ToI32x4Reg },
+    { fixed PackedNarrowI32x4ToI16x4SaturatingReg },
+    { fixed PackedSubI32x4Reg },
+    { fixed PackedPackI32x4PairToI16x8SaturatingReg },
+    { fixed PackedNarrowPairI16x8ToU8x16SaturatingReg },
+    { fixed PackedWidenDupU8x4ToI16x8Reg },
+    { fixed PackedRoundingShiftRightArithmeticI32x4Reg },
+    { fixed PackedWidenLowI16x8ToI32x4Reg },
+    { fixed PackedWidenHighI16x8ToI32x4Reg },
+    { fixed PackedInterleaveRgBToRgba32Reg },
+    { fixed PackedMulAddI32x4Reg },
+    { fixed PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg },
     { fixed CopyBytes },
     { fixed BitwiseAndI64 },
     { fixed BitwiseXorI64 },
@@ -204,6 +246,10 @@ machine_semantic_kinds! {
     { fixed ExactSubtractI64 },
     { fixed ExactDivideU64 },
     { fixed ExactSubtractI64Immediate },
+    { fixed ShiftLeftI64Immediate },
+    { fixed ShiftRightU64Immediate },
+    { fixed ShiftRightI64Immediate },
+    { fixed BitwiseAndI64Mask },
     { fixed ConditionalBranchNonZero },
     { fixed ReturnScalar },
     { fixed ReturnUnit },
@@ -445,6 +491,29 @@ pub enum MachineAlternativeFamily {
     PackedSubF32x4,
     PackedMulF32x4,
     PackedFmaF32x4,
+    PackedAbsDiffI16x8,
+    PackedMulI16x8,
+    PackedTblU8x16,
+    PackedBitOrU8x16,
+    PackedMulI32x4,
+    PackedShiftRightArithmeticI32x4,
+    PackedWidenI16x4ToI32x4,
+    PackedNarrowI32x4ToI16x4Saturating,
+    PackedSubI32x4,
+    PackedPackI32x4PairToI16x8Saturating,
+    PackedRgb24ToRgba16,
+    PackedRgbaToRgb24_16,
+    PackedConcatU8x8,
+    PackedInterleaveRgBToRgba32,
+    PackedYuv420Bt601Row16ToRgba,
+    PackedYuv420Bt601Chroma32,
+    PackedNarrowPairI16x8ToU8x16Saturating,
+    PackedRgb24ToRgba64,
+    PackedRgbaToRgb24_64,
+    PackedWidenDupU8x4ToI16x8,
+    PackedRoundingShiftRightArithmeticI32x4,
+    PackedWidenLowI16x8ToI32x4,
+    PackedWidenHighI16x8ToI32x4,
     PackedAddU32x4Reg,
     PackedUdotU8x16ToU32x4Reg,
     PackedBitXorU64x2Reg,
@@ -454,6 +523,25 @@ pub enum MachineAlternativeFamily {
     PackedSubF32x4Reg,
     PackedMulF32x4Reg,
     PackedFmaF32x4Reg,
+    PackedAbsDiffI16x8Reg,
+    PackedBitSelectI16x8Reg,
+    PackedMulI16x8Reg,
+    PackedTblU8x16Reg,
+    PackedBitOrU8x16Reg,
+    PackedMulI32x4Reg,
+    PackedShiftRightArithmeticI32x4Reg,
+    PackedWidenI16x4ToI32x4Reg,
+    PackedNarrowI32x4ToI16x4SaturatingReg,
+    PackedSubI32x4Reg,
+    PackedPackI32x4PairToI16x8SaturatingReg,
+    PackedNarrowPairI16x8ToU8x16SaturatingReg,
+    PackedWidenDupU8x4ToI16x8Reg,
+    PackedRoundingShiftRightArithmeticI32x4Reg,
+    PackedWidenLowI16x8ToI32x4Reg,
+    PackedWidenHighI16x8ToI32x4Reg,
+    PackedInterleaveRgBToRgba32Reg,
+    PackedMulAddI32x4Reg,
+    PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg,
     CopyBytes,
     BitwiseAndI64,
     BitwiseXorI64,
@@ -484,6 +572,10 @@ pub enum MachineAlternativeFamily {
     ExactSubtractI64,
     ExactDivideU64,
     ExactSubtractI64Immediate,
+    ShiftLeftI64Immediate,
+    ShiftRightU64Immediate,
+    ShiftRightI64Immediate,
+    BitwiseAndI64Mask,
     ConditionalBranchNonZero,
     ReturnScalar,
     ReturnUnit,
@@ -635,6 +727,39 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedSubF32x4 => Self::PackedSubF32x4,
             MachineSemanticKind::PackedMulF32x4 => Self::PackedMulF32x4,
             MachineSemanticKind::PackedFmaF32x4 => Self::PackedFmaF32x4,
+            MachineSemanticKind::PackedAbsDiffI16x8 => Self::PackedAbsDiffI16x8,
+            MachineSemanticKind::PackedMulI16x8 => Self::PackedMulI16x8,
+            MachineSemanticKind::PackedTblU8x16 => Self::PackedTblU8x16,
+            MachineSemanticKind::PackedBitOrU8x16 => Self::PackedBitOrU8x16,
+            MachineSemanticKind::PackedMulI32x4 => Self::PackedMulI32x4,
+            MachineSemanticKind::PackedShiftRightArithmeticI32x4 => {
+                Self::PackedShiftRightArithmeticI32x4
+            }
+            MachineSemanticKind::PackedWidenI16x4ToI32x4 => Self::PackedWidenI16x4ToI32x4,
+            MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating => {
+                Self::PackedNarrowI32x4ToI16x4Saturating
+            }
+            MachineSemanticKind::PackedSubI32x4 => Self::PackedSubI32x4,
+            MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating => {
+                Self::PackedPackI32x4PairToI16x8Saturating
+            }
+            MachineSemanticKind::PackedRgb24ToRgba16 => Self::PackedRgb24ToRgba16,
+            MachineSemanticKind::PackedRgbaToRgb24_16 => Self::PackedRgbaToRgb24_16,
+            MachineSemanticKind::PackedConcatU8x8 => Self::PackedConcatU8x8,
+            MachineSemanticKind::PackedInterleaveRgBToRgba32 => Self::PackedInterleaveRgBToRgba32,
+            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => Self::PackedYuv420Bt601Row16ToRgba,
+            MachineSemanticKind::PackedYuv420Bt601Chroma32 => Self::PackedYuv420Bt601Chroma32,
+            MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
+                Self::PackedNarrowPairI16x8ToU8x16Saturating
+            }
+            MachineSemanticKind::PackedRgb24ToRgba64 => Self::PackedRgb24ToRgba64,
+            MachineSemanticKind::PackedRgbaToRgb24_64 => Self::PackedRgbaToRgb24_64,
+            MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => Self::PackedWidenDupU8x4ToI16x8,
+            MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4 => {
+                Self::PackedRoundingShiftRightArithmeticI32x4
+            }
+            MachineSemanticKind::PackedWidenLowI16x8ToI32x4 => Self::PackedWidenLowI16x8ToI32x4,
+            MachineSemanticKind::PackedWidenHighI16x8ToI32x4 => Self::PackedWidenHighI16x8ToI32x4,
             MachineSemanticKind::PackedAddU32x4Reg => Self::PackedAddU32x4Reg,
             MachineSemanticKind::PackedUdotU8x16ToU32x4Reg => Self::PackedUdotU8x16ToU32x4Reg,
             MachineSemanticKind::PackedBitXorU64x2Reg => Self::PackedBitXorU64x2Reg,
@@ -644,6 +769,43 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedSubF32x4Reg => Self::PackedSubF32x4Reg,
             MachineSemanticKind::PackedMulF32x4Reg => Self::PackedMulF32x4Reg,
             MachineSemanticKind::PackedFmaF32x4Reg => Self::PackedFmaF32x4Reg,
+            MachineSemanticKind::PackedAbsDiffI16x8Reg => Self::PackedAbsDiffI16x8Reg,
+            MachineSemanticKind::PackedBitSelectI16x8Reg => Self::PackedBitSelectI16x8Reg,
+            MachineSemanticKind::PackedMulI16x8Reg => Self::PackedMulI16x8Reg,
+            MachineSemanticKind::PackedTblU8x16Reg => Self::PackedTblU8x16Reg,
+            MachineSemanticKind::PackedBitOrU8x16Reg => Self::PackedBitOrU8x16Reg,
+            MachineSemanticKind::PackedMulI32x4Reg => Self::PackedMulI32x4Reg,
+            MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg => {
+                Self::PackedShiftRightArithmeticI32x4Reg
+            }
+            MachineSemanticKind::PackedWidenI16x4ToI32x4Reg => Self::PackedWidenI16x4ToI32x4Reg,
+            MachineSemanticKind::PackedNarrowI32x4ToI16x4SaturatingReg => {
+                Self::PackedNarrowI32x4ToI16x4SaturatingReg
+            }
+            MachineSemanticKind::PackedSubI32x4Reg => Self::PackedSubI32x4Reg,
+            MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg => {
+                Self::PackedPackI32x4PairToI16x8SaturatingReg
+            }
+            MachineSemanticKind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
+                Self::PackedNarrowPairI16x8ToU8x16SaturatingReg
+            }
+            MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg => Self::PackedWidenDupU8x4ToI16x8Reg,
+            MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4Reg => {
+                Self::PackedRoundingShiftRightArithmeticI32x4Reg
+            }
+            MachineSemanticKind::PackedWidenLowI16x8ToI32x4Reg => {
+                Self::PackedWidenLowI16x8ToI32x4Reg
+            }
+            MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg => {
+                Self::PackedWidenHighI16x8ToI32x4Reg
+            }
+            MachineSemanticKind::PackedInterleaveRgBToRgba32Reg => {
+                Self::PackedInterleaveRgBToRgba32Reg
+            }
+            MachineSemanticKind::PackedMulAddI32x4Reg => Self::PackedMulAddI32x4Reg,
+            MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
+                Self::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg
+            }
             MachineSemanticKind::CopyBytes => Self::CopyBytes,
             MachineSemanticKind::BitwiseAndI64 => Self::BitwiseAndI64,
             MachineSemanticKind::BitwiseXorI64 => Self::BitwiseXorI64,
@@ -689,6 +851,10 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::SaturatingDivide(carrier) => Self::SaturatingDivide(carrier),
             MachineSemanticKind::SaturatingRemainder(carrier) => Self::SaturatingRemainder(carrier),
             MachineSemanticKind::ExactSubtractI64Immediate => Self::ExactSubtractI64Immediate,
+            MachineSemanticKind::ShiftLeftI64Immediate => Self::ShiftLeftI64Immediate,
+            MachineSemanticKind::ShiftRightU64Immediate => Self::ShiftRightU64Immediate,
+            MachineSemanticKind::ShiftRightI64Immediate => Self::ShiftRightI64Immediate,
+            MachineSemanticKind::BitwiseAndI64Mask => Self::BitwiseAndI64Mask,
             MachineSemanticKind::ConditionalBranchNonZero => Self::ConditionalBranchNonZero,
             MachineSemanticKind::ReturnScalar => Self::ReturnScalar,
             MachineSemanticKind::ReturnUnit => Self::ReturnUnit,

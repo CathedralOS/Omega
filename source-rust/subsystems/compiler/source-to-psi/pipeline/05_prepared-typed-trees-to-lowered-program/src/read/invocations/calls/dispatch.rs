@@ -107,13 +107,20 @@ impl<'t> Program<'t> {
             };
             let index = u8::try_from(*value)
                 .ok()
-                .filter(|&index| index < 16)
+                .filter(|&index| {
+                    let max_imm = if matches!(
+                        primitive,
+                        PackedIntegerPrimitive::ShiftRightI32x4
+                            | PackedIntegerPrimitive::RoundingShiftRightI32x4
+                    ) {
+                        32
+                    } else {
+                        16
+                    };
+                    index < max_imm
+                })
                 .ok_or_else(|| {
-                    crate::reject(
-                        id,
-                        source,
-                        "packed operation immediate must be less than 16",
-                    )
+                    crate::reject(id, source, "packed operation immediate out of range")
                 })?;
             indices.push(index);
         }
@@ -193,6 +200,126 @@ impl<'t> Program<'t> {
             PackedIntegerPrimitive::BitAndNotI16x8 => crate::body::PackedIntegerOperation::Binary(
                 PackedIntegerBinaryOperation::BitAndNotI16x8,
             ),
+            PackedIntegerPrimitive::AbsDiffI16x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::AbsDiffI16x8,
+            ),
+            PackedIntegerPrimitive::WrappingMulI16x8 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingMulI16x8,
+                )
+            }
+            PackedIntegerPrimitive::ShuffleBytesU8x16 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::ShuffleBytesU8x16,
+                )
+            }
+            PackedIntegerPrimitive::BitOrU8x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitOrU8x16,
+            ),
+            PackedIntegerPrimitive::WrappingAddI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingAddI32x4,
+                )
+            }
+            PackedIntegerPrimitive::WrappingMulI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingMulI32x4,
+                )
+            }
+            PackedIntegerPrimitive::ShiftRightI32x4 => {
+                let [count] = indices.as_slice() else {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Call("packed shift requires 1 shift count"),
+                    ));
+                };
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count: *count },
+                )
+            }
+            PackedIntegerPrimitive::WidenI16x4ToI32x4 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::WidenI16x4ToI32x4,
+                )
+            }
+            PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::NarrowI32x4ToI16x4Saturating,
+                )
+            }
+            PackedIntegerPrimitive::WrappingSubI32x4 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::WrappingSubI32x4,
+                )
+            }
+            PackedIntegerPrimitive::PackI32x4PairToI16x8Saturating => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating,
+                )
+            }
+            PackedIntegerPrimitive::Rgb24ToRgba16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::Rgb24ToRgba16,
+            ),
+            PackedIntegerPrimitive::RgbaToRgb24_16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::RgbaToRgb24_16,
+            ),
+            PackedIntegerPrimitive::ConcatU8x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::ConcatU8x8,
+            ),
+            PackedIntegerPrimitive::InterleaveRgBToRgba32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::InterleaveRgBToRgba32,
+                )
+            }
+            PackedIntegerPrimitive::NarrowPairI16x8ToU8x16Saturating => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating,
+                )
+            }
+            PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::Yuv420Bt601Row16ToRgba,
+                )
+            }
+            PackedIntegerPrimitive::Yuv420Bt601Chroma32 => {
+                crate::body::PackedIntegerOperation::Binary(
+                    PackedIntegerBinaryOperation::Yuv420Bt601Chroma32,
+                )
+            }
+            PackedIntegerPrimitive::Rgb24ToRgba64 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::Rgb24ToRgba64,
+            ),
+            PackedIntegerPrimitive::RgbaToRgb24_64 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::RgbaToRgb24_64,
+            ),
+            PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8,
+                )
+            }
+            PackedIntegerPrimitive::RoundingShiftRightI32x4 => {
+                let [count] = indices.as_slice() else {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Call("packed rounding shift requires 1 shift count"),
+                    ));
+                };
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 {
+                        count: *count,
+                    },
+                )
+            }
+            PackedIntegerPrimitive::WidenLowI16x8ToI32x4 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::WidenLowI16x8ToI32x4,
+                )
+            }
+            PackedIntegerPrimitive::WidenHighI16x8ToI32x4 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4,
+                )
+            }
             PackedIntegerPrimitive::AbsI16x8 => {
                 crate::body::PackedIntegerOperation::Unary(PackedIntegerUnaryOperation::AbsI16x8)
             }

@@ -116,6 +116,30 @@ impl<'a> BlockCtx<'a> {
                     }
                     out.push(inst.clone());
                 }
+                SelectedInstructionKind::ShiftLeftI64Immediate { shift } => {
+                    if inst.operands.len() == 2 && *shift < 64 {
+                        let idx = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !self.multi_def_vregs.contains(&dst)
+                            && !self.multi_def_vregs.contains(&idx)
+                        {
+                            let stride = 1u64 << *shift;
+                            let (root_idx, k) = self
+                                .gpr_linear_offset
+                                .get(&idx)
+                                .copied()
+                                .unwrap_or((idx, 0));
+                            let extra = k.wrapping_mul(stride);
+                            self.gpr_scaled.insert(dst, (root_idx, stride, extra));
+                            if k == 0 {
+                                self.materialized_scaled_mul
+                                    .entry((root_idx, stride))
+                                    .or_insert(dst);
+                            }
+                        }
+                    }
+                    out.push(inst.clone());
+                }
                 SelectedInstructionKind::WrappingMultiplyI64 => {
                     if inst.operands.len() == 3 {
                         let lhs = inst.operands[0].virtual_register;
@@ -490,6 +514,54 @@ impl<'a> BlockCtx<'a> {
                 _ => {
                     if let Some(spec) = packed_op_spec(&inst.kind) {
                         self.promote_packed_inst(&mut out, inst, spec)?;
+                    } else if matches!(
+                        inst.kind,
+                        SelectedInstructionKind::PackedInterleaveRgBToRgba32
+                    ) && let Some(reg_key) =
+                        self.packed_keys.interleave_rg_b_to_rgba32_reg
+                        && inst.operands.len() == 3
+                        && !matches!(
+                            self.resolve_ptr(inst.operands[2].virtual_register),
+                            Some(PtrOrigin::Local { .. })
+                        )
+                    {
+                        let mut remapped_reads = Vec::new();
+                        let (r0, v_rg) = self.resolve_packed_input(
+                            &mut out,
+                            inst.operands[0].virtual_register,
+                            16,
+                            false,
+                            None,
+                        )?;
+                        if let Some(id) = r0 {
+                            remapped_reads.push(id);
+                        }
+                        let (r1, v_b) = self.resolve_packed_input(
+                            &mut out,
+                            inst.operands[1].virtual_register,
+                            16,
+                            false,
+                            None,
+                        )?;
+                        if let Some(id) = r1 {
+                            remapped_reads.push(id);
+                        }
+                        let dst_ptr = inst.operands[2].virtual_register;
+                        let s_inst = self.make_inst(
+                            SelectedInstructionKind::PackedInterleaveRgBToRgba32Reg,
+                            reg_key,
+                            &[dst_ptr, v_rg, v_b],
+                            inst.provenance.clone(),
+                        )?;
+                        let s_id = s_inst.id;
+                        out.push(s_inst);
+                        self.invalidate_ext_loads();
+                        let mut remap = Vec::new();
+                        for rid in remapped_reads {
+                            remap.push((false, rid));
+                        }
+                        remap.push((true, s_id));
+                        self.mem_remap.insert(inst.id, remap);
                     } else {
                         self.invalidate_ext_loads();
                         out.push(inst.clone());
@@ -759,7 +831,11 @@ impl<'a> BlockCtx<'a> {
         );
         for i in 0..spec.in_count {
             let need_zext = is_zero_ext_load
-                || matches!(inst.kind, SelectedInstructionKind::PackedWidenU8x4ToI16x8);
+                || matches!(
+                    inst.kind,
+                    SelectedInstructionKind::PackedWidenU8x4ToI16x8
+                        | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
+                );
             let prov_for_only = if is_zero_ext_load {
                 Some(inst.provenance.clone())
             } else {
@@ -780,14 +856,40 @@ impl<'a> BlockCtx<'a> {
 
         let (main_id_opt, v_out) = match &inst.kind {
             SelectedInstructionKind::PackedAddI16x8 => {
-                let (id, v) = self.emit_def_inst(
-                    out,
-                    SelectedInstructionKind::PackedAddI16x8Reg,
-                    self.packed_keys.add_reg,
-                    &[inputs[0], inputs[1]],
-                    true,
-                    inst.provenance.clone(),
-                )?;
+                // Fuse `(m & x) + ((!m) & y)` -> `PackedBitSelectI16x8Reg(m, x, y)` (bsl/bit/bif).
+                let fused_bsl = self.packed_keys.bit_select_i16x8_reg.and_then(|bsl_key| {
+                    let match_pair = |and_v: VirtualRegisterId, andn_v: VirtualRegisterId| {
+                        let &(a, b) = self.bit_and_origin.get(&and_v)?;
+                        let &(mask, if_false) = self.bit_andnot_origin.get(&andn_v)?;
+                        if a == mask {
+                            Some((bsl_key, mask, b, if_false))
+                        } else if b == mask {
+                            Some((bsl_key, mask, a, if_false))
+                        } else {
+                            None
+                        }
+                    };
+                    match_pair(inputs[0], inputs[1]).or_else(|| match_pair(inputs[1], inputs[0]))
+                });
+                let (id, v) = if let Some((bsl_key, mask, if_true, if_false)) = fused_bsl {
+                    self.emit_def_inst(
+                        out,
+                        SelectedInstructionKind::PackedBitSelectI16x8Reg,
+                        bsl_key,
+                        &[mask, if_true, if_false],
+                        true,
+                        inst.provenance.clone(),
+                    )?
+                } else {
+                    self.emit_def_inst(
+                        out,
+                        SelectedInstructionKind::PackedAddI16x8Reg,
+                        self.packed_keys.add_reg,
+                        &[inputs[0], inputs[1]],
+                        true,
+                        inst.provenance.clone(),
+                    )?
+                };
                 self.vec_high8_zero.insert(v, false);
                 (Some(id), v)
             }
@@ -820,6 +922,106 @@ impl<'a> BlockCtx<'a> {
                     out,
                     SelectedInstructionKind::PackedShiftRightArithmeticI16x8Reg { count: *count },
                     self.packed_keys.shift_right_reg,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { count: *count },
+                    self.packed_keys
+                        .shift_right_i32x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { count } => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg {
+                        count: *count,
+                    },
+                    self.packed_keys
+                        .rounding_shift_right_i32x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedWidenDupU8x4ToI16x8 => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg,
+                    self.packed_keys
+                        .widen_dup_u8x4_to_i16x8_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedWidenI16x4ToI32x4 => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg,
+                    self.packed_keys
+                        .widen_i16x4_to_i32x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedWidenLowI16x8ToI32x4 => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg,
+                    self.packed_keys
+                        .widen_low_i16x8_to_i32x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedWidenHighI16x8ToI32x4 => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg,
+                    self.packed_keys
+                        .widen_high_i16x8_to_i32x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
+                    &[inputs[0]],
+                    true,
+                    inst.provenance.clone(),
+                )?;
+                self.vec_high8_zero.insert(v, false);
+                (Some(id), v)
+            }
+            SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating => {
+                let (id, v) = self.emit_def_inst(
+                    out,
+                    SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg,
+                    self.packed_keys
+                        .narrow_i32x4_to_i16x4_reg
+                        .ok_or_else(StructuralRewriteError::custody)?,
                     &[inputs[0]],
                     true,
                     inst.provenance.clone(),
@@ -865,7 +1067,15 @@ impl<'a> BlockCtx<'a> {
             | SelectedInstructionKind::PackedClmulStepU64x2
             | SelectedInstructionKind::PackedAddF32x4
             | SelectedInstructionKind::PackedSubF32x4
-            | SelectedInstructionKind::PackedMulF32x4 => {
+            | SelectedInstructionKind::PackedMulF32x4
+            | SelectedInstructionKind::PackedAbsDiffI16x8
+            | SelectedInstructionKind::PackedMulI16x8
+            | SelectedInstructionKind::PackedTblU8x16
+            | SelectedInstructionKind::PackedBitOrU8x16
+            | SelectedInstructionKind::PackedMulI32x4
+            | SelectedInstructionKind::PackedSubI32x4
+            | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
+            | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating => {
                 let (reg_kind, reg_key) = match inst.kind {
                     SelectedInstructionKind::PackedAddU8x16 => (
                         SelectedInstructionKind::PackedAddU8x16Reg,
@@ -929,6 +1139,54 @@ impl<'a> BlockCtx<'a> {
                             .mul_f32x4_reg
                             .ok_or_else(StructuralRewriteError::custody)?,
                     ),
+                    SelectedInstructionKind::PackedAbsDiffI16x8 => (
+                        SelectedInstructionKind::PackedAbsDiffI16x8Reg,
+                        self.packed_keys
+                            .abs_diff_i16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMulI16x8 => (
+                        SelectedInstructionKind::PackedMulI16x8Reg,
+                        self.packed_keys
+                            .mul_i16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedTblU8x16 => (
+                        SelectedInstructionKind::PackedTblU8x16Reg,
+                        self.packed_keys
+                            .tbl_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedBitOrU8x16 => (
+                        SelectedInstructionKind::PackedBitOrU8x16Reg,
+                        self.packed_keys
+                            .bit_or_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedMulI32x4 => (
+                        SelectedInstructionKind::PackedMulI32x4Reg,
+                        self.packed_keys
+                            .mul_i32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedSubI32x4 => (
+                        SelectedInstructionKind::PackedSubI32x4Reg,
+                        self.packed_keys
+                            .sub_i32x4_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating => (
+                        SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg,
+                        self.packed_keys
+                            .pack_i32x4_pair_to_i16x8_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
+                    SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating => (
+                        SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg,
+                        self.packed_keys
+                            .narrow_pair_i16x8_to_u8x16_reg
+                            .ok_or_else(StructuralRewriteError::custody)?,
+                    ),
                     _ => unreachable!(),
                 };
                 let (id, v) = if matches!(inst.kind, SelectedInstructionKind::PackedBitXorU64x2)
@@ -961,6 +1219,10 @@ impl<'a> BlockCtx<'a> {
                     )?;
                     if matches!(inst.kind, SelectedInstructionKind::PackedClmulStepU64x2) {
                         self.clmul_origin.insert(v, (inputs[0], inputs[1]));
+                    } else if matches!(inst.kind, SelectedInstructionKind::PackedBitAndI16x8) {
+                        self.bit_and_origin.insert(v, (inputs[0], inputs[1]));
+                    } else if matches!(inst.kind, SelectedInstructionKind::PackedBitAndNotI16x8) {
+                        self.bit_andnot_origin.insert(v, (inputs[0], inputs[1]));
                     }
                     (id, v)
                 };

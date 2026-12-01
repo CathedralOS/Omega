@@ -45,6 +45,19 @@ pub enum PackedIntegerBinaryOperation {
     UdotU8x16ToU32x4,
     BitXorU64x2,
     ClmulStepU64x2,
+    AbsDiffI16x8,
+    WrappingMulI16x8,
+    ShuffleBytesU8x16,
+    BitOrU8x16,
+    WrappingAddI32x4,
+    WrappingMulI32x4,
+    WrappingSubI32x4,
+    PackI32x4PairToI16x8Saturating,
+    ConcatU8x8,
+    InterleaveRgBToRgba32,
+    NarrowPairI16x8ToU8x16Saturating,
+    Yuv420Bt601Row16ToRgba,
+    Yuv420Bt601Chroma32,
 }
 
 /// One read-only packed array produces a fresh fixed array.
@@ -57,6 +70,17 @@ pub enum PackedIntegerUnaryOperation {
     WidenU8x4ToI16x8,
     NarrowI16x8ToU8x4Saturating,
     AbsI16x8,
+    ShiftRightArithmeticI32x4 { count: u8 },
+    WidenI16x4ToI32x4,
+    NarrowI32x4ToI16x4Saturating,
+    Rgb24ToRgba16,
+    RgbaToRgb24_16,
+    Rgb24ToRgba64,
+    RgbaToRgb24_64,
+    WidenDupU8x4ToI16x8,
+    RoundingShiftRightArithmeticI32x4 { count: u8 },
+    WidenLowI16x8ToI32x4,
+    WidenHighI16x8ToI32x4,
 }
 
 /// Two four-lane binary32 arrays supply packed IEEE-754 floating-point arithmetic.

@@ -831,7 +831,19 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedClmulStepU64x2
             | SelectedInstructionKind::PackedAddF32x4
             | SelectedInstructionKind::PackedSubF32x4
-            | SelectedInstructionKind::PackedMulF32x4,
+            | SelectedInstructionKind::PackedMulF32x4
+            | SelectedInstructionKind::PackedAbsDiffI16x8
+            | SelectedInstructionKind::PackedMulI16x8
+            | SelectedInstructionKind::PackedTblU8x16
+            | SelectedInstructionKind::PackedBitOrU8x16
+            | SelectedInstructionKind::PackedMulI32x4
+            | SelectedInstructionKind::PackedSubI32x4
+            | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
+            | SelectedInstructionKind::PackedConcatU8x8
+            | SelectedInstructionKind::PackedInterleaveRgBToRgba32
+            | SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba
+            | SelectedInstructionKind::PackedYuv420Bt601Chroma32
+            | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
             MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
                 left_pointer_operand: 0,
                 right_pointer_operand: 1,
@@ -872,7 +884,15 @@ fn validate_non_return_effects(
         }
         (
             SelectedInstructionKind::PackedShiftRightArithmeticI16x8 { .. }
-            | SelectedInstructionKind::PackedAbsI16x8,
+            | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
+            | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
+            | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
+            | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
+            | SelectedInstructionKind::PackedAbsI16x8
+            | SelectedInstructionKind::PackedRgb24ToRgba16
+            | SelectedInstructionKind::PackedRgbaToRgb24_16
+            | SelectedInstructionKind::PackedRgb24ToRgba64
+            | SelectedInstructionKind::PackedRgbaToRgb24_64,
             MachineEncodedMemoryEffect::PackedUnary16To16BytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
@@ -881,7 +901,8 @@ fn validate_non_return_effects(
         )
         | (
             SelectedInstructionKind::PackedWidenU8x8ToI16x8
-            | SelectedInstructionKind::PackedLoadI16x4ZeroExtend,
+            | SelectedInstructionKind::PackedLoadI16x4ZeroExtend
+            | SelectedInstructionKind::PackedWidenI16x4ToI32x4,
             MachineEncodedMemoryEffect::PackedUnary8To16BytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
@@ -889,7 +910,8 @@ fn validate_non_return_effects(
             None,
         )
         | (
-            SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating,
+            SelectedInstructionKind::PackedNarrowI16x8ToU8x8Saturating
+            | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating,
             MachineEncodedMemoryEffect::PackedUnary16To8BytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
@@ -897,7 +919,8 @@ fn validate_non_return_effects(
             None,
         )
         | (
-            SelectedInstructionKind::PackedWidenU8x4ToI16x8,
+            SelectedInstructionKind::PackedWidenU8x4ToI16x8
+            | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8,
             MachineEncodedMemoryEffect::PackedUnary4To16BytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
@@ -943,6 +966,18 @@ fn validate_non_return_effects(
             effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
                 && effects.external_operand_reads == [0]
                 && effects.external_operand_writes == [1]
+        }
+        (
+            SelectedInstructionKind::PackedInterleaveRgBToRgba32Reg,
+            MachineEncodedMemoryEffect::PackedVectorStoreBytesV1 {
+                pointer_operand: 0,
+                byte_count: 32,
+            },
+            None,
+        ) => {
+            effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
+                && effects.external_operand_reads == [0, 1, 2]
+                && effects.external_operand_writes.is_empty()
         }
         (
             SelectedInstructionKind::PackedStore128 { .. },
@@ -1279,6 +1314,27 @@ fn validate_non_return_effects(
                 | SelectedInstructionKind::PackedSubF32x4
                 | SelectedInstructionKind::PackedMulF32x4
                 | SelectedInstructionKind::PackedFmaF32x4
+                | SelectedInstructionKind::PackedAbsDiffI16x8
+                | SelectedInstructionKind::PackedMulI16x8
+                | SelectedInstructionKind::PackedTblU8x16
+                | SelectedInstructionKind::PackedBitOrU8x16
+                | SelectedInstructionKind::PackedMulI32x4
+                | SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
+                | SelectedInstructionKind::PackedWidenI16x4ToI32x4
+                | SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating
+                | SelectedInstructionKind::PackedSubI32x4
+                | SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
+                | SelectedInstructionKind::PackedRgb24ToRgba16
+                | SelectedInstructionKind::PackedRgbaToRgb24_16
+                | SelectedInstructionKind::PackedConcatU8x8
+                | SelectedInstructionKind::PackedInterleaveRgBToRgba32
+                | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
+                | SelectedInstructionKind::PackedRgb24ToRgba64
+                | SelectedInstructionKind::PackedRgbaToRgb24_64
+                | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
+                | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
+                | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
+                | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
                 | SelectedInstructionKind::PackedAbsI16x8
         ),
         _ => false,

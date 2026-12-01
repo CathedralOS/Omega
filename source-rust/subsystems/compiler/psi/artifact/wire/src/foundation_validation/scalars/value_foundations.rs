@@ -50,7 +50,7 @@ pub(crate) fn validate_packed_integer(
     {
         return malformed("packed integer operation requires a plain fixed-array result");
     }
-    for operand in std::iter::once(first).chain(second) {
+    for (index, operand) in std::iter::once(first).chain(second).enumerate() {
         let Some(root) = super::super::structural_place_type(machine, operand.place) else {
             return malformed("packed integer operand references an unknown place");
         };
@@ -67,9 +67,13 @@ pub(crate) fn validate_packed_integer(
                 return malformed("packed integer operand has no storage authority");
             };
         let input_type = super::super::validate_structural_path(module, root, &operand.path)?;
+        let role = if index == 1 {
+            terminal_semantics::PackedArrayRole::RightInput
+        } else {
+            terminal_semantics::PackedArrayRole::Input
+        };
         if operand.access != StructuralAccess::SharedBorrow
-            || (second.is_some() && input_type != result.structural_type)
-            || lane_type(input_type, terminal_semantics::PackedArrayRole::Input).is_none()
+            || lane_type(input_type, role).is_none()
             || !terminal_semantics::reference_source_projection_accessible(
                 types.clone(),
                 root,

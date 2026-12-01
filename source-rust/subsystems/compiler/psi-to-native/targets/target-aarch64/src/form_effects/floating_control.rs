@@ -11,23 +11,21 @@ use selected_instructions::MachineSemanticKind;
 use selected_instructions::MachineSizeKnowledge;
 use selected_instructions::MachineTrapBehavior;
 
-pub fn clobbers(restore: bool) -> Vec<register_model::RegisterUnitId> {
+pub fn clobbers(_restore: bool) -> Vec<register_model::RegisterUnitId> {
     let physical = crate::aarch64_physical_register_model_ref();
     let mut units = physical
         .view_named("x9")
         .expect("canonical floating-control scratch")
         .units
         .clone();
-    if !restore {
-        units.extend(
-            physical
-                .view_named("x16")
-                .expect("canonical floating-control address scratch")
-                .units
-                .iter()
-                .copied(),
-        );
-    }
+    units.extend(
+        physical
+            .view_named("x16")
+            .expect("canonical floating-control address scratch")
+            .units
+            .iter()
+            .copied(),
+    );
     units.sort_unstable();
     units
 }
@@ -40,9 +38,7 @@ pub fn effects(restore: bool) -> MachineEncodedEffects {
             .expect("canonical floating-control register")
     };
     let mut uses = view("sp").units.clone();
-    if !restore {
-        uses.extend(view("fpcr").units.iter().copied());
-    }
+    uses.extend(view("fpcr").units.iter().copied());
     uses.sort_unstable();
     MachineEncodedEffects {
         external_operand_reads: Vec::new(),

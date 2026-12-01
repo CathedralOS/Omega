@@ -210,6 +210,10 @@ impl<'t> Program<'t> {
                 .iter()
                 .all(|param| matches!(param, ValueType::Record(..)));
         let same_inputs = inputs < 2
+            || matches!(
+                primitive,
+                language_core::sealed_intrinsics::PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba
+            )
             || signature
                 .parameters
                 .windows(2)
@@ -370,6 +374,10 @@ impl<'t> Program<'t> {
                     .iter()
                     .all(|param| matches!(param, ValueType::Record(..)));
             let same_inputs = inputs < 2
+                || matches!(
+                    primitive,
+                    language_core::sealed_intrinsics::PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba
+                )
                 || signature
                     .parameters
                     .windows(2)

@@ -32,6 +32,9 @@ pub(super) struct BlockCtx<'a> {
         HashMap<(VirtualRegisterId, VirtualRegisterId), VirtualRegisterId>,
     pub(super) ext_load_single_vec: HashMap<VirtualRegisterId, VirtualRegisterId>,
     pub(super) clmul_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) bit_and_origin: HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
+    pub(super) bit_andnot_origin:
+        HashMap<VirtualRegisterId, (VirtualRegisterId, VirtualRegisterId)>,
     pub(super) folded_ext_load_groups: &'a mut Vec<FoldedExtLoadGroup>,
     pub(super) mem_remap:
         &'a mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,

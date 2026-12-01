@@ -173,6 +173,342 @@ pub(super) fn coalesce_external_stores(
     Ok(())
 }
 
+/// Folds `PackedRgb24ToRgba16` / `PackedRgbaToRgb24_16` / `PackedInterleaveRgBToRgba32`
+/// writing into a dead local stack temporary followed immediately by `n_words` contiguous
+/// `Load64` + `Store(8)` pairs copying that temporary into `dst_ptr`. Rewrites the packed
+/// instruction to write directly to `dst_ptr` and deletes the `2 * n_words` copy instructions.
+pub(super) fn coalesce_packed_dest_copies(
+    insts: &mut Vec<SelectedInstruction>,
+    block_idx: usize,
+    all_blocks: &SelectedBlocks,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+    mem_remap: &mut HashMap<SelectedInstructionId, Vec<(bool, SelectedInstructionId)>>,
+    mem_delete: &mut HashSet<SelectedInstructionId>,
+) {
+    // Map vreg -> LocalStorageSlotId for `FrameAddress { slot: Local(s), byte_offset: 0 }` in this block,
+    // and vreg -> u64 for `MaterializeI64` constants used as `CopyBytes` lengths.
+    let mut local_addr0: HashMap<VirtualRegisterId, LocalStorageSlotId> = HashMap::new();
+    let mut const_u64: HashMap<VirtualRegisterId, u64> = HashMap::new();
+    for inst in insts.iter() {
+        match inst.kind {
+            SelectedInstructionKind::FrameAddress {
+                slot: FrameStorageSlotId::Local(s),
+                byte_offset: 0,
+            } if inst.operands.len() == 1
+                && !multi_def_vregs.contains(&inst.operands[0].virtual_register) =>
+            {
+                local_addr0.insert(inst.operands[0].virtual_register, s);
+            }
+            SelectedInstructionKind::MaterializeI64 { value }
+                if inst.operands.len() == 1
+                    && !multi_def_vregs.contains(&inst.operands[0].virtual_register) =>
+            {
+                let v = match value {
+                    IntegerValue::Unsigned(u) => u64::try_from(u).ok(),
+                    IntegerValue::Signed(s) => u64::try_from(s).ok(),
+                };
+                if let Some(v) = v {
+                    const_u64.insert(inst.operands[0].virtual_register, v);
+                }
+            }
+            _ => {}
+        }
+    }
+    if local_addr0.is_empty() {
+        return;
+    }
+
+    let mut removed = vec![false; insts.len()];
+
+    let mut i = 0;
+    while i < insts.len() {
+        if removed[i] {
+            i += 1;
+            continue;
+        }
+        let (dest_op, n_words) = match insts[i].kind {
+            SelectedInstructionKind::PackedRgb24ToRgba16 => (1usize, 8usize),
+            SelectedInstructionKind::PackedRgbaToRgb24_16 => (1usize, 6usize),
+            SelectedInstructionKind::PackedRgb24ToRgba64 => (1usize, 8192usize),
+            SelectedInstructionKind::PackedRgbaToRgb24_64 => (1usize, 6144usize),
+            SelectedInstructionKind::PackedInterleaveRgBToRgba32 => (2usize, 4usize),
+            SelectedInstructionKind::PackedYuv420Bt601Row16ToRgba => (2usize, 128usize),
+            SelectedInstructionKind::PackedYuv420Bt601Chroma32 => (2usize, 16usize),
+            _ => {
+                i += 1;
+                continue;
+            }
+        };
+        if insts[i].operands.len() <= dest_op {
+            i += 1;
+            continue;
+        }
+        let tmp_reg = insts[i].operands[dest_op].virtual_register;
+        let Some(&slot) = local_addr0.get(&tmp_reg) else {
+            i += 1;
+            continue;
+        };
+
+        // Branch A: large arrays (`> inline threshold`) copy out via `[MaterializeI64(n_bytes)] + CopyBytes`.
+        let n_bytes = (n_words as u64) * 8;
+        let bulk_copy_idx =
+            if i + 1 < insts.len() && insts[i + 1].kind == SelectedInstructionKind::CopyBytes {
+                Some(i + 1)
+            } else if i + 2 < insts.len()
+                && matches!(
+                    insts[i + 1].kind,
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                )
+                && insts[i + 2].kind == SelectedInstructionKind::CopyBytes
+            {
+                Some(i + 2)
+            } else {
+                None
+            };
+        if let Some(copy_idx) = bulk_copy_idx
+            && insts[copy_idx].operands.len() >= 3
+        {
+            let src_reg = insts[copy_idx].operands[0].virtual_register;
+            let dst_reg = insts[copy_idx].operands[1].virtual_register;
+            let len_reg = insts[copy_idx].operands[2].virtual_register;
+            let src_same_slot =
+                src_reg == tmp_reg || local_addr0.get(&src_reg).copied() == Some(slot);
+            if src_same_slot
+                && dst_reg != tmp_reg
+                && !multi_def_vregs.contains(&dst_reg)
+                && const_u64.get(&len_reg).copied() == Some(n_bytes)
+            {
+                let scratch_regs: Vec<VirtualRegisterId> = insts[copy_idx].operands[3..]
+                    .iter()
+                    .map(|op| op.virtual_register)
+                    .collect();
+                let slot_in_other_block = all_blocks.iter().enumerate().any(|(b_idx, blk)| {
+                    if b_idx == block_idx {
+                        return false;
+                    }
+                    blk.instructions.iter().any(|inst| match inst.kind {
+                        SelectedInstructionKind::FrameAddress {
+                            slot: FrameStorageSlotId::Local(s),
+                            ..
+                        }
+                        | SelectedInstructionKind::Store64 {
+                            slot: FrameStorageSlotId::Local(s),
+                            ..
+                        } => s == slot,
+                        SelectedInstructionKind::HostedReadByte { slot: s }
+                        | SelectedInstructionKind::HostedWriteByteI32 { slot: s } => s == slot,
+                        _ => false,
+                    })
+                });
+                let tail = &insts[copy_idx + 1..];
+                let used_later = slot_in_other_block
+                    || tail.iter().any(|inst| {
+                        let mentions_slot = matches!(
+                            inst.kind,
+                            SelectedInstructionKind::FrameAddress {
+                                slot: FrameStorageSlotId::Local(s),
+                                ..
+                            } | SelectedInstructionKind::Store64 {
+                                slot: FrameStorageSlotId::Local(s),
+                                ..
+                            } if s == slot
+                        );
+                        mentions_slot
+                            || inst.operands.iter().any(|op| {
+                                !matches!(op.access, RegisterOperandAccess::Def)
+                                    && (op.virtual_register == tmp_reg
+                                        || scratch_regs.contains(&op.virtual_register))
+                            })
+                    });
+                let term = terminator_instruction(&all_blocks[block_idx].terminator);
+                let term_uses_tmp = term.operands.iter().any(|op| {
+                    op.virtual_register == tmp_reg || scratch_regs.contains(&op.virtual_register)
+                });
+                let mut edge_uses_tmp = false;
+                for succ in terminator_successors(&all_blocks[block_idx].terminator) {
+                    successor_registers(succ, |_, reg| {
+                        if reg == tmp_reg || scratch_regs.contains(&reg) {
+                            edge_uses_tmp = true;
+                        }
+                    });
+                }
+                if !used_later && !term_uses_tmp && !edge_uses_tmp {
+                    let packed_id = insts[i].id;
+                    let copy_id = insts[copy_idx].id;
+                    insts[i].operands[dest_op].virtual_register = dst_reg;
+                    removed[copy_idx] = true;
+                    mem_remap
+                        .entry(copy_id)
+                        .or_default()
+                        .push((false, packed_id));
+                    i = copy_idx + 1;
+                    continue;
+                }
+            }
+        }
+
+        if i + 2 * n_words >= insts.len() {
+            i += 1;
+            continue;
+        }
+
+        let mut dst_ptr: Option<VirtualRegisterId> = None;
+        let mut val_regs = Vec::with_capacity(n_words);
+        let mut matched = true;
+        for w in 0..n_words {
+            let load_inst = &insts[i + 1 + 2 * w];
+            let store_inst = &insts[i + 2 + 2 * w];
+            let expected_off = (w as u32) * 8;
+            let SelectedInstructionKind::Load64 {
+                byte_offset: load_off,
+            } = load_inst.kind
+            else {
+                matched = false;
+                break;
+            };
+            let SelectedInstructionKind::Store {
+                byte_offset: store_off,
+                byte_size: 8,
+            } = store_inst.kind
+            else {
+                matched = false;
+                break;
+            };
+            if load_off != expected_off
+                || store_off != expected_off
+                || load_inst.operands.len() < 2
+                || store_inst.operands.len() < 2
+            {
+                matched = false;
+                break;
+            }
+            let load_base = load_inst.operands[0].virtual_register;
+            let load_same_slot =
+                load_base == tmp_reg || local_addr0.get(&load_base).copied() == Some(slot);
+            if !load_same_slot {
+                matched = false;
+                break;
+            }
+            let val_reg = load_inst.operands[1].virtual_register;
+            let s_dst = store_inst.operands[0].virtual_register;
+            let s_val = store_inst.operands[1].virtual_register;
+            if s_val != val_reg || s_dst == val_reg || s_dst == tmp_reg {
+                matched = false;
+                break;
+            }
+            if let Some(prev_dst) = dst_ptr {
+                if prev_dst != s_dst {
+                    matched = false;
+                    break;
+                }
+            } else {
+                dst_ptr = Some(s_dst);
+            }
+            val_regs.push(val_reg);
+        }
+
+        let Some(dst_reg) = dst_ptr else {
+            i += 1;
+            continue;
+        };
+        if !matched || multi_def_vregs.contains(&dst_reg) {
+            i += 1;
+            continue;
+        }
+
+        // Ensure `slot` is never referenced in any other block, nor in this block's terminator,
+        // nor after the copy sequence, and no loaded temporary word is used later.
+        let slot_in_other_block = all_blocks.iter().enumerate().any(|(b_idx, blk)| {
+            if b_idx == block_idx {
+                return false;
+            }
+            blk.instructions.iter().any(|inst| match inst.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                }
+                | SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } => s == slot,
+                SelectedInstructionKind::HostedReadByte { slot: s }
+                | SelectedInstructionKind::HostedWriteByteI32 { slot: s } => s == slot,
+                _ => false,
+            })
+        });
+        if slot_in_other_block {
+            i += 1;
+            continue;
+        }
+        let tail = &insts[i + 1 + 2 * n_words..];
+        let used_later = tail.iter().any(|inst| {
+            let mentions_slot = matches!(
+                inst.kind,
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } | SelectedInstructionKind::Store64 {
+                    slot: FrameStorageSlotId::Local(s),
+                    ..
+                } if s == slot
+            );
+            mentions_slot
+                || inst.operands.iter().any(|op| {
+                    !matches!(op.access, RegisterOperandAccess::Def)
+                        && (op.virtual_register == tmp_reg
+                            || val_regs.contains(&op.virtual_register))
+                })
+        });
+        if used_later {
+            i += 1;
+            continue;
+        }
+        let term = terminator_instruction(&all_blocks[block_idx].terminator);
+        let term_uses_tmp = term
+            .operands
+            .iter()
+            .any(|op| op.virtual_register == tmp_reg || val_regs.contains(&op.virtual_register));
+        let mut edge_uses_tmp = false;
+        for succ in terminator_successors(&all_blocks[block_idx].terminator) {
+            successor_registers(succ, |_, reg| {
+                if reg == tmp_reg || val_regs.contains(&reg) {
+                    edge_uses_tmp = true;
+                }
+            });
+        }
+        if term_uses_tmp || edge_uses_tmp {
+            i += 1;
+            continue;
+        }
+
+        let packed_id = insts[i].id;
+        insts[i].operands[dest_op].virtual_register = dst_reg;
+        for k in 0..(2 * n_words) {
+            let idx = i + 1 + k;
+            removed[idx] = true;
+            let old_id = insts[idx].id;
+            if k % 2 == 1 {
+                mem_remap
+                    .entry(old_id)
+                    .or_default()
+                    .push((false, packed_id));
+            } else {
+                mem_delete.insert(old_id);
+            }
+        }
+        i += 1 + 2 * n_words;
+    }
+
+    if removed.iter().any(|&r| r) {
+        let mut idx = 0usize;
+        insts.retain(|_| {
+            let keep = !removed[idx];
+            idx += 1;
+            keep
+        });
+    }
+}
+
 /// Whether any of `later` may read `slot`'s memory. A load whose flush is
 /// elided leaves its destination register without the slot's bytes, so a copy
 /// of it stored to another local slot leaves that slot's memory stale too; the
@@ -295,7 +631,11 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::ExactAddI64 { .. }
         | SelectedInstructionKind::ExactAddI64Immediate { .. }
         | SelectedInstructionKind::ExactSubtractI64 { .. }
-        | SelectedInstructionKind::ExactSubtractI64Immediate { .. } => Some(true),
+        | SelectedInstructionKind::ExactSubtractI64Immediate { .. }
+        | SelectedInstructionKind::ShiftLeftI64Immediate { .. }
+        | SelectedInstructionKind::ShiftRightU64Immediate { .. }
+        | SelectedInstructionKind::ShiftRightI64Immediate { .. }
+        | SelectedInstructionKind::BitwiseAndI64Mask { .. } => Some(true),
         SelectedInstructionKind::PackedMaterializeZero
         | SelectedInstructionKind::PackedFromGpr64ZeroExtend
         | SelectedInstructionKind::PackedFromGpr64Pair
@@ -320,6 +660,26 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedSubF32x4Reg
         | SelectedInstructionKind::PackedMulF32x4Reg
         | SelectedInstructionKind::PackedFmaF32x4Reg => Some(false),
+        SelectedInstructionKind::PackedAbsDiffI16x8Reg
+        | SelectedInstructionKind::PackedBitSelectI16x8Reg
+        | SelectedInstructionKind::PackedMulI16x8Reg
+        | SelectedInstructionKind::PackedTblU8x16Reg
+        | SelectedInstructionKind::PackedBitOrU8x16Reg
+        | SelectedInstructionKind::PackedMulI32x4Reg
+        | SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
+        | SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
+        | SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
+        | SelectedInstructionKind::PackedSubI32x4Reg
+        | SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+        | SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+        | SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg
+        | SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
+        | SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+        | SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
+        | SelectedInstructionKind::PackedMulAddI32x4Reg
+        | SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg { .. } => {
+            Some(false)
+        }
         _ => None,
     }
 }

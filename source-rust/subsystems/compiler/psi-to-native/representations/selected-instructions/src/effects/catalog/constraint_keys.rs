@@ -306,6 +306,51 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF32x4 => return self.rows.packed_sub_f32x4,
             MachineSemanticKind::PackedMulF32x4 => return self.rows.packed_mul_f32x4,
             MachineSemanticKind::PackedFmaF32x4 => return self.rows.packed_fma_f32x4,
+            MachineSemanticKind::PackedAbsDiffI16x8 => return self.rows.packed_abs_diff_i16x8,
+            MachineSemanticKind::PackedMulI16x8 => return self.rows.packed_mul_i16x8,
+            MachineSemanticKind::PackedTblU8x16 => return self.rows.packed_tbl_u8x16,
+            MachineSemanticKind::PackedBitOrU8x16 => return self.rows.packed_bit_or_u8x16,
+            MachineSemanticKind::PackedMulI32x4 => return self.rows.packed_mul_i32x4,
+            MachineSemanticKind::PackedShiftRightArithmeticI32x4 => {
+                return self.rows.packed_shift_right_i32x4;
+            }
+            MachineSemanticKind::PackedWidenI16x4ToI32x4 => {
+                return self.rows.packed_widen_i16x4_to_i32x4;
+            }
+            MachineSemanticKind::PackedNarrowI32x4ToI16x4Saturating => {
+                return self.rows.packed_narrow_i32x4_to_i16x4_saturating;
+            }
+            MachineSemanticKind::PackedSubI32x4 => return self.rows.packed_sub_i32x4,
+            MachineSemanticKind::PackedPackI32x4PairToI16x8Saturating => {
+                return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating;
+            }
+            MachineSemanticKind::PackedRgb24ToRgba16 => return self.rows.packed_rgb24_to_rgba16,
+            MachineSemanticKind::PackedRgbaToRgb24_16 => return self.rows.packed_rgba_to_rgb24_16,
+            MachineSemanticKind::PackedConcatU8x8 => return self.rows.packed_concat_u8x8,
+            MachineSemanticKind::PackedInterleaveRgBToRgba32
+            | MachineSemanticKind::PackedYuv420Bt601Chroma32 => {
+                return self.rows.packed_interleave_rg_b_to_rgba32;
+            }
+            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => {
+                return self.rows.packed_yuv420_bt601_row16_to_rgba;
+            }
+            MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
+                return self.rows.packed_narrow_pair_i16x8_to_u8x16_saturating;
+            }
+            MachineSemanticKind::PackedRgb24ToRgba64 => return self.rows.packed_rgb24_to_rgba64,
+            MachineSemanticKind::PackedRgbaToRgb24_64 => return self.rows.packed_rgba_to_rgb24_64,
+            MachineSemanticKind::PackedWidenDupU8x4ToI16x8 => {
+                return self.rows.packed_widen_dup_u8x4_to_i16x8;
+            }
+            MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4 => {
+                return self.rows.packed_rounding_shift_right_i32x4;
+            }
+            MachineSemanticKind::PackedWidenLowI16x8ToI32x4 => {
+                return self.rows.packed_widen_low_i16x8_to_i32x4;
+            }
+            MachineSemanticKind::PackedWidenHighI16x8ToI32x4 => {
+                return self.rows.packed_widen_high_i16x8_to_i32x4;
+            }
             MachineSemanticKind::PackedLoad128 => return self.rows.packed_load_128,
             MachineSemanticKind::PackedStore128 => return self.rows.packed_store_128,
             MachineSemanticKind::PackedLoad64ZeroExtend => {
@@ -366,6 +411,51 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF32x4Reg => return self.rows.packed_sub_f32x4_reg,
             MachineSemanticKind::PackedMulF32x4Reg => return self.rows.packed_mul_f32x4_reg,
             MachineSemanticKind::PackedFmaF32x4Reg => return self.rows.packed_fma_f32x4_reg,
+            MachineSemanticKind::PackedAbsDiffI16x8Reg => {
+                return self.rows.packed_abs_diff_i16x8_reg;
+            }
+            MachineSemanticKind::PackedBitSelectI16x8Reg => {
+                return self.rows.packed_bit_select_i16x8_reg;
+            }
+            MachineSemanticKind::PackedMulI16x8Reg => return self.rows.packed_mul_i16x8_reg,
+            MachineSemanticKind::PackedTblU8x16Reg => return self.rows.packed_tbl_u8x16_reg,
+            MachineSemanticKind::PackedBitOrU8x16Reg => return self.rows.packed_bit_or_u8x16_reg,
+            MachineSemanticKind::PackedMulI32x4Reg => return self.rows.packed_mul_i32x4_reg,
+            MachineSemanticKind::PackedShiftRightArithmeticI32x4Reg => {
+                return self.rows.packed_shift_right_i32x4_reg;
+            }
+            MachineSemanticKind::PackedWidenI16x4ToI32x4Reg => {
+                return self.rows.packed_widen_i16x4_to_i32x4_reg;
+            }
+            MachineSemanticKind::PackedNarrowI32x4ToI16x4SaturatingReg => {
+                return self.rows.packed_narrow_i32x4_to_i16x4_saturating_reg;
+            }
+            MachineSemanticKind::PackedSubI32x4Reg => return self.rows.packed_sub_i32x4_reg,
+            MachineSemanticKind::PackedPackI32x4PairToI16x8SaturatingReg => {
+                return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating_reg;
+            }
+            MachineSemanticKind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
+                return self.rows.packed_narrow_pair_i16x8_to_u8x16_saturating_reg;
+            }
+            MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg => {
+                return self.rows.packed_widen_dup_u8x4_to_i16x8_reg;
+            }
+            MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4Reg => {
+                return self.rows.packed_rounding_shift_right_i32x4_reg;
+            }
+            MachineSemanticKind::PackedWidenLowI16x8ToI32x4Reg => {
+                return self.rows.packed_widen_low_i16x8_to_i32x4_reg;
+            }
+            MachineSemanticKind::PackedWidenHighI16x8ToI32x4Reg => {
+                return self.rows.packed_widen_high_i16x8_to_i32x4_reg;
+            }
+            MachineSemanticKind::PackedInterleaveRgBToRgba32Reg => {
+                return self.rows.packed_interleave_rg_b_to_rgba32_reg;
+            }
+            MachineSemanticKind::PackedMulAddI32x4Reg => return self.rows.packed_fma_f32x4_reg,
+            MachineSemanticKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg => {
+                return self.rows.packed_pack_i32x4_pair_to_i16x8_saturating_reg;
+            }
             MachineSemanticKind::CopyBytes => return self.rows.copy_bytes,
             MachineSemanticKind::ZeroBytes => return self.rows.zero_bytes,
             MachineSemanticKind::ScanByteSequence => return self.rows.scan_byte_sequence,
@@ -432,7 +522,11 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::BitwiseAndI64 => self.rows.subtract_i64,
             MachineSemanticKind::BitwiseOrI64 => self.rows.subtract_i64,
             MachineSemanticKind::BitwiseXorI64 => self.rows.subtract_i64,
-            MachineSemanticKind::BitwiseNotI64 => self.rows.copy_i64,
+            MachineSemanticKind::BitwiseNotI64
+            | MachineSemanticKind::ShiftLeftI64Immediate
+            | MachineSemanticKind::ShiftRightU64Immediate
+            | MachineSemanticKind::ShiftRightI64Immediate
+            | MachineSemanticKind::BitwiseAndI64Mask => self.rows.copy_i64,
             MachineSemanticKind::ExactAddI64Immediate => self.rows.add_i64_immediate,
             MachineSemanticKind::ExactSubtractI64 => self.rows.subtract_i64,
             MachineSemanticKind::WrappingSubtractI64 => self.rows.subtract_i64,
