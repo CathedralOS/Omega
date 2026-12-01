@@ -37,6 +37,9 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
         if !cast.semantic_domain.is_empty() || cast.form.entry().is_some() {
             continue;
         }
+        if cast.form == language_core::CastForm::Value && cast.target_type.is_valid() {
+            reject_retired_domain_type_cast(source, program, *handle, cast.target_type)?;
+        }
         let result = if cast.domain == numerics::arithmetic::ArithmeticDomain::Exact {
             Some(cast.target_type)
         } else if let TypeReferenceNode::Named { symbol, .. } = program
@@ -277,4 +280,71 @@ pub(crate) fn normalize_qualification_casts_in_cohort(
     owners.propagate_expressions(program, mutated_casts);
     owners.sync_applications(program);
     Ok(())
+}
+
+/// Diagnose retired whole-type domain cast spellings (`value as T::D` and
+/// `value as D`) with the named-delta replacement (`as +D` or `as T +D`).
+fn reject_retired_domain_type_cast(
+    _source: &crate::source_resolved::SymbolResolvedTrees,
+    program: &TypedTrees,
+    cast_handle: crate::source_state::expression::ExpressionHandle,
+    target_type: TypeReferenceHandle,
+) -> Result<(), Diagnostic> {
+    let (name, symbol) = match program.type_reference_table.type_reference(target_type) {
+        TypeReferenceNode::Named { name, symbol, .. } => (name.as_str(), *symbol),
+        TypeReferenceNode::Generic {
+            base_name,
+            base_symbol,
+            ..
+        } => (base_name.as_str(), *base_symbol),
+        _ => return Ok(()),
+    };
+    if symbol.is_valid() && program.symbols.get(symbol).kind != symbols::SymbolKind::Domain {
+        return Ok(());
+    }
+    let exact_domain = program
+        .domain_definitions()
+        .iter()
+        .any(|definition| definition.name.as_str() == name);
+    let split = name.split_once("::");
+    let carrier_and_domain = split.filter(|(carrier, domain)| {
+        let is_policy = matches!(*domain, "Wrapping" | "Saturating" | "Trapping")
+            && matches!(
+                *carrier,
+                "i8" | "i16"
+                    | "i32"
+                    | "i64"
+                    | "i128"
+                    | "u8"
+                    | "u16"
+                    | "u32"
+                    | "u64"
+                    | "u128"
+                    | "isize"
+                    | "usize"
+            );
+        let is_declared = program
+            .domain_definitions()
+            .iter()
+            .any(|definition| definition.name.as_str() == *domain);
+        is_policy || is_declared
+    });
+    if !exact_domain && carrier_and_domain.is_none() {
+        return Ok(());
+    }
+    let message = if let Some((carrier, domain)) = split {
+        format!(
+            "the whole-type domain cast `as {name}` is retired; add a domain with `as +{domain}`, \
+             or change carrier and add a domain with `as {carrier} +{domain}`",
+        )
+    } else {
+        format!("the whole-type domain cast `as {name}` is retired; add a domain with `as +{name}`",)
+    };
+    let span = program.expression_table.source_span(cast_handle);
+    let mut diagnostic = Diagnostic::error(message)
+        .with_refusal_kind(diagnostics::TypingRefusalKind::DomainMembershipInvalid);
+    if span.span.start < span.span.end {
+        diagnostic = diagnostic.with_source_span(span);
+    }
+    Err(diagnostic)
 }

@@ -348,9 +348,14 @@ fn validate_machine_transfers(
                             "primitive initialization lost its storage declaration",
                         ),
                     )?;
-                    let expected = primitive_qualifications(module, result.structural_type);
+                    let expected = primitive_result_domains(module, result)?;
                     let source = declared.get(*value)?;
-                    if source.qualifications != expected {
+                    let actual = qualification_domains(module, source.qualifications).ok_or(
+                        ScalarQualificationError::MalformedStructuralFoundation(
+                            "primitive initializer names an absent qualification set",
+                        ),
+                    )?;
+                    if actual != expected.as_slice() {
                         let zero = machine.operations().any(|definition| {
                             definition
                                 .result
@@ -364,13 +369,11 @@ fn validate_machine_transfers(
                                     } | OperationKind::BooleanConstant { value: false }
                                 )
                         });
-                        let free = qualification_domains(module, expected).is_some_and(|domains| {
-                            domains.iter().all(|id| {
-                                scalar_domain(module, *id).is_some_and(|domain| {
-                                    domain.predicate.is_none()
-                                        && domain.establishment_routes.is_none()
-                                        && domain.has_no_required_memberships()
-                                })
+                        let free = expected.iter().all(|id| {
+                            scalar_domain(module, *id).is_some_and(|domain| {
+                                domain.predicate.is_none()
+                                    && domain.establishment_routes.is_none()
+                                    && domain.has_no_required_memberships()
                             })
                         });
                         if !source.qualifications.is_empty() || !zero || !free {
@@ -456,8 +459,11 @@ fn validate_machine_transfers(
                     path,
                     value,
                     ..
-                } if declared.get(*value)?.qualifications
-                    != storage_qualifications(module, machine, *destination, path)? =>
+                } if qualification_domains(module, declared.get(*value)?.qualifications)
+                    != Some(
+                        storage_qualification_domains(module, machine, *destination, path)?
+                            .as_slice(),
+                    ) =>
                 {
                     return malformed(
                         "scalar storage write does not preserve its complete declared type",
@@ -471,13 +477,17 @@ fn validate_machine_transfers(
             let qualified = !result.qualifications.is_empty();
             let stored = match &operation.kind {
                 OperationKind::ScalarStructuralField { field, .. }
-                | OperationKind::BooleanStructuralField { field, .. } => {
-                    Some(field_qualifications(module, *field))
-                }
+                | OperationKind::BooleanStructuralField { field, .. } => Some(
+                    qualification_domains(module, field_qualifications(module, *field))
+                        .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                            "scalar field names an absent qualification set",
+                        ))?
+                        .to_vec(),
+                ),
                 OperationKind::PrimitiveScalarRead { source, path }
-                | OperationKind::StructuralLeafCopy { source, path } => {
-                    Some(storage_qualifications(module, machine, *source, path)?)
-                }
+                | OperationKind::StructuralLeafCopy { source, path } => Some(
+                    storage_qualification_domains(module, machine, *source, path)?,
+                ),
                 OperationKind::ElementViewRead { source, path, .. } => {
                     let root = machine.structural_place_type(source.place).ok_or(
                         ScalarQualificationError::MalformedStructuralFoundation(
@@ -501,12 +511,22 @@ fn validate_machine_transfers(
                             return malformed("scalar element view has no declared element type");
                         }
                     };
-                    Some(storage_type_qualifications(module, element, path)?)
+                    Some(
+                        qualification_domains(
+                            module,
+                            storage_type_qualifications(module, element, path)?,
+                        )
+                        .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                            "scalar element view names an absent qualification set",
+                        ))?
+                        .to_vec(),
+                    )
                 }
                 _ => None,
             };
             if let Some(expected) = stored {
-                if result.qualifications != expected {
+                if qualification_domains(module, result.qualifications) != Some(expected.as_slice())
+                {
                     return malformed("scalar field read differs from its declared qualification");
                 }
             } else if qualified {
@@ -883,18 +903,148 @@ fn checked_introduction(
             }))
 }
 
-fn storage_qualifications(
+fn map_structural_to_scalar_domains(
+    module: &TerminalModule,
+    carrier_type: semantic_vocabulary::StructuralTypeId,
+    carrier: semantic_vocabulary::ScalarType,
+    structural: &[semantic_vocabulary::StructuralDomainId],
+) -> Result<Vec<ScalarDomainId>, ScalarQualificationError> {
+    let mut mapped = Vec::with_capacity(structural.len());
+    for id in structural {
+        let domain = module
+            .types
+            .structural_domains
+            .iter()
+            .find(|row| row.id == *id && row.carrier == carrier_type)
+            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                "primitive storage domain lost its structural declaration",
+            ))?;
+        let mut scalar = module
+            .types
+            .scalar_qualifications
+            .domains
+            .iter()
+            .filter(|row| row.carrier == carrier && row.semantic_domain == domain.semantic_domain);
+        let found =
+            scalar
+                .next()
+                .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                    "primitive storage domain has no matching scalar domain declaration",
+                ))?;
+        if scalar.next().is_some() {
+            return malformed("primitive storage domain matches multiple scalar domains");
+        }
+        mapped.push(found.id);
+    }
+    mapped.sort_unstable();
+    mapped.dedup();
+    Ok(mapped)
+}
+
+fn primitive_result_domains(
+    module: &TerminalModule,
+    result: &terminal_psi::StructuralOperationResult,
+) -> Result<Vec<ScalarDomainId>, ScalarQualificationError> {
+    let set = primitive_qualifications(module, result.structural_type);
+    if !set.is_empty() {
+        if !result.qualifications.is_empty() {
+            return malformed(
+                "primitive local mixes catalog and structural qualification declarations",
+            );
+        }
+        return Ok(qualification_domains(module, set)
+            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                "primitive storage names an absent qualification set",
+            ))?
+            .to_vec());
+    }
+    if result.qualifications.is_empty() {
+        return Ok(Vec::new());
+    }
+    let Some(terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier)) = module
+        .structural_type(result.structural_type)
+        .map(|row| &row.shape)
+    else {
+        return malformed("primitive local does not select a primitive carrier");
+    };
+    map_structural_to_scalar_domains(
+        module,
+        result.structural_type,
+        *carrier,
+        &result.qualifications,
+    )
+}
+
+fn declared_place_memberships(
+    machine: &TerminalMachine,
+    place: semantic_vocabulary::PlaceId,
+) -> Option<(
+    semantic_vocabulary::StructuralTypeId,
+    &[semantic_vocabulary::StructuralDomainId],
+    &[terminal_psi::StructuralPathQualification],
+)> {
+    if let Some(parameter) = machine.structural_parameter(place) {
+        return Some((
+            parameter.structural_type,
+            parameter.qualifications.as_slice(),
+            parameter.projected_qualifications.as_slice(),
+        ));
+    }
+    machine
+        .operations()
+        .filter_map(|operation| operation.result.structural())
+        .find(|result| result.place == place)
+        .map(|result| {
+            (
+                result.structural_type,
+                result.qualifications.as_slice(),
+                result.projected_qualifications.as_slice(),
+            )
+        })
+}
+
+fn storage_qualification_domains(
     module: &TerminalModule,
     machine: &TerminalMachine,
     place: semantic_vocabulary::PlaceId,
     path: &[terminal_psi::StructuralPathSegment],
-) -> Result<ScalarQualificationSetId, ScalarQualificationError> {
-    let root = machine.structural_place_type(place).ok_or(
+) -> Result<Vec<ScalarDomainId>, ScalarQualificationError> {
+    let (root, whole, projected) = declared_place_memberships(machine, place).ok_or(
         ScalarQualificationError::MalformedStructuralFoundation(
             "scalar storage has no declared root",
         ),
     )?;
-    storage_type_qualifications(module, root, path)
+    if let Some(field) =
+        crate::runtime_structural_field(module.types.structural_types.iter(), root, path)
+    {
+        return Ok(
+            qualification_domains(module, field_qualifications(module, field.id))
+                .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                    "scalar field names an absent qualification set",
+                ))?
+                .to_vec(),
+        );
+    }
+    let tip = crate::runtime_structural_path_tip(module.types.structural_types.iter(), root, path)
+        .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+            "scalar storage path has no declared carrier",
+        ))?;
+    let terminal_psi::StructuralTypeShape::PrimitiveScalar(carrier) = tip.shape else {
+        return malformed("scalar storage path does not select a primitive carrier");
+    };
+    let catalog = primitive_qualifications(module, tip.id);
+    if !catalog.is_empty() {
+        return Ok(qualification_domains(module, catalog)
+            .ok_or(ScalarQualificationError::MalformedStructuralFoundation(
+                "primitive storage names an absent qualification set",
+            ))?
+            .to_vec());
+    }
+    let (selected, _) = terminal_psi::StructuralPathQualification::select(whole, projected, path);
+    if selected.is_empty() {
+        return Ok(Vec::new());
+    }
+    map_structural_to_scalar_domains(module, tip.id, carrier, &selected)
 }
 
 fn storage_type_qualifications(

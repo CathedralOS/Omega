@@ -1094,8 +1094,15 @@ impl Program<'_> {
         Ok(match self.data_type(machine, storage)?.shape {
             StorageShape::PrimitiveScalar {
                 scalar_type,
-                qualification,
-            } => ValueType::Scalar(scalar_type, qualification),
+                qualification: stored,
+            } => ValueType::Scalar(
+                scalar_type,
+                if stored.is_none() {
+                    qualification
+                } else {
+                    stored
+                },
+            ),
             _ => ValueType::Record(storage, qualification, crate::body::Regions::NONE),
         })
     }

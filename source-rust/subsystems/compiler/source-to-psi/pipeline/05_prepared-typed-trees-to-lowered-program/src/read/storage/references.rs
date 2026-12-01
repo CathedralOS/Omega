@@ -74,15 +74,13 @@ impl Program<'_> {
         let outer = self.borrowed_view_region(machine, reference, owner, &occurrence)?;
         let referent = self.value_type(machine, referee)?;
         let qualification = referent.qualification();
-        // Psi records a scalar referent's complete type on its primitive
-        // storage row. Record referents carry their domains at the referent
-        // path. Lifetimes remain on this use of either kind of reference.
-        let scalar = matches!(referent, ValueType::Scalar(..));
+        // Both scalar and record referents share one bare carrier storage row
+        // and carry their domains on the referent path. Lifetimes remain on
+        // this use of the reference.
         let identity = crate::read::source_records::reference_storage_identity(
             self.typed,
             &self.source_scope,
             reference,
-            scalar,
         )
         .filter(|identity| !identity.is_empty())
         .ok_or_else(|| {
@@ -94,17 +92,14 @@ impl Program<'_> {
         let mut tuple = vec![outer];
         tuple.extend_from_slice(self.region_tuple(referent.regions()));
         let regions = self.intern_regions(tuple);
-        let referent = if scalar {
-            self.storage_type(machine, referee, referent)?
-        } else {
-            let bare = referent.qualified(Qualification::NONE).ok_or_else(|| {
-                refuse_at(
-                    machine,
-                    Unserved::Type("reference to a rigid value without storage"),
-                )
-            })?;
-            self.storage_type(machine, table.unconstrained_type_reference(referee), bare)?
-        };
+        let bare = referent.qualified(Qualification::NONE).ok_or_else(|| {
+            refuse_at(
+                machine,
+                Unserved::Type("reference to a rigid value without storage"),
+            )
+        })?;
+        let referent =
+            self.storage_type(machine, table.unconstrained_type_reference(referee), bare)?;
         let shape = StorageShape::Reference { referent, access };
         let constant_input_owner = self.storage_constant_input_owner(machine, &shape)?;
         let identity =
@@ -924,7 +919,7 @@ mod tests {
         let ValueType::Record(row, _, _) = d_first else {
             unreachable!()
         };
-        assert!(matches!(e_first, ValueType::Record(other, _, _) if other != row));
+        assert!(matches!(e_first, ValueType::Record(other, _, _) if other == row));
         assert!(matches!(d_second, ValueType::Record(other, _, _) if other == row));
         assert_ne!(d_first.qualification(), e_first.qualification());
         assert_ne!(d_first.regions(), d_second.regions());
@@ -970,7 +965,7 @@ mod tests {
         };
         assert_eq!(
             program.records.get(referent).unwrap().identity,
-            typed.normalized_type_identity_text(referee)
+            typed.normalized_type_identity_text(scalar)
         );
         let required_regions = program
             .own_regions(first)

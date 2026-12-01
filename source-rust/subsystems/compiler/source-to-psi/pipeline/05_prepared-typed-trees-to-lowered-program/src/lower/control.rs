@@ -594,7 +594,13 @@ impl Lowering<'_> {
                         let scalar = continuing!(self.scalar(value));
                         match self.slot_homes.get(*slot).copied().flatten() {
                             Some(home) => {
-                                Bound::Home(self.establish_home(scalar, home, value.source)?)
+                                let qualification = self.slot_type(*slot)?.qualification();
+                                Bound::Home(self.establish_home(
+                                    scalar,
+                                    home,
+                                    qualification,
+                                    value.source,
+                                )?)
                             }
                             None => Bound::Scalar(scalar),
                         }

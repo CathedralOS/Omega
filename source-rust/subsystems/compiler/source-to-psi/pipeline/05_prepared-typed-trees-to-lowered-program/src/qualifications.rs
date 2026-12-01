@@ -479,6 +479,7 @@ impl Qualifications {
         source: Option<&crate::read::Program<'_>>,
         identities: TerminalIdentityTable,
         structural: StructuralDomains,
+        plain_primitives: &[(ScalarType, StructuralTypeId)],
     ) -> Checked<Self> {
         let mut result = Self {
             identities: identities.into_builder(),
@@ -656,7 +657,7 @@ impl Qualifications {
                         subject: semantic_vocabulary::ValueId::new(1).expect("one is a subject"),
                         proposition,
                     });
-            let establishment_routes = match establishment_routes(
+            let (establishment_routes, scalar_issuers) = match establishment_routes(
                 typed,
                 source,
                 &sources,
@@ -664,37 +665,107 @@ impl Qualifications {
                 definition,
                 &unavailable,
             )? {
-                None => None,
+                None => (None, Vec::new()),
                 Some(EstablishmentRoutes { routes, issuers }) => {
-                    result.issuers.extend(
-                        issuers
-                            .into_iter()
-                            .map(|(body, ordinal)| (body, id, ordinal)),
-                    );
-                    Some(routes)
+                    result
+                        .issuers
+                        .extend(issuers.iter().map(|&(body, ordinal)| (body, id, ordinal)));
+                    (Some(routes), issuers)
                 }
             };
             if predicate.is_none()
-                && establishment_routes
+                && (establishment_routes
                     .as_ref()
                     .is_some_and(|routes| !routes.is_empty())
+                    || (declared.complete_predicate_theory && !required_memberships.is_empty()))
             {
                 predicate = Some(ScalarDomainPredicate {
                     subject: semantic_vocabulary::ValueId::new(1).expect("one is a subject"),
                     proposition: semantic_vocabulary::Proposition::Truth,
                 });
             }
+            let primitive_predicate = if let Some(scalar_predicate) = &predicate {
+                let subject = crate::body::self_place()
+                    .ok_or_else(|| unavailable("primitive domain subject identity"))?;
+                if scalar_predicate.proposition == semantic_vocabulary::Proposition::Truth {
+                    Some(StructuralDomainPredicate {
+                        subject,
+                        proposition: semantic_vocabulary::Proposition::Truth,
+                    })
+                } else if matches!(carrier, ScalarType::Callable(_)) {
+                    None
+                } else {
+                    let proposition = terminal_semantics::lift_scalar_predicate_to_primitive_place(
+                        carrier,
+                        scalar_predicate.subject,
+                        subject,
+                        &scalar_predicate.proposition,
+                    )
+                    .map_err(&unavailable)?;
+                    Some(StructuralDomainPredicate {
+                        subject,
+                        proposition,
+                    })
+                }
+            } else if declared.complete_predicate_theory {
+                Some(StructuralDomainPredicate {
+                    subject: crate::body::self_place()
+                        .ok_or_else(|| unavailable("primitive domain subject identity"))?,
+                    proposition: semantic_vocabulary::Proposition::Truth,
+                })
+            } else {
+                None
+            };
+            let subject_identity = if plain_primitives.iter().any(|&(c, _)| c == carrier) {
+                let text = typed.normalized_type_identity_text(definition.target_type);
+                if text.is_empty() {
+                    return Err(unavailable("scalar domain lost its subject type identity"));
+                }
+                Some(result.identities.intern(&text))
+            } else {
+                None
+            };
             result.catalog.domains.push(ScalarDomainDeclaration {
-                required_memberships: Some(required_memberships),
+                required_memberships: Some(required_memberships.clone()),
                 predicate,
                 id,
                 semantic_domain,
                 identity,
                 carrier,
-                establishment_routes,
-                access_policy,
+                establishment_routes: establishment_routes.clone(),
+                access_policy: access_policy.clone(),
             });
             result.domains.push((symbol, id));
+            for &(primitive_scalar, primitive_carrier) in plain_primitives {
+                if primitive_scalar != carrier {
+                    continue;
+                }
+                let struct_id = StructuralDomainId::new(result.structural.len() as u64 + 1)
+                    .ok_or_else(|| unavailable("primitive domain identity overflow"))?;
+                result.structural_issuers.extend(
+                    scalar_issuers
+                        .iter()
+                        .map(|&(body, ordinal)| (body, struct_id, ordinal)),
+                );
+                result.structural.push(StructuralDomainDeclaration {
+                    subject_identity: subject_identity
+                        .expect("primitive carrier subject identity was interned"),
+                    access_policy: access_policy.clone(),
+                    required_memberships: Some(required_memberships.clone()),
+                    complete_predicate_theory: declared.complete_predicate_theory,
+                    predicate: primitive_predicate.clone(),
+                    id: struct_id,
+                    semantic_domain,
+                    identity,
+                    carrier: primitive_carrier,
+                    content_projection: None,
+                    byte_predicate: None,
+                    establishment_routes: establishment_routes.clone(),
+                });
+                result
+                    .structural_domains
+                    .push((symbol, primitive_carrier, struct_id));
+            }
         }
         // An addressable `PrimitiveScalar` storage home carries the same scalar
         // domains as the SSA values stored in it. Publish a matching structural

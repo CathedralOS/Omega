@@ -597,11 +597,31 @@ pub(crate) fn declare<'a, 'b>(
                 Unserved::Type("a primitive home without a scalar type"),
             )
         })?;
+        let home_value_type = if value_type.policy().is_none()
+            && (types.iter().any(|(_, row)| {
+                row.identity == *home
+                    && matches!(
+                        row.shape,
+                        crate::StorageShape::PrimitiveScalar {
+                            scalar_type: row_scalar,
+                            qualification: crate::body::Qualification::NONE,
+                        } if row_scalar == scalar_type
+                    )
+            }) || primitives.iter().all(|(_, identity, _)| identity != home))
+        {
+            ValueType::plain(scalar_type)
+        } else {
+            value_type
+        };
         let mut matching = primitives
             .iter()
             .filter(|(_, identity, _)| identity == home);
         let home_type = if let Some((known, _, declared)) = matching.next() {
-            if matching.next().is_some() || *known != value_type {
+            if matching.next().is_some()
+                || (*known != home_value_type
+                    && !(home_value_type.policy().is_none()
+                        && *known == ValueType::plain(scalar_type)))
+            {
                 return Err(refuse(
                     entry,
                     Construct::Machine,
@@ -613,7 +633,7 @@ pub(crate) fn declare<'a, 'b>(
             let declared =
                 declare_scalar_type(&mut structural_types, identities.intern(home), scalar_type)
                     .map_err(|reason| refuse(entry, Construct::Machine, Unserved::Type(reason)))?;
-            primitives.push((value_type, home.clone(), declared));
+            primitives.push((home_value_type, home.clone(), declared));
             declared
         };
         if let Some((machine, slot)) = slot {
@@ -1213,9 +1233,17 @@ impl Records<'_> {
         }
         // Scalar homes live in their own roster and have no record fields.
         if self.types.get(record).is_none() && self.is_primitive_home(record) {
-            memberships
-                .0
-                .extend(qualifications.structural(machine, record, qualification)?);
+            let domains = qualifications.structural(machine, record, qualification)?;
+            if prefix.is_empty() {
+                memberships.0.extend(domains);
+            } else {
+                memberships.1.extend(domains.into_iter().map(|domain| {
+                    terminal_psi::StructuralPathQualification {
+                        path: prefix.clone(),
+                        domain,
+                    }
+                }));
+            }
             return Ok(());
         }
         let declaration =
@@ -1226,10 +1254,11 @@ impl Records<'_> {
         // A reference's source qualification belongs to its referent. The
         // same path also carries the referent's field qualifications.
         if let StorageShape::Reference { referent, .. } = declaration.shape {
-            if let Some((value_type, _)) = self.primitive_types().find(|(_, id)| *id == referent) {
-                // The scalar qualification catalog publishes the complete
-                // referent type. A structural domain would name a different
-                // carrier; accept the scalar row only on exact type agreement.
+            if let Some((value_type, _)) = self.primitive_types().find(|(_, id)| *id == referent)
+                && !value_type.qualification().is_none()
+            {
+                // A primitive row that already bakes scalar qualifications into
+                // its catalog entry must match the reference's qualification.
                 if value_type.qualification() != qualification {
                     return Err(refuse(
                         machine,
@@ -1361,7 +1390,10 @@ impl Records<'_> {
             .any(|(_, _, primitive)| *primitive == record)
     }
 
-    pub(super) fn primitive_value_type(&self, record: StructuralTypeId) -> Option<ValueType> {
+    pub(in crate::lower) fn primitive_value_type(
+        &self,
+        record: StructuralTypeId,
+    ) -> Option<ValueType> {
         self.primitives
             .iter()
             .find_map(|(value_type, _, primitive)| (*primitive == record).then_some(*value_type))
@@ -1395,10 +1427,13 @@ impl Records<'_> {
         identity: Option<&str>,
         machine: MachineId,
     ) -> Checked<StructuralTypeId> {
-        let mut matching = self
-            .primitives
-            .iter()
-            .filter(|(known, home, _)| *known == value_type && Some(home.as_str()) == identity);
+        let mut matching = self.primitives.iter().filter(|(known, home, _)| {
+            Some(home.as_str()) == identity
+                && (*known == value_type
+                    || (value_type.policy().is_none()
+                        && known.scalar() == value_type.scalar()
+                        && known.qualification().is_none()))
+        });
         let found = matching.next();
         if let Some((_, _, home)) = found
             && matching.next().is_none()

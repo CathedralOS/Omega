@@ -827,10 +827,8 @@ impl<'t> Program<'t> {
         // restoration at normal handback. No predicate is waived here.
         let home = match value_type {
             ValueType::Rigid(_) => None,
-            // Its place would be declared with the identity of a primitive
-            // type the lowered form has no row for.
-            ValueType::Scalar(_, qualification) if !qualification.is_none() => {
-                return unserved("reference to a qualified scalar");
+            ValueType::Scalar(_, qualification) if qualification.policy.is_some() => {
+                return unserved("reference to a policy-qualified integer");
             }
             ValueType::Record(_, _, _) => None,
             ValueType::Scalar(scalar, _) => Some(

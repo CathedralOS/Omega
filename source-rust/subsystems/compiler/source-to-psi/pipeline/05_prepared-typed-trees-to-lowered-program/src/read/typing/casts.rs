@@ -215,9 +215,7 @@ impl Program<'_> {
         // carrier, "Rejected: each of these changes the carrier of a
         // qualified value". A declared domain is added and removed by an
         // entry (`domain_entry`), never by this cast.
-        if !source_type.qualification().domains.is_empty()
-            || (source_type.policy().is_some() && source_type.scalar() != target.scalar())
-        {
+        if !source_type.qualification().is_none() {
             return Err(reject(
                 id,
                 source,

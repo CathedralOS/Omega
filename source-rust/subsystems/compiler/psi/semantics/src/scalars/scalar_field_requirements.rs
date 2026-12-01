@@ -14,7 +14,7 @@ pub fn scalar_field_requires_initialization_evidence(field: &StructuralFieldType
         || matches!(field, StructuralFieldType::AtomicBoundedInteger(_))
 }
 
-pub(crate) fn scalar_field_requirement(
+pub fn scalar_field_requirement(
     field_type: &StructuralFieldType,
     value: ValueId,
 ) -> Option<Proposition> {

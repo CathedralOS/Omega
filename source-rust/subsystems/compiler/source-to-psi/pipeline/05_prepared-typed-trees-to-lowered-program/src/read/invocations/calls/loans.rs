@@ -408,7 +408,7 @@ impl<'t> Program<'t> {
         }
         let mut home = match (&place.kind, slot.and_then(|slot| slots.get(slot))) {
             (ExpressionKind::Slot(_), Some(lender))
-                if matches!(lender.value_type, ValueType::Scalar(_, Qualification::NONE))
+                if matches!(lender.value_type, ValueType::Scalar(_, qualification) if qualification.policy.is_none())
                     && !lender.homed =>
             {
                 let scalar = lender.value_type.scalar().ok_or_else(|| {

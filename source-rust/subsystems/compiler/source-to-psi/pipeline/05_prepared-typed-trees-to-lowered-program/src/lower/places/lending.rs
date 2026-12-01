@@ -519,7 +519,12 @@ impl<'a> Lowering<'a> {
                     .ok_or_else(|| self.internal("a borrowed temporary has no carrier"))?;
                 if let Some(home) = scalar_home {
                     let scalar = continuing!(self.scalar(value));
-                    let root = self.establish_home(scalar, *home, expression.source)?;
+                    let root = self.establish_home(
+                        scalar,
+                        *home,
+                        actual.qualification(),
+                        expression.source,
+                    )?;
                     (root, Vec::new(), self.exact_root(root)?, actual)
                 } else {
                     let at = continuing!(self.located(value));

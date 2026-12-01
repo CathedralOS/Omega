@@ -790,6 +790,63 @@ impl<'a> Storage<'a> {
             }
             return self.representation_count_goal(operation);
         }
+        if let OperationKind::WriteOnlyPrimitiveStore {
+            destination,
+            path,
+            value,
+            range_obligation: Some(owned),
+        } = &operation.kind
+            && *owned == obligation
+        {
+            let (root_type, whole, projected, additional) =
+                if let Some(parameter) = self.lowered.structural_parameter(*destination) {
+                    (
+                        parameter.structural_type,
+                        parameter.qualifications.as_slice(),
+                        parameter.projected_qualifications.as_slice(),
+                        parameter.additional_input_qualifications.as_slice(),
+                    )
+                } else if let Some(result) = self
+                    .lowered
+                    .operations()
+                    .filter_map(|op| op.result.structural())
+                    .find(|r| r.place == *destination)
+                {
+                    (
+                        result.structural_type,
+                        result.qualifications.as_slice(),
+                        result.projected_qualifications.as_slice(),
+                        result.additional_input_qualifications.as_slice(),
+                    )
+                } else {
+                    return Err(self.foreign(
+                        concerns,
+                        "a primitive store range obligation has no declared destination",
+                    ));
+                };
+            let Some(Some(restriction)) = terminal_semantics::primitive_store_restriction(
+                self.types.iter(),
+                self.module.types.structural_domains.iter(),
+                root_type,
+                whole,
+                projected,
+                additional,
+                path,
+            ) else {
+                return Err(self.foreign(
+                    concerns,
+                    "a primitive store range obligation has no declared restriction",
+                ));
+            };
+            return terminal_semantics::scalar_field_requirement(&restriction, *value).ok_or_else(
+                || {
+                    self.foreign(
+                        concerns,
+                        "a primitive store range obligation has no scalar goal",
+                    )
+                },
+            );
+        }
         Err(self.foreign(
             concerns,
             "operation owns no non-collection operation-safety obligation",

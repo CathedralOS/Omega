@@ -7,30 +7,25 @@ impl<'a> Lowering<'a> {
         &mut self,
         value: ValueId,
         home: StructuralTypeId,
+        qualification: crate::body::Qualification,
         source: SourceOrigin,
     ) -> Checked<PlaceId> {
         let operation = self.operation_identity(source);
-        let value_qualification = self
-            .value_qualifications
-            .get((value.get() - 1) as usize)
-            .copied()
-            .flatten()
-            .unwrap_or(Qualification::NONE);
-        let value_type = if !value_qualification.domains.is_empty() {
-            ValueType::Record(
-                home,
-                Qualification {
-                    domains: value_qualification.domains,
-                    policy: None,
-                },
-                Default::default(),
-            )
+        let carried = if self
+            .records
+            .primitive_value_type(home)
+            .is_some_and(|known| !known.qualification().is_none())
+        {
+            crate::body::Qualification::NONE
         } else {
-            ValueType::record(home)
+            crate::body::Qualification {
+                domains: qualification.domains,
+                policy: None,
+            }
         };
         let (root, exact) = self.produce(
             operation,
-            value_type,
+            ValueType::Record(home, carried, crate::body::Regions::NONE),
             OperationKind::EstablishPrimitiveLocal {
                 value,
                 range_obligation: None,
@@ -241,7 +236,12 @@ impl<'a> Lowering<'a> {
                         let home = self
                             .records
                             .primitive(value_type, Some(identity), self.id)?;
-                        Operand::Record(self.establish_home(value, home, source)?)
+                        Operand::Record(self.establish_home(
+                            value,
+                            home,
+                            value_type.qualification(),
+                            source,
+                        )?)
                     } else {
                         Operand::Scalar(value)
                     }

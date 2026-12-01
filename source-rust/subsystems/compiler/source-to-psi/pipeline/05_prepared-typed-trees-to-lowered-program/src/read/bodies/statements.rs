@@ -271,10 +271,12 @@ impl Program<'_> {
                         .typed
                         .declared_binding_type_by_symbol(state, slots[slot].symbol);
                     let storage = match (declared, value_type) {
-                        (Some(reference), _) => self.storage_type(id, reference, value_type)?,
-                        (None, ValueType::Scalar(scalar, Qualification::NONE)) => {
+                        (_, ValueType::Scalar(scalar, qualification))
+                            if qualification.policy.is_none() =>
+                        {
                             self.plain_scalar_storage(id, scalar)?
                         }
+                        (Some(reference), _) => self.storage_type(id, reference, value_type)?,
                         _ => return Err(typing()),
                     };
                     Some(self.data_type(id, storage)?.identity.clone())

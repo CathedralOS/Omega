@@ -225,3 +225,397 @@ fn structural_casts_keep_carrier_prerequisites_on_the_destination_place() {
         );
     }
 }
+
+#[test]
+fn named_domain_cast_accounting_and_aliases() {
+    // Exact two-domain accounting (`=`, `-`, `+`), predicate-preserving remove+add
+    // (`-PositiveA +PositiveB` keeps `self > 0` without re-checking), and alias expansion.
+    Program::of(
+        "domain i32::Km;
+         domain i32::Positive requires self > 0;
+         domain i32::PositiveB requires self > 0;
+         domain i32::Degrees;
+         domain i32::Usable = Km & Positive;
+         machine run() -> i32 {
+             let trip: i32 in Km & Positive = 5 as +Km +Positive;
+             let length: i32 in Km = trip as =Km -Positive;
+             let deg: i32 in Degrees = length as -Km +Degrees;
+             let kept_fact: i32 in PositiveB = (trip as -Km =Positive) as -Positive +PositiveB;
+             let aliased: i32 in Usable = 3 as +Usable;
+             let plain_a: i32 = aliased as -Usable;
+             let plain_b: i32 = deg as -Degrees;
+             let plain_c: i32 = kept_fact as -PositiveB;
+             plain_a + plain_b + plain_c
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    // Unlisted attached domain, `+` of present, `-` of absent, and duplicate alias
+    // constituent each reject and name the domain.
+    for (name, cast_expr, expected_domain) in [
+        ("unlisted", "trip as =Km", "Positive"),
+        ("add_present", "trip as +Km =Positive", "Km"),
+        ("remove_absent", "length as =Km -Positive", "Positive"),
+        ("duplicate_alias_member", "trip as -Usable -Km", "Km"),
+    ] {
+        let source = format!(
+            "domain i32::Km;
+             domain i32::Positive requires self > 0;
+             domain i32::Usable = Km & Positive;
+             machine run(trip: i32 in Km & Positive, length: i32 in Km) -> i32 {{
+                 let bad: i32 in Km = {cast_expr};
+                 bad as -Km
+             }}"
+        );
+        let refusal = Program::try_of(&[("product/main.omg", &source)])
+            .err()
+            .unwrap_or_else(|| panic!("{name} must reject"));
+        assert!(
+            refusal.message.contains(expected_domain),
+            "{name} should name {expected_domain}: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn named_domain_cast_literals_and_implicit_weakening() {
+    Program::of(
+        "domain i32::Km;
+         domain i32::Positive requires self > 0;
+         data Leg { d: i32 in Km; }
+         machine take(d: i32 in Km) -> i32 ensures result == (d as -Km) { d as -Km }
+         machine run(flag: bool) -> i32 {
+             let a: i32 in Km = 5 as +Km;
+             let leg: Leg = Leg { d: 5 as +Km };
+             let joined: i32 in Positive = match flag {
+                 true -> 1 as +Positive,
+                 false -> 2 as +Positive
+             };
+             take(5 as +Km) + (a as -Km) + (leg.d as -Km) + (joined as -Positive)
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    // Bare literals never receive domains implicitly; predicate-only domains never
+    // weaken implicitly at `let`, argument, field, return, or match arms.
+    for (name, body) in [
+        ("bare_let", "let a: i32 in Km = 5; a as -Km"),
+        ("bare_arg", "take(5)"),
+        ("bare_field", "let leg: Leg = Leg { d: 5 }; leg.d as -Km"),
+        ("bare_return", "_ = return_km(); 0"),
+        ("weaken_let", "let plain: i32 = pos; plain"),
+        ("weaken_arg", "take_plain(pos)"),
+        (
+            "weaken_field",
+            "let holder: PlainLeg = PlainLeg { d: pos }; holder.d",
+        ),
+        ("weaken_arm", "match flag { true -> pos, false -> 1 }"),
+    ] {
+        let extra = if name == "bare_return" {
+            "machine return_km() -> i32 in Km { 5 }"
+        } else {
+            ""
+        };
+        let source = format!(
+            "domain i32::Km;
+             domain i32::Positive requires self > 0;
+             data Leg {{ d: i32 in Km; }}
+             data PlainLeg {{ d: i32; }}
+             machine take(d: i32 in Km) -> i32 {{ d as -Km }}
+             machine take_plain(d: i32) -> i32 {{ d }}
+             {extra}
+             machine run(flag: bool, pos: i32 in Positive) -> i32 {{ {body} }}"
+        );
+        match Program::try_of(&[("product/main.omg", &source)]) {
+            Err(_) => {}
+            Ok(program) => {
+                let verdict = program.judged(|_| {});
+                assert!(
+                    !matches!(verdict, Verdict::Accepted),
+                    "{name} must reject: {verdict:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn named_domain_cast_carrier_and_retired_targets() {
+    Program::of(
+        "domain<T> T::Metres;
+         machine run() -> i64 {
+             let near: i32 in Metres = 5 as +Metres;
+             let far: i64 in Metres = near as -Metres as i64 +Metres;
+             far as -Metres
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    // Carrier cast on qualified operand (declared domain or policy domain) rejects.
+    for (name, source) in [
+        (
+            "qualified_carrier",
+            "domain<T> T::Metres;
+             machine run(near: i32 in Metres) -> i64 { near as i64 }",
+        ),
+        (
+            "policy_same_carrier",
+            "machine run(x: i32 in Wrapping) -> i32 { x as i32 }",
+        ),
+        (
+            "policy_other_carrier",
+            "machine run(x: i32 in Wrapping) -> i64 { x as i64 }",
+        ),
+    ] {
+        let res = Program::try_of(&[("product/main.omg", source)]);
+        assert!(res.is_err(), "{name} must reject");
+    }
+
+    // Retired whole-type targets `as T in D` (parse) and `as T::D` (typing) diagnose
+    // their named-delta replacements.
+    let mut loaded = source_admission::LoadedSource {
+        source: std::sync::Arc::from(
+            "domain i32::Km;\nmachine run() -> i32 in Km { 5 as i32 in Km }",
+        ),
+        ..Default::default()
+    };
+    let lexed = source_compiler::test_support::lexing::lex_file(
+        &mut loaded,
+        &mut tokens::TokenScratch::default(),
+    )
+    .unwrap();
+    let mut syntax = syntax_trees::SyntaxTrees::new(source_text::SourceId::default());
+    let parse_err = source_compiler::test_support::parsing::parse_into(
+        &mut syntax,
+        source_text::SourceId::default(),
+        &lexed.tokens,
+    )
+    .expect_err("as i32 in Km must fail to parse");
+    assert!(
+        parse_err.message.contains("retired") && parse_err.message.contains("as +D"),
+        "as T in D should diagnose retired syntax: {parse_err:?}"
+    );
+
+    for (name, source, expected_hint) in [
+        (
+            "retired_colon_scalar",
+            "domain i32::Positive requires self > 0;
+             machine run() -> i32 in Positive { 5 as i32::Positive }",
+            "as +Positive",
+        ),
+        (
+            "retired_colon_policy",
+            "machine run() -> i32 in Wrapping { 5 as i32::Wrapping }",
+            "as +Wrapping",
+        ),
+        (
+            "retired_colon_data",
+            "data Ticket { id: i32; }
+             domain Ticket::Observed;
+             machine run(t: Ticket) -> Ticket in Observed { t as Ticket::Observed }",
+            "as +Observed",
+        ),
+    ] {
+        let refusal = Program::try_of(&[("product/main.omg", source)])
+            .err()
+            .unwrap_or_else(|| panic!("{name} must reject"));
+        assert!(
+            refusal.message.contains("retired") && refusal.message.contains(expected_hint),
+            "{name} should diagnose retired syntax with `{expected_hint}`: {refusal:?}"
+        );
+    }
+}
+
+#[test]
+fn named_domain_cast_ancestors() {
+    Program::of(
+        "domain i32::Positive requires self > 0;
+         domain i32::Positive::Small requires self < 100;
+         machine run() -> i32 {
+             let small: i32 in Positive::Small = 7 as +Positive::Small;
+             let explicit_fwd: i32 in Positive::Small = 7 as +Positive +Positive::Small;
+             let explicit_rev: i32 in Positive::Small = 7 as +Positive::Small +Positive;
+             let positive: i32 in Positive = small as =Positive -Positive::Small;
+             let again: i32 in Positive::Small = positive as +Positive::Small;
+             (explicit_fwd as -Positive -Positive::Small)
+                 + (explicit_rev as -Positive::Small -Positive)
+                 + (again as -Positive -Positive::Small)
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    for (name, body) in [
+        (
+            "orphan_keep",
+            "let x: i32 in Positive::Small = small as -Positive =Positive::Small; x as -Positive -Positive::Small",
+        ),
+        (
+            "conflict_add",
+            "let x: i32 in Positive::Small = positive as -Positive +Positive::Small; x as -Positive -Positive::Small",
+        ),
+    ] {
+        let source = format!(
+            "domain i32::Positive requires self > 0;
+             domain i32::Positive::Small requires self < 100;
+             machine run(small: i32 in Positive::Small, positive: i32 in Positive) -> i32 {{ {body} }}"
+        );
+        assert!(
+            Program::try_of(&[("product/main.omg", &source)]).is_err(),
+            "{name} must reject"
+        );
+    }
+}
+
+#[test]
+fn named_domain_cast_operators_and_contracts() {
+    for (name, source) in [
+        (
+            "builtin_cmp_body",
+            "domain u16::Small requires self < 100u16;
+             machine cmp(a: u16 in Small, b: u16) -> bool { a > b }",
+        ),
+        (
+            "builtin_add_body",
+            "domain i32::Km;
+             machine add(a: i32 in Km, b: i32) -> i32 { a + b }",
+        ),
+        (
+            "suffixed_policy_op",
+            "domain u32::Km;
+             machine add(a: u32 in Km, b: u32) -> u32 { a +% b }",
+        ),
+        (
+            "builtin_cmp_contract",
+            "domain u16::Small requires self < 100u16;
+             machine check(a: u16 in Small) -> u16 requires a > 0u16 { a as -Small }",
+        ),
+    ] {
+        assert!(
+            Program::try_of(&[("product/main.omg", source)]).is_err(),
+            "{name} must reject"
+        );
+    }
+
+    Program::of(
+        "domain u16::Small requires self < 100u16;
+         machine > Small::greater(left: u16 in Small, right: u16) -> bool
+         ensures result == ((left as -Small) > right)
+         {
+             (left as -Small) > right
+         }
+         machine cmp(a: u16 in Small, b: u16) -> bool { a > b }",
+    )
+    .judged(|_| {})
+    .accepted();
+}
+
+#[test]
+fn named_domain_cast_mutable_views_scalar_and_record() {
+    // Record mutable view: callee guarantee repairs, later write repairs,
+    // unrepaired predicate rejects, routed removal outside route rejects.
+    Program::of(
+        "data Trip { v: i32; }
+         domain Trip::Km;
+         domain Trip::Positive requires self.v > 0;
+         machine reset(n: @mutable Trip) ensures n.v == 1 { n.v = 1; }
+         machine measure(d: Trip in Km & Positive) -> i32 { d.v }
+         machine run() -> i32 {
+             let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+             reset(@mutable trip as -Km -Positive);
+             let view: @mutable Trip = @mutable trip as -Km -Positive;
+             view.v = 0;
+             view.v = 2;
+             measure(trip)
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    Program::of(
+        "data Trip { v: i32; }
+         domain Trip::Km;
+         domain Trip::Positive requires self.v > 0;
+         machine scribble(n: @mutable Trip) { n.v = 0; }
+         machine measure(d: Trip in Km & Positive) -> i32 { d.v }
+         machine run() -> i32 {
+             let mutable trip: Trip in Km & Positive = Trip { v: 5 } as +Km +Positive;
+             scribble(@mutable trip as -Km -Positive);
+             measure(trip)
+         }",
+    )
+    .judged(|_| {})
+    .rejected();
+
+    assert!(
+        Program::try_of(&[(
+            "product/main.omg",
+            "data Token { id: u32; }
+             domain Token::Issued established by make;
+             machine make() -> Token in Issued { Token { id: 1u32 } as +Issued }
+             machine touch(t: @mutable Token) { t.id = 2u32; }
+             machine run() -> u32 {
+                 let mutable tok: Token in Issued = make();
+                 touch(@mutable tok as -Issued);
+                 tok.id
+             }"
+        )])
+        .is_err(),
+        "removing a routed record domain through @mutable outside its authorized route must reject"
+    );
+
+    // Scalar mutable view: callee guarantee repairs, later write repairs, keep+remove,
+    // direct qualified store, unrepaired predicate rejects, routed removal rejects.
+    Program::of(
+        "domain i32::Km;
+         domain i32::Positive requires self > 0;
+         machine reset(n: @mutable i32) ensures $n == 1 { $n = 1; }
+         machine bump_km(n: @mutable i32 in Km) ensures ($n as -Km) == 2 { $n = 2 as +Km; }
+         machine measure(d: i32 in Km & Positive) -> i32 { d as -Km -Positive }
+         machine run() -> i32 {
+             let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+             reset(@mutable trip as -Km -Positive);
+             bump_km(@mutable trip as =Km -Positive);
+             trip = 3 as +Km +Positive;
+             let view: @mutable i32 = @mutable trip as -Km -Positive;
+             $view = 0;
+             $view = 4;
+             measure(trip)
+         }",
+    )
+    .judged(|_| {})
+    .accepted();
+
+    Program::of(
+        "domain i32::Km;
+         domain i32::Positive requires self > 0;
+         machine scribble(n: @mutable i32) { $n = 0; }
+         machine measure(d: i32 in Km & Positive) -> i32 { d as -Km -Positive }
+         machine run() -> i32 {
+             let mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
+             scribble(@mutable trip as -Km -Positive);
+             measure(trip)
+         }",
+    )
+    .judged(|_| {})
+    .rejected();
+
+    assert!(
+        Program::try_of(&[(
+            "product/main.omg",
+            "domain u32::Issued established by make;
+             machine make() -> u32 in Issued { 1u32 as +Issued }
+             machine touch(t: @mutable u32) { $t = 2u32; }
+             machine run() -> u32 {
+                 let mutable tok: u32 in Issued = make();
+                 touch(@mutable tok as -Issued);
+                 tok as -Issued
+             }"
+        )])
+        .is_err(),
+        "removing a routed scalar domain through @mutable outside its authorized route must reject"
+    );
+}

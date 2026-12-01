@@ -67,13 +67,13 @@ impl<'a> Lowering<'a> {
             value_type @ ValueType::Record(..) => {
                 Bound::Record(self.establish_zeroed(value_type, source)?.0)
             }
-            ValueType::Scalar(scalar_type, _) => {
+            ValueType::Scalar(scalar_type, qualification) => {
                 let home = self
                     .records
                     .primitive(self.slot_type(slot)?, identity, self.id)?;
                 let value = self.zero(scalar_type, source)?;
                 // A builtin scalar admits the zero it is established with.
-                Bound::Home(self.establish_home(value, home, source)?)
+                Bound::Home(self.establish_home(value, home, qualification, source)?)
             }
         };
         *self.slot_mut(slot)? = Some(bound);
@@ -177,11 +177,17 @@ impl<'a> Lowering<'a> {
                     } else {
                         let storage =
                             self.storage_path(&steps, ExecutionSite::Operation(operation), source)?;
+                        let range_obligation =
+                            if self.primitive_store_has_restriction(root, &steps, expected)? {
+                                Some(self.safety(operation, source)?)
+                            } else {
+                                None
+                            };
                         OperationKind::WriteOnlyPrimitiveStore {
                             destination: root,
                             path: storage,
                             value: stored,
-                            range_obligation: None,
+                            range_obligation,
                         }
                     };
                 self.emit(operation, None, kind)?;
@@ -519,5 +525,72 @@ impl<'a> Lowering<'a> {
         })?;
         self.enter(continuation);
         Ok(())
+    }
+
+    /// Whether a `WriteOnlyPrimitiveStore` at `(root, steps)` targets a plain
+    /// primitive scalar place with a non-trivial structural domain predicate,
+    /// matching `terminal_semantics::primitive_store_restriction`.
+    fn primitive_store_has_restriction(
+        &self,
+        root: PlaceId,
+        steps: &[Step],
+        expected: ValueType,
+    ) -> Checked<bool> {
+        let ValueType::Scalar(_, qualification) = expected else {
+            return Ok(false);
+        };
+        if qualification.domains.is_empty() {
+            return Ok(false);
+        }
+        let mut carrier = self
+            .roots
+            .get(root)
+            .ok_or_else(|| self.internal("a primitive store has no declared root"))?
+            .1;
+        for step in steps {
+            match *step {
+                Step::Referent { owner } => {
+                    let StorageShape::Reference { referent, .. } = self.record_type(owner)?.shape
+                    else {
+                        return Ok(false);
+                    };
+                    carrier = referent;
+                }
+                _ => return Ok(false),
+            }
+        }
+        if self
+            .records
+            .primitive_value_type(carrier)
+            .is_none_or(|known| !known.qualification().is_none())
+        {
+            return Ok(false);
+        }
+        for domain in qualification.domains.members() {
+            let Some(id) = self.qualifications.structural_domain_id(domain, carrier) else {
+                continue;
+            };
+            let Some(declaration) = self
+                .qualifications
+                .structural
+                .iter()
+                .find(|row| row.id == id)
+            else {
+                continue;
+            };
+            let Some(closure) =
+                declaration.required_domain_closure(&self.qualifications.structural)
+            else {
+                continue;
+            };
+            if closure.iter().any(|row| {
+                row.predicate
+                    .as_ref()
+                    .is_some_and(|p| p.proposition != semantic_vocabulary::Proposition::Truth)
+            }) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }

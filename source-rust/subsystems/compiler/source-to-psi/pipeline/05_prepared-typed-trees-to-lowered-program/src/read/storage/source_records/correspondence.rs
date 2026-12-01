@@ -599,11 +599,8 @@ impl Program<'_> {
                         terminal_psi::StructuralAccess::WriteOnlyBorrow
                     }
                 };
-                let scalar = self.records.get(referent).is_some_and(|record| {
-                    matches!(record.shape, crate::StorageShape::PrimitiveScalar { .. })
-                });
                 let identity = |scope: &crate::source_state::SourceTypeScope, reference| {
-                    reference_storage_identity(self.typed, scope, reference, scalar)
+                    reference_storage_identity(self.typed, scope, reference)
                 };
                 if expected_access != access
                     || source.declaration.is_valid()
