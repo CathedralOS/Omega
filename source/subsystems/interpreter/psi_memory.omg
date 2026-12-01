@@ -141,62 +141,62 @@ public data PsiMemArena {
 
 // --- O(dirty) Reset ---
 
-machine zero_slab_range(mem: @mutable PsiMemArena, lim: u64) {
+machine zero_slab_range(mem: @mutable PsiMemArena, lim: u64) terminates? {
     walk(mem, 0, lim);
-    machine walk(mem: @mutable PsiMemArena, i: u64, lim: u64) {
+    machine walk(mem: @mutable PsiMemArena, i: u64, lim: u64) terminates? {
         transition i < lim && i < 16384 {
             true -> step(mem, i, lim),
             _ -> {}
         }
     }
     machine step(mem: @mutable PsiMemArena, i: u64, lim: u64)
-    requires i < 16384 {
+    requires i < 16384 terminates? {
         mem.slab[i] = 0;
         transition { _ -> walk(mem, i + 1, lim) }
     }
 }
 
-machine zero_init_bits(mem: @mutable PsiMemArena, byte_lim: u64) {
+machine zero_init_bits(mem: @mutable PsiMemArena, byte_lim: u64) terminates? {
     let cl: u64 = match byte_lim <= 16384 { true -> byte_lim, _ -> 16384 };
     let words: u64 = match cl == 0 { true -> 0, _ -> ((cl + 7) >> 3) };
     walk(mem, 0, words);
-    machine walk(mem: @mutable PsiMemArena, i: u64, lim: u64) {
+    machine walk(mem: @mutable PsiMemArena, i: u64, lim: u64) terminates? {
         transition i < lim && i < 2048 {
             true -> step(mem, i, lim),
             _ -> {}
         }
     }
     machine step(mem: @mutable PsiMemArena, i: u64, lim: u64)
-    requires i < 2048 {
+    requires i < 2048 terminates? {
         mem.init_bits[i] = 0;
         transition { _ -> walk(mem, i + 1, lim) }
     }
 }
 
-machine zero_tables(mem: @mutable PsiMemArena) {
+machine zero_tables(mem: @mutable PsiMemArena) terminates? {
     walk32(mem, 0);
     walk16(mem, 0);
-    machine walk32(mem: @mutable PsiMemArena, i: u64) {
+    machine walk32(mem: @mutable PsiMemArena, i: u64) terminates? {
         transition i < 32 { true -> step32(mem, i), _ -> {} }
     }
     machine step32(mem: @mutable PsiMemArena, i: u64)
-    requires i < 32 {
+    requires i < 32 terminates? {
         mem.ext_state[i] = EXT_STATE_UNUSED;
         mem.ext_perm[i] = 0;
         mem.ref_active[i] = 0;
         transition { _ -> walk32(mem, i + 1) }
     }
-    machine walk16(mem: @mutable PsiMemArena, i: u64) {
+    machine walk16(mem: @mutable PsiMemArena, i: u64) terminates? {
         transition i < 16 { true -> step16(mem, i), _ -> {} }
     }
     machine step16(mem: @mutable PsiMemArena, i: u64)
-    requires i < 16 {
+    requires i < 16 terminates? {
         mem.loan_active[i] = 0;
         transition { _ -> walk16(mem, i + 1) }
     }
 }
 
-public machine reset_psi_mem_arena(mem: @mutable PsiMemArena) {
+public machine reset_psi_mem_arena(mem: @mutable PsiMemArena) terminates? {
     let was_dirty: bool = mem.dirty != 0;
     let d_bytes: u64 = mem.dirty_bytes;
     match was_dirty {
@@ -226,31 +226,31 @@ public machine reset_psi_mem_arena(mem: @mutable PsiMemArena) {
 
 // --- Per-byte init bitset helpers ---
 
-machine mark_byte_init(mem: @mutable PsiMemArena, abs_addr: u64) {
+machine mark_byte_init(mem: @mutable PsiMemArena, abs_addr: u64) terminates? {
     transition abs_addr < 16384 {
         true -> set_bit(mem, abs_addr >> 3, (abs_addr & 7) as u8),
         _ -> {}
     }
     machine set_bit(mem: @mutable PsiMemArena, byte_i: u64, bit_i: u8)
-    requires byte_i < 2048, bit_i < 8 {
+    requires byte_i < 2048, bit_i < 8 terminates? {
         let mask: u8 = (1u8 << bit_i);
         mem.init_bits[byte_i] = mem.init_bits[byte_i] | mask;
     }
 }
 
-machine is_byte_init(mem: @PsiMemArena, abs_addr: u64) -> bool {
+machine is_byte_init(mem: @PsiMemArena, abs_addr: u64) -> bool terminates? {
     transition abs_addr < 16384 {
         true -> get_bit(mem, abs_addr >> 3, (abs_addr & 7) as u8),
         _ -> false
     }
     machine get_bit(mem: @PsiMemArena, byte_i: u64, bit_i: u8) -> bool
-    requires byte_i < 2048, bit_i < 8 {
+    requires byte_i < 2048, bit_i < 8 terminates? {
         let mask: u8 = (1u8 << bit_i);
         (mem.init_bits[byte_i] & mask) != 0
     }
 }
 
-machine bump_dirty(mem: @mutable PsiMemArena, end_addr: u64) {
+machine bump_dirty(mem: @mutable PsiMemArena, end_addr: u64) terminates? {
     mem.dirty = 1;
     match end_addr > mem.dirty_bytes {
         true -> { mem.dirty_bytes = end_addr; },
@@ -260,13 +260,13 @@ machine bump_dirty(mem: @mutable PsiMemArena, end_addr: u64) {
 
 // --- Extent Authority (`issue_root`, `free_extent`, `attenuate`, `split_at`, `merge`) ---
 
-machine alloc_ext_slot(mem: @mutable PsiMemArena) -> u64 {
+machine alloc_ext_slot(mem: @mutable PsiMemArena) -> u64 terminates? {
     walk(mem, 0)
-    machine walk(mem: @mutable PsiMemArena, i: u64) -> u64 {
+    machine walk(mem: @mutable PsiMemArena, i: u64) -> u64 terminates? {
         transition i < 32 { true -> step(mem, i), _ -> 0 }
     }
     machine step(mem: @mutable PsiMemArena, i: u64) -> u64
-    requires i < 32 {
+    requires i < 32 terminates? {
         transition mem.ext_state[i] == EXT_STATE_UNUSED {
             true -> (i + 1),
             _ -> walk(mem, i + 1)
@@ -275,13 +275,13 @@ machine alloc_ext_slot(mem: @mutable PsiMemArena) -> u64 {
 }
 
 // Align slab allocations to 8 bytes so root extents support aligned u16/u32/u64 loads/stores.
-public machine psi_mem_issue_root(mem: @mutable PsiMemArena, size: u64, perm: u8) -> u64 {
+public machine psi_mem_issue_root(mem: @mutable PsiMemArena, size: u64, perm: u8) -> u64 terminates? {
     let top: u64 = mem.slab_top;
     transition top <= 16384 {
         true -> try_alloc(mem, (top + 7) & (~7u64), size, perm),
         _ -> 0
     }
-    machine try_alloc(mem: @mutable PsiMemArena, aligned_base: u64, size: u64, perm: u8) -> u64 {
+    machine try_alloc(mem: @mutable PsiMemArena, aligned_base: u64, size: u64, perm: u8) -> u64 terminates? {
         let slot: u64 = alloc_ext_slot(mem);
         transition aligned_base <= 16384 && size > 0 && size <= 16384 && size <= 16384 - aligned_base && slot >= 1 && slot <= 32 {
             true -> commit(mem, slot - 1, aligned_base, size, perm),
@@ -289,7 +289,7 @@ public machine psi_mem_issue_root(mem: @mutable PsiMemArena, size: u64, perm: u8
         }
     }
     machine commit(mem: @mutable PsiMemArena, idx: u64, base: u64, size: u64, perm: u8) -> u64
-    requires idx < 32, base <= 16384, size <= 16384, size <= 16384 - base {
+    requires idx < 32, base <= 16384, size <= 16384, size <= 16384 - base terminates? {
         let aid: u32 = mem.next_alloc_id;
         mem.next_alloc_id = match aid < 2147483640 { true -> aid + 1, _ -> aid };
         mem.slab_top = base + size;
@@ -307,23 +307,23 @@ public machine psi_mem_issue_root(mem: @mutable PsiMemArena, size: u64, perm: u8
     }
 }
 
-machine extent_has_active_borrow_or_loan(mem: @PsiMemArena, slot: u64) -> bool {
+machine extent_has_active_borrow_or_loan(mem: @PsiMemArena, slot: u64) -> bool terminates? {
     scan_refs(mem, slot, 0) || scan_loans(mem, slot, 0)
-    machine scan_refs(mem: @PsiMemArena, slot: u64, i: u64) -> bool {
+    machine scan_refs(mem: @PsiMemArena, slot: u64, i: u64) -> bool terminates? {
         transition i < 32 { true -> step_r(mem, slot, i), _ -> false }
     }
     machine step_r(mem: @PsiMemArena, slot: u64, i: u64) -> bool
-    requires i < 32 {
+    requires i < 32 terminates? {
         transition mem.ref_active[i] != 0 && (mem.ref_ext_slot[i] as u64) == slot {
             true -> true,
             _ -> scan_refs(mem, slot, i + 1)
         }
     }
-    machine scan_loans(mem: @PsiMemArena, slot: u64, i: u64) -> bool {
+    machine scan_loans(mem: @PsiMemArena, slot: u64, i: u64) -> bool terminates? {
         transition i < 16 { true -> step_l(mem, slot, i), _ -> false }
     }
     machine step_l(mem: @PsiMemArena, slot: u64, i: u64) -> bool
-    requires i < 16 {
+    requires i < 16 terminates? {
         transition mem.loan_active[i] != 0 && (mem.loan_ext_slot[i] as u64) == slot {
             true -> true,
             _ -> scan_loans(mem, slot, i + 1)
@@ -331,13 +331,13 @@ machine extent_has_active_borrow_or_loan(mem: @PsiMemArena, slot: u64) -> bool {
     }
 }
 
-public machine psi_mem_free_extent(mem: @mutable PsiMemArena, slot: u64) -> u8 {
+public machine psi_mem_free_extent(mem: @mutable PsiMemArena, slot: u64) -> u8 terminates? {
     transition slot >= 1 && slot <= 32 {
         true -> check_free(mem, slot - 1, slot),
         _ -> CHK_MEM_UAF
     }
     machine check_free(mem: @mutable PsiMemArena, idx: u64, slot: u64) -> u8
-    requires idx < 32 {
+    requires idx < 32 terminates? {
         let st: u8 = mem.ext_state[idx];
         transition {
             st == EXT_STATE_FREED -> CHK_MEM_DOUBLE_FREE,
@@ -348,7 +348,7 @@ public machine psi_mem_free_extent(mem: @mutable PsiMemArena, slot: u64) -> u8 {
         }
     }
     machine do_free(mem: @mutable PsiMemArena, idx: u64) -> u8
-    requires idx < 32 {
+    requires idx < 32 terminates? {
         mem.ext_state[idx] = EXT_STATE_FREED;
         mem.ext_perm[idx] = 0;
         CHK_MEM_OK
@@ -356,13 +356,13 @@ public machine psi_mem_free_extent(mem: @mutable PsiMemArena, slot: u64) -> u8 {
 }
 
 // Monotonic permission attenuation: new_perm must be a subset of current perm.
-public machine psi_mem_attenuate(mem: @mutable PsiMemArena, slot: u64, new_perm: u8) -> u8 {
+public machine psi_mem_attenuate(mem: @mutable PsiMemArena, slot: u64, new_perm: u8) -> u8 terminates? {
     transition slot >= 1 && slot <= 32 {
         true -> do_att(mem, slot - 1, new_perm),
         _ -> CHK_MEM_UAF
     }
     machine do_att(mem: @mutable PsiMemArena, idx: u64, new_perm: u8) -> u8
-    requires idx < 32 {
+    requires idx < 32 terminates? {
         let st: u8 = mem.ext_state[idx];
         let old_p: u8 = mem.ext_perm[idx];
         transition {
@@ -372,7 +372,7 @@ public machine psi_mem_attenuate(mem: @mutable PsiMemArena, slot: u64, new_perm:
         }
     }
     machine write_p(mem: @mutable PsiMemArena, idx: u64, new_perm: u8) -> u8
-    requires idx < 32 {
+    requires idx < 32 terminates? {
         mem.ext_perm[idx] = new_perm;
         CHK_MEM_OK
     }
@@ -385,7 +385,7 @@ public machine psi_mem_split_at(
     split_off: u64,
     out_left: @mutable u64,
     out_right: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     out_left = 0;
     out_right = 0;
     transition slot >= 1 && slot <= 32 {
@@ -396,7 +396,7 @@ public machine psi_mem_split_at(
         mem: @mutable PsiMemArena, idx: u64, slot: u64, split_off: u64,
         out_left: @mutable u64, out_right: @mutable u64
     ) -> u8
-    requires idx < 32 {
+    requires idx < 32 terminates? {
         let st: u8 = mem.ext_state[idx];
         let len: u64 = mem.ext_len[idx] as u64;
         let depth: u8 = mem.ext_lineage_depth[idx];
@@ -412,7 +412,7 @@ public machine psi_mem_split_at(
         mem: @mutable PsiMemArena, pidx: u64, split_off: u64,
         out_left: @mutable u64, out_right: @mutable u64
     ) -> u8
-    requires pidx < 32 {
+    requires pidx < 32 terminates? {
         let l_slot: u64 = alloc_ext_slot(mem);
         transition l_slot >= 1 && l_slot <= 32 {
             true -> reserve_left(mem, pidx, l_slot - 1, split_off, out_left, out_right),
@@ -423,7 +423,7 @@ public machine psi_mem_split_at(
         mem: @mutable PsiMemArena, pidx: u64, lidx: u64, split_off: u64,
         out_left: @mutable u64, out_right: @mutable u64
     ) -> u8
-    requires pidx < 32, lidx < 32 {
+    requires pidx < 32, lidx < 32 terminates? {
         mem.ext_state[lidx] = EXT_STATE_LIVE;
         let r_slot: u64 = alloc_ext_slot(mem);
         transition r_slot >= 1 && r_slot <= 32 {
@@ -432,7 +432,7 @@ public machine psi_mem_split_at(
         }
     }
     machine rollback_left(mem: @mutable PsiMemArena, lidx: u64) -> u8
-    requires lidx < 32 {
+    requires lidx < 32 terminates? {
         mem.ext_state[lidx] = EXT_STATE_UNUSED;
         CHK_MEM_OOB
     }
@@ -440,7 +440,7 @@ public machine psi_mem_split_at(
         mem: @mutable PsiMemArena, pidx: u64, lidx: u64, ridx: u64, split_off: u64,
         out_left: @mutable u64, out_right: @mutable u64
     ) -> u8
-    requires pidx < 32, lidx < 32, ridx < 32 {
+    requires pidx < 32, lidx < 32, ridx < 32 terminates? {
         let pbase: u32 = mem.ext_base[pidx];
         let plen: u32 = mem.ext_len[pidx];
         let pdepth: u8 = mem.ext_lineage_depth[pidx];
@@ -459,7 +459,7 @@ public machine psi_mem_split_at(
         pbase: u32, plen: u32, soff32: u32, pdepth: u8, pbits: u32, pperm: u8,
         paid: u32, plid: u32, out_left: @mutable u64, out_right: @mutable u64
     ) -> u8
-    requires pidx < 32, lidx < 32, ridx < 32, pdepth < 31, soff32 <= 16384, soff32 < plen, pbase <= 16384 - soff32 {
+    requires pidx < 32, lidx < 32, ridx < 32, pdepth < 31, soff32 <= 16384, soff32 < plen, pbase <= 16384 - soff32 terminates? {
         let rbit: u32 = 1u32 << (pdepth as u32);
         mem.ext_state[pidx] = EXT_STATE_SPLIT;
         mem.ext_alloc_id[lidx] = paid;
@@ -492,7 +492,7 @@ public machine psi_mem_merge(
     left_slot: u64,
     right_slot: u64,
     out_merged: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     out_merged = 0;
     transition left_slot >= 1 && left_slot <= 32 && right_slot >= 1 && right_slot <= 32 && left_slot != right_slot {
         true -> check_merge(mem, left_slot - 1, right_slot - 1, left_slot, right_slot, out_merged),
@@ -502,7 +502,7 @@ public machine psi_mem_merge(
         mem: @mutable PsiMemArena, lidx: u64, ridx: u64,
         lslot: u64, rslot: u64, out_merged: @mutable u64
     ) -> u8
-    requires lidx < 32, ridx < 32 {
+    requires lidx < 32, ridx < 32 terminates? {
         let lst: u8 = mem.ext_state[lidx];
         let rst: u8 = mem.ext_state[ridx];
         let ld: u8 = mem.ext_lineage_depth[lidx];
@@ -520,7 +520,7 @@ public machine psi_mem_merge(
     machine check_depth(
         mem: @mutable PsiMemArena, lidx: u64, ridx: u64, ld: u8, out_merged: @mutable u64
     ) -> u8
-    requires lidx < 32, ridx < 32 {
+    requires lidx < 32, ridx < 32 terminates? {
         transition ld >= 1 && ld <= 31 {
             true -> check_bits(mem, lidx, ridx, ld - 1, out_merged),
             _ -> CHK_MEM_SPLIT_MERGE
@@ -529,7 +529,7 @@ public machine psi_mem_merge(
     machine check_bits(
         mem: @mutable PsiMemArena, lidx: u64, ridx: u64, parent_depth: u8, out_merged: @mutable u64
     ) -> u8
-    requires lidx < 32, ridx < 32, parent_depth < 31 {
+    requires lidx < 32, ridx < 32, parent_depth < 31 terminates? {
         let bit: u32 = 1u32 << (parent_depth as u32);
         let lbits: u32 = mem.ext_lineage_bits[lidx];
         let rbits: u32 = mem.ext_lineage_bits[ridx];
@@ -542,7 +542,7 @@ public machine psi_mem_merge(
     machine commit_merge(
         mem: @mutable PsiMemArena, lidx: u64, ridx: u64, parent_depth: u8, pbits: u32, out_merged: @mutable u64
     ) -> u8
-    requires lidx < 32, ridx < 32 {
+    requires lidx < 32, ridx < 32 terminates? {
         let mslot: u64 = alloc_ext_slot(mem);
         transition mslot >= 1 && mslot <= 32 {
             true -> write_merged(mem, lidx, ridx, mslot - 1, parent_depth, pbits, out_merged),
@@ -553,7 +553,7 @@ public machine psi_mem_merge(
         mem: @mutable PsiMemArena, lidx: u64, ridx: u64, midx: u64,
         parent_depth: u8, pbits: u32, out_merged: @mutable u64
     ) -> u8
-    requires lidx < 32, ridx < 32, midx < 32 {
+    requires lidx < 32, ridx < 32, midx < 32 terminates? {
         let l_len: u32 = mem.ext_len[lidx];
         let r_len: u32 = mem.ext_len[ridx];
         transition l_len <= 16384 && r_len <= 16384 - l_len {
@@ -565,7 +565,7 @@ public machine psi_mem_merge(
         mem: @mutable PsiMemArena, lidx: u64, ridx: u64, midx: u64,
         total_len: u32, parent_depth: u8, pbits: u32, out_merged: @mutable u64
     ) -> u8
-    requires lidx < 32, ridx < 32, midx < 32 {
+    requires lidx < 32, ridx < 32, midx < 32 terminates? {
         mem.ext_alloc_id[midx] = mem.ext_alloc_id[lidx];
         mem.ext_base[midx] = mem.ext_base[lidx];
         mem.ext_len[midx] = total_len;
@@ -583,14 +583,14 @@ public machine psi_mem_merge(
 
 // --- Aligned, Bounds- & Init-Checked LE Loads & Stores ---
 
-machine validate_access(mem: @PsiMemArena, slot: u64, off: u64, width: u64, need_perm: u8, out_abs: @mutable u64) -> u8 {
+machine validate_access(mem: @PsiMemArena, slot: u64, off: u64, width: u64, need_perm: u8, out_abs: @mutable u64) -> u8 terminates? {
     out_abs = 0;
     transition slot >= 1 && slot <= 32 {
         true -> check_ext(mem, slot - 1, off, width, need_perm, out_abs),
         _ -> CHK_MEM_UAF
     }
     machine check_ext(mem: @PsiMemArena, idx: u64, off: u64, width: u64, need_perm: u8, out_abs: @mutable u64) -> u8
-    requires idx < 32 {
+    requires idx < 32 terminates? {
         let st: u8 = mem.ext_state[idx];
         let base: u64 = mem.ext_base[idx] as u64;
         let len: u64 = mem.ext_len[idx] as u64;
@@ -602,20 +602,20 @@ machine validate_access(mem: @PsiMemArena, slot: u64, off: u64, width: u64, need
             _ -> check_slab_bounds(base, off, width, out_abs)
         }
     }
-    machine check_slab_bounds(base: u64, off: u64, width: u64, out_abs: @mutable u64) -> u8 {
+    machine check_slab_bounds(base: u64, off: u64, width: u64, out_abs: @mutable u64) -> u8 terminates? {
         transition base <= 16384 && off <= 16384 - base {
             true -> check_slab_end(base + off, width, out_abs),
             _ -> CHK_MEM_OOB
         }
     }
     machine check_slab_end(abs_addr: u64, width: u64, out_abs: @mutable u64) -> u8
-    requires abs_addr <= 16384 {
+    requires abs_addr <= 16384 terminates? {
         transition width <= 16384 - abs_addr {
             true -> check_align(abs_addr, width, out_abs),
             _ -> CHK_MEM_OOB
         }
     }
-    machine check_align(abs_addr: u64, width: u64, out_abs: @mutable u64) -> u8 {
+    machine check_align(abs_addr: u64, width: u64, out_abs: @mutable u64) -> u8 terminates? {
         let rem: u64 = match width {
             2 -> abs_addr & 1,
             4 -> abs_addr & 3,
@@ -629,7 +629,7 @@ machine validate_access(mem: @PsiMemArena, slot: u64, off: u64, width: u64, need
     }
 }
 
-public machine psi_mem_store_u8(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u8) -> u8 {
+public machine psi_mem_store_u8(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u8) -> u8 terminates? {
     let mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 1, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr < 16384 {
@@ -637,7 +637,7 @@ public machine psi_mem_store_u8(mem: @mutable PsiMemArena, slot: u64, off: u64, 
         _ -> rc
     }
     machine wr(mem: @mutable PsiMemArena, a: u64, val: u8) -> u8
-    requires a < 16384 {
+    requires a < 16384 terminates? {
         mem.slab[a] = val;
         mark_byte_init(mem, a);
         bump_dirty(mem, a + 1);
@@ -645,7 +645,7 @@ public machine psi_mem_store_u8(mem: @mutable PsiMemArena, slot: u64, off: u64, 
     }
 }
 
-public machine psi_mem_store_u16(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u16) -> u8 {
+public machine psi_mem_store_u16(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u16) -> u8 terminates? {
     let mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 2, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16382 {
@@ -653,7 +653,7 @@ public machine psi_mem_store_u16(mem: @mutable PsiMemArena, slot: u64, off: u64,
         _ -> rc
     }
     machine wr(mem: @mutable PsiMemArena, a: u64, val: u16) -> u8
-    requires a <= 16382 {
+    requires a <= 16382 terminates? {
         mem.slab[a]     = (val & 255) as u8;
         mem.slab[a + 1] = ((val >> 8) & 255) as u8;
         mark_byte_init(mem, a);
@@ -663,7 +663,7 @@ public machine psi_mem_store_u16(mem: @mutable PsiMemArena, slot: u64, off: u64,
     }
 }
 
-public machine psi_mem_store_u32(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u32) -> u8 {
+public machine psi_mem_store_u32(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u32) -> u8 terminates? {
     let mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 4, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16380 {
@@ -671,7 +671,7 @@ public machine psi_mem_store_u32(mem: @mutable PsiMemArena, slot: u64, off: u64,
         _ -> rc
     }
     machine wr(mem: @mutable PsiMemArena, a: u64, val: u32) -> u8
-    requires a <= 16380 {
+    requires a <= 16380 terminates? {
         mem.slab[a]     = (val & 255) as u8;
         mem.slab[a + 1] = ((val >> 8) & 255) as u8;
         mem.slab[a + 2] = ((val >> 16) & 255) as u8;
@@ -685,7 +685,7 @@ public machine psi_mem_store_u32(mem: @mutable PsiMemArena, slot: u64, off: u64,
     }
 }
 
-public machine psi_mem_store_u64(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u64) -> u8 {
+public machine psi_mem_store_u64(mem: @mutable PsiMemArena, slot: u64, off: u64, val: u64) -> u8 terminates? {
     let mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 8, EXT_PERM_WRITE, @mutable abs_addr);
     transition rc == CHK_MEM_OK && abs_addr <= 16376 {
@@ -693,7 +693,7 @@ public machine psi_mem_store_u64(mem: @mutable PsiMemArena, slot: u64, off: u64,
         _ -> rc
     }
     machine wr(mem: @mutable PsiMemArena, a: u64, val: u64) -> u8
-    requires a <= 16376 {
+    requires a <= 16376 terminates? {
         mem.slab[a]     = (val & 255) as u8;
         mem.slab[a + 1] = ((val >> 8) & 255) as u8;
         mem.slab[a + 2] = ((val >> 16) & 255) as u8;
@@ -715,7 +715,7 @@ public machine psi_mem_store_u64(mem: @mutable PsiMemArena, slot: u64, off: u64,
     }
 }
 
-public machine psi_mem_load_u8(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 {
+public machine psi_mem_load_u8(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
     out_val = 0;
     let mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 1, EXT_PERM_READ, @mutable abs_addr);
@@ -724,7 +724,7 @@ public machine psi_mem_load_u8(mem: @PsiMemArena, slot: u64, off: u64, out_val: 
         _ -> rc
     }
     machine rd(mem: @PsiMemArena, a: u64, out_val: @mutable u64) -> u8
-    requires a < 16384 {
+    requires a < 16384 terminates? {
         transition is_byte_init(mem, a) {
             true -> { out_val = mem.slab[a] as u64; CHK_MEM_OK },
             _ -> CHK_MEM_UNINIT
@@ -732,7 +732,7 @@ public machine psi_mem_load_u8(mem: @PsiMemArena, slot: u64, off: u64, out_val: 
     }
 }
 
-public machine psi_mem_load_u16(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 {
+public machine psi_mem_load_u16(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
     out_val = 0;
     let mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 2, EXT_PERM_READ, @mutable abs_addr);
@@ -741,7 +741,7 @@ public machine psi_mem_load_u16(mem: @PsiMemArena, slot: u64, off: u64, out_val:
         _ -> rc
     }
     machine rd(mem: @PsiMemArena, a: u64, out_val: @mutable u64) -> u8
-    requires a <= 16382 {
+    requires a <= 16382 terminates? {
         transition is_byte_init(mem, a) && is_byte_init(mem, a + 1) {
             true -> {
                 out_val = (mem.slab[a] as u64) | ((mem.slab[a + 1] as u64) << 8);
@@ -752,7 +752,7 @@ public machine psi_mem_load_u16(mem: @PsiMemArena, slot: u64, off: u64, out_val:
     }
 }
 
-public machine psi_mem_load_u32(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 {
+public machine psi_mem_load_u32(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
     out_val = 0;
     let mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 4, EXT_PERM_READ, @mutable abs_addr);
@@ -761,7 +761,7 @@ public machine psi_mem_load_u32(mem: @PsiMemArena, slot: u64, off: u64, out_val:
         _ -> rc
     }
     machine rd(mem: @PsiMemArena, a: u64, out_val: @mutable u64) -> u8
-    requires a <= 16380 {
+    requires a <= 16380 terminates? {
         let ok_init: bool = is_byte_init(mem, a) && is_byte_init(mem, a + 1)
             && is_byte_init(mem, a + 2) && is_byte_init(mem, a + 3);
         transition ok_init {
@@ -777,7 +777,7 @@ public machine psi_mem_load_u32(mem: @PsiMemArena, slot: u64, off: u64, out_val:
     }
 }
 
-public machine psi_mem_load_u64(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 {
+public machine psi_mem_load_u64(mem: @PsiMemArena, slot: u64, off: u64, out_val: @mutable u64) -> u8 terminates? {
     out_val = 0;
     let mutable abs_addr: u64 = 0;
     let rc: u8 = validate_access(mem, slot, off, 8, EXT_PERM_READ, @mutable abs_addr);
@@ -786,7 +786,7 @@ public machine psi_mem_load_u64(mem: @PsiMemArena, slot: u64, off: u64, out_val:
         _ -> rc
     }
     machine rd(mem: @PsiMemArena, a: u64, out_val: @mutable u64) -> u8
-    requires a <= 16376 {
+    requires a <= 16376 terminates? {
         let ok_init: bool = is_byte_init(mem, a) && is_byte_init(mem, a + 1)
             && is_byte_init(mem, a + 2) && is_byte_init(mem, a + 3)
             && is_byte_init(mem, a + 4) && is_byte_init(mem, a + 5)
@@ -811,20 +811,20 @@ public machine psi_mem_load_u64(mem: @PsiMemArena, slot: u64, off: u64, out_val:
 
 // --- Cross-Frame `PsiRefSlot` References/Borrows + Record/Slice/Case Ops ---
 
-machine ranges_overlap(a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool {
+machine ranges_overlap(a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool terminates? {
     transition a_start <= 16384 && a_len <= 16384 && b_start <= 16384 && b_len <= 16384 {
         true -> (a_len > 0 && b_len > 0 && a_start < b_start + b_len && b_start < a_start + a_len),
         _ -> false
     }
 }
 
-machine ref_conflicts(mem: @PsiMemArena, ext_slot: u64, off: u64, len: u64, is_mut: bool) -> bool {
+machine ref_conflicts(mem: @PsiMemArena, ext_slot: u64, off: u64, len: u64, is_mut: bool) -> bool terminates? {
     walk(mem, ext_slot, off, len, is_mut, 0)
-    machine walk(mem: @PsiMemArena, ext_slot: u64, off: u64, len: u64, is_mut: bool, i: u64) -> bool {
+    machine walk(mem: @PsiMemArena, ext_slot: u64, off: u64, len: u64, is_mut: bool, i: u64) -> bool terminates? {
         transition i < 32 { true -> step(mem, ext_slot, off, len, is_mut, i), _ -> false }
     }
     machine step(mem: @PsiMemArena, ext_slot: u64, off: u64, len: u64, is_mut: bool, i: u64) -> bool
-    requires i < 32 {
+    requires i < 32 terminates? {
         let same_ext: bool = mem.ref_active[i] != 0 && (mem.ref_ext_slot[i] as u64) == ext_slot;
         let ov: bool = same_ext && ranges_overlap(off, len, mem.ref_off[i] as u64, mem.ref_len[i] as u64);
         let conflict: bool = ov && (is_mut || mem.ref_mutable[i] != 0);
@@ -835,13 +835,13 @@ machine ref_conflicts(mem: @PsiMemArena, ext_slot: u64, off: u64, len: u64, is_m
     }
 }
 
-machine alloc_ref_slot(mem: @PsiMemArena) -> u64 {
+machine alloc_ref_slot(mem: @PsiMemArena) -> u64 terminates? {
     walk(mem, 0)
-    machine walk(mem: @PsiMemArena, i: u64) -> u64 {
+    machine walk(mem: @PsiMemArena, i: u64) -> u64 terminates? {
         transition i < 32 { true -> step(mem, i), _ -> 0 }
     }
     machine step(mem: @PsiMemArena, i: u64) -> u64
-    requires i < 32 {
+    requires i < 32 terminates? {
         transition mem.ref_active[i] == 0 { true -> (i + 1), _ -> walk(mem, i + 1) }
     }
 }
@@ -854,7 +854,7 @@ public machine psi_ref_borrow(
     frame_depth: u8,
     is_mut: bool,
     out_ref: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     out_ref = 0;
     transition ext_slot >= 1 && ext_slot <= 32 {
         true -> check_b(mem, ext_slot - 1, ext_slot, off, len, frame_depth, is_mut, out_ref),
@@ -864,7 +864,7 @@ public machine psi_ref_borrow(
         mem: @mutable PsiMemArena, eidx: u64, ext_slot: u64, off: u64, len: u64,
         frame_depth: u8, is_mut: bool, out_ref: @mutable u64
     ) -> u8
-    requires eidx < 32, ext_slot <= 32 {
+    requires eidx < 32, ext_slot <= 32 terminates? {
         let st: u8 = mem.ext_state[eidx];
         let elen: u64 = mem.ext_len[eidx] as u64;
         let need: u8 = match is_mut { true -> EXT_PERM_RW, _ -> EXT_PERM_READ };
@@ -881,7 +881,7 @@ public machine psi_ref_borrow(
         mem: @mutable PsiMemArena, ext_slot: u64, off: u64, len: u64,
         frame_depth: u8, is_mut: bool, out_ref: @mutable u64
     ) -> u8
-    requires ext_slot <= 32, off <= 16384, len <= 16384 {
+    requires ext_slot <= 32, off <= 16384, len <= 16384 terminates? {
         let rslot: u64 = alloc_ref_slot(mem);
         transition rslot >= 1 && rslot <= 32 {
             true -> wr_ref(mem, rslot - 1, ext_slot, off, len, frame_depth, is_mut, out_ref),
@@ -892,7 +892,7 @@ public machine psi_ref_borrow(
         mem: @mutable PsiMemArena, ridx: u64, ext_slot: u64, off: u64, len: u64,
         frame_depth: u8, is_mut: bool, out_ref: @mutable u64
     ) -> u8
-    requires ridx < 32, ext_slot <= 32, off <= 16384, len <= 16384 {
+    requires ridx < 32, ext_slot <= 32, off <= 16384, len <= 16384 terminates? {
         mem.dirty = 1;
         mem.ref_ext_slot[ridx] = ext_slot as u8;
         mem.ref_off[ridx] = off as u32;
@@ -906,13 +906,13 @@ public machine psi_ref_borrow(
     }
 }
 
-public machine psi_ref_release(mem: @mutable PsiMemArena, ref_slot: u64) -> u8 {
+public machine psi_ref_release(mem: @mutable PsiMemArena, ref_slot: u64) -> u8 terminates? {
     transition ref_slot >= 1 && ref_slot <= 32 {
         true -> rel(mem, ref_slot - 1),
         _ -> CHK_MEM_UAF
     }
     machine rel(mem: @mutable PsiMemArena, idx: u64) -> u8
-    requires idx < 32 {
+    requires idx < 32 terminates? {
         transition mem.ref_active[idx] != 0 {
             true -> { mem.ref_active[idx] = 0; CHK_MEM_OK },
             _ -> CHK_MEM_UAF
@@ -921,13 +921,13 @@ public machine psi_ref_release(mem: @mutable PsiMemArena, ref_slot: u64) -> u8 {
 }
 
 // Dangling-return escape check: refuses returning any reference tied to the exiting frame or deeper.
-public machine psi_ref_check_return(mem: @PsiMemArena, ref_slot: u64, returning_frame: u8) -> u8 {
+public machine psi_ref_check_return(mem: @PsiMemArena, ref_slot: u64, returning_frame: u8) -> u8 terminates? {
     transition ref_slot >= 1 && ref_slot <= 32 {
         true -> chk(mem, ref_slot - 1, returning_frame),
         _ -> CHK_MEM_DANGLING_REF
     }
     machine chk(mem: @PsiMemArena, idx: u64, returning_frame: u8) -> u8
-    requires idx < 32 {
+    requires idx < 32 terminates? {
         transition {
             mem.ref_active[idx] == 0 -> CHK_MEM_DANGLING_REF,
             mem.ref_frame[idx] >= returning_frame -> CHK_MEM_DANGLING_REF,
@@ -936,13 +936,13 @@ public machine psi_ref_check_return(mem: @PsiMemArena, ref_slot: u64, returning_
     }
 }
 
-public machine psi_ref_pop_frame(mem: @mutable PsiMemArena, frame_depth: u8) {
+public machine psi_ref_pop_frame(mem: @mutable PsiMemArena, frame_depth: u8) terminates? {
     walk(mem, frame_depth, 0);
-    machine walk(mem: @mutable PsiMemArena, fd: u8, i: u64) {
+    machine walk(mem: @mutable PsiMemArena, fd: u8, i: u64) terminates? {
         transition i < 32 { true -> step(mem, fd, i), _ -> {} }
     }
     machine step(mem: @mutable PsiMemArena, fd: u8, i: u64)
-    requires i < 32 {
+    requires i < 32 terminates? {
         match mem.ref_active[i] != 0 && mem.ref_frame[i] >= fd {
             true -> { mem.ref_active[i] = 0; },
             _ -> {}
@@ -952,18 +952,18 @@ public machine psi_ref_pop_frame(mem: @mutable PsiMemArena, frame_depth: u8) {
 }
 
 // Record field ops (u64 field at byte offset `field_off`)
-public machine psi_mem_record_store_field(mem: @mutable PsiMemArena, slot: u64, field_off: u64, val: u64) -> u8 {
+public machine psi_mem_record_store_field(mem: @mutable PsiMemArena, slot: u64, field_off: u64, val: u64) -> u8 terminates? {
     psi_mem_store_u64(mem, slot, field_off, val)
 }
 
-public machine psi_mem_record_load_field(mem: @PsiMemArena, slot: u64, field_off: u64, out_val: @mutable u64) -> u8 {
+public machine psi_mem_record_load_field(mem: @PsiMemArena, slot: u64, field_off: u64, out_val: @mutable u64) -> u8 terminates? {
     psi_mem_load_u64(mem, slot, field_off, out_val)
 }
 
 // Array/slice bounds-checked u32 element ops
 public machine psi_mem_slice_store_u32(
     mem: @mutable PsiMemArena, slot: u64, base_off: u64, slice_len: u64, idx: u64, val: u32
-) -> u8 {
+) -> u8 terminates? {
     transition idx < slice_len && idx <= 4096 && base_off <= 16384 {
         true -> psi_mem_store_u32(mem, slot, base_off + (idx * 4), val),
         _ -> CHK_MEM_OOB
@@ -972,7 +972,7 @@ public machine psi_mem_slice_store_u32(
 
 public machine psi_mem_slice_load_u32(
     mem: @PsiMemArena, slot: u64, base_off: u64, slice_len: u64, idx: u64, out_val: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     out_val = 0;
     transition idx < slice_len && idx <= 4096 && base_off <= 16384 {
         true -> psi_mem_load_u32(mem, slot, base_off + (idx * 4), out_val),
@@ -981,13 +981,13 @@ public machine psi_mem_slice_load_u32(
 }
 
 // Tagged case/union ops: 8-byte aligned tag (u64 at `base_off`) + 8-byte payload (u64 at `base_off + 8`).
-public machine psi_mem_case_store(mem: @mutable PsiMemArena, slot: u64, base_off: u64, tag: u64, payload: u64) -> u8 {
+public machine psi_mem_case_store(mem: @mutable PsiMemArena, slot: u64, base_off: u64, tag: u64, payload: u64) -> u8 terminates? {
     transition base_off <= 16376 {
         true -> do_store(mem, slot, base_off, tag, payload),
         _ -> CHK_MEM_OOB
     }
     machine do_store(mem: @mutable PsiMemArena, slot: u64, base_off: u64, tag: u64, payload: u64) -> u8
-    requires base_off <= 16376 {
+    requires base_off <= 16376 terminates? {
         let rc1: u8 = psi_mem_store_u64(mem, slot, base_off, tag);
         transition rc1 == CHK_MEM_OK {
             true -> psi_mem_store_u64(mem, slot, base_off + 8, payload),
@@ -998,7 +998,7 @@ public machine psi_mem_case_store(mem: @mutable PsiMemArena, slot: u64, base_off
 
 public machine psi_mem_case_load(
     mem: @PsiMemArena, slot: u64, base_off: u64, expected_tag: u64, out_payload: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     out_payload = 0;
     transition base_off <= 16376 {
         true -> do_load(mem, slot, base_off, expected_tag, out_payload),
@@ -1007,7 +1007,7 @@ public machine psi_mem_case_load(
     machine do_load(
         mem: @PsiMemArena, slot: u64, base_off: u64, expected_tag: u64, out_payload: @mutable u64
     ) -> u8
-    requires base_off <= 16376 {
+    requires base_off <= 16376 terminates? {
         let mutable got_tag: u64 = 0;
         let rc1: u8 = psi_mem_load_u64(mem, slot, base_off, @mutable got_tag);
         transition {
@@ -1020,27 +1020,27 @@ public machine psi_mem_case_load(
 
 // --- Component Byte & Scalar Loans (`PsiLoanScope`) ---
 
-machine alloc_loan_slot(mem: @PsiMemArena) -> u64 {
+machine alloc_loan_slot(mem: @PsiMemArena) -> u64 terminates? {
     walk(mem, 0)
-    machine walk(mem: @PsiMemArena, i: u64) -> u64 {
+    machine walk(mem: @PsiMemArena, i: u64) -> u64 terminates? {
         transition i < 16 { true -> step(mem, i), _ -> 0 }
     }
     machine step(mem: @PsiMemArena, i: u64) -> u64
-    requires i < 16 {
+    requires i < 16 terminates? {
         transition mem.loan_active[i] == 0 { true -> (i + 1), _ -> walk(mem, i + 1) }
     }
 }
 
 public machine psi_loan_begin_bytes(
     mem: @mutable PsiMemArena, ext_slot: u64, off: u64, len: u64, out_loan: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     out_loan = 0;
     transition ext_slot >= 1 && ext_slot <= 32 {
         true -> chk(mem, ext_slot - 1, ext_slot, off, len, out_loan),
         _ -> CHK_MEM_UAF
     }
     machine chk(mem: @mutable PsiMemArena, eidx: u64, ext_slot: u64, off: u64, len: u64, out_loan: @mutable u64) -> u8
-    requires eidx < 32, ext_slot <= 32 {
+    requires eidx < 32, ext_slot <= 32 terminates? {
         let st: u8 = mem.ext_state[eidx];
         let elen: u64 = mem.ext_len[eidx] as u64;
         transition {
@@ -1051,7 +1051,7 @@ public machine psi_loan_begin_bytes(
         }
     }
     machine commit(mem: @mutable PsiMemArena, ext_slot: u64, off: u64, len: u64, out_loan: @mutable u64) -> u8
-    requires ext_slot <= 32, off <= 16384, len <= 16384 {
+    requires ext_slot <= 32, off <= 16384, len <= 16384 terminates? {
         let lslot: u64 = alloc_loan_slot(mem);
         transition lslot >= 1 && lslot <= 16 {
             true -> wr(mem, lslot - 1, ext_slot, off, len, out_loan),
@@ -1059,7 +1059,7 @@ public machine psi_loan_begin_bytes(
         }
     }
     machine wr(mem: @mutable PsiMemArena, lidx: u64, ext_slot: u64, off: u64, len: u64, out_loan: @mutable u64) -> u8
-    requires lidx < 16, ext_slot <= 32, off <= 16384, len <= 16384 {
+    requires lidx < 16, ext_slot <= 32, off <= 16384, len <= 16384 terminates? {
         mem.dirty = 1;
         mem.loan_ext_slot[lidx] = ext_slot as u8;
         mem.loan_off[lidx] = off as u32;
@@ -1075,7 +1075,7 @@ public machine psi_loan_begin_bytes(
 
 public machine psi_loan_begin_scalar(
     mem: @mutable PsiMemArena, ext_slot: u64, off: u64, min_val: u64, max_val: u64, out_loan: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     out_loan = 0;
     transition ext_slot >= 1 && ext_slot <= 32 && min_val <= max_val {
         true -> chk(mem, ext_slot - 1, ext_slot, off, min_val, max_val, out_loan),
@@ -1085,7 +1085,7 @@ public machine psi_loan_begin_scalar(
         mem: @mutable PsiMemArena, eidx: u64, ext_slot: u64, off: u64,
         min_val: u64, max_val: u64, out_loan: @mutable u64
     ) -> u8
-    requires eidx < 32, ext_slot <= 32 {
+    requires eidx < 32, ext_slot <= 32 terminates? {
         let st: u8 = mem.ext_state[eidx];
         let elen: u64 = mem.ext_len[eidx] as u64;
         transition {
@@ -1099,7 +1099,7 @@ public machine psi_loan_begin_scalar(
         mem: @mutable PsiMemArena, ext_slot: u64, off: u64,
         min_val: u64, max_val: u64, out_loan: @mutable u64
     ) -> u8
-    requires ext_slot <= 32, off <= 16384 {
+    requires ext_slot <= 32, off <= 16384 terminates? {
         let lslot: u64 = alloc_loan_slot(mem);
         transition lslot >= 1 && lslot <= 16 {
             true -> wr(mem, lslot - 1, ext_slot, off, min_val, max_val, out_loan),
@@ -1110,7 +1110,7 @@ public machine psi_loan_begin_scalar(
         mem: @mutable PsiMemArena, lidx: u64, ext_slot: u64, off: u64,
         min_val: u64, max_val: u64, out_loan: @mutable u64
     ) -> u8
-    requires lidx < 16, ext_slot <= 32, off <= 16384 {
+    requires lidx < 16, ext_slot <= 32, off <= 16384 terminates? {
         mem.dirty = 1;
         mem.loan_ext_slot[lidx] = ext_slot as u8;
         mem.loan_off[lidx] = off as u32;
@@ -1124,13 +1124,13 @@ public machine psi_loan_begin_scalar(
     }
 }
 
-public machine psi_loan_write_byte(mem: @mutable PsiMemArena, loan_slot: u64, rel_off: u64, val: u8) -> u8 {
+public machine psi_loan_write_byte(mem: @mutable PsiMemArena, loan_slot: u64, rel_off: u64, val: u8) -> u8 terminates? {
     transition loan_slot >= 1 && loan_slot <= 16 {
         true -> wr(mem, loan_slot - 1, rel_off, val),
         _ -> CHK_MEM_LOAN_ENDED
     }
     machine wr(mem: @mutable PsiMemArena, lidx: u64, rel_off: u64, val: u8) -> u8
-    requires lidx < 16 {
+    requires lidx < 16 terminates? {
         let active: bool = mem.loan_active[lidx] != 0;
         let eslot: u64 = mem.loan_ext_slot[lidx] as u64;
         let base_off: u64 = mem.loan_off[lidx] as u64;
@@ -1143,13 +1143,13 @@ public machine psi_loan_write_byte(mem: @mutable PsiMemArena, loan_slot: u64, re
     }
 }
 
-public machine psi_loan_atomic_update_scalar(mem: @mutable PsiMemArena, loan_slot: u64, new_val: u64) -> u8 {
+public machine psi_loan_atomic_update_scalar(mem: @mutable PsiMemArena, loan_slot: u64, new_val: u64) -> u8 terminates? {
     transition loan_slot >= 1 && loan_slot <= 16 {
         true -> upd(mem, loan_slot - 1, new_val),
         _ -> CHK_MEM_LOAN_ENDED
     }
     machine upd(mem: @mutable PsiMemArena, lidx: u64, new_val: u64) -> u8
-    requires lidx < 16 {
+    requires lidx < 16 terminates? {
         let active: bool = mem.loan_active[lidx] != 0;
         let is_sc: bool = mem.loan_is_scalar[lidx] != 0;
         let lo: u64 = mem.loan_min_val[lidx];
@@ -1165,13 +1165,13 @@ public machine psi_loan_atomic_update_scalar(mem: @mutable PsiMemArena, loan_slo
     }
 }
 
-public machine psi_loan_end(mem: @mutable PsiMemArena, loan_slot: u64) -> u8 {
+public machine psi_loan_end(mem: @mutable PsiMemArena, loan_slot: u64) -> u8 terminates? {
     transition loan_slot >= 1 && loan_slot <= 16 {
         true -> end_l(mem, loan_slot - 1),
         _ -> CHK_MEM_LOAN_ENDED
     }
     machine end_l(mem: @mutable PsiMemArena, lidx: u64) -> u8
-    requires lidx < 16 {
+    requires lidx < 16 terminates? {
         transition mem.loan_active[lidx] != 0 {
             true -> { mem.loan_active[lidx] = 0; CHK_MEM_OK },
             _ -> CHK_MEM_LOAN_ENDED
@@ -1181,7 +1181,7 @@ public machine psi_loan_end(mem: @mutable PsiMemArena, loan_slot: u64) -> u8 {
 
 // --- Runtime Storage-Access Authorization (`psi_authorize_field_access`) ---
 
-machine is_ordering_legal(access_kind: u8, ordering: u8) -> bool {
+machine is_ordering_legal(access_kind: u8, ordering: u8) -> bool terminates? {
     transition {
         access_kind >= ACC_READ && access_kind <= ACC_COMPOUND_MUT -> (ordering == ORD_NONE),
         access_kind == ACC_ATOMIC_LOAD -> (ordering == ORD_RELAXED || ordering == ORD_ACQUIRE || ordering == ORD_SEQ_CST),
@@ -1191,7 +1191,7 @@ machine is_ordering_legal(access_kind: u8, ordering: u8) -> bool {
     }
 }
 
-machine required_perm_for_access(access_kind: u8) -> u8 {
+machine required_perm_for_access(access_kind: u8) -> u8 terminates? {
     transition {
         access_kind == ACC_READ || access_kind == ACC_ATOMIC_LOAD -> EXT_PERM_READ,
         access_kind == ACC_WRITE || access_kind == ACC_ATOMIC_STORE -> EXT_PERM_WRITE,
@@ -1208,7 +1208,7 @@ public machine psi_authorize_field_access(
     field_len: u64,
     access_kind: u8,
     ordering: u8
-) -> u8 {
+) -> u8 terminates? {
     let need_perm: u8 = required_perm_for_access(access_kind);
     let is_mut: bool = (need_perm & EXT_PERM_WRITE) != 0;
     transition {
@@ -1220,7 +1220,7 @@ public machine psi_authorize_field_access(
         mem: @PsiMemArena, eidx: u64, ext_slot: u64,
         field_off: u64, field_len: u64, need_perm: u8, is_mut: bool
     ) -> u8
-    requires eidx < 32 {
+    requires eidx < 32 terminates? {
         let st: u8 = mem.ext_state[eidx];
         let elen: u64 = mem.ext_len[eidx] as u64;
         let perm: u8 = mem.ext_perm[eidx];
@@ -1242,7 +1242,7 @@ public machine psi_exec_park(
     frame_depth: u64,
     blk: u64,
     pc: u64
-) -> u8 {
+) -> u8 terminates? {
     transition !mem.parked && occ.visit > 0 {
         true -> {
             mem.dirty = 1;
@@ -1264,7 +1264,7 @@ public machine psi_exec_resume_parked(
     resume_val: u64,
     out_blk: @mutable u64,
     out_pc: @mutable u64
-) -> u8 {
+) -> u8 terminates? {
     out_blk = 0;
     out_pc = 0;
     let match_occ: bool = mem.parked

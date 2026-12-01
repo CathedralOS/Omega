@@ -76,20 +76,20 @@ public data ResolvedGitSource [copy] {
 
 // Validate a full 40-char (SHA-1) or 64-char (SHA-256) lowercase hex commit ID.
 // Because every byte must be in `0-9` or `a-f`, leading `-` and uppercase are rejected.
-public machine validate_commit_hex(hex: @[u8]) -> bool {
+public machine validate_commit_hex(hex: @[u8]) -> bool terminates? {
     let valid_len: bool = hex.length == 40 || hex.length == 64;
     transition valid_len {
         true -> walk(hex, 0),
         _ -> false
     }
-    machine walk(h: @[u8], i: u64) -> bool {
+    machine walk(h: @[u8], i: u64) -> bool terminates? {
         transition i < h.length {
             true -> step(h, i),
             _ -> true
         }
     }
     machine step(h: @[u8], i: u64) -> bool
-    requires i < h.length {
+    requires i < h.length terminates? {
         let c: u8 = h[i];
         let is_hex: bool = (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
         transition is_hex {
@@ -99,14 +99,14 @@ public machine validate_commit_hex(hex: @[u8]) -> bool {
     }
 }
 
-public machine validate_acquire_request(req: @GitAcquireRequest) -> u8 {
+public machine validate_acquire_request(req: @GitAcquireRequest) -> u8 terminates? {
     transition {
         req.offline -> GIT_ACQ_ERR_OFFLINE,
         req.locator_len > 256 || req.git_exe_len > 256 || req.commit_len > 64 || req.member_len > 128 -> GIT_ACQ_ERR_PARSE,
         _ -> check_transport(req)
     }
     machine check_transport(req: @GitAcquireRequest) -> u8
-    requires req.locator_len <= 256, req.git_exe_len <= 256, req.commit_len <= 64, req.member_len <= 128 {
+    requires req.locator_len <= 256, req.git_exe_len <= 256, req.commit_len <= 64, req.member_len <= 128 terminates? {
         let tr: u8 = |sec|::check_transport_locator(@req.locator[0..req.locator_len]);
         transition tr == 0 {
             true -> check_exe(req),
@@ -114,7 +114,7 @@ public machine validate_acquire_request(req: @GitAcquireRequest) -> u8 {
         }
     }
     machine check_exe(req: @GitAcquireRequest) -> u8
-    requires req.git_exe_len <= 256, req.commit_len <= 64, req.member_len <= 128 {
+    requires req.git_exe_len <= 256, req.commit_len <= 64, req.member_len <= 128 terminates? {
         let ex: u8 = |sec|::check_git_executable(@req.git_exe[0..req.git_exe_len], req.is_windows, req.inside_controlled_root);
         transition ex == 0 {
             true -> check_commit(req),
@@ -122,7 +122,7 @@ public machine validate_acquire_request(req: @GitAcquireRequest) -> u8 {
         }
     }
     machine check_commit(req: @GitAcquireRequest) -> u8
-    requires req.commit_len <= 64, req.member_len <= 128 {
+    requires req.commit_len <= 64, req.member_len <= 128 terminates? {
         let ok_c: bool = validate_commit_hex(@req.commit_hex[0..req.commit_len]);
         transition ok_c {
             true -> check_member(req),
@@ -130,14 +130,14 @@ public machine validate_acquire_request(req: @GitAcquireRequest) -> u8 {
         }
     }
     machine check_member(req: @GitAcquireRequest) -> u8
-    requires req.member_len <= 128 {
+    requires req.member_len <= 128 terminates? {
         transition req.member_len == 0 {
             true -> GIT_ACQ_OK,
             _ -> check_member_path(req)
         }
     }
     machine check_member_path(req: @GitAcquireRequest) -> u8
-    requires req.member_len <= 128 {
+    requires req.member_len <= 128 terminates? {
         let mp: u8 = |sec|::check_snapshot_entry(@req.member_prefix[0..req.member_len], 16384);
         transition mp == 0 {
             true -> GIT_ACQ_OK,
@@ -148,7 +148,7 @@ public machine validate_acquire_request(req: @GitAcquireRequest) -> u8 {
 
 // --- 2. Canonical hardened `-c` flag array builder ---
 
-machine push_hardened_arg(out: @mutable HardenedGitArgs, arg: @[u8]) -> bool {
+machine push_hardened_arg(out: @mutable HardenedGitArgs, arg: @[u8]) -> bool terminates? {
     let idx: u64 = out.count;
     let base: u64 = out.used;
     transition idx < 24 && base <= 512 && arg.length <= 512 - base {
@@ -156,19 +156,19 @@ machine push_hardened_arg(out: @mutable HardenedGitArgs, arg: @[u8]) -> bool {
         _ -> false
     }
     machine do_copy(out: @mutable HardenedGitArgs, arg: @[u8], idx: u64, base: u64, i: u64) -> bool
-    requires idx < 24, base <= 512, arg.length <= 512 - base {
+    requires idx < 24, base <= 512, arg.length <= 512 - base terminates? {
         transition i < arg.length {
             true -> step(out, arg, idx, base, i),
             _ -> finish(out, idx, base, arg.length)
         }
     }
     machine step(out: @mutable HardenedGitArgs, arg: @[u8], idx: u64, base: u64, i: u64) -> bool
-    requires idx < 24, base <= 512, arg.length <= 512 - base, i < arg.length {
+    requires idx < 24, base <= 512, arg.length <= 512 - base, i < arg.length terminates? {
         out.buf[base + i] = arg[i];
         transition { _ -> do_copy(out, arg, idx, base, i + 1) }
     }
     machine finish(out: @mutable HardenedGitArgs, idx: u64, base: u64, alen: u64) -> bool
-    requires idx < 24, base <= 512, alen <= 512 - base {
+    requires idx < 24, base <= 512, alen <= 512 - base terminates? {
         out.offsets[idx] = base;
         out.lens[idx] = alen;
         out.count = idx + 1;
@@ -177,14 +177,14 @@ machine push_hardened_arg(out: @mutable HardenedGitArgs, arg: @[u8]) -> bool {
     }
 }
 
-machine push_c_pair(out: @mutable HardenedGitArgs, kv: @[u8]) -> bool {
+machine push_c_pair(out: @mutable HardenedGitArgs, kv: @[u8]) -> bool terminates? {
     let dash_c: [u8; 2] = "-c";
     let ok1: bool = push_hardened_arg(out, @dash_c[..]);
     let ok2: bool = push_hardened_arg(out, kv);
     ok1 && ok2
 }
 
-public machine build_hardened_git_args(out: @mutable HardenedGitArgs) -> bool {
+public machine build_hardened_git_args(out: @mutable HardenedGitArgs) -> bool terminates? {
     out.count = 0;
     out.used = 0;
     let c0: [u8; 24] = "core.hooksPath=/dev/null";
@@ -212,13 +212,13 @@ public machine build_hardened_git_args(out: @mutable HardenedGitArgs) -> bool {
         && out.count == GIT_HARDENED_ARG_COUNT
 }
 
-public machine hardened_arg_equals(args: @HardenedGitArgs, idx: u64, expected: @[u8]) -> bool {
+public machine hardened_arg_equals(args: @HardenedGitArgs, idx: u64, expected: @[u8]) -> bool terminates? {
     transition idx < args.count && idx < 24 {
         true -> check_span(args, idx, expected),
         _ -> false
     }
     machine check_span(args: @HardenedGitArgs, idx: u64, expected: @[u8]) -> bool
-    requires idx < 24 {
+    requires idx < 24 terminates? {
         let off: u64 = args.offsets[idx];
         let len: u64 = args.lens[idx];
         transition len == expected.length && off <= 512 && len <= 512 - off {
@@ -227,14 +227,14 @@ public machine hardened_arg_equals(args: @HardenedGitArgs, idx: u64, expected: @
         }
     }
     machine walk(args: @HardenedGitArgs, off: u64, len: u64, expected: @[u8], i: u64) -> bool
-    requires len == expected.length, off <= 512, len <= 512 - off {
+    requires len == expected.length, off <= 512, len <= 512 - off terminates? {
         transition i < len {
             true -> step(args, off, len, expected, i),
             _ -> true
         }
     }
     machine step(args: @HardenedGitArgs, off: u64, len: u64, expected: @[u8], i: u64) -> bool
-    requires len == expected.length, off <= 512, len <= 512 - off, i < len {
+    requires len == expected.length, off <= 512, len <= 512 - off, i < len terminates? {
         transition args.buf[off + i] == expected[i] {
             true -> walk(args, off, len, expected, i + 1),
             _ -> false
@@ -244,16 +244,16 @@ public machine hardened_arg_equals(args: @HardenedGitArgs, idx: u64, expected: @
 
 // --- 3. NUL-delimited `ls-tree -r -z` parser & member-aware security gate ---
 
-machine find_byte_from(buf: @[u8], start: u64, target: u8) -> u64 {
+machine find_byte_from(buf: @[u8], start: u64, target: u8) -> u64 terminates? {
     walk(buf, start, target)
-    machine walk(buf: @[u8], i: u64, target: u8) -> u64 {
+    machine walk(buf: @[u8], i: u64, target: u8) -> u64 terminates? {
         transition i < buf.length {
             true -> step(buf, i, target),
             _ -> buf.length
         }
     }
     machine step(buf: @[u8], i: u64, target: u8) -> u64
-    requires i < buf.length {
+    requires i < buf.length terminates? {
         transition buf[i] == target {
             true -> i,
             _ -> walk(buf, i + 1, target)
@@ -261,20 +261,20 @@ machine find_byte_from(buf: @[u8], start: u64, target: u8) -> u64 {
     }
 }
 
-machine parse_octal_mode(buf: @[u8], start: u64, end: u64) -> u32 {
+machine parse_octal_mode(buf: @[u8], start: u64, end: u64) -> u32 terminates? {
     transition start < end && end <= buf.length && end - start <= 7 {
         true -> walk(buf, start, end, 0),
         _ -> 0
     }
     machine walk(buf: @[u8], i: u64, end: u64, acc: u32) -> u32
-    requires end <= buf.length {
+    requires end <= buf.length terminates? {
         transition i < end {
             true -> step(buf, i, end, acc),
             _ -> acc
         }
     }
     machine step(buf: @[u8], i: u64, end: u64, acc: u32) -> u32
-    requires end <= buf.length, i < end {
+    requires end <= buf.length, i < end terminates? {
         let c: u8 = buf[i];
         transition c >= 48 && c <= 55 && acc <= 524287 {
             true -> walk(buf, i + 1, end, (acc << 3) | ((c - 48) as u32)),
@@ -283,51 +283,51 @@ machine parse_octal_mode(buf: @[u8], start: u64, end: u64) -> u32 {
     }
 }
 
-machine count_path_depth(path: @[u8]) -> u64 {
+machine count_path_depth(path: @[u8]) -> u64 terminates? {
     transition path.length == 0 {
         true -> 0,
         _ -> walk(path, 0, 1)
     }
-    machine walk(p: @[u8], i: u64, depth: u64) -> u64 {
+    machine walk(p: @[u8], i: u64, depth: u64) -> u64 terminates? {
         transition i < p.length && depth < 1000000 {
             true -> step(p, i, depth),
             _ -> depth
         }
     }
     machine step(p: @[u8], i: u64, depth: u64) -> u64
-    requires i < p.length, depth < 1000000 {
+    requires i < p.length, depth < 1000000 terminates? {
         let next_d: u64 = match p[i] == 47 { true -> depth + 1, _ -> depth };
         transition { _ -> walk(p, i + 1, next_d) }
     }
 }
 
-machine path_in_member(path: @[u8], member_prefix: @[u8]) -> bool {
+machine path_in_member(path: @[u8], member_prefix: @[u8]) -> bool terminates? {
     transition member_prefix.length == 0 {
         true -> true,
         _ -> check_pref(path, member_prefix)
     }
-    machine check_pref(path: @[u8], pref: @[u8]) -> bool {
+    machine check_pref(path: @[u8], pref: @[u8]) -> bool terminates? {
         transition pref.length <= path.length {
             true -> walk(path, pref, 0),
             _ -> false
         }
     }
     machine walk(path: @[u8], pref: @[u8], i: u64) -> bool
-    requires pref.length <= path.length {
+    requires pref.length <= path.length terminates? {
         transition i < pref.length {
             true -> step(path, pref, i),
             _ -> check_sep(path, pref.length)
         }
     }
     machine step(path: @[u8], pref: @[u8], i: u64) -> bool
-    requires pref.length <= path.length, i < pref.length {
+    requires pref.length <= path.length, i < pref.length terminates? {
         transition path[i] == pref[i] {
             true -> walk(path, pref, i + 1),
             _ -> false
         }
     }
     machine check_sep(path: @[u8], plen: u64) -> bool
-    requires plen <= path.length {
+    requires plen <= path.length terminates? {
         transition plen == path.length {
             true -> true,
             _ -> (path[plen] == 47)
@@ -337,26 +337,26 @@ machine path_in_member(path: @[u8], member_prefix: @[u8]) -> bool {
 
 // Check that a path outside the selected member still has no path-escape hazards
 // (no `..`, leading `/`, `\`, NUL, or drive letter), while allowing `.gitmodules`.
-public machine path_has_escape_hazard(path: @[u8]) -> bool {
+public machine path_has_escape_hazard(path: @[u8]) -> bool terminates? {
     transition path.length == 0 {
         true -> true,
         _ -> check_first(path)
     }
     machine check_first(p: @[u8]) -> bool
-    requires p.length > 0 {
+    requires p.length > 0 terminates? {
         transition p[0] == 47 || p[0] == 92 {
             true -> true,
             _ -> scan(p, 0)
         }
     }
-    machine scan(p: @[u8], i: u64) -> bool {
+    machine scan(p: @[u8], i: u64) -> bool terminates? {
         transition i < p.length {
             true -> step(p, i),
             _ -> false
         }
     }
     machine step(p: @[u8], i: u64) -> bool
-    requires i < p.length {
+    requires i < p.length terminates? {
         let c: u8 = p[i];
         let is_nul: bool = c == 0;
         let is_bs: bool = c == 92;
@@ -369,7 +369,7 @@ public machine path_has_escape_hazard(path: @[u8]) -> bool {
     }
 }
 
-machine fail_resolved(err: u8) -> ResolvedGitSource {
+machine fail_resolved(err: u8) -> ResolvedGitSource terminates? {
     let mutable out: ResolvedGitSource;
     out.ok = false;
     out.err_code = err;
@@ -385,7 +385,7 @@ public machine parse_and_validate_ls_tree(
     max_depth: u64,
     max_bytes: u64,
     bytes_per_blob: u64
-) -> ResolvedGitSource {
+) -> ResolvedGitSource terminates? {
     let mutable res: ResolvedGitSource;
     walk(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, 0, res)
 
@@ -398,7 +398,7 @@ public machine parse_and_validate_ls_tree(
         bytes_per_blob: u64,
         pos: u64,
         acc: ResolvedGitSource
-    ) -> ResolvedGitSource {
+    ) -> ResolvedGitSource terminates? {
         transition pos < raw.length {
             true -> parse_record(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, pos, acc),
             _ -> finalize(member_prefix, acc)
@@ -415,7 +415,7 @@ public machine parse_and_validate_ls_tree(
         pos: u64,
         acc: ResolvedGitSource
     ) -> ResolvedGitSource
-    requires pos < raw.length {
+    requires pos < raw.length terminates? {
         let nul_pos: u64 = find_byte_from(raw, pos, 0);
         let sp1: u64 = find_byte_from(raw, pos, 32);
         transition nul_pos < raw.length && pos < sp1 && sp1 < nul_pos {
@@ -436,7 +436,7 @@ public machine parse_and_validate_ls_tree(
         nul_pos: u64,
         acc: ResolvedGitSource
     ) -> ResolvedGitSource
-    requires pos < sp1, sp1 < nul_pos, nul_pos < raw.length {
+    requires pos < sp1, sp1 < nul_pos, nul_pos < raw.length terminates? {
         let mode: u32 = parse_octal_mode(raw, pos, sp1);
         let sp2: u64 = find_byte_from(raw, sp1 + 1, 32);
         let tab: u64 = find_byte_from(raw, sp1 + 1, 9);
@@ -460,7 +460,7 @@ public machine parse_and_validate_ls_tree(
         nul_pos: u64,
         acc: ResolvedGitSource
     ) -> ResolvedGitSource
-    requires oid_start <= oid_end, oid_end <= raw.length, path_start <= nul_pos, nul_pos < raw.length {
+    requires oid_start <= oid_end, oid_end <= raw.length, path_start <= nul_pos, nul_pos < raw.length terminates? {
         let oid_ok: bool = validate_commit_hex(@raw[oid_start..oid_end]);
         let path_slice: @[u8] = @raw[path_start..nul_pos];
         let depth: u64 = count_path_depth(path_slice);
@@ -493,7 +493,7 @@ public machine parse_and_validate_ls_tree(
         in_sel: bool,
         next_entries: u64,
         next_bytes: u64
-    ) -> ResolvedGitSource {
+    ) -> ResolvedGitSource terminates? {
         let mutable next_acc: ResolvedGitSource = acc;
         next_acc.entry_count = next_entries;
         next_acc.total_bytes = next_bytes;
@@ -509,14 +509,14 @@ public machine parse_and_validate_ls_tree(
         transition { _ -> walk(raw, member_prefix, max_entries, max_depth, max_bytes, bytes_per_blob, next_pos, next_acc) }
     }
 
-    machine finalize(member_prefix: @[u8], acc: ResolvedGitSource) -> ResolvedGitSource {
+    machine finalize(member_prefix: @[u8], acc: ResolvedGitSource) -> ResolvedGitSource terminates? {
         transition member_prefix.length > 0 && acc.selected_count == 0 {
             true -> fail_resolved(GIT_ACQ_ERR_MEMBER_MISSING),
             _ -> mark_ok(acc)
         }
     }
 
-    machine mark_ok(acc: ResolvedGitSource) -> ResolvedGitSource {
+    machine mark_ok(acc: ResolvedGitSource) -> ResolvedGitSource terminates? {
         let mutable out: ResolvedGitSource = acc;
         out.ok = true;
         out.err_code = GIT_ACQ_OK;
@@ -526,7 +526,7 @@ public machine parse_and_validate_ls_tree(
 
 // --- 4. Canonical SHA-256 content capture (`"omega-source-content-v1"`) ---
 
-public machine content_hash_init(ctx: @mutable |pkey|::Sha256Ctx) {
+public machine content_hash_init(ctx: @mutable |pkey|::Sha256Ctx) terminates? {
     let prefix: [u8; 23] = "omega-source-content-v1";
     |pkey|::sha256_init(ctx);
     |pkey|::sha256_update_field(ctx, @prefix[..]);
@@ -537,12 +537,12 @@ public machine content_hash_add_entry(
     path: @[u8],
     mode: u32,
     payload: @[u8]
-) {
+) terminates? {
     |pkey|::sha256_update_field(ctx, path);
     |pkey|::sha256_update_u64_be(ctx, mode as u64);
     |pkey|::sha256_update_field(ctx, payload);
 }
 
-public machine content_hash_finish(ctx: @mutable |pkey|::Sha256Ctx) -> |pkey|::Digest32 {
+public machine content_hash_finish(ctx: @mutable |pkey|::Sha256Ctx) -> |pkey|::Digest32 terminates? {
     |pkey|::sha256_final(ctx)
 }

@@ -9,70 +9,70 @@ use {omega_package_manager}/package_key.omg as pkey;
 use {omega_package_manager}/fetch_git.omg as fgit;
 
 // Helper to copy a byte slice into a fixed buffer and return its length.
-machine copy_bytes_256(src: @[u8], dst: @mutable [u8; 256]) -> u64 {
+machine copy_bytes_256(src: @[u8], dst: @mutable [u8; 256]) -> u64 terminates? {
     transition src.length <= 256 {
         true -> walk(src, dst, 0),
         _ -> 0
     }
     machine walk(src: @[u8], dst: @mutable [u8; 256], i: u64) -> u64
-    requires src.length <= 256 {
+    requires src.length <= 256 terminates? {
         transition i < src.length {
             true -> step(src, dst, i),
             _ -> src.length
         }
     }
     machine step(src: @[u8], dst: @mutable [u8; 256], i: u64) -> u64
-    requires src.length <= 256, i < src.length {
+    requires src.length <= 256, i < src.length terminates? {
         dst[i] = src[i];
         transition { _ -> walk(src, dst, i + 1) }
     }
 }
 
-machine copy_bytes_64(src: @[u8], dst: @mutable [u8; 64]) -> u64 {
+machine copy_bytes_64(src: @[u8], dst: @mutable [u8; 64]) -> u64 terminates? {
     transition src.length <= 64 {
         true -> walk(src, dst, 0),
         _ -> 0
     }
     machine walk(src: @[u8], dst: @mutable [u8; 64], i: u64) -> u64
-    requires src.length <= 64 {
+    requires src.length <= 64 terminates? {
         transition i < src.length {
             true -> step(src, dst, i),
             _ -> src.length
         }
     }
     machine step(src: @[u8], dst: @mutable [u8; 64], i: u64) -> u64
-    requires src.length <= 64, i < src.length {
+    requires src.length <= 64, i < src.length terminates? {
         dst[i] = src[i];
         transition { _ -> walk(src, dst, i + 1) }
     }
 }
 
-machine append_bytes_512(dst: @mutable [u8; 512], pos: u64, src: @[u8]) -> u64 {
+machine append_bytes_512(dst: @mutable [u8; 512], pos: u64, src: @[u8]) -> u64 terminates? {
     transition pos <= 512 && src.length <= 512 - pos {
         true -> walk(dst, pos, src, 0),
         _ -> pos
     }
     machine walk(dst: @mutable [u8; 512], pos: u64, src: @[u8], i: u64) -> u64
-    requires pos <= 512, src.length <= 512 - pos {
+    requires pos <= 512, src.length <= 512 - pos terminates? {
         transition i < src.length {
             true -> step(dst, pos, src, i),
             _ -> (pos + src.length)
         }
     }
     machine step(dst: @mutable [u8; 512], pos: u64, src: @[u8], i: u64) -> u64
-    requires pos <= 512, src.length <= 512 - pos, i < src.length {
+    requires pos <= 512, src.length <= 512 - pos, i < src.length terminates? {
         dst[pos + i] = src[i];
         transition { _ -> walk(dst, pos, src, i + 1) }
     }
 }
 
-machine append_byte_512(dst: @mutable [u8; 512], pos: u64, b: u8) -> u64 {
+machine append_byte_512(dst: @mutable [u8; 512], pos: u64, b: u8) -> u64 terminates? {
     transition pos < 512 {
         true -> put(dst, pos, b),
         _ -> pos
     }
     machine put(dst: @mutable [u8; 512], pos: u64, b: u8) -> u64
-    requires pos < 512 {
+    requires pos < 512 terminates? {
         dst[pos] = b;
         pos + 1
     }
@@ -86,7 +86,7 @@ machine append_ls_tree_rec(
     typ_s: @[u8],
     oid_s: @[u8],
     path_s: @[u8]
-) -> u64 {
+) -> u64 terminates? {
     let p1: u64 = append_bytes_512(dst, pos, mode_s);
     let p2: u64 = append_byte_512(dst, p1, 32);
     let p3: u64 = append_bytes_512(dst, p2, typ_s);
@@ -99,7 +99,7 @@ machine append_ls_tree_rec(
 
 // --- G1: Portable `network.omg` ZII shapes, endpoints & linear handle custody ---
 
-machine test_g1_network_zii_shapes() -> bool {
+machine test_g1_network_zii_shapes() -> bool terminates? {
     let z_flow: |net|::FlowOutcome;
     let z_list: |net|::ListenerOutcome;
     let z_dgram: |net|::DatagramSocketOutcome;
@@ -142,7 +142,7 @@ machine test_g1_network_zii_shapes() -> bool {
 
 // --- G2: Windows & POSIX raw network error maps + hostname validation ---
 
-machine test_g2_network_host_maps_and_hostnames() -> bool {
+machine test_g2_network_host_maps_and_hostnames() -> bool terminates? {
     // Positive: exact Win32 WSA & POSIX errno mappings
     let w_ref: bool = |wnet|::windows_wsa_error_to_kind(|wnet|::WSA_ECONNREFUSED) in |net|::NetworkErrorKind::Refused;
     let w_tmo: bool = |wnet|::windows_wsa_error_to_kind(|wnet|::WSA_ETIMEDOUT) in |net|::NetworkErrorKind::TimedOut;
@@ -173,7 +173,7 @@ machine test_g2_network_host_maps_and_hostnames() -> bool {
 
 // --- G3: Program Launch ZII `RunResult`, `LaunchTable` grants & arg validation ---
 
-machine test_g3_program_launch_grants() -> bool {
+machine test_g3_program_launch_grants() -> bool terminates? {
     let z_res: |plaunch|::RunResult;
     let z_cap: |plaunch|::CapturedRunResult;
     let exited0: |plaunch|::RunResult = |plaunch|::RunResult::Exited { status: 0 };
@@ -223,7 +223,7 @@ machine test_g3_program_launch_grants() -> bool {
 
 // --- G4: Program Launch subset delegation & directory remapping ---
 
-machine test_g4_program_launch_delegation_remap() -> bool {
+machine test_g4_program_launch_delegation_remap() -> bool terminates? {
     let mutable parent: |plaunch|::LaunchTable;
     let mutable child: |plaunch|::LaunchTable;
 
@@ -267,7 +267,7 @@ machine test_g4_program_launch_delegation_remap() -> bool {
 
 // --- G5: Live Git acquisition pre-launch fail-closed validation ---
 
-machine test_g5_git_prelaunch_validation() -> bool {
+machine test_g5_git_prelaunch_validation() -> bool terminates? {
     let mutable req: |fgit|::GitAcquireRequest;
     let url_https: [u8; 33] = "https://github.com/omega/core.git";
     let url_ssh: [u8; 35]   = "ssh://git@github.com/omega/core.git";
@@ -344,7 +344,7 @@ machine test_g5_git_prelaunch_validation() -> bool {
 
 // --- G6: Canonical hardened `-c` flag array builder ---
 
-machine test_g6_git_hardened_args() -> bool {
+machine test_g6_git_hardened_args() -> bool terminates? {
     let mutable args: |fgit|::HardenedGitArgs;
     let built: bool = |fgit|::build_hardened_git_args(@mutable args);
 
@@ -385,7 +385,7 @@ machine test_g6_git_hardened_args() -> bool {
 
 // --- G7: NUL-delimited `ls-tree -r -z` parser, member isolation & ceilings ---
 
-machine test_g7_git_ls_tree_parser_and_member_isolation() -> bool {
+machine test_g7_git_ls_tree_parser_and_member_isolation() -> bool terminates? {
     let oid1: [u8; 40] = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
     let oid2: [u8; 40] = "1111111111111111111111111111111111111111";
     let m_blob: [u8; 6] = "100644";
@@ -477,7 +477,7 @@ machine test_g7_git_ls_tree_parser_and_member_isolation() -> bool {
 
 // --- G8: Canonical SHA-256 `"omega-source-content-v1"` content capture ---
 
-machine test_g8_git_canonical_content_hash() -> bool {
+machine test_g8_git_canonical_content_hash() -> bool terminates? {
     let p1: [u8; 9]  = "build.omg";
     let b1: [u8; 15] = "machine build{}";
     let p2: [u8; 12] = "src/main.omg";
@@ -516,48 +516,48 @@ machine test_g8_git_canonical_content_hash() -> bool {
     pos_ok && !|pkey|::digest_eq(d1, d3) && !|pkey|::digest_eq(d1, d4)
 }
 
-public machine run_all_diag() -> u64 {
+public machine run_all_diag() -> u64 terminates? {
     transition test_g1_network_zii_shapes() {
         true -> step2(),
         _ -> 1
     }
-    machine step2() -> u64 {
+    machine step2() -> u64 terminates? {
         transition test_g2_network_host_maps_and_hostnames() {
             true -> step3(),
             _ -> 2
         }
     }
-    machine step3() -> u64 {
+    machine step3() -> u64 terminates? {
         transition test_g3_program_launch_grants() {
             true -> step4(),
             _ -> 3
         }
     }
-    machine step4() -> u64 {
+    machine step4() -> u64 terminates? {
         transition test_g4_program_launch_delegation_remap() {
             true -> step5(),
             _ -> 4
         }
     }
-    machine step5() -> u64 {
+    machine step5() -> u64 terminates? {
         transition test_g5_git_prelaunch_validation() {
             true -> step6(),
             _ -> 5
         }
     }
-    machine step6() -> u64 {
+    machine step6() -> u64 terminates? {
         transition test_g6_git_hardened_args() {
             true -> step7(),
             _ -> 6
         }
     }
-    machine step7() -> u64 {
+    machine step7() -> u64 terminates? {
         transition test_g7_git_ls_tree_parser_and_member_isolation() {
             true -> step8(),
             _ -> 7
         }
     }
-    machine step8() -> u64 {
+    machine step8() -> u64 terminates? {
         transition test_g8_git_canonical_content_hash() {
             true -> 0,
             _ -> 8

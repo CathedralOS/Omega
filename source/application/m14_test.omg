@@ -34,49 +34,49 @@ use cli.omg as cli;
 
 // --- Helpers ---
 
-machine read_u16_le_arr(b: @[u8], pos: u64) -> u16 {
+machine read_u16_le_arr(b: @[u8], pos: u64) -> u16 terminates? {
     transition pos < 1000000 && pos + 1 < b.length {
         true -> rd(b, pos),
         _ -> 0
     }
     machine rd(b: @[u8], pos: u64) -> u16
-    requires pos < 1000000, pos + 1 < b.length {
+    requires pos < 1000000, pos + 1 < b.length terminates? {
         (b[pos] as u16) | ((b[pos + 1] as u16) << 8)
     }
 }
 
-machine read_u32_le_arr(b: @[u8], pos: u64) -> u32 {
+machine read_u32_le_arr(b: @[u8], pos: u64) -> u32 terminates? {
     transition pos < 1000000 && pos + 3 < b.length {
         true -> rd(b, pos),
         _ -> 0
     }
     machine rd(b: @[u8], pos: u64) -> u32
-    requires pos < 1000000, pos + 3 < b.length {
+    requires pos < 1000000, pos + 3 < b.length terminates? {
         (b[pos] as u32) | ((b[pos + 1] as u32) << 8) | ((b[pos + 2] as u32) << 16) | ((b[pos + 3] as u32) << 24)
     }
 }
 
-machine read_u32_be_arr(b: @[u8], pos: u64) -> u32 {
+machine read_u32_be_arr(b: @[u8], pos: u64) -> u32 terminates? {
     transition pos < 1000000 && pos + 3 < b.length {
         true -> rd(b, pos),
         _ -> 0
     }
     machine rd(b: @[u8], pos: u64) -> u32
-    requires pos < 1000000, pos + 3 < b.length {
+    requires pos < 1000000, pos + 3 < b.length terminates? {
         ((b[pos] as u32) << 24) | ((b[pos + 1] as u32) << 16) | ((b[pos + 2] as u32) << 8) | (b[pos + 3] as u32)
     }
 }
 
-machine hash_psi_buf(buf: @|psi|::PsiBuffer) -> u64 {
+machine hash_psi_buf(buf: @|psi|::PsiBuffer) -> u64 terminates? {
     walk(buf, 0, 14695981039346656037)
-    machine walk(buf: @|psi|::PsiBuffer, i: u64, h: u64) -> u64 {
+    machine walk(buf: @|psi|::PsiBuffer, i: u64, h: u64) -> u64 terminates? {
         transition i < buf.len && i < 65536 {
             true -> step(buf, i, h),
             _ -> h
         }
     }
     machine step(buf: @|psi|::PsiBuffer, i: u64, h: u64) -> u64
-    requires i < 65536 {
+    requires i < 65536 terminates? {
         let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
         let x: u64 in Wrapping = (h ^ (buf.bytes[i] as u64)) as +Wrapping;
         transition { _ -> walk(buf, i + 1, (x * p) as u64) }
@@ -90,7 +90,7 @@ machine test_group1_psi_header_roundtrip(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
@@ -134,7 +134,7 @@ machine test_group2_psi_tags_trailing(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let src: [u8; 143] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { transition 1 < 2 { true -> add(20, 22), _ -> 0 } }";
@@ -195,7 +195,7 @@ machine test_group3_psi_limits(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
@@ -235,7 +235,7 @@ machine test_group4_psi_interpreter(
     prog: @mutable |arena|::ProgramArena,
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState
-) -> bool {
+) -> bool terminates? {
     let mutable pm: |psi|::PsiModule;
     let mutable buf: |psi|::PsiBuffer;
     let mutable st: |psi|::PsiExecState;
@@ -252,16 +252,16 @@ machine test_group4_psi_interpreter(
 
 // --- Group 5: AArch64 Instruction Encoding, Fixups, `x18` Safety & Refusal ---
 
-machine check_no_x18_in_prologue_and_body(out: @|emit|::OutputBuffer) -> bool {
+machine check_no_x18_in_prologue_and_body(out: @|emit|::OutputBuffer) -> bool terminates? {
     walk(out, 0, false)
-    machine walk(out: @|emit|::OutputBuffer, off: u64, saw_ret: bool) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, off: u64, saw_ret: bool) -> bool terminates? {
         transition off <= 65532 && off + 4 <= out.len {
             true -> step(out, off, saw_ret),
             _ -> saw_ret
         }
     }
     machine step(out: @|emit|::OutputBuffer, off: u64, saw_ret: bool) -> bool
-    requires off <= 65532 {
+    requires off <= 65532 terminates? {
         let w: u32 = read_u32_le_arr(@out.bytes[..], off);
         let is_ret: bool = w == |a64|::enc_ret();
         // Verify no movz/ldr/str/add/sub uses Rd == 18 (0x12) — x18 strictly reserved!
@@ -280,7 +280,7 @@ machine test_group5_arm64_emit_fixups(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let src: [u8; 143] = "machine add(a: u8, b: u8) -> u8 requires a <= 100, b <= 100 { a + b } machine main() -> u8 { transition 1 < 2 { true -> add(20, 22), _ -> 0 } }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_WINDOWS_ARM64, ts, prog, ir, cs, out);
     let pos_ok: bool = main_id == 2
@@ -310,7 +310,7 @@ machine test_group6_linux_arm64_elf(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let mutable img: |elf_a64|::Elf64Arm64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_LINUX_ARM64, ts, prog, ir, cs, out);
@@ -343,7 +343,7 @@ machine test_group7_macos_arm64_macho(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let mutable img: |macho_a64|::MachO64Arm64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_MACOS_ARM64, ts, prog, ir, cs, out);
@@ -375,7 +375,7 @@ machine test_group8_windows_arm64_pe(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let mutable img: |pe_a64|::Pe64Arm64Image;
     let src: [u8; 31] = "machine main() -> u8 { 40 + 2 }";
     let main_id: u64 = |cli|::cli_build_emit_code(@src[..], |cli|::TGT_WINDOWS_ARM64, ts, prog, ir, cs, out);
@@ -404,7 +404,7 @@ machine test_group9_build_and_cli(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     let mutable cfg: |cli|::BuildConfig;
     let mutable prov: |arena|::ProviderTable;
 
@@ -457,7 +457,7 @@ public machine run_all(
     ir: @mutable |fir|::FlatIR,
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer
-) -> bool {
+) -> bool terminates? {
     test_group1_psi_header_roundtrip(ts, prog, ir, cs)
         && test_group2_psi_tags_trailing(ts, prog, ir, cs)
         && test_group3_psi_limits(ts, prog, ir, cs)

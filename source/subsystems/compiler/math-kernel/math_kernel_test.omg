@@ -12,19 +12,19 @@ use signature.omg as sig;
 use quotient.omg as quot;
 use certificate.omg as cert;
 
-machine check_sig_n(ks: @mutable |cert|::MathKernelState, decls: @[|tm|::Declaration; 64], n: u32, b: @mutable |lvl|::Budget) -> |sig|::SigCheckRes {
+machine check_sig_n(ks: @mutable |cert|::MathKernelState, decls: @[|tm|::Declaration; 64], n: u32, b: @mutable |lvl|::Budget) -> |sig|::SigCheckRes terminates? {
     transition n <= 64 {
         true -> run(ks, decls, n, b),
         _ -> |sig|::SigCheckRes { failed_decl: 0, err: |lvl|::ERR_ARENA_OVERFLOW }
     }
     machine run(ks: @mutable |cert|::MathKernelState, decls: @[|tm|::Declaration; 64], n: u32, b: @mutable |lvl|::Budget) -> |sig|::SigCheckRes
-    requires n <= 64 {
+    requires n <= 64 terminates? {
         |sig|::check_signature(@mutable ks.la, @mutable ks.ta, @mutable ks.sa, @mutable ks.rs, @mutable ks.ws, @mutable ks.ts, @mutable ks.inf, @decls[0..(n as u64)], b)
     }
 }
 
 // --- G1: Layer A — Predicative Universe Levels ---
-machine test_g1_levels(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g1_levels(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let c0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let c1: u16 = |lvl|::level_const(@mutable ks.la, 1);
@@ -58,7 +58,7 @@ machine test_g1_levels(ks: @mutable |cert|::MathKernelState) -> bool {
 }
 
 // --- G2: Layer A — TermArena, TERM_DUMMY & RemapScratch Substitution ---
-machine test_g2_term_and_subst(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g2_term_and_subst(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let o1: u32 = |tm|::term_two_one(@mutable ks.ta);
@@ -82,7 +82,7 @@ machine test_g2_term_and_subst(ks: @mutable |cert|::MathKernelState) -> bool {
 }
 
 // --- G3: Layer A — Iterative WHNF β/δ Reduction & Explicit Budget ---
-machine test_g3_whnf_and_budget(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g3_whnf_and_budget(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -111,7 +111,7 @@ machine test_g3_whnf_and_budget(ks: @mutable |cert|::MathKernelState) -> bool {
 }
 
 // --- G4: Layer A — Bidirectional Typing, Function Eta & Pair Eta ---
-machine test_g4_typing_and_eta(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g4_typing_and_eta(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -150,7 +150,7 @@ machine test_g4_typing_and_eta(ks: @mutable |cert|::MathKernelState) -> bool {
 }
 
 // --- G5: Layer A — Strict Proof Irrelevance without K/UIP, Id/Refl/J, Squash/Box ---
-machine test_g5_strict_and_id(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g5_strict_and_id(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -194,7 +194,7 @@ machine test_g5_strict_and_id(ks: @mutable |cert|::MathKernelState) -> bool {
 }
 
 // --- G6: Layer B — Prefix-Checked SignatureArena & Exact Assumption Closure ---
-machine test_g6_signature_and_closure(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g6_signature_and_closure(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let l0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let ty0: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, l0, false);
@@ -232,7 +232,7 @@ machine test_g6_signature_and_closure(ks: @mutable |cert|::MathKernelState) -> b
 }
 
 // --- G7: Layer B — Native Inductive `Nat`, ι-Reduction & Positivity/Universe Checks ---
-machine test_g7_nat_inductive(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g7_nat_inductive(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let l0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let ty0: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, l0, false);
@@ -284,7 +284,7 @@ machine test_g7_nat_inductive(ks: @mutable |cert|::MathKernelState) -> bool {
 }
 
 // --- G8: Layer B — Mutual Inductives `Even`/`Odd` ---
-machine test_g8_mutual_even_odd(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g8_mutual_even_odd(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let l0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let ty0: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, l0, false);
@@ -330,7 +330,7 @@ machine test_g8_mutual_even_odd(ks: @mutable |cert|::MathKernelState) -> bool {
 }
 
 // --- G9: Layer C — 7-Assumption Set-Quotient Scheme + 13 Derived Theorems ---
-machine test_g9_quotient_scheme(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g9_quotient_scheme(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let mutable decls: [|tm|::Declaration; 64];
     let n: u32 = |quot|::quotient_scheme(@mutable ks.la, @mutable ks.ta, @mutable decls);
@@ -358,7 +358,7 @@ machine test_g9_quotient_scheme(ks: @mutable |cert|::MathKernelState) -> bool {
 }
 
 // --- G10: Layer B — Well-Founded Indexed `Acc` Inductive (Higher-Order Recursive Field) ---
-machine test_g10_well_founded_acc(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g10_well_founded_acc(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let l0: u16 = |lvl|::level_const(@mutable ks.la, 0);
     let ty0: u32 = |tm|::term_sort(@ks.la, @mutable ks.ta, l0, false);
@@ -416,7 +416,7 @@ machine test_g10_well_founded_acc(ks: @mutable |cert|::MathKernelState) -> bool 
 }
 
 // --- G11: Layer A — InferredTypes Memo Cache & convertible_retaining ---
-machine test_g11_retaining_and_cache(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g11_retaining_and_cache(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -442,7 +442,7 @@ machine test_g11_retaining_and_cache(ks: @mutable |cert|::MathKernelState) -> bo
 }
 
 // --- G12: Layer C — Certificates, 3-Color Cycle Rejection, Strict Lifting & Batch Replay ---
-machine test_g12_certificates_and_batch(ks: @mutable |cert|::MathKernelState) -> bool {
+machine test_g12_certificates_and_batch(ks: @mutable |cert|::MathKernelState) -> bool terminates? {
     |cert|::math_kernel_reset(ks);
     let two: u32 = |tm|::term_two(@mutable ks.ta);
     let z0: u32 = |tm|::term_two_zero(@mutable ks.ta);
@@ -490,13 +490,13 @@ machine test_g12_certificates_and_batch(ks: @mutable |cert|::MathKernelState) ->
         && br.err == |lvl|::ERR_OK && br.cache_hits == 2
         && cyc_ok
 
-    machine inject_and_reject_cycle(ks: @mutable |cert|::MathKernelState, h: u32, two: u32, b: @mutable |lvl|::Budget) -> bool {
+    machine inject_and_reject_cycle(ks: @mutable |cert|::MathKernelState, h: u32, two: u32, b: @mutable |lvl|::Budget) -> bool terminates? {
         transition h > 0 && h < 16384 {
             true -> do_cyc(ks, h, two, b),
             _ -> false
         }
         machine do_cyc(ks: @mutable |cert|::MathKernelState, h: u32, two: u32, b: @mutable |lvl|::Budget) -> bool
-        requires h < 16384 {
+        requires h < 16384 terminates? {
             ks.ta.c0[h] = h; // self-cycle!
             let mutable c_cyc: |cert|::MathematicalCertificate = |cert|::cert_closed(h, two);
             let ce: u8 = |cert|::verify_mathematical_certificate(ks, @mutable c_cyc, b);
@@ -507,44 +507,44 @@ machine test_g12_certificates_and_batch(ks: @mutable |cert|::MathKernelState) ->
 
 // Leaf-frame dispatcher: allocates MathKernelState (~112 KiB) ONLY here and passes `@mutable ks`.
 // Returns 0 on all 12 groups passing, or 1..12 identifying the first failing group.
-public machine run_all_diag() -> u32 {
+public machine run_all_diag() -> u32 terminates? {
     let mutable ks: |cert|::MathKernelState;
     transition test_g1_levels(@mutable ks) { true -> g2(@mutable ks), _ -> 1 }
-    machine g2(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g2(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g2_term_and_subst(ks) { true -> g3(ks), _ -> 2 }
     }
-    machine g3(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g3(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g3_whnf_and_budget(ks) { true -> g4(ks), _ -> 3 }
     }
-    machine g4(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g4(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g4_typing_and_eta(ks) { true -> g5(ks), _ -> 4 }
     }
-    machine g5(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g5(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g5_strict_and_id(ks) { true -> g6(ks), _ -> 5 }
     }
-    machine g6(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g6(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g6_signature_and_closure(ks) { true -> g7(ks), _ -> 6 }
     }
-    machine g7(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g7(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g7_nat_inductive(ks) { true -> g8(ks), _ -> 7 }
     }
-    machine g8(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g8(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g8_mutual_even_odd(ks) { true -> g9(ks), _ -> 8 }
     }
-    machine g9(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g9(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g9_quotient_scheme(ks) { true -> g10(ks), _ -> 9 }
     }
-    machine g10(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g10(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g10_well_founded_acc(ks) { true -> g11(ks), _ -> 10 }
     }
-    machine g11(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g11(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g11_retaining_and_cache(ks) { true -> g12(ks), _ -> 11 }
     }
-    machine g12(ks: @mutable |cert|::MathKernelState) -> u32 {
+    machine g12(ks: @mutable |cert|::MathKernelState) -> u32 terminates? {
         transition test_g12_certificates_and_batch(ks) { true -> 0, _ -> 12 }
     }
 }
 
-public machine run_all() -> bool {
+public machine run_all() -> bool terminates? {
     run_all_diag() == 0
 }

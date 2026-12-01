@@ -208,20 +208,20 @@ public machine endpoint_is_specified(addr: @EndpointAddress) -> bool {
     }
 }
 
-public machine endpoint_is_loopback(addr: @EndpointAddress) -> bool {
+public machine endpoint_is_loopback(addr: @EndpointAddress) -> bool terminates? {
     transition addr.family {
         AddressFamily::Ipv4 -> (addr.octets[0] == 127),
         AddressFamily::Ipv6 -> check_v6_loopback(addr, 0),
         _ -> false
     }
-    machine check_v6_loopback(addr: @EndpointAddress, i: u64) -> bool {
+    machine check_v6_loopback(addr: @EndpointAddress, i: u64) -> bool terminates? {
         transition i < 15 {
             true -> step_v6(addr, i),
             _ -> (addr.octets[15] == 1)
         }
     }
     machine step_v6(addr: @EndpointAddress, i: u64) -> bool
-    requires i < 15 {
+    requires i < 15 terminates? {
         transition addr.octets[i] == 0 {
             true -> check_v6_loopback(addr, i + 1),
             _ -> false
@@ -251,19 +251,19 @@ public machine datagram_is_open(sock: @DatagramSocket) -> bool {
 
 // Validate a portable DNS hostname: non-empty, <= 253 bytes, ASCII printable
 // label characters only (no NUL, whitespace, or control bytes).
-public machine is_valid_hostname(host: @[u8]) -> bool {
+public machine is_valid_hostname(host: @[u8]) -> bool terminates? {
     transition host.length > 0 && host.length <= 253 {
         true -> walk(host, 0),
         _ -> false
     }
-    machine walk(host: @[u8], i: u64) -> bool {
+    machine walk(host: @[u8], i: u64) -> bool terminates? {
         transition i < host.length {
             true -> step(host, i),
             _ -> true
         }
     }
     machine step(host: @[u8], i: u64) -> bool
-    requires i < host.length {
+    requires i < host.length terminates? {
         let c: u8 = host[i];
         let is_digit: bool = c >= 48 && c <= 57;
         let is_upper: bool = c >= 65 && c <= 90;

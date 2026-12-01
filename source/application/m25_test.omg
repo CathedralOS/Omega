@@ -18,15 +18,15 @@ use diagnostics.omg as diag;
 
 // --- Shared minimal FlatIR builder helpers ---
 
-machine mk_inst(op: u8, ty: u16, dst: u64, a0: u64, a1: u64, imm: u64) -> |fir|::Inst {
+machine mk_inst(op: u8, ty: u16, dst: u64, a0: u64, a1: u64, imm: u64) -> |fir|::Inst terminates? {
     |fir|::Inst { op: op, type_id: ty, dst: dst, arg0: a0, arg1: a1, imm: imm, src_tok: 0 }
 }
 
-machine mk_val(kind: u8, ty: u16, def_i: u64) -> |fir|::Val {
+machine mk_val(kind: u8, ty: u16, def_i: u64) -> |fir|::Val terminates? {
     |fir|::Val { kind: kind, type_id: ty, def_inst: def_i, src_tok: 0 }
 }
 
-machine mk_local(ty: u16, mut_f: u8) -> |fir|::Place {
+machine mk_local(ty: u16, mut_f: u8) -> |fir|::Place terminates? {
     |fir|::Place {
         kind: |fir|::PLACE_LOCAL,
         mutable_flag: mut_f,
@@ -47,7 +47,7 @@ machine mk_local(ty: u16, mut_f: u8) -> |fir|::Place {
 //       add_wrap(v_rd, v_rd) x2 [GVN], dead const 99 [DCE], add_trap(param_u8_clamped) [ProofElision], branch(1 -> B2, B3) [CFG]
 // - B2: return
 // - B3 (unreachable): dead add + return
-machine build_opt_sample_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR) {
+machine build_opt_sample_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |fir|::FlatIR) terminates? {
     |arena|::reset_program(prog);
     |fir|::reset_flat_ir(ir);
     ir.decl_id = 1;
@@ -105,7 +105,7 @@ machine build_opt_sample_ir(prog: @mutable |arena|::ProgramArena, ir: @mutable |
 
 // --- G1: All 6 Core Psi Optimization Passes in Canonical Order 0..5 ---
 
-machine test_g1_all_six_psi_passes() -> bool {
+machine test_g1_all_six_psi_passes() -> bool terminates? {
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
     let mutable cs: |chk|::CheckState;
@@ -125,7 +125,7 @@ machine test_g1_all_six_psi_passes() -> bool {
 
 // --- G2: Unsupported Pass Refusal (CHK_OPT_UNSUPPORTED) & Recheck Defect (CHK_OPT_DEFECT) ---
 
-machine test_g2_unsupported_and_recheck_defect() -> bool {
+machine test_g2_unsupported_and_recheck_defect() -> bool terminates? {
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
     let mutable cs: |chk|::CheckState;
@@ -152,7 +152,7 @@ machine test_g2_unsupported_and_recheck_defect() -> bool {
 
 // --- G3: Empty Selection Identity, --disable-optimization Rollback, PreOptHistory & Protected Proof Values ---
 
-machine test_g3_identity_rollback_preopt_and_proof_protect() -> bool {
+machine test_g3_identity_rollback_preopt_and_proof_protect() -> bool terminates? {
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
     let mutable cs: |chk|::CheckState;
@@ -184,7 +184,7 @@ machine test_g3_identity_rollback_preopt_and_proof_protect() -> bool {
 
 // --- G4: Lock-Order Acyclic Total Order, Self-Loop (184) & Multi-Worker Cycle (185) ---
 
-machine test_g4_deadlock_lock_orders() -> bool {
+machine test_g4_deadlock_lock_orders() -> bool terminates? {
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
     let mutable cs: |chk|::CheckState;
@@ -245,7 +245,7 @@ machine test_g4_deadlock_lock_orders() -> bool {
 
 // --- G5: Monotone Completion Signals vs Resettable Signal Refusal (186) ---
 
-machine test_g5_completion_signals() -> bool {
+machine test_g5_completion_signals() -> bool terminates? {
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
     let mutable cs: |chk|::CheckState;
@@ -277,7 +277,7 @@ machine test_g5_completion_signals() -> bool {
 
 // --- G6: CFG-Exact Held-Lock Waits & Scheduler-Adversarial Fixed Point (187) ---
 
-machine test_g6_cfg_exact_held_wait() -> bool {
+machine test_g6_cfg_exact_held_wait() -> bool terminates? {
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
     let mutable cs: |chk|::CheckState;
@@ -319,7 +319,7 @@ machine test_g6_cfg_exact_held_wait() -> bool {
 
 // --- G7: Runtime Callback Under Empty Held-Lock Set (188) & IRQ Preemption (189) ---
 
-machine test_g7_callback_and_irq_preempt() -> bool {
+machine test_g7_callback_and_irq_preempt() -> bool terminates? {
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
     let mutable cs: |chk|::CheckState;
@@ -370,7 +370,7 @@ machine test_g7_callback_and_irq_preempt() -> bool {
 
 // --- G8: Full Interpreted `build.omg` Execution with Helpers, Conditionals & All 9 HOST_BUILD_* Callbacks ---
 
-machine test_g8_interpreted_build_eval_pos() -> bool {
+machine test_g8_interpreted_build_eval_pos() -> bool terminates? {
     let mutable ts: |lex|::TokenStream;
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
@@ -406,7 +406,7 @@ machine test_g8_interpreted_build_eval_pos() -> bool {
 
 // --- G9: Interpreted `build.omg` Negative Twins (Forged Ticket, Budget Exhaustion, Unsupported Opt) ---
 
-machine test_g9_interpreted_build_eval_neg() -> bool {
+machine test_g9_interpreted_build_eval_neg() -> bool terminates? {
     let mutable ts: |lex|::TokenStream;
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
@@ -448,7 +448,7 @@ machine test_g9_interpreted_build_eval_neg() -> bool {
 
 // --- G10: Published PE64 Object Verification & Tamper Negative Twins ---
 
-machine test_g10_pe64_verify() -> bool {
+machine test_g10_pe64_verify() -> bool terminates? {
     let mutable out: |emit|::OutputBuffer;
     let mutable img: |pe64|::Pe64Image;
     |emit|::reset_output(@mutable out);
@@ -494,7 +494,7 @@ machine test_g10_pe64_verify() -> bool {
 
 // --- G11: Published ELF64 Object Verification & Tamper Negative Twins ---
 
-machine test_g11_elf64_verify() -> bool {
+machine test_g11_elf64_verify() -> bool terminates? {
     let mutable out: |emit|::OutputBuffer;
     let mutable img: |elf64|::Elf64Image;
     |emit|::reset_output(@mutable out);
@@ -539,7 +539,7 @@ machine test_g11_elf64_verify() -> bool {
 
 // --- G12: Published Mach-O ARM64 Verification, Tamper Twins & M25 Diagnostic Messages ---
 
-machine test_g12_macho64_and_diags() -> bool {
+machine test_g12_macho64_and_diags() -> bool terminates? {
     let mutable out: |emit|::OutputBuffer;
     let mutable img: |macho|::MachO64Arm64Image;
     |emit|::reset_output(@mutable out);
@@ -583,17 +583,17 @@ machine test_g12_macho64_and_diags() -> bool {
 
 // --- Public Layer 18 Diagnostic Entry Point (returns 0 on 12/12 pass, or 1..12 failing group) ---
 
-public machine run_all_diag() -> u64 {
+public machine run_all_diag() -> u64 terminates? {
     transition test_g1_all_six_psi_passes() { true -> g2(), _ -> 1 }
-    machine g2() -> u64 { transition test_g2_unsupported_and_recheck_defect() { true -> g3(), _ -> 2 } }
-    machine g3() -> u64 { transition test_g3_identity_rollback_preopt_and_proof_protect() { true -> g4(), _ -> 3 } }
-    machine g4() -> u64 { transition test_g4_deadlock_lock_orders() { true -> g5(), _ -> 4 } }
-    machine g5() -> u64 { transition test_g5_completion_signals() { true -> g6(), _ -> 5 } }
-    machine g6() -> u64 { transition test_g6_cfg_exact_held_wait() { true -> g7(), _ -> 6 } }
-    machine g7() -> u64 { transition test_g7_callback_and_irq_preempt() { true -> g8(), _ -> 7 } }
-    machine g8() -> u64 { transition test_g8_interpreted_build_eval_pos() { true -> g9(), _ -> 8 } }
-    machine g9() -> u64 { transition test_g9_interpreted_build_eval_neg() { true -> g10(), _ -> 9 } }
-    machine g10() -> u64 { transition test_g10_pe64_verify() { true -> g11(), _ -> 10 } }
-    machine g11() -> u64 { transition test_g11_elf64_verify() { true -> g12(), _ -> 11 } }
-    machine g12() -> u64 { transition test_g12_macho64_and_diags() { true -> 0, _ -> 12 } }
+    machine g2() -> u64 terminates? { transition test_g2_unsupported_and_recheck_defect() { true -> g3(), _ -> 2 } }
+    machine g3() -> u64 terminates? { transition test_g3_identity_rollback_preopt_and_proof_protect() { true -> g4(), _ -> 3 } }
+    machine g4() -> u64 terminates? { transition test_g4_deadlock_lock_orders() { true -> g5(), _ -> 4 } }
+    machine g5() -> u64 terminates? { transition test_g5_completion_signals() { true -> g6(), _ -> 5 } }
+    machine g6() -> u64 terminates? { transition test_g6_cfg_exact_held_wait() { true -> g7(), _ -> 6 } }
+    machine g7() -> u64 terminates? { transition test_g7_callback_and_irq_preempt() { true -> g8(), _ -> 7 } }
+    machine g8() -> u64 terminates? { transition test_g8_interpreted_build_eval_pos() { true -> g9(), _ -> 8 } }
+    machine g9() -> u64 terminates? { transition test_g9_interpreted_build_eval_neg() { true -> g10(), _ -> 9 } }
+    machine g10() -> u64 terminates? { transition test_g10_pe64_verify() { true -> g11(), _ -> 10 } }
+    machine g11() -> u64 terminates? { transition test_g11_elf64_verify() { true -> g12(), _ -> 11 } }
+    machine g12() -> u64 terminates? { transition test_g12_macho64_and_diags() { true -> 0, _ -> 12 } }
 }
