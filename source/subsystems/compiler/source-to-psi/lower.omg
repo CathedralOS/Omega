@@ -4751,6 +4751,7 @@ data DomCastScan [copy] {
     keep_mask: u64;
     rem_mask: u64;
     add_mask: u64;
+    imp_keep_mask: u64;
     next_tok: u64;
 }
 
@@ -4773,6 +4774,7 @@ data DomCastOne [copy] {
     err_pos: u64;
     b_m: u64;
     add_bits: u64;
+    imp_keep: u64;
     next_tok: u64;
 }
 
@@ -4791,7 +4793,7 @@ requires cur < 4093 terminates? {
     let bit: u8 = |fir|::lookup_domain_bit(src, prog, base_ty, d_s, d_l);
     transition end_i > cur + 1 && bit > 0 && (bit as u64) < 64 {
         true -> read_b(prog, base_ty, src_mask, bit as u64, end_i, d_s),
-        _ -> DomCastOne { ok: false, err_pos: d_s, b_m: 0, add_bits: 0, next_tok: 0 }
+        _ -> DomCastOne { ok: false, err_pos: d_s, b_m: 0, add_bits: 0, imp_keep: 0, next_tok: 0 }
     }
     machine read_b(prog: @|arena|::ProgramArena, base_ty: u16, src_mask: u64, bit: u64, next_i: u64, pos: u64) -> DomCastOne
     requires bit < 64 terminates? {
@@ -4806,7 +4808,11 @@ requires cur < 4093 terminates? {
             true -> (|arena|::DOM_MASK_FINITE & (~src_mask)),
             _ -> (de.ancestor_mask & (~src_mask))
         };
-        DomCastOne { ok: c_ok, err_pos: pos, b_m: b_m, add_bits: add_bits, next_tok: next_i }
+        let imp_keep: u64 = match is_fin {
+            true -> 0,
+            _ -> (de.ancestor_mask & src_mask)
+        };
+        DomCastOne { ok: c_ok, err_pos: pos, b_m: b_m, add_bits: add_bits, imp_keep: imp_keep, next_tok: next_i }
     }
 }
 
@@ -4814,31 +4820,32 @@ machine scan_domain_cast_ops(
     src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, start_i: u64,
     base_ty: u16, src_mask: u64, base: u64
 ) -> DomCastScan terminates? {
-    walk(src, prog, ts, start_i, base_ty, src_mask, base, 0, 0, 0, 0, 0)
+    walk(src, prog, ts, start_i, base_ty, src_mask, base, 0, 0, 0, 0, 0, 0)
     machine fail_d(code: u8, pos: u64) -> DomCastScan terminates? {
-        DomCastScan { ok: false, err_code: code, err_pos: pos, keep_mask: 0, rem_mask: 0, add_mask: 0, next_tok: 0 }
+        DomCastScan { ok: false, err_code: code, err_pos: pos, keep_mask: 0, rem_mask: 0, add_mask: 0, imp_keep_mask: 0, next_tok: 0 }
     }
-    machine walk(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, cur: u64, base_ty: u16, src_mask: u64, base: u64, keep_m: u64, rem_m: u64, add_m: u64, seen_m: u64, add_seen: u64) -> DomCastScan terminates? {
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, cur: u64, base_ty: u16, src_mask: u64, base: u64, keep_m: u64, rem_m: u64, add_m: u64, imp_keep_m: u64, seen_m: u64, add_seen: u64) -> DomCastScan terminates? {
         let k: u16 = tok_kind(ts, cur);
-        let is_op: bool = cur < 4093 && (k == |lex|::TOK_EQ || k == |lex|::TOK_MINUS || k == |lex|::TOK_PLUS)
-            && tok_kind(ts, cur + 1) == |lex|::TOK_IDENT;
-        transition is_op {
-            true -> step(src, prog, ts, cur, k, base_ty, src_mask, base, keep_m, rem_m, add_m, seen_m, add_seen),
-            _ -> DomCastScan { ok: true, err_code: 0, err_pos: 0, keep_mask: keep_m, rem_mask: rem_m, add_mask: add_m, next_tok: cur }
+        let is_sign: bool = k == |lex|::TOK_EQ || k == |lex|::TOK_MINUS || k == |lex|::TOK_PLUS;
+        transition {
+            is_sign && cur < 4093 && tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
+                -> step(src, prog, ts, cur, k, base_ty, src_mask, base, keep_m, rem_m, add_m, imp_keep_m, seen_m, add_seen),
+            is_sign -> fail_d(|arena|::CHK_DOMAIN_MISMATCH, tok_abs_start(ts, cur, base)),
+            _ -> DomCastScan { ok: true, err_code: 0, err_pos: 0, keep_mask: keep_m, rem_mask: rem_m, add_mask: add_m, imp_keep_mask: imp_keep_m, next_tok: cur }
         }
     }
-    machine step(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, cur: u64, k: u16, base_ty: u16, src_mask: u64, base: u64, keep_m: u64, rem_m: u64, add_m: u64, seen_m: u64, add_seen: u64) -> DomCastScan
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, ts: @|lex|::TokenStream, cur: u64, k: u16, base_ty: u16, src_mask: u64, base: u64, keep_m: u64, rem_m: u64, add_m: u64, imp_keep_m: u64, seen_m: u64, add_seen: u64) -> DomCastScan
     requires cur < 4093 terminates? {
         let one: DomCastOne = parse_one_dom_cast_op(src, prog, ts, cur, base_ty, src_mask, base);
         let b_m: u64 = one.b_m;
         transition {
             !one.ok -> fail_d(|arena|::CHK_DOMAIN_MISMATCH, one.err_pos),
             k == |lex|::TOK_EQ && (src_mask & b_m) == b_m && (seen_m & b_m) == 0
-                -> walk(src, prog, ts, one.next_tok, base_ty, src_mask, base, keep_m | b_m, rem_m, add_m, seen_m | b_m, add_seen),
+                -> walk(src, prog, ts, one.next_tok, base_ty, src_mask, base, keep_m | b_m, rem_m, add_m, imp_keep_m, seen_m | b_m, add_seen),
             k == |lex|::TOK_MINUS && (src_mask & b_m) == b_m && (seen_m & b_m) == 0
-                -> walk(src, prog, ts, one.next_tok, base_ty, src_mask, base, keep_m, rem_m | b_m, add_m, seen_m | b_m, add_seen),
+                -> walk(src, prog, ts, one.next_tok, base_ty, src_mask, base, keep_m, rem_m | b_m, add_m, imp_keep_m, seen_m | b_m, add_seen),
             k == |lex|::TOK_PLUS && (src_mask & b_m) == 0 && (add_seen & b_m) == 0
-                -> walk(src, prog, ts, one.next_tok, base_ty, src_mask, base, keep_m, rem_m, add_m | one.add_bits, seen_m, add_seen | b_m),
+                -> walk(src, prog, ts, one.next_tok, base_ty, src_mask, base, keep_m, rem_m, add_m | one.add_bits, imp_keep_m | one.imp_keep, seen_m, add_seen | b_m),
             _ -> fail_d(|arena|::CHK_DOMAIN_MISMATCH, one.err_pos)
         }
     }
@@ -5063,13 +5070,18 @@ requires lhs.next_tok < 4093 terminates? {
         let t_len: u64 = tok_len(ts, lhs.next_tok + 1);
         let dst_ty: u16 = resolve_builtin_type(src, t_pos, t_len);
         let after_t: u64 = lhs.next_tok + 2;
-        let has_trail_dom: bool = after_t < 4093 && tok_kind(ts, after_t) == |lex|::TOK_PLUS && tok_kind(ts, after_t + 1) == |lex|::TOK_IDENT;
+        let k_after: u16 = match after_t < 4094 { true -> tok_kind(ts, after_t), _ -> |lex|::TOK_EOF };
+        let has_trail_dom: bool = after_t < 4093 && k_after == |lex|::TOK_PLUS && tok_kind(ts, after_t + 1) == |lex|::TOK_IDENT;
+        let bad_trail: bool = k_after == |lex|::TOK_IN || k_after == |lex|::TOK_COLON2
+            || k_after == |lex|::TOK_EQ || k_after == |lex|::TOK_MINUS
+            || (k_after == |lex|::TOK_PLUS && !has_trail_dom);
         let exp_ok: bool = has_trail_dom || expected_ty == |fir|::TY_NONE || dst_ty == expected_ty;
         let src_is_flt: bool = |fir|::is_float_type(src_base);
         let dst_is_flt: bool = |fir|::is_float_type(dst_ty);
         let pol_mode: u64 = |fir|::policy_mode_from_mask(src_mask);
         transition {
             src_mask != 0 -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
+            bad_trail -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
             tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && src_is_flt && dst_is_flt && exp_ok
                 -> emit_fcvt(src, prog, ts, after_t, lhs.val_id, dst_ty, (|fir|::FCVT_F2F << 4) | pol_mode, has_trail_dom, expected_ty, pos, base, ir),
             tok_kind(ts, lhs.next_tok + 1) == |lex|::TOK_IDENT && is_int_type(src_base) && dst_is_flt && exp_ok
@@ -5104,13 +5116,13 @@ requires lhs.next_tok < 4093 terminates? {
         let base_ty: u16 = |fir|::strip_domains(prog, src_ty);
         let src_mask: u64 = |fir|::type_domain_mask(prog, src_ty);
         let sc: DomCastScan = scan_domain_cast_ops(src, prog, ts, start_i, base_ty, src_mask, base);
-        let survive_m: u64 = sc.keep_mask | sc.add_mask;
+        let survive_m: u64 = sc.keep_mask | sc.imp_keep_mask | sc.add_mask;
         let target_m: u64 = (src_mask & (~sc.rem_mask)) | sc.add_mask;
         let target_cl: u64 = |fir|::resolve_mask_cleanup(prog, base_ty, target_m);
         transition {
             !sc.ok -> fail_k(ir, sc.err_code, sc.err_pos),
             sc.next_tok <= start_i -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
-            (sc.keep_mask | sc.rem_mask) != src_mask -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
+            (sc.keep_mask | sc.rem_mask | sc.imp_keep_mask) != src_mask -> fail_k(ir, |arena|::CHK_DOMAIN_MISMATCH, pos),
             |fir|::has_orphaned_child(prog, survive_m, sc.rem_mask) -> fail_k(ir, |arena|::CHK_DOMAIN_CONFLICT, pos),
             |fir|::mask_has_cleanup_domain(prog, sc.rem_mask) -> fail_k(ir, |arena|::CHK_DOMAIN_CLEANUP_FAIL, pos),
             |fir|::is_float_type(base_ty) && (target_m & |arena|::DOM_MASK_WRAPPING) != 0 -> fail_k(ir, |arena|::CHK_FLOAT_WRAP_FORBIDDEN, pos),

@@ -79,7 +79,7 @@ machine hash_psi_buf(buf: @|psi|::PsiBuffer) -> u64 terminates? {
     requires i < 65536 terminates? {
         let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
         let x: u64 in Wrapping = (h ^ (buf.bytes[i] as u64)) as +Wrapping;
-        transition { _ -> walk(buf, i + 1, (x * p) as u64) }
+        transition { _ -> walk(buf, i + 1, (x * p) as -Wrapping) }
     }
 }
 

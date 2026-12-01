@@ -189,7 +189,7 @@ machine test_pe64_strings_and_wrapping(
         && img.ok && img.len == 66560;
 
     // Positive 2: Wrapping arithmetic (0 - 1 + 2 == 1 mod 2^32) + parenthesized subexpr.
-    let pos2: [u8; 145] = "machine main() -> u8 { let w: u32 in Wrapping = 0 as +Wrapping - 1 as +Wrapping; let z: u32 in Wrapping = w + 2; ((z as -Wrapping) & 255) as u8 }";
+    let pos2: [u8; 149] = "machine main() -> u8 { let w: u32 in Wrapping = (0 as +Wrapping) - (1 as +Wrapping); let z: u32 in Wrapping = w + 2; ((z as -Wrapping) & 255) as u8 }";
     let ok2: bool = |pe64|::compile_program_to_pe64_mono(@pos2[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
 

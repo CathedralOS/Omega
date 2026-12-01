@@ -17,7 +17,7 @@ requires n >= 1, n < 32 {
     let r: u32 = x >> n;
     let xw: u32 in Wrapping = x as +Wrapping;
     let lw: u32 in Wrapping = xw << (32 - n);
-    r | (lw as u32)
+    r | (lw as -Wrapping)
 }
 
 machine sha256_k(i: u64) -> u32 {
@@ -81,7 +81,7 @@ terminates?
         let s0: u32 = rotr32(wm15, 7) ^ rotr32(wm15, 18) ^ (wm15 >> 3);
         let s1: u32 = rotr32(wm2, 17) ^ rotr32(wm2, 19) ^ (wm2 >> 10);
         let sum: u32 in Wrapping = (ctx.w[i - 16] as +Wrapping) + (s0 as +Wrapping) + (ctx.w[i - 7] as +Wrapping) + (s1 as +Wrapping);
-        ctx.w[i] = sum as u32;
+        ctx.w[i] = sum as -Wrapping;
         transition { _ -> expand_w(ctx, i + 1) }
     }
     machine rounds(ctx: @mutable Sha256Ctx, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
@@ -101,17 +101,17 @@ terminates?
         let t2: u32 in Wrapping = (s0 as +Wrapping) + (maj as +Wrapping);
         let nd: u32 in Wrapping = (d as +Wrapping) + t1;
         let na: u32 in Wrapping = t1 + t2;
-        transition { _ -> rounds(ctx, i + 1, na as u32, a, b, c, nd as u32, e, f, g) }
+        transition { _ -> rounds(ctx, i + 1, na as -Wrapping, a, b, c, nd as -Wrapping, e, f, g) }
     }
     machine finish(ctx: @mutable Sha256Ctx, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) {
-        ctx.h[0] = ((ctx.h[0] as +Wrapping) + (a as +Wrapping)) as u32;
-        ctx.h[1] = ((ctx.h[1] as +Wrapping) + (b as +Wrapping)) as u32;
-        ctx.h[2] = ((ctx.h[2] as +Wrapping) + (c as +Wrapping)) as u32;
-        ctx.h[3] = ((ctx.h[3] as +Wrapping) + (d as +Wrapping)) as u32;
-        ctx.h[4] = ((ctx.h[4] as +Wrapping) + (e as +Wrapping)) as u32;
-        ctx.h[5] = ((ctx.h[5] as +Wrapping) + (f as +Wrapping)) as u32;
-        ctx.h[6] = ((ctx.h[6] as +Wrapping) + (g as +Wrapping)) as u32;
-        ctx.h[7] = ((ctx.h[7] as +Wrapping) + (hh as +Wrapping)) as u32;
+        ctx.h[0] = ((ctx.h[0] as +Wrapping) + (a as +Wrapping)) as -Wrapping;
+        ctx.h[1] = ((ctx.h[1] as +Wrapping) + (b as +Wrapping)) as -Wrapping;
+        ctx.h[2] = ((ctx.h[2] as +Wrapping) + (c as +Wrapping)) as -Wrapping;
+        ctx.h[3] = ((ctx.h[3] as +Wrapping) + (d as +Wrapping)) as -Wrapping;
+        ctx.h[4] = ((ctx.h[4] as +Wrapping) + (e as +Wrapping)) as -Wrapping;
+        ctx.h[5] = ((ctx.h[5] as +Wrapping) + (f as +Wrapping)) as -Wrapping;
+        ctx.h[6] = ((ctx.h[6] as +Wrapping) + (g as +Wrapping)) as -Wrapping;
+        ctx.h[7] = ((ctx.h[7] as +Wrapping) + (hh as +Wrapping)) as -Wrapping;
     }
 }
 

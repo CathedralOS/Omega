@@ -848,7 +848,7 @@ machine sm_mul_checked(a: SmInt, b: SmInt) -> SmOpt terminates? {
     machine do_mul(am: u64, bm: u64, rneg: u8) -> SmOpt terminates? {
         let wa: u64 in Wrapping = am as +Wrapping;
         let wb: u64 in Wrapping = bm as +Wrapping;
-        SmOpt { ok: true, val: sm_make(rneg, (wa * wb) as u64) }
+        SmOpt { ok: true, val: sm_make(rneg, (wa * wb) as -Wrapping) }
     }
 }
 
@@ -1097,8 +1097,8 @@ machine field_span_mask(prog: @|arena|::ProgramArena, f_ty: u16, f_idx: u64) -> 
     transition {
         f_idx >= 64 -> 0,
         cnt <= 1 -> (1u64 << f_idx),
-        cnt >= 64 || f_idx + cnt >= 64 -> (((U64_MAX as +Wrapping) << f_idx) as u64),
-        _ -> (((((1u64 as +Wrapping) << cnt) - 1) << f_idx) as u64)
+        cnt >= 64 || f_idx + cnt >= 64 -> (((U64_MAX as +Wrapping) << f_idx) as -Wrapping),
+        _ -> (((((1u64 as +Wrapping) << cnt) - 1) << f_idx) as -Wrapping)
     }
 }
 
@@ -6548,7 +6548,7 @@ machine float_const_in_int_range(bits: u64, is_f64: bool, dst_ty: u16) -> bool t
         let sig_val: u64 = (1u64 << fbits) | frac;
         let sw: u64 in Wrapping = sig_val as +Wrapping;
         let mag: u64 = match e >= fbits {
-            true -> match e - fbits < 64 { true -> ((sw << (e - fbits)) as u64), _ -> 0 },
+            true -> match e - fbits < 64 { true -> ((sw << (e - fbits)) as -Wrapping), _ -> 0 },
             _ -> (sig_val >> (fbits - e))
         };
         let lim: u64 = match is_sig {

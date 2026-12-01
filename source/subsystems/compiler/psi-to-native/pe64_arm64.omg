@@ -473,7 +473,7 @@ public machine emit_pe64_arm64_linked(
         match tgt_r >= site_r && tgt_r <= 16777216 {
             true -> ((tgt_r - site_r) >> 2) as u32,
             _ -> match site_r > tgt_r && site_r <= 16777216 {
-                true -> ((0u32 as +Wrapping) - ((((site_r - tgt_r) >> 2) as u32) as +Wrapping)) as u32,
+                true -> ((0u32 as +Wrapping) - ((((site_r - tgt_r) >> 2) as u32) as +Wrapping)) as -Wrapping,
                 _ -> 0
             }
         }

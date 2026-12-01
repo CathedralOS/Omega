@@ -163,7 +163,7 @@ public machine const_signed_bits(ins: |fir|::Inst) -> u64 terminates? {
     let z: u64 in Wrapping = 0u64 as +Wrapping;
     let m: u64 in Wrapping = ins.imm as +Wrapping;
     match ins.arg0 != 0 {
-        true -> (z - m) as u64,
+        true -> (z - m) as -Wrapping,
         _ -> ins.imm
     }
 }

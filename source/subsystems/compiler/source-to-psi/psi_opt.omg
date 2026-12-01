@@ -434,8 +434,8 @@ data FoldRes [copy] {
 machine eval_const_binop(op: u8, ty: u16, a: u64, b: u64) -> FoldRes terminates? {
     let lim: u64 = max_u64_for_ty(ty);
     transition {
-        op == |fir|::OP_ADD_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as +Wrapping) + (b as +Wrapping)) as u64) },
-        op == |fir|::OP_SUB_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as +Wrapping) - (b as +Wrapping)) as u64) },
+        op == |fir|::OP_ADD_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as +Wrapping) + (b as +Wrapping)) as -Wrapping) },
+        op == |fir|::OP_SUB_WRAP -> FoldRes { ok: true, val: mask_u64_for_ty(ty, ((a as +Wrapping) - (b as +Wrapping)) as -Wrapping) },
         op == |fir|::OP_ADD_TRAP && lim > 0 && a <= lim && b <= lim - a -> FoldRes { ok: true, val: a + b },
         op == |fir|::OP_SUB_TRAP && lim > 0 && a <= lim && b <= a -> FoldRes { ok: true, val: a - b },
         op == |fir|::OP_MUL_TRAP && lim > 0 && a <= 65535 && b <= 65535 && a * b <= lim -> FoldRes { ok: true, val: a * b },
