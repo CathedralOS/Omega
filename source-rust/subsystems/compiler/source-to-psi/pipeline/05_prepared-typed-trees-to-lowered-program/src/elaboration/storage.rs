@@ -93,12 +93,6 @@ pub(super) fn finish_storage(
         further.append(&mut unsupported);
         return Err(first);
     }
-    lower::publish_write_frames(
-        module,
-        tables,
-        &elaboration.static_reach_parameters,
-        &mut elaboration.generic_callable_declarations,
-    )?;
     publication::claims::publish(
         diagnostic,
         module,
@@ -106,6 +100,15 @@ pub(super) fn finish_storage(
         carried,
         &dirty,
         parallel,
+    )?;
+    // Publish inferred write frames after claim publication so Stage 05 and
+    // Stage 06 (`validate_write_frames`) classify the exact same boundary calls
+    // and completion receipts.
+    lower::publish_write_frames(
+        module,
+        tables,
+        &elaboration.static_reach_parameters,
+        &mut elaboration.generic_callable_declarations,
     )?;
     // This is the emitted behavior before proving or publication. Keeping its
     // inventory here lets product consumers retain the exact judged module.

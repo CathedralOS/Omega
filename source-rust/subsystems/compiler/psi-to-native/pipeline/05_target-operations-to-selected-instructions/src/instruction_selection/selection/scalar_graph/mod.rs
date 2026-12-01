@@ -1436,7 +1436,48 @@ impl Builder<'_> {
                 VirtualRegisterOrigin::EntryParameter { source_value, .. }
                 | VirtualRegisterOrigin::BlockParameter { source_value, .. }
                 | VirtualRegisterOrigin::InstructionResult { source_value, .. } => source_value,
-                _ => return Err(SelectedInstructionError::custody()),
+                VirtualRegisterOrigin::StructuralObservation { .. }
+                | VirtualRegisterOrigin::AbiTransport { .. }
+                | VirtualRegisterOrigin::StructuralParameter { .. }
+                | VirtualRegisterOrigin::ScalarAbiAddress { .. }
+                | VirtualRegisterOrigin::SpillAddress { .. } => {
+                    let scalar_type = register.scalar_type;
+                    let class = register.class;
+                    let copy_id = SelectedInstructionId(
+                        self.instructions
+                            .len()
+                            .try_into()
+                            .map_err(|_| SelectedInstructionError::custody())?,
+                    );
+                    let output = VirtualRegisterId(
+                        self.registers
+                            .len()
+                            .try_into()
+                            .map_err(|_| SelectedInstructionError::custody())?,
+                    );
+                    self.registers.push(VirtualRegister {
+                        id: output,
+                        scalar_type,
+                        class,
+                        origin: VirtualRegisterOrigin::InstructionScratch {
+                            instruction: copy_id,
+                            operand: 1,
+                        },
+                        definition_site: None,
+                        entry_fixed_view: None,
+                    });
+                    self.emit(
+                        SelectedInstructionKind::CopyI64,
+                        self.constraints.keys.copy_i64,
+                        &[input, output],
+                        provenance.clone(),
+                    )?;
+                    observed[position] = output;
+                    continue;
+                }
+                VirtualRegisterOrigin::ActivationOwner => {
+                    return Err(SelectedInstructionError::custody());
+                }
             };
             let site = register
                 .definition_site

@@ -64,7 +64,7 @@ public boundary trait ReadCell {
 Reader satisfies ReadCell {
     machine word(cell: @Cell) -> u32 { cell.word }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell = Cell { prefix: 7, word: 11, suffix: 13 };
     let value: u32 = ReadCell::word(@cell);
     transition value == 11 {
@@ -72,7 +72,7 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
 ";
     let scratch = project::stage(

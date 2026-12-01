@@ -183,14 +183,14 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
 
     // Positive: infallible, terminating, non-blocking, non-suspending implicit reclamation
     // executes and agrees between Psi and native.
     let valid = base
-        .replace("EFFECTS", "reaches none terminates")
+        .replace("EFFECTS", "reaches none")
         .replace("BODY", "pool.released = size;");
     let dir = project::stage(
         "allocator-implicit-ok",
