@@ -103,10 +103,35 @@ pub fn boundary_call_write_effect(
     else {
         return ProviderWriteEffect::Opaque;
     };
-    if !completion_receipts.is_empty()
-        || !declaration.reference_outputs.is_empty()
+    if !declaration.reference_outputs.is_empty()
         || declaration.structural_parameters.len() != structural_arguments.len()
     {
+        return ProviderWriteEffect::Opaque;
+    }
+    // Pure compiler-supplied run-custody transfers (`retire_empty`, `split`,
+    // `merge`) carry erased content-transfer receipts after Stage 05 claim
+    // publication. They consume only owned runs, have no service reach, and
+    // perform descriptor arithmetic with no caller-storage writes.
+    let is_pure_run_custody = declaration.declaration.as_ref().is_some_and(|decl| {
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+        )
+    });
+    if is_pure_run_custody
+        && declaration.published_service_ceiling.is_empty()
+        && structural_arguments
+            .iter()
+            .zip(&declaration.structural_parameters)
+            .all(|(argument, parameter)| {
+                argument.access == StructuralAccess::Owned
+                    && parameter.access == StructuralAccess::Owned
+            })
+    {
+        return ProviderWriteEffect::None;
+    }
+    if !completion_receipts.is_empty() {
         return ProviderWriteEffect::Opaque;
     }
     let reach = declaration.published_service_ceiling.as_slice();
@@ -217,17 +242,6 @@ pub fn boundary_call_write_effect(
             }
             _ => {}
         }
-    }
-
-    let is_pure_run_custody = declaration.declaration.as_ref().is_some_and(|decl| {
-        matches!(
-            decl.execution,
-            terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
-                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
-        )
-    });
-    if is_pure_run_custody {
-        return ProviderWriteEffect::None;
     }
 
     let is_planned_access_lifecycle = declaration
