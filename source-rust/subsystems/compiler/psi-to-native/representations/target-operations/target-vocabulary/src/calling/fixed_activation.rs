@@ -36,6 +36,7 @@ pub enum FixedActivationAction {
     },
     Step {
         worker: MachineId,
+        progress: bool,
         tag: FixedField,
         /// Returned value and complete original backing loan.
         returned: FixedCase<2>,
@@ -102,7 +103,10 @@ impl FixedActivationAction {
     pub const fn operation(self) -> ActivationOperation {
         match self {
             Self::Prepare { .. } => ActivationOperation::Prepare,
-            Self::Step { .. } => ActivationOperation::StepFixed,
+            Self::Step {
+                progress: false, ..
+            } => ActivationOperation::StepFixed,
+            Self::Step { progress: true, .. } => ActivationOperation::StepFixedProgress,
             Self::Park { .. } => ActivationOperation::Park,
             Self::Resume { .. } => ActivationOperation::Resume,
             Self::ParkLease { mode: 1, .. } => ActivationOperation::ParkShared,
@@ -141,6 +145,7 @@ impl FixedActivationBinding {
             ActivationOperation::LeaseGet => 7,
             ActivationOperation::LeaseGetMutable => 8,
             ActivationOperation::ResumeLease => 9,
+            ActivationOperation::StepFixedProgress => 10,
         });
     }
 }
@@ -198,11 +203,13 @@ impl FixedActivationCall {
             }
             Action::Step {
                 worker,
+                progress,
                 tag,
                 returned,
                 parked,
             } => {
                 bytes.push(1);
+                bytes.push(u8::from(progress));
                 bytes.extend_from_slice(&worker.get().to_le_bytes());
                 field(bytes, tag);
                 case(bytes, returned);

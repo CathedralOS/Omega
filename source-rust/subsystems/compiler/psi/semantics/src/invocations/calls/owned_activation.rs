@@ -3,6 +3,7 @@
 mod demand;
 mod lease;
 mod preparation;
+mod progress;
 mod resume;
 mod step;
 use application_identity::{
@@ -20,6 +21,10 @@ pub use lease::{
     lease_park_shape, open_lease_shape, resume_lease_shape,
 };
 pub use preparation::PreparationShape;
+pub use progress::{
+    PauseProtocolKind, PauseProtocolSummary, PauseSite, infer_pause_protocol,
+    verify_per_step_progress,
+};
 pub use resume::{ResumeShape, resume_shape};
 pub use step::{StepShape, step_shape};
 use terminal_psi::{
@@ -63,11 +68,13 @@ fn toolchain_name(name: &str) -> String {
 
 /// These results transfer the original backing through distinct cases.
 pub const fn transfers_owner(execution: terminal_psi::CheckedBoundaryExecution) -> bool {
-    use ActivationOperation::{OpenLease, Prepare, Resume, ResumeLease, StepFixed};
+    use ActivationOperation::{
+        OpenLease, Prepare, Resume, ResumeLease, StepFixed, StepFixedProgress,
+    };
     matches!(
         execution,
         terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-            Prepare | StepFixed | Resume | OpenLease | ResumeLease
+            Prepare | StepFixed | StepFixedProgress | Resume | OpenLease | ResumeLease
         )
     )
 }
@@ -459,7 +466,12 @@ fn same_preparation(
     };
     preparation.execution == OwnedActivation(ActivationOperation::Prepare)
         && match (operation.execution, operation.method_arguments.as_slice()) {
-            (OwnedActivation(ActivationOperation::StepFixed), [a, r, w]) => {
+            (
+                OwnedActivation(
+                    ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress,
+                ),
+                [a, r, w],
+            ) => {
                 (a, r, w) == (args, result, worker)
                     && matches!(plan, ClosedReachArgument::Const(plan) if
                         module.identities.text(*plan).and_then(TerminalActivationStorage::from_core_argument)
@@ -632,7 +644,7 @@ fn reply_result_matches(
     }
 }
 
-fn scalar_identity(scalar: semantic_vocabulary::ScalarType) -> Option<String> {
+pub fn scalar_identity(scalar: semantic_vocabulary::ScalarType) -> Option<String> {
     use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, ScalarType};
     let atom = match scalar {
         ScalarType::Boolean => "bool".into(),

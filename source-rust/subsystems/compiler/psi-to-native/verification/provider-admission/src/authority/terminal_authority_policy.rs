@@ -410,13 +410,14 @@ fn encode_mechanism(hasher: &mut DomainDigestEncoder, mechanism: TerminalMechani
 fn worker_operations_have_no_host_authority_of_their_own() {
     use language_core::sealed_intrinsics::ActivationOperation::{
         LeaseGet, LeaseGetMutable, OpenLease, Park, ParkMutable, ParkShared, Prepare, Resume,
-        ResumeLease, StepFixed,
+        ResumeLease, StepFixed, StepFixedProgress,
     };
 
     let policy = current_terminal_authority_policy();
     for operation in [
         Prepare,
         StepFixed,
+        StepFixedProgress,
         Park,
         Resume,
         ParkShared,

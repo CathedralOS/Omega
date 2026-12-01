@@ -58,24 +58,31 @@ pub fn step_shape(
             .filter(|s| !s.is_empty())
             .ok_or("step has an absent identity")
     };
-    if checked.execution
-        != terminal_psi::CheckedBoundaryExecution::OwnedActivation(ActivationOperation::StepFixed)
-        || boundary.kind != terminal_psi::BoundaryRequirementKind::Machine
+    let (expected_owner, expected_entry, requires_progress) = match checked.execution {
+        terminal_psi::CheckedBoundaryExecution::OwnedActivation(ActivationOperation::StepFixed) => {
+            ("step_fixed", "step_fixed::entry", false)
+        }
+        terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+            ActivationOperation::StepFixedProgress,
+        ) => ("step_fixed_progress", "step_fixed_progress::entry", true),
+        _ => return Err("step differs from its sealed core declaration"),
+    };
+    if boundary.kind != terminal_psi::BoundaryRequirementKind::Machine
         || boundary.completion != terminal_psi::BoundaryCompletion::NormalReturn
         || boundary.owning_service.is_some()
         || boundary.service_reach_is_installation_bound
         || boundary.attachment.is_some()
         || boundary.numeric_intrinsic.is_some()
         || !super::only_declared_inputs(boundary)
-        || text(closed.template.identity())? != super::source_owner("step_fixed")
-        || text(closed.template_entry.identity())? != super::source_owner("step_fixed::entry")
+        || text(closed.template.identity())? != super::source_owner(expected_owner)
+        || text(closed.template_entry.identity())? != super::source_owner(expected_entry)
         || closed.capture.is_some()
         || source.machine != boundary.owner
         || source.callable != boundary.identity
         || checked.service_declaration != source.contract
         || source.published_may_suspend
         || !source.published_may_block
-        || boundary.unconditional_termination
+        || boundary.unconditional_termination != requires_progress
     {
         return Err("step differs from its sealed core declaration");
     }
@@ -127,6 +134,9 @@ pub fn step_shape(
         .ok_or("step selected a different worker body")?;
     if !effects_covered(boundary, &body.contract) {
         return Err("step does not cover the worker's published effects");
+    }
+    if requires_progress {
+        super::verify_per_step_progress(module, selected.entry_machine)?;
     }
     let [input] = boundary.structural_parameters.as_slice() else {
         return Err("step consumes one ready owner");

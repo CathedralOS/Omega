@@ -276,7 +276,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
             ActivationOperation::Prepare => {
                 return self.prepare_activation(operation, boundary_declaration);
             }
-            ActivationOperation::StepFixed => {
+            ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
                 return self.step_activation(operation, boundary_declaration);
             }
             ActivationOperation::Resume => {

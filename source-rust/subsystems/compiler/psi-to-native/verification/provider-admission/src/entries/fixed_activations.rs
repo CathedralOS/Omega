@@ -223,7 +223,7 @@ fn action(
                 rejected: case(geometry, s.result, s.rejected, [s.arguments, s.retained])?,
             }
         }
-        ActivationOperation::StepFixed => {
+        ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
             let s = owned_activation::step_shape(
                 module,
                 boundary,
@@ -231,6 +231,7 @@ fn action(
             )?;
             A::Step {
                 worker: s.selected.entry_machine,
+                progress: operation == ActivationOperation::StepFixedProgress,
                 tag: tag(s.result)?,
                 returned: case(geometry, s.result, s.returned, [s.value, s.retained])?,
                 parked: case(geometry, s.result, s.parked, [s.owner])?,

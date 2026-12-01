@@ -1,0 +1,93 @@
+use activation.omg;
+use reply.omg;
+use task.omg;
+
+// Cooperative task scheduling built purely over owned activations and typed
+// reply slots. Execution custody remains with the scheduler; workers observe
+// cancellation only at explicit yield safe points and run normal cleanup.
+public data TaskControl [copy] {
+    case Continue;
+    case Cancel;
+}
+
+public data CancelFlag {
+    requested: AtomicU32;
+}
+
+public data TaskSlot {
+    reply: |reply|::ReplySlot;
+    cancel: CancelFlag;
+}
+
+public machine empty_slot() -> TaskSlot reaches none {
+    let mutable flag: CancelFlag;
+    flag.requested.store(0u32, Publish);
+    TaskSlot {
+        reply: |reply|::ReplySlot { anchor: 0u8 },
+        cancel: move flag
+    }
+}
+
+public data YieldPoint<'slot> {
+    request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, TaskControl>;
+    cancel: @'slot CancelFlag;
+}
+
+public data ResumePermit<'slot> {
+    permit: |reply|::Publication<'slot> in |reply|::Issued<|reply|::AnswerRole, TaskControl>;
+    cancel: @'slot CancelFlag;
+}
+
+public data TaskChannel<'slot> {
+    yield_point: YieldPoint<'slot>;
+    permit: ResumePermit<'slot>;
+}
+
+public machine open_channel<'slot>(slot: @'slot mutable TaskSlot) -> TaskChannel<'slot>
+reaches none {
+    let halves: |reply|::ReplyPair<'slot, TaskControl> =
+        |reply|::new_reply_pair::<TaskControl>(@mutable slot.reply);
+    TaskChannel {
+        yield_point: YieldPoint {
+            request: move halves.request,
+            cancel: @slot.cancel
+        },
+        permit: ResumePermit {
+            permit: move halves.permit,
+            cancel: @slot.cancel
+        }
+    }
+}
+
+// Cooperatively park the current worker and return the scheduler's control
+// decision (`Continue` or `Cancel`).
+public machine yield_now<'slot>(point: YieldPoint<'slot>) -> TaskControl
+reaches none suspends? {
+    suspends? |activation|::park::<TaskControl>(move point.request)
+}
+
+public machine is_cancelled<'slot>(point: @YieldPoint<'slot>) -> bool reaches none {
+    point.cancel.requested.load(Receive) != 0u32
+}
+
+// Request cooperative cancellation without discarding execution custody or
+// unwinding frames. The worker observes the request at its next yield point.
+public machine request_cancel<'slot>(permit: @ResumePermit<'slot>) reaches none {
+    permit.cancel.requested.store(1u32, Publish);
+}
+
+public machine pending_control<'slot>(permit: @ResumePermit<'slot>) -> TaskControl reaches none {
+    match permit.cancel.requested.load(Receive) == 0u32 {
+        true -> TaskControl::Continue,
+        false -> TaskControl::Cancel
+    }
+}
+
+public data TaskStart<'storage, Arguments, ReadyOwner> {
+    case Started(owner: ReadyOwner);
+    case Rejected(
+        arguments: Arguments,
+        retained: @'storage mutable [u8],
+        reason: |task|::StartRejection
+    );
+}

@@ -48,11 +48,12 @@ pub(super) fn owner_homes(
             }
             continue;
         }
-        if execution
-            != terminal_psi::CheckedBoundaryExecution::OwnedActivation(
-                ActivationOperation::StepFixed,
+        if !matches!(
+            execution,
+            terminal_psi::CheckedBoundaryExecution::OwnedActivation(
+                ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress
             )
-        {
+        ) {
             continue;
         }
         let shape = match parent.and_then(|p| p.step(*id)) {

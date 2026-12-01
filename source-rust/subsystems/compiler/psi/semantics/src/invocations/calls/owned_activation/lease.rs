@@ -26,7 +26,7 @@ use terminal_psi::{
     TerminalModule, TerminalPreparedActivationEntry,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LeaseMode {
     Shared,
     Mutable,

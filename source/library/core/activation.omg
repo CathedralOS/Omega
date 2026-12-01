@@ -102,6 +102,16 @@ public boundary machine step_fixed<'storage, Arguments, R,
     SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>
 blocks? crashes? Trap crashes? Abort terminates?;
 
+// A Fixed step over a worker whose per-step progress is proved: every path
+// from entry or from resuming any park reaches return, a covered crash, or a
+// park in finite steps, so the step itself guarantees termination.
+public boundary machine step_fixed_progress<'storage, Arguments, R,
+    const Entry: |task|::TaskWorker<Arguments, R>>(
+    owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>
+) -> ActivationStep<'storage, R,
+    SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>
+blocks? crashes? Trap crashes? Abort;
+
 public data ResumeAttempt<'slot, Reply, ReadyOwner, ParkedOwner> {
     case Ready(owner: ReadyOwner);
     case Mismatch(owner: ParkedOwner,
