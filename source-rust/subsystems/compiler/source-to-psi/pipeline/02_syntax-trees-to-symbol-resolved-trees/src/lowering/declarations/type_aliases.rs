@@ -39,6 +39,9 @@ pub(crate) fn lower_type_alias_definition(
             .ok_or_else(|| {
                 Diagnostic::error("missing authored type alias body")
                     .with_source_span(alias.name.source_span())
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::TypeAliasExpansionInvalid,
+                    )
             })?,
         asserted_multiplicity: alias.asserted_multiplicity,
     })

@@ -141,12 +141,14 @@ fn reconcile_copy_targets(
                 program.symbols.display_path(right, "::"),
                 coordinate(left), coordinate(right),
             ))
-            .with_source_span(source_span))
+            .with_source_span(source_span)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect))
         }
         _ => Err(Diagnostic::error(format!(
             "compiler-derived copies of one authored {kind:?} selection resolved inconsistently"
         ))
-        .with_source_span(source_span)),
+        .with_source_span(source_span)
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)),
     }
 }
 
@@ -174,9 +176,10 @@ pub(crate) fn original_call_target(
     let mut original = None;
     for occurrence in table.authored_selection_occurrences(expression) {
         let Some(selection) = program.authored_declaration_selections().get(occurrence) else {
-            return Err(Diagnostic::error(
-                "original call correspondence lost its occurrence",
-            ));
+            return Err(
+                Diagnostic::error("original call correspondence lost its occurrence")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            );
         };
         if selection.kind() != Kind::Call || selection.source_span() != call.target.source_span() {
             continue;
@@ -200,7 +203,8 @@ pub(crate) fn original_call_target(
             return Err(Diagnostic::error(
                 "original call correspondence has conflicting occurrence owners",
             )
-            .with_source_span(selection.source_span()));
+            .with_source_span(selection.source_span())
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
         original = Some(binding);
     }
@@ -245,7 +249,8 @@ pub(crate) fn finalize_authored_expression_selections(
         {
             return Err(Diagnostic::error(
                 "pending authored expression lost its declared exposure before selection finalization",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
     }
 
@@ -289,7 +294,8 @@ pub(crate) fn finalize_authored_expression_selections(
         else {
             return Err(Diagnostic::error(
                 "authored proof-membership custody no longer identifies a membership fact",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         };
         let membership = *membership;
         if membership.authored_domain_selection.is_some() {

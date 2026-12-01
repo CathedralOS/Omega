@@ -95,9 +95,12 @@ pub(crate) fn resolve_deferred_with_entry_files(
     entry_files: &[source_text::SourceId],
 ) -> Result<DeferredResolvedFrontier, Vec<Diagnostic>> {
     if let Some(sources) = request.sources.as_deref() {
-        sources
-            .validate_logical_filenames()
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        sources.validate_logical_filenames().map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidImport),
+            ]
+        })?;
     }
     let ResolutionRequest {
         syntax,

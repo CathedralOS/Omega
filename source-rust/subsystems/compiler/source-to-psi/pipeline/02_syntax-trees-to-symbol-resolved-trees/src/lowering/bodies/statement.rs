@@ -183,7 +183,8 @@ mod statement_nodes {
                     .statements
                     .authored_assembly(*handle)
                     .source_span,
-            )),
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)),
             StatementNode::Assembly(handle) => {
                 lower(lowerer, syntax_trees, *handle, statement_index)
                     .map(|handle| vec![Statement::Assembly(handle)])
@@ -444,7 +445,8 @@ mod statement_nodes {
             StatementNode::Dispatch(handle) => Err(Diagnostic::error(
                 "source dispatch reached statement lowering before preparation",
             )
-            .with_source_span(syntax_trees.statements.dispatch(*handle).source_span)),
+            .with_source_span(syntax_trees.statements.dispatch(*handle).source_span)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)),
             StatementNode::Transition(transition) => {
                 let mut hoisted = Vec::new();
                 let outer_captures = lowerer.expression_match_captures.len();

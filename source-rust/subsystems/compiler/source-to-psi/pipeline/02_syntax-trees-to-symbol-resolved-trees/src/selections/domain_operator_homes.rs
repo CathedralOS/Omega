@@ -55,6 +55,9 @@ impl<'a> DomainHeaders<'a> {
                             domain.name,
                         ))
                         .with_source_span(declaration)
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
                     })
             })
             .collect::<Result<Vec<_>, _>>()?;
@@ -141,7 +144,10 @@ pub(crate) fn normalize_domain_operator_homes(
                     return Err(Diagnostic::error(format!(
                         "operator `{}` names a domain home that conflicts with its operand domains",
                         operator_label(program, operator)
-                    )));
+                    ))
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::MissingOperatorDomainHome,
+                    ));
                 }
                 remaining_roots.push(operator.clone());
                 continue;
@@ -150,7 +156,8 @@ pub(crate) fn normalize_domain_operator_homes(
                 "operator `{}` has more than one possible domain home; use an exact \
                  `operator Type::Domain::operation ...` declaration",
                 operator_label(program, operator)
-            )));
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::MissingOperatorDomainHome));
         };
 
         let leaf = program

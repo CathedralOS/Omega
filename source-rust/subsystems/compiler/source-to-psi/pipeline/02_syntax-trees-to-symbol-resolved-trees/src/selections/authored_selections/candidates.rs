@@ -311,6 +311,9 @@ pub(super) fn expression_candidates(
                 .ok_or_else(|| {
                     Diagnostic::error("declaration selection lost its owning static application")
                         .with_source_span(expression_span)
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
                 })?;
             collect_static_argument_candidates(
                 program,
@@ -327,7 +330,13 @@ pub(super) fn expression_candidates(
                 let name = members.joined_path();
                 let reference = path_span(members, expression_span);
                 let _ = qualified_payload_free_case_type(&program.symbols, &name, reference)
-                    .map_err(|message| Diagnostic::error(message).with_source_span(reference))?;
+                    .map_err(|message| {
+                        Diagnostic::error(message)
+                            .with_source_span(reference)
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::InvalidConstructorApplication,
+                            )
+                    })?;
             }
             let symbols = expressions.name_path_member_symbols(path.member_symbols);
             for (offset, member) in members.iter().enumerate() {
@@ -365,7 +374,11 @@ pub(super) fn expression_candidates(
                     literal.type_name.source_span(),
                 )
                 .map_err(|message| {
-                    Diagnostic::error(message).with_source_span(literal.type_name.source_span())
+                    Diagnostic::error(message)
+                        .with_source_span(literal.type_name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConstructorApplication,
+                        )
                 })?;
             }
             candidates.push(Candidate {
@@ -553,4 +566,5 @@ pub(super) fn record_diagnostic(error: AuthoredDeclarationSelectionRecordError) 
     Diagnostic::error(format!(
         "failed to retain authored declaration selection: {error:?}"
     ))
+    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
 }

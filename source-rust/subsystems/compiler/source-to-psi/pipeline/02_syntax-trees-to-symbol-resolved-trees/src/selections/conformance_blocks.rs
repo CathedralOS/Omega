@@ -138,7 +138,8 @@ pub(crate) fn normalize_closed_conformance_blocks(
         if machine.lexical_parent.is_valid() && !program.machines.contains(machine.lexical_parent) {
             return Err(Diagnostic::error(
                 "retained nested machine lost its enclosing declaration",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
     }
     Ok(ordinals)
@@ -307,7 +308,11 @@ pub(crate) fn bind_named_implementation_values(
             continue;
         }
         let at = table.source_span(expression);
-        let refuse = |reason: &str| Diagnostic::error(reason).with_source_span(at);
+        let refuse = |reason: &str| {
+            Diagnostic::error(reason)
+                .with_source_span(at)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConformanceMember)
+        };
         let nodes = program.symbols.symbols().nodes();
         if !nodes.is_valid(path.head_symbol) {
             return Err(refuse("named implementation value has a stale declaration"));
@@ -424,8 +429,10 @@ pub(crate) fn bind_named_implementation_values(
     for (expression, members, start, namespace_path) in selected {
         let table = &mut program.tables.bodies.expressions;
         for (position, &declaration) in namespace_path.iter().enumerate() {
-            let offset = u32::try_from(start + position)
-                .map_err(|_| Diagnostic::error("named implementation path offset overflow"))?;
+            let offset = u32::try_from(start + position).map_err(|_| {
+                Diagnostic::error("named implementation path offset overflow")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+            })?;
             table.set_name_path_member_symbol_at_offset(members, offset, declaration);
         }
         let requirement = *namespace_path.last().expect("selected public member");
@@ -582,6 +589,7 @@ pub(crate) fn route_conformance_requirement_calls(
             call.as_str()
         ))
         .with_source_span(call.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConformanceMember)
     })
     .collect::<Vec<_>>();
     if diagnostics.is_empty() {
@@ -913,6 +921,7 @@ fn normalize_one(
         Diagnostic::error(format!(
             "closed conformance `{subject_name} satisfies {trait_name}` names unknown trait `{trait_name}`"
         ))
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConformanceMember)
     })?;
     let mut requirements = Vec::new();
     collect_requirement_closure(
@@ -1070,7 +1079,8 @@ fn normalize_one(
                 };
                 return Err(Diagnostic::error(format!(
                     "closed conformance `{subject_name} satisfies {trait_name}` has no inherited requirement slot `{qualified}`"
-                )));
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConformanceMember));
             }
             ([requirement], [(machine, state)], _) => (*requirement, *machine, *state),
             (_, _, [(requirement, machine, state)]) => (*requirement, *machine, *state),
@@ -1138,7 +1148,8 @@ fn normalize_one(
             return Err(Diagnostic::error(format!(
                 "closed conformance `{subject_name} satisfies {trait_name}` is incomplete: missing `{}::{}`",
                 requirement.declaring_trait_name, requirement.requirement_name
-            )));
+            ))
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidConformanceMember));
         }
         normalized.push(ConformanceRow {
             declaring_trait: requirement.declaring_trait,

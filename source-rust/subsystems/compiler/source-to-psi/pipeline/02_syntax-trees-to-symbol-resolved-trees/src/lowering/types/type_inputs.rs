@@ -77,7 +77,14 @@ pub(crate) fn bind(
             for ordinal in input.start.$field..input.end.$field {
                 let symbol = trees.$field[ordinal].symbol;
                 if !symbol.is_valid() {
-                    return Err(vec![diagnostics::Diagnostic::error("pending type input has an unbound declaration owner")]);
+                    return Err(vec![
+                        diagnostics::Diagnostic::error(
+                            "pending type input has an unbound declaration owner",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
+                    ]);
                 }
                 result.extend(input.arguments.iter().map(|argument| (symbol, *argument)));
             }
@@ -97,9 +104,12 @@ pub(crate) fn bind(
             conformances
         );
         if result.len() == start {
-            return Err(vec![diagnostics::Diagnostic::error(
-                "pending type input lost its produced declaration owner",
-            )]);
+            return Err(vec![
+                diagnostics::Diagnostic::error(
+                    "pending type input lost its produced declaration owner",
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]);
         }
     }
     Ok(result)

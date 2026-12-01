@@ -70,9 +70,12 @@ impl DeferredResolvedExtension {
         }
         .rebase_authored_selections_for_typed_continuation(selections)
         .map_err(|(_, reason)| {
-            vec![Diagnostic::error(format!(
-                "authored declaration extension lost its typed selection prefix: {reason:?}"
-            ))]
+            vec![
+                Diagnostic::error(format!(
+                    "authored declaration extension lost its typed selection prefix: {reason:?}"
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]
         })?;
         self.successor.trees = Arc::new(source.trees().clone());
         Ok((source, self.successor))

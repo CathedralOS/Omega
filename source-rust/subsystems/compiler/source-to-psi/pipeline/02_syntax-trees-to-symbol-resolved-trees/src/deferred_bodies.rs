@@ -54,9 +54,10 @@ impl PendingPositions {
 
     fn demanded_position(&self, symbol: SymbolHandle) -> Result<usize, Vec<Diagnostic>> {
         self.position(symbol).ok_or_else(|| {
-            vec![Diagnostic::error(
-                "constant dependency has no retained deferred implementation",
-            )]
+            vec![
+                Diagnostic::error("constant dependency has no retained deferred implementation")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]
         })
     }
 
@@ -96,9 +97,14 @@ pub(super) fn complete_callable_type_dependencies(
                 .filter(|(known, _)| *known == parent)
                 .map(|(_, demand)| demand)
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "callable type inference lost its preceding lexical declaration owner",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "callable type inference lost its preceding lexical declaration owner",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
+                    ]
                 })?
         } else {
             false
@@ -156,8 +162,13 @@ pub(super) fn complete_initializer_receipt_dependencies(
     }
     assign_constant_expression_symbols(&mut lowerer.symbol_resolved_trees, roots.iter().copied());
     loop {
-        let demand = collect_machine_body_demand(&lowerer.symbol_resolved_trees, &[], &roots, None)
-            .map_err(|message| vec![Diagnostic::error(message)])?;
+        let demand =
+            collect_machine_body_demand(&lowerer.symbol_resolved_trees, &[], &roots, None)
+                .map_err(|message| {
+                    vec![Diagnostic::error(message).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    )]
+                })?;
         if demand.deferred_machines.is_empty() {
             return Ok(());
         }
@@ -167,9 +178,12 @@ pub(super) fn complete_initializer_receipt_dependencies(
         );
         for &symbol in &demand.deferred_machines {
             let position = positions.position(symbol).ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "initializer receipt dependency has no retained deferred implementation",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "initializer receipt dependency has no retained deferred implementation",
+                    )
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+                ]
             })?;
             let pending = lowerer.pending_machine_bodies[position].clone();
             complete_machine_body(lowerer, syntax, &pending).map_err(|error| vec![error])?;
@@ -302,7 +316,12 @@ impl DeferredResolvedFrontier {
             Arc::clone(&sources),
             bindings.clone(),
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]
+        })?;
         self.trees = activation.successor();
         self.selection = self
             .selection
@@ -324,9 +343,12 @@ impl DeferredResolvedFrontier {
     ) -> Result<Self, Vec<Diagnostic>> {
         let (predecessor, successor) = update.into_parts();
         if self.trees != predecessor {
-            return Err(vec![Diagnostic::error(
-                "prepared allocation join does not match the exact deferred resolved predecessor",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "prepared allocation join does not match the exact deferred resolved predecessor",
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            ]);
         }
         self.trees = successor;
         Ok(self)
@@ -371,9 +393,14 @@ impl DeferredResolvedFrontier {
                 .collect(),
             DeferredBodyScope::SelectedFiles => {
                 let sources = self.sources.as_ref().ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "selecting deferred bodies requires the frontier's admitted source files",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "selecting deferred bodies requires the frontier's admitted source files",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
+                    ]
                 })?;
                 self.pending_machines()
                     .filter(|symbol| {
@@ -415,7 +442,13 @@ impl DeferredResolvedFrontier {
     ) -> Result<ResolvedMachineBodyDemand, Vec<Diagnostic>> {
         let demand =
             collect_machine_body_demand(&self.trees, machine_roots, expression_roots, selections)
-                .map_err(|message| vec![Diagnostic::error(message)])?;
+                .map_err(|message| {
+                vec![
+                    Diagnostic::error(message).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    ),
+                ]
+            })?;
         if !demand.deferred_machines.is_empty() {
             let positions = PendingPositions::new(&self.trees, &self.pending);
             for &symbol in &demand.deferred_machines {
@@ -435,8 +468,14 @@ impl DeferredResolvedFrontier {
         subject_sources: &[source_text::SourceId],
         selections: Option<&AuthoredDeclarationSelections>,
     ) -> Result<Vec<SymbolHandle>, Vec<Diagnostic>> {
-        let demand = collect_machine_body_demand(&self.trees, roots, &[], selections)
-            .map_err(|message| vec![Diagnostic::error(message)])?;
+        let demand =
+            collect_machine_body_demand(&self.trees, roots, &[], selections).map_err(
+                |message| {
+                    vec![Diagnostic::error(message).with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    )]
+                },
+            )?;
         let positions = PendingPositions::new(&self.trees, &self.pending);
         let symbols = &self.trees.symbols;
         let is_pending =
@@ -755,9 +794,14 @@ impl DeferredResolvedFrontier {
                 .position(symbol)
                 .map(|position| &self.pending[position])
                 .ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "body completion selected a declaration with no pending implementation",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "body completion selected a declaration with no pending implementation",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
+                    ]
                 })?;
             taken.insert(key);
             pending.push(body.clone());

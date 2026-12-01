@@ -156,7 +156,10 @@ pub(super) fn finalize_expression_groups(
             if let Some(group) = group_index.get(&key).map(|&index| &mut groups[index]) {
                 if group.top_level_static_argument_position != top_level_static_argument_position {
                     return Err(Diagnostic::error("compiler-derived copies of a static operand disagree on its authored call position")
-                        .with_source_span(candidate.source_span));
+                        .with_source_span(candidate.source_span)
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ));
                 }
                 group.target = reconcile_copy_targets(
                     program,
@@ -218,7 +221,8 @@ pub(super) fn finalize_expression_groups(
                     return Err(Diagnostic::error(
                         "an alias expansion changed the position of an authored static operand",
                     )
-                    .with_source_span(group.source_span));
+                    .with_source_span(group.source_span)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
                 }
             }
             row.occurrence_id()
@@ -253,13 +257,19 @@ pub(super) fn finalize_expression_groups(
                         "failed to retain static operand position: {error:?}"
                     ))
                     .with_source_span(group.source_span)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
                 })?;
         }
         let group_call_target = if group.kind == Kind::Call {
             program
                 .authored_declaration_selections()
                 .get(occurrence)
-                .ok_or_else(|| Diagnostic::error("reconciled call group lost its occurrence"))?
+                .ok_or_else(|| {
+                    Diagnostic::error("reconciled call group lost its occurrence")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
+                })?
                 .target()
                 .as_resolved()
                 .map(|selected| selected.selected_symbol())
@@ -311,26 +321,31 @@ pub(super) fn attach_static_argument(
         argument.authored_selection_target = argument.symbol.is_valid().then_some(argument.symbol);
         return Ok(());
     };
-    let application = argument
-        .application
-        .as_mut()
-        .ok_or_else(|| Diagnostic::error("static input address lost its application"))?;
+    let application = argument.application.as_mut().ok_or_else(|| {
+        Diagnostic::error("static input address lost its application")
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+    })?;
     match step {
         StaticArgumentStep::Argument(position) => {
-            let child = application
-                .arguments
-                .get_mut(*position)
-                .ok_or_else(|| Diagnostic::error("static input address lost its argument"))?;
+            let child = application.arguments.get_mut(*position).ok_or_else(|| {
+                Diagnostic::error("static input address lost its argument")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+            })?;
             attach_static_argument(table, child, tail, occurrence)
         }
         StaticArgumentStep::Member => {
             let mut child = table
                 .static_member(application.member)
-                .ok_or_else(|| Diagnostic::error("static input address lost its member"))?
+                .ok_or_else(|| {
+                    Diagnostic::error("static input address lost its member").with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    )
+                })?
                 .clone();
             attach_static_argument(table, &mut child, tail, occurrence)?;
             *table.static_member_mut(application.member).ok_or_else(|| {
                 Diagnostic::error("static input member changed during attachment")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
             })? = child;
             Ok(())
         }
@@ -344,36 +359,45 @@ fn attach_expression_static_argument(
     occurrence: AuthoredDeclarationSelectionOccurrenceId,
 ) -> Result<(), Diagnostic> {
     let Some((StaticArgumentStep::Argument(position), tail)) = path.split_first() else {
-        return Err(Diagnostic::error(
-            "static input has no original argument address",
-        ));
+        return Err(
+            Diagnostic::error("static input has no original argument address")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+        );
     };
     let table = &mut program.tables.bodies.expressions;
     match table.expression(expression).clone() {
         ExpressionNode::Call(mut call) => {
-            let argument = call
-                .machine_arguments
-                .get_mut(*position)
-                .ok_or_else(|| Diagnostic::error("static call lost its addressed argument"))?;
+            let argument = call.machine_arguments.get_mut(*position).ok_or_else(|| {
+                Diagnostic::error("static call lost its addressed argument")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+            })?;
             attach_static_argument(table, argument, tail, occurrence)?;
             *table.expression_mut(expression) = ExpressionNode::Call(call);
         }
         ExpressionNode::Name(name) if *position == 0 => {
             let mut argument = table
                 .static_member(name.static_application)
-                .ok_or_else(|| Diagnostic::error("static name lost its exact application"))?
+                .ok_or_else(|| {
+                    Diagnostic::error("static name lost its exact application").with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                    )
+                })?
                 .clone();
             attach_static_argument(table, &mut argument, tail, occurrence)?;
             *table
                 .static_member_mut(name.static_application)
                 .ok_or_else(|| {
                     Diagnostic::error("static name application changed during attachment")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
                 })? = argument;
         }
         _ => {
             return Err(Diagnostic::error(
                 "static input address has no call or applied name owner",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
     }
     Ok(())
@@ -428,7 +452,10 @@ fn resolve_trait_struct_literal_fields(
                         "operation record `{}` field qualifier `{qualifier}` does not name a trait",
                         literal.type_name
                     ))
-                    .with_source_span(qualifier.source_span()));
+                    .with_source_span(qualifier.source_span())
+                    .with_refusal_kind(
+                        diagnostics::ResolutionRefusalKind::InvalidConformanceMember,
+                    ));
                 }
                 let mut matches = closure.iter().filter(|(declaring_trait, _, op_name)| {
                     *declaring_trait == field.qualifier_symbol && op_name == field.name.as_str()
@@ -440,14 +467,20 @@ fn resolve_trait_struct_literal_fields(
                             "operation record `{}` has no inherited requirement `{qualifier}::{}`",
                             literal.type_name, field.name
                         ))
-                        .with_source_span(field.name.source_span()));
+                        .with_source_span(field.name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConformanceMember,
+                        ));
                     }
                     (Some(_), Some(_)) => {
                         return Err(Diagnostic::error(format!(
                             "operation record `{}` requirement `{qualifier}::{}` is ambiguous",
                             literal.type_name, field.name
                         ))
-                        .with_source_span(field.name.source_span()));
+                        .with_source_span(field.name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConformanceMember,
+                        ));
                     }
                 }
             } else {
@@ -461,7 +494,10 @@ fn resolve_trait_struct_literal_fields(
                             "operation record `{}` field `{}` is ambiguous across inherited traits; qualify it with `DeclaringTrait::{}`",
                             literal.type_name, field.name, field.name
                         ))
-                        .with_source_span(field.name.source_span()));
+                        .with_source_span(field.name.source_span())
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidConformanceMember,
+                        ));
                     }
                     (None, _) => program
                         .symbols

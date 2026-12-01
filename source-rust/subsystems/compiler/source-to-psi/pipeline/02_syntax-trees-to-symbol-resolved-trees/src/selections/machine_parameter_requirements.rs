@@ -40,22 +40,27 @@ pub(crate) fn normalize_nominal_machine_parameter_requirements(
         else {
             continue;
         };
-        let exact = resolve_signature_free_requirement(program, requirement).map_err(|error| {
-        Diagnostic::error(match error {
-            SignatureFreeRequirementResolutionError::InvalidPath => format!(
-                "nominal machine parameter `{}` requirement `{rendered}` must name an exact `Trait::requirement`",
-                parameter.name
-            ),
-            SignatureFreeRequirementResolutionError::TraitNotUnique => format!(
-                "nominal machine parameter `{}` requirement `{rendered}` does not resolve to one exact trait",
-                parameter.name
-            ),
-            SignatureFreeRequirementResolutionError::RequirementNotUnique => format!(
-                "nominal machine parameter `{}` requirement `{rendered}` does not resolve to one exact trait requirement; signature-free references reject overloads",
-                parameter.name
-            ),
-        })
-    }).map_err(|diagnostic| vec![diagnostic])?;
+        let exact = resolve_signature_free_requirement(program, requirement)
+            .map_err(|error| {
+                Diagnostic::error(match error {
+                    SignatureFreeRequirementResolutionError::InvalidPath => format!(
+                        "nominal machine parameter `{}` requirement `{rendered}` must name an exact `Trait::requirement`",
+                        parameter.name
+                    ),
+                    SignatureFreeRequirementResolutionError::TraitNotUnique => format!(
+                        "nominal machine parameter `{}` requirement `{rendered}` does not resolve to one exact trait",
+                        parameter.name
+                    ),
+                    SignatureFreeRequirementResolutionError::RequirementNotUnique => format!(
+                        "nominal machine parameter `{}` requirement `{rendered}` does not resolve to one exact trait requirement; signature-free references reject overloads",
+                        parameter.name
+                    ),
+                })
+                .with_refusal_kind(
+                    diagnostics::ResolutionRefusalKind::InvalidRequirementReference,
+                )
+            })
+            .map_err(|diagnostic| vec![diagnostic])?;
         replacements.push((
             handle,
             exact.trait_definition.symbol,
@@ -159,6 +164,9 @@ pub(crate) fn normalize_trait_machine_requirement_arguments(
                             "trait machine requirement argument `{rendered}` {}",
                             requirement_resolution_reason(error)
                         ))
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::InvalidRequirementReference,
+                        )
                     })?
             };
             let handle = arena::Handle::from_parts(

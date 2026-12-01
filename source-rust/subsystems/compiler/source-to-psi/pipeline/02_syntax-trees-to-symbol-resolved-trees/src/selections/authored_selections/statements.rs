@@ -202,7 +202,8 @@ pub(super) fn existing_occurrence(
                 return Err(Diagnostic::error(format!(
                     "authored {kind:?} reclassification found an intrinsic selection for the same source token: at {source_span:?}, retained {:?} {intrinsic:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(),
                 ))
-                .with_source_span(source_span));
+                .with_source_span(source_span)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
             }
         };
         reconcile_copy_targets(program, source_span, kind, existing_target, target)?;
@@ -210,7 +211,8 @@ pub(super) fn existing_occurrence(
             return Err(Diagnostic::error(format!(
                 "authored {kind:?} reclassification found duplicate selections for the same source token: at {source_span:?}, earlier {retained:?}, repeated {:?} {:?}, candidate {target:?}, exposure {exposure:?}, partition {compiler_partition:?}", selection.occurrence_id(), selection.target(),
             ))
-            .with_source_span(source_span));
+            .with_source_span(source_span)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
         retained = Some(*selection);
     }
@@ -274,7 +276,8 @@ fn attach_statement_call_occurrence(
     else {
         return Err(Diagnostic::error(
             "authored call-selection site no longer identifies a statement",
-        ));
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
     };
     match (site, statement) {
         (AuthoredStatementCallSite::Statement { .. }, Statement::Call(call)) => {
@@ -292,14 +295,16 @@ fn attach_statement_call_occurrence(
             let Some(TransitionTarget::Named(target)) = target else {
                 return Err(Diagnostic::error(
                     "authored call-selection site no longer identifies a named transition",
-                ));
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
             };
             target.authored_call_selection = Some(occurrence);
         }
         _ => {
             return Err(Diagnostic::error(
                 "authored call-selection site changed kind during symbol resolution",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
     }
     Ok(())
@@ -334,12 +339,14 @@ pub(in crate::selections) fn finalize_normalized_static_operands(
         let original = candidates.next().copied().ok_or_else(|| {
             Diagnostic::error("normalized member has no attached static selection occurrence")
                 .with_source_span(operand.source)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
         })?;
         if candidates.next().is_some() {
             return Err(Diagnostic::error(
                 "normalized member has ambiguous attached static selection occurrences",
             )
-            .with_source_span(operand.source));
+            .with_source_span(operand.source)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
         match original.target() {
             Target::LateBound(LateBinding::CheckedStaticArgument) => program
@@ -353,13 +360,15 @@ pub(in crate::selections) fn finalize_normalized_static_operands(
                         "normalized static selection finalization failed: {reason:?}"
                     ))
                     .with_source_span(operand.source)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
                 })?,
             Target::Resolved(target) if target.selected_symbol() == operand.entry => {}
             _ => {
                 return Err(Diagnostic::error(
                     "normalized member conflicts with its original static selection",
                 )
-                .with_source_span(operand.source));
+                .with_source_span(operand.source)
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
             }
         }
     }
@@ -397,7 +406,8 @@ pub(crate) fn finalize_conformance_reference_selections(
             return Err(Diagnostic::error(
                 "explicit conformance realization remained unresolved after normalization",
             )
-            .with_source_span(source_span));
+            .with_source_span(source_span)
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         }
         let candidate = UnattachedCandidate {
             source_span,
@@ -589,7 +599,15 @@ pub(super) fn finalize_statement_static_argument_selections(
                     let target = match retained.target() {
                         crate::declaration_selection::AuthoredDeclarationSelectionTarget::Resolved(target) => CandidateTarget::Resolved(target.selected_symbol()),
                         crate::declaration_selection::AuthoredDeclarationSelectionTarget::LateBound(binding) => CandidateTarget::LateBound(binding),
-                        _ => return Err(Diagnostic::error("statement static input cannot reuse an intrinsic source selection").with_source_span(candidate.source_span)),
+                        _ => {
+                            return Err(Diagnostic::error(
+                                "statement static input cannot reuse an intrinsic source selection",
+                            )
+                            .with_source_span(candidate.source_span)
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                            ));
+                        }
                     };
                     reconcile_copy_targets(
                         program,
@@ -623,7 +641,8 @@ pub(super) fn finalize_statement_static_argument_selections(
                     return Err(Diagnostic::error(
                         "original statement static input has ambiguous source custody",
                     )
-                    .with_source_span(candidate.source_span));
+                    .with_source_span(candidate.source_span)
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
                 }
             };
             if let [StaticArgumentStep::Argument(position)] = path.as_slice() {
@@ -631,6 +650,9 @@ pub(super) fn finalize_statement_static_argument_selections(
                     .retain_top_level_static_argument_position(occurrence, *position)
                     .map_err(|error| {
                         Diagnostic::error(format!("static input position changed: {error:?}"))
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                            )
                     })?;
             }
             attachments.push((path, occurrence));
@@ -641,20 +663,25 @@ pub(super) fn finalize_statement_static_argument_selections(
         let Some(Statement::Call(source_call)) =
             program.construction_statements(statements).get(offset)
         else {
-            return Err(Diagnostic::error(
-                "static input attachments lost their statement call",
-            ));
+            return Err(
+                Diagnostic::error("static input attachments lost their statement call")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+            );
         };
         let mut arguments = source_call.machine_arguments.clone();
         for (path, occurrence) in attachments {
             let Some((StaticArgumentStep::Argument(position), tail)) = path.split_first() else {
-                return Err(Diagnostic::error(
-                    "statement input has no exact argument address",
-                ));
+                return Err(
+                    Diagnostic::error("statement input has no exact argument address")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        ),
+                );
             };
-            let argument = arguments
-                .get_mut(*position)
-                .ok_or_else(|| Diagnostic::error("statement input lost its exact argument"))?;
+            let argument = arguments.get_mut(*position).ok_or_else(|| {
+                Diagnostic::error("statement input lost its exact argument")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
+            })?;
             attach_static_argument(
                 &mut program.tables.bodies.expressions,
                 argument,
@@ -671,7 +698,8 @@ pub(super) fn finalize_statement_static_argument_selections(
         else {
             return Err(Diagnostic::error(
                 "original static-input site no longer identifies a statement call",
-            ));
+            )
+            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
         };
         call.machine_arguments = arguments;
         call.authored_static_argument_selections = occurrences.into_boxed_slice();

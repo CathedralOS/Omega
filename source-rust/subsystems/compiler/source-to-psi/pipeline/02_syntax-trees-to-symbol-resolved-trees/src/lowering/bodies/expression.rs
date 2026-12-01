@@ -75,7 +75,8 @@ pub(crate) mod match_dispatch {
             if !components.is_empty() && components.len() != captures.len() {
                 return Err(Diagnostic::error(
                     "match row has a different number of patterns and subjects",
-                ));
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::MatchPatternArityMismatch));
             }
             let outer = lowerer.expression_match_captures.len();
             let lowered = (|| {
@@ -156,6 +157,7 @@ pub(crate) mod match_dispatch {
             syntax_trees.expressions.match_subject(saved.capture).purpose,
             lowerer.expression_match_captures.iter().map(|binding| (binding.syntax_capture,binding.syntax_head)).collect::<Vec<_>>(),
         ))
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
     })?;
         Ok(
             expression_table(lowerer).insert(ExpressionNode::SavedSubject(TableSavedSubject {
@@ -464,7 +466,8 @@ fn lower_nonbinary_expression_node_into_table(
             {
                 return Err(Diagnostic::error(
                     "atomic expression result custody does not match its operation axis",
-                ));
+                )
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
             }
             let value = if matches!(
                 atomic.ordering,
@@ -608,7 +611,8 @@ fn lower_nonbinary_expression_node_into_table(
                 return Err(Diagnostic::error(format!(
                     "invalid float literal `{}`",
                     value.as_str(syntax_trees)
-                )));
+                ))
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidFloatLiteral));
             };
             Ok(expression_table(lowerer).insert(ExpressionNode::Float(value)))
         }
@@ -831,7 +835,8 @@ fn lower_applied_requirement_qualifier(
     else {
         return Err(Diagnostic::error(
             "an applied requirement call names a generic trait application before `::`",
-        ));
+        )
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidRequirementReference));
     };
     let mut path = Default::default();
     for member in base_name.as_str(syntax_trees).split("::") {
@@ -891,6 +896,9 @@ pub(crate) fn lower_static_machine_argument(
                             .ok_or_else(|| {
                                 Diagnostic::error(
                                     "qualified static member has no owning syntax record",
+                                )
+                                .with_refusal_kind(
+                                    diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
                                 )
                             })?;
                         let member = lower_static_machine_argument(lowerer, syntax_trees, source)?;

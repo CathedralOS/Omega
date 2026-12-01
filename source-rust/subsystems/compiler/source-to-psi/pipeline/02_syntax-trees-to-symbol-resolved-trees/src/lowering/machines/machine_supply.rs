@@ -83,13 +83,18 @@ pub(crate) fn require_catalog_signature(
                  via <Binding>;`"
             )
         };
-        return Err(Diagnostic::error(guidance).with_source_span(machine.name.source_span()));
+        return Err(Diagnostic::error(guidance)
+            .with_source_span(machine.name.source_span())
+            .with_refusal_kind(
+                diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration,
+            ));
     };
     let Some(entry) = syntax_trees.items.state_handles(machine.states).first() else {
         return Err(Diagnostic::error(format!(
             "`{name}` is a compiler-catalog signature without an entry signature"
         ))
-        .with_source_span(machine.name.source_span()));
+        .with_source_span(machine.name.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration));
     };
     let entry = syntax_trees.items.state(*entry);
     match family {
@@ -195,6 +200,7 @@ fn require_exact_ranking_view_row(
             declaration.result
         ))
         .with_source_span(machine.name.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration)
     };
     if !machine.type_parameters.is_empty() || !machine.lifetime_parameters.is_empty() {
         return Err(drift(
@@ -264,6 +270,7 @@ fn require_exact_semantic_row(
              declaration must match one catalog row exactly"
         ))
         .with_source_span(machine.name.source_span())
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration)
     };
     if !machine.type_parameters.is_empty() || !machine.lifetime_parameters.is_empty() {
         return Err(drift(
@@ -351,7 +358,9 @@ fn require_exact_byte_observation_row(
     let drift = || {
         Diagnostic::error(
         "the sealed byte-observation declaration requires one explicit input lifetime, one relevant shared byte-view input, a bool result, reaches none, crashes none and unconditional terminates, with no additional header or body",
-    ).with_source_span(machine.name.source_span())
+    )
+    .with_source_span(machine.name.source_span())
+    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration)
     };
     if !machine.is_public
         || !machine.bodyless
@@ -457,7 +466,11 @@ fn require_exact_atomic_fence_row(
         || entry.return_type.is_valid()
         || !valid_parameter
     {
-        return Err(Diagnostic::error("the sealed atomic fence declaration must be exactly `public machine fence(ordering: |fence_ordering|::FenceOrdering);` in `Atomic/atomic.omg`").with_source_span(machine.name.source_span()));
+        return Err(Diagnostic::error("the sealed atomic fence declaration must be exactly `public machine fence(ordering: |fence_ordering|::FenceOrdering);` in `Atomic/atomic.omg`")
+            .with_source_span(machine.name.source_span())
+            .with_refusal_kind(
+                diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration,
+            ));
     }
     Ok(())
 }
@@ -582,10 +595,12 @@ mod compiler_machine_tests {
         let mut lowerer = catalog_lowerer(&syntax, Arc::new(sources));
         let error = crate::lowering::machine::lower_machine_into(&mut lowerer, &syntax, machine)
             .unwrap_err();
-        assert!(
-            error.message.contains("is not a catalog value kind"),
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration.into()),
             "{error:?}"
         );
+        assert!(error.source_span.is_some(), "{error:?}");
     }
 
     fn resolved(
@@ -801,9 +816,13 @@ mod compiler_machine_tests {
         ] {
             let errors = resolved(text, path, origin).expect_err("no primitive supply");
             assert!(
-                errors
-                    .iter()
-                    .any(|error| error.message.contains("has no body")),
+                errors.iter().any(|error| {
+                    error.refusal_kind
+                        == Some(
+                            diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration
+                                .into(),
+                        )
+                }),
                 "{errors:?}"
             );
         }
@@ -868,9 +887,13 @@ mod compiler_machine_tests {
             let errors = resolved(text, path, origin)
                 .expect_err("source custody must not be inferred from the machine shape");
             assert!(
-                errors.iter().any(|error| error
-                    .message
-                    .contains("neither a boundary signature nor a compiler-catalog primitive")),
+                errors.iter().any(|error| {
+                    error.refusal_kind
+                        == Some(
+                            diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration
+                                .into(),
+                        )
+                }),
                 "unexpected errors: {errors:?}"
             );
         }
@@ -885,9 +908,14 @@ mod compiler_machine_tests {
         )
         .expect_err("a bodyless user declaration has no compiler supply");
         assert!(
-            errors
-                .iter()
-                .any(|error| error.message.contains("has no body"))
+            errors.iter().any(|error| {
+                error.refusal_kind
+                    == Some(
+                        diagnostics::ResolutionRefusalKind::InvalidCompilerMachineDeclaration
+                            .into(),
+                    )
+            }),
+            "{errors:?}"
         );
     }
 

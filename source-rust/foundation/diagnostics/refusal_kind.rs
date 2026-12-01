@@ -222,6 +222,36 @@ pub enum ResolutionRefusalKind {
     ConformanceArgumentCountMismatch,
     /// A refinement postcondition lacked a complete base trait application or unique base requirement.
     InvalidRefinementPostcondition,
+    /// A match row supplied a different number of patterns than subjects.
+    MatchPatternArityMismatch,
+    /// A float literal could not be parsed as a valid floating-point constant.
+    InvalidFloatLiteral,
+    /// A proposition declaration used a binder kind not permitted on propositions.
+    InvalidPropositionBinder,
+    /// A nested machine violated private-lexical rules or was called from outside its enclosing machine.
+    InvalidNestedMachine,
+    /// A bare bodyless or sealed compiler-catalog machine declaration failed catalog matching.
+    InvalidCompilerMachineDeclaration,
+    /// An outcome-specific `ensures` clause did not name a valid result sum or case on a top-level machine.
+    InvalidOutcomeEnsures,
+    /// A fixed array extent was not a nonnegative host-sized integer.
+    InvalidArrayExtent,
+    /// A machine `satisfies` target named an ordinary machine, a transparent refinement, or no exact requirement.
+    InvalidSatisfactionTarget,
+    /// A transparent refinement refined another refinement or appeared as a conformance target.
+    InvalidTraitRefinement,
+    /// A domain access policy appeared on a domain alias or resolved to zero or multiple implementations.
+    InvalidDomainAccessPolicy,
+    /// A domain establishment route was authored on an alias, failed resolution, or did not name the domain.
+    InvalidDomainEstablishmentRoute,
+    /// Two declarations bound the same fixed operator token for the same owner and operand shape.
+    DuplicateOperatorBinding,
+    /// A direct operator token binding named a semantic home owned by another package.
+    ForeignOperatorBinding,
+    /// A signature-free or applied requirement reference was invalid, overloaded, or unresolved.
+    InvalidRequirementReference,
+    /// A `reaches` clause named an unknown, unapplied, duplicate, or invalid boundary service.
+    InvalidServiceReach,
     /// An internal symbol-resolution table, continuation, or lowering invariant failed.
     ResolutionStateDefect,
 }
@@ -282,6 +312,25 @@ impl ResolutionRefusalKind {
                 "resolution:conformance_argument_count_mismatch"
             }
             Self::InvalidRefinementPostcondition => "resolution:invalid_refinement_postcondition",
+            Self::MatchPatternArityMismatch => "resolution:match_pattern_arity_mismatch",
+            Self::InvalidFloatLiteral => "resolution:invalid_float_literal",
+            Self::InvalidPropositionBinder => "resolution:invalid_proposition_binder",
+            Self::InvalidNestedMachine => "resolution:invalid_nested_machine",
+            Self::InvalidCompilerMachineDeclaration => {
+                "resolution:invalid_compiler_machine_declaration"
+            }
+            Self::InvalidOutcomeEnsures => "resolution:invalid_outcome_ensures",
+            Self::InvalidArrayExtent => "resolution:invalid_array_extent",
+            Self::InvalidSatisfactionTarget => "resolution:invalid_satisfaction_target",
+            Self::InvalidTraitRefinement => "resolution:invalid_trait_refinement",
+            Self::InvalidDomainAccessPolicy => "resolution:invalid_domain_access_policy",
+            Self::InvalidDomainEstablishmentRoute => {
+                "resolution:invalid_domain_establishment_route"
+            }
+            Self::DuplicateOperatorBinding => "resolution:duplicate_operator_binding",
+            Self::ForeignOperatorBinding => "resolution:foreign_operator_binding",
+            Self::InvalidRequirementReference => "resolution:invalid_requirement_reference",
+            Self::InvalidServiceReach => "resolution:invalid_service_reach",
             Self::ResolutionStateDefect => "resolution:resolution_state_defect",
         }
     }

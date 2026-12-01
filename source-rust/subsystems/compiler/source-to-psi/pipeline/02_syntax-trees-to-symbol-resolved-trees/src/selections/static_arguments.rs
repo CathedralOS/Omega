@@ -433,12 +433,16 @@ fn bind_argument(
         }
         if application.member.is_valid() {
             if active.contains(&application.member) {
-                return Err(Diagnostic::error("cyclic static member operand graph"));
+                return Err(Diagnostic::error("cyclic static member operand graph")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
             }
             let mut member = table
                 .static_member(application.member)
                 .ok_or_else(|| {
                     Diagnostic::error("static member lost its receiving expression table")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
                 })?
                 .clone();
             active.push(application.member);
@@ -454,6 +458,7 @@ fn bind_argument(
             active.pop();
             *table.static_member_mut(application.member).ok_or_else(|| {
                 Diagnostic::error("static member lost its receiving expression table")
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
             })? = member;
             result?;
         }
@@ -500,6 +505,9 @@ fn prepare_requirement_selections(
                 .static_member(application.member)
                 .ok_or_else(|| {
                     Diagnostic::error("static member lost its receiving expression table")
+                        .with_refusal_kind(
+                            diagnostics::ResolutionRefusalKind::ResolutionStateDefect,
+                        )
                 })?;
             path.extend_from_slice(&current.path);
         }
@@ -519,7 +527,9 @@ fn prepare_requirement_selections(
 }
 
 fn error(at: SourceSpan, message: &str) -> Diagnostic {
-    Diagnostic::error(message).with_source_span(at)
+    Diagnostic::error(message)
+        .with_source_span(at)
+        .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect)
 }
 
 #[cfg(test)]

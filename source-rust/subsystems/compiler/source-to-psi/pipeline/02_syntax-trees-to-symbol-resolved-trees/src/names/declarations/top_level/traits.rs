@@ -57,11 +57,14 @@ pub(in crate::names) fn assign_trait_symbols(
             base.symbol =
                 top_level_symbol_for_source(symbols, SymbolKind::Trait, &base.name);
             if refinement_symbols.contains(&base.symbol) {
-                diagnostics.push(Diagnostic::error(format!(
-                    "transparent refinement `{}` refines `{}`, which is itself a refinement; refine the nominal base directly",
-                    trait_name.as_str(),
-                    base.name.as_str(),
-                )));
+                diagnostics.push(
+                    Diagnostic::error(format!(
+                        "transparent refinement `{}` refines `{}`, which is itself a refinement; refine the nominal base directly",
+                        trait_name.as_str(),
+                        base.name.as_str(),
+                    ))
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidTraitRefinement),
+                );
             }
             assign_type_reference_argument_symbols_with_constraints(
                 symbols,
@@ -113,10 +116,13 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
             requirement.symbol =
                 top_level_symbol_for_source(symbols, SymbolKind::Trait, &requirement.name);
             if refinement_symbols.contains(&requirement.symbol) {
-                diagnostics.push(Diagnostic::error(format!(
-                    "trait requirement `{}` is a transparent refinement — refinements bound evidence, they are not conformance targets",
-                    requirement.name.as_str(),
-                )));
+                diagnostics.push(
+                    Diagnostic::error(format!(
+                        "trait requirement `{}` is a transparent refinement — refinements bound evidence, they are not conformance targets",
+                        requirement.name.as_str(),
+                    ))
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::InvalidTraitRefinement),
+                );
             }
             assign_type_reference_argument_symbols_with_constraints(
                 symbols,
