@@ -108,7 +108,16 @@ fn dylib_preserves_original_exports_and_rebases_under_its_own_segment_order() {
             })
             .unwrap();
         let text_offset = word(text_segment, 72 + 48) as usize;
-        super::validate_export_trie(bytes, emitted.image(), emitted.exports(), text_offset)
+        let shared_exports: Vec<image::SharedLibraryExport> = emitted
+            .exports()
+            .iter()
+            .map(|export| image::SharedLibraryExport {
+                symbol: export.symbol,
+                name: export.name.clone(),
+                ordinal: None,
+            })
+            .collect();
+        super::validate_export_trie(bytes, emitted.image(), &shared_exports, text_offset, 0)
             .expect("independent actual-tree replay");
         let signature = commands
             .iter()
@@ -180,4 +189,232 @@ fn dyld_segment_immediates_refuse_out_of_range_indices() {
     let (image, _) = image(target::NativeTarget::macos_arm64());
     assert!(crate::dyld_linking::imports::macho_bind_info_for_segment(&[], 16).is_err());
     assert!(crate::dyld_linking::rebases::macho_rebase_info_for_segment(&image, 16).is_err());
+}
+
+#[test]
+fn foreign_shared_library_exports_text_and_relocated_data_tables() {
+    use super::emit_macho_foreign_shared_library;
+    use arena::Handle;
+    use image::{
+        FinalImage, FinalImageMemory, FinalImageRelocation, FinalImageSection, FinalImageSymbol,
+        SharedLibraryExport,
+    };
+    use native_object::{RelocationKind, SymbolKind};
+
+    for target in [
+        target::NativeTarget::macos_arm64(),
+        target::NativeTarget::macos_x64(),
+    ] {
+        let (text, callback_size, get_factory_offset, get_factory_size) = match target.architecture
+        {
+            target::Architecture::X86_64 => (
+                vec![0xb8, 77, 0, 0, 0, 0xc3, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3],
+                6usize,
+                6usize,
+                8usize,
+            ),
+            target::Architecture::Aarch64 => (
+                vec![
+                    0xa0, 0x09, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6, 0x00, 0x00, 0x00, 0x90, 0x00,
+                    0x00, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6,
+                ],
+                8usize,
+                8usize,
+                12usize,
+            ),
+        };
+        let mut data = vec![0u8; 32];
+        data[8..16].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
+
+        let mut img = FinalImage::with_capacity(
+            target,
+            FinalImageMemory {
+                text,
+                data,
+                ..Default::default()
+            },
+            Handle::invalid(),
+            4,
+            0,
+            5,
+        );
+        let callback_sym = img.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "callback_fn".into(),
+            section: FinalImageSection::Text,
+            offset: 0,
+            size: callback_size,
+            kind: SymbolKind::Function,
+        });
+        let get_factory_sym = img.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "get_factory".into(),
+            section: FinalImageSection::Text,
+            offset: get_factory_offset,
+            size: get_factory_size,
+            kind: SymbolKind::Function,
+        });
+        let vtable_sym = img.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "vtable".into(),
+            section: FinalImageSection::Data,
+            offset: 0,
+            size: 16,
+            kind: SymbolKind::Object,
+        });
+        let factory_sym = img.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "factory_table".into(),
+            section: FinalImageSection::Data,
+            offset: 16,
+            size: 16,
+            kind: SymbolKind::Object,
+        });
+        img.symbol_table.entry_symbol = get_factory_sym;
+
+        img.relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 0,
+                symbol_handle: callback_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        img.relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 16,
+                symbol_handle: vtable_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        img.relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 24,
+                symbol_handle: callback_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        match target.architecture {
+            target::Architecture::X86_64 => {
+                img.relocation_table
+                    .relocations
+                    .insert(FinalImageRelocation {
+                        section: FinalImageSection::Text,
+                        offset: 9,
+                        symbol_handle: factory_sym,
+                        kind: RelocationKind::X86_64Relative32,
+                        addend: 0,
+                        byte_width: 4,
+                    });
+            }
+            target::Architecture::Aarch64 => {
+                img.relocation_table
+                    .relocations
+                    .insert(FinalImageRelocation {
+                        section: FinalImageSection::Text,
+                        offset: 8,
+                        symbol_handle: factory_sym,
+                        kind: RelocationKind::Aarch64Page21,
+                        addend: 0,
+                        byte_width: 4,
+                    });
+                img.relocation_table
+                    .relocations
+                    .insert(FinalImageRelocation {
+                        section: FinalImageSection::Text,
+                        offset: 12,
+                        symbol_handle: factory_sym,
+                        kind: RelocationKind::Aarch64PageOffset12,
+                        addend: 0,
+                        byte_width: 4,
+                    });
+            }
+        }
+
+        let emitted = emit_macho_foreign_shared_library(
+            img,
+            b"@rpath/libplugin.dylib".to_vec(),
+            vec![
+                SharedLibraryExport {
+                    symbol: get_factory_sym,
+                    name: b"_get_factory".to_vec(),
+                    ordinal: None,
+                },
+                SharedLibraryExport {
+                    symbol: factory_sym,
+                    name: b"_factory_table".to_vec(),
+                    ordinal: None,
+                },
+            ],
+        )
+        .expect("foreign Mach-O dylib emits and passes export-trie + rebase validation");
+        assert!(!emitted.contents().is_empty());
+    }
+}
+
+#[test]
+fn foreign_shared_library_rejects_bss_and_ordinal_exports() {
+    use super::emit_macho_foreign_shared_library;
+    use arena::Handle;
+    use image::{
+        FinalImage, FinalImageMemory, FinalImageSection, FinalImageSymbol, SharedLibraryExport,
+    };
+    use native_object::SymbolKind;
+
+    let mut img = FinalImage::with_capacity(
+        target::NativeTarget::macos_arm64(),
+        FinalImageMemory {
+            text: vec![0xc0, 0x03, 0x5f, 0xd6],
+            bss_size: 16,
+            bss_alignment: 8,
+            ..Default::default()
+        },
+        Handle::invalid(),
+        2,
+        0,
+        0,
+    );
+    let fn_sym = img.symbol_table.symbols.insert(FinalImageSymbol {
+        name: "f".into(),
+        section: FinalImageSection::Text,
+        offset: 0,
+        size: 4,
+        kind: SymbolKind::Function,
+    });
+    let bss_sym = img.symbol_table.symbols.insert(FinalImageSymbol {
+        name: "g".into(),
+        section: FinalImageSection::Bss,
+        offset: 0,
+        size: 16,
+        kind: SymbolKind::Object,
+    });
+
+    assert!(
+        emit_macho_foreign_shared_library(
+            img.clone(),
+            b"@rpath/libbad.dylib".to_vec(),
+            vec![SharedLibraryExport {
+                symbol: bss_sym,
+                name: b"_g".to_vec(),
+                ordinal: None,
+            }],
+        )
+        .is_err()
+    );
+    assert!(
+        emit_macho_foreign_shared_library(
+            img,
+            b"@rpath/libbad.dylib".to_vec(),
+            vec![SharedLibraryExport {
+                symbol: fn_sym,
+                name: b"_f".to_vec(),
+                ordinal: Some(1),
+            }],
+        )
+        .is_err()
+    );
 }

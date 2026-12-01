@@ -27,6 +27,8 @@ mod data_regions;
 
 mod executable_regions;
 
+mod exports;
+
 pub(crate) use executable_regions::{
     FNV_OFFSET, byte_report_fingerprint, digest_bytes, fingerprint_bytes,
 };
@@ -52,6 +54,7 @@ pub use executable_regions::{
     StateFootprintEvidenceDigest, place_executable_extent, place_executable_regions,
     validate_placed_executable_region_inventory,
 };
+pub use exports::{SharedLibraryExport, validate_shared_library_exports};
 pub use layout::FinalImageLayout;
 pub use memory::FinalImageMemory;
 pub use relocations::{FinalImageRelocation, FinalImageRelocationTable};

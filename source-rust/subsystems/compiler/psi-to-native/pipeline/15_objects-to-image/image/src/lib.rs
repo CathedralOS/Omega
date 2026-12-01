@@ -119,10 +119,10 @@ pub use final_image::{
     FinalImageSymbolHandle, FinalInitializedDataDigest, PlacedDataGapBytesDigest,
     PlacedDataRegionBytesDigest, PlacedDataRegionInventory, PlacedDataRegionInventoryDigest,
     PlacedExecutableGapBytesDigest, PlacedExecutableRegion, PlacedExecutableRegionBytesDigest,
-    PlacedExecutableRegionInventory, PlacedExecutableRegionInventoryDigest,
+    PlacedExecutableRegionInventory, PlacedExecutableRegionInventoryDigest, SharedLibraryExport,
     StateFootprintEvidenceDigest, final_image_symbol_digest, place_data_extent, place_data_regions,
     place_executable_extent, place_executable_regions, validate_placed_data_region_inventory,
-    validate_placed_executable_region_inventory,
+    validate_placed_executable_region_inventory, validate_shared_library_exports,
 };
 pub use output::{EmittedImageOutput, ExecutableImageOutput, emitted_direct_executable_output};
 pub use relocation_envelope::validate_final_text_relocation_envelope;

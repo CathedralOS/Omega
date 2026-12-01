@@ -6,7 +6,10 @@ and rejection.
 */
 
 use diagnostics::Diagnostic;
-use image::{FinalImage, FinalImageSection, FinalImageSymbolHandle};
+use image::{
+    FinalImage, FinalImageSection, FinalImageSymbolHandle, SharedLibraryExport,
+    validate_shared_library_exports,
+};
 use native_object::SymbolKind;
 
 use crate::bytes::{write_u16_at, write_u32_at};
@@ -93,6 +96,259 @@ pub fn emit_pe_shared_component(
             diagnostic,
         })),
     }
+}
+
+#[derive(Debug)]
+pub struct PeForeignSharedLibraryImage {
+    image: FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+    contents: Vec<u8>,
+    final_text_bytes: Vec<u8>,
+}
+
+impl PeForeignSharedLibraryImage {
+    pub const fn image(&self) -> &FinalImage {
+        &self.image
+    }
+    pub fn library_name(&self) -> &[u8] {
+        &self.library_name
+    }
+    pub fn exports(&self) -> &[SharedLibraryExport] {
+        &self.exports
+    }
+    pub fn final_text_bytes(&self) -> &[u8] {
+        &self.final_text_bytes
+    }
+    pub fn contents(&self) -> &[u8] {
+        &self.contents
+    }
+}
+
+#[derive(Debug)]
+pub struct PeForeignSharedLibraryEmissionError {
+    image: FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+    diagnostic: Diagnostic,
+}
+
+image::rejection_carrier!(
+    PeForeignSharedLibraryEmissionError;
+    image: FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+);
+
+pub fn emit_pe_foreign_shared_library(
+    image: FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+) -> Result<PeForeignSharedLibraryImage, Box<PeForeignSharedLibraryEmissionError>> {
+    if ![
+        target::NativeTarget::windows_x64(),
+        target::NativeTarget::windows_arm64(),
+    ]
+    .contains(&image.target)
+    {
+        return Err(foreign_failure(
+            image,
+            library_name,
+            exports,
+            "foreign shared library requires a Windows x86-64 or ARM64 PE container",
+        ));
+    }
+    if library_name.is_empty() || library_name.contains(&0) {
+        return Err(foreign_failure(
+            image,
+            library_name,
+            exports,
+            "foreign shared library name must be non-empty and NUL-free",
+        ));
+    }
+    if let Err(reason) = validate_shared_library_exports(&image, &exports, true) {
+        return Err(foreign_failure(image, library_name, exports, reason));
+    }
+    match emit_pe(
+        image.clone(),
+        3,
+        PeImageKind::ForeignSharedLibrary {
+            library_name: library_name.clone(),
+            exports: exports.clone(),
+        },
+    ) {
+        Ok(output) => Ok(PeForeignSharedLibraryImage {
+            image,
+            library_name,
+            exports,
+            contents: output.bytes,
+            final_text_bytes: output.final_text_bytes,
+        }),
+        Err(diagnostic) => Err(Box::new(PeForeignSharedLibraryEmissionError {
+            image,
+            library_name,
+            exports,
+            diagnostic,
+        })),
+    }
+}
+
+pub(crate) fn foreign_export_directory_bytes(
+    image: &FinalImage,
+    dll_name: &[u8],
+    exports: &[SharedLibraryExport],
+    directory_rva: u32,
+) -> Result<(Vec<u8>, Vec<(usize, u32)>), Diagnostic> {
+    if dll_name.is_empty() || dll_name.contains(&0) {
+        return Err(Diagnostic::error(
+            "foreign shared library name must be non-empty and NUL-free",
+        )
+        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+    }
+    validate_shared_library_exports(image, exports, true).map_err(|reason| {
+        Diagnostic::error(reason)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+    })?;
+
+    // Assign deterministic ordinals: explicit ordinals stay fixed; unnamed/named
+    // entries without an explicit ordinal fill sequentially from 1 upward.
+    let mut named_order: Vec<usize> = exports
+        .iter()
+        .enumerate()
+        .filter(|(_, export)| !export.name.is_empty())
+        .map(|(index, _)| index)
+        .collect();
+    named_order.sort_by(|&left, &right| exports[left].name.cmp(&exports[right].name));
+
+    let mut ordinals = vec![0u16; exports.len()];
+    for (index, export) in exports.iter().enumerate() {
+        if let Some(ordinal) = export.ordinal {
+            ordinals[index] = ordinal;
+        }
+    }
+    let mut next_ordinal: u16 = 1;
+    for &index in &named_order {
+        if ordinals[index] != 0 {
+            continue;
+        }
+        while ordinals.contains(&next_ordinal) {
+            next_ordinal = next_ordinal.checked_add(1).ok_or_else(|| {
+                Diagnostic::error("PE export ordinal space exhausted")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+            })?;
+        }
+        ordinals[index] = next_ordinal;
+        next_ordinal = next_ordinal.saturating_add(1);
+    }
+
+    let ordinal_base = *ordinals.iter().min().expect("exports is non-empty");
+    let max_ordinal = *ordinals.iter().max().expect("exports is non-empty");
+    let function_slots = usize::from(max_ordinal - ordinal_base) + 1;
+    let function_count = u32::try_from(function_slots).map_err(|_| {
+        Diagnostic::error("PE export function table overflows")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+    })?;
+    let name_count = u32::try_from(named_order.len()).map_err(|_| {
+        Diagnostic::error("PE export name table overflows")
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+    })?;
+
+    let functions_at = 40usize;
+    let names_at = functions_at + function_slots * 4;
+    let ordinals_at = names_at + named_order.len() * 4;
+    let strings_at = ordinals_at + named_order.len() * 2;
+    let mut bytes = Vec::with_capacity(strings_at + dll_name.len() + 1);
+    bytes.resize(strings_at, 0);
+
+    let mut name_offsets = Vec::with_capacity(named_order.len());
+    for &index in &named_order {
+        name_offsets.push(bytes.len());
+        bytes.extend_from_slice(&exports[index].name);
+        bytes.push(0);
+    }
+    let dll_name_at = bytes.len();
+    bytes.extend_from_slice(dll_name);
+    bytes.push(0);
+
+    let functions_rva = directory_rva_of(directory_rva, functions_at)?;
+    let names_rva = if named_order.is_empty() {
+        0
+    } else {
+        directory_rva_of(directory_rva, names_at)?
+    };
+    let ordinals_rva = if named_order.is_empty() {
+        0
+    } else {
+        directory_rva_of(directory_rva, ordinals_at)?
+    };
+    let dll_name_rva = directory_rva_of(directory_rva, dll_name_at)?;
+
+    write_u32_at(&mut bytes, 0, 0);
+    write_u32_at(&mut bytes, 4, 0);
+    write_u16_at(&mut bytes, 8, 0);
+    write_u16_at(&mut bytes, 10, 0);
+    write_u32_at(&mut bytes, 12, dll_name_rva);
+    write_u32_at(&mut bytes, 16, u32::from(ordinal_base));
+    write_u32_at(&mut bytes, 20, function_count);
+    write_u32_at(&mut bytes, 24, name_count);
+    write_u32_at(&mut bytes, 28, functions_rva);
+    write_u32_at(&mut bytes, 32, names_rva);
+    write_u32_at(&mut bytes, 36, ordinals_rva);
+
+    let mut data_patches = Vec::new();
+    for (index, export) in exports.iter().enumerate() {
+        let eat_slot = usize::from(ordinals[index] - ordinal_base);
+        let eat_offset = functions_at + eat_slot * 4;
+        let symbol = image.symbol_table.symbols.get(export.symbol);
+        let sym_offset = u32::try_from(symbol.offset).map_err(|_| {
+            Diagnostic::error("PE export offset exceeds a 32-bit RVA")
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+        })?;
+        match symbol.section {
+            FinalImageSection::Text => {
+                let rva = TEXT_RVA.checked_add(sym_offset).ok_or_else(|| {
+                    Diagnostic::error("PE text export RVA overflows")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed)
+                })?;
+                write_u32_at(&mut bytes, eat_offset, rva);
+            }
+            FinalImageSection::Data => {
+                data_patches.push((eat_offset, sym_offset));
+            }
+            FinalImageSection::Bss | FinalImageSection::None => {
+                return Err(Diagnostic::error(
+                    "PE export must reside in .text or initialized .data",
+                )
+                .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed));
+            }
+        }
+    }
+    for (sorted, &index) in named_order.iter().enumerate() {
+        let name_rva = directory_rva_of(directory_rva, name_offsets[sorted])?;
+        write_u32_at(&mut bytes, names_at + sorted * 4, name_rva);
+        write_u16_at(
+            &mut bytes,
+            ordinals_at + sorted * 2,
+            ordinals[index] - ordinal_base,
+        );
+    }
+    directory_rva_of(directory_rva, bytes.len())?;
+    Ok((bytes, data_patches))
+}
+
+fn foreign_failure(
+    image: FinalImage,
+    library_name: Vec<u8>,
+    exports: Vec<SharedLibraryExport>,
+    message: &str,
+) -> Box<PeForeignSharedLibraryEmissionError> {
+    Box::new(PeForeignSharedLibraryEmissionError {
+        image,
+        library_name,
+        exports,
+        diagnostic: Diagnostic::error(message)
+            .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
+    })
 }
 
 pub(crate) fn export_directory_bytes(
@@ -410,5 +666,373 @@ mod tests {
             FreeLibrary(module);
             Ok(value)
         }
+    }
+
+    fn plugin_descriptor_image(
+        target: target::NativeTarget,
+    ) -> (
+        FinalImage,
+        image::FinalImageSymbolHandle,
+        image::FinalImageSymbolHandle,
+        image::FinalImageSymbolHandle,
+    ) {
+        use image::FinalImageRelocation;
+        use native_object::RelocationKind;
+
+        let (text, callback_size, get_factory_offset, get_factory_size) = match target.architecture
+        {
+            target::Architecture::X86_64 => {
+                // callback_fn: mov eax, 77; ret (6 bytes)
+                // get_factory: lea rax, [rip + disp32]; ret (8 bytes; disp32 at offset 9, next rip at 13)
+                let bytes = vec![0xb8, 77, 0, 0, 0, 0xc3, 0x48, 0x8d, 0x05, 0, 0, 0, 0, 0xc3];
+                (bytes, 6usize, 6usize, 8usize)
+            }
+            target::Architecture::Aarch64 => {
+                // callback_fn: mov w0, #77; ret (8 bytes)
+                // get_factory: adrp x0, page; add x0, x0, pageoff; ret (12 bytes)
+                let bytes = vec![
+                    0xa0, 0x09, 0x80, 0x52, 0xc0, 0x03, 0x5f, 0xd6, 0x00, 0x00, 0x00, 0x90, 0x00,
+                    0x00, 0x00, 0x91, 0xc0, 0x03, 0x5f, 0xd6,
+                ];
+                (bytes, 8usize, 8usize, 12usize)
+            }
+        };
+        let mut data = vec![0u8; 32];
+        data[8..16].copy_from_slice(&0x1122_3344_5566_7788u64.to_le_bytes());
+
+        let mut image = FinalImage::with_capacity(
+            target,
+            image::FinalImageMemory {
+                text,
+                data,
+                ..Default::default()
+            },
+            Handle::invalid(),
+            4,
+            0,
+            5,
+        );
+        let callback_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "callback_fn".into(),
+            section: FinalImageSection::Text,
+            offset: 0,
+            size: callback_size,
+            kind: SymbolKind::Function,
+        });
+        let get_factory_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "get_factory".into(),
+            section: FinalImageSection::Text,
+            offset: get_factory_offset,
+            size: get_factory_size,
+            kind: SymbolKind::Function,
+        });
+        let vtable_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "vtable".into(),
+            section: FinalImageSection::Data,
+            offset: 0,
+            size: 16,
+            kind: SymbolKind::Object,
+        });
+        let factory_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "factory_table".into(),
+            section: FinalImageSection::Data,
+            offset: 16,
+            size: 16,
+            kind: SymbolKind::Object,
+        });
+        image.symbol_table.entry_symbol = get_factory_sym;
+
+        // .data -> .text: vtable[0] = callback_fn
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 0,
+                symbol_handle: callback_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        // .data -> .data: factory_table[0] = &vtable
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 16,
+                symbol_handle: vtable_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        // .data -> .text: factory_table[1] = callback_fn
+        image
+            .relocation_table
+            .relocations
+            .insert(FinalImageRelocation {
+                section: FinalImageSection::Data,
+                offset: 24,
+                symbol_handle: callback_sym,
+                kind: RelocationKind::Absolute64,
+                addend: 0,
+                byte_width: 8,
+            });
+        // .text -> .data: get_factory() returns &factory_table
+        match target.architecture {
+            target::Architecture::X86_64 => {
+                image
+                    .relocation_table
+                    .relocations
+                    .insert(FinalImageRelocation {
+                        section: FinalImageSection::Text,
+                        offset: 9,
+                        symbol_handle: factory_sym,
+                        kind: RelocationKind::X86_64Relative32,
+                        addend: 0,
+                        byte_width: 4,
+                    });
+            }
+            target::Architecture::Aarch64 => {
+                image
+                    .relocation_table
+                    .relocations
+                    .insert(FinalImageRelocation {
+                        section: FinalImageSection::Text,
+                        offset: 8,
+                        symbol_handle: factory_sym,
+                        kind: RelocationKind::Aarch64Page21,
+                        addend: 0,
+                        byte_width: 4,
+                    });
+                image
+                    .relocation_table
+                    .relocations
+                    .insert(FinalImageRelocation {
+                        section: FinalImageSection::Text,
+                        offset: 12,
+                        symbol_handle: factory_sym,
+                        kind: RelocationKind::Aarch64PageOffset12,
+                        addend: 0,
+                        byte_width: 4,
+                    });
+            }
+        }
+        (image, callback_sym, get_factory_sym, factory_sym)
+    }
+
+    #[test]
+    fn foreign_shared_library_exports_text_and_relocated_data_tables() {
+        use super::emit_pe_foreign_shared_library;
+        use image::SharedLibraryExport;
+
+        for target in [
+            target::NativeTarget::windows_x64(),
+            target::NativeTarget::windows_arm64(),
+        ] {
+            let (image, callback_sym, get_factory_sym, factory_sym) =
+                plugin_descriptor_image(target);
+            let exported = emit_pe_foreign_shared_library(
+                image,
+                b"plugin.dll".to_vec(),
+                vec![
+                    SharedLibraryExport {
+                        symbol: get_factory_sym,
+                        name: b"get_factory".to_vec(),
+                        ordinal: None,
+                    },
+                    SharedLibraryExport {
+                        symbol: factory_sym,
+                        name: b"factory_table".to_vec(),
+                        ordinal: None,
+                    },
+                    SharedLibraryExport {
+                        symbol: callback_sym,
+                        name: Vec::new(),
+                        ordinal: Some(7),
+                    },
+                ],
+            )
+            .expect("foreign PE DLL emits");
+            let bytes = exported.contents();
+            assert_eq!(&bytes[0..2], b"MZ");
+            assert!(
+                bytes
+                    .windows(b"plugin.dll\0".len())
+                    .any(|w| w == b"plugin.dll\0")
+            );
+            assert!(
+                bytes
+                    .windows(b"factory_table\0".len())
+                    .any(|w| w == b"factory_table\0")
+            );
+            assert!(
+                bytes
+                    .windows(b"get_factory\0".len())
+                    .any(|w| w == b"get_factory\0")
+            );
+            let pe = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
+            let reloc_dir_size = u32::from_le_bytes(
+                bytes[pe + 24 + 112 + 40 + 4..pe + 24 + 112 + 40 + 8]
+                    .try_into()
+                    .unwrap(),
+            );
+            assert!(
+                reloc_dir_size > 0,
+                "base relocations emitted for .data pointers"
+            );
+        }
+    }
+
+    #[cfg(all(windows, target_arch = "x86_64"))]
+    #[test]
+    fn loaded_foreign_dll_resolves_relocated_data_and_callbacks() {
+        use super::emit_pe_foreign_shared_library;
+        use image::SharedLibraryExport;
+
+        unsafe extern "system" {
+            fn LoadLibraryA(name: *const u8) -> *mut core::ffi::c_void;
+            fn GetProcAddress(
+                module: *mut core::ffi::c_void,
+                name: *const u8,
+            ) -> *mut core::ffi::c_void;
+            fn FreeLibrary(module: *mut core::ffi::c_void) -> i32;
+        }
+
+        let (image, callback_sym, get_factory_sym, factory_sym) =
+            plugin_descriptor_image(target::NativeTarget::windows_x64());
+        let exported = emit_pe_foreign_shared_library(
+            image,
+            b"plugin_test.dll".to_vec(),
+            vec![
+                SharedLibraryExport {
+                    symbol: get_factory_sym,
+                    name: b"get_factory".to_vec(),
+                    ordinal: None,
+                },
+                SharedLibraryExport {
+                    symbol: factory_sym,
+                    name: b"factory_table".to_vec(),
+                    ordinal: None,
+                },
+                SharedLibraryExport {
+                    symbol: callback_sym,
+                    name: Vec::new(),
+                    ordinal: Some(7),
+                },
+            ],
+        )
+        .expect("foreign PE DLL emits");
+        let path =
+            std::env::temp_dir().join(format!("omega_foreign_plugin_{}.dll", std::process::id()));
+        std::fs::write(&path, exported.contents()).unwrap();
+        let mut file = path.to_string_lossy().into_owned().into_bytes();
+        file.push(0);
+        unsafe {
+            let module = LoadLibraryA(file.as_ptr());
+            assert!(!module.is_null(), "LoadLibraryA failed");
+            let factory_ptr =
+                GetProcAddress(module, c"factory_table".as_ptr().cast()) as *const u64;
+            assert!(!factory_ptr.is_null(), "factory_table export missing");
+            let get_factory = GetProcAddress(module, c"get_factory".as_ptr().cast());
+            assert!(!get_factory.is_null(), "get_factory export missing");
+            let get_factory_fn: extern "C" fn() -> *const u64 = std::mem::transmute(get_factory);
+            assert_eq!(get_factory_fn(), factory_ptr);
+
+            let vtable_ptr = *factory_ptr as *const u64;
+            let direct_cb: extern "C" fn() -> u32 = std::mem::transmute(*factory_ptr.add(1));
+            assert_eq!(direct_cb(), 77);
+
+            let vtable_cb: extern "C" fn() -> u32 = std::mem::transmute(*vtable_ptr);
+            assert_eq!(vtable_cb(), 77);
+            assert_eq!(*vtable_ptr.add(1), 0x1122_3344_5566_7788);
+
+            let ord_cb_ptr = GetProcAddress(module, 7usize as *const u8);
+            assert!(!ord_cb_ptr.is_null(), "ordinal 7 export missing");
+            let ord_cb: extern "C" fn() -> u32 = std::mem::transmute(ord_cb_ptr);
+            assert_eq!(ord_cb(), 77);
+
+            FreeLibrary(module);
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn foreign_shared_library_rejects_bss_and_duplicate_exports() {
+        use super::emit_pe_foreign_shared_library;
+        use image::SharedLibraryExport;
+
+        let mut image = FinalImage::with_capacity(
+            target::NativeTarget::windows_x64(),
+            image::FinalImageMemory {
+                text: vec![0xc3],
+                bss_size: 16,
+                bss_alignment: 8,
+                ..Default::default()
+            },
+            Handle::invalid(),
+            2,
+            0,
+            0,
+        );
+        let fn_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "f".into(),
+            section: FinalImageSection::Text,
+            offset: 0,
+            size: 1,
+            kind: SymbolKind::Function,
+        });
+        let bss_sym = image.symbol_table.symbols.insert(FinalImageSymbol {
+            name: "g".into(),
+            section: FinalImageSection::Bss,
+            offset: 0,
+            size: 16,
+            kind: SymbolKind::Object,
+        });
+        image.symbol_table.entry_symbol = fn_sym;
+
+        assert!(
+            emit_pe_foreign_shared_library(
+                image.clone(),
+                b"bad.dll".to_vec(),
+                vec![SharedLibraryExport {
+                    symbol: bss_sym,
+                    name: b"g".to_vec(),
+                    ordinal: None,
+                }],
+            )
+            .is_err()
+        );
+        assert!(
+            emit_pe_foreign_shared_library(
+                image.clone(),
+                b"bad.dll".to_vec(),
+                vec![
+                    SharedLibraryExport {
+                        symbol: fn_sym,
+                        name: b"dup".to_vec(),
+                        ordinal: None,
+                    },
+                    SharedLibraryExport {
+                        symbol: fn_sym,
+                        name: b"dup".to_vec(),
+                        ordinal: None,
+                    },
+                ],
+            )
+            .is_err()
+        );
+        assert!(
+            emit_pe_foreign_shared_library(
+                image,
+                b"bad.dll".to_vec(),
+                vec![SharedLibraryExport {
+                    symbol: fn_sym,
+                    name: Vec::new(),
+                    ordinal: Some(0),
+                }],
+            )
+            .is_err()
+        );
     }
 }

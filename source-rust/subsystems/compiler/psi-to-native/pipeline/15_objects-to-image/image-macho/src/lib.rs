@@ -46,8 +46,9 @@ use image::{
 
 mod shared_component;
 pub use shared_component::{
-    MachoComponentExport, MachoSharedComponentEmissionError, MachoSharedComponentImage,
-    emit_macho_shared_component,
+    MachoComponentExport, MachoForeignSharedLibraryEmissionError, MachoForeignSharedLibraryImage,
+    MachoSharedComponentEmissionError, MachoSharedComponentImage,
+    emit_macho_foreign_shared_library, emit_macho_shared_component,
 };
 mod code_signature;
 pub use code_signature::code_signature_identifier;
@@ -177,7 +178,7 @@ fn emit_macho_container_contents(
     code_signature_identifier: &str,
     isa: MachoIsa,
     identity: Option<&dyld_linking::load_commands::MachoDylib>,
-    exports: &[MachoComponentExport],
+    exports: &[image::SharedLibraryExport],
 ) -> Result<MachoContainerContents, Diagnostic> {
     if identity.is_some() != !exports.is_empty() {
         return Err(Diagnostic::error(
@@ -218,7 +219,8 @@ fn emit_macho_container_contents(
         0,
         0,
     );
-    let export_bytes = shared_component::export_trie(&image, exports, plan.text_offset)?;
+    let export_bytes =
+        shared_component::export_trie(&image, exports, plan.text_offset, plan.data_offset)?;
     let initial_layout = plan.final_image_layout();
     let (symtab_bytes, strtab_bytes, nsyms) = if identity.is_none() {
         build_macho_symtab(&image, &initial_layout)
@@ -227,6 +229,7 @@ fn emit_macho_container_contents(
     };
     if identity.is_some() || nsyms > 0 {
         let text_offset = plan.text_offset;
+        let data_offset = plan.data_offset;
         plan = file_layout::plan::plan_macho_container(
             &image,
             import_thunks.len(),
@@ -240,7 +243,10 @@ fn emit_macho_container_contents(
             symtab_bytes.len(),
             strtab_bytes.len(),
         );
-        if plan.text_offset != text_offset || plan.data_segment_index != data_segment {
+        if plan.text_offset != text_offset
+            || plan.data_offset != data_offset
+            || plan.data_segment_index != data_segment
+        {
             return Err(Diagnostic::error(
                 "Mach-O linkedit layout changed its admitted segment geometry",
             )
@@ -390,7 +396,13 @@ fn emit_macho_container_contents(
             data_segment.unwrap_or(0),
         )?;
         if identity.is_some() {
-            shared_component::validate_export_trie(&bytes, &image, exports, plan.text_offset)?;
+            shared_component::validate_export_trie(
+                &bytes,
+                &image,
+                exports,
+                plan.text_offset,
+                plan.data_offset,
+            )?;
         }
     }
 
