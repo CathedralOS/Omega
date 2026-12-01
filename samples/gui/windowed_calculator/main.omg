@@ -171,7 +171,8 @@ machine run_calculator(main: @mutable Main) reaches
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
+blocks? terminates? {
     // "#32770\0" -- the predefined dialog class. The earlier window samples
     // used "STATIC\0", but that is a control class and does not behave like a
     // real top-level app window in practice.
@@ -216,237 +217,237 @@ machine run_calculator(main: @mutable Main) reaches
     // WS_VISIBLE|WS_OVERLAPPEDWINDOW; client is approximately 512x512.
     let mutable window: |macos_gui|::Window = Gui::window_create(main.cls, main.title, 0x10cf0000, 160, 120, 528, 551);
     main.hwnd = window.window;
-    transition main.hwnd > 0 { true -> dc(main, window), _ -> bad(main, window) }
+    transition main.hwnd > 0 { true -> blocks? dc(main, window), _ -> bad(main, window) }
 
-    machine dc(main: @mutable Main, window: |macos_gui|::Window) {
+    machine dc(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.hdc = Gui::get_dc(@window, main.hwnd);
-        transition main.hdc > 0 { true -> frame_loop(main, window), _ -> bad(main, window) }
+        transition main.hdc > 0 { true -> blocks? frame_loop(main, window), _ -> bad(main, window) }
     }
 
     machine frame_loop(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
-        transition main.frame < 16384 { true -> pump_init(main, window), _ -> wrap_frame(main, window) }
+    blocks? terminates? {
+        transition main.frame < 16384 { true -> blocks? pump_init(main, window), _ -> blocks? wrap_frame(main, window) }
     }
     machine wrap_frame(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    { main.frame = 0; transition { _ -> pump_init(main, window) } }
+    blocks? terminates? { main.frame = 0; transition { _ -> blocks? pump_init(main, window) } }
 
     // Drain at most 16 messages so the title bar, move loop, and close button stay alive.
     machine pump_init(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    { main.pumped = 0; transition { _ -> pump_loop(main, window) } }
+    blocks? terminates? { main.pumped = 0; transition { _ -> blocks? pump_loop(main, window) } }
     machine pump_loop(main: @mutable Main, mutable window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.have = Gui::msg_peek(@mutable window, main.message);
-        transition main.have > 0 { true -> pump_check_close(main, window), _ -> liveness(main, window) }
+        transition main.have > 0 { true -> blocks? pump_check_close(main, window), _ -> blocks? liveness(main, window) }
     }
-    machine pump_check_close(main: @mutable Main, window: |macos_gui|::Window) {
+    machine pump_check_close(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.msg_code = main.message[1] % 65536;
-        transition main.msg_code == 16 { true -> quit_self(main, window), _ -> pump_check_xdown(main, window) }
+        transition main.msg_code == 16 { true -> quit_self(main, window), _ -> blocks? pump_check_xdown(main, window) }
     }
     // The X button arrives as posted WM_NCLBUTTONDOWN (161) with wParam
     // HTCLOSE (20) -- the #32770 dialog proc never turns it into a close, so
     // the pump does. Other non-client presses (caption drag) dispatch normally.
-    machine pump_check_xdown(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.msg_code == 161 { true -> pump_check_xhit(main, window), _ -> pump_check_syscommand(main, window) }
+    machine pump_check_xdown(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.msg_code == 161 { true -> blocks? pump_check_xhit(main, window), _ -> blocks? pump_check_syscommand(main, window) }
     }
-    machine pump_check_xhit(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.message[2] == 20 { true -> quit_self(main, window), _ -> pump_handle(main, window) }
+    machine pump_check_xhit(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.message[2] == 20 { true -> quit_self(main, window), _ -> blocks? pump_handle(main, window) }
     }
-    machine pump_check_syscommand(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.msg_code == 274 { true -> pump_check_sysclose(main, window), _ -> pump_handle(main, window) }
+    machine pump_check_syscommand(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.msg_code == 274 { true -> blocks? pump_check_sysclose(main, window), _ -> blocks? pump_handle(main, window) }
     }
-    machine pump_check_sysclose(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.message[2] >= 61536 && main.message[2] < 61552 { true -> quit_self(main, window), _ -> pump_handle(main, window) }
+    machine pump_check_sysclose(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.message[2] >= 61536 && main.message[2] < 61552 { true -> quit_self(main, window), _ -> blocks? pump_handle(main, window) }
     }
     machine pump_handle(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.translated = Gui::msg_translate(@window, main.message);
         main.dispatched = Gui::msg_dispatch(@window, main.message);
-        transition main.pumped < 16 { true -> pump_next(main, window), _ -> liveness(main, window) }
+        transition main.pumped < 16 { true -> blocks? pump_next(main, window), _ -> blocks? liveness(main, window) }
     }
     machine pump_next(main: @mutable Main, window: |macos_gui|::Window)
     requires main.pumped < 16
-    {
+    blocks? terminates? {
         main.pumped = main.pumped + 1;
-        transition { _ -> pump_loop(main, window) }
+        transition { _ -> blocks? pump_loop(main, window) }
     }
 
     machine liveness(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.alive = Gui::is_window(@window, main.hwnd);
-        transition main.alive > 0 { true -> focus_check(main, window), _ -> closed(main, window) }
+        transition main.alive > 0 { true -> blocks? focus_check(main, window), _ -> closed(main, window) }
     }
 
     // Key-state polling is global: without this gate, typing digits (or ESC --
     // even the Ctrl+Shift+Esc chord) in ANY app would drive this calculator.
     machine focus_check(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.fw = Gui::foreground_window(@window);
-        transition main.fw == main.hwnd { true -> input_escape(main, window), _ -> render_prepare(main, window) }
+        transition main.fw == main.hwnd { true -> blocks? input_escape(main, window), _ -> blocks? render_prepare(main, window) }
     }
 
     // Input is deliberately serialized: one accepted key per frame, with a
     // short repeat cooldown. This makes held keys visible but controlled.
-    machine input_escape(main: @mutable Main, window: |macos_gui|::Window) {
+    machine input_escape(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x1b);
-        transition main.key > 0 { true -> quit_self(main, window), _ -> input_cooldown(main, window) }
+        transition main.key > 0 { true -> quit_self(main, window), _ -> blocks? input_cooldown(main, window) }
     }
-    machine input_cooldown(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.cooldown > 0 { true -> input_cooldown_step(main, window), _ -> input_clear_key(main, window) }
+    machine input_cooldown(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.cooldown > 0 { true -> blocks? input_cooldown_step(main, window), _ -> blocks? input_clear_key(main, window) }
     }
-    machine input_cooldown_step(main: @mutable Main, window: |macos_gui|::Window) {
+    machine input_cooldown_step(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.cooldown = main.cooldown - 1;
-        transition { _ -> render_prepare(main, window) }
+        transition { _ -> blocks? render_prepare(main, window) }
     }
-    machine input_clear_key(main: @mutable Main, window: |macos_gui|::Window) {
+    machine input_clear_key(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.last_key = 31;
-        transition { _ -> poll_clear(main, window) }
+        transition { _ -> blocks? poll_clear(main, window) }
     }
-    machine poll_clear(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_clear(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x43);
-        transition main.key > 0 { true -> hit_clear(main, window), _ -> poll_backspace(main, window) }
+        transition main.key > 0 { true -> blocks? hit_clear(main, window), _ -> blocks? poll_backspace(main, window) }
     }
-    machine poll_backspace(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_backspace(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x08);
-        transition main.key > 0 { true -> hit_backspace(main, window), _ -> poll_enter(main, window) }
+        transition main.key > 0 { true -> blocks? hit_backspace(main, window), _ -> blocks? poll_enter(main, window) }
     }
-    machine poll_enter(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_enter(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x0d);
-        transition main.key > 0 { true -> hit_equals(main, window), _ -> poll_equals_key(main, window) }
+        transition main.key > 0 { true -> blocks? hit_equals(main, window), _ -> blocks? poll_equals_key(main, window) }
     }
-    machine poll_equals_key(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_equals_key(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0xbb);
-        transition main.key > 0 { true -> hit_equals(main, window), _ -> poll_plus(main, window) }
+        transition main.key > 0 { true -> blocks? hit_equals(main, window), _ -> blocks? poll_plus(main, window) }
     }
-    machine poll_plus(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_plus(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x6b);
-        transition main.key > 0 { true -> hit_plus(main, window), _ -> poll_minus(main, window) }
+        transition main.key > 0 { true -> blocks? hit_plus(main, window), _ -> blocks? poll_minus(main, window) }
     }
-    machine poll_minus(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_minus(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x6d);
-        transition main.key > 0 { true -> hit_minus(main, window), _ -> poll_multiply(main, window) }
+        transition main.key > 0 { true -> blocks? hit_minus(main, window), _ -> blocks? poll_multiply(main, window) }
     }
-    machine poll_multiply(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_multiply(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x6a);
-        transition main.key > 0 { true -> hit_multiply(main, window), _ -> poll_divide(main, window) }
+        transition main.key > 0 { true -> blocks? hit_multiply(main, window), _ -> blocks? poll_divide(main, window) }
     }
-    machine poll_divide(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_divide(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x6f);
-        transition main.key > 0 { true -> hit_divide(main, window), _ -> poll_sign(main, window) }
+        transition main.key > 0 { true -> blocks? hit_divide(main, window), _ -> blocks? poll_sign(main, window) }
     }
-    machine poll_sign(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_sign(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x53);
-        transition main.key > 0 { true -> hit_sign(main, window), _ -> poll_memory_add(main, window) }
+        transition main.key > 0 { true -> blocks? hit_sign(main, window), _ -> blocks? poll_memory_add(main, window) }
     }
-    machine poll_memory_add(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_memory_add(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x4d);
-        transition main.key > 0 { true -> hit_memory_add(main, window), _ -> poll_memory_recall(main, window) }
+        transition main.key > 0 { true -> blocks? hit_memory_add(main, window), _ -> blocks? poll_memory_recall(main, window) }
     }
-    machine poll_memory_recall(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_memory_recall(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x52);
-        transition main.key > 0 { true -> hit_memory_recall(main, window), _ -> poll_digit0(main, window) }
+        transition main.key > 0 { true -> blocks? hit_memory_recall(main, window), _ -> blocks? poll_digit0(main, window) }
     }
-    machine poll_digit0(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit0(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x30);
-        transition main.key > 0 { true -> hit_digit0(main, window), _ -> poll_digit1(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit0(main, window), _ -> blocks? poll_digit1(main, window) }
     }
-    machine poll_digit1(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x31);
-        transition main.key > 0 { true -> hit_digit1(main, window), _ -> poll_digit2(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit1(main, window), _ -> blocks? poll_digit2(main, window) }
     }
-    machine poll_digit2(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x32);
-        transition main.key > 0 { true -> hit_digit2(main, window), _ -> poll_digit3(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit2(main, window), _ -> blocks? poll_digit3(main, window) }
     }
-    machine poll_digit3(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit3(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x33);
-        transition main.key > 0 { true -> hit_digit3(main, window), _ -> poll_digit4(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit3(main, window), _ -> blocks? poll_digit4(main, window) }
     }
-    machine poll_digit4(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit4(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x34);
-        transition main.key > 0 { true -> hit_digit4(main, window), _ -> poll_digit5(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit4(main, window), _ -> blocks? poll_digit5(main, window) }
     }
-    machine poll_digit5(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit5(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x35);
-        transition main.key > 0 { true -> hit_digit5(main, window), _ -> poll_digit6(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit5(main, window), _ -> blocks? poll_digit6(main, window) }
     }
-    machine poll_digit6(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit6(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x36);
-        transition main.key > 0 { true -> hit_digit6(main, window), _ -> poll_digit7(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit6(main, window), _ -> blocks? poll_digit7(main, window) }
     }
-    machine poll_digit7(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit7(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x37);
-        transition main.key > 0 { true -> hit_digit7(main, window), _ -> poll_digit8(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit7(main, window), _ -> blocks? poll_digit8(main, window) }
     }
-    machine poll_digit8(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit8(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x38);
-        transition main.key > 0 { true -> hit_digit8(main, window), _ -> poll_digit9(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit8(main, window), _ -> blocks? poll_digit9(main, window) }
     }
-    machine poll_digit9(main: @mutable Main, window: |macos_gui|::Window) {
+    machine poll_digit9(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.key = Input::key_state(0x39);
-        transition main.key > 0 { true -> hit_digit9(main, window), _ -> render_prepare(main, window) }
+        transition main.key > 0 { true -> blocks? hit_digit9(main, window), _ -> blocks? render_prepare(main, window) }
     }
 
-    machine hit_digit0(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 0, 0); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit1(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 1, 1); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit2(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 2, 2); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit3(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 3, 3); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit4(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 4, 4); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit5(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 5, 5); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit6(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 6, 6); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit7(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 7, 7); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit8(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 8, 8); transition { _ -> render_prepare(main, window) } }
-    machine hit_digit9(main: @mutable Main, window: |macos_gui|::Window) { accept_digit(main, 9, 9); transition { _ -> render_prepare(main, window) } }
-    machine hit_plus(main: @mutable Main, window: |macos_gui|::Window) { accept_operator(main, 1, 11); transition { _ -> render_prepare(main, window) } }
-    machine hit_minus(main: @mutable Main, window: |macos_gui|::Window) { accept_operator(main, 2, 12); transition { _ -> render_prepare(main, window) } }
-    machine hit_multiply(main: @mutable Main, window: |macos_gui|::Window) { accept_operator(main, 3, 13); transition { _ -> render_prepare(main, window) } }
-    machine hit_divide(main: @mutable Main, window: |macos_gui|::Window) { accept_operator(main, 4, 14); transition { _ -> render_prepare(main, window) } }
-    machine hit_equals(main: @mutable Main, window: |macos_gui|::Window) { accept_equals(main); transition { _ -> render_prepare(main, window) } }
-    machine hit_clear(main: @mutable Main, window: |macos_gui|::Window) { clear_all(main, 22); transition { _ -> render_prepare(main, window) } }
-    machine hit_backspace(main: @mutable Main, window: |macos_gui|::Window) { backspace(main); transition { _ -> render_prepare(main, window) } }
-    machine hit_sign(main: @mutable Main, window: |macos_gui|::Window) { toggle_sign(main); transition { _ -> render_prepare(main, window) } }
-    machine hit_memory_add(main: @mutable Main, window: |macos_gui|::Window) { memory_add(main); transition { _ -> render_prepare(main, window) } }
-    machine hit_memory_recall(main: @mutable Main, window: |macos_gui|::Window) { memory_recall(main); transition { _ -> render_prepare(main, window) } }
+    machine hit_digit0(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 0, 0); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_digit1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 1, 1); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_digit2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 2, 2); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_digit3(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 3, 3); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_digit4(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 4, 4); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_digit5(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 5, 5); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_digit6(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 6, 6); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_digit7(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 7, 7); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_digit8(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 8, 8); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_digit9(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_digit(main, 9, 9); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_plus(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_operator(main, 1, 11); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_minus(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_operator(main, 2, 12); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_multiply(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_operator(main, 3, 13); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_divide(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_operator(main, 4, 14); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_equals(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { accept_equals(main); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_clear(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { clear_all(main, 22); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_backspace(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { backspace(main); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_sign(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { toggle_sign(main); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_memory_add(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { memory_add(main); transition { _ -> blocks? render_prepare(main, window) } }
+    machine hit_memory_recall(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { memory_recall(main); transition { _ -> blocks? render_prepare(main, window) } }
 
     // Turn the current display value into sign + four decimal digits before
     // the framebuffer loop reads it.
     machine render_prepare(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
-        transition main.typing > 0 { true -> prepare_current(main, window), _ -> prepare_accumulator(main, window) }
+    blocks? terminates? {
+        transition main.typing > 0 { true -> blocks? prepare_current(main, window), _ -> blocks? prepare_accumulator(main, window) }
     }
-    machine prepare_current(main: @mutable Main, window: |macos_gui|::Window) {
+    machine prepare_current(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.display_value = main.current;
-        transition { _ -> prepare_sign(main, window) }
+        transition { _ -> blocks? prepare_sign(main, window) }
     }
-    machine prepare_accumulator(main: @mutable Main, window: |macos_gui|::Window) {
+    machine prepare_accumulator(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.display_value = main.accumulator;
-        transition { _ -> prepare_sign(main, window) }
+        transition { _ -> blocks? prepare_sign(main, window) }
     }
     machine prepare_sign(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
-        transition main.display_value < 0 { true -> prepare_negative(main, window), _ -> prepare_positive(main, window) }
+    blocks? terminates? {
+        transition main.display_value < 0 { true -> blocks? prepare_negative(main, window), _ -> blocks? prepare_positive(main, window) }
     }
-    machine prepare_negative(main: @mutable Main, window: |macos_gui|::Window) {
+    machine prepare_negative(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.sign = 1;
         main.display_work = 0 - main.display_value;
-        transition { _ -> prepare_digits(main, window) }
+        transition { _ -> blocks? prepare_digits(main, window) }
     }
-    machine prepare_positive(main: @mutable Main, window: |macos_gui|::Window) {
+    machine prepare_positive(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.sign = 0;
         main.display_work = main.display_value;
-        transition { _ -> prepare_digits(main, window) }
+        transition { _ -> blocks? prepare_digits(main, window) }
     }
     machine prepare_digits(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.display_work = main.display_work % 10000;
         main.digit0 = main.display_work % 10;
         main.display_work = main.display_work / 10;
@@ -456,476 +457,476 @@ machine run_calculator(main: @mutable Main) reaches
         main.display_work = main.display_work / 10;
         main.digit3 = main.display_work % 10;
         main.i = 0;
-        transition { _ -> fill_loop(main, window) }
+        transition { _ -> blocks? fill_loop(main, window) }
     }
 
     machine fill_loop(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
-        transition main.i >= 0 && main.i < 4096 { true -> fill_cell(main, window), _ -> present(main, window) }
+    blocks? terminates? {
+        transition main.i >= 0 && main.i < 4096 { true -> blocks? fill_cell(main, window), _ -> blocks? present(main, window) }
     }
-    machine fill_cell(main: @mutable Main, window: |macos_gui|::Window) {
+    machine fill_cell(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.row = |math|::min_i32(|math|::max_i32(main.i / 64, 0), 63);
         main.col = |math|::min_i32(|math|::max_i32(main.i % 64, 0), 63);
         main.px = 0x141e28 + ((main.frame % 32) * 1024);
-        transition main.row < 16 { true -> display_pixel(main, window), _ -> keypad_region(main, window) }
+        transition main.row < 16 { true -> blocks? display_pixel(main, window), _ -> blocks? keypad_region(main, window) }
     }
-    machine display_pixel(main: @mutable Main, window: |macos_gui|::Window) {
+    machine display_pixel(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.px = 0x070a0d;
         transition main.row >= 2 && main.row < 13 && main.col >= 28 && main.col < 60 {
-            true -> display_digit_slot(main, window),
-            _ -> display_sign(main, window)
+            true -> blocks? display_digit_slot(main, window),
+            _ -> blocks? display_sign(main, window)
         }
     }
-    machine display_sign(main: @mutable Main, window: |macos_gui|::Window) {
+    machine display_sign(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.sign > 0 && main.row == 8 && main.col >= 20 && main.col <= 25 {
-            true -> display_mark(main, window),
-            _ -> display_error(main, window)
+            true -> blocks? display_mark(main, window),
+            _ -> blocks? display_error(main, window)
         }
     }
-    machine display_error(main: @mutable Main, window: |macos_gui|::Window) {
+    machine display_error(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.error > 0 && main.row >= 4 && main.row <= 10 && main.col >= 6 && main.col <= 14 {
-            true -> display_mark(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? display_mark(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
     machine display_mark(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.px = 0xffbb40;
-        transition { _ -> write_pixel_guard(main, window) }
+        transition { _ -> blocks? write_pixel_guard(main, window) }
     }
     machine display_digit_slot(main: @mutable Main, window: |macos_gui|::Window)
     requires main.row >= 2 && main.row < 13 && main.col >= 28 && main.col < 60
-    {
+    blocks? terminates? {
         main.local_x = (main.col - 28) % 8;
         main.local_y = main.row - 2;
-        transition main.col < 36 { true -> use_digit3(main, window), _ -> display_digit_slot1(main, window) }
+        transition main.col < 36 { true -> blocks? use_digit3(main, window), _ -> blocks? display_digit_slot1(main, window) }
     }
-    machine display_digit_slot1(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.col < 44 { true -> use_digit2(main, window), _ -> display_digit_slot2(main, window) }
+    machine display_digit_slot1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.col < 44 { true -> blocks? use_digit2(main, window), _ -> blocks? display_digit_slot2(main, window) }
     }
-    machine display_digit_slot2(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.col < 52 { true -> use_digit1(main, window), _ -> use_digit0(main, window) }
+    machine display_digit_slot2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.col < 52 { true -> blocks? use_digit1(main, window), _ -> blocks? use_digit0(main, window) }
     }
-    machine use_digit3(main: @mutable Main, window: |macos_gui|::Window) { main.draw_digit = main.digit3; transition { _ -> segment_a(main, window) } }
-    machine use_digit2(main: @mutable Main, window: |macos_gui|::Window) { main.draw_digit = main.digit2; transition { _ -> segment_a(main, window) } }
-    machine use_digit1(main: @mutable Main, window: |macos_gui|::Window) { main.draw_digit = main.digit1; transition { _ -> segment_a(main, window) } }
-    machine use_digit0(main: @mutable Main, window: |macos_gui|::Window) { main.draw_digit = main.digit0; transition { _ -> segment_a(main, window) } }
+    machine use_digit3(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.draw_digit = main.digit3; transition { _ -> blocks? segment_a(main, window) } }
+    machine use_digit2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.draw_digit = main.digit2; transition { _ -> blocks? segment_a(main, window) } }
+    machine use_digit1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.draw_digit = main.digit1; transition { _ -> blocks? segment_a(main, window) } }
+    machine use_digit0(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.draw_digit = main.digit0; transition { _ -> blocks? segment_a(main, window) } }
 
     machine segment_a(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         transition main.local_y == 0 && main.local_x >= 2 && main.local_x <= 5 {
-            true -> segment_set_a(main, window),
-            _ -> segment_b(main, window)
+            true -> blocks? segment_set_a(main, window),
+            _ -> blocks? segment_b(main, window)
         }
     }
-    machine segment_set_a(main: @mutable Main, window: |macos_gui|::Window) { main.segment = 0; transition { _ -> segment_apply(main, window) } }
-    machine segment_b(main: @mutable Main, window: |macos_gui|::Window) {
+    machine segment_set_a(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.segment = 0; transition { _ -> blocks? segment_apply(main, window) } }
+    machine segment_b(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_x == 6 && main.local_y >= 1 && main.local_y <= 4 {
-            true -> segment_set_b(main, window),
-            _ -> segment_c(main, window)
+            true -> blocks? segment_set_b(main, window),
+            _ -> blocks? segment_c(main, window)
         }
     }
-    machine segment_set_b(main: @mutable Main, window: |macos_gui|::Window) { main.segment = 1; transition { _ -> segment_apply(main, window) } }
-    machine segment_c(main: @mutable Main, window: |macos_gui|::Window) {
+    machine segment_set_b(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.segment = 1; transition { _ -> blocks? segment_apply(main, window) } }
+    machine segment_c(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_x == 6 && main.local_y >= 6 && main.local_y <= 9 {
-            true -> segment_set_c(main, window),
-            _ -> segment_d(main, window)
+            true -> blocks? segment_set_c(main, window),
+            _ -> blocks? segment_d(main, window)
         }
     }
-    machine segment_set_c(main: @mutable Main, window: |macos_gui|::Window) { main.segment = 2; transition { _ -> segment_apply(main, window) } }
-    machine segment_d(main: @mutable Main, window: |macos_gui|::Window) {
+    machine segment_set_c(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.segment = 2; transition { _ -> blocks? segment_apply(main, window) } }
+    machine segment_d(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_y == 10 && main.local_x >= 2 && main.local_x <= 5 {
-            true -> segment_set_d(main, window),
-            _ -> segment_e(main, window)
+            true -> blocks? segment_set_d(main, window),
+            _ -> blocks? segment_e(main, window)
         }
     }
-    machine segment_set_d(main: @mutable Main, window: |macos_gui|::Window) { main.segment = 3; transition { _ -> segment_apply(main, window) } }
-    machine segment_e(main: @mutable Main, window: |macos_gui|::Window) {
+    machine segment_set_d(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.segment = 3; transition { _ -> blocks? segment_apply(main, window) } }
+    machine segment_e(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_x == 1 && main.local_y >= 6 && main.local_y <= 9 {
-            true -> segment_set_e(main, window),
-            _ -> segment_f(main, window)
+            true -> blocks? segment_set_e(main, window),
+            _ -> blocks? segment_f(main, window)
         }
     }
-    machine segment_set_e(main: @mutable Main, window: |macos_gui|::Window) { main.segment = 4; transition { _ -> segment_apply(main, window) } }
-    machine segment_f(main: @mutable Main, window: |macos_gui|::Window) {
+    machine segment_set_e(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.segment = 4; transition { _ -> blocks? segment_apply(main, window) } }
+    machine segment_f(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_x == 1 && main.local_y >= 1 && main.local_y <= 4 {
-            true -> segment_set_f(main, window),
-            _ -> segment_g(main, window)
+            true -> blocks? segment_set_f(main, window),
+            _ -> blocks? segment_g(main, window)
         }
     }
-    machine segment_set_f(main: @mutable Main, window: |macos_gui|::Window) { main.segment = 5; transition { _ -> segment_apply(main, window) } }
-    machine segment_g(main: @mutable Main, window: |macos_gui|::Window) {
+    machine segment_set_f(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.segment = 5; transition { _ -> blocks? segment_apply(main, window) } }
+    machine segment_g(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_y == 5 && main.local_x >= 2 && main.local_x <= 5 {
-            true -> segment_set_g(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? segment_set_g(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
-    machine segment_set_g(main: @mutable Main, window: |macos_gui|::Window) { main.segment = 6; transition { _ -> segment_apply(main, window) } }
+    machine segment_set_g(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.segment = 6; transition { _ -> blocks? segment_apply(main, window) } }
 
     machine segment_apply(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
-        transition main.draw_digit == 0 { true -> digit0_segment(main, window), _ -> digit1_check(main, window) }
+    blocks? terminates? {
+        transition main.draw_digit == 0 { true -> blocks? digit0_segment(main, window), _ -> blocks? digit1_check(main, window) }
     }
-    machine digit1_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.draw_digit == 1 { true -> digit1_segment(main, window), _ -> digit2_check(main, window) }
+    machine digit1_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.draw_digit == 1 { true -> blocks? digit1_segment(main, window), _ -> blocks? digit2_check(main, window) }
     }
-    machine digit2_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.draw_digit == 2 { true -> digit2_segment(main, window), _ -> digit3_check(main, window) }
+    machine digit2_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.draw_digit == 2 { true -> blocks? digit2_segment(main, window), _ -> blocks? digit3_check(main, window) }
     }
-    machine digit3_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.draw_digit == 3 { true -> digit3_segment(main, window), _ -> digit4_check(main, window) }
+    machine digit3_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.draw_digit == 3 { true -> blocks? digit3_segment(main, window), _ -> blocks? digit4_check(main, window) }
     }
-    machine digit4_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.draw_digit == 4 { true -> digit4_segment(main, window), _ -> digit5_check(main, window) }
+    machine digit4_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.draw_digit == 4 { true -> blocks? digit4_segment(main, window), _ -> blocks? digit5_check(main, window) }
     }
-    machine digit5_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.draw_digit == 5 { true -> digit5_segment(main, window), _ -> digit6_check(main, window) }
+    machine digit5_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.draw_digit == 5 { true -> blocks? digit5_segment(main, window), _ -> blocks? digit6_check(main, window) }
     }
-    machine digit6_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.draw_digit == 6 { true -> digit6_segment(main, window), _ -> digit7_check(main, window) }
+    machine digit6_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.draw_digit == 6 { true -> blocks? digit6_segment(main, window), _ -> blocks? digit7_check(main, window) }
     }
-    machine digit7_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.draw_digit == 7 { true -> digit7_segment(main, window), _ -> digit8_check(main, window) }
+    machine digit7_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.draw_digit == 7 { true -> blocks? digit7_segment(main, window), _ -> blocks? digit8_check(main, window) }
     }
-    machine digit8_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.draw_digit == 8 { true -> digit8_segment(main, window), _ -> digit9_segment(main, window) }
+    machine digit8_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.draw_digit == 8 { true -> blocks? digit8_segment(main, window), _ -> blocks? digit9_segment(main, window) }
     }
-    machine digit0_segment(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.segment != 6 { true -> segment_on(main, window), _ -> write_pixel_guard(main, window) }
+    machine digit0_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.segment != 6 { true -> blocks? segment_on(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
-    machine digit1_segment(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.segment == 1 || main.segment == 2 { true -> segment_on(main, window), _ -> write_pixel_guard(main, window) }
+    machine digit1_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.segment == 1 || main.segment == 2 { true -> blocks? segment_on(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
-    machine digit2_segment(main: @mutable Main, window: |macos_gui|::Window) {
+    machine digit2_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.segment == 0 || main.segment == 1 || main.segment == 6 || main.segment == 4 || main.segment == 3 {
-            true -> segment_on(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? segment_on(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
-    machine digit3_segment(main: @mutable Main, window: |macos_gui|::Window) {
+    machine digit3_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.segment == 0 || main.segment == 1 || main.segment == 2 || main.segment == 3 || main.segment == 6 {
-            true -> segment_on(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? segment_on(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
-    machine digit4_segment(main: @mutable Main, window: |macos_gui|::Window) {
+    machine digit4_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.segment == 5 || main.segment == 6 || main.segment == 1 || main.segment == 2 {
-            true -> segment_on(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? segment_on(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
-    machine digit5_segment(main: @mutable Main, window: |macos_gui|::Window) {
+    machine digit5_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.segment == 0 || main.segment == 5 || main.segment == 6 || main.segment == 2 || main.segment == 3 {
-            true -> segment_on(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? segment_on(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
-    machine digit6_segment(main: @mutable Main, window: |macos_gui|::Window) {
+    machine digit6_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.segment == 0 || main.segment == 5 || main.segment == 4 || main.segment == 3 || main.segment == 2 || main.segment == 6 {
-            true -> segment_on(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? segment_on(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
-    machine digit7_segment(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.segment == 0 || main.segment == 1 || main.segment == 2 { true -> segment_on(main, window), _ -> write_pixel_guard(main, window) }
+    machine digit7_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.segment == 0 || main.segment == 1 || main.segment == 2 { true -> blocks? segment_on(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
-    machine digit8_segment(main: @mutable Main, window: |macos_gui|::Window) { transition { _ -> segment_on(main, window) } }
-    machine digit9_segment(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.segment != 4 { true -> segment_on(main, window), _ -> write_pixel_guard(main, window) }
+    machine digit8_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { transition { _ -> blocks? segment_on(main, window) } }
+    machine digit9_segment(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.segment != 4 { true -> blocks? segment_on(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
     machine segment_on(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.px = 0x00ceff;
-        transition { _ -> write_pixel_guard(main, window) }
+        transition { _ -> blocks? write_pixel_guard(main, window) }
     }
 
-    machine keypad_region(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.row >= 18 && main.row < 63 { true -> button_prepare(main, window), _ -> write_pixel_guard(main, window) }
+    machine keypad_region(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.row >= 18 && main.row < 63 { true -> blocks? button_prepare(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
     machine button_prepare(main: @mutable Main, window: |macos_gui|::Window)
     requires main.row >= 18 && main.row < 63
-    {
+    blocks? terminates? {
         main.button_row = |math|::min_i32(|math|::max_i32((main.row - 18) / 9, 0), 4);
         main.button_col = |math|::min_i32(|math|::max_i32(main.col / 16, 0), 3);
         main.button_lx = main.col % 16;
         main.button_ly = (main.row - 18) % 9;
-        transition main.button_row == 0 { true -> button_row0(main, window), _ -> button_row1_check(main, window) }
+        transition main.button_row == 0 { true -> blocks? button_row0(main, window), _ -> blocks? button_row1_check(main, window) }
     }
-    machine button_row1_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_row == 1 { true -> button_row1(main, window), _ -> button_row2_check(main, window) }
+    machine button_row1_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_row == 1 { true -> blocks? button_row1(main, window), _ -> blocks? button_row2_check(main, window) }
     }
-    machine button_row2_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_row == 2 { true -> button_row2(main, window), _ -> button_row3_check(main, window) }
+    machine button_row2_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_row == 2 { true -> blocks? button_row2(main, window), _ -> blocks? button_row3_check(main, window) }
     }
-    machine button_row3_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_row == 3 { true -> button_row3(main, window), _ -> button_row4(main, window) }
+    machine button_row3_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_row == 3 { true -> blocks? button_row3(main, window), _ -> blocks? button_row4(main, window) }
     }
-    machine button_row0(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 0 { true -> button_code_memory_add(main, window), _ -> button_row0_col1(main, window) }
+    machine button_row0(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 0 { true -> blocks? button_code_memory_add(main, window), _ -> blocks? button_row0_col1(main, window) }
     }
-    machine button_row0_col1(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 1 { true -> button_code_memory_recall(main, window), _ -> button_row0_col2(main, window) }
+    machine button_row0_col1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 1 { true -> blocks? button_code_memory_recall(main, window), _ -> blocks? button_row0_col2(main, window) }
     }
-    machine button_row0_col2(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 2 { true -> button_code_clear(main, window), _ -> button_code_backspace(main, window) }
+    machine button_row0_col2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 2 { true -> blocks? button_code_clear(main, window), _ -> blocks? button_code_backspace(main, window) }
     }
-    machine button_row1(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 0 { true -> button_code7(main, window), _ -> button_row1_col1(main, window) }
+    machine button_row1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 0 { true -> blocks? button_code7(main, window), _ -> blocks? button_row1_col1(main, window) }
     }
-    machine button_row1_col1(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 1 { true -> button_code8(main, window), _ -> button_row1_col2(main, window) }
+    machine button_row1_col1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 1 { true -> blocks? button_code8(main, window), _ -> blocks? button_row1_col2(main, window) }
     }
-    machine button_row1_col2(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 2 { true -> button_code9(main, window), _ -> button_code_divide(main, window) }
+    machine button_row1_col2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 2 { true -> blocks? button_code9(main, window), _ -> blocks? button_code_divide(main, window) }
     }
-    machine button_row2(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 0 { true -> button_code4(main, window), _ -> button_row2_col1(main, window) }
+    machine button_row2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 0 { true -> blocks? button_code4(main, window), _ -> blocks? button_row2_col1(main, window) }
     }
-    machine button_row2_col1(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 1 { true -> button_code5(main, window), _ -> button_row2_col2(main, window) }
+    machine button_row2_col1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 1 { true -> blocks? button_code5(main, window), _ -> blocks? button_row2_col2(main, window) }
     }
-    machine button_row2_col2(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 2 { true -> button_code6(main, window), _ -> button_code_multiply(main, window) }
+    machine button_row2_col2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 2 { true -> blocks? button_code6(main, window), _ -> blocks? button_code_multiply(main, window) }
     }
-    machine button_row3(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 0 { true -> button_code1(main, window), _ -> button_row3_col1(main, window) }
+    machine button_row3(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 0 { true -> blocks? button_code1(main, window), _ -> blocks? button_row3_col1(main, window) }
     }
-    machine button_row3_col1(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 1 { true -> button_code2(main, window), _ -> button_row3_col2(main, window) }
+    machine button_row3_col1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 1 { true -> blocks? button_code2(main, window), _ -> blocks? button_row3_col2(main, window) }
     }
-    machine button_row3_col2(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 2 { true -> button_code3(main, window), _ -> button_code_minus(main, window) }
+    machine button_row3_col2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 2 { true -> blocks? button_code3(main, window), _ -> blocks? button_code_minus(main, window) }
     }
-    machine button_row4(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 0 { true -> button_code_sign(main, window), _ -> button_row4_col1(main, window) }
+    machine button_row4(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 0 { true -> blocks? button_code_sign(main, window), _ -> blocks? button_row4_col1(main, window) }
     }
-    machine button_row4_col1(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 1 { true -> button_code0(main, window), _ -> button_row4_col2(main, window) }
+    machine button_row4_col1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 1 { true -> blocks? button_code0(main, window), _ -> blocks? button_row4_col2(main, window) }
     }
-    machine button_row4_col2(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_col == 2 { true -> button_code_equals(main, window), _ -> button_code_plus(main, window) }
+    machine button_row4_col2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_col == 2 { true -> blocks? button_code_equals(main, window), _ -> blocks? button_code_plus(main, window) }
     }
-    machine button_code0(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 0; transition { _ -> button_paint(main, window) } }
-    machine button_code1(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 1; transition { _ -> button_paint(main, window) } }
-    machine button_code2(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 2; transition { _ -> button_paint(main, window) } }
-    machine button_code3(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 3; transition { _ -> button_paint(main, window) } }
-    machine button_code4(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 4; transition { _ -> button_paint(main, window) } }
-    machine button_code5(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 5; transition { _ -> button_paint(main, window) } }
-    machine button_code6(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 6; transition { _ -> button_paint(main, window) } }
-    machine button_code7(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 7; transition { _ -> button_paint(main, window) } }
-    machine button_code8(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 8; transition { _ -> button_paint(main, window) } }
-    machine button_code9(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 9; transition { _ -> button_paint(main, window) } }
-    machine button_code_plus(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 11; transition { _ -> button_paint(main, window) } }
-    machine button_code_minus(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 12; transition { _ -> button_paint(main, window) } }
-    machine button_code_multiply(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 13; transition { _ -> button_paint(main, window) } }
-    machine button_code_divide(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 14; transition { _ -> button_paint(main, window) } }
-    machine button_code_sign(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 15; transition { _ -> button_paint(main, window) } }
-    machine button_code_equals(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 16; transition { _ -> button_paint(main, window) } }
-    machine button_code_memory_add(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 20; transition { _ -> button_paint(main, window) } }
-    machine button_code_memory_recall(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 21; transition { _ -> button_paint(main, window) } }
-    machine button_code_clear(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 22; transition { _ -> button_paint(main, window) } }
-    machine button_code_backspace(main: @mutable Main, window: |macos_gui|::Window) { main.button_code = 23; transition { _ -> button_paint(main, window) } }
+    machine button_code0(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 0; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code1(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 1; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code2(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 2; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code3(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 3; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code4(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 4; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code5(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 5; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code6(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 6; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code7(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 7; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code8(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 8; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code9(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 9; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_plus(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 11; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_minus(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 12; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_multiply(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 13; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_divide(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 14; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_sign(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 15; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_equals(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 16; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_memory_add(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 20; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_memory_recall(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 21; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_clear(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 22; transition { _ -> blocks? button_paint(main, window) } }
+    machine button_code_backspace(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? { main.button_code = 23; transition { _ -> blocks? button_paint(main, window) } }
 
     machine button_paint(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.px = 0x212121;
-        transition main.button_code == main.last_key { true -> button_active(main, window), _ -> button_border(main, window) }
+        transition main.button_code == main.last_key { true -> blocks? button_active(main, window), _ -> blocks? button_border(main, window) }
     }
-    machine button_active(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_active(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.px = 0x5167ff;
-        transition { _ -> button_border(main, window) }
+        transition { _ -> blocks? button_border(main, window) }
     }
     machine button_border(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         transition main.button_lx == 0 || main.button_lx == 15 || main.button_ly == 0 || main.button_ly == 8 {
-            true -> button_border_paint(main, window),
-            _ -> button_label(main, window)
+            true -> blocks? button_border_paint(main, window),
+            _ -> blocks? button_label(main, window)
         }
     }
-    machine button_border_paint(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_border_paint(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.px = 0x808080;
-        transition { _ -> write_pixel_guard(main, window) }
+        transition { _ -> blocks? write_pixel_guard(main, window) }
     }
     // Re-assert the in-button coordinates: button_hit computed them many
     // dispatch states back, and the label arithmetic below needs them bounded
     // (always true: `col % 16` and `(row - 18) % 9` inside the button grid).
-    machine button_label(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_label(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.button_lx >= 0 && main.button_lx <= 15 && main.button_ly >= 0 && main.button_ly <= 8 {
-            true -> button_label_kind(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? button_label_kind(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
-    machine button_label_kind(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_code <= 9 { true -> button_digit_label(main, window), _ -> button_operator_label(main, window) }
+    machine button_label_kind(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_code <= 9 { true -> blocks? button_digit_label(main, window), _ -> blocks? button_operator_label(main, window) }
     }
-    machine button_digit_label(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_digit_label(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.draw_digit = main.button_code as i32 +Saturating;
         main.local_x = main.button_lx - 4;
         main.local_y = main.button_ly - 1;
-        transition { _ -> button_segment_a(main, window) }
+        transition { _ -> blocks? button_segment_a(main, window) }
     }
-    machine button_segment_a(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_segment_a(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_y == 0 && main.local_x >= 1 && main.local_x <= 5 {
-            true -> segment_set_a(main, window),
-            _ -> button_segment_b(main, window)
+            true -> blocks? segment_set_a(main, window),
+            _ -> blocks? button_segment_b(main, window)
         }
     }
-    machine button_segment_b(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_segment_b(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_x == 6 && main.local_y >= 1 && main.local_y <= 3 {
-            true -> segment_set_b(main, window),
-            _ -> button_segment_c(main, window)
+            true -> blocks? segment_set_b(main, window),
+            _ -> blocks? button_segment_c(main, window)
         }
     }
-    machine button_segment_c(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_segment_c(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_x == 6 && main.local_y >= 5 && main.local_y <= 6 {
-            true -> segment_set_c(main, window),
-            _ -> button_segment_d(main, window)
+            true -> blocks? segment_set_c(main, window),
+            _ -> blocks? button_segment_d(main, window)
         }
     }
-    machine button_segment_d(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_segment_d(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_y == 7 && main.local_x >= 1 && main.local_x <= 5 {
-            true -> segment_set_d(main, window),
-            _ -> button_segment_e(main, window)
+            true -> blocks? segment_set_d(main, window),
+            _ -> blocks? button_segment_e(main, window)
         }
     }
-    machine button_segment_e(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_segment_e(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_x == 0 && main.local_y >= 5 && main.local_y <= 6 {
-            true -> segment_set_e(main, window),
-            _ -> button_segment_f(main, window)
+            true -> blocks? segment_set_e(main, window),
+            _ -> blocks? button_segment_f(main, window)
         }
     }
-    machine button_segment_f(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_segment_f(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_x == 0 && main.local_y >= 1 && main.local_y <= 3 {
-            true -> segment_set_f(main, window),
-            _ -> button_segment_g(main, window)
+            true -> blocks? segment_set_f(main, window),
+            _ -> blocks? button_segment_g(main, window)
         }
     }
-    machine button_segment_g(main: @mutable Main, window: |macos_gui|::Window) {
+    machine button_segment_g(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.local_y == 4 && main.local_x >= 1 && main.local_x <= 5 {
-            true -> segment_set_g(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? segment_set_g(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
-    machine button_operator_label(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_code == 11 { true -> label_plus(main, window), _ -> label_minus_check(main, window) }
+    machine button_operator_label(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_code == 11 { true -> blocks? label_plus(main, window), _ -> blocks? label_minus_check(main, window) }
     }
-    machine label_minus_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_code == 12 { true -> label_minus(main, window), _ -> label_multiply_check(main, window) }
+    machine label_minus_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_code == 12 { true -> blocks? label_minus(main, window), _ -> blocks? label_multiply_check(main, window) }
     }
-    machine label_multiply_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_code == 13 { true -> label_multiply(main, window), _ -> label_divide_check(main, window) }
+    machine label_multiply_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_code == 13 { true -> blocks? label_multiply(main, window), _ -> blocks? label_divide_check(main, window) }
     }
-    machine label_divide_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_code == 14 { true -> label_divide(main, window), _ -> label_sign_check(main, window) }
+    machine label_divide_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_code == 14 { true -> blocks? label_divide(main, window), _ -> blocks? label_sign_check(main, window) }
     }
-    machine label_sign_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_code == 15 { true -> label_sign(main, window), _ -> label_equals_check(main, window) }
+    machine label_sign_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_code == 15 { true -> blocks? label_sign(main, window), _ -> blocks? label_equals_check(main, window) }
     }
-    machine label_equals_check(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_code == 16 { true -> label_equals(main, window), _ -> label_utility(main, window) }
+    machine label_equals_check(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_code == 16 { true -> blocks? label_equals(main, window), _ -> blocks? label_utility(main, window) }
     }
-    machine label_plus(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_lx == 8 && main.button_ly >= 2 && main.button_ly <= 6 { true -> label_paint(main, window), _ -> label_plus_bar(main, window) }
+    machine label_plus(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_lx == 8 && main.button_ly >= 2 && main.button_ly <= 6 { true -> blocks? label_paint(main, window), _ -> blocks? label_plus_bar(main, window) }
     }
-    machine label_plus_bar(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_ly == 4 && main.button_lx >= 5 && main.button_lx <= 11 { true -> label_paint(main, window), _ -> write_pixel_guard(main, window) }
+    machine label_plus_bar(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_ly == 4 && main.button_lx >= 5 && main.button_lx <= 11 { true -> blocks? label_paint(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
-    machine label_minus(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_ly == 4 && main.button_lx >= 5 && main.button_lx <= 11 { true -> label_paint(main, window), _ -> write_pixel_guard(main, window) }
+    machine label_minus(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_ly == 4 && main.button_lx >= 5 && main.button_lx <= 11 { true -> blocks? label_paint(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
-    machine label_multiply(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_lx == main.button_ly + 4 && main.button_ly >= 2 && main.button_ly <= 6 { true -> label_paint(main, window), _ -> label_multiply_backslash(main, window) }
+    machine label_multiply(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_lx == main.button_ly + 4 && main.button_ly >= 2 && main.button_ly <= 6 { true -> blocks? label_paint(main, window), _ -> blocks? label_multiply_backslash(main, window) }
     }
-    machine label_multiply_backslash(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_lx + main.button_ly == 12 && main.button_ly >= 2 && main.button_ly <= 6 { true -> label_paint(main, window), _ -> write_pixel_guard(main, window) }
+    machine label_multiply_backslash(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_lx + main.button_ly == 12 && main.button_ly >= 2 && main.button_ly <= 6 { true -> blocks? label_paint(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
-    machine label_divide(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_lx + main.button_ly == 12 && main.button_ly >= 2 && main.button_ly <= 6 { true -> label_paint(main, window), _ -> label_divide_dot_top(main, window) }
+    machine label_divide(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_lx + main.button_ly == 12 && main.button_ly >= 2 && main.button_ly <= 6 { true -> blocks? label_paint(main, window), _ -> blocks? label_divide_dot_top(main, window) }
     }
-    machine label_divide_dot_top(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_lx == 8 && main.button_ly == 2 { true -> label_paint(main, window), _ -> label_divide_dot_bottom(main, window) }
+    machine label_divide_dot_top(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_lx == 8 && main.button_ly == 2 { true -> blocks? label_paint(main, window), _ -> blocks? label_divide_dot_bottom(main, window) }
     }
-    machine label_divide_dot_bottom(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_lx == 8 && main.button_ly == 6 { true -> label_paint(main, window), _ -> write_pixel_guard(main, window) }
+    machine label_divide_dot_bottom(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_lx == 8 && main.button_ly == 6 { true -> blocks? label_paint(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
-    machine label_sign(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_lx == 7 && main.button_ly >= 2 && main.button_ly <= 5 { true -> label_paint(main, window), _ -> label_sign_plus_bar(main, window) }
+    machine label_sign(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_lx == 7 && main.button_ly >= 2 && main.button_ly <= 5 { true -> blocks? label_paint(main, window), _ -> blocks? label_sign_plus_bar(main, window) }
     }
-    machine label_sign_plus_bar(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_ly == 4 && main.button_lx >= 5 && main.button_lx <= 9 { true -> label_paint(main, window), _ -> label_sign_minus_bar(main, window) }
+    machine label_sign_plus_bar(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_ly == 4 && main.button_lx >= 5 && main.button_lx <= 9 { true -> blocks? label_paint(main, window), _ -> blocks? label_sign_minus_bar(main, window) }
     }
-    machine label_sign_minus_bar(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_ly == 6 && main.button_lx >= 5 && main.button_lx <= 9 { true -> label_paint(main, window), _ -> write_pixel_guard(main, window) }
+    machine label_sign_minus_bar(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_ly == 6 && main.button_lx >= 5 && main.button_lx <= 9 { true -> blocks? label_paint(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
-    machine label_equals(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_ly == 3 && main.button_lx >= 5 && main.button_lx <= 11 { true -> label_paint(main, window), _ -> label_equals_bottom(main, window) }
+    machine label_equals(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_ly == 3 && main.button_lx >= 5 && main.button_lx <= 11 { true -> blocks? label_paint(main, window), _ -> blocks? label_equals_bottom(main, window) }
     }
-    machine label_equals_bottom(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.button_ly == 5 && main.button_lx >= 5 && main.button_lx <= 11 { true -> label_paint(main, window), _ -> write_pixel_guard(main, window) }
+    machine label_equals_bottom(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.button_ly == 5 && main.button_lx >= 5 && main.button_lx <= 11 { true -> blocks? label_paint(main, window), _ -> blocks? write_pixel_guard(main, window) }
     }
-    machine label_utility(main: @mutable Main, window: |macos_gui|::Window) {
+    machine label_utility(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         transition main.button_lx >= 5 && main.button_lx <= 11 && main.button_ly >= 2 && main.button_ly <= 6 {
-            true -> label_paint(main, window),
-            _ -> write_pixel_guard(main, window)
+            true -> blocks? label_paint(main, window),
+            _ -> blocks? write_pixel_guard(main, window)
         }
     }
     machine label_paint(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.px = 0xf0ffff;
-        transition { _ -> write_pixel_guard(main, window) }
+        transition { _ -> blocks? write_pixel_guard(main, window) }
     }
 
     machine write_pixel_guard(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
-        transition main.i >= 0 && main.i < 4096 { true -> write_pixel(main, window), _ -> bad(main, window) }
+    blocks? terminates? {
+        transition main.i >= 0 && main.i < 4096 { true -> blocks? write_pixel(main, window), _ -> bad(main, window) }
     }
     machine write_pixel(main: @mutable Main, window: |macos_gui|::Window)
     requires main.i >= 0 && main.i < 4096
-    {
+    blocks? terminates? {
         main.pixels[main.i] = main.px;
         main.i = main.i + 1;
-        transition main.col == 63 { true -> render_pump_peek(main, window), _ -> fill_loop(main, window) }
+        transition main.col == 63 { true -> blocks? render_pump_peek(main, window), _ -> blocks? fill_loop(main, window) }
     }
-    machine render_pump_peek(main: @mutable Main, mutable window: |macos_gui|::Window) {
+    machine render_pump_peek(main: @mutable Main, mutable window: |macos_gui|::Window) blocks? terminates? {
         main.have = Gui::msg_peek(@mutable window, main.message);
-        transition main.have > 0 { true -> render_pump_check_close(main, window), _ -> fill_loop(main, window) }
+        transition main.have > 0 { true -> blocks? render_pump_check_close(main, window), _ -> blocks? fill_loop(main, window) }
     }
-    machine render_pump_check_close(main: @mutable Main, window: |macos_gui|::Window) {
+    machine render_pump_check_close(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.msg_code = main.message[1] % 65536;
-        transition main.msg_code == 16 { true -> quit_self(main, window), _ -> render_pump_check_syscommand(main, window) }
+        transition main.msg_code == 16 { true -> quit_self(main, window), _ -> blocks? render_pump_check_syscommand(main, window) }
     }
-    machine render_pump_check_syscommand(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.msg_code == 274 { true -> render_pump_check_sysclose(main, window), _ -> render_pump_handle(main, window) }
+    machine render_pump_check_syscommand(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.msg_code == 274 { true -> blocks? render_pump_check_sysclose(main, window), _ -> blocks? render_pump_handle(main, window) }
     }
-    machine render_pump_check_sysclose(main: @mutable Main, window: |macos_gui|::Window) {
-        transition main.message[2] >= 61536 && main.message[2] < 61552 { true -> quit_self(main, window), _ -> render_pump_handle(main, window) }
+    machine render_pump_check_sysclose(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
+        transition main.message[2] >= 61536 && main.message[2] < 61552 { true -> quit_self(main, window), _ -> blocks? render_pump_handle(main, window) }
     }
     machine render_pump_handle(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.translated = Gui::msg_translate(@window, main.message);
         main.dispatched = Gui::msg_dispatch(@window, main.message);
-        transition { _ -> render_pump_liveness(main, window) }
+        transition { _ -> blocks? render_pump_liveness(main, window) }
     }
-    machine render_pump_liveness(main: @mutable Main, window: |macos_gui|::Window) {
+    machine render_pump_liveness(main: @mutable Main, window: |macos_gui|::Window) blocks? terminates? {
         main.alive = Gui::is_window(@window, main.hwnd);
-        transition main.alive > 0 { true -> fill_loop(main, window), _ -> closed(main, window) }
+        transition main.alive > 0 { true -> blocks? fill_loop(main, window), _ -> closed(main, window) }
     }
 
     machine present(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
+    blocks? terminates? {
         main.copied = Gui::blit(@window, main.hdc, 512, 512, 64, 64, main.pixels, main.info);
-        transition main.copied == 64 { true -> pace(main, window), _ -> present_failed(main, window) }
+        transition main.copied == 64 { true -> blocks? pace(main, window), _ -> present_failed(main, window) }
     }
     machine present_failed(main: @mutable Main, window: |macos_gui|::Window) {
         main.alive = Gui::is_window(@window, main.hwnd);
@@ -933,15 +934,15 @@ machine run_calculator(main: @mutable Main) reaches
     }
     machine pace(main: @mutable Main, window: |macos_gui|::Window)
     requires true
-    {
-        block Clock::sleep(16);
-        transition main.frame >= 0 && main.frame < 16384 { true -> advance(main, window), _ -> wrap_frame(main, window) }
+    blocks? terminates? {
+        blocks? Clock::sleep(16);
+        transition main.frame >= 0 && main.frame < 16384 { true -> blocks? advance(main, window), _ -> blocks? wrap_frame(main, window) }
     }
     machine advance(main: @mutable Main, window: |macos_gui|::Window)
     requires main.frame >= 0 && main.frame < 16384
-    {
+    blocks? terminates? {
         main.frame = main.frame + 1;
-        transition { _ -> frame_loop(main, window) }
+        transition { _ -> blocks? frame_loop(main, window) }
     }
 
     machine quit_self(main: @mutable Main, window: |macos_gui|::Window)
@@ -1205,7 +1206,8 @@ machine entry_start() reaches
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit + Clock + Gui + Input
+blocks? terminates? {
     let mutable entry_storage: Main;
-    run_calculator(@mutable entry_storage);
+    blocks? run_calculator(@mutable entry_storage);
 }

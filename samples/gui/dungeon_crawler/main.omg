@@ -239,28 +239,30 @@ public machine tick_game(main: @mutable Main) {
     main.dirty = true;
 }
 
-public machine render_frame(main: @mutable Main) {
+public machine render_frame(main: @mutable Main) terminates? {
     main.frame = |game|::capture(@main.game);
     main.cursor = 0;
     main.dirty = false;
     transition { _ -> row_loop(main, 0) }
-    machine row_loop(main: @mutable Main, y: i32) requires y >= 0 && y <= |render|::RENDER_HEIGHT {
+    machine row_loop(main: @mutable Main, y: i32) requires y >= 0 && y <= |render|::RENDER_HEIGHT terminates? {
         transition y < |render|::RENDER_HEIGHT { true -> col_loop(main, y, 0), _ -> done() }
     }
     machine col_loop(main: @mutable Main, y: i32, x: i32)
-    requires y >= 0 && y < |render|::RENDER_HEIGHT && x >= 0 && x <= |configuration|::ROOM_WIDTH {
+    requires y >= 0 && y < |render|::RENDER_HEIGHT && x >= 0 && x <= |configuration|::ROOM_WIDTH
+    terminates? {
         transition x < |configuration|::ROOM_WIDTH && main.cursor < |configuration|::FRAME_PIXELS {
             true -> draw_pixel(main, y, x),
             _ -> next_row(main, y)
         }
     }
     machine draw_pixel(main: @mutable Main, y: i32, x: i32)
-    requires main.cursor < |configuration|::FRAME_PIXELS && x >= 0 && x < |configuration|::ROOM_WIDTH && y >= 0 && y < |render|::RENDER_HEIGHT {
+    requires main.cursor < |configuration|::FRAME_PIXELS && x >= 0 && x < |configuration|::ROOM_WIDTH && y >= 0 && y < |render|::RENDER_HEIGHT
+    terminates? {
         main.pixels[main.cursor] = |render|::pixel(@main.frame, x, y);
         main.cursor = main.cursor + 1;
         transition { _ -> col_loop(main, y, x + 1) }
     }
-    machine next_row(main: @mutable Main, y: i32) requires y >= 0 && y < |render|::RENDER_HEIGHT {
+    machine next_row(main: @mutable Main, y: i32) requires y >= 0 && y < |render|::RENDER_HEIGHT terminates? {
         transition { _ -> row_loop(main, y + 1) }
     }
     machine done() {}
