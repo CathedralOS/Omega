@@ -4,9 +4,10 @@
 data Seed [copy] { code: u64; }
 data Counter { value: u64; invocations: u64 in Wrapping; }
 data Keeper<'storage> dropped by release_keeper<'storage> { output: @'storage mutable Counter; code: u64; }
-machine release_keeper<'storage>(keeper: @mutable Keeper<'storage>) requires keeper.code == 7 {
-    keeper.output.value = keeper.code;
-    keeper.output.invocations = keeper.output.invocations + 1;
+machine release_keeper<'storage>(keeper: Keeper<'storage>) requires keeper.code == 7 {
+    let Keeper { output, code } = move keeper;
+    output.value = code;
+    output.invocations = output.invocations + 1;
 }
 machine observe(keeper: @Keeper) {}
 machine check(output: @Counter) crashes Trap {

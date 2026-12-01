@@ -15,7 +15,7 @@ satisfies |content|::Content<Region, |content|::CountedQuantity<ByteUnit>>::proj
 public machine issue() -> Region in Owned ensures result.length == 48 {
     Region { length: 48 }
 }
-public machine drop_region(region: @mutable Region) {}
+public machine drop_region(region: Region) { let Region { length as _ } = move region; }
 public data Parts { taken: Region in Owned; rest: Region in Owned; }
 public data Strategy requires remaining == tail.length {
     tail: Region in Owned;

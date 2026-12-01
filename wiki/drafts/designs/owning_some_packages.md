@@ -57,7 +57,7 @@ the execution.
     exposing only the operations still valid in that state. A half-closed
     reader comes back as a pending-settlement package, not a reusable reader.
 11. Automatic cleanup needs no mechanism of its own. Under
-    [owned cleanup consumers](owned_cleanup.md) the package's owner
+    [consumers and cleanup](../../spec/language/ownership.md#consumers-and-cleanup) the package's owner
     selects an ordinary `dropped by` machine that takes the package by value,
     takes it apart with a consuming pattern and calls a stored consuming
     operation on the hidden owner.

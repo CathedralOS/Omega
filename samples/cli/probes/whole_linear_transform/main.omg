@@ -14,7 +14,7 @@
 
 use {omega}/language/core/drop.omg;
 data Inventory [linear] dropped by drop_inventory { slots: i32; }
-machine drop_inventory(inventory: @mutable Inventory) {}
+machine drop_inventory(inventory: Inventory) { let Inventory { slots as _ } = move inventory; }
 
 machine transform(inventory: Inventory) -> Inventory {
     transition inventory.slots == 41 {

@@ -16,7 +16,7 @@ use {omega}/language/core/drop.omg;
 data Token dropped by drop_token { value: u64; }
 data Cursor { index: u64; calls: u64 in Wrapping; }
 
-machine drop_token(token: @mutable Token) { token.value = 0; }
+machine drop_token(mutable token: Token) { token.value = 0; let Token { value as _ } = move token; }
 
 machine select(cursor: @mutable Cursor) -> u64 ensures result == 0 {
     cursor.calls += 1;

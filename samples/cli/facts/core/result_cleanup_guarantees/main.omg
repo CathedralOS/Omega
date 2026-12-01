@@ -2,9 +2,10 @@
 // Expected exit: 0
 data Token dropped by drop_token { ready: bool; value: u64; }
 
-machine drop_token(token: @mutable Token)
+machine drop_token(mutable token: Token)
 requires token.ready {
     token.ready = false;
+    let Token { ready as _, value as _ } = move token;
 }
 
 machine make_token(count: @mutable u64) -> Token

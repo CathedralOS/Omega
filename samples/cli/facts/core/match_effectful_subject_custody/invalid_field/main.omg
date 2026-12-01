@@ -5,8 +5,9 @@ data Pair<'c> { slot: Token<'c>; other: Token<'c>; }
 data Counter { count: u64 in Wrapping; }
 data Token<'c> dropped by drop_token<'c> { counter: @'c mutable Counter; mark: u64; }
 
-machine drop_token<'c>(token: @mutable Token<'c>) {
-    token.counter.count = token.counter.count + (token.mark as u64 +Wrapping);
+machine drop_token<'c>(token: Token<'c>) {
+    let Token { counter, mark } = move token;
+    counter.count = counter.count + (mark as u64 +Wrapping);
 }
 
 machine relay<'c>(token: Token<'c>) -> Token<'c> {

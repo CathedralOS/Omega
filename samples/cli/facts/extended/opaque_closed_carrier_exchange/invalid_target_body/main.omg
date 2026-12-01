@@ -4,7 +4,7 @@
 use {omega}/language/core/representation.omg;
 public boundary data InternetAddress;
 public data AddressWord dropped by drop_address_word { address: u32; }
-machine drop_address_word(word: @mutable AddressWord) {}
+machine drop_address_word(word: AddressWord) { let AddressWord { address as _ } = move word; }
 public data AddressCarrier<T> { payload: T; }
 public AddressRepresentation satisfies |representation|::OpaqueRepresentation<InternetAddress, AddressCarrier<AddressCarrier<AddressWord>>> { }
 

@@ -4,7 +4,7 @@ use {omega}/language/core/content.omg;
 use {omega}/language/core/drop.omg;
 public data ByteUnit {}
 public data Buffer [linear] dropped by drop_buffer { value: u64; }
-machine drop_buffer(buffer: @mutable Buffer) {}
+machine drop_buffer(buffer: Buffer) { let Buffer { value as _ } = move buffer; }
 public domain Buffer::Owned;
 machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {
@@ -30,7 +30,7 @@ public boundary trait Reader {
 }
 
 machine raw<'a>(buffer: @'a Buffer) -> Pending<'a> { Pending { slot: 0 } }
-machine drop_pending<'source>(pending: @mutable Pending<'source>) {}
+machine drop_pending<'source>(pending: Pending<'source>) { let Pending { slot as _ } = move pending; }
 data RawCell<'a> { pending: Pending<'a>; }
 machine reset_raw<'a>(cell: @mutable RawCell<'a>, unused: @'a Buffer) {
     let prior: Pending<'a> = cell.pending;

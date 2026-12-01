@@ -1,5 +1,5 @@
 data Token dropped by drop_token { value: u64; }
-machine drop_token(token: @mutable Token) {}
+machine drop_token(token: Token) { let Token { value as _ } = move token; }
 data Choice { case Empty; case Value(token: Token); }
 
 machine observe(choice: Choice) -> u64 { 42 }
@@ -12,8 +12,9 @@ machine choose_choice(populated: bool) -> Choice {
 }
 
 data Envelope dropped by drop_envelope { marker: u64; choice: Choice; }
-machine drop_envelope(envelope: @mutable Envelope) {
+machine drop_envelope(mutable envelope: Envelope) {
     envelope.marker = 99;
+    let Envelope { marker as _, choice as _ } = move envelope;
 }
 machine observe_envelope(envelope: Envelope) -> u64 { envelope.marker }
 

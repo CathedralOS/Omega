@@ -7,7 +7,7 @@ public domain u64::ResidentValue requires self >= 0 && self <= 2147483647 && sel
 public domain u64::MarkerValue requires self >= 0 && self <= 100;
 public data Cell [copy] { value: u64 in ResidentValue; }
 public data Buffer [linear] dropped by drop_buffer { marker: u64 in MarkerValue; cells: [Cell; 3]; }
-machine drop_buffer(buffer: @mutable Buffer) {}
+machine drop_buffer(buffer: Buffer) { let Buffer { marker as _, cells as _ } = move buffer; }
 public domain Buffer::Owned;
 machine Owned::content(buffer: @Buffer) -> |content|::CountedQuantity<ByteUnit>
 satisfies |content|::Content<Buffer, |content|::CountedQuantity<ByteUnit>>::project {

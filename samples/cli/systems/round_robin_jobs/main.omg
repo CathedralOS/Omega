@@ -7,7 +7,7 @@
 data Worker { identifier: u32; last_round: u32; }
 data Workers { first: Worker; second: Worker; }
 public data Ticket [linear] dropped by drop_ticket { number: u32; }
-machine drop_ticket(ticket: @mutable Ticket) {}
+machine drop_ticket(ticket: Ticket) { let Ticket { number as _ } = move ticket; }
 data Label { number: u32; }
 data Job<'view> { ticket: Ticket; label: Label; worker: @'view Worker; }
 

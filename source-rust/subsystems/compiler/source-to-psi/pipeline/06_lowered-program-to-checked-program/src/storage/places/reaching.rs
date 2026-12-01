@@ -515,6 +515,13 @@ impl<'q> Asked<'q> {
         if !overlap(&row.backing, watched) {
             return false;
         }
+        // Moving or vacating a reference carrier slot changes that slot, not
+        // the remote referent reached across `Segment::Referent` from it.
+        if matches!(row.stored, Stored::Vacated | Stored::Moved(_))
+            && row.backing.only_carrier_above_referent(watched)
+        {
+            return false;
+        }
         match self {
             Self::Contents(_) => true,
             Self::Case(..) => {

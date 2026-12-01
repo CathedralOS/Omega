@@ -13,7 +13,7 @@
 
 use {omega}/language/core/drop.omg;
 data Token [linear] dropped by drop_token { value: u64; }
-machine drop_token(token: @mutable Token) { token.value = 0; }
+machine drop_token(mutable token: Token) { token.value = 0; let Token { value as _ } = move token; }
 
 data Holder { marker: u64; token: Token; }
 

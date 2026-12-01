@@ -527,6 +527,32 @@ impl Backing {
         })
     }
 
+    /// Whether every overlapping pair between `self` and `watched` has `self`
+    /// strictly above a `Segment::Referent` in `watched`. Moving or vacating
+    /// a reference carrier slot changes that slot, never the remote storage
+    /// reached across `Segment::Referent`.
+    pub(in crate::storage::places) fn only_carrier_above_referent(&self, watched: &Self) -> bool {
+        let mut any_overlap = false;
+        for carrier in self.possible_regions() {
+            for target in watched.possible_regions() {
+                if !overlap(carrier, target) {
+                    continue;
+                }
+                any_overlap = true;
+                if carrier
+                    .segments
+                    .iter()
+                    .any(|step| matches!(step, Segment::RepresentationView { .. }))
+                    || carrier.segments.len() >= target.segments.len()
+                    || !target.segments[carrier.segments.len()..].contains(&Segment::Referent)
+                {
+                    return false;
+                }
+            }
+        }
+        any_overlap
+    }
+
     pub(in crate::storage::places) fn possible_regions(&self) -> impl Iterator<Item = &Lineage> {
         self.regions.iter().map(|region| &region.place)
     }
