@@ -125,6 +125,37 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_sub_f32x4: Some(crate::AARCH64_PACKED_SUB_F32X4),
             packed_mul_f32x4: Some(crate::AARCH64_PACKED_MUL_F32X4),
             packed_fma_f32x4: Some(crate::AARCH64_PACKED_FMA_F32X4),
+            packed_abs_diff_i16x8: Some(crate::AARCH64_PACKED_ABS_DIFF_I16X8),
+            packed_mul_i16x8: Some(crate::AARCH64_PACKED_MUL_I16X8),
+            packed_tbl_u8x16: Some(crate::AARCH64_PACKED_TBL_U8X16),
+            packed_bit_or_u8x16: Some(crate::AARCH64_PACKED_BIT_OR_U8X16),
+            packed_mul_i32x4: Some(crate::AARCH64_PACKED_MUL_I32X4),
+            packed_shift_right_i32x4: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_I32X4),
+            packed_widen_i16x4_to_i32x4: Some(crate::AARCH64_PACKED_WIDEN_I16X4_TO_I32X4),
+            packed_narrow_i32x4_to_i16x4_saturating: Some(
+                crate::AARCH64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING,
+            ),
+            packed_sub_i32x4: Some(crate::AARCH64_PACKED_SUB_I32X4),
+            packed_pack_i32x4_pair_to_i16x8_saturating: Some(
+                crate::AARCH64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING,
+            ),
+            packed_rgb24_to_rgba16: Some(crate::AARCH64_PACKED_RGB24_TO_RGBA16),
+            packed_rgba_to_rgb24_16: Some(crate::AARCH64_PACKED_RGBA_TO_RGB24_16),
+            packed_concat_u8x8: Some(crate::AARCH64_PACKED_CONCAT_U8X8),
+            packed_interleave_rg_b_to_rgba32: Some(
+                crate::AARCH64_PACKED_INTERLEAVE_RG_B_TO_RGBA32,
+            ),
+            packed_narrow_pair_i16x8_to_u8x16_saturating: Some(
+                crate::AARCH64_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING,
+            ),
+            packed_rgb24_to_rgba64: Some(crate::AARCH64_PACKED_RGB24_TO_RGBA64),
+            packed_rgba_to_rgb24_64: Some(crate::AARCH64_PACKED_RGBA_TO_RGB24_64),
+            packed_widen_dup_u8x4_to_i16x8: Some(crate::AARCH64_PACKED_WIDEN_DUP_U8X4_TO_I16X8),
+            packed_rounding_shift_right_i32x4: Some(
+                crate::AARCH64_PACKED_ROUNDING_SHIFT_RIGHT_I32X4,
+            ),
+            packed_widen_low_i16x8_to_i32x4: Some(crate::AARCH64_PACKED_WIDEN_LOW_I16X8_TO_I32X4),
+            packed_widen_high_i16x8_to_i32x4: Some(crate::AARCH64_PACKED_WIDEN_HIGH_I16X8_TO_I32X4),
             packed_add_u8x16_reg: Some(crate::AARCH64_PACKED_ADD_U8X16_REG),
             packed_min_i16x8_reg: Some(crate::AARCH64_PACKED_MIN_I16X8_REG),
             packed_cmpgt_i16x8_reg: Some(crate::AARCH64_PACKED_CMPGT_I16X8_REG),
@@ -144,6 +175,39 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_sub_f32x4_reg: Some(crate::AARCH64_PACKED_SUB_F32X4_REG),
             packed_mul_f32x4_reg: Some(crate::AARCH64_PACKED_MUL_F32X4_REG),
             packed_fma_f32x4_reg: Some(crate::AARCH64_PACKED_FMA_F32X4_REG),
+            packed_abs_diff_i16x8_reg: Some(crate::AARCH64_PACKED_ABS_DIFF_I16X8_REG),
+            packed_bit_select_i16x8_reg: Some(crate::AARCH64_PACKED_BIT_SELECT_I16X8_REG),
+            packed_mul_i16x8_reg: Some(crate::AARCH64_PACKED_MUL_I16X8_REG),
+            packed_tbl_u8x16_reg: Some(crate::AARCH64_PACKED_TBL_U8X16_REG),
+            packed_bit_or_u8x16_reg: Some(crate::AARCH64_PACKED_BIT_OR_U8X16_REG),
+            packed_mul_i32x4_reg: Some(crate::AARCH64_PACKED_MUL_I32X4_REG),
+            packed_shift_right_i32x4_reg: Some(crate::AARCH64_PACKED_SHIFT_RIGHT_I32X4_REG),
+            packed_widen_i16x4_to_i32x4_reg: Some(crate::AARCH64_PACKED_WIDEN_I16X4_TO_I32X4_REG),
+            packed_narrow_i32x4_to_i16x4_saturating_reg: Some(
+                crate::AARCH64_PACKED_NARROW_I32X4_TO_I16X4_SATURATING_REG,
+            ),
+            packed_sub_i32x4_reg: Some(crate::AARCH64_PACKED_SUB_I32X4_REG),
+            packed_pack_i32x4_pair_to_i16x8_saturating_reg: Some(
+                crate::AARCH64_PACKED_PACK_I32X4_PAIR_TO_I16X8_SATURATING_REG,
+            ),
+            packed_narrow_pair_i16x8_to_u8x16_saturating_reg: Some(
+                crate::AARCH64_PACKED_NARROW_PAIR_I16X8_TO_U8X16_SATURATING_REG,
+            ),
+            packed_widen_dup_u8x4_to_i16x8_reg: Some(
+                crate::AARCH64_PACKED_WIDEN_DUP_U8X4_TO_I16X8_REG,
+            ),
+            packed_rounding_shift_right_i32x4_reg: Some(
+                crate::AARCH64_PACKED_ROUNDING_SHIFT_RIGHT_I32X4_REG,
+            ),
+            packed_widen_low_i16x8_to_i32x4_reg: Some(
+                crate::AARCH64_PACKED_WIDEN_LOW_I16X8_TO_I32X4_REG,
+            ),
+            packed_widen_high_i16x8_to_i32x4_reg: Some(
+                crate::AARCH64_PACKED_WIDEN_HIGH_I16X8_TO_I32X4_REG,
+            ),
+            packed_interleave_rg_b_to_rgba32_reg: Some(
+                crate::AARCH64_PACKED_INTERLEAVE_RG_B_TO_RGBA32_REG,
+            ),
             copy_bytes: Some(crate::AARCH64_COPY_BYTES),
             zero_bytes: Some(crate::AARCH64_ZERO_BYTES),
             scan_byte_sequence: Some(crate::AARCH64_SCAN_BYTE_SEQUENCE),

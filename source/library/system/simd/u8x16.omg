@@ -25,3 +25,41 @@ public machine clmul_step(acc: @|simd|::Lanes<u8, 16>, k: @|simd|::Lanes<u8, 16>
     asm { vclmul_step values, acc.values, k.values }
     |simd|::Lanes { values: values }
 }
+
+public machine shuffle_bytes(table: @|simd|::Lanes<u8, 16>, indices: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    let mutable values: [u8; 16];
+    asm { vpshufb values, table.values, indices.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine bit_or(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {
+    let mutable values: [u8; 16];
+    asm { vpor values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine rgb24_to_rgba16(source: @[u8; 48], destination: @mutable [u8; 64]) {
+    asm { vrgb24_to_rgba16 destination, source }
+}
+
+public machine rgba_to_rgb24_16(source: @[u8; 64], destination: @mutable [u8; 48]) {
+    asm { vrgba_to_rgb24_16 destination, source }
+}
+
+public machine concat_u8x8(left: @[u8; 8], right: @[u8; 8]) -> |simd|::Lanes<u8, 16> {
+    let mutable values: [u8; 16];
+    asm { vconcat_u8x8 values, left, right }
+    |simd|::Lanes { values: values }
+}
+
+public machine interleave_rg_b_rgba32(rg: @|simd|::Lanes<u8, 16>, b: @|simd|::Lanes<u8, 16>, destination: @mutable [u8; 32]) {
+    asm { vinterleave_rg_b_rgba32 destination, rg.values, b.values }
+}
+
+public machine rgb24_to_rgba64(source: @[u8; 192], destination: @mutable [u8; 256]) {
+    asm { vrgb24_to_rgba64 destination, source }
+}
+
+public machine rgba_to_rgb24_64(source: @[u8; 256], destination: @mutable [u8; 192]) {
+    asm { vrgba_to_rgb24_64 destination, source }
+}

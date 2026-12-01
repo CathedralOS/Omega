@@ -747,6 +747,8 @@ fn packed_integer_header(
     let u32_atom =
         symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::unsigned(32));
     let f32_atom = symbols::BuiltinTypeAtom::F32;
+    let i32_atom =
+        symbols::BuiltinTypeAtom::Integer(numerics::integer_carrier::FixedInteger::signed(32));
     let lane_array = |reference: TypeReferenceHandle, element_atom, expected_length: usize| {
         table.contains_type_reference(reference)
             && matches!(
@@ -765,21 +767,47 @@ fn packed_integer_header(
         PackedIntegerPrimitive::WrappingAddU8x16
         | PackedIntegerPrimitive::UdotU8x16ToU32x4
         | PackedIntegerPrimitive::BitXorU64x2
-        | PackedIntegerPrimitive::ClmulStepU64x2 => (u8_atom, 16),
+        | PackedIntegerPrimitive::ClmulStepU64x2
+        | PackedIntegerPrimitive::ShuffleBytesU8x16
+        | PackedIntegerPrimitive::BitOrU8x16
+        | PackedIntegerPrimitive::InterleaveRgBToRgba32 => (u8_atom, 16),
+        PackedIntegerPrimitive::ConcatU8x8 => (u8_atom, 8),
+        PackedIntegerPrimitive::Rgb24ToRgba16 => (u8_atom, 48),
+        PackedIntegerPrimitive::RgbaToRgb24_16 => (u8_atom, 64),
+        PackedIntegerPrimitive::Rgb24ToRgba64 => (u8_atom, 192),
+        PackedIntegerPrimitive::RgbaToRgb24_64 => (u8_atom, 256),
         PackedIntegerPrimitive::WrappingAddU32x4 => (u32_atom, 4),
         PackedIntegerPrimitive::AddF32x4
         | PackedIntegerPrimitive::SubF32x4
         | PackedIntegerPrimitive::MulF32x4
         | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
+        PackedIntegerPrimitive::WrappingAddI32x4
+        | PackedIntegerPrimitive::WrappingMulI32x4
+        | PackedIntegerPrimitive::WrappingSubI32x4
+        | PackedIntegerPrimitive::PackI32x4PairToI16x8Saturating
+        | PackedIntegerPrimitive::ShiftRightI32x4
+        | PackedIntegerPrimitive::RoundingShiftRightI32x4
+        | PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => (i32_atom, 4),
         PackedIntegerPrimitive::WidenU8x8ToI16x8 => (u8_atom, 8),
-        PackedIntegerPrimitive::WidenU8x4ToI16x8 => (u8_atom, 4),
-        PackedIntegerPrimitive::LoadI16x4ZeroExtend => (i16_atom, 4),
+        PackedIntegerPrimitive::WidenU8x4ToI16x8
+        | PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => (u8_atom, 4),
+        PackedIntegerPrimitive::LoadI16x4ZeroExtend
+        | PackedIntegerPrimitive::WidenI16x4ToI32x4 => (i16_atom, 4),
         _ => (i16_atom, 8),
     };
     let (result, result_lanes): (_, usize) = match primitive {
         PackedIntegerPrimitive::WrappingAddU8x16
         | PackedIntegerPrimitive::BitXorU64x2
-        | PackedIntegerPrimitive::ClmulStepU64x2 => (u8_atom, 16),
+        | PackedIntegerPrimitive::ClmulStepU64x2
+        | PackedIntegerPrimitive::ShuffleBytesU8x16
+        | PackedIntegerPrimitive::BitOrU8x16
+        | PackedIntegerPrimitive::ConcatU8x8
+        | PackedIntegerPrimitive::NarrowPairI16x8ToU8x16Saturating => (u8_atom, 16),
+        PackedIntegerPrimitive::InterleaveRgBToRgba32 => (u8_atom, 32),
+        PackedIntegerPrimitive::Rgb24ToRgba16 => (u8_atom, 64),
+        PackedIntegerPrimitive::RgbaToRgb24_16 => (u8_atom, 48),
+        PackedIntegerPrimitive::Rgb24ToRgba64 => (u8_atom, 256),
+        PackedIntegerPrimitive::RgbaToRgb24_64 => (u8_atom, 192),
         PackedIntegerPrimitive::WrappingAddU32x4 | PackedIntegerPrimitive::UdotU8x16ToU32x4 => {
             (u32_atom, 4)
         }
@@ -787,11 +815,20 @@ fn packed_integer_header(
         | PackedIntegerPrimitive::SubF32x4
         | PackedIntegerPrimitive::MulF32x4
         | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
+        PackedIntegerPrimitive::WrappingAddI32x4
+        | PackedIntegerPrimitive::WrappingMulI32x4
+        | PackedIntegerPrimitive::WrappingSubI32x4
+        | PackedIntegerPrimitive::ShiftRightI32x4
+        | PackedIntegerPrimitive::RoundingShiftRightI32x4
+        | PackedIntegerPrimitive::WidenI16x4ToI32x4
+        | PackedIntegerPrimitive::WidenLowI16x8ToI32x4
+        | PackedIntegerPrimitive::WidenHighI16x8ToI32x4 => (i32_atom, 4),
         PackedIntegerPrimitive::NarrowI16x8ToU8x8Saturating => (u8_atom, 8),
         PackedIntegerPrimitive::NarrowI16x8ToU8x4Saturating => (u8_atom, 4),
+        PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => (i16_atom, 4),
         _ => (i16_atom, 8),
     };
-    if !packed_immediate_contracts(program, machine, entry) {
+    if !packed_immediate_contracts(program, machine, entry, primitive) {
         return false;
     }
     lane_array(entry.return_type, result, result_lanes)
@@ -835,9 +872,18 @@ fn packed_immediate_contracts(
     program: &TypedTrees,
     machine: &Machine,
     entry: &crate::source_state::state::State,
+    primitive: PackedIntegerPrimitive,
 ) -> bool {
     use crate::source_state::expression::{BinaryOperator, ExpressionNode};
     use crate::source_state::types::TypeReferenceNode;
+    let expected_limit = if matches!(
+        primitive,
+        PackedIntegerPrimitive::ShiftRightI32x4 | PackedIntegerPrimitive::RoundingShiftRightI32x4
+    ) {
+        32
+    } else {
+        16
+    };
     let table = &program.expression_table;
     let mut clauses = program
         .machine_contracts(machine)
@@ -877,7 +923,7 @@ fn packed_immediate_contracts(
             || !table.expression_is_valid(lt.left)
             || !table.expression_is_valid(lt.right)
             || !matches!(table.expression(lt.left), ExpressionNode::Name(name) if name.symbol == parameter.symbol)
-            || !matches!(table.expression(lt.right), ExpressionNode::Integer(limit) if limit.value_u64() == Some(16))
+            || !matches!(table.expression(lt.right), ExpressionNode::Integer(limit) if limit.value_u64() == Some(expected_limit))
         {
             return false;
         }

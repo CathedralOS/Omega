@@ -1,5 +1,300 @@
 use super::*;
 
+/// Intra-block scalar constant and u12 immediate folding for three-address targets (AArch64):
+/// - `MultiplyI64` / `WrappingAddI64` / `ByteViewAddress` on two constants -> `MaterializeI64`
+/// - `WrappingAddI64` / `ByteViewAddress` with u12 constant -> `CopyI64` (0) or `AddressOffset`
+/// - `ExactAddI64` / `ExactSubtractI64` with u12 constant -> `ExactAddI64Immediate` / `ExactSubtractI64Immediate`
+/// - `CompareI64` with 0 or u12 constant -> `CompareI64Zero` / `CompareI64Immediate`
+pub(super) fn fold_scalar_immediates(
+    function: &mut SelectedFunction,
+    environment: &ValidatedTargetRegisterEnvironment,
+    keys: &SelectedConstraintKeys,
+    multi_def_vregs: &HashSet<VirtualRegisterId>,
+) {
+    let mat_row = environment.constraint(keys.materialize_i64);
+    let copy_row = environment.constraint(keys.copy_i64);
+    let ao_key = keys.address_offset;
+    let ao_row = ao_key.and_then(|k| environment.constraint(k));
+    let add_imm_row = environment.constraint(keys.add_i64_immediate);
+    let sub_imm_row = environment.constraint(keys.subtract_i64_immediate);
+    let cmp0_row = environment.constraint(keys.compare_i64_zero);
+    let cmp_imm_row = environment.constraint(keys.compare_i64_immediate);
+
+    let is_untied = |row: &RegisterInstructionConstraint, expected_len: usize| -> bool {
+        row.operands.len() == expected_len
+            && row
+                .operands
+                .iter()
+                .all(|o| o.tied_to.is_none() && o.fixed_view.is_none())
+    };
+    let rewrite = |inst: &mut SelectedInstruction,
+                   kind: SelectedInstructionKind,
+                   key: RegisterConstraintKey,
+                   row: &RegisterInstructionConstraint,
+                   vregs: &[VirtualRegisterId]| {
+        inst.kind = kind;
+        inst.constraint = key;
+        inst.operands = make_operands(row, vregs);
+        inst.implicit_uses = row.implicit_uses.clone();
+        inst.implicit_defs = row.implicit_defs.clone();
+        inst.clobbers = row.clobbers.clone();
+    };
+
+    for block in &mut function.blocks {
+        let mut consts: HashMap<VirtualRegisterId, u64> = HashMap::new();
+        for inst in &mut block.instructions {
+            let has_fixed_or_tied = inst
+                .operands
+                .iter()
+                .any(|o| o.fixed_view.is_some() || o.tied_to.is_some());
+            if !has_fixed_or_tied {
+                match inst.kind {
+                    SelectedInstructionKind::MaterializeI64 { value }
+                        if inst.operands.len() == 1 =>
+                    {
+                        let dst = inst.operands[0].virtual_register;
+                        if !multi_def_vregs.contains(&dst)
+                            && let Some(v) = integer_value_to_u64(value)
+                        {
+                            consts.insert(dst, v);
+                        } else {
+                            consts.remove(&dst);
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                        let src = inst.operands[0].virtual_register;
+                        let dst = inst.operands[1].virtual_register;
+                        if !multi_def_vregs.contains(&dst)
+                            && let Some(&v) = consts.get(&src)
+                        {
+                            consts.insert(dst, v);
+                        } else {
+                            consts.remove(&dst);
+                        }
+                        continue;
+                    }
+                    SelectedInstructionKind::WrappingMultiplyI64
+                    | SelectedInstructionKind::ExactMultiplyI64 { .. }
+                        if inst.operands.len() == 3 =>
+                    {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let (Some(&a), Some(&b), Some(row)) =
+                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let prod = a.wrapping_mul(b);
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(prod)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, prod);
+                            }
+                            continue;
+                        }
+                    }
+                    SelectedInstructionKind::WrappingSubtractI64 if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let (Some(&a), Some(&b), Some(row)) =
+                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let diff = a.wrapping_sub(b);
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(diff)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, diff);
+                            }
+                            continue;
+                        }
+                    }
+                    SelectedInstructionKind::WrappingAddI64
+                    | SelectedInstructionKind::ByteViewAddress
+                        if inst.operands.len() == 3 =>
+                    {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let (Some(&a), Some(&b), Some(row)) =
+                            (consts.get(&lhs), consts.get(&rhs), mat_row)
+                            && is_untied(row, 1)
+                        {
+                            let sum = a.wrapping_add(b);
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::MaterializeI64 {
+                                    value: IntegerValue::Unsigned(u128::from(sum)),
+                                },
+                                keys.materialize_i64,
+                                row,
+                                &[dst],
+                            );
+                            if !multi_def_vregs.contains(&dst) {
+                                consts.insert(dst, sum);
+                            }
+                            continue;
+                        }
+                        let imm_pair = consts
+                            .get(&rhs)
+                            .copied()
+                            .map(|c| (lhs, c))
+                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
+                        if let Some((base, c)) = imm_pair {
+                            if c == 0
+                                && let Some(row) = copy_row
+                                && is_untied(row, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CopyI64,
+                                    keys.copy_i64,
+                                    row,
+                                    &[base, dst],
+                                );
+                                consts.remove(&dst);
+                                continue;
+                            } else if c <= 4095
+                                && let (Some(key), Some(row)) = (ao_key, ao_row)
+                                && is_untied(row, 2)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::AddressOffset {
+                                        byte_offset: c as u32,
+                                    },
+                                    key,
+                                    row,
+                                    &[base, dst],
+                                );
+                                consts.remove(&dst);
+                                continue;
+                            }
+                        }
+                    }
+                    SelectedInstructionKind::ExactAddI64 {
+                        obligation,
+                        accepted_fact,
+                    } if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        let imm_pair = consts
+                            .get(&rhs)
+                            .copied()
+                            .map(|c| (lhs, c))
+                            .or_else(|| consts.get(&lhs).copied().map(|c| (rhs, c)));
+                        if let Some((base, c)) = imm_pair
+                            && c <= 4095
+                            && let Some(row) = add_imm_row
+                            && is_untied(row, 2)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::ExactAddI64Immediate {
+                                    immediate: IntegerValue::Unsigned(u128::from(c)),
+                                    obligation,
+                                    accepted_fact,
+                                },
+                                keys.add_i64_immediate,
+                                row,
+                                &[base, dst],
+                            );
+                            consts.remove(&dst);
+                            continue;
+                        }
+                    }
+                    SelectedInstructionKind::ExactSubtractI64 {
+                        obligation,
+                        accepted_fact,
+                    } if inst.operands.len() == 3 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        let dst = inst.operands[2].virtual_register;
+                        if let Some(&c) = consts.get(&rhs)
+                            && c <= 4095
+                            && let Some(row) = sub_imm_row
+                            && is_untied(row, 2)
+                        {
+                            rewrite(
+                                inst,
+                                SelectedInstructionKind::ExactSubtractI64Immediate {
+                                    immediate: IntegerValue::Unsigned(u128::from(c)),
+                                    obligation,
+                                    accepted_fact,
+                                },
+                                keys.subtract_i64_immediate,
+                                row,
+                                &[lhs, dst],
+                            );
+                            consts.remove(&dst);
+                            continue;
+                        }
+                    }
+                    SelectedInstructionKind::CompareI64 if inst.operands.len() == 2 => {
+                        let lhs = inst.operands[0].virtual_register;
+                        let rhs = inst.operands[1].virtual_register;
+                        if let Some(&c) = consts.get(&rhs) {
+                            if c == 0
+                                && let Some(row) = cmp0_row
+                                && is_untied(row, 1)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CompareI64Zero,
+                                    keys.compare_i64_zero,
+                                    row,
+                                    &[lhs],
+                                );
+                                continue;
+                            } else if c <= 4095
+                                && let Some(row) = cmp_imm_row
+                                && is_untied(row, 1)
+                            {
+                                rewrite(
+                                    inst,
+                                    SelectedInstructionKind::CompareI64Immediate {
+                                        immediate: IntegerValue::Unsigned(u128::from(c)),
+                                    },
+                                    keys.compare_i64_immediate,
+                                    row,
+                                    &[lhs],
+                                );
+                                continue;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            for op in &inst.operands {
+                if matches!(
+                    op.access,
+                    RegisterOperandAccess::Def | RegisterOperandAccess::UseDef
+                ) {
+                    consts.remove(&op.virtual_register);
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn eliminate_dead_local_stores(
     insts: &mut Vec<SelectedInstruction>,
     slot_sizes: &HashMap<LocalStorageSlotId, usize>,
@@ -180,7 +475,12 @@ pub(super) fn dce_and_copy_prop(
                                 | SelectedInstructionKind::ZeroBytes
                         ) || pointer_access(&inst.kind).is_some()))
                         || (pos == 1 && matches!(inst.kind, SelectedInstructionKind::CopyBytes))
-                        || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count);
+                        || packed_op_spec(&inst.kind).is_some_and(|spec| pos <= spec.in_count)
+                        || (pos < 2
+                            && matches!(
+                                inst.kind,
+                                SelectedInstructionKind::PackedInterleaveRgBToRgba32
+                            ));
                     let is_call_arg = matches!(
                         inst.kind,
                         SelectedInstructionKind::CallUnit { .. }

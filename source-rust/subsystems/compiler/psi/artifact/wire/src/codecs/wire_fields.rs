@@ -214,6 +214,17 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             UdotU8x16ToU32x4 => writer.u8(9),
             BitXorU64x2 => writer.u8(10),
             ClmulStepU64x2 => writer.u8(11),
+            AbsDiffI16x8 => writer.u8(12),
+            WrappingMulI16x8 => writer.u8(13),
+            ShuffleBytesU8x16 => writer.u8(14),
+            BitOrU8x16 => writer.u8(15),
+            WrappingAddI32x4 => writer.u8(16),
+            WrappingMulI32x4 => writer.u8(17),
+            WrappingSubI32x4 => writer.u8(18),
+            PackI32x4PairToI16x8Saturating => writer.u8(19),
+            ConcatU8x8 => writer.u8(20),
+            InterleaveRgBToRgba32 => writer.u8(21),
+            NarrowPairI16x8ToU8x16Saturating => writer.u8(22),
         }
         Ok(())
     }
@@ -242,6 +253,17 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             9 => UdotU8x16ToU32x4,
             10 => BitXorU64x2,
             11 => ClmulStepU64x2,
+            12 => AbsDiffI16x8,
+            13 => WrappingMulI16x8,
+            14 => ShuffleBytesU8x16,
+            15 => BitOrU8x16,
+            16 => WrappingAddI32x4,
+            17 => WrappingMulI32x4,
+            18 => WrappingSubI32x4,
+            19 => PackI32x4PairToI16x8Saturating,
+            20 => ConcatU8x8,
+            21 => InterleaveRgBToRgba32,
+            22 => NarrowPairI16x8ToU8x16Saturating,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -265,6 +287,23 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             WidenU8x4ToI16x8 => writer.u8(4),
             NarrowI16x8ToU8x4Saturating => writer.u8(5),
             AbsI16x8 => writer.u8(6),
+            ShiftRightArithmeticI32x4 { count } => {
+                writer.u8(7);
+                writer.u8(*count);
+            }
+            WidenI16x4ToI32x4 => writer.u8(8),
+            NarrowI32x4ToI16x4Saturating => writer.u8(9),
+            Rgb24ToRgba16 => writer.u8(10),
+            RgbaToRgb24_16 => writer.u8(11),
+            Rgb24ToRgba64 => writer.u8(12),
+            RgbaToRgb24_64 => writer.u8(13),
+            WidenDupU8x4ToI16x8 => writer.u8(14),
+            RoundingShiftRightArithmeticI32x4 { count } => {
+                writer.u8(15);
+                writer.u8(*count);
+            }
+            WidenLowI16x8ToI32x4 => writer.u8(16),
+            WidenHighI16x8ToI32x4 => writer.u8(17),
         }
         Ok(())
     }
@@ -288,6 +327,33 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             4 => WidenU8x4ToI16x8,
             5 => NarrowI16x8ToU8x4Saturating,
             6 => AbsI16x8,
+            7 => {
+                let count = reader.u8()?;
+                if count >= 32 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftRightArithmeticI32x4 { count }
+            }
+            8 => WidenI16x4ToI32x4,
+            9 => NarrowI32x4ToI16x4Saturating,
+            10 => Rgb24ToRgba16,
+            11 => RgbaToRgb24_16,
+            12 => Rgb24ToRgba64,
+            13 => RgbaToRgb24_64,
+            14 => WidenDupU8x4ToI16x8,
+            15 => {
+                let count = reader.u8()?;
+                if count >= 32 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                RoundingShiftRightArithmeticI32x4 { count }
+            }
+            16 => WidenLowI16x8ToI32x4,
+            17 => WidenHighI16x8ToI32x4,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

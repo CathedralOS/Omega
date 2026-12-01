@@ -42,6 +42,98 @@ public machine vpabsw<'input>(source: @'input [i16; 8]) -> [i16; 8]
 reaches none
 ;
 
+// Lane-wise absolute difference `|left[i] - right[i]|` as unsigned 16-bit
+// bit pattern in i16 lanes (identical to ARM64 `sabd.8h` and SSE2 `pmaxsw - pminsw`).
+public machine vpabsdiffw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+crashes none
+terminates;
+
+// Lane-wise wrapping 16-bit signed multiplication.
+public machine vpmullw<'left, 'right>(left: @'left [i16; 8], right: @'right [i16; 8]) -> [i16; 8]
+reaches none
+crashes none
+terminates;
+
+// Byte-wise 16-lane table shuffle (`indices[i] < 16` selects `table[indices[i]]`, else 0).
+public machine vpshufb<'left, 'right>(table: @'left [u8; 16], indices: @'right [u8; 16]) -> [u8; 16]
+reaches none
+crashes none
+terminates;
+
+// Bitwise OR across 16 bytes.
+public machine vpor<'left, 'right>(left: @'left [u8; 16], right: @'right [u8; 16]) -> [u8; 16]
+reaches none
+crashes none
+terminates;
+
+// Lane-wise wrapping 32-bit signed addition.
+public machine vpaddd_i32<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+crashes none
+terminates;
+
+// Lane-wise wrapping 32-bit signed multiplication.
+public machine vpmulld<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+crashes none
+terminates;
+
+// Lane-wise arithmetic right shift on four 32-bit signed lanes.
+public machine vpsrad<'input, const Count: u64>(source: @'input [i32; 4]) -> [i32; 4]
+reaches none
+requires Count < 32u64
+crashes none
+terminates;
+
+// Sign-extend four 16-bit lanes to four 32-bit lanes.
+public machine vpmovsxwd_low4<'input>(source: @'input [i16; 4]) -> [i32; 4]
+reaches none
+crashes none
+terminates;
+
+// Saturating narrow four 32-bit signed lanes to four 16-bit signed lanes.
+public machine vpackssdw_low4<'input>(source: @'input [i32; 4]) -> [i16; 4]
+reaches none
+crashes none
+terminates;
+
+// Lane-wise wrapping 32-bit signed subtraction.
+public machine vpsubd_i32<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i32; 4]
+reaches none
+crashes none
+terminates;
+
+// Saturating pack two 4-lane 32-bit signed vectors into one 8-lane 16-bit signed vector.
+public machine vpackssdw_i16x8<'left, 'right>(left: @'left [i32; 4], right: @'right [i32; 4]) -> [i16; 8]
+reaches none
+crashes none
+terminates;
+
+// Convert 16 packed RGB24 pixels (48 bytes) to 16 RGBA32 pixels (64 bytes, alpha=255).
+public machine vrgb24_to_rgba16<'input>(source: @'input [u8; 48]) -> [u8; 64]
+reaches none
+crashes none
+terminates;
+
+// Convert 16 packed RGBA32 pixels (64 bytes) to 16 RGB24 pixels (48 bytes).
+public machine vrgba_to_rgb24_16<'input>(source: @'input [u8; 64]) -> [u8; 48]
+reaches none
+crashes none
+terminates;
+
+// Concatenate two 8-byte vectors into one 16-byte vector.
+public machine vconcat_u8x8<'left, 'right>(left: @'left [u8; 8], right: @'right [u8; 8]) -> [u8; 16]
+reaches none
+crashes none
+terminates;
+
+// Interleave 8 R bytes (rg[0..8]), 8 G bytes (rg[8..16]), 8 B bytes (b[0..8]) + alpha=255 into 32 RGBA bytes.
+public machine vinterleave_rg_b_rgba32<'left, 'right>(rg: @'left [u8; 16], b: @'right [u8; 16]) -> [u8; 32]
+reaches none
+crashes none
+terminates;
+
 public machine vpsraw<'input, const Count: u64>(source: @'input [i16; 8]) -> [i16; 8]
 reaches none
 requires Count < 16u64
@@ -138,5 +230,41 @@ reaches none
 
 // IEEE-754 binary32 4-lane fused multiply-add: a * b + c with single rounding.
 public machine vfmaddps<'a, 'b, 'c>(a: @'a [f32; 4], b: @'b [f32; 4], c: @'c [f32; 4]) -> [f32; 4]
+reaches none
+;
+
+// Narrow two signed i16x8 vectors into one unsigned u8x16 vector with saturation to [0, 255].
+public machine vpackuswb_u8x16<'left, 'right>(low: @'left [i16; 8], high: @'right [i16; 8]) -> [u8; 16]
+reaches none
+;
+
+// Expand 64 RGB24 pixels (192 bytes) to 64 RGBA8 pixels (256 bytes, A=255).
+public machine vrgb24_to_rgba64<'input>(input: @'input [u8; 192]) -> [u8; 256]
+reaches none
+;
+
+// Pack 64 RGBA8 pixels (256 bytes) to 64 RGB24 pixels (192 bytes, dropping alpha).
+public machine vrgba_to_rgb24_64<'input>(input: @'input [u8; 256]) -> [u8; 192]
+reaches none
+;
+
+// Widen and duplicate 4 u8 samples into 8 i16 lanes: [u0, u0, u1, u1, u2, u2, u3, u3].
+public machine vwiden_dup_u8x4_i16x8<'input>(input: @'input [u8; 4]) -> [i16; 8]
+reaches none
+;
+
+// Rounding arithmetic right shift of four signed i32 lanes by a constant count in 0..32.
+public machine vsrshrd<'input, const Count: u64>(input: @'input [i32; 4]) -> [i32; 4]
+requires Count < 32u64
+reaches none
+;
+
+// Sign-extend low 4 lanes of [i16; 8] to [i32; 4].
+public machine vwiden_low_i16x8<'input>(input: @'input [i16; 8]) -> [i32; 4]
+reaches none
+;
+
+// Sign-extend high 4 lanes of [i16; 8] to [i32; 4].
+public machine vwiden_high_i16x8<'input>(input: @'input [i16; 8]) -> [i32; 4]
 reaches none
 ;

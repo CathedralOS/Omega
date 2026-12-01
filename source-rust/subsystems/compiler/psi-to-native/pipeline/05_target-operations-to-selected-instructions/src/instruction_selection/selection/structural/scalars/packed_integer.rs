@@ -141,8 +141,101 @@ pub(crate) fn emit(
                         .packed_clmul_step_u64x2
                         .ok_or_else(invalid)?,
                 ),
+                PackedIntegerBinaryOperation::AbsDiffI16x8 => (
+                    SelectedInstructionKind::PackedAbsDiffI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_abs_diff_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingMulI16x8 => (
+                    SelectedInstructionKind::PackedMulI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::ShuffleBytesU8x16 => (
+                    SelectedInstructionKind::PackedTblU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_tbl_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::BitOrU8x16 => (
+                    SelectedInstructionKind::PackedBitOrU8x16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_bit_or_u8x16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingAddI32x4 => (
+                    SelectedInstructionKind::PackedAddU32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_add_u32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingMulI32x4 => (
+                    SelectedInstructionKind::PackedMulI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_mul_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::WrappingSubI32x4 => (
+                    SelectedInstructionKind::PackedSubI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_sub_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating => (
+                    SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_pack_i32x4_pair_to_i16x8_saturating
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::ConcatU8x8 => (
+                    SelectedInstructionKind::PackedConcatU8x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_concat_u8x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::InterleaveRgBToRgba32 => (
+                    SelectedInstructionKind::PackedInterleaveRgBToRgba32,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_interleave_rg_b_to_rgba32
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerBinaryOperation::NarrowPairI16x8ToU8x16Saturating => (
+                    SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_narrow_pair_i16x8_to_u8x16_saturating
+                        .ok_or_else(invalid)?,
+                ),
             };
-            (result, vec![(left, 16), (right, 16)], kind, key)
+            let input_bytes = if matches!(operation, PackedIntegerBinaryOperation::ConcatU8x8) {
+                8
+            } else {
+                16
+            };
+            (result, vec![(left, input_bytes), (right, input_bytes)], kind, key)
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary {
             result,
@@ -218,6 +311,107 @@ pub(crate) fn emit(
                         .constraints
                         .keys
                         .packed_abs_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { count: *count },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_shift_right_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenI16x4ToI32x4 => (
+                    8,
+                    SelectedInstructionKind::PackedWidenI16x4ToI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_i16x4_to_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::NarrowI32x4ToI16x4Saturating => (
+                    16,
+                    SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_narrow_i32x4_to_i16x4_saturating
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::Rgb24ToRgba16 => (
+                    48,
+                    SelectedInstructionKind::PackedRgb24ToRgba16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_rgb24_to_rgba16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::RgbaToRgb24_16 => (
+                    64,
+                    SelectedInstructionKind::PackedRgbaToRgb24_16,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_rgba_to_rgb24_16
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::Rgb24ToRgba64 => (
+                    192,
+                    SelectedInstructionKind::PackedRgb24ToRgba64,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_rgb24_to_rgba64
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::RgbaToRgb24_64 => (
+                    256,
+                    SelectedInstructionKind::PackedRgbaToRgb24_64,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_rgba_to_rgb24_64
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8 => (
+                    4,
+                    SelectedInstructionKind::PackedWidenDupU8x4ToI16x8,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_dup_u8x4_to_i16x8
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { count } => (
+                    16,
+                    SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 {
+                        count: *count,
+                    },
+                    builder
+                        .constraints
+                        .keys
+                        .packed_rounding_shift_right_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenLowI16x8ToI32x4 => (
+                    16,
+                    SelectedInstructionKind::PackedWidenLowI16x8ToI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_low_i16x8_to_i32x4
+                        .ok_or_else(invalid)?,
+                ),
+                PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4 => (
+                    16,
+                    SelectedInstructionKind::PackedWidenHighI16x8ToI32x4,
+                    builder
+                        .constraints
+                        .keys
+                        .packed_widen_high_i16x8_to_i32x4
                         .ok_or_else(invalid)?,
                 ),
             };

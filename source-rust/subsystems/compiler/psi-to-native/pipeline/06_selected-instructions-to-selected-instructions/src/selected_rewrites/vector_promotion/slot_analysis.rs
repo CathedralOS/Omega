@@ -260,6 +260,12 @@ pub(super) fn analyze_non_escaping_slots(
                             } else {
                                 false
                             }
+                        } else if matches!(
+                            inst.kind,
+                            SelectedInstructionKind::PackedInterleaveRgBToRgba32
+                        ) && op_pos < 2
+                        {
+                            (off as usize) + 16 <= size
                         } else {
                             false
                         }

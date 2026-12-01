@@ -236,6 +236,31 @@ pub enum SelectedInstructionKind {
     PackedSubF32x4,
     PackedMulF32x4,
     PackedFmaF32x4,
+    PackedAbsDiffI16x8,
+    PackedMulI16x8,
+    PackedTblU8x16,
+    PackedBitOrU8x16,
+    PackedMulI32x4,
+    PackedShiftRightArithmeticI32x4 {
+        count: u8,
+    },
+    PackedWidenI16x4ToI32x4,
+    PackedNarrowI32x4ToI16x4Saturating,
+    PackedSubI32x4,
+    PackedPackI32x4PairToI16x8Saturating,
+    PackedRgb24ToRgba16,
+    PackedRgbaToRgb24_16,
+    PackedConcatU8x8,
+    PackedInterleaveRgBToRgba32,
+    PackedNarrowPairI16x8ToU8x16Saturating,
+    PackedRgb24ToRgba64,
+    PackedRgbaToRgb24_64,
+    PackedWidenDupU8x4ToI16x8,
+    PackedRoundingShiftRightArithmeticI32x4 {
+        count: u8,
+    },
+    PackedWidenLowI16x8ToI32x4,
+    PackedWidenHighI16x8ToI32x4,
     PackedAbsI16x8,
     PackedLoad128 {
         byte_offset: u32,
@@ -282,6 +307,27 @@ pub enum SelectedInstructionKind {
     PackedSubF32x4Reg,
     PackedMulF32x4Reg,
     PackedFmaF32x4Reg,
+    PackedAbsDiffI16x8Reg,
+    PackedBitSelectI16x8Reg,
+    PackedMulI16x8Reg,
+    PackedTblU8x16Reg,
+    PackedBitOrU8x16Reg,
+    PackedMulI32x4Reg,
+    PackedShiftRightArithmeticI32x4Reg {
+        count: u8,
+    },
+    PackedWidenI16x4ToI32x4Reg,
+    PackedNarrowI32x4ToI16x4SaturatingReg,
+    PackedSubI32x4Reg,
+    PackedPackI32x4PairToI16x8SaturatingReg,
+    PackedNarrowPairI16x8ToU8x16SaturatingReg,
+    PackedWidenDupU8x4ToI16x8Reg,
+    PackedRoundingShiftRightArithmeticI32x4Reg {
+        count: u8,
+    },
+    PackedWidenLowI16x8ToI32x4Reg,
+    PackedWidenHighI16x8ToI32x4Reg,
+    PackedInterleaveRgBToRgba32Reg,
     PackedAbsI16x8Reg,
     CopyBytes,
     ZeroBytes,
@@ -593,6 +639,27 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF32x4
             | $crate::SelectedInstructionKind::PackedMulF32x4
             | $crate::SelectedInstructionKind::PackedFmaF32x4
+            | $crate::SelectedInstructionKind::PackedAbsDiffI16x8
+            | $crate::SelectedInstructionKind::PackedMulI16x8
+            | $crate::SelectedInstructionKind::PackedTblU8x16
+            | $crate::SelectedInstructionKind::PackedBitOrU8x16
+            | $crate::SelectedInstructionKind::PackedMulI32x4
+            | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4 { .. }
+            | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4
+            | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4Saturating
+            | $crate::SelectedInstructionKind::PackedSubI32x4
+            | $crate::SelectedInstructionKind::PackedPackI32x4PairToI16x8Saturating
+            | $crate::SelectedInstructionKind::PackedRgb24ToRgba16
+            | $crate::SelectedInstructionKind::PackedRgbaToRgb24_16
+            | $crate::SelectedInstructionKind::PackedConcatU8x8
+            | $crate::SelectedInstructionKind::PackedInterleaveRgBToRgba32
+            | $crate::SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16Saturating
+            | $crate::SelectedInstructionKind::PackedRgb24ToRgba64
+            | $crate::SelectedInstructionKind::PackedRgbaToRgb24_64
+            | $crate::SelectedInstructionKind::PackedWidenDupU8x4ToI16x8
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4 { .. }
+            | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4
+            | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4
             | $crate::SelectedInstructionKind::PackedAbsI16x8
             | $crate::SelectedInstructionKind::PackedLoad128 { .. }
             | $crate::SelectedInstructionKind::PackedStore128 { .. }
@@ -623,6 +690,23 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedSubF32x4Reg
             | $crate::SelectedInstructionKind::PackedMulF32x4Reg
             | $crate::SelectedInstructionKind::PackedFmaF32x4Reg
+            | $crate::SelectedInstructionKind::PackedAbsDiffI16x8Reg
+            | $crate::SelectedInstructionKind::PackedBitSelectI16x8Reg
+            | $crate::SelectedInstructionKind::PackedMulI16x8Reg
+            | $crate::SelectedInstructionKind::PackedTblU8x16Reg
+            | $crate::SelectedInstructionKind::PackedBitOrU8x16Reg
+            | $crate::SelectedInstructionKind::PackedMulI32x4Reg
+            | $crate::SelectedInstructionKind::PackedShiftRightArithmeticI32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedWidenI16x4ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedNarrowI32x4ToI16x4SaturatingReg
+            | $crate::SelectedInstructionKind::PackedSubI32x4Reg
+            | $crate::SelectedInstructionKind::PackedPackI32x4PairToI16x8SaturatingReg
+            | $crate::SelectedInstructionKind::PackedNarrowPairI16x8ToU8x16SaturatingReg
+            | $crate::SelectedInstructionKind::PackedWidenDupU8x4ToI16x8Reg
+            | $crate::SelectedInstructionKind::PackedRoundingShiftRightArithmeticI32x4Reg { .. }
+            | $crate::SelectedInstructionKind::PackedWidenLowI16x8ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedWidenHighI16x8ToI32x4Reg
+            | $crate::SelectedInstructionKind::PackedInterleaveRgBToRgba32Reg
             | $crate::SelectedInstructionKind::PackedAbsI16x8Reg
             | $crate::SelectedInstructionKind::CopyBytes
             | $crate::SelectedInstructionKind::ZeroBytes
