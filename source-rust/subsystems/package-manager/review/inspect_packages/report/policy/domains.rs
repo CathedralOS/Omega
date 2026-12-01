@@ -5,7 +5,7 @@ use review_evidence::record::{
     PackageReviewDomainAccessExposure, PackageReviewDomainAccessPlan,
     PackageReviewDomainAccessRegion, PackageReviewDomainEstablishmentRoute,
     PackageReviewDomainExternalRead, PackageReviewDomainObservationDemand,
-    PackageReviewDomainRequirements,
+    PackageReviewDomainRequirements, PackageReviewDomainUsePosition,
 };
 use std::fmt::{self, Write};
 
@@ -14,8 +14,10 @@ impl Names<'_> {
         &self,
         output: &mut Output,
         domain: &PackagePolicyDomainShape,
+        was_restricted: bool,
     ) -> fmt::Result {
         writeln!(output, "  domain {}", self.name(&domain.identity))?;
+        let is_restricted = domain.has_restricted_issuance();
         match &domain.requirements {
             PackageReviewDomainRequirements::Legacy(aliases) => {
                 writeln!(output, "    declared issuance")?;
@@ -33,7 +35,7 @@ impl Names<'_> {
             PackageReviewDomainRequirements::Alias(atoms)
             | PackageReviewDomainRequirements::Inherited(atoms) => {
                 let direct = domain.issuance();
-                if direct.is_some() || atoms.iter().any(|atom| atom.issuance.is_some()) {
+                if is_restricted {
                     writeln!(output, "    restricted issuance")?;
                     if direct.is_some() {
                         self.domain_issuance(output, "      ", direct)?;
@@ -63,6 +65,44 @@ impl Names<'_> {
                     }
                 }
             }
+        }
+        for use_site in domain.uses() {
+            let position = match use_site.position {
+                PackageReviewDomainUsePosition::Parameter => "parameter",
+                PackageReviewDomainUsePosition::Result => "result",
+                PackageReviewDomainUsePosition::Field => "field",
+                PackageReviewDomainUsePosition::Predicate => "predicate",
+            };
+            if use_site.at_boundary_or_service {
+                writeln!(
+                    output,
+                    "    used in {position} of {} [boundary/service]",
+                    self.name(&use_site.owner)
+                )?;
+            } else {
+                writeln!(
+                    output,
+                    "    used in {position} of {}",
+                    self.name(&use_site.owner)
+                )?;
+            }
+        }
+        if !is_restricted
+            && domain
+                .uses()
+                .iter()
+                .any(|use_site| use_site.at_boundary_or_service)
+        {
+            writeln!(
+                output,
+                "    finding: unrestricted issuance at boundary or service interface"
+            )?;
+        }
+        if was_restricted && !is_restricted {
+            writeln!(
+                output,
+                "    finding: issuance changed from restricted to unrestricted"
+            )?;
         }
         Ok(())
     }

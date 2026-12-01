@@ -44,9 +44,7 @@ intermediate calculations or asserted properties of the policy result.
 Runtime range provenance proves that the declared reach may access the region;
 constructing a plan grants no reach and never edits a machine's reach row.
 
-Named decision: `required-issuance-choice`, settled 2026-11-10;
-[the design draft](../../drafts/designs/required_issuance_choice.md) records
-the migration. Every plan states who may introduce its domain qualification.
+Named decision: `required-issuance-choice`, settled 2026-11-10. Every plan states who may introduce its domain qualification.
 `|access|::new_plan(@subject, issuance)` binds the semantic schema and that choice.
 The plan constructors and the view operations are ordinary machines of the
 core `access` module (`use {omega}/language/core/access/access.omg as access;`).

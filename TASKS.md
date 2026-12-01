@@ -82,8 +82,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **RECORD-OR-SUM-DATA.** Complete [record or sum data](wiki/drafts/designs/record_or_sum_data.md), including record decomposition and `let Pattern = expr`. Migrate the sample and test customers.
   - A `let` pattern whose head names a case, `let Shape::Circle { radius } = shape;`, is refused in [typing](source-rust/subsystems/compiler/source-to-psi/pipeline/03_symbol-resolved-trees-to-typed-trees/src/patterns/data_patterns.rs). [patterns.md](wiki/spec/language/patterns.md#irrefutable-data-bindings) gives `let` "the same named or positional data-decomposition patterns as dispatch" and requires that "live facts must prove the pattern irrefutable"; it does not say whether a case pattern is one of them. A one-arm `match` under a fact that excludes the other cases expresses the same program today.
 
-- **REQUIRED-ISSUANCE-CHOICE.** Implement [required issuance](wiki/drafts/designs/required_issuance_choice.md) and its review rows.
-
 - **INVOKES-ENTRY-CEILING.** Implement the [entry ceiling](wiki/drafts/designs/invokes_entry_ceiling.md); then strip plumbing rows.
 
 - **TYPED-STATIC-PARAMETERS.** Implement and migrate to [typed static parameters](wiki/drafts/designs/typed_static_parameters.md).

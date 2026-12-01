@@ -7,7 +7,7 @@ use crate::record::{
     PackagePolicyTypeParameter, PackageReviewCallableContract, PackageReviewConformanceBound,
     PackageReviewContractFact, PackageReviewDataKind, PackageReviewDataMember,
     PackageReviewDataProperties, PackageReviewDomainClassification,
-    PackageReviewDomainEstablishmentRoute, PackageReviewDomainSemanticRole,
+    PackageReviewDomainEstablishmentRoute, PackageReviewDomainSemanticRole, PackageReviewDomainUse,
     PackageReviewEvidenceInterface, PackageReviewNominalIdentity, PackageReviewOperatorCoordinate,
     PackageReviewParameterQualification, PackageReviewSignatureParameter, PackageReviewTraitParent,
     PackageReviewTypeIdentity,
@@ -63,6 +63,7 @@ impl PackagePolicyDomainShape {
     pub fn issuance(&self) -> Option<&[PackageReviewDomainEstablishmentRoute]> {
         self.issuance.as_deref()
     }
+    field_projection_accessors!(sliced uses: &[PackageReviewDomainUse]);
 }
 impl PackagePolicyOperatorShape {
     field_projection_accessors!(copied spelling: Option<language_core::OperatorSpelling>);

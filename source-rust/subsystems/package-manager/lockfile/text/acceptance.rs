@@ -58,6 +58,7 @@ pub(in crate::lockfile) fn read(
             "service_audit" => PackagePolicyRowKind::ServiceAudit,
             "native_binding" => PackagePolicyRowKind::NativeBinding,
             "component_assumption" => PackagePolicyRowKind::ComponentAssumption,
+            "domain_issuance" => PackagePolicyRowKind::DomainIssuance,
             _ => return Err(Error::InvalidFraming),
         };
         let key = hex_digest(reader.field("key")?).ok_or(Error::InvalidFraming)?;

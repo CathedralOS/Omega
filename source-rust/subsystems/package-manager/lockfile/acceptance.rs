@@ -173,13 +173,13 @@ impl PackageAcceptanceRow {
         self.text.as_bytes()
     }
     pub fn initial_requires_decision(&self) -> bool {
-        true
+        self.kind != PackagePolicyRowKind::DomainIssuance
     }
     pub fn update_requires_decision(&self) -> bool {
-        true
+        self.kind != PackagePolicyRowKind::DomainIssuance
     }
     pub fn audit_recommended_when_present(&self) -> bool {
-        true
+        self.kind != PackagePolicyRowKind::DomainIssuance
     }
     pub fn audit_recommended_on_change(&self) -> bool {
         true

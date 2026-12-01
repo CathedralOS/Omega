@@ -17,7 +17,10 @@ pub use encode::membership::{
     PackagePolicyMembershipLimits,
 };
 pub(crate) use encode::runtime_permission_rows;
-pub use encode::{restricted_build_request_acceptance_text, restricted_build_request_payload};
+pub use encode::{
+    domain_issuance_row_key, restricted_build_request_acceptance_text,
+    restricted_build_request_payload,
+};
 
 pub use limits::PackagePolicyRecoveryLimits;
 #[cfg(any(test, feature = "full-policy-recovery"))]
@@ -46,7 +49,8 @@ pub(crate) const BASELINE_WITH_DOMAIN_REQUIREMENTS: u16 = 71;
 pub(crate) const BASELINE_WITH_APPLIED_PROVIDERS: u16 = 72;
 pub(crate) const BASELINE_WITH_PATH_PROGRAM_LAUNCH: u16 = 73;
 pub(crate) const BASELINE_WITH_DOMAIN_ACCESS_PLANS: u16 = 74;
-pub const PACKAGE_POLICY_BASELINE_VERSION: u16 = BASELINE_WITH_DOMAIN_ACCESS_PLANS;
+pub(crate) const BASELINE_WITH_DOMAIN_USES: u16 = 75;
+pub const PACKAGE_POLICY_BASELINE_VERSION: u16 = BASELINE_WITH_DOMAIN_USES;
 pub(crate) const PACKAGE_POLICY_BASELINE_MAGIC: &[u8] = b"OMEGA-PACKAGE-POLICY\0";
 
 pub(crate) const PACKAGE_EXTERNAL_SUPPLY_POLICY_VERSION: u16 = 11;

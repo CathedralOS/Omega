@@ -28,7 +28,10 @@ pub(in crate::encoding) use values::providers::encode_compiler_intrinsic_executi
 pub(in crate::encoding) use values::{encode_primitive_type, encode_scalar_expression};
 
 pub(crate) use policy_rows::runtime_permission_rows;
-pub use policy_rows::{restricted_build_request_acceptance_text, restricted_build_request_payload};
+pub use policy_rows::{
+    domain_issuance_row_key, restricted_build_request_acceptance_text,
+    restricted_build_request_payload,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageReviewEncodingError {

@@ -261,7 +261,57 @@ pub(in crate::encoding::encode) fn domain_shape(
     if version >= crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
         encode_domain_access_plan(encoder, shape.access_plan.as_ref())?;
     }
+    if version >= crate::encoding::BASELINE_WITH_DOMAIN_USES {
+        encode_domain_uses(encoder, &shape.uses)?;
+    }
     Ok(())
+}
+
+pub(in crate::encoding::encode) fn domain_issuance_row(
+    encoder: &mut Encoder,
+    shape: &PackagePolicyDomainShape,
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.field_by("domain", &shape.identity, encode_nominal)?;
+    encode_domain_issuance(encoder, shape.issuance.as_deref())?;
+    let restricted_atoms: Vec<_> = match &shape.requirements {
+        PackageReviewDomainRequirements::Legacy(_) => Vec::new(),
+        PackageReviewDomainRequirements::Inherited(atoms)
+        | PackageReviewDomainRequirements::Alias(atoms) => atoms
+            .iter()
+            .filter(|atom| atom.issuance.is_some())
+            .collect(),
+    };
+    encoder.sequence_field(
+        "restricted_requirements",
+        &restricted_atoms,
+        |encoder, atom| {
+            encoder.field_by("declaration", &atom.declaration, encode_nominal)?;
+            encode_domain_issuance(encoder, atom.issuance.as_deref())
+        },
+    )
+}
+
+fn encode_domain_uses(
+    encoder: &mut Encoder,
+    uses: &[crate::record::PackageReviewDomainUse],
+) -> Result<(), PackageReviewEncodingError> {
+    encoder.sequence_field("uses", uses, |encoder, use_site| {
+        encoder.field_by("owner", &use_site.owner, encode_nominal)?;
+        encoder.field("position", |encoder| {
+            match use_site.position {
+                crate::record::PackageReviewDomainUsePosition::Parameter => {
+                    encoder.tag("parameter", 0)
+                }
+                crate::record::PackageReviewDomainUsePosition::Result => encoder.tag("result", 1),
+                crate::record::PackageReviewDomainUsePosition::Field => encoder.tag("field", 2),
+                crate::record::PackageReviewDomainUsePosition::Predicate => {
+                    encoder.tag("predicate", 3)
+                }
+            };
+            Ok(())
+        })?;
+        encoder.boolean_field("at_boundary_or_service", use_site.at_boundary_or_service)
+    })
 }
 
 fn encode_domain_issuance(

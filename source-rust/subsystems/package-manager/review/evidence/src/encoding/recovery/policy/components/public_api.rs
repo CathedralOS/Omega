@@ -322,6 +322,24 @@ pub(in crate::encoding::recovery) fn domain_shape(
         } else {
             None
         },
+        uses: if version >= crate::encoding::BASELINE_WITH_DOMAIN_USES {
+            reader.sequence(18, domain_use)?
+        } else {
+            Vec::new()
+        },
+    })
+}
+
+fn domain_use(reader: &mut Reader<'_>) -> Result<crate::record::PackageReviewDomainUse, Error> {
+    Ok(crate::record::PackageReviewDomainUse {
+        owner: nominal(reader)?,
+        position: super::tag!(reader => {
+            0 => crate::record::PackageReviewDomainUsePosition::Parameter,
+            1 => crate::record::PackageReviewDomainUsePosition::Result,
+            2 => crate::record::PackageReviewDomainUsePosition::Field,
+            3 => crate::record::PackageReviewDomainUsePosition::Predicate,
+        }),
+        at_boundary_or_service: reader.boolean()?,
     })
 }
 

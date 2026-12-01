@@ -148,6 +148,32 @@ fn canonical_request_text(
     Ok(canonical_text)
 }
 
+/// Canonical key bytes for a `PackagePolicyRowKind::DomainIssuance` row, matching
+/// the exact key emitted during policy-row projection.
+pub fn domain_issuance_row_key(
+    identity: &crate::record::PackageReviewNominalIdentity,
+) -> Result<Vec<u8>, PackageReviewEncodingError> {
+    let limits = PackagePolicyRowLimits::default();
+    let mut measure = Encoder::row_measure(
+        limits.maximum_key_bytes,
+        None,
+        limits.maximum_sequence_elements,
+        limits.maximum_depth,
+    );
+    super::values::identity::encode_nominal(&mut measure, identity)?;
+    let (key_length, _, remaining) = measure.row_metrics()?;
+    let mut output = Encoder::row_output(key_length, None, remaining, limits.maximum_depth)?;
+    super::values::identity::encode_nominal(&mut output, identity)?;
+    let (length, _, _) = output.row_metrics()?;
+    if length != key_length {
+        return Err(rejected(
+            "package policy key sizing disagrees with emission",
+        ));
+    }
+    let (key_bytes, _) = output.finish_row()?;
+    Ok(key_bytes)
+}
+
 fn rejected(message: &'static str) -> PackageReviewEncodingError {
     PackageReviewEncodingError::new(message)
 }

@@ -190,7 +190,27 @@ fn contents(
         writeln!(output, "audit-recommended {}", change.audit_recommended())?;
         for review in reviews.reviews_for(package.key()) {
             checked_context(output, "fresh", review.checked_context())?;
-            policy::render(output, "fresh-policy", review.policy(), source, verbose)?;
+            let accepted_restricted_domains: std::collections::BTreeSet<[u8; 32]> = accepted
+                .into_iter()
+                .flat_map(|lock| lock.occurrences().iter())
+                .filter(|occurrence| {
+                    occurrence.acceptance().package() == package.key().identity()
+                        && occurrence.context().purpose() == review.checked_context().purpose()
+                })
+                .flat_map(|occurrence| occurrence.acceptance().rows().iter())
+                .filter(|row| {
+                    row.kind() == review_evidence::record::PackagePolicyRowKind::DomainIssuance
+                })
+                .filter_map(|row| <[u8; 32]>::try_from(row.key_bytes()).ok())
+                .collect();
+            policy::render(
+                output,
+                "fresh-policy",
+                review.policy(),
+                source,
+                &accepted_restricted_domains,
+                verbose,
+            )?;
             policy::native_execution(output, review.native_execution(), review.policy(), source)?;
             policy::unsafe_authority(output, review.unsafe_authority(), source)?;
             for stage in review.preparations() {

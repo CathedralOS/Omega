@@ -204,6 +204,10 @@ pub(super) fn domain(value: &PackagePolicyDomainShape) -> Result {
     if let Some(access_plan) = &value.access_plan {
         domain_access_plan(access_plan)?;
     }
+    ordered(&value.uses)?;
+    for use_site in &value.uses {
+        use_site.owner.validate_resolved()?;
+    }
     Ok(())
 }
 

@@ -6,13 +6,15 @@ use super::super::{
 use access_vocabulary::{AccessExposure, ExternalRead, ObservationDemand};
 use diagnostics::Diagnostic;
 use review_evidence::record::{
-    PackagePolicyDomainShape, PackageReviewByteSequencePredicate, PackageReviewContractCallTarget,
+    PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyDomainShape,
+    PackageReviewByteSequencePredicate, PackageReviewContractCallTarget,
     PackageReviewContractExpression, PackageReviewContractFact, PackageReviewDomainAccessCaller,
     PackageReviewDomainAccessCallerRule, PackageReviewDomainAccessExposure,
     PackageReviewDomainAccessPlan, PackageReviewDomainAccessRegion, PackageReviewDomainAtom,
     PackageReviewDomainEstablishmentRoute as ReviewedIssuer, PackageReviewDomainExternalRead,
     PackageReviewDomainFieldObservation, PackageReviewDomainObservationDemand,
-    PackageReviewDomainRequirements, PackageReviewSemanticDependencyExposure,
+    PackageReviewDomainRequirements, PackageReviewDomainUse, PackageReviewDomainUsePosition,
+    PackageReviewNominalIdentity, PackageReviewSemanticDependencyExposure,
     PackageReviewTypeIdentity,
 };
 use semantic_vocabulary::PackageKeyIdentity;
@@ -352,10 +354,320 @@ impl PolicySource<'_> {
                 semantic_roles: Vec::new(),
                 issuance,
                 access_plan,
+                uses: Vec::new(),
             });
         }
         rows.sort_by(|left, right| left.identity.cmp(&right.identity));
         Ok(rows)
+    }
+
+    pub(in crate::planning::package_review) fn populate_domain_uses(
+        &self,
+        package: PackageKeyIdentity,
+        domains: &mut [PackagePolicyDomainShape],
+        callables: &[PackagePolicyCallable],
+    ) -> Result<(), Vec<Diagnostic>> {
+        use source_compiler::representations::source_state::data::DataMember;
+        use source_compiler::representations::source_state::references::{
+            collect_type_symbol_dependencies, visit_proof_fact,
+        };
+        use source_compiler::representations::source_state::types::TypeReferenceHandle;
+        use std::collections::BTreeSet;
+        use symbols::SymbolHandle;
+
+        if domains.is_empty() {
+            return Ok(());
+        }
+        let typed = self.typed();
+        let symbol_key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
+        let mut domain_index: Vec<(SymbolHandle, usize)> = Vec::new();
+        for definition in typed
+            .domain_definitions()
+            .iter()
+            .filter(|row| row.is_public)
+        {
+            if !self.owns(definition.symbol, package)? {
+                continue;
+            }
+            let identity = self.nominal(definition.symbol)?;
+            if let Ok(index) = domains.binary_search_by(|row| row.identity.cmp(&identity)) {
+                domain_index.push((definition.symbol, index));
+            }
+        }
+        if domain_index.is_empty() {
+            return Ok(());
+        }
+        domain_index.sort_unstable_by_key(|&(symbol, _)| symbol_key(symbol));
+
+        let mut alias_expansions: Vec<(SymbolHandle, TypeReferenceHandle)> = typed
+            .type_aliases()
+            .iter()
+            .map(|alias| (alias.symbol, alias.expansion))
+            .collect();
+        alias_expansions.sort_unstable_by_key(|&(symbol, _)| symbol_key(symbol));
+
+        let lookup_domain = |symbol: SymbolHandle| -> Option<usize> {
+            domain_index
+                .binary_search_by_key(&symbol_key(symbol), |&(entry, _)| symbol_key(entry))
+                .ok()
+                .map(|position| domain_index[position].1)
+        };
+        let lookup_alias = |symbol: SymbolHandle| -> Option<TypeReferenceHandle> {
+            alias_expansions
+                .binary_search_by_key(&symbol_key(symbol), |&(entry, _)| symbol_key(entry))
+                .ok()
+                .map(|position| alias_expansions[position].1)
+        };
+
+        let boundary_or_service_callables: BTreeSet<&PackageReviewNominalIdentity> = callables
+            .iter()
+            .filter(|callable| {
+                callable.role() == PackagePolicyCallableRole::Boundary
+                    || callable.exposed_services().next().is_some()
+            })
+            .map(PackagePolicyCallable::identity)
+            .collect();
+
+        let has_service_reach = |row: semantic_vocabulary::ServiceReachRowId| -> bool {
+            row != semantic_vocabulary::ServiceReachRowId::NULL
+                && (!typed.service_reach_rows.services(row).is_empty()
+                    || typed.service_reach_rows.is_abstract(row))
+        };
+
+        let collect_domains_from_symbols =
+            |initial: Vec<SymbolHandle>, found: &mut Vec<SymbolHandle>| {
+                let mut seen_aliases: Vec<SymbolHandle> = Vec::new();
+                let mut pending = initial;
+                while let Some(symbol) = pending.pop() {
+                    if lookup_domain(symbol).is_some() {
+                        found.push(symbol);
+                    }
+                    if let Some(expansion) = lookup_alias(symbol)
+                        && !seen_aliases.contains(&symbol)
+                    {
+                        seen_aliases.push(symbol);
+                        pending.extend(collect_type_symbol_dependencies(typed, expansion));
+                    }
+                }
+            };
+
+        let collect_type_domains =
+            |reference: TypeReferenceHandle, found: &mut Vec<SymbolHandle>| {
+                if !reference.is_valid() {
+                    return;
+                }
+                collect_domains_from_symbols(
+                    collect_type_symbol_dependencies(typed, reference),
+                    found,
+                );
+            };
+
+        struct FactSymbols {
+            symbols: Vec<SymbolHandle>,
+        }
+        impl Extend<SymbolHandle> for FactSymbols {
+            fn extend<T: IntoIterator<Item = SymbolHandle>>(&mut self, iter: T) {
+                self.symbols.extend(iter);
+            }
+        }
+        impl source_compiler::representations::source_state::references::TypedReferences for FactSymbols {}
+
+        let collect_fact_domains = |fact: &ProofFact, found: &mut Vec<SymbolHandle>| {
+            let mut collector = FactSymbols {
+                symbols: Vec::new(),
+            };
+            visit_proof_fact(typed, &mut collector, fact);
+            collect_domains_from_symbols(collector.symbols, found);
+        };
+
+        let mut record = |symbols: &[SymbolHandle],
+                          owner: &PackageReviewNominalIdentity,
+                          position: PackageReviewDomainUsePosition,
+                          at_boundary_or_service: bool| {
+            for &symbol in symbols {
+                if let Some(index) = lookup_domain(symbol) {
+                    domains[index].uses.push(PackageReviewDomainUse {
+                        owner: owner.clone(),
+                        position,
+                        at_boundary_or_service,
+                    });
+                }
+            }
+        };
+
+        let mut found = Vec::new();
+
+        // 1. Machines owned by this package (parameter types, results, contracts).
+        for machine in typed.machines() {
+            if !self.owns(machine.symbol, package)? {
+                continue;
+            }
+            if typed
+                .machine_instantiation(machine.symbol)
+                .map_err(|_| unavailable("a callable's authenticated generic application"))?
+                .is_some()
+            {
+                continue;
+            }
+            let owner = self.nominal(machine.symbol)?;
+            let at_boundary_or_service = machine.supply_mode
+                == source_declarations::MachineSupplyMode::TopLevelRequirement
+                || has_service_reach(machine.service_reach_row)
+                || boundary_or_service_callables.contains(&owner)
+                || typed
+                    .trait_machine_signature(machine.symbol)
+                    .is_some_and(|(trait_def, _)| trait_def.is_boundary);
+            if let Some(state) = typed.machine_states(machine).first() {
+                for parameter in typed.state_parameters(state) {
+                    found.clear();
+                    collect_type_domains(parameter.type_reference, &mut found);
+                    record(
+                        &found,
+                        &owner,
+                        PackageReviewDomainUsePosition::Parameter,
+                        at_boundary_or_service,
+                    );
+                }
+                found.clear();
+                collect_type_domains(state.return_type, &mut found);
+                record(
+                    &found,
+                    &owner,
+                    PackageReviewDomainUsePosition::Result,
+                    at_boundary_or_service,
+                );
+                for clause in typed
+                    .machine_contracts(machine)
+                    .iter()
+                    .chain(typed.state_contracts(state))
+                {
+                    if let Some(facts) = typed.proof_facts.span(clause.facts) {
+                        for fact in facts {
+                            found.clear();
+                            collect_fact_domains(fact, &mut found);
+                            record(
+                                &found,
+                                &owner,
+                                PackageReviewDomainUsePosition::Predicate,
+                                at_boundary_or_service,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Traits and trait requirements owned by this package.
+        for trait_def in typed.traits() {
+            if !self.owns(trait_def.symbol, package)? {
+                continue;
+            }
+            for signature in typed.trait_machine_signatures(trait_def) {
+                let owner = self.nominal(signature.symbol)?;
+                let at_boundary_or_service = trait_def.is_boundary
+                    || signature.service_reach_is_installation_bound
+                    || has_service_reach(signature.service_reach_row)
+                    || boundary_or_service_callables.contains(&owner);
+                for parameter in typed.state_signature_parameters(signature) {
+                    found.clear();
+                    collect_type_domains(parameter.type_reference, &mut found);
+                    record(
+                        &found,
+                        &owner,
+                        PackageReviewDomainUsePosition::Parameter,
+                        at_boundary_or_service,
+                    );
+                }
+                found.clear();
+                collect_type_domains(signature.return_type, &mut found);
+                record(
+                    &found,
+                    &owner,
+                    PackageReviewDomainUsePosition::Result,
+                    at_boundary_or_service,
+                );
+                for clause in typed.state_signature_contracts(signature) {
+                    if let Some(facts) = typed.proof_facts.span(clause.facts) {
+                        for fact in facts {
+                            found.clear();
+                            collect_fact_domains(fact, &mut found);
+                            record(
+                                &found,
+                                &owner,
+                                PackageReviewDomainUsePosition::Predicate,
+                                at_boundary_or_service,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Data declarations owned by this package (fields and invariants).
+        for definition in typed.data_definitions() {
+            if !self.owns(definition.symbol, package)? {
+                continue;
+            }
+            let owner = self.nominal(definition.symbol)?;
+            for member in typed.data_members(definition) {
+                match member {
+                    DataMember::Field(field) => {
+                        found.clear();
+                        collect_type_domains(field.type_reference, &mut found);
+                        record(&found, &owner, PackageReviewDomainUsePosition::Field, false);
+                    }
+                    DataMember::Variant(variant) => {
+                        for field in typed.data_payload_fields(variant) {
+                            found.clear();
+                            collect_type_domains(field.type_reference, &mut found);
+                            record(&found, &owner, PackageReviewDomainUsePosition::Field, false);
+                        }
+                    }
+                }
+            }
+            if let Some(facts) = typed.proof_facts.span(definition.requires_facts) {
+                for fact in facts {
+                    found.clear();
+                    collect_fact_domains(fact, &mut found);
+                    record(
+                        &found,
+                        &owner,
+                        PackageReviewDomainUsePosition::Predicate,
+                        false,
+                    );
+                }
+            }
+        }
+
+        // 4. Domain predicates owned by this package.
+        for definition in typed.domain_definitions() {
+            if !self.owns(definition.symbol, package)? {
+                continue;
+            }
+            let owner = self.nominal(definition.symbol)?;
+            let parent = refinement_parent(typed, definition);
+            for fact in typed.proof_facts(definition).iter() {
+                if let ProofFact::Membership(membership) = fact
+                    && Some(membership) == parent
+                {
+                    continue;
+                }
+                found.clear();
+                collect_fact_domains(fact, &mut found);
+                record(
+                    &found,
+                    &owner,
+                    PackageReviewDomainUsePosition::Predicate,
+                    false,
+                );
+            }
+        }
+
+        for domain in domains.iter_mut() {
+            domain.uses.sort();
+            domain.uses.dedup();
+        }
+        Ok(())
     }
 
     fn domain_requirements(

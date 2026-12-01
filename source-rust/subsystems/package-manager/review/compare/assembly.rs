@@ -122,7 +122,9 @@ pub(super) fn packages(
                 review,
                 &new_rows,
             );
-            audit_present |= !new_rows.is_empty()
+            audit_present |= new_rows
+                .iter()
+                .any(crate::lock::PackageAcceptanceRow::audit_recommended_when_present)
                 || review.is_some_and(|review| {
                     !review.policy().slack_uses().is_empty()
                         || !review.policy().representation().demands().is_empty()
