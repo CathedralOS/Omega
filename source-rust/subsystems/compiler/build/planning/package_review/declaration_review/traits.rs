@@ -16,6 +16,39 @@ use semantic_vocabulary::PackageKeyIdentity;
 use source_compiler::representations::source_state::trait_definition::AppliedTraitScope;
 
 impl PolicySource<'_> {
+    pub(in crate::planning::package_review) fn public_conformance_shape(
+        &self,
+        conformance: &source_compiler::representations::source_state::trait_definition::Conformance,
+    ) -> Result<PackagePolicyConformanceShape, Vec<Diagnostic>> {
+        let program = self.typed();
+        let root = AppliedTraitScope::from_conformance(program, conformance)
+            .ok_or_else(|| unavailable("a public conformance's checked schema application"))?;
+        let mut scopes = Vec::new();
+        root.try_visit(program, &mut |scope| {
+            scopes.push(scope.clone());
+            Ok(())
+        })
+        .map_err(unavailable)?;
+        let binder_scope = SignatureScope::declaration(self, &[conformance.symbol])?;
+        let mut applications = scopes
+            .iter()
+            .map(|scope| self.conformance_interface(scope, &binder_scope));
+        let mut interface = applications
+            .next()
+            .ok_or_else(|| unavailable("the public conformance's target trait"))??;
+        for parent in applications {
+            interface.requirements.append(&mut parent?.requirements);
+        }
+        interface.requirements.sort();
+        interface.requirements.dedup();
+        Ok(PackagePolicyConformanceShape {
+            identity: self.nominal(conformance.symbol)?,
+            lifetime_parameter_count: conformance.lifetime_parameters.len(),
+            type_parameters: self.scoped_parameters(conformance.symbol, &binder_scope)?,
+            interface,
+        })
+    }
+
     pub(in crate::planning::package_review) fn public_conformances(
         &self,
         package: PackageKeyIdentity,
@@ -30,32 +63,7 @@ impl PolicySource<'_> {
             if program.symbols.symbol_package_identity(conformance.symbol) != Some(package) {
                 continue;
             }
-            let root = AppliedTraitScope::from_conformance(program, conformance)
-                .ok_or_else(|| unavailable("a public conformance's checked schema application"))?;
-            let mut scopes = Vec::new();
-            root.try_visit(program, &mut |scope| {
-                scopes.push(scope.clone());
-                Ok(())
-            })
-            .map_err(unavailable)?;
-            let binder_scope = SignatureScope::declaration(self, &[conformance.symbol])?;
-            let mut applications = scopes
-                .iter()
-                .map(|scope| self.conformance_interface(scope, &binder_scope));
-            let mut interface = applications
-                .next()
-                .ok_or_else(|| unavailable("the public conformance's target trait"))??;
-            for parent in applications {
-                interface.requirements.append(&mut parent?.requirements);
-            }
-            interface.requirements.sort();
-            interface.requirements.dedup();
-            rows.push(PackagePolicyConformanceShape {
-                identity: self.nominal(conformance.symbol)?,
-                lifetime_parameter_count: conformance.lifetime_parameters.len(),
-                type_parameters: self.scoped_parameters(conformance.symbol, &binder_scope)?,
-                interface,
-            });
+            rows.push(self.public_conformance_shape(conformance)?);
         }
         rows.sort_by(|a, b| a.identity.cmp(&b.identity));
         Ok(rows)

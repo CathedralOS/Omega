@@ -726,3 +726,204 @@ public machine main() reaches |native_exec|::NativeCodeExecution {}
         "expected NativeCodeExecution unresolved error, got:\n{retired_stderr}"
     );
 }
+
+#[test]
+fn default_audit_highlights_apis_exposing_root_marked_critical_services_and_ignores_dependency_registrations()
+ {
+    let project = super::project::stage(
+        "root-marked-critical-service",
+        &[
+            (
+                "hardware/build.omg",
+                r#"machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "hardware" };
+}"#,
+            ),
+            (
+                "hardware/main.omg",
+                r#"public boundary trait MotorControl {
+    machine step() reaches MotorControl;
+}
+public machine move_arm() reaches MotorControl { MotorControl::step() }
+public machine read_status() -> u64 { 1u64 }
+public machine version() -> u64 { 7u64 }
+"#,
+            ),
+            (
+                "main.omg",
+                r#"use {hardware}/main.omg as hw;
+public machine status() -> u64 { |hw|::read_status() }
+"#,
+            ),
+            (
+                "build.omg",
+                r#"use {omega}/build/dependency.omg as dep;
+use {hardware}/main.omg as hw;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "controller" };
+    let mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "hardware" });
+    |dep|::with_alias(@mutable d, "hardware");
+    _ = Build::dependency(plan, d);
+    Build::audit_service::<|hw|::MotorControl>(plan);
+}
+"#,
+            ),
+        ],
+    );
+    let library = support::repository_root().join("source/library");
+    let run_audit = || {
+        Command::new(env!("CARGO_BIN_EXE_omega"))
+            .args(["packages", "audit", "--target", "linux_x86_64", "--offline"])
+            .env("OMEGA_LIBRARY_ROOT", &library)
+            .current_dir(project.path())
+            .output()
+            .unwrap()
+    };
+
+    // Positive: default audit (without --details) highlights move_arm exposing root-marked MotorControl.
+    let output = run_audit();
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(
+        output.status.code(),
+        Some(3),
+        "{report}\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        report.contains("source-changed unknown (no accepted baseline)"),
+        "{report}"
+    );
+    let dep_section = report
+        .split_once(r#"fresh package "hardware""#)
+        .unwrap_or_else(|| panic!("missing hardware package section:\n{report}"))
+        .1;
+    let dep_critical = dep_section
+        .split_once("  dangerous-authority 1 ")
+        .unwrap_or_else(|| panic!("missing dangerous-authority 1:\n{dep_section}"))
+        .1
+        .split_once("  dangerous-authority-slack ")
+        .unwrap()
+        .0;
+    assert!(
+        dep_critical.contains(r#"ConsumerAudit "hardware"::"main.omg::MotorControl""#),
+        "{dep_critical}"
+    );
+    assert!(
+        dep_critical.contains(r#"exposed by "hardware"::"main.omg::move_arm""#),
+        "{dep_critical}"
+    );
+    assert!(
+        !dep_critical.contains("read_status") && !dep_critical.contains("version"),
+        "{dep_critical}"
+    );
+
+    // Accept the baseline, then widen controller::status() to reach MotorControl.
+    let accept = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args([
+            "packages",
+            "update",
+            "--target",
+            "linux_x86_64",
+            "--offline",
+            "--build-input",
+            "build.omg",
+            "--build-input",
+            "main.omg",
+            "--dangerously-accept-all",
+        ])
+        .env("OMEGA_LIBRARY_ROOT", &library)
+        .current_dir(project.path())
+        .output()
+        .unwrap();
+    assert!(
+        accept.status.success(),
+        "{}\n{}",
+        String::from_utf8_lossy(&accept.stdout),
+        String::from_utf8_lossy(&accept.stderr)
+    );
+
+    fs::write(
+        project.path().join("main.omg"),
+        r#"use {hardware}/main.omg as hw;
+public machine status() -> u64 {
+    |hw|::move_arm();
+    |hw|::read_status()
+}
+"#,
+    )
+    .unwrap();
+    let widened = run_audit();
+    let widened_report = String::from_utf8(widened.stdout).unwrap();
+    assert_eq!(
+        widened.status.code(),
+        Some(3),
+        "{widened_report}\n{}",
+        String::from_utf8_lossy(&widened.stderr)
+    );
+    assert!(
+        widened_report.contains("requires-review true"),
+        "{widened_report}"
+    );
+    let widened_root = widened_report
+        .split_once(r#"fresh package "controller""#)
+        .unwrap()
+        .1
+        .split_once(r#"fresh package "hardware""#)
+        .unwrap()
+        .0;
+    assert!(
+        widened_root.contains("source-changed true"),
+        "{widened_root}"
+    );
+    let widened_critical = widened_root
+        .split_once("  dangerous-authority 1 ")
+        .unwrap_or_else(|| panic!("missing dangerous-authority 1 in root:\n{widened_root}"))
+        .1
+        .split_once("  dangerous-authority-slack ")
+        .unwrap()
+        .0;
+    assert!(
+        widened_critical.contains(r#"ConsumerAudit "hardware"::"main.omg::MotorControl""#),
+        "{widened_critical}"
+    );
+    assert!(
+        widened_critical.contains(r#"exposed by "controller"::"main.omg::status""#),
+        "{widened_critical}"
+    );
+
+    // Negative twin: a dependency's own Build::audit_service cannot mark a service critical for the root.
+    fs::remove_file(project.path().join("omega.lock")).unwrap();
+    fs::write(
+        project.path().join("hardware/build.omg"),
+        r#"use main.omg as hw;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "hardware" };
+    Build::audit_service::<|hw|::MotorControl>(plan);
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        project.path().join("build.omg"),
+        r#"use {omega}/build/dependency.omg as dep;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "controller" };
+    let mutable d: DependencyDescription = |dep|::from_source(Source::Path { location: "hardware" });
+    |dep|::with_alias(@mutable d, "hardware");
+    _ = Build::dependency(plan, d);
+}
+"#,
+    )
+    .unwrap();
+    let unsubscribed = run_audit();
+    let unsubscribed_report = String::from_utf8(unsubscribed.stdout).unwrap();
+    assert_eq!(
+        unsubscribed.status.code(),
+        Some(0),
+        "{unsubscribed_report}\n{}",
+        String::from_utf8_lossy(&unsubscribed.stderr)
+    );
+    assert!(
+        !unsubscribed_report.contains("ConsumerAudit"),
+        "{unsubscribed_report}"
+    );
+}

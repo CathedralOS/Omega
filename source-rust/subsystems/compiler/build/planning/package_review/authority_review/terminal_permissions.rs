@@ -24,6 +24,7 @@ pub(in crate::planning::package_review) fn project(
     selected: &SelectedProviderResult,
     target: TargetProfile,
     package: PackageKeyIdentity,
+    opaque_selections: &[super::super::representations::SelectedOpaqueRecord],
 ) -> Result<PackagePolicyTerminalPermissions, Vec<Diagnostic>> {
     if input.sources().package_identity() != Some(package)
         || selected.target_profile() != Some(target)
@@ -61,7 +62,14 @@ pub(in crate::planning::package_review) fn project(
         let (existing_schema, reviewed) = match services.entry(service.clone()) {
             std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
             std::collections::btree_map::Entry::Vacant(entry) => {
-                let declared = project_service(input, selected, target, &receiver, &schema)?;
+                let declared = project_service(
+                    input,
+                    selected,
+                    target,
+                    &receiver,
+                    &schema,
+                    opaque_selections,
+                )?;
                 entry.insert((schema.clone(), declared))
             }
         };
@@ -119,6 +127,7 @@ fn project_service<'a>(
         'a,
     >,
     schema: &ServiceSchema,
+    opaque_selections: &[super::super::representations::SelectedOpaqueRecord],
 ) -> Result<PackagePolicyTerminalService, Vec<Diagnostic>> {
     let source = input.typed();
     let slot = receiver.declaration;
@@ -218,9 +227,12 @@ fn project_service<'a>(
                     "the exact checked calling application retained by the permission schema",
                 ));
             };
-            reviewed
-                .calling
-                .push(calling::project(application, &reviewed, target)?);
+            reviewed.calling.push(calling::project(
+                application,
+                &reviewed,
+                target,
+                opaque_selections,
+            )?);
         }
         methods.push(reviewed);
     }

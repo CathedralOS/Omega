@@ -41,19 +41,18 @@ pub(crate) use calling::{
 };
 pub(crate) use calling::{
     PackagePolicyCallbackDestination, PackagePolicyCallbackLayout,
-    PackagePolicyCallbackLayoutApplication, PackagePolicyCallingOpaqueUse, PackagePolicyEntryStack,
-    PackagePolicyPreemption,
+    PackagePolicyCallbackLayoutApplication, PackagePolicyEntryStack, PackagePolicyPreemption,
 };
 pub use calling::{
-    PackagePolicyCallbacks, PackagePolicyCallingParameter, PackagePolicyCallingPlan,
-    PackagePolicyEntryControl, PackagePolicyMachineRegime, PackagePolicyMachineState,
-    PackagePolicyMachineStateSet, PackagePolicyNativeParameter, PackagePolicyNativeParameterOrigin,
-    PackagePolicyPhysicalCallingContract, PackagePolicyStatePlan,
+    PackagePolicyCallbacks, PackagePolicyCallingOpaqueUse, PackagePolicyCallingParameter,
+    PackagePolicyCallingPlan, PackagePolicyEntryControl, PackagePolicyMachineRegime,
+    PackagePolicyMachineState, PackagePolicyMachineStateSet, PackagePolicyNativeParameter,
+    PackagePolicyNativeParameterOrigin, PackagePolicyPhysicalCallingContract,
+    PackagePolicyStatePlan,
 };
-#[cfg(any(test, feature = "full-policy-recovery"))]
-pub(crate) use conformances::PackagePolicyConformanceRow;
-pub(crate) use conformances::{
+pub use conformances::{
     PackagePolicyClosedConformanceApplication, PackagePolicyConformanceConstArgument,
+    PackagePolicyConformanceRow,
 };
 pub use contracts::{
     PackageReviewArithmeticDomain, PackageReviewByteSequencePredicate,
@@ -117,23 +116,22 @@ pub use public_policy::{
     PackagePolicyTypeParameterKind,
 };
 pub use representation::{
-    PackagePolicyRepresentation, PackageReviewBoundaryShape, PackageReviewBoundaryShapeField,
-    PackageReviewBoundaryShapeGraph, PackageReviewBoundaryValueClass,
-    PackageReviewBoundaryValueLocation, PackageReviewBoundaryValuePlacement,
-    PackageReviewBoundaryValueShape, PackageReviewIndirectPointerLocation,
-    PackageReviewRepresentationArchitecture, PackageReviewRepresentationObjectFormat,
-    PackageReviewRepresentationTarget, PackageReviewRepresentationTargetProfile,
-    PackageReviewSystemVEightbyteClass,
-};
-pub(crate) use representation::{
-    PackagePolicyRepresentationAvailability, PackagePolicyRepresentationDemand,
-    PackagePolicyRepresentationSelection, PackageReviewBoundaryCallingPolicy,
-    PackageReviewBoundaryShapeClass, PackageReviewMachineRegister,
-    PackageReviewOpaqueRepresentationApplicationOrigin,
+    PackagePolicyRepresentation, PackagePolicyRepresentationAvailability,
+    PackagePolicyRepresentationDemand, PackagePolicyRepresentationSelection,
+    PackageReviewBoundaryShape, PackageReviewBoundaryShapeField, PackageReviewBoundaryShapeGraph,
+    PackageReviewBoundaryValueClass, PackageReviewBoundaryValueLocation,
+    PackageReviewBoundaryValuePlacement, PackageReviewBoundaryValueShape,
+    PackageReviewIndirectPointerLocation, PackageReviewOpaqueRepresentationApplicationOrigin,
     PackageReviewOpaqueRepresentationCopyDisposition,
     PackageReviewOpaqueRepresentationLifecycleDisposition,
     PackageReviewOpaqueRepresentationMovementRole, PackageReviewOpaqueRepresentationOccurrence,
-    PackageReviewOpaqueRepresentationPathElement,
+    PackageReviewOpaqueRepresentationPathElement, PackageReviewRepresentationArchitecture,
+    PackageReviewRepresentationObjectFormat, PackageReviewRepresentationTarget,
+    PackageReviewRepresentationTargetProfile, PackageReviewSystemVEightbyteClass,
+};
+pub(crate) use representation::{
+    PackageReviewBoundaryCallingPolicy, PackageReviewBoundaryShapeClass,
+    PackageReviewMachineRegister,
 };
 pub use restricted_build::PackagePolicyRestrictedBuildRequest;
 pub(crate) use restricted_build::{

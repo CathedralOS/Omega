@@ -24,26 +24,26 @@ pub struct PackagePolicyRepresentation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackagePolicyRepresentationAvailability {
-    pub(crate) opaque: PackageReviewNominalIdentity,
-    pub(crate) conformance: PackagePolicyConformanceShape,
-    pub(crate) carrier: PackageReviewNominalIdentity,
+    pub opaque: PackageReviewNominalIdentity,
+    pub conformance: PackagePolicyConformanceShape,
+    pub carrier: PackageReviewNominalIdentity,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyRepresentationSelection {
-    pub(crate) opaque: PackageReviewNominalIdentity,
-    pub(crate) carrier: PackageReviewNominalIdentity,
-    pub(crate) selection_owner: PackageReviewNominalOwner,
-    pub(crate) application: PackagePolicyClosedConformanceApplication,
-    pub(crate) origin: PackageReviewOpaqueRepresentationApplicationOrigin,
-    pub(crate) lifecycle: PackageReviewOpaqueRepresentationLifecycleDisposition,
-    pub(crate) copy_disposition: PackageReviewOpaqueRepresentationCopyDisposition,
+    pub opaque: PackageReviewNominalIdentity,
+    pub carrier: PackageReviewNominalIdentity,
+    pub selection_owner: PackageReviewNominalOwner,
+    pub application: PackagePolicyClosedConformanceApplication,
+    pub origin: PackageReviewOpaqueRepresentationApplicationOrigin,
+    pub lifecycle: PackageReviewOpaqueRepresentationLifecycleDisposition,
+    pub copy_disposition: PackageReviewOpaqueRepresentationCopyDisposition,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyRepresentationDemand {
-    pub(crate) opaque: PackageReviewNominalIdentity,
-    pub(crate) calling: PackagePolicyCallingPlan,
+    pub opaque: PackageReviewNominalIdentity,
+    pub calling: PackagePolicyCallingPlan,
 }
 
 impl PackagePolicyRepresentation {
@@ -66,7 +66,7 @@ impl PackagePolicyRepresentationSelection {
 }
 
 impl PackagePolicyRepresentationDemand {
-    pub(crate) fn compare_application(&self, other: &Self) -> std::cmp::Ordering {
+    pub fn compare_application(&self, other: &Self) -> std::cmp::Ordering {
         self.compare_calling_application(other)
             .then_with(|| self.opaque.cmp(&other.opaque))
     }
