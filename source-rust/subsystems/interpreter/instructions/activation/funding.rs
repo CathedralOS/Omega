@@ -23,11 +23,80 @@ pub(super) fn supports(
     selected: TerminalPreparedActivationEntry,
     backing: &RetainedBacking,
 ) -> Result<bool, TerminalInterpretError> {
-    if selected.storage != TerminalActivationStorage::Fixed {
-        return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-            "activation storage plan Split has no realization in this executor; Fixed is never substituted",
-        ));
+    let Some((demand, frames, sizes)) = measure_frames(execution, selected)? else {
+        return Ok(false);
+    };
+    let needed = match selected.storage {
+        TerminalActivationStorage::Fixed => {
+            path_bound(demand.root_frame, &frames, &sizes, |_| true)
+        }
+        TerminalActivationStorage::Split => {
+            let root = frames.get(&demand.root_frame).ok_or(malformed())?;
+            if root.may_suspend {
+                path_bound(demand.root_frame, &frames, &sizes, |frame| {
+                    frame.may_suspend
+                })
+            } else {
+                // Even a non-suspending Split entry saves its control word and
+                // entry scalar parameters in retained backing during `prepare`.
+                entry_prepare_bytes(execution, selected.entry_machine)
+            }
+        }
+    };
+    Ok(needed.is_some_and(|needed| needed <= backing.len() && backing.alignment() >= 1))
+}
+
+pub(super) fn supports_execution(
+    execution: &TerminalExecution<'_>,
+    selected: TerminalPreparedActivationEntry,
+    backing: &RetainedBacking,
+) -> Result<bool, TerminalInterpretError> {
+    if selected.storage != TerminalActivationStorage::Split {
+        return Err(malformed());
     }
+    let Some((demand, frames, sizes)) = measure_frames(execution, selected)? else {
+        return Ok(false);
+    };
+    let root = frames.get(&demand.root_frame).ok_or(malformed())?;
+    let mut needed = 0u64;
+    if !root.may_suspend {
+        let Some(bound) = path_bound(demand.root_frame, &frames, &sizes, |frame| {
+            !frame.may_suspend
+        }) else {
+            return Ok(false);
+        };
+        needed = needed.max(bound);
+    } else {
+        for frame in frames.values().filter(|frame| frame.may_suspend) {
+            for call in &frame.calls {
+                let Some(callee) = frames.get(&call.callee) else {
+                    return Ok(false);
+                };
+                if !callee.may_suspend {
+                    let Some(bound) =
+                        path_bound(callee.identity, &frames, &sizes, |f| !f.may_suspend)
+                    else {
+                        return Ok(false);
+                    };
+                    needed = needed.max(bound);
+                }
+            }
+        }
+    }
+    Ok(needed <= backing.len() && backing.alignment() >= 1)
+}
+
+fn measure_frames<'a>(
+    execution: &'a TerminalExecution<'_>,
+    selected: TerminalPreparedActivationEntry,
+) -> Result<
+    Option<(
+        &'a terminal_psi::TerminalTaskActivationDemand,
+        BTreeMap<u64, &'a TerminalTaskFrame>,
+        BTreeMap<u64, u64>,
+    )>,
+    TerminalInterpretError,
+> {
     let demand = execution
         .program
         .catalogs
@@ -40,7 +109,25 @@ pub(super) fn supports(
     let size = |value: TerminalTaskValueType| -> Option<u64> {
         Some(match value {
             TerminalTaskValueType::Unit => 0,
-            TerminalTaskValueType::Structural(id) => geometry.layout(id).ok()?.0,
+            TerminalTaskValueType::Structural(id) => match geometry.layout(id) {
+                Ok((bytes, _)) => bytes,
+                Err(_)
+                    if execution
+                        .program
+                        .catalogs
+                        .structural_type(id)
+                        .is_some_and(|ty| {
+                            matches!(
+                                ty.shape,
+                                terminal_psi::StructuralTypeShape::Opaque
+                                    | terminal_psi::StructuralTypeShape::BorrowingOpaque { .. }
+                            )
+                        }) =>
+                {
+                    8
+                }
+                Err(_) => return None,
+            },
             TerminalTaskValueType::Scalar(ScalarType::Boolean) => 1,
             TerminalTaskValueType::Scalar(ScalarType::Integer(ty)) => {
                 u64::from(execution.closed_integer(ty).ok()?.bits()).div_ceil(8)
@@ -64,12 +151,32 @@ pub(super) fn supports(
     let mut sizes = BTreeMap::new();
     for frame in &demand.frames {
         let Some(peak) = frame_bytes(frame, &bytes) else {
-            return Ok(false);
+            return Ok(None);
         };
         sizes.insert(frame.identity, peak);
     }
-    Ok(path_bound(demand.root_frame, &frames, &sizes)
-        .is_some_and(|needed| needed <= backing.len() && backing.alignment() >= 1))
+    Ok(Some((demand, frames, sizes)))
+}
+
+fn entry_prepare_bytes(
+    execution: &TerminalExecution<'_>,
+    machine_id: semantic_vocabulary::MachineId,
+) -> Option<u64> {
+    let machine = execution.program.verified_machine(machine_id).ok()?;
+    let mut total = CONTROL_BYTES;
+    for parameter in &machine.parameters {
+        let width: u64 = match parameter.scalar_type {
+            ScalarType::Boolean => 1,
+            ScalarType::Integer(ty) => {
+                u64::from(execution.closed_integer(ty).ok()?.bits()).div_ceil(8)
+            }
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => 4,
+            ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => 8,
+            ScalarType::Callable(_) => 0,
+        };
+        total = total.checked_add(width)?;
+    }
+    Some(total)
 }
 
 fn frame_bytes(
@@ -96,6 +203,7 @@ fn path_bound(
     root: u64,
     frames: &BTreeMap<u64, &TerminalTaskFrame>,
     local: &BTreeMap<u64, u64>,
+    include: impl Fn(&TerminalTaskFrame) -> bool,
 ) -> Option<u64> {
     let mut entering = BTreeSet::new();
     let mut finished = BTreeMap::new();
@@ -105,8 +213,16 @@ fn path_bound(
             continue;
         }
         let frame = frames.get(&id)?;
+        if !include(frame) {
+            finished.insert(id, 0);
+            continue;
+        }
         if leaving {
             let child = frame.calls.iter().try_fold(0u64, |peak, call| {
+                let callee = frames.get(&call.callee)?;
+                if !include(callee) {
+                    return Some(peak);
+                }
                 Some(peak.max(*finished.get(&call.callee)?))
             })?;
             finished.insert(id, local.get(&id)?.checked_add(child)?);
@@ -116,7 +232,12 @@ fn path_bound(
                 return None;
             }
             pending.push((id, true));
-            pending.extend(frame.calls.iter().map(|call| (call.callee, false)));
+            for call in &frame.calls {
+                let callee = frames.get(&call.callee)?;
+                if include(callee) {
+                    pending.push((call.callee, false));
+                }
+            }
         }
     }
     finished.get(&root).copied()
@@ -238,12 +359,12 @@ mod tests {
     use super::*;
     use terminal_psi::{TerminalIdentityIndex, TerminalTaskFrameCall};
 
-    fn frame(identity: u64, calls: &[u64]) -> TerminalTaskFrame {
+    fn frame(identity: u64, may_suspend: bool, calls: &[u64]) -> TerminalTaskFrame {
         TerminalTaskFrame {
             identity,
             machine_callable_identity: TerminalIdentityIndex(0),
             entry: TerminalIdentityIndex(1),
-            may_suspend: false,
+            may_suspend,
             states: Vec::new(),
             calls: calls
                 .iter()
@@ -256,22 +377,46 @@ mod tests {
     #[test]
     fn fixed_storage_covers_every_enterable_frame_and_reuses_space_for_siblings() {
         let frame_list = [
-            frame(1, &[2, 3]),
-            frame(2, &[4]),
-            frame(3, &[4]),
-            frame(4, &[]),
+            frame(1, false, &[2, 3]),
+            frame(2, false, &[4]),
+            frame(3, false, &[4]),
+            frame(4, false, &[]),
         ];
         let frames = frame_list
             .iter()
             .map(|frame| (frame.identity, frame))
             .collect();
         let sizes = BTreeMap::from([(1, 8), (2, 32), (3, 64), (4, 16)]);
-        assert_eq!(path_bound(1, &frames, &sizes), Some(88));
-        let cyclic = frame(4, &[1]);
+        assert_eq!(path_bound(1, &frames, &sizes, |_| true), Some(88));
+        let cyclic = frame(4, false, &[1]);
         let mut frames = frames;
         frames.insert(4, &cyclic);
-        assert_eq!(path_bound(1, &frames, &sizes), None);
+        assert_eq!(path_bound(1, &frames, &sizes, |_| true), None);
         frames.remove(&4);
-        assert_eq!(path_bound(1, &frames, &sizes), None);
+        assert_eq!(path_bound(1, &frames, &sizes, |_| true), None);
+    }
+
+    #[test]
+    fn split_storage_separates_suspending_retained_chain_from_non_suspending_execution_chain() {
+        let frame_list = [
+            frame(1, true, &[2, 3]),
+            frame(2, true, &[]),
+            frame(3, false, &[4]),
+            frame(4, false, &[]),
+        ];
+        let frames = frame_list
+            .iter()
+            .map(|frame| (frame.identity, frame))
+            .collect();
+        let sizes = BTreeMap::from([(1, 16), (2, 24), (3, 128), (4, 64)]);
+        assert_eq!(path_bound(1, &frames, &sizes, |_| true), Some(208));
+        assert_eq!(
+            path_bound(1, &frames, &sizes, |frame| frame.may_suspend),
+            Some(40)
+        );
+        assert_eq!(
+            path_bound(3, &frames, &sizes, |frame| !frame.may_suspend),
+            Some(192)
+        );
     }
 }

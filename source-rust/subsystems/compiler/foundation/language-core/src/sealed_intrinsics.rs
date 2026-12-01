@@ -122,6 +122,8 @@ pub enum ActivationOperation {
     Prepare,
     StepFixed,
     StepFixedProgress,
+    StepSplit,
+    StepSplitProgress,
     Resume,
     ParkShared,
     ParkMutable,
@@ -1447,6 +1449,18 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "step_fixed_progress",
         BundledFile::CoreActivation,
         SealedIntrinsic::OwnedActivation(ActivationOperation::StepFixedProgress),
+    ),
+    row(
+        "activation.omg",
+        "step_split",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::StepSplit),
+    ),
+    row(
+        "activation.omg",
+        "step_split_progress",
+        BundledFile::CoreActivation,
+        SealedIntrinsic::OwnedActivation(ActivationOperation::StepSplitProgress),
     ),
     row(
         "activation.omg",

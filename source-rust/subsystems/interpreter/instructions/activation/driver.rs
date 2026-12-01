@@ -34,6 +34,10 @@ struct Running {
     operation: Operation,
     root: usize,
     backing: RetainedBacking,
+    /// Borrowed execution backing for a running `Split` segment; held across
+    /// interpreter budget pauses and released only when the step parks or
+    /// returns.
+    execution_backing: Option<RetainedBacking>,
     result_backings: ResultBackings,
     caller_control: Option<StepControl>,
 }
@@ -79,7 +83,12 @@ impl OwnedActivations {
             .parked
             .values()
             .map(|parked| &parked.backing)
-            .chain(self.running.iter().map(|running| &running.backing));
+            .chain(self.running.iter().map(|running| &running.backing))
+            .chain(
+                self.running
+                    .iter()
+                    .filter_map(|running| running.execution_backing.as_ref()),
+            );
         backings.into_iter().any(|backing| {
             matches!(backing.binding(), super::results::RetainedDescriptor::Bytes(binding) if matches(binding))
         }) || self.parked.values().any(|parked| {
@@ -98,6 +107,9 @@ impl OwnedActivations {
         }
         for running in &self.running {
             running.backing.retain_storage(kept);
+            if let Some(execution) = &running.execution_backing {
+                execution.retain_storage(kept);
+            }
             for source in running.result_backings.iter().flatten() {
                 source.retain_storage(kept);
             }
@@ -283,27 +295,49 @@ impl TerminalExecution<'_> {
         else {
             return Err(malformed());
         };
-        let [owner] = structural_arguments.as_slice() else {
-            return Err(malformed());
+        let (owner, execution_arg) = match structural_arguments.as_slice() {
+            [owner] => (owner, None),
+            [owner, execution] => (owner, Some(execution)),
+            _ => return Err(malformed()),
         };
         let token = self.activation_token(owner)?;
-        let parked = self
-            .owned_activations
-            .parked
-            .get(&token)
-            .ok_or(malformed())?;
-        if matches!(
-            parked.control,
-            StepControl::Waiting(_) | StepControl::Leased(_)
-        ) {
-            return Err(malformed());
-        }
+        let parked_selected = {
+            let parked = self
+                .owned_activations
+                .parked
+                .get(&token)
+                .ok_or(malformed())?;
+            if matches!(
+                parked.control,
+                StepControl::Waiting(_) | StepControl::Leased(_)
+            ) {
+                return Err(malformed());
+            }
+            parked.selected
+        };
         let shape = owned_activation::step_shape(
             &self.program.catalogs,
             boundary,
-            parked.selected.preparation,
+            parked_selected.preparation,
         )
         .map_err(|_| malformed())?;
+        let execution_backing = if let Some(execution) = execution_arg {
+            let (rejected_case, rejected_owner) = shape.rejected.ok_or(malformed())?;
+            let carrier = shape.execution_carrier.ok_or(malformed())?;
+            let formal = boundary.structural_parameters.get(1).ok_or(malformed())?;
+            let backing = RetainedBacking::capture(self, execution, formal, carrier)?;
+            if !super::funding::supports_execution(self, parked_selected, &backing)? {
+                self.consume_activation_input(operation, owner)?;
+                self.issue_activation_owner(operation, rejected_case, rejected_owner, token)?;
+                return Ok(OperationFlow::Advance);
+            }
+            Some(backing)
+        } else {
+            if shape.rejected.is_some() {
+                return Err(malformed());
+            }
+            None
+        };
         self.consume_activation_input(operation, owner)?;
         let parked = self
             .owned_activations
@@ -336,6 +370,7 @@ impl TerminalExecution<'_> {
             root,
             shape,
             backing: parked.backing,
+            execution_backing,
             result_backings: parked.result_backings,
             operation: operation.clone(),
             caller_control,

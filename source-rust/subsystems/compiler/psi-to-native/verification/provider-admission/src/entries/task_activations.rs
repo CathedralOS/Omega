@@ -72,10 +72,15 @@ pub fn validate_task_activations(
             &storage,
             prepared,
         )?;
-        if report.storage == terminal_psi::TerminalActivationStorage::Split {
+        if report.storage == terminal_psi::TerminalActivationStorage::Split
+            && matches!(
+                demand.origin,
+                terminal_psi::TerminalActivationOrigin::TaskRuntime(_)
+            )
+        {
             return Err(vec![
                 Diagnostic::error(format!(
-                    "activation storage plan Split has no native realization on target `{}`; Fixed is never substituted",
+                    "activation storage plan Split has no TaskRuntime realization on target `{}`; Fixed is never substituted",
                     profile.target_name()
                 ))
                 .with_refusal_kind(diagnostics::NativeRefusalKind::ProviderAdmissionInvalid),

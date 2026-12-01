@@ -276,7 +276,10 @@ impl crate::engine::execution::TerminalExecution<'_> {
             ActivationOperation::Prepare => {
                 return self.prepare_activation(operation, boundary_declaration);
             }
-            ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
+            ActivationOperation::StepFixed
+            | ActivationOperation::StepFixedProgress
+            | ActivationOperation::StepSplit
+            | ActivationOperation::StepSplitProgress => {
                 return self.step_activation(operation, boundary_declaration);
             }
             ActivationOperation::Resume => {

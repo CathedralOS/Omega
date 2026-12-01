@@ -255,6 +255,8 @@ pub fn compiler_intrinsic_execution_identity_bytes(
                 Op::LeaseGetMutable => 8,
                 Op::ResumeLease => 9,
                 Op::StepFixedProgress => 10,
+                Op::StepSplit => 11,
+                Op::StepSplitProgress => 12,
             };
             IntrinsicTag::FixedActivation
         }

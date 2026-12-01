@@ -1,7 +1,6 @@
 //! Preparing a child retains its selected body and the values that can
 //! survive an actual park. These are portable storage shapes; only the
 //! target can determine the byte size of an emitted stack frame.
-use language_core::sealed_intrinsics::ActivationOperation;
 use semantic_vocabulary::MachineId;
 use terminal_psi::*;
 use wire::fnv1a::Fnv1a;
@@ -137,14 +136,7 @@ fn child(
                 .boundary_machine(id)
                 .and_then(|b| b.declaration.as_ref())
                 .ok_or("prepared frame has an undeclared boundary call")?;
-            if !matches!(
-                call.execution,
-                CheckedBoundaryExecution::OwnedActivation(
-                    ActivationOperation::Park
-                        | ActivationOperation::ParkShared
-                        | ActivationOperation::ParkMutable
-                )
-            ) {
+            if !matches!(call.execution, CheckedBoundaryExecution::OwnedActivation(_)) {
                 return Err("prepared frame calls a boundary with no retained execution plan");
             }
         }

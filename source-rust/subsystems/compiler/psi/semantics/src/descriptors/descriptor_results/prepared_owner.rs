@@ -27,14 +27,15 @@ impl Transfer {
             ActivationOperation::Prepare => {
                 owned_activation::prepare_shape(module, boundary).map(Self::Prepare)
             }
-            ActivationOperation::StepFixed | ActivationOperation::StepFixedProgress => {
-                owned_activation::step_shape(
-                    module,
-                    boundary,
-                    owned_activation::preparation_for(module, boundary)?,
-                )
-                .map(Self::Step)
-            }
+            ActivationOperation::StepFixed
+            | ActivationOperation::StepFixedProgress
+            | ActivationOperation::StepSplit
+            | ActivationOperation::StepSplitProgress => owned_activation::step_shape(
+                module,
+                boundary,
+                owned_activation::preparation_for(module, boundary)?,
+            )
+            .map(Self::Step),
             ActivationOperation::Resume => owned_activation::resume_shape(
                 module,
                 boundary,
@@ -207,7 +208,15 @@ pub(super) fn invocation(
             (Transfer::Resume(s), 2) => field(s.mismatch, s.mismatch_value),
             (Transfer::OpenLease(s), 0) => field(s.mismatch, s.mismatch_owner),
             (Transfer::OpenLease(s), 1) => field(s.mismatch, s.mismatch_permit),
-            (Transfer::Step(_), 0) | (Transfer::ResumeLease(_), 0 | 1) => continue,
+            (Transfer::Step(s), 0) => {
+                if let Some((rejected_case, rejected_owner)) = s.rejected {
+                    field(rejected_case, rejected_owner)
+                } else {
+                    continue;
+                }
+            }
+            (Transfer::Step(s), 1) if s.rejected.is_some() => continue,
+            (Transfer::ResumeLease(_), 0 | 1) => continue,
             _ => return None,
         };
         let forward = |tail: Vec<DescriptorPathSegment>| {
@@ -253,7 +262,19 @@ pub(super) fn invocation(
             ));
             ActivationAccess::Prepare(selected.entry_machine)
         }
-        Transfer::Step(_) => ActivationAccess::Step(selected.entry_machine),
+        Transfer::Step(s) => {
+            if s.rejected.is_some() {
+                let execution = arguments.get(1)?.as_ref()?.clone();
+                step.inputs.push((
+                    Some(execution.clone()),
+                    Some((
+                        access_vocabulary::AccessOperation::CompoundMutation,
+                        execution.into(),
+                    )),
+                ));
+            }
+            ActivationAccess::Step(selected.entry_machine)
+        }
         Transfer::Resume(shape) => {
             // Compare the address in the permit with the parked request. Neither
             // the referent nor the pointer in the publication is overwritten.
