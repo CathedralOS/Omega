@@ -73,7 +73,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for 64-bit unsigned (`u64`) left shift bounds ([numeric values](../../../../../wiki/spec/language/numeric_values.md), [integer certificates](../../../../../wiki/spec/terminal-psi/integer_certificates.md)). Specifically, exact 64-bit unsigned left shift of bounded inputs (`raw >= 15u64 && raw <= 15u64`) by `2u32` bits statically establishes `shifted >= 40u64 && shifted <= 80u64`, discharging downstream contract requirement `res >= 40 && res <= 80` and exact subtractions `80u64 - res` and `res - 40u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

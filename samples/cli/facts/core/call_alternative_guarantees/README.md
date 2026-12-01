@@ -2,7 +2,7 @@
 
 The admitted Choice disjunction justifies select's complete entry contract, whose returned value <= 60 permits Counter construction and exact value + 195.
 
-Parent: **BUMP-ALLOCATOR-CANARY**. Checked extent recomposition needs the same
+Parent: **bump allocator canary**. Checked extent recomposition needs the same
 rule: an empty extent or an adjacent nonempty extent is acceptable, without
 knowing which alternative holds in a generic caller. Losing that complete
 requirement also loses the returned extent's length guarantee and prevents

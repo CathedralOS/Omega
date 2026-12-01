@@ -1,6 +1,6 @@
 # Resident backing survives transport
 
-**BUMP-ALLOCATOR-CANARY** in `TASKS.md` tracks the backing and allocator work.
+**bump allocator canary** in `TASKS.md` tracks the backing and allocator work.
 
 Fact: **A granted vacant extent retains actual backing through transport,
 initialization, permitted writes, and extraction.**

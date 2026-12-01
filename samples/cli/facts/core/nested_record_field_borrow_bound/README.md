@@ -2,7 +2,7 @@
 
 Fact: projecting a nested inner record field through a shared borrow preserves its exact static upper bound without moving either record, discharging exact subtraction 72u64 - quota across all nine places.
 
-Owning Task: `CONSERVATION-CONTRACT` (`TASKS.md`)
+Owning Task: `conservation contract` (`TASKS.md`)
 Claim Ticket: `1ccddcaba99441caa2bc01e14b61479c`
 
 Every place performs the same operation: define two-level nested records `Inner { quota: u64, tag: u64 }` with `where quota <= 72` and `Outer { inner: Inner, header: u64 }`, construct `outer: Outer` initialized with `quota: 30, tag: 7, header: 10`, take a shared borrow `@outer`, transport the shared reference or its projected field through the place, project `view.inner.quota` to observe `quota <= 72`, perform exact subtraction `72u64 - quota` (yielding `42u64`), and verify in `main` that `diff == 42` exiting 0. Only the transport mechanism of the shared reference or its projected field changes across places.
@@ -76,7 +76,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 - **Fail fixtures (`expected.txt`):**
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `1ccddcaba99441caa2bc01e14b61479c`.
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for two-level nested record shared borrow `@Outer` field projection and bound delivery ([structural access](../../../../../wiki/spec/terminal-psi/structural_access.md), [loans](../../../../../wiki/spec/terminal-psi/loans.md)). Specifically, projecting a nested inner record field (`outer.inner.quota <= 72u64`) through a shared borrow (`@Outer`) preserves its exact static upper bound without moving or consuming either record, discharging exact subtraction `72u64 - quota` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

@@ -2,7 +2,7 @@
 
 Fact: querying size_of and align_of on a 64-bit slice view (@[u64]) establishes its exact two-word (ptr, len) descriptor geometry (size == 16u64 and align == 8u64), discharging exact subtraction size - (align * 2u64) across all nine places.
 
-Owning Task: `CONSERVATION-CONTRACT` (`TASKS.md`)
+Owning Task: `conservation contract` (`TASKS.md`)
 Claim Ticket: `d04ea37dc60e4c0ab79da056a01a997d`
 
 Every place performs the same operation: query the byte size (`size_of<@[u64]>() == 16u64`) and alignment (`align_of<@[u64]>() == 8u64`) of a 64-bit slice view descriptor (`@[u64]`), discharge exact subtraction `size - (align * 2u64)`, verify `diff == 0`, and exit 0. Only the transport mechanism of the geometry queries and subtraction computation changes across places.
@@ -100,7 +100,7 @@ revision is `e73cff353a52`, which is what the rows are stamped with.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `d04ea37dc60e4c0ab79da056a01a997d`.
 - **Requirement established:** Target-neutral compile-time layout geometry query proofs (`size_of` and `align_of`) and native realization for slice view descriptors (`@[u64]`, [layout plans](../../../../../wiki/spec/layouts/plans.md), [byte views](../../../../../wiki/spec/terminal-psi/byte_views.md)). Specifically, querying `size_of` and `align_of` on a 64-bit slice view (`@[u64]`) establishes its exact two-word `(ptr, len)` descriptor geometry (`size == 16u64` and `align == 8u64`), discharging exact arithmetic `size - (align * 2u64) == 0u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

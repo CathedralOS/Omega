@@ -105,7 +105,7 @@ reject twins break.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` (`TASKS.md`)
 - **Pinned fixtures:**
 ### Specification and Lowering Layers
 

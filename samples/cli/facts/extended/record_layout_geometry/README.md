@@ -2,7 +2,7 @@
 
 Fact: the validated byte size and alignment of a padded structural record and fixed array combine to 100u64 when subtracting 100u64.
 
-Owning Task: `CONSERVATION-CONTRACT` (`TASKS.md`)
+Owning Task: `conservation contract` (`TASKS.md`)
 Claim Ticket: `dd1724b6f7c74abca06de7fcab2ea51e`
 
 ## Places
@@ -73,7 +73,7 @@ Restoring the array bound `[u64; 9]` restores clean compilation and zero exit.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` (`TASKS.md`)
 - **Ticket:** `dd1724b6f7c74abca06de7fcab2ea51e`
 - **Pinned fixtures:**
 ### Specification and Lowering Layers

@@ -73,7 +73,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `f781103c8c7c4f75bc10d3b6c232a652` (prior witness ticket `98dfa105c31742ebbc2a93de4f51bc72`).
 - **Requirement established:** Target-neutral compile-time layout geometry query proofs (`size_of` and `align_of`) and native realization for fixed-size arrays (`wiki/spec/layouts/plans.md` & `wiki/spec/language/counts_and_addresses.md`). Specifically, querying `size_of` and `align_of` on a four-element `u64` fixed-size array (`[u64; 4]`) establishes its exact layout geometry (`size == 32u64` and `align == 8u64`), discharging exact arithmetic `size - (align * 4u64) == 0u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

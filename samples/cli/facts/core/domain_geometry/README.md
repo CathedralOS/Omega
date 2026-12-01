@@ -70,7 +70,7 @@ statement 2 ``. That commit types a Boolean-valued operator's captured temp from
 the operator itself, which is the owning layer; the comparison's result carrier
 is not inferred from an operand.
 
-This closes this numeric fact row only. [BUMP-ALLOCATOR-CANARY](../../../../../TASKS.md) still requires the
+This closes this numeric fact row only. [bump allocator canary](../../../../../TASKS.md) still requires the
 real backed allocator, custody and conservation, exclusive strategy borrowing,
 coexisting allocations, failure preservation, cleanup and return, reset only
 after every allocation returns, and lifecycle/authority rejection controls.
@@ -84,7 +84,7 @@ capability.
 
 ## Requirements and Evidence
 
-Owning task: **BUMP-ALLOCATOR-CANARY** ([TASKS.md](../../../../../TASKS.md), P1). This row discharges the numeric address-geometry prerequisite (`base + requested` in `address` proved from `Region in Bounded` and `requested < length`) across all nine transport places.
+Owning task: **bump allocator canary** ([TASKS.md](../../../../../TASKS.md), P1). This row discharges the numeric address-geometry prerequisite (`base + requested` in `address` proved from `Region in Bounded` and `requested < length`) across all nine transport places.
 
 - **Establishment:** `region(base, length, endpoint)` establishes `Region in Bounded` (`no_wrap(region.base, region.length)`) from the checked precondition `embed(base) + embed(length) <= embed(endpoint)`, and `const NAMED: Region in Bounded` establishes it via the declaration-site typed result judgment; layout geometry queries and domain bounds establish exact compile-time and static byte extent and alignment relationships (`base + requested <= address::Bound`) directly at definition and entry sites without post-hoc caller equality guards.
 - **Identity and lifetime:** `Region` carries exact `base: address` and `length: u64` fields; layout geometry and domain facts remain tied to the exact type/carrier and scalar subjects across owned moves, record-field projections (`Envelope.region`), and `[copy]` constant substitution without losing `Bounded` domain membership across all 9 places.

@@ -69,7 +69,7 @@ where a floor compiler would produce `-101i64`.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Governing specification:** [Numeric values](wiki/spec/language/numeric_values.md#division-and-remainder) and [Integer certificates](wiki/spec/terminal-psi/integer_certificates.md#canonical-scalar-goals).
 
 ### Specification and Lowering Layers

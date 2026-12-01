@@ -2,7 +2,7 @@
 
 Fact: Two independent routed interval claims on one owned region remain independently conserved by one checked split.
 
-Historical parent context: `BUMP-ALLOCATOR-CANARY` and Build-owned target selection.
+Historical parent context: `bump allocator canary` and Build-owned target selection.
 The migration requirement is to preserve this same split through an ordinary
 selected implementation without claiming that its public requirement can issue
 private qualifications. A backing grant and vacancy describe different

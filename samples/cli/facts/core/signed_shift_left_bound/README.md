@@ -65,7 +65,7 @@ Restoring the operand bounds restores clean compilation and zero exit.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` (`TASKS.md`)
 - **Requirement established:** Exact 64-bit signed left shift of a bounded input (`val >= 25i64 && val <= 25i64`) by `2` bits statically establishes `shifted >= 100i64 && shifted <= 100i64`, so the consuming exact subtraction `shifted - 100i64` is proved overflow-free and evaluates to `0i64` across all nine places, without any post-hoc caller equality guard, with Terminal Psi and native execution agreeing (the native/Psi comparison: root plus nine places, `native exit 0`, `interp exit: 0`).
 - **Pinned fixtures:**
 ### Specification and Lowering Layers

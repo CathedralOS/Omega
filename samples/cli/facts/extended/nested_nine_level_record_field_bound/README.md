@@ -61,7 +61,7 @@ The row's ten sample `expected_native_exit.txt` files held a bare newline, which
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `c748de1b32944b76a08992df45b6ec83`.
 - **Requirement established:** Target-neutral compile-time multi-level nested record projection bounds analysis (`Psi 06–08`) and native realization (`Omega 00–09`). Specifically, projecting the leaf field of a 9-level nested structural record `RootRec { l1: Level1 { l2: Level2 { l3: Level3 { l4: Level4 { l5: Level5 { l6: Level6 { l7: Level7 { l8: Level8 { val: u64 } } } } } } } } }` preserves the static leaf interval bound (`root.l1.l2.l3.l4.l5.l6.l7.l8.val >= 40u64 && root.l1.l2.l3.l4.l5.l6.l7.l8.val <= 80u64`), discharging exact 64-bit unsigned subtractions `80u64 - res` and `res - 40u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

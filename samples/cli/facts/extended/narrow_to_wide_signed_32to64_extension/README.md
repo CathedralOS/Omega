@@ -52,7 +52,7 @@ omega --check samples/cli/facts/narrow_to_wide_signed_32to64_extension/<place>/i
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** Target-neutral compile-time 32-bit to 64-bit signed sign extension bounds preservation (`Psi 06–08`) and native realization (`Omega 00–09`). Specifically, sign extension (`narrow as i64`) on bounded 32-bit signed `i32` values (`narrow >= 70000i32 && narrow <= 90000i32`) establishes and preserves the exact post-extension interval (`wide >= 70000i64 && wide <= 90000i64`), discharging exact 64-bit signed subtractions `90000i64 - wide` and `wide - 70000i64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

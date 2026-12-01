@@ -82,7 +82,7 @@ and forwarded references.
 ## Packed-array backing control
 
 `controls/packed_array` exercises this same aggregate-address obligation on a
-packed fixed array, the backing used by **BUMP-ALLOCATOR-CANARY**. It compares
+packed fixed array, the backing used by **bump allocator canary**. It compares
 direct and forwarded addresses, checks a second live array has a different
 address, and verifies that a later write preserves the first address and its
 neighbor. The invalid twin removes only the original query's reference.
@@ -93,7 +93,7 @@ whole-array query with `VerifiedOperationMalformed`. Collection projections
 now retain their activation home and re-view window together, so address
 exposure uses the same original home as element access without copying backing.
 This control does not establish allocator reset or Vec growth: those remain
-under BUMP-ALLOCATOR-CANARY.
+under bump allocator canary.
 
 ## Build-owned target-body migration
 

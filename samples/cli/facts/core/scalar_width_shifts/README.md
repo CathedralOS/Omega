@@ -56,7 +56,7 @@ Check a twin with `omega --check samples/cli/facts/scalar_width_shifts/<place>/i
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` (`TASKS.md`)
 - **Owning requirement:** `wiki/spec/language/numeric_values.md#shift-counts`
 - **Reserved ticket:** `8bfead69f1114e37831c300710f126ca`
 - **Requirement established:** In-width scalar shifts (`val << shift`, `shifted >> shift`) preserve validity and recover the original scalar under bounded shift count (`shift < 4` on 32-bit width) across source checking, Terminal Psi representation, backend code generation, and native execution across all nine places.
@@ -75,7 +75,7 @@ Check a twin with `omega --check samples/cli/facts/scalar_width_shifts/<place>/i
 ### Verification Evidence
 
 - Discrimination: corrupting the shift amount (`1` -> `3`, so `21 << 3 = 168` is no longer `42`) or corrupting the expected shifted value (`42` -> `84`) triggers the `bad()` state and traps with `crash Trap`, proving the exit 0 oracle actively discriminates computation errors.
-- Remaining open: full interval-set proof propagation and theorem propagation for non-wrapping arithmetic on dynamic counts, and cross-carrier shift count reduction proofs on composite structures under `CONSERVATION-CONTRACT`.
+- Remaining open: full interval-set proof propagation and theorem propagation for non-wrapping arithmetic on dynamic counts, and cross-carrier shift count reduction proofs on composite structures under `conservation contract`.
 
 ## Build-owned target-body migration
 

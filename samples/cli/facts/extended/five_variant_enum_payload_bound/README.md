@@ -50,7 +50,7 @@ where `<place>` is `local`, `field`, `parameter`, `call_result`, `match_join`, `
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `ce7359af86004420a17638c0ee74aa08`.
 - **Obligation class:** Precondition contract discharge on `verify_payload` (`requires res >= 40 && res <= 80`) via synthesized compile-time interval bounds from exhaustive 5-variant tagged enum matching, preserving bounds without caller runtime guards across all nine transport places.
 - **Requirement established:** Target-neutral compile-time 5-variant tagged enum payload bounds analysis (`Psi 06–08`) and native realization (`Omega 00–09`). Specifically, matching a 5-variant tagged enum payload `Packet` (`Alpha`, `Beta`, `Gamma`, `Delta`, `Epsilon`) where every arm satisfies `40u64 <= v <= 80u64` establishes the synthesized post-extraction interval (`res >= 40u64 && res <= 80u64`), discharging exact 64-bit subtractions `80u64 - res` and `res - 40u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).

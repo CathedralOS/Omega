@@ -26,7 +26,7 @@ Run each place with `omega run <place>/main.omg`.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` ([TASKS.md](../../../../../TASKS.md)).
+- **Parent outcome:** `conservation contract` ([TASKS.md](../../../../../TASKS.md)).
 - **Requirement established:** Fixed-size 1024-element array `[u64; 1024]` value carrier and in-bounds indexing bounds proof and realization (`Psi 06–08` / `Omega 00–09`), verifying that a static index bound `idx < 1024u64` proves safe fixed-size array indexing `arr[idx]` on `[u64; 1024]` across all nine standard places.
 
 Full 8-layer specification and lowering evidence:

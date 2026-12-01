@@ -70,7 +70,7 @@ All 18 positive and reject places are pinned in the compiler corpus:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `0d451bb12c6742f9be98f4ab23772fe5`.
 - **Requirement established:** Target-neutral compile-time 64-bit unsigned bitwise OR bounds analysis (`Psi 06–08`) and native realization (`Omega 00–09`). Specifically, bitwise OR (`|`) between a bounded 64-bit unsigned `u64` base operand (`base >= 16u64 && base <= 31u64`) and mask constant `32u64` establishes the synthesized post-operation interval (`combined >= 48u64 && combined <= 63u64 ⊆ [40, 63]`), discharging exact 64-bit subtractions `63u64 - combined` and `combined - 40u64` across all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

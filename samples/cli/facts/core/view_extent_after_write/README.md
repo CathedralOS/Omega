@@ -62,7 +62,7 @@ Each place has an `invalid/` reject twin with authored `sample.json` (`"role": "
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 
 ### Specification and Lowering Layers
 

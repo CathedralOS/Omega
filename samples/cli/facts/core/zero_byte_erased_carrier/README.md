@@ -2,7 +2,7 @@
 
 Fact: a record pairing a zero-byte token with a u64 value carries value >= 100u64 && value <= 100u64 with zero physical byte overhead across nine places, discharging exact subtraction value - 100u64 and size_of checks.
 
-Owning Task: `CONSERVATION-CONTRACT`
+Owning Task: `conservation contract`
 Specification Reference: [Layout plans](wiki/spec/layouts/plans.md) and [Structural access](wiki/spec/terminal-psi/structural_access.md)
 
 This fact row demonstrates that a nominal record `Carrier` containing a zero-byte token field `Token { empty: [u8; 0] }` paired with an executable scalar `value: u64` contributes zero physical byte overhead (`size_of<Token>() == 0` and `size_of<Carrier>() == 8`). The static contract bound `carrier.value >= 100u64 && carrier.value <= 100u64` is preserved across all nine standard places, discharging exact subtraction `carrier.value - 100u64 == 0` and size assertions at exit code 0.
@@ -81,7 +81,7 @@ is exactly its 8-byte scalar with no padding overhead.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation for erased zero-byte carrier layout geometry and contract bounds. A zero-byte token (`size_of<Token>() == 0`) paired in a structural record with an executable `u64` value (`size_of<Carrier>() == 8`) imposes zero physical byte overhead while preserving static contract guarantees across all nine language transport places with exact differential agreement between Terminal Psi and native execution across hosted targets.
 - **Authority:** [Layout plans](wiki/spec/layouts/plans.md#erased-and-zero-sized-carriers) and [Structural access](wiki/spec/terminal-psi/structural_access.md).
 
@@ -98,7 +98,7 @@ Full 8-layer specification and lowering evidence:
 
 ## What remains open
 
-Multi-field composite zero-sized carriers, trailing dynamically-sized byte views following zero-byte prefixes, and generic const zero-sized carrier parameterization remain governed under the wider `CONSERVATION-CONTRACT` and layout plan roadmap.
+Multi-field composite zero-sized carriers, trailing dynamically-sized byte views following zero-byte prefixes, and generic const zero-sized carrier parameterization remain governed under the wider `conservation contract` and layout plan roadmap.
 
 ## Build-owned target-body migration
 

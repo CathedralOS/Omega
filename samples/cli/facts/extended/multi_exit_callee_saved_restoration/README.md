@@ -39,7 +39,7 @@ omega --check samples/cli/facts/multi_exit_callee_saved_restoration/<place>/inva
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `ef38e603ddd04e6ca8065e8e62083781`.
 - **Requirement established:** Callee-saved register restoration across all distinct return exits of a multi-exit function under interior call pressure, preserving caller live scalar values across function calls and exact subtraction obligations through all nine program places.
 

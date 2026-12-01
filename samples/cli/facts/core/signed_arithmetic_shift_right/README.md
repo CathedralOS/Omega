@@ -50,7 +50,7 @@ The sample and the fixtures cannot drift apart.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` / `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` / `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`)
 - **Owning requirement:** `wiki/spec/language/numeric_values.md#shift-counts`
 - **Requirement established:** Arithmetic right shift (`>>`) on a bounded signed integer preserves sign extension and establishes exact post-shift interval bounds across source checking, Terminal Psi representation, backend code generation, and native execution across all nine places.
 
@@ -69,7 +69,7 @@ The sample and the fixtures cannot drift apart.
 
 - Measured 2026-10-22 on macOS arm64 at `9d9ba4fb625` with the shared generation producer (`build/swarm/factsr1/producers/gen-9d9ba4fb625/omega`, sha256 `5a2fde4a3a91`): the root `main.omg` and all nine places were compared — ten of ten report `native exit 0` and `interp exit: 0`; all nine `invalid/` twins reject with their authored fragment (`cannot prove requires contract for call consume from shift_right: diff >= 0 && diff <= 0`, and `from forward` at the other_machine place), nine of nine.
 - The eighteen pinned fixtures reproduce that behavior under the corpus gate (check leg `checked` with `check-target:macos_arm64`, native leg `built` with `exit:0`, both leg `built` with `exit:0 interpreter-exit:0 interpreter:agrees`).
-- Remaining open: signed arithmetic right shift interval reductions over non-constant dynamic bounds, and cross-carrier signed shift reduction proofs under `CONSERVATION-CONTRACT`.
+- Remaining open: signed arithmetic right shift interval reductions over non-constant dynamic bounds, and cross-carrier signed shift reduction proofs under `conservation contract`.
 
 ## Build-owned target-body migration
 

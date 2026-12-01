@@ -68,7 +68,7 @@ returns exit 255 against the authored exit 0, and both restore to
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Ticket:** `5116b13df42742d9839df19a9be7fc4a`.
 - **Requirement established:** Compound value preservation across value transport. Specifically, value transport (across locals, fields, parameters, call returns, branch joins, named constants, state transitions, machine calls, and target-scoped bodies) preserves nested record invariants and sibling fields without dropping path-bound facts or perturbing untouched payload fields, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 

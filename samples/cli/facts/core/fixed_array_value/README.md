@@ -3,12 +3,12 @@
 A fixed-extent array `[u64; 2]` preserves its in-bounds index contract `index < 2`
 and independent element values across all nine places.
 
-Owning Task: `CONSERVATION-CONTRACT` / `TERMINAL-CONTENT-CLAIMS`
+Owning Task: `conservation contract` / `terminal content claims`
 Reserved Claim Ticket: `26cce69dcf0e413baec3f321436e739b`
 
 ## Requirements and Evidence
 
-Owning Task: `CONSERVATION-CONTRACT` / `TERMINAL-CONTENT-CLAIMS` ([TASKS.md](../../../../../TASKS.md))
+Owning Task: `conservation contract` / `terminal content claims` ([TASKS.md](../../../../../TASKS.md))
 Reserved Claim Ticket: `26cce69dcf0e413baec3f321436e739b`
 
 - **Establishment:** Constructing the fixed-size array `[u64; 2]` (`[19, 42]`) and entry precondition `requires index < 2` (or record constraint `where index < 2` / named constant `LIMIT = 2`) establish proven in-bounds element access and compile-time extent `2` directly without any post-hoc caller equality guard.

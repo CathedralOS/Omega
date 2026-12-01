@@ -46,7 +46,7 @@ Check a twin with `omega --check samples/cli/facts/saturating_integer_arithmetic
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` / `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` / `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`)
 - **Owning requirement:** `wiki/spec/language/numeric_values.md#integer-equality-and-order`
 - **Requirement established:** Clamping an unsigned value at floor and ceiling bounds (`clamped >= 10u64 && clamped <= 100u64`) establishes exact interval bounds across source checking, Terminal Psi representation, backend code generation, and native execution across all nine places, discharging exact arithmetic subtractions without runtime overflow.
 
@@ -64,7 +64,7 @@ Check a twin with `omega --check samples/cli/facts/saturating_integer_arithmetic
 ### Verification Evidence
 
 - Discrimination: corrupting the sum expectation (`transition total == 90u64` to `transition total == 91u64`) triggers the `bad()` state and traps with `crash Trap`, proving the exit 0 oracle actively discriminates computation errors.
-- Remaining open: saturating operations across variable non-constant dynamic bounds, and cross-carrier signed/unsigned saturating reduction proofs under `CONSERVATION-CONTRACT`.
+- Remaining open: saturating operations across variable non-constant dynamic bounds, and cross-carrier signed/unsigned saturating reduction proofs under `conservation contract`.
 
 ## Build-owned target-body migration
 

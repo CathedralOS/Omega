@@ -56,7 +56,7 @@ route and the batch route. Each mirror is byte-identical to its per-place twin.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CONSERVATION-CONTRACT` (`TASKS.md`).
+- **Parent outcome:** `conservation contract` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for narrow-to-wide sign-extension scalar casting. Specifically, widening narrow signed integers (`i8 -> i64`, `i16 -> i64`, `i32 -> i64`) preserves exact signed arithmetic values (`(-25i64) + (-35i64) + 160i64 == 100i64`, `100u64`) across value transport in all nine places without post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across hosted targets (exit 0).
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

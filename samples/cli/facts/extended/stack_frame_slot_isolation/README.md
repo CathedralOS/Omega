@@ -2,7 +2,7 @@
 
 Fact: three co-resident stack-backed record homes mutated independently through exclusive borrows preserve disjoint field values summing to 100u64 when subtracting 100u64.
 
-Owning outcome: `CONSERVATION-CONTRACT`
+Owning outcome: `conservation contract`
 Ticket: `65fd83b08dbb466891e09aaa82e9fea1`
 
 ## Requirement and Evidence

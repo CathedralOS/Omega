@@ -2,7 +2,7 @@
 
 Fact: a qualified field supplies a split contract that preserves the exact remaining-capacity relation.
 
-Parent: `BUMP-ALLOCATOR-CANARY`. This row repairs the proof transport needed to
+Parent: `bump allocator canary`. This row repairs the proof transport needed to
 bind a bump strategy's remaining count to its concrete tail length. Previously
 the qualified-field split lost its postconditions, although the otherwise
 identical unqualified model executed successfully.

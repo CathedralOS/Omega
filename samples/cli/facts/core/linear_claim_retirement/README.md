@@ -16,7 +16,7 @@ alternative. The successful return must retain its exact claim through a second
 forwarding call; a crash ceiling alone must not erase that return. The
 [reject twin](controls/nonreturning_alternative/invalid/main.omg) consumes that
 returned claim twice. This is the return-frontier prerequisite exposed by
-`BUMP-ALLOCATOR-CANARY`'s resident initialization/extraction path, not completion
+`bump allocator canary`'s resident initialization/extraction path, not completion
 of that allocator outcome.
 
 | Place | Positive witness | Reject twin | Transport |
@@ -35,7 +35,7 @@ of that allocator outcome.
 ## Execution and validation
 
 The [completed-case return control](controls/completed_case_return/main.omg)
-adds a composition exposed by **BUMP-ALLOCATOR-CANARY**: a helper constructs
+adds a composition exposed by **bump allocator canary**: a helper constructs
 one case containing two linear children, another helper forwards that result,
 and the caller retires both children. The absent alternative carries no live
 claims, but its absence must come from that exact completed call. The control

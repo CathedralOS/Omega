@@ -1,6 +1,6 @@
 # Owned content returned through a brief borrow
 
-Parent: BUMP-ALLOCATOR-CANARY. A brief exclusive borrow returns detached owned
+Parent: bump allocator canary. A brief exclusive borrow returns detached owned
 content and restores its source. The caller allocates 16 and 8 counted units from
 48, keeps both results alive, and observes the residual 24. No runtime guard
 supplies the next allocation's static capacity premise.
