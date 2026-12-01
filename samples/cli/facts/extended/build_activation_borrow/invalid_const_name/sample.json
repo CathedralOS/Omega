@@ -1,1 +1,1 @@
-{"role": "intended-invalid", "rejection_contains": ["requires mutable source access"]}
+{"role":"intended-invalid","rejection_contains":["the reference it is reached through grants shared access only"]}

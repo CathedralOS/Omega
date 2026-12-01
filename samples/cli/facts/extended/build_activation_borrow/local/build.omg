@@ -1,6 +1,6 @@
 use main.omg as app;
-data Configuration<'activation, 'storage> { builder: @'activation mutable Build<'storage>; }
-machine wrap<'activation, 'storage>(builder: @'activation mutable Build<'storage>) -> Configuration<'activation, 'storage> {
+data Configuration<'activation, 'storage> { builder: @'activation mutable BuildPlan<'storage>; }
+machine wrap<'activation, 'storage>(builder: @'activation mutable BuildPlan<'storage>) -> Configuration<'activation, 'storage> {
     Configuration { builder: builder }
 }
 machine bind_configuration(configuration: @mutable Configuration) {

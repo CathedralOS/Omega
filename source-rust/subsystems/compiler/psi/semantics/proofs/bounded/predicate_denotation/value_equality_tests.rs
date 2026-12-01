@@ -496,11 +496,11 @@ fn concatenated_live_length_sum_uses_only_cited_integer_equations() {
         equations[1].clone(),
     ];
     let transported = check_value_equality_denotation(&context, &goal, &wrapped).unwrap();
-    let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Add(left, _), _) = transported else {
+    let Proposition::IntegerMathLessOrEqual(IntegerMathTerm::Add(left, _), _) = &transported else {
         panic!("exact mathematical sum")
     };
     assert_eq!(
-        *left,
+        **left,
         IntegerMathTerm::embed(sum(value(3), literal(1))).unwrap(),
     );
 }

@@ -223,6 +223,11 @@ impl<'t> Program<'t> {
                 access == ReferenceAccess::Shared
             } else {
                 self.observes_only(id, place.result)?
+                    || matches!(
+                        place.kind,
+                        ExpressionKind::Slot(slot)
+                            if slots[slot].borrowed == Some(ReferenceAccess::Shared)
+                    )
             }
         {
             return Err(crate::reject(

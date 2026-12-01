@@ -159,6 +159,7 @@ impl Lowering<'_> {
         clause: &Proposition,
         result_place: PlaceId,
         actual: ExactPlaceId,
+        result_types: Option<(StructuralTypeId, StructuralTypeId)>,
     ) -> Checked<()> {
         let observations: Vec<Observation> = Observation::in_clause(clause)
             .into_iter()
@@ -167,7 +168,12 @@ impl Lowering<'_> {
         if observations.is_empty() {
             return Ok(());
         }
-        self.name_observations(&observations, &[(result_place, actual)], None, &[])
+        self.name_observations(
+            &observations,
+            &[(result_place, actual)],
+            None,
+            &[result_types],
+        )
     }
 
     /// A clause observes the tag at its exact projected place, including when
@@ -307,6 +313,9 @@ impl Lowering<'_> {
             } else {
                 &observation.path
             };
+            if !self.path_has_valid_fixed_indices(leaf, path)? {
+                continue;
+            }
             for &segment in path {
                 leaf = self.project(leaf, projection(segment))?;
             }
@@ -316,6 +325,70 @@ impl Lowering<'_> {
             self.initial_content(leaf, observation.scalar_type)?;
         }
         Ok(())
+    }
+
+    fn path_has_valid_fixed_indices(
+        &self,
+        leaf: ExactPlaceId,
+        path: &[CanonicalStructuralPathSegment],
+    ) -> Checked<bool> {
+        if !path
+            .iter()
+            .any(|segment| matches!(segment, CanonicalStructuralPathSegment::FixedIndex(_)))
+        {
+            return Ok(true);
+        }
+        let (root, base_segments) = self.lineage(leaf)?;
+        let Some(&(_, root_type)) = self.roots.get(root) else {
+            return Ok(false);
+        };
+        let mut full = Vec::with_capacity(base_segments.len() + path.len());
+        for segment in base_segments {
+            let Some(canonical) = (match segment {
+                Segment::Field(id) => Some(CanonicalStructuralPathSegment::Field(id)),
+                Segment::Case(id) => Some(CanonicalStructuralPathSegment::Case(id)),
+                Segment::FixedIndex(index) => {
+                    Some(CanonicalStructuralPathSegment::FixedIndex(index))
+                }
+                Segment::Referent => Some(CanonicalStructuralPathSegment::Referent),
+                Segment::Extent
+                | Segment::RuntimeIndex { .. }
+                | Segment::AnyElement
+                | Segment::RepresentationView { .. }
+                | Segment::UnknownContents => None,
+            }) else {
+                return Ok(false);
+            };
+            full.push(canonical);
+        }
+        let prefix_len = full.len();
+        full.extend_from_slice(path);
+        for (offset, segment) in path.iter().enumerate() {
+            let CanonicalStructuralPathSegment::FixedIndex(index) = *segment else {
+                continue;
+            };
+            let Some(container) = terminal_semantics::canonical_structural_path_tip(
+                self.structural_types.iter(),
+                root_type,
+                &full[..prefix_len + offset],
+            ) else {
+                return Ok(false);
+            };
+            let within = match container.shape {
+                StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(length),
+                    ..
+                } => index < length,
+                StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
+                ) => index < capacity,
+                _ => false,
+            };
+            if !within {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     pub(in crate::lower) fn name_clause_structural_reads(

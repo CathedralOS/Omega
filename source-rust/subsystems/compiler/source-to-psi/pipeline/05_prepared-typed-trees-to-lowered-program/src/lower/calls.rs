@@ -1358,8 +1358,19 @@ impl Lowering<'_> {
                 self.unknown_contents(exact, operation)?;
                 self.name_contents(exact, value_type)?;
                 if let Some(result_place) = signature.structural_result_place() {
+                    let result_types = match (signature.result, value_type) {
+                        (Some(ValueType::Record(formal, ..)), ValueType::Record(actual, ..)) => {
+                            Some((formal, actual))
+                        }
+                        _ => None,
+                    };
                     for clause in signature.observing_clauses() {
-                        self.name_result_clause_contents(clause, result_place, exact)?;
+                        self.name_result_clause_contents(
+                            clause,
+                            result_place,
+                            exact,
+                            result_types,
+                        )?;
                     }
                 }
                 Value::Record(root)

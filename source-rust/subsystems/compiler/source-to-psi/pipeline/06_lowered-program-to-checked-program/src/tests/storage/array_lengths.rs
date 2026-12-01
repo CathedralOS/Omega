@@ -643,8 +643,8 @@ machine entry<const N: i32>(counter: Counter<N>) -> Counter<N> {
         .nominal_calls
         .iter()
         .position(|row| row.position == CallTypePosition::Result)
-        .expect("the two machines own distinct presentations of Counter<N>");
-    assert_ne!(
+        .expect("the nested call records its nominal Counter<N> result correspondence");
+    assert_eq!(
         form.nominal_calls[result].actual,
         form.nominal_calls[result].expected
     );
@@ -1087,10 +1087,7 @@ machine entry() -> u64 {
     let grants = source.replace("reaches none", "reaches none\ninvokes Text");
     let valid = array_subject(&grants);
     assert!(valid.iter().all(accepted), "{valid:?}");
-    let missing = array_subject(&grants.replace(
-        "invokes Text\ncrashes none\n{",
-        "invokes Other\ncrashes none\n{",
-    ));
+    let missing = array_subject(&grants.replace("invokes Text\n{", "invokes Other\n{"));
     assert!(
         missing.iter().any(
             |verdict| matches!(verdict, Ok(RouteVerdict::Rejected { exceeded, .. })
