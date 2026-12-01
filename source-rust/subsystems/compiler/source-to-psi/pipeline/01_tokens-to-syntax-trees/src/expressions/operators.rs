@@ -193,6 +193,21 @@ pub(crate) fn has_unary_expression_prefix(input: Input<'_, '_>) -> Result<bool, 
     take_unary_prefix(input, ExpressionContext::Default).map(|prefix| prefix.is_some())
 }
 
+fn starts_parenthesized_call(input: Input<'_, '_>) -> bool {
+    let Ok(after_open) = input.take_punctuation(PunctuationKind::LeftParen, "(") else {
+        return false;
+    };
+    let Some(close) = crate::token_input::delimiters::find_top_level_punctuation(
+        after_open,
+        PunctuationKind::RightParen,
+    ) else {
+        return false;
+    };
+    after_open
+        .restarted(&after_open.tokens[close + 1..])
+        .at_punctuation(PunctuationKind::LeftParen)
+}
+
 pub(crate) fn take_unary_prefix<'tokens, 'source>(
     input: Input<'tokens, 'source>,
     context: ExpressionContext,
@@ -203,9 +218,9 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
         return Ok(None);
     }
     if input.at_contextual("suspend")
-        && input
-            .take_contextual("suspend")
-            .is_ok_and(|rest| !rest.at_punctuation(PunctuationKind::LeftParen))
+        && input.take_contextual("suspend").is_ok_and(|rest| {
+            !rest.at_punctuation(PunctuationKind::LeftParen) || starts_parenthesized_call(rest)
+        })
     {
         let input = input.take_contextual("suspend")?;
         if input.at_contextual("suspend") {
@@ -228,9 +243,9 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
         )));
     }
     if input.at_contextual("block")
-        && input
-            .take_contextual("block")
-            .is_ok_and(|rest| !rest.at_punctuation(PunctuationKind::LeftParen))
+        && input.take_contextual("block").is_ok_and(|rest| {
+            !rest.at_punctuation(PunctuationKind::LeftParen) || starts_parenthesized_call(rest)
+        })
     {
         let input = input.take_contextual("block")?;
         if input.at_contextual("suspend") {

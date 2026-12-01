@@ -238,24 +238,78 @@ pub(super) fn invocation(
             .iter()
             .any(|&witness| fields::nominal_uses(module, formal.structural_type, witness))
         {
-            if arg.access != StructuralAccess::Owned
-                || formal.access != StructuralAccess::Owned
-                || !arg.path.is_empty()
-                || machine.structural_place_type(arg.place) != Some(formal.structural_type)
-            {
-                return Err("package consuming call requires its complete opened owner");
-            }
-            let (origin, _) = owned::origin(module, machine, projected, arg.place, operation.id)
-                .ok_or("package consuming call lacks its owner projection")?;
-            if origin != index {
-                return Err(
-                    "package consuming call uses an owner from a different or stale opening",
+            if formal.access == StructuralAccess::Owned {
+                if arg.access != StructuralAccess::Owned
+                    || !arg.path.is_empty()
+                    || machine.structural_place_type(arg.place) != Some(formal.structural_type)
+                {
+                    return Err("package consuming call requires its complete opened owner");
+                }
+                let (origin, _) =
+                    owned::origin(module, machine, projected, arg.place, operation.id)
+                        .ok_or("package consuming call lacks its owner projection")?;
+                if origin != index {
+                    return Err(
+                        "package consuming call uses an owner from a different or stale opening",
+                    );
+                }
+                checked.arguments.insert(
+                    (machine.id, operation.id, i),
+                    (formal.structural_type, StructuralAccess::Owned),
                 );
+                continue;
             }
-            checked.arguments.insert(
-                (machine.id, operation.id, i),
-                (formal.structural_type, StructuralAccess::Owned),
-            );
+            if arg.access != formal.access {
+                return Err("package borrowed owner argument differs from its opened parameter");
+            }
+            if arg.path.is_empty()
+                && machine.structural_place_type(arg.place) == Some(formal.structural_type)
+            {
+                let (origin, _) =
+                    owned::origin(module, machine, projected, arg.place, operation.id)
+                        .ok_or("package borrowed owner call lacks its owner projection")?;
+                if origin != index {
+                    return Err(
+                        "package borrowed owner call uses an owner from a different or stale opening",
+                    );
+                }
+                checked.arguments.insert(
+                    (machine.id, operation.id, i),
+                    (formal.structural_type, formal.access),
+                );
+                continue;
+            }
+            let Some((StructuralPathSegment::Field(identity), parent)) = arg.path.split_last()
+            else {
+                return Err(
+                    "package borrowed owner call requires its opened owner or package field",
+                );
+            };
+            if !subjects::same_storage_at(module, machine, operation, opened, arg.place, parent) {
+                return Err("package borrowed owner call borrows a field of another subject");
+            }
+            let declaration = fields(module, opened.record)?
+                .iter()
+                .find(|decl| decl.identity == *identity && !decl.relevance.is_erased())
+                .ok_or("package borrowed owner call names an absent field")?;
+            let public = declaration
+                .field_type
+                .as_structural()
+                .ok_or("borrowed package field is not structural")?;
+            let substitution = Substitution {
+                public: &schema.witnesses,
+                actual: &opened.witnesses,
+            };
+            if !substitution.admits(
+                module,
+                &declaration.field_type,
+                &StructuralFieldType::Structural(formal.structural_type),
+            ) {
+                return Err("package borrowed owner argument differs from its opened parameter");
+            }
+            checked
+                .arguments
+                .insert((machine.id, operation.id, i), (public, formal.access));
             continue;
         }
         let Some(position) = opened

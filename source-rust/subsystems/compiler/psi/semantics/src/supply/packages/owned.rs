@@ -15,21 +15,42 @@ enum Source {
     Move(PlaceId),
 }
 
-fn write(
+fn writes(
     machine: &TerminalMachine,
     at: DescriptorPosition,
     origins: &ProjectedOrigins,
-) -> Option<(PlaceId, Source)> {
-    let op = machine.block(&at.0)?.operations.get(at.1 as usize)?;
+) -> Vec<(PlaceId, Source)> {
+    let Some(op) = machine
+        .block(&at.0)
+        .and_then(|b| b.operations.get(at.1 as usize))
+    else {
+        return Vec::new();
+    };
     if let Some(result) = op.result.structural()
         && let Some(&(opening, producer)) =
             origins.get(&(machine.id, Projected::Owner(result.place)))
         && producer == op.id
     {
-        return Some((result.place, Source::Opening(opening, producer)));
+        return vec![(result.place, Source::Opening(opening, producer))];
+    }
+    if let OperationKind::CallMachine {
+        structural_arguments,
+        ..
+    } = &op.kind
+    {
+        return structural_arguments
+            .iter()
+            .filter(|arg| arg.access == StructuralAccess::MutableBorrow && arg.path.is_empty())
+            .map(|arg| (arg.place, Source::Move(arg.place)))
+            .collect();
     }
     let (destination, input) = match &op.kind {
-        OperationKind::MoveStructuralValue { source } => (op.result.structural()?.place, source),
+        OperationKind::MoveStructuralValue { source } => {
+            let Some(result) = op.result.structural() else {
+                return Vec::new();
+            };
+            (result.place, source)
+        }
         OperationKind::StoreStructuralField {
             destination,
             path,
@@ -37,20 +58,25 @@ fn write(
             value,
             ..
         } if path.is_empty()
-            && matches!(
-                machine.producing_operation(*destination)?.0.kind,
-                OperationKind::EstablishStructuralLocal {}
-            ) =>
+            && machine
+                .producing_operation(*destination)
+                .is_some_and(|(p, _)| {
+                    matches!(p.kind, OperationKind::EstablishStructuralLocal {})
+                }) =>
         {
             (*destination, value)
         }
-        _ => return None,
+        _ => return Vec::new(),
     };
-    (input.access == StructuralAccess::Owned
-        && input.path.is_empty()
-        && machine.structural_place_type(destination)?
-            == machine.structural_place_type(input.place)?)
-    .then_some((destination, Source::Move(input.place)))
+    let same_type = machine
+        .structural_place_type(destination)
+        .zip(machine.structural_place_type(input.place))
+        .is_some_and(|(dest_ty, input_ty)| dest_ty == input_ty);
+    if input.access == StructuralAccess::Owned && input.path.is_empty() && same_type {
+        vec![(destination, Source::Move(input.place))]
+    } else {
+        Vec::new()
+    }
 }
 
 pub(super) fn origin(
@@ -80,9 +106,11 @@ pub(super) fn origin(
             cut,
             &location(place)?,
             |at| {
-                write(machine, at, origins)
-                    .and_then(|(destination, source)| Some((location(destination)?, (at, source))))
+                writes(machine, at, origins)
                     .into_iter()
+                    .filter_map(|(destination, source)| {
+                        Some((location(destination)?, (at, source)))
+                    })
                     .collect()
             },
         )?;

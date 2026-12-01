@@ -93,7 +93,10 @@ impl TerminalExecution<'_> {
                 scalar_arrays.publish(parameter.place, value)?;
             } else {
                 if let Some((operation, contract)) = opened
-                    && parameter.access == StructuralAccess::Owned
+                    && !matches!(
+                        argument.path.last(),
+                        Some(terminal_psi::StructuralPathSegment::Referent)
+                    )
                     && let Some(public_type) = self.program.package_sites()?.invocation_argument(
                         self.current_machine,
                         operation.id,
@@ -106,8 +109,9 @@ impl TerminalExecution<'_> {
                         .ok_or_else(malformed)?;
                     if public.structural_type != public_type
                         || public.access != argument.access
-                        || argument.access != StructuralAccess::Owned
-                        || !argument.path.is_empty()
+                        || argument.access != parameter.access
+                        || (parameter.access == StructuralAccess::Owned
+                            && !argument.path.is_empty())
                     {
                         return Err(malformed());
                     }

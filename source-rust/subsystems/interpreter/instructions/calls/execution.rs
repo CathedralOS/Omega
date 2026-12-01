@@ -145,25 +145,29 @@ impl<'artifact> TerminalExecution<'artifact> {
             else {
                 continue;
             };
-            let Some((terminal_psi::StructuralPathSegment::Referent, prefix)) =
+            if let Some((terminal_psi::StructuralPathSegment::Referent, prefix)) =
                 arg.path.split_last()
-            else {
-                return Err(malformed());
-            };
-            let carrier = self.resolve_live_projection(arg.place, prefix, arg.access)?;
-            let (referent, authority) = self.reference_contract(carrier.structural_type)?;
-            if referent != public
-                || arg.access != param.access
-                || !terminal_psi::structural_access_covers(authority, param.access)
             {
-                return Err(malformed());
-            }
-            let home = crate::boundary::values::StructuralRuntimePlace::from(&carrier);
-            if references
-                .insert(home, param.structural_type)?
-                .is_some_and(|previous| previous != param.structural_type)
-            {
-                return Err(malformed());
+                let carrier = self.resolve_live_projection(arg.place, prefix, arg.access)?;
+                let (referent, authority) = self.reference_contract(carrier.structural_type)?;
+                if referent != public
+                    || arg.access != param.access
+                    || !terminal_psi::structural_access_covers(authority, param.access)
+                {
+                    return Err(malformed());
+                }
+                let home = crate::boundary::values::StructuralRuntimePlace::from(&carrier);
+                if references
+                    .insert(home, param.structural_type)?
+                    .is_some_and(|previous| previous != param.structural_type)
+                {
+                    return Err(malformed());
+                }
+            } else {
+                let projected = self.resolve_live_projection(arg.place, &arg.path, arg.access)?;
+                if projected.structural_type != public || arg.access != param.access {
+                    return Err(malformed());
+                }
             }
         }
         Ok(references)

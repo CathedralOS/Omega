@@ -212,6 +212,33 @@ impl TerminalExecution<'_> {
             &mut identity_cursor,
             Some(operation),
         )?;
+        if let Some(field) = self
+            .program
+            .package_sites()?
+            .projected_field(self.current_machine, operation.id)
+        {
+            let sites = self.program.package_sites()?;
+            if !sites.field_memberships(
+                &self.program.catalogs,
+                self.current_machine,
+                operation,
+                field,
+                &terminal_semantics::structural_qualifications::Memberships {
+                    whole: value.qualifications.clone(),
+                    projected: value.projected_qualifications.clone(),
+                },
+                &terminal_semantics::structural_qualifications::Memberships {
+                    whole: result.qualifications.clone(),
+                    projected: result.projected_qualifications.clone(),
+                },
+            ) {
+                return Err(malformed());
+            }
+            value.qualifications.clone_from(&result.qualifications);
+            value
+                .projected_qualifications
+                .clone_from(&result.projected_qualifications);
+        }
         let whole = &value.qualifications;
         let projected = &value.projected_qualifications;
         if matches!(operation.kind, OperationKind::TransformContent { .. }) {

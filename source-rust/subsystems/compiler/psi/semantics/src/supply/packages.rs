@@ -78,7 +78,7 @@ impl CheckedPackageSites {
 
     /// A pack or a projection can rename the indices on its own field.
     /// Both sides retain the same field path and every domain's exact theory.
-    pub(crate) fn field_memberships(
+    pub fn field_memberships(
         &self,
         module: &TerminalModule,
         machine: MachineId,

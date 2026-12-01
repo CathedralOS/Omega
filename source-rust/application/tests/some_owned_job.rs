@@ -438,3 +438,578 @@ machine main() {}
     assert!(!ok, "{report}");
     assert!(report.contains("requires a [linear] package"), "{report}");
 }
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+fn host_alloc_and_exit_bindings() -> (&'static str, &'static str, &'static str) {
+    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    {
+        (
+            "linux_x86_64",
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned {
+                object: "libc.so.6", symbol: "calloc", version: "GLIBC_2.2.5"
+            } }"#,
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::ElfVersioned {
+                object: "libc.so.6", symbol: "exit", version: "GLIBC_2.2.5"
+            } }"#,
+        )
+    }
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    {
+        (
+            "macos_arm64",
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol {
+                install_name: "libSystem.B.dylib", symbol: "_calloc"
+            } }"#,
+            r#"|binding|::ForeignBinding::DllImport { import: |binding|::DllImport::MachODylibSymbol {
+                install_name: "libSystem.B.dylib", symbol: "_exit"
+            } }"#,
+        )
+    }
+}
+
+#[cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64")
+))]
+#[test]
+fn runtime_resident_backing_establishes_packs_mutates_and_retires_with_native_psi_agreement() {
+    use std::process::{Command, Stdio};
+
+    let (target, alloc_binding, exit_binding) = host_alloc_and_exit_bindings();
+    let build = format!(
+        r#"use main.omg as app;
+use {{omega}}/build/dependency.omg;
+use {{omega}}/language/core/external_binding.omg as binding;
+use {{omega}}/language/core/extent.omg as extent;
+use {{omega}}/language/core/process_exit.omg as process;
+use {{omega}}/language/core/layout.omg as layout;
+machine build(builder: @mutable BuildPlan) {{
+    builder.product = BuildProduct::Application {{ name: "owned_some_resident_runtime" }};
+    let allocation: DependencyRegistration = Build::dependency(builder,
+        |dependency|::from_source(Source::Bundled {{ name: "allocation" }}));
+    Build::accept_boundary::<|app|::MemorySupply>(builder);
+    Build::accept_boundary::<|layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder);
+    Build::accept_boundary::<|layout|::NativeAccess<|app|::CounterPlacement, |app|::Counter, |app|::CounterStorage, |app|::TestMemory>>(builder);
+    Build::accept_boundary::<|app|::TestRoots>(builder);
+    Build::accept_boundary::<|app|::TestVacant>(builder);
+    Build::select_provider::<|extent|::ExtentRootProvider, |app|::TestRoots>(builder, {target});
+    Build::select_provider::<|extent|::VacantContentTransfer, |app|::TestVacant>(builder, {target});
+    Build::select_provider::<|layout|::ResourceProfileSupply<|app|::TestMemory>, |app|::MemorySupply>(builder, {target});
+    Build::select_provider::<|layout|::AccessLifecycle<|app|::WordPlacement, |app|::Word>, |layout|::NativeAccess<|app|::WordPlacement, |app|::Word, |app|::WordStorage, |app|::TestMemory>>(builder, {target});
+    Build::select_provider::<|layout|::AccessLifecycle<|app|::CounterPlacement, |app|::Counter>, |layout|::NativeAccess<|app|::CounterPlacement, |app|::Counter, |app|::CounterStorage, |app|::TestMemory>>(builder, {target});
+    Build::bind(builder, {target}::ProgramEntry, |app|::main);
+    Build::bind_native::<|app|::NativeAllocation::allocate>(builder, {target}, {alloc_binding});
+    Build::bind_native::<|process|::ProcessExit::exit_process>(builder, {target}, {exit_binding});
+}}"#
+    );
+
+    const SOURCE: &str = r#"use {allocation}/owned.omg as owned;
+use {omega}/language/core/foundation.omg as proof;
+use {omega}/language/core/extent.omg as extent;
+use {omega}/language/core/content.omg as content;
+use {omega}/language/core/nat.omg as nat;
+use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/layout.omg as layout;
+use {omega}/language/core/access/access.omg as access;
+use {omega}/language/core/reflect/reflect.omg as reflect;
+
+data TestMemory {}
+data PoolA {}
+
+public data Word { prefix: u64; value: u64; suffix: u64; }
+public data WordStorage = |layout|::LayoutStorage<Word, WordLayout>;
+public domain Word::Placed access WordAccess;
+public data WordPlacement = Word in Word::Placed;
+
+public data Counter { count: u64; bias: u64; }
+public data CounterStorage = |layout|::LayoutStorage<Counter, CounterLayout>;
+public domain Counter::Placed access CounterAccess;
+public data CounterPlacement = Counter in Counter::Placed;
+
+public WordLayout satisfies |layout|::FixedLayout<Word> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none crashes none terminates {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
+        entries[2] = |layout|::FieldEntry { key: schema.fields[2].key, representation: |layout|::FieldPlan::At { offset: 16 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 3, size_fixed: 24, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public WordAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Word::value),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Word::suffix),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+public CounterLayout satisfies |layout|::FixedLayout<Counter> {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
+    reaches none crashes none terminates {
+        let mutable entries: [|layout|::FieldEntry; 64];
+        entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
+        entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
+        |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 }
+    }
+}
+
+public CounterAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
+    reaches none crashes none terminates {
+        let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::observe(@mutable plan, |reflect|::field(Counter::count),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        |access|::observe(@mutable plan, |reflect|::field(Counter::bias),
+            |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
+        plan
+    }
+}
+
+MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
+    machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile {
+        let services: [u64; 32];
+        let mutable regions: [|layout|::ResourceRegion; 32];
+        regions[0] = |layout|::ResourceRegion {
+            range: |layout|::RelativeRange { offset: 0, length: storage.length },
+            peer: |layout|::PeerWritability::Exclusive,
+            stable: |layout|::StableCapability::ReadWrite,
+            external: |layout|::ExternalCapability::None,
+            atomic: |layout|::AtomicCapability::None,
+            reach: |layout|::BoundaryReach { services: services, service_count: 0 },
+        };
+        |layout|::ResourceProfile { regions: regions, region_count: 1 }
+    }
+}
+
+boundary trait NativeAllocation {
+    machine allocate(count: u64, width: u64) -> address reaches none crashes none;
+}
+
+TestRoots satisfies |extent|::ExtentRootProvider {
+    machine grant(root: |extent|::Extent) -> |extent|::Extent
+    reaches none
+    ensures |extent|::no_wrap(result.base, result.length)
+    crashes Trap
+    {
+        transition root.length <= 1048576 && root.base <= 18446744073708503039 {
+            true -> ok(root),
+            false -> reject_wrap(root)
+        }
+        machine ok(root: |extent|::Extent) -> |extent|::Extent
+        requires root.length <= 1048576, root.base <= 18446744073708503039
+        ensures |extent|::no_wrap(result.base, result.length)
+        { root }
+        machine reject_wrap(root: |extent|::Extent) -> |extent|::Extent { crash Trap; }
+    }
+}
+
+TestVacant satisfies |extent|::VacantContentTransfer {
+    machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
+        ensures result in |extent|::Extent::Granted,
+            |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
+                |extent|::Granted::content(old(@storage)),
+                |extent|::Granted::content(@result)
+            )
+    { storage as - |extent|::Extent::Granted }
+}
+
+data Settled [linear] {
+    storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
+    align: u64;
+    result: u64;
+}
+
+data SettleWord<T> = machine(
+    owner: |owned|::ResidentOwner<WordPlacement, PoolA, T>
+) -> Settled reaches none crashes Trap;
+
+data WordJob<some S> [linear] {
+    owner: |owned|::ResidentOwner<WordPlacement, PoolA, S>;
+    settle: SettleWord<S>;
+}
+
+data PendingWord<some S> [linear] {
+    owner: |owned|::ResidentOwner<WordPlacement, PoolA, S>;
+    settle: SettleWord<S>;
+}
+
+data SettleCounter<T> = machine(
+    owner: |owned|::ResidentOwner<CounterPlacement, PoolA, T>
+) -> Settled reaches none crashes Trap;
+
+data CounterJob<some S> [linear] {
+    owner: |owned|::ResidentOwner<CounterPlacement, PoolA, S>;
+    settle: SettleCounter<S>;
+}
+
+data PendingCounter<some S> [linear] {
+    owner: |owned|::ResidentOwner<CounterPlacement, PoolA, S>;
+    settle: SettleCounter<S>;
+}
+
+machine mutate_and_retire_word(
+    owner: |owned|::ResidentOwner<WordPlacement, PoolA, Word>
+) -> Settled reaches none crashes Trap {
+    let { extent, align } = move owner;
+    let mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<WordPlacement, Word> = move extent;
+    let view: @mutable WordStorage in Word::Placed =
+        |access|::view_resident_mut::<WordPlacement, Word, WordStorage in Word::Placed>(@mutable resident);
+    let before: u64 = view.value;
+    view.value = 29u64;
+    let rebuilt: |owned|::ResidentOwner<Word in Word::Placed, PoolA, Word> =
+        |owned|::ResidentOwner { extent: move resident, align: align };
+    let retired: |owned|::RetiredResident<PoolA, Word> =
+        |owned|::retire_resident::<Word in Word::Placed, PoolA, Word>(move rebuilt);
+    let { storage, align as retired_align, value } = move retired;
+    transition before == 17 && value.prefix == 101 && value.value == 29 && value.suffix == 103 && retired_align == 8 {
+        true -> Settled { storage: move storage, align: retired_align, result: value.value },
+        false -> bad_settle(move storage)
+    }
+    machine bad_settle(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> Settled {
+        crash Trap;
+    }
+}
+
+machine mutate_and_retire_counter(
+    owner: |owned|::ResidentOwner<CounterPlacement, PoolA, Counter>
+) -> Settled reaches none crashes Trap {
+    let { extent, align } = move owner;
+    let mutable resident: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<CounterPlacement, Counter> = move extent;
+    let view: @mutable CounterStorage in Counter::Placed =
+        |access|::view_resident_mut::<CounterPlacement, Counter, CounterStorage in Counter::Placed>(@mutable resident);
+    let before: u64 = view.count;
+    view.count = 40u64;
+    let rebuilt: |owned|::ResidentOwner<Counter in Counter::Placed, PoolA, Counter> =
+        |owned|::ResidentOwner { extent: move resident, align: align };
+    let retired: |owned|::RetiredResident<PoolA, Counter> =
+        |owned|::retire_resident::<Counter in Counter::Placed, PoolA, Counter>(move rebuilt);
+    let { storage, align as retired_align, value } = move retired;
+    transition before == 10 && value.count == 40 && value.bias == 2 && retired_align == 8 {
+        true -> Settled { storage: move storage, align: retired_align, result: value.count +% value.bias },
+        false -> bad_settle(move storage)
+    }
+    machine bad_settle(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> Settled {
+        crash Trap;
+    }
+}
+
+machine defer_word(job: WordJob) -> PendingWord reaches none crashes none {
+    let { owner, settle } = move job;
+    PendingWord { owner: move owner, settle: settle }
+}
+
+machine run_word(pending: PendingWord) -> Settled reaches none crashes Trap {
+    let { owner, settle } = move pending;
+    (settle)(move owner)
+}
+
+machine defer_counter(job: CounterJob) -> PendingCounter reaches none crashes none {
+    let { owner, settle } = move job;
+    PendingCounter { owner: move owner, settle: settle }
+}
+
+machine run_counter(pending: PendingCounter) -> Settled reaches none crashes Trap {
+    let { owner, settle } = move pending;
+    (settle)(move owner)
+}
+
+const CAPACITY: u64 = 64;
+machine main() crashes Trap crashes Abort {
+    let address: address = NativeAllocation::allocate(1, CAPACITY);
+    transition address != 0 { true -> allocated(address), false -> bad() }
+    machine allocated(address: address) requires address != 0 {
+        let granted: |extent|::Extent in |extent|::Extent::Granted =
+            |extent|::ExtentRootProvider::grant(|extent|::Extent { base: address, length: CAPACITY })
+                as + |extent|::Extent::Granted;
+        let vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant =
+            |extent|::VacantContentTransfer::transfer(granted)
+                as + |extent|::Extent::Granted + |extent|::Extent::Vacant;
+        transition vacant.length == CAPACITY { true -> split_and_run(vacant), false -> bad() }
+    }
+    machine split_and_run(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) requires vacant.length == CAPACITY {
+        let parts: |extent|::VacantExtentParts = |extent|::split_vacant_extent(vacant, 32);
+        transition |owned|::establish_resident::<Word in Word::Placed, PoolA, Word>(
+            move parts.taken,
+            8,
+            Word { prefix: 101, value: 17, suffix: 103 }
+        ) {
+            |owned|::ResidentOutcome::Ready { owner as word_owner } -> {
+                let word_job: WordJob = WordJob { owner: move word_owner, settle: mutate_and_retire_word };
+                let word_pending: PendingWord = defer_word(move word_job);
+                let word_settled: Settled = run_word(move word_pending);
+                let { storage as s1, align as a1, result as r1 } = move word_settled;
+                transition |owned|::establish_resident::<Counter in Counter::Placed, PoolA, Counter>(
+                    move parts.rest,
+                    8,
+                    Counter { count: 10, bias: 2 }
+                ) {
+                    |owned|::ResidentOutcome::Ready { owner as counter_owner } -> {
+                        let counter_job: CounterJob = CounterJob {
+                            owner: move counter_owner,
+                            settle: mutate_and_retire_counter
+                        };
+                        let counter_pending: PendingCounter = defer_counter(move counter_job);
+                        let counter_settled: Settled = run_counter(move counter_pending);
+                        let { storage as s2, align as a2, result as r2 } = move counter_settled;
+                        transition r1 == 29 && r2 == 42 && a1 == 8 && a2 == 8 && s1.length == 32 && s2.length == 32 {
+                            true -> done(move s1, move s2),
+                            false -> bad_two(move s1, move s2)
+                        }
+                    },
+                    |owned|::ResidentOutcome::Rejected { storage, align as _, value as _, reason as _ } ->
+                        bad_two(move s1, move storage)
+                }
+            },
+            |owned|::ResidentOutcome::Rejected { storage, align as _, value as _, reason as _ } ->
+                bad_two(move storage, move parts.rest)
+        }
+    }
+    machine done(
+        s1: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+        s2: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    ) {
+        |process|::ProcessExit::exit_process(0);
+    }
+    machine bad_two(
+        s1: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
+        s2: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
+    ) {
+        crash Trap;
+    }
+    machine bad() { crash Trap; }
+}
+"#;
+
+    let library_root = support::repository_root().join("source/library");
+    let dir = program::project::stage(
+        "owned-some-resident-runtime",
+        &[("build.omg", &build), ("main.omg", SOURCE)],
+    );
+    let inputs = [
+        "--target",
+        target,
+        "--build-input",
+        "build.omg",
+        "--build-input",
+        "main.omg",
+        "build.omg",
+    ];
+
+    let interpreted = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(dir.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .stdin(Stdio::null())
+        .arg("run")
+        .args(inputs)
+        .output()
+        .unwrap();
+    assert_eq!(
+        interpreted.status.code(),
+        Some(0),
+        "psi run failed:\n{}{}",
+        String::from_utf8_lossy(&interpreted.stdout),
+        String::from_utf8_lossy(&interpreted.stderr)
+    );
+
+    let mut build_cmd = Command::new(env!("CARGO_BIN_EXE_omega"));
+    build_cmd
+        .current_dir(dir.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .arg("build")
+        .args(inputs);
+    let built = program::project::build_and_run_command(&mut build_cmd);
+    assert!(
+        built.compiler.status.success(),
+        "native build failed:\n{}{}",
+        String::from_utf8_lossy(&built.compiler.stdout),
+        String::from_utf8_lossy(&built.compiler.stderr)
+    );
+    let native = built.execution.expect("native executable ran");
+    assert_eq!(native.status.code(), Some(0), "{native:?}");
+
+    // Negative twin: dropping an owning package holding a live Resident<P, T> must be refused.
+    let dropped_job = format!("{SOURCE}\nmachine drop_word_job(job: WordJob) {{}}\n");
+    let bad_dir = program::project::stage(
+        "owned-some-resident-runtime-neg",
+        &[("build.omg", &build), ("main.omg", &dropped_job)],
+    );
+    let rejected = Command::new(env!("CARGO_BIN_EXE_omega"))
+        .current_dir(bad_dir.path())
+        .env("OMEGA_LIBRARY_ROOT", &library_root)
+        .stdin(Stdio::null())
+        .arg("--check")
+        .args(inputs)
+        .output()
+        .unwrap();
+    let report = format!(
+        "{}{}",
+        String::from_utf8_lossy(&rejected.stdout),
+        String::from_utf8_lossy(&rejected.stderr)
+    );
+    assert!(!rejected.status.success(), "{report}");
+    assert!(report.contains("linear"), "{report}");
+}
+
+#[test]
+fn suspension_restricted_hidden_resource_crossings_pass_valid_and_refuse_forbidden_crossings() {
+    const SOURCE: &str = r#"data LocalGuard [linear] {
+    token: u64;
+}
+public data Owner<T> [linear]
+requires
+    self.align > 0
+{
+    state: u64;
+    align: u64;
+}
+
+public data CriticalStep<T> = machine(owner: @mutable Owner<T>) -> u64 reaches none crashes none;
+public data CloseSync<T> = machine(owner: Owner<T>) -> u64 reaches none crashes none;
+public data SettleAsync<T> = machine(owner: Owner<T>) -> u64 suspends reaches none crashes none;
+
+public data ResourceJob<some S> [linear] {
+    owner: Owner<S>;
+    critical_step: CriticalStep<S>;
+    close_sync: CloseSync<S>;
+    settle_async: SettleAsync<S>;
+}
+
+machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 reaches none crashes none {
+    owner.state = owner.state +% 5u64;
+    owner.state
+}
+
+machine close_guard(owner: Owner<LocalGuard>) -> u64 reaches none crashes none {
+    let { state, align } = move owner;
+    state +% align
+}
+
+machine yield_point(v: u64) -> u64 suspends reaches none crashes none {
+    v +% 1u64
+}
+
+machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends reaches none crashes none {
+    let { state, align } = move owner;
+    let resumed: u64 = suspend yield_point(state);
+    resumed +% align
+}
+
+// Non-suspending critical section: `settle_async`'s `suspends` contract does not
+// attach to `critical_step` or `close_sync` merely because they share a package.
+public machine in_critical_section(job: ResourceJob<some S>) -> u64 reaches none crashes none {
+    let { owner, critical_step, close_sync, settle_async as _ } = move job;
+    let mutable held: Owner<S> = move owner;
+    let stepped: u64 = (critical_step)(@mutable held);
+    let closed: u64 = (close_sync)(move held);
+    stepped +% closed
+}
+
+// Suspending runner: mutates the hidden owner in a non-suspending step, carries
+// it across a suspension crossing, and settles it with the suspending operation.
+machine run_across_suspension(job: ResourceJob<some S>) -> u64 suspends reaches none crashes none {
+    let { owner, critical_step, close_sync as _, settle_async } = move job;
+    let mutable held: Owner<S> = move owner;
+    let before: u64 = (critical_step)(@mutable held);
+    let paused: u64 = suspend yield_point(before);
+    let settled: u64 = suspend (settle_async)(move held);
+    paused +% settled
+}
+
+machine main() suspends crashes Trap {
+    let sync_job: ResourceJob = ResourceJob {
+        owner: Owner { state: 2u64, align: 4u64 },
+        critical_step: step_guard,
+        close_sync: close_guard,
+        settle_async: settle_guard
+    };
+    let async_job: ResourceJob = ResourceJob {
+        owner: Owner { state: 10u64, align: 8u64 },
+        critical_step: step_guard,
+        close_sync: close_guard,
+        settle_async: settle_guard
+    };
+    // sync: stepped = 7, closed = 7 + 4 = 11 -> 18
+    let sync_total: u64 = in_critical_section(move sync_job);
+    // async: before = 15, paused = 16, settled = (15 + 1) + 8 = 24 -> 40
+    let async_total: u64 = suspend run_across_suspension(move async_job);
+    transition sync_total == 18u64 && async_total == 40u64 {
+        true -> ok(),
+        false -> fail()
+    }
+    machine ok() {}
+    machine fail() { crash Trap; }
+}
+"#;
+
+    program::assert_silent_return(SOURCE);
+
+    // Negative twin 1: packing a suspending machine into the non-suspending `critical_step` slot
+    // must be refused by the lowered-form checker.
+    let suspending_step = SOURCE.replace(
+        "machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 reaches none crashes none {",
+        "machine step_guard(owner: @mutable Owner<LocalGuard>) -> u64 suspends reaches none crashes none {",
+    );
+    let (output, report) = program::invoke(&suspending_step, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("suspend"),
+        "expected suspension ceiling refusal:\n{report}"
+    );
+
+    // Negative twin 2: invoking the suspending `settle_async` operation from a non-suspending
+    // critical section (`suspends false`) must be refused.
+    let suspend_in_critical = SOURCE
+        .replace(
+            "let { owner, critical_step, close_sync, settle_async as _ } = move job;",
+            "let { owner, critical_step, close_sync as _, settle_async } = move job;",
+        )
+        .replace(
+            "let closed: u64 = (close_sync)(move held);",
+            "let closed: u64 = suspend (settle_async)(move held);",
+        );
+    assert_ne!(suspend_in_critical, SOURCE);
+    let (output, report) = program::invoke(&suspend_in_critical, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("suspends ceiling is false") || report.contains("may suspend"),
+        "expected non-suspending caller refusal:\n{report}"
+    );
+
+    // Negative twin 3: invoking the suspending `settle_async` operation without a `suspend`
+    // acknowledgement must be refused.
+    let missing_ack = SOURCE.replace(
+        "let settled: u64 = suspend (settle_async)(move held);",
+        "let settled: u64 = (settle_async)(move held);",
+    );
+    let (output, report) = program::invoke(&missing_ack, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("suspend acknowledgement"),
+        "expected suspend acknowledgement refusal:\n{report}"
+    );
+
+    // Negative twin 4: crossing a suspension point while an invariant window on the package's
+    // hidden owner (`self.align > 0`) is open must be refused.
+    let open_window_across_suspend = SOURCE.replace(
+        "machine settle_guard(owner: Owner<LocalGuard>) -> u64 suspends reaches none crashes none {\n    let { state, align } = move owner;\n    let resumed: u64 = suspend yield_point(state);\n    resumed +% align\n}",
+        "machine settle_guard(mutable owner: Owner<LocalGuard>) -> u64 suspends reaches none crashes none {\n    owner.align = 0u64;\n    let resumed: u64 = suspend yield_point(owner.state);\n    owner.align = 8u64;\n    let { state as _, align } = move owner;\n    resumed +% align\n}",
+    );
+    assert_ne!(open_window_across_suspend, SOURCE);
+    let (output, report) = program::invoke(&open_window_across_suspend, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report.contains("invariant window"),
+        "expected open invariant window across suspension refusal:\n{report}"
+    );
+}

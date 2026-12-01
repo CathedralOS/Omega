@@ -399,13 +399,25 @@ impl TypedTrees {
                     continue;
                 };
                 let table = &self.type_reference_table;
+                let same_alias_applications = table.type_alias_applications(actual).count()
+                    == table.type_alias_applications(reference).count()
+                    && table
+                        .type_alias_applications(actual)
+                        .zip(table.type_alias_applications(reference))
+                        .all(|(left, right)| {
+                            left.application == right.application
+                                && left.declaration == right.declaration
+                                && left.declaration_source == right.declaration_source
+                                && left.reference == right.reference
+                                && left.arguments == right.arguments
+                                && left.lifetime_arguments == right.lifetime_arguments
+                                && left.supplied_operand_owner == right.supplied_operand_owner
+                        });
                 if actual == reference
                     || (table.operand_lifetime_owner(actual) == source
                         && table.type_symbol(actual) == table.type_symbol(reference)
                         && table.operand_origin(actual) == table.operand_origin(reference)
-                        && table
-                            .type_alias_applications(actual)
-                            .eq(table.type_alias_applications(reference))
+                        && same_alias_applications
                         && self.specialization_carriers_match(actual, source, reference, source)?)
                 {
                     return Ok(Some((source, actual)));
