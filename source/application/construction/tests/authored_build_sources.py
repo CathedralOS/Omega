@@ -11,7 +11,7 @@ import tempfile
 from pathlib import Path
 
 
-STATUS_PENDING_EXECUTION = 246
+STATUS_OK = 0
 STATUS_CAPACITY = 252
 STATUS_MALFORMED = 253
 
@@ -104,7 +104,7 @@ def build_cases() -> dict[str, tuple[bytes, int]]:
         ],
         build_entries=[(0, 0), (1, 2)],
     )
-    cases["valid_authored_build"] = (valid_authored, STATUS_PENDING_EXECUTION)
+    cases["valid_authored_build"] = (valid_authored, STATUS_OK)
 
     # 2. Positive: package 0 lacks build.omg and selects defaults/build.omg from
     #    the unique core package (role 1).
@@ -121,7 +121,7 @@ def build_cases() -> dict[str, tuple[bytes, int]]:
             ],
             build_entries=[(0, 1), (1, 0)],
         ),
-        STATUS_PENDING_EXECUTION,
+        STATUS_OK,
     )
 
     # 3. Positive: version-1 closed source set without Build tables.
@@ -133,7 +133,7 @@ def build_cases() -> dict[str, tuple[bytes, int]]:
             entry_unit=0,
             entry_name="entry",
         ),
-        STATUS_PENDING_EXECUTION,
+        STATUS_OK,
     )
 
     # 4. Negative twin: package 0 selects a Build row owned by package 1.
@@ -322,7 +322,7 @@ def build_cases() -> dict[str, tuple[bytes, int]]:
     # 15. Negative: trailing byte after declared buffer length.
     cases["reject_trailing_bytes"] = (valid_authored + b"\x00", STATUS_MALFORMED)
 
-    # 16. Negative: declared buffer length exceeds 64 KiB staging capacity.
+    # 16. Negative: declared buffer length exceeds 128 KiB staging capacity.
     cases["reject_over_capacity_buffer"] = (
         encode_packet(
             packages=[("app", 0)],
@@ -332,7 +332,7 @@ def build_cases() -> dict[str, tuple[bytes, int]]:
             entry_name="entry",
             build_sources=[(0, "build.omg", b"machine build() {}")],
             build_entries=[(0, 0)],
-            buffer_length_override=65537,
+            buffer_length_override=131073,
         ),
         STATUS_CAPACITY,
     )
@@ -346,7 +346,7 @@ def run_psi_batch(
     inputs_dir: Path,
     outputs_dir: Path,
     expected: dict[str, int],
-) -> dict[str, bytes]:
+) -> tuple[dict[str, bytes], dict[str, bytes]]:
     subprocess.run(
         [
             str(omega),
@@ -367,6 +367,7 @@ def run_psi_batch(
     observed_names = [row["case"] for row in rows]
     assert observed_names == sorted(expected), (observed_names, sorted(expected))
 
+    stdout_by_case: dict[str, bytes] = {}
     stderr_by_case: dict[str, bytes] = {}
     for row in rows:
         name = row["case"]
@@ -375,9 +376,13 @@ def run_psi_batch(
             f"Psi case {name}: expected exit {status}, got {row}"
         )
         stdout_bytes = (outputs_dir / f"{name}.stdout").read_bytes()
-        assert stdout_bytes == b"", f"Psi case {name} emitted {len(stdout_bytes)} stdout bytes"
+        if expected[name] == STATUS_OK:
+            assert len(stdout_bytes) > 0, f"Psi case {name} emitted empty tape"
+        else:
+            assert stdout_bytes == b"", f"Psi case {name} emitted {len(stdout_bytes)} stdout bytes"
+        stdout_by_case[name] = stdout_bytes
         stderr_by_case[name] = (outputs_dir / f"{name}.stderr").read_bytes()
-    return stderr_by_case
+    return stdout_by_case, stderr_by_case
 
 
 def main() -> None:
@@ -407,15 +412,21 @@ def main() -> None:
         for name, (packet, _) in cases.items():
             (inputs_dir / f"{name}.stdin").write_bytes(packet)
 
-        psi_stderr = run_psi_batch(omega, project_build, inputs_dir, outputs_dir, expected)
+        psi_stdout, psi_stderr = run_psi_batch(omega, project_build, inputs_dir, outputs_dir, expected)
 
         for name, (packet, status) in cases.items():
             native = subprocess.run([str(binary)], input=packet, capture_output=True)
             assert native.returncode == status, (
                 f"Native case {name}: expected exit {status}, got {native.returncode} (stderr={native.stderr!r})"
             )
-            assert native.stdout == b"", (
-                f"Native case {name} emitted {len(native.stdout)} stdout bytes before refusal/stop"
+            if status == STATUS_OK:
+                assert len(native.stdout) > 0, f"Native case {name} emitted empty tape"
+            else:
+                assert native.stdout == b"", (
+                    f"Native case {name} emitted {len(native.stdout)} stdout bytes before refusal/stop"
+                )
+            assert native.stdout == psi_stdout[name], (
+                f"Native/Psi stdout mismatch on {name}: native={len(native.stdout)}B vs psi={len(psi_stdout[name])}B"
             )
             assert native.stderr == psi_stderr[name], (
                 f"Native/Psi stderr mismatch on {name}: native={native.stderr!r} vs psi={psi_stderr[name]!r}"

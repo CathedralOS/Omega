@@ -159,9 +159,3 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **RC-RELEASE-RECORD-AND-CLOSURE.** (covers **RC-BUILD-AND-PACKAGES**, **MACOS-X64-HOST-PROFILE**) Close all six [release gates](wiki/drafts/reference/rust_compiler_completion.md#release-matrix) on one revision across `linux_x86_64`, `linux_arm64`, `macos_arm64`, `windows_x86_64` and `windows_arm64`. Keep lock, closure, target and acceptance isolated per root. Exercise the [public CLI](wiki/spec/build/command_line.md).
   - Establish repository, source semantics, Build and packages, native matrix, diagnostics and representative programs independently. Record expected outputs, intended rejection reasons and matching-host native runs. Include saved-Psi consumption after the producer exits. A gate with missing coverage stays open.
-
-## Omega-written compiler
-
-- **OMEGA-PRODUCT-COMPILER-SOURCE.** Compile the [Omega compiler](source/README.md) through its [public request](wiki/spec/build/compiler_request.md) and [construction application](source/application/construction/README.md).
-  - Connect the selected `alpha_bootstrap` Console and ProcessExit providers and establish the entry's process domain. Compile and execute the construction application on the resulting environment. Follow its own source through missing checked operations, explicit arithmetic qualifications and loans.
-  - Use the [construction procedure](source/application/construction/README.md#construct-the-actual-compiler) to produce a compiler tape and rebuild it with that compiler. Compare repeat outputs on identical inputs. The [bootstrap board](TASKS_BOOTSTRAP.md) owns the independent seed routes.

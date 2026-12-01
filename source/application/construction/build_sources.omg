@@ -6,13 +6,13 @@ use {omega}/language/core/process_exit.omg;
 // output effects occur.
 
 machine byte_slice(input: @|input_packet|::ConstructionInput, start: u64, end: u64) -> @[u8] {
-    transition start < end && end <= input.buffer_length as u64 && end <= 65536 {
+    transition start < end && end <= input.buffer_length as u64 && end <= 131072 {
         true -> view(input, start, end),
         _ -> empty(input)
     }
 
     machine view(input: @|input_packet|::ConstructionInput, start: u64, end: u64) -> @[u8]
-    requires start <= end && end <= 65536
+    requires start <= end && end <= 131072
     {
         @input.bytes[start..end]
     }
@@ -402,8 +402,7 @@ terminates?
 
 // Check the complete closed source-set input before any effects.
 // Rejects malformed Product rows or invalid/foreign Build rows with status 253
-// and zero stdout bytes. Valid inventories stop with status 246 pending Build
-// execution and tape emission.
+// and zero stdout bytes. Returns normally when the closed source set is valid.
 public machine check_closed_input(input: @|input_packet|::ConstructionInput)
 reaches |process_exit|::ProcessExit
 terminates?
@@ -416,18 +415,38 @@ terminates?
     machine check_build(input: @|input_packet|::ConstructionInput) terminates? {
         transition input.has_build_sources {
             true -> validate_build(input),
-            _ -> pending()
+            _ -> {}
         }
     }
 
     machine validate_build(input: @|input_packet|::ConstructionInput) terminates? {
         transition build_evidence_valid(input) {
-            true -> pending(),
+            true -> {},
             _ -> |input_packet|::malformed()
         }
     }
+}
 
-    machine pending() {
-        |process_exit|::ProcessExit::exit_process(|input_packet|::STATUS_UNSUPPORTED_EXECUTION);
-    }
+public machine entry_source_start(input: @|input_packet|::ConstructionInput) -> u64
+reaches |process_exit|::ProcessExit
+{
+    unit_word(input, input.entry_unit, 1) as u64
+}
+
+public machine entry_source_end(input: @|input_packet|::ConstructionInput) -> u64
+reaches |process_exit|::ProcessExit
+{
+    unit_word(input, input.entry_unit, 2) as u64
+}
+
+public machine build_file_start(input: @|input_packet|::ConstructionInput, unit: u32) -> u64
+reaches |process_exit|::ProcessExit
+{
+    build_source_word(input, unit, 1) as u64
+}
+
+public machine build_file_end(input: @|input_packet|::ConstructionInput, unit: u32) -> u64
+reaches |process_exit|::ProcessExit
+{
+    build_source_word(input, unit, 2) as u64
 }

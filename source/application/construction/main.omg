@@ -1,14 +1,67 @@
 // Hosted closed source-set construction application entry.
 // Reads one closed source-set packet (v1 or v2 with authored Build sources)
-// from stdin, validates Product rows, Build inventory, selected ownership, and
-// exact package-relative paths before any effects, and exits with exact status
-// codes (253 malformed/ownership violation, 252 capacity, 246 pending execution).
+// from stdin, validates Product rows, Build inventory, selected ownership,
+// exact package-relative paths, and alpha_bootstrap Console/ProcessExit
+// provider selections before any output effects, then compiles the entry unit
+// into a deterministic executable Alpha bytecode tape written to stdout.
 
 use input.omg as input_packet;
 use input_reader.omg as reader;
 use build_sources.omg as build_sources;
+use alpha_compiler.omg as alpha;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
+
+machine copy_buffer(
+    packet: @|input_packet|::ConstructionInput,
+    st: @mutable |alpha|::CompilerState,
+    index: u64
+) terminates? {
+    transition index < packet.buffer_length as u64 && index < 131072 {
+        true -> copy_one(packet, st, index),
+        _ -> {}
+    }
+
+    machine copy_one(
+        packet: @|input_packet|::ConstructionInput,
+        st: @mutable |alpha|::CompilerState,
+        index: u64
+    )
+    requires index < 131072
+    terminates?
+    {
+        |alpha|::pkt_put(st, index, packet.bytes[index]);
+        transition { _ -> copy_buffer(packet, st, index + 1) }
+    }
+}
+
+machine scan_v2_build(
+    packet: @|input_packet|::ConstructionInput,
+    st: @mutable |alpha|::CompilerState,
+    unit: u32
+)
+reaches |process_exit|::ProcessExit
+terminates?
+{
+    transition unit < packet.build_unit_count {
+        true -> scan_one(packet, st, unit),
+        _ -> {}
+    }
+
+    machine scan_one(
+        packet: @|input_packet|::ConstructionInput,
+        st: @mutable |alpha|::CompilerState,
+        unit: u32
+    )
+    requires unit < packet.build_unit_count
+    terminates?
+    {
+        let bs: u64 = |build_sources|::build_file_start(packet, unit);
+        let be: u64 = |build_sources|::build_file_end(packet, unit);
+        |alpha|::scan_build_env(st, bs, be);
+        transition { _ -> scan_v2_build(packet, st, unit + 1) }
+    }
+}
 
 machine entry_start()
 reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
@@ -18,4 +71,22 @@ terminates?
     let mutable packet: |input_packet|::ConstructionInput;
     blocks? |reader|::read_input(@mutable packet);
     |build_sources|::check_closed_input(@packet);
+
+    let mutable st: |alpha|::CompilerState;
+    copy_buffer(@packet, @mutable st, 0);
+    st.pkt_len = packet.buffer_length as u64;
+    st.src_start = |build_sources|::entry_source_start(@packet);
+    st.src_end = |build_sources|::entry_source_end(@packet);
+    st.entry_start = packet.entry_name_start as u64;
+    st.entry_end = packet.entry_name_end as u64;
+    match packet.has_build_sources {
+        true -> {
+            st.has_build = 1;
+            scan_v2_build(@packet, @mutable st, 0);
+        },
+        _ -> {
+            st.has_build = 0;
+        }
+    };
+    |alpha|::compile_and_publish(@mutable st);
 }
