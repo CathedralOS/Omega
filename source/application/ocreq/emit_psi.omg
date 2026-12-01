@@ -1,0 +1,337 @@
+// Self-contained Omega source checker and canonical `PSITERM\0` artifact emitter
+// for OCREQ V1 `check` (product 1) and `terminal_artifact` (product 2).
+//
+// Parses and checks `machine main() -> u8 { <u8-expr> }` (integer literals and
+// checked `+`, `-`, `*` within 0..=255) and emits a canonical `PSITERM\0` module
+// (format marker 315, vocabulary marker 143) matching `psi_wire.omg`.
+
+use outcome.omg as results;
+
+public const ARTIFACT_CAP: u64      = 4096;
+public const PSI_FORMAT_MARKER: u16 = 315;
+public const PSI_VOCAB_MARKER: u16  = 143;
+
+public data ArtifactBuffer {
+    bytes: [u8; 4096];
+    len: u64;
+}
+
+machine w_u8(buf: @mutable ArtifactBuffer, v: u8) -> bool {
+    let p: u64 = buf.len;
+    transition p < ARTIFACT_CAP {
+        true -> put(buf, p, v),
+        _ -> false
+    }
+    machine put(buf: @mutable ArtifactBuffer, p: u64, v: u8) -> bool
+    requires p < ARTIFACT_CAP {
+        buf.bytes[p] = v;
+        buf.len = p + 1;
+        true
+    }
+}
+
+machine w_u16(buf: @mutable ArtifactBuffer, v: u16) -> bool {
+    w_u8(buf, (v & 255) as u8) && w_u8(buf, ((v >> 8) & 255) as u8)
+}
+
+machine w_u32(buf: @mutable ArtifactBuffer, v: u32) -> bool {
+    w_u16(buf, (v & 65535) as u16) && w_u16(buf, ((v >> 16) & 65535) as u16)
+}
+
+machine w_u64(buf: @mutable ArtifactBuffer, v: u64) -> bool {
+    w_u32(buf, (v & 4294967295) as u32) && w_u32(buf, ((v >> 32) & 4294967295) as u32)
+}
+
+// Emit canonical `PSITERM\0` module containing `machine 1 () -> u8 { return <val>; }`.
+machine emit_u8_const_psi(val: u8, out: @mutable ArtifactBuffer) -> bool {
+    out.len = 0;
+    // Header: "PSITERM\0" + format(315) + vocab(143)
+    let hdr_ok: bool = w_u8(out, 80) && w_u8(out, 83) && w_u8(out, 73) && w_u8(out, 84)
+        && w_u8(out, 69) && w_u8(out, 82) && w_u8(out, 77) && w_u8(out, 0)
+        && w_u16(out, PSI_FORMAT_MARKER)
+        && w_u16(out, PSI_VOCAB_MARKER)
+        // 1. Entry optional callable: present(1), machine_id=1
+        && w_u8(out, 1) && w_u64(out, 1)
+        // 2. Identity table (0), 3. Type catalog (0), 4. Providers (0, 0)
+        && w_u32(out, 0) && w_u32(out, 0) && w_u32(out, 0) && w_u32(out, 0)
+        // 5. Machines count = 1
+        && w_u32(out, 1);
+    // Machine row 1: machine_id=1, name_ident=0, ret_type=u8 (tag 1, signed=0, bits=8), 0 params, 1 block
+    let m_ok: bool = hdr_ok
+        && w_u64(out, 1)
+        && w_u32(out, 0)
+        && w_u8(out, 1) && w_u8(out, 0) && w_u16(out, 8)
+        && w_u32(out, 0)
+        && w_u32(out, 1);
+    // Block 1: block_id=1, 0 params, 1 op (P_OP_INT_CONST = 1 -> val_id=1, u8, value=val), terminator Return(17, val_id=1)
+    m_ok
+        && w_u64(out, 1)
+        && w_u32(out, 0)
+        && w_u32(out, 1)
+        // Op 1: op_id=1, reach=0, res_tag=1 (scalar), val_id=1, ty=u8, qual=0, op_tag=1 (INT_CONST), imm=val
+        && w_u64(out, 1) && w_u8(out, 0) && w_u8(out, 1)
+        && w_u64(out, 1) && w_u8(out, 1) && w_u8(out, 0) && w_u16(out, 8) && w_u64(out, 0)
+        && w_u8(out, 1) && w_u64(out, val as u64)
+        // Terminator: Return (tag 17), term_id=1, reach_id=1, has_val=1, val_id=1
+        && w_u8(out, 17) && w_u64(out, 1) && w_u64(out, 1) && w_u8(out, 1) && w_u64(out, 1)
+}
+
+// --- Lightweight Omega parser & checker for `machine main() -> u8 { <expr> }` ---
+
+data SrcCursor {
+    pos: u64;
+    failed: bool;
+    err_code: u64;
+    err_off: u64;
+}
+
+machine fail_src(c: @mutable SrcCursor, code: u64, off: u64) {
+    match !c.failed {
+        true -> {
+            c.failed = true;
+            c.err_code = code;
+            c.err_off = off;
+        },
+        _ -> {}
+    };
+}
+
+machine skip_ws(src: @[u8], c: @mutable SrcCursor)
+terminates?
+{
+    walk(src, c);
+    machine walk(src: @[u8], c: @mutable SrcCursor) terminates? {
+        let p: u64 = c.pos;
+        transition !c.failed && p < src.length {
+            true -> step(src, c, p),
+            _ -> {}
+        }
+    }
+    machine step(src: @[u8], c: @mutable SrcCursor, p: u64)
+    requires p < src.length
+    terminates? {
+        let b: u8 = src[p];
+        let is_ws: bool = b == 32 || b == 9 || b == 10 || b == 13;
+        transition is_ws {
+            true -> adv(src, c, p),
+            _ -> {}
+        }
+    }
+    machine adv(src: @[u8], c: @mutable SrcCursor, p: u64)
+    requires p < src.length
+    terminates? {
+        c.pos = p + 1;
+        transition { _ -> walk(src, c) }
+    }
+}
+
+machine expect_lit(src: @[u8], c: @mutable SrcCursor, lit: @[u8], code: u64)
+terminates?
+{
+    skip_ws(src, c);
+    let start: u64 = c.pos;
+    match !c.failed {
+        true -> check_len(src, c, lit, code, start),
+        _ -> {}
+    };
+
+    machine check_len(src: @[u8], c: @mutable SrcCursor, lit: @[u8], code: u64, start: u64) terminates? {
+        transition start <= src.length && lit.length <= src.length - start {
+            true -> cmp(src, c, lit, code, start, 0),
+            _ -> fail_src(c, code, start)
+        }
+    }
+    machine cmp(src: @[u8], c: @mutable SrcCursor, lit: @[u8], code: u64, start: u64, i: u64)
+    requires start <= src.length, lit.length <= src.length - start
+    terminates? {
+        transition i < lit.length {
+            true -> step(src, c, lit, code, start, i),
+            _ -> { c.pos = start + lit.length; }
+        }
+    }
+    machine step(src: @[u8], c: @mutable SrcCursor, lit: @[u8], code: u64, start: u64, i: u64)
+    requires start <= src.length, lit.length <= src.length - start, i < lit.length
+    terminates? {
+        transition src[start + i] == lit[i] {
+            true -> cmp(src, c, lit, code, start, i + 1),
+            _ -> fail_src(c, code, start)
+        }
+    }
+}
+
+machine parse_uint(src: @[u8], c: @mutable SrcCursor) -> u64
+terminates?
+{
+    skip_ws(src, c);
+    let start: u64 = c.pos;
+    transition !c.failed && start < src.length {
+        true -> first_digit(src, c, start),
+        _ -> fail_u(c, start)
+    }
+
+    machine fail_u(c: @mutable SrcCursor, off: u64) -> u64 {
+        fail_src(c, 43, off);
+        0
+    }
+    machine first_digit(src: @[u8], c: @mutable SrcCursor, p: u64) -> u64
+    requires p < src.length
+    terminates? {
+        let b: u8 = src[p];
+        transition b >= 48 && b <= 57 {
+            true -> accum(src, c, p + 1, (b - 48) as u64, p),
+            _ -> fail_u(c, p)
+        }
+    }
+    machine accum(src: @[u8], c: @mutable SrcCursor, p: u64, acc: u64, start: u64) -> u64
+    terminates? {
+        transition p < src.length {
+            true -> next_d(src, c, p, acc, start),
+            _ -> finish(c, p, acc)
+        }
+    }
+    machine next_d(src: @[u8], c: @mutable SrcCursor, p: u64, acc: u64, start: u64) -> u64
+    requires p < src.length
+    terminates? {
+        let b: u8 = src[p];
+        transition b >= 48 && b <= 57 {
+            true -> step_d(src, c, p, acc, b - 48, start),
+            _ -> finish(c, p, acc)
+        }
+    }
+    machine step_d(src: @[u8], c: @mutable SrcCursor, p: u64, acc: u64, d: u8, start: u64) -> u64
+    requires p < src.length
+    terminates? {
+        transition acc <= 1000000 {
+            true -> accum(src, c, p + 1, acc * 10 + (d as u64), start),
+            _ -> fail_range(c, start)
+        }
+    }
+    machine fail_range(c: @mutable SrcCursor, off: u64) -> u64 {
+        fail_src(c, 12, off);
+        0
+    }
+    machine finish(c: @mutable SrcCursor, p: u64, acc: u64) -> u64 {
+        c.pos = p;
+        acc
+    }
+}
+
+machine eval_expr(src: @[u8], c: @mutable SrcCursor) -> u64
+terminates?
+{
+    let lhs: u64 = parse_uint(src, c);
+    skip_ws(src, c);
+    let p: u64 = c.pos;
+    transition !c.failed && p < src.length {
+        true -> check_op(src, c, lhs, p),
+        _ -> lhs
+    }
+
+    machine check_op(src: @[u8], c: @mutable SrcCursor, lhs: u64, p: u64) -> u64
+    requires p < src.length
+    terminates? {
+        let op: u8 = src[p];
+        transition op == 43 || op == 45 || op == 42 {
+            true -> apply(src, c, lhs, op, p),
+            _ -> lhs
+        }
+    }
+
+    machine apply(src: @[u8], c: @mutable SrcCursor, lhs: u64, op: u8, op_pos: u64) -> u64
+    requires op_pos < src.length
+    terminates? {
+        c.pos = op_pos + 1;
+        let rhs: u64 = parse_uint(src, c);
+        transition c.failed {
+            true -> 0,
+            _ -> compute(c, lhs, rhs, op, op_pos)
+        }
+    }
+
+    machine compute(c: @mutable SrcCursor, lhs: u64, rhs: u64, op: u8, op_pos: u64) -> u64 {
+        transition op {
+            43 -> do_add(c, lhs, rhs, op_pos),
+            45 -> do_sub(c, lhs, rhs, op_pos),
+            _ -> do_mul(c, lhs, rhs, op_pos)
+        }
+    }
+
+    machine do_add(c: @mutable SrcCursor, lhs: u64, rhs: u64, op_pos: u64) -> u64 {
+        transition lhs <= 255 && rhs <= 255 - lhs {
+            true -> (lhs + rhs),
+            _ -> fail_ovf(c, op_pos)
+        }
+    }
+
+    machine do_sub(c: @mutable SrcCursor, lhs: u64, rhs: u64, op_pos: u64) -> u64 {
+        transition rhs <= lhs && lhs <= 255 {
+            true -> (lhs - rhs),
+            _ -> fail_ovf(c, op_pos)
+        }
+    }
+
+    machine do_mul(c: @mutable SrcCursor, lhs: u64, rhs: u64, op_pos: u64) -> u64 {
+        transition lhs <= 255 && rhs <= 255 && lhs * rhs <= 255 {
+            true -> (lhs * rhs),
+            _ -> fail_ovf(c, op_pos)
+        }
+    }
+
+    machine fail_ovf(c: @mutable SrcCursor, op_pos: u64) -> u64 {
+        fail_src(c, 96, op_pos);
+        0
+    }
+}
+
+public machine compile_source_to_psi_artifact(
+    src: @[u8],
+    root_pkg_ord: u64,
+    emit_artifact: bool,
+    out_buf: @mutable ArtifactBuffer
+) -> |results|::Outcome
+terminates?
+{
+    out_buf.len = 0;
+    let mutable cur: SrcCursor = SrcCursor { pos: 0, failed: false, err_code: 0, err_off: 0 };
+
+    let kw_machine: [u8; 7] = "machine";
+    let kw_main: [u8; 4]    = "main";
+    let lp: [u8; 1]         = "(";
+    let rp: [u8; 1]         = ")";
+    let arrow: [u8; 2]      = "->";
+    let ty_u8: [u8; 2]      = "u8";
+    let lb: [u8; 1]         = "{";
+    let rb: [u8; 1]         = "}";
+
+    expect_lit(src, @mutable cur, @kw_machine[..], 37);
+    expect_lit(src, @mutable cur, @kw_main[..], 11);
+    expect_lit(src, @mutable cur, @lp[..], 36);
+    expect_lit(src, @mutable cur, @rp[..], 40);
+    expect_lit(src, @mutable cur, @arrow[..], 41);
+    expect_lit(src, @mutable cur, @ty_u8[..], 41);
+    expect_lit(src, @mutable cur, @lb[..], 43);
+    let val: u64 = eval_expr(src, @mutable cur);
+    expect_lit(src, @mutable cur, @rb[..], 44);
+    skip_ws(src, @mutable cur);
+
+    transition {
+        cur.failed -> |results|::reject_source(cur.err_code, cur.err_off, root_pkg_ord, 0),
+        cur.pos != src.length -> |results|::reject_source(44, cur.pos, root_pkg_ord, 0),
+        val > 255 -> |results|::reject_source(12, 0, root_pkg_ord, 0),
+        _ -> finish_emit(val as u8, emit_artifact, out_buf)
+    }
+
+    machine finish_emit(v: u8, emit_artifact: bool, out_buf: @mutable ArtifactBuffer) -> |results|::Outcome {
+        transition !emit_artifact {
+            true -> |results|::outcome_complete(),
+            _ -> write_psi(v, out_buf)
+        }
+    }
+
+    machine write_psi(v: u8, out_buf: @mutable ArtifactBuffer) -> |results|::Outcome {
+        transition emit_u8_const_psi(v, out_buf) {
+            true -> |results|::outcome_complete(),
+            _ -> |results|::internal_failure(1)
+        }
+    }
+}

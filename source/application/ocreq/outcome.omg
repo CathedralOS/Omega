@@ -1,0 +1,180 @@
+// OCREQ V1 outcome and OCOUT V1 failure-frame encoder
+// (`wiki/spec/build/compiler_request.md#outcomes` and `#validation-and-failures`).
+//
+// A Complete result (halt tag 0) publishes the unwrapped requested artifact
+// bytes directly on stdout. Every non-Complete outcome (Reject = 1,
+// Incomplete = 2, InternalFailure = 3) publishes exactly one closed OCOUT V1
+// frame (40 bytes for coordinate spaces 0..3, 48 bytes for space 4) and never
+// writes an artifact prefix.
+
+public const TAG_COMPLETE: u8         = 0;
+public const TAG_REJECT: u8           = 1;
+public const TAG_INCOMPLETE: u8       = 2;
+public const TAG_INTERNAL_FAILURE: u8 = 3;
+
+public const SPACE_NONE: u8             = 0;
+public const SPACE_REQUEST: u8          = 1;
+public const SPACE_EMITTED_ARTIFACT: u8 = 2;
+public const SPACE_INTERNAL_ROW: u8     = 3;
+public const SPACE_CANONICAL_SOURCE: u8 = 4;
+
+// Assigned Reject codes (tag 1)
+public const REJECT_MALFORMED_REQUEST: u64 = 1;
+public const REJECT_MISSING_ENTRY: u64     = 11;
+public const REJECT_CHECK_FAILURE: u64     = 90;
+
+// Assigned Incomplete scalar-resource codes (tag 2)
+public const PROV_REQUEST_SUBJECT_BYTES: u64    = 1;
+public const PROV_REQUEST_INVOCATION_BYTES: u64 = 2;
+public const PROV_COVERAGE_REQUEST_SEMANTICS: u64 = 25;
+public const PROV_REQUEST_STAGING_BYTES: u64    = 26;
+
+// Assigned InternalFailure codes (tag 3)
+public const INTERNAL_INVARIANT_VIOLATION: u64 = 1;
+
+public data Outcome [copy] {
+    tag: u8;
+    space: u8;
+    code: u64;
+    coordinate: u64;
+    limit: u64;
+    requested: u64;
+    package_ord: u64;
+    source_unit_ord: u64;
+}
+
+public machine outcome_complete() -> Outcome {
+    Outcome {
+        tag: TAG_COMPLETE,
+        space: SPACE_NONE,
+        code: 0,
+        coordinate: 0,
+        limit: 0,
+        requested: 0,
+        package_ord: 0,
+        source_unit_ord: 0
+    }
+}
+
+public machine malformed_request(offset: u64) -> Outcome {
+    Outcome {
+        tag: TAG_REJECT,
+        space: SPACE_REQUEST,
+        code: REJECT_MALFORMED_REQUEST,
+        coordinate: offset,
+        limit: 0,
+        requested: 0,
+        package_ord: 0,
+        source_unit_ord: 0
+    }
+}
+
+public machine reject_missing_entry() -> Outcome {
+    Outcome {
+        tag: TAG_REJECT,
+        space: SPACE_NONE,
+        code: REJECT_MISSING_ENTRY,
+        coordinate: 0,
+        limit: 0,
+        requested: 0,
+        package_ord: 0,
+        source_unit_ord: 0
+    }
+}
+
+public machine reject_source(code: u64, byte_offset: u64, package_ord: u64, source_unit_ord: u64) -> Outcome {
+    Outcome {
+        tag: TAG_REJECT,
+        space: SPACE_CANONICAL_SOURCE,
+        code: code,
+        coordinate: byte_offset,
+        limit: 0,
+        requested: 0,
+        package_ord: package_ord,
+        source_unit_ord: source_unit_ord
+    }
+}
+
+public machine outcome_incomplete(code: u64, space: u8, coordinate: u64, limit: u64, requested: u64) -> Outcome {
+    Outcome {
+        tag: TAG_INCOMPLETE,
+        space: space,
+        code: code,
+        coordinate: coordinate,
+        limit: limit,
+        requested: requested,
+        package_ord: 0,
+        source_unit_ord: 0
+    }
+}
+
+public machine coverage_request_semantics() -> Outcome {
+    outcome_incomplete(PROV_COVERAGE_REQUEST_SEMANTICS, SPACE_NONE, 0, 0, 0)
+}
+
+public machine internal_failure(row_id: u64) -> Outcome {
+    Outcome {
+        tag: TAG_INTERNAL_FAILURE,
+        space: SPACE_INTERNAL_ROW,
+        code: INTERNAL_INVARIANT_VIOLATION,
+        coordinate: row_id,
+        limit: 0,
+        requested: 0,
+        package_ord: 0,
+        source_unit_ord: 0
+    }
+}
+
+// OCOUT V1 frame length: 40 bytes for spaces 0..3, 48 bytes for space 4.
+public machine frame_length(outcome: Outcome) -> u64 {
+    transition outcome.space == SPACE_CANONICAL_SOURCE {
+        true -> 48,
+        _ -> 40
+    }
+}
+
+// Publish nonnegative quantities as min(quantity, INT32_MAX).
+machine published(quantity: u64) -> u64 {
+    transition quantity > 2147483647 {
+        true -> 2147483647,
+        _ -> quantity
+    }
+}
+
+machine le_byte(value: u64, pos: u64) -> u8 {
+    match pos {
+        0 -> (value & 255) as u8,
+        1 -> ((value >> 8) & 255) as u8,
+        2 -> ((value >> 16) & 255) as u8,
+        3 -> ((value >> 24) & 255) as u8,
+        4 -> ((value >> 32) & 255) as u8,
+        5 -> ((value >> 40) & 255) as u8,
+        6 -> ((value >> 48) & 255) as u8,
+        _ -> ((value >> 56) & 255) as u8
+    }
+}
+
+// Byte `index` of the closed OCOUT V1 failure frame.
+public machine frame_byte(outcome: Outcome, index: u64) -> u8 {
+    transition {
+        index == 0 -> 255,
+        index == 1 -> 79,
+        index == 2 -> 67,
+        index == 3 -> 79,
+        index == 4 -> 85,
+        index == 5 -> 84,
+        index == 6 -> 1,
+        index == 7 -> 0,
+        index == 8 -> outcome.tag,
+        index == 9 -> outcome.space,
+        index == 10 -> 0,
+        index == 11 -> 0,
+        index >= 12 && index < 16 -> le_byte(outcome.code, index - 12),
+        index >= 16 && index < 24 -> le_byte(published(outcome.coordinate), index - 16),
+        index >= 24 && index < 32 -> le_byte(published(outcome.limit), index - 24),
+        index >= 32 && index < 40 -> le_byte(published(outcome.requested), index - 32),
+        index >= 40 && index < 44 -> le_byte(outcome.package_ord, index - 40),
+        index >= 44 && index < 48 -> le_byte(outcome.source_unit_ord, index - 44),
+        _ -> 0
+    }
+}
