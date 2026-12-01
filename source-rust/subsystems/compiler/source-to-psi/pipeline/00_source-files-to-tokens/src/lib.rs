@@ -9,7 +9,7 @@ mod literals {
     mod quoted_bytes;
 }
 
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, LexRefusalKind};
 use source_files::LoadedSource;
 use source_text::{SourcePosition, Span};
 use tokens::{CommentKind, KeywordKind, LexedSource, PunctuationKind, TokenKind, TokenStream};
@@ -164,6 +164,7 @@ impl<'source> ByteScanner<'source> {
             }
         }
         Err(LexError::new(
+            LexRefusalKind::UnterminatedBlockComment,
             "unterminated block comment",
             Span::new(start, self.source.len()),
         ))
@@ -190,14 +191,16 @@ const OUTSIDE_LEXICAL_PROFILE_MESSAGE: &str = "spelling is outside the current l
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LexError {
+    pub kind: LexRefusalKind,
     pub message: String,
     pub span: Span,
     location: Option<(std::path::PathBuf, SourcePosition)>,
 }
 
 impl LexError {
-    fn new(message: impl Into<String>, span: Span) -> Self {
+    fn new(kind: LexRefusalKind, message: impl Into<String>, span: Span) -> Self {
         Self {
+            kind,
             message: message.into(),
             span,
             location: None,
@@ -205,7 +208,11 @@ impl LexError {
     }
 
     pub(crate) fn outside_lexical_profile(span: Span) -> Self {
-        Self::new(OUTSIDE_LEXICAL_PROFILE_MESSAGE, span)
+        Self::new(
+            LexRefusalKind::OutsideLexicalProfile,
+            OUTSIDE_LEXICAL_PROFILE_MESSAGE,
+            span,
+        )
     }
 }
 
@@ -219,8 +226,9 @@ impl LexError {
                 position.line,
                 position.column,
                 self.message
-            )),
-            None => Diagnostic::error(self.message),
+            ))
+            .with_refusal_kind(self.kind),
+            None => Diagnostic::error(self.message).with_refusal_kind(self.kind),
         }
     }
 }

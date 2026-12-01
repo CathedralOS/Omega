@@ -50,7 +50,7 @@ mod defaults {
     use crate::source_state::product_operand::{ProductOperandKind, resolve_product_operand};
     use crate::source_state::statement::StatementNode;
     use crate::source_symbols::JoinedPath;
-    use diagnostics::Diagnostic;
+    use diagnostics::{Diagnostic, DriverRefusalKind};
 
     /// One `select_provider` call as its statement holds it.
     struct Call<'typed> {
@@ -72,6 +72,7 @@ mod defaults {
                 Diagnostic::error(format!(
                     "no product route yet: source provider defaults: `{name}` {what}"
                 ))
+                .with_refusal_kind(DriverRefusalKind::ProviderDefaultInvalid)
                 .with_source_span(source_span),
             ]
         };
@@ -206,6 +207,7 @@ mod defaults {
                             existing.provider_type.canonical_path,
                             selection.provider_type.canonical_path,
                         ))
+                        .with_refusal_kind(DriverRefusalKind::ConflictingProviders)
                         .with_source_span(call.source_span),
                     ]);
                 }

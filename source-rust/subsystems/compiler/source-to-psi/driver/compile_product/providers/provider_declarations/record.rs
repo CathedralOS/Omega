@@ -1,7 +1,7 @@
 //! Resolve the record chosen by Build against the selected slot application.
 
 use super::{ProviderPlanningContext, ProviderSelectionIdentity, identity};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use symbols::SymbolHandle;
 
 pub(super) fn for_slot(
@@ -13,20 +13,23 @@ pub(super) fn for_slot(
     let (provider, record_constants) =
         if typed.const_declaration_by_symbol(provider.symbol).is_some() {
             if provider.applied || provider.application.is_valid() {
-                return Err(Diagnostic::error(
-                    "a provider constant takes no static arguments",
-                ));
+                return Err(
+                    Diagnostic::error("a provider constant takes no static arguments")
+                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+                );
             }
             let record = typed
                 .named_record_selection(provider.symbol)
                 .map_err(|reason| {
                     Diagnostic::error(format!("provider `{}`: {reason}", provider.authored_path))
+                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid)
                 })?;
             let implementation = record.implementation().ok_or_else(|| {
                 Diagnostic::error(format!(
                     "provider `{}` selects a boundary-slot view rather than a named implementation",
                     provider.authored_path
                 ))
+                .with_refusal_kind(DriverRefusalKind::ProviderNotNamedImplementation)
             })?;
             if !context.contains(implementation)
                 || record
@@ -36,7 +39,8 @@ pub(super) fn for_slot(
             {
                 return Err(Diagnostic::error(
                     "a provider value reaches outside its planning context",
-                ));
+                )
+                .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid));
             }
             (
                 identity(context, implementation, &provider.authored_path),
@@ -60,7 +64,8 @@ pub(super) fn for_slot(
                 provider.authored_path,
                 slot.authored_path,
                 satisfied.map_or_else(|| "no complete application".to_owned(), |(_, text)| text),
-            )));
+            ))
+            .with_refusal_kind(DriverRefusalKind::ProviderApplicationMismatch));
         }
     }
     Ok((provider, record_constants))

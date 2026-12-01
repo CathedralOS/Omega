@@ -63,6 +63,12 @@ fn lexing_reports_exact_source_location_on_failure_and_recycles_scratch() {
     let error = lex_file(&mut source, &mut scratch)
         .unwrap_err()
         .into_diagnostic();
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Lex(
+            diagnostics::LexRefusalKind::UnterminatedBlockComment
+        ))
+    );
     assert_eq!(error.message, "first.omg:2:3: unterminated block comment");
 
     let mut next = LoadedSource {

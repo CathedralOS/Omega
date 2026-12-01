@@ -1,6 +1,6 @@
 //! The declarations a Product nominates and the entry they become after preparation.
 use crate::RootBinding;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use prepared_source::{EntryApplication, PreparedTypedTrees};
 use std::borrow::Cow;
 use typed_trees::TypedTrees;
@@ -31,9 +31,12 @@ impl ProductRoots {
             Self::Direct(bindings) => Ok(Cow::Borrowed(bindings)),
             Self::Applied { test, application } => {
                 let handle = application.in_source(typed).ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "test adapter application does not belong to this Product's typed source",
-                    )]
+                    vec![
+                        Diagnostic::error(
+                            "test adapter application does not belong to this Product's typed source",
+                        )
+                        .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                    ]
                 })?;
                 let adapter = typed
                     .expression_table
@@ -64,9 +67,12 @@ impl ProductRoots {
         let entry = prepared
             .entry_for_application(*application)
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "source preparation lost the selected test adapter specialization",
-                )]
+                vec![
+                    Diagnostic::error(
+                        "source preparation lost the selected test adapter specialization",
+                    )
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+                ]
             })?;
         Ok(Some(binding_for(prepared.trees(), &test.slot, entry)))
     }
@@ -97,9 +103,10 @@ pub(in super::super) fn check_test_invocation(
     let accepted = publication.accepted()?;
     let typed = accepted.source();
     let handle = application.in_source(typed).ok_or_else(|| {
-        vec![Diagnostic::error(
-            "accepted test adapter application lost its source",
-        )]
+        vec![
+            Diagnostic::error("accepted test adapter application lost its source")
+                .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+        ]
     })?;
     let adapter = typed
         .expression_table
@@ -110,7 +117,8 @@ pub(in super::super) fn check_test_invocation(
             "test adapter `{}` {why} selected test `{}`",
             typed.symbols.display_path(adapter, "::"),
             test.implementation,
-        ));
+        ))
+        .with_refusal_kind(DriverRefusalKind::TestAdapterInvocationUnproved);
         if let Some(span) = typed.symbols.symbol_source_span(adapter) {
             error = error.with_source_span(span);
         }
@@ -122,12 +130,17 @@ pub(in super::super) fn check_test_invocation(
     let module = accepted.module();
     let entry = module
         .program_entry_contract(target)
-        .map_err(|why| vec![Diagnostic::error(why)])?
+        .map_err(|why| {
+            vec![Diagnostic::error(why).with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid)]
+        })?
         .entry;
     match invocation_on_return(module, entry, selected).map_err(|why| {
-        vec![Diagnostic::error(format!(
-            "cannot verify the checked control flow of the test adapter: {why:?}"
-        ))]
+        vec![
+            Diagnostic::error(format!(
+                "cannot verify the checked control flow of the test adapter: {why:?}"
+            ))
+            .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+        ]
     })? {
         InvocationOnReturn::Required => Ok(()),
         InvocationOnReturn::Bypassed => Err(refuse("can return without invoking")),

@@ -7,7 +7,7 @@ use crate::declaration_selection::{
     ProductDeclarationRequest, ProductOperandRole,
 };
 use build_model::behavior_exclusions::{AuthoredBehaviorExclusion, AuthoredBehaviorExclusionKind};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use semantic_vocabulary::{CrashCause, TerminalAuthorityClass};
 use source_provenance::DependencyScope;
 use std::sync::Arc;
@@ -37,6 +37,7 @@ pub(in super::super) fn admit(
     }) {
         return Err(vec![
             Diagnostic::error("behavior exclusion has no authoritative Build activation")
+                .with_refusal_kind(DriverRefusalKind::BuildRequestActivationMissing)
                 .with_source_span(first.request.source_span),
         ]);
     }
@@ -61,19 +62,33 @@ pub(in super::super) fn admit(
         let span = typed
             .symbols
             .rejoin_product_occurrence(event.request.source_span);
-        let refuse = |reason: String| vec![Diagnostic::error(reason).with_source_span(span)];
-        let author = authors.resolve(event.selecting_machine).map_err(refuse)?;
+        let refuse = |kind: DriverRefusalKind, reason: String| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(kind)
+                    .with_source_span(span),
+            ]
+        };
+        let author = authors
+            .resolve(event.selecting_machine)
+            .map_err(|reason| refuse(DriverRefusalKind::BuildRequestAuthorInvalid, reason))?;
         if !typed
             .symbols
             .symbol_is_in_dependency_scope(author, DependencyScope::Build)
             || !occurrences.contains(&(author, span, event.request.vocabulary))
         {
             return Err(refuse(
+                DriverRefusalKind::BuildRequestOccurrenceMissing,
                 "executed behavior exclusion has no matching call in its Build author".into(),
             ));
         }
-        let kind = evaluated_case(typed, event.request.vocabulary, event.code)
-            .map_err(|reason| refuse(reason.to_owned()))?;
+        let kind =
+            evaluated_case(typed, event.request.vocabulary, event.code).map_err(|reason| {
+                refuse(
+                    DriverRefusalKind::BuildRequestOperandInvalid,
+                    reason.to_owned(),
+                )
+            })?;
         let selection = AuthoredBehaviorExclusion {
             kind,
             selecting_machine: author,
@@ -113,6 +128,7 @@ fn admit_service_exclusions(
         if event.target.is_some() || event.composition.is_some() {
             return Err(refusal(
                 &event.request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "service exclusion does not accept target or composition arguments",
             ));
         }
@@ -141,12 +157,17 @@ fn excluded_service(
     declarations: &ProductDeclarationLookup<'_>,
     request: &ProductDeclarationRequest,
 ) -> Result<(SymbolHandle, String, String), Vec<Diagnostic>> {
-    request
-        .validate_shape()
-        .map_err(|reason| refusal(request, reason))?;
+    request.validate_shape().map_err(|reason| {
+        refusal(
+            request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
+            reason,
+        )
+    })?;
     let [operand] = request.operands.as_ref() else {
         return Err(refusal(
             request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
             "service exclusion requires one exact boundary trait operand",
         ));
     };
@@ -169,6 +190,7 @@ fn excluded_service(
     let Some(declaration) = declaration else {
         return Err(refusal(
             request,
+            DriverRefusalKind::BuildRequestOperandInvalid,
             format!(
                 "service exclusion operand `{}` must name one visible boundary trait declaration",
                 operand.path
@@ -184,6 +206,7 @@ fn excluded_service(
         .ok_or_else(|| {
             refusal(
                 request,
+                DriverRefusalKind::BuildRequestOperandInvalid,
                 "excluded service has no complete exact application identity",
             )
         })?;

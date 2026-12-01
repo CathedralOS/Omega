@@ -13,7 +13,7 @@ use checked_program_to_psi::{
     AcceptedTerminalSource, PreparedTerminalPublication, ProducedTerminalProgram,
 };
 use declaration_scope::PackageDeclarationScope;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use lowered_source_publication::Compilation as TerminalSourceCompilation;
 use prepared_source::ConstantRead;
 use semantic_vocabulary::PackageKeyIdentity;
@@ -169,7 +169,12 @@ impl BuildStageSource {
             subject,
             declaration,
         )
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+            ]
+        })?;
         Ok((typed, entry))
     }
 
@@ -296,9 +301,10 @@ impl CheckedBuildInvocation {
                 .symbols
                 .symbol_provenance_source_span(entry)
                 .ok_or_else(|| {
-                    uncharged(vec![Diagnostic::error(
-                        "Build entry has no admitted source occurrence",
-                    )])
+                    uncharged(vec![
+                        Diagnostic::error("Build entry has no admitted source occurrence")
+                            .with_refusal_kind(DriverRefusalKind::BuildActivationInvalid),
+                    ])
                 })?,
         );
         let overrides = provider_declarations::rejoin_in_scope(
@@ -365,7 +371,11 @@ impl CheckedBuildInvocation {
                 &build_roots,
                 &[],
             )
-            .map_err(|reason| uncharged(vec![Diagnostic::error(reason)]))?;
+            .map_err(|reason| {
+                uncharged(vec![Diagnostic::error(reason).with_refusal_kind(
+                    DriverRefusalKind::DeclarationUsageObservationFailed,
+                )])
+            })?;
         Ok(BuildInvocationJudgment {
             invocation: Self {
                 accepted: judged.accepted,
@@ -419,14 +429,18 @@ impl crate::StageSource<'_> {
         declaration_path: &str,
     ) -> Result<production::ProducedBuildProvider, Vec<Diagnostic>> {
         let package = self.product.subject.ok_or_else(|| {
-            vec![Diagnostic::error(
-                "Build provider production requires an acquired package",
-            )]
+            vec![
+                Diagnostic::error("Build provider production requires an acquired package")
+                    .with_refusal_kind(DriverRefusalKind::MissingNamedPackage),
+            ]
         })?;
         if !self.product.calling_targets.contains(&deployment) {
-            return Err(vec![Diagnostic::error(format!(
-                "Build provider source did not select deployment target `{deployment}`"
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "Build provider source did not select deployment target `{deployment}`"
+                ))
+                .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
+            ]);
         }
         let mut timings = crate::CompileTimings::default();
         let (product, resolved) = self.resolve(&mut timings)?;

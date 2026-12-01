@@ -12,7 +12,7 @@ pub use parsed_files::{
 
 use artifacts::compile_timings::{CompileTimings, source as stages};
 use batch::Layout;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use source_files::{LoadedSource, LoadedSources};
 use syntax_trees::{ParsedSources, ParsedUnit, SyntaxTrees};
 
@@ -120,7 +120,12 @@ impl SourceInput {
         let first_page = u32::try_from(syntax.page_count())
             .ok()
             .and_then(|count| count.checked_add(1))
-            .ok_or_else(|| vec![Diagnostic::error("syntax page identity overflow")])?;
+            .ok_or_else(|| {
+                vec![
+                    Diagnostic::error("syntax page identity overflow")
+                        .with_refusal_kind(DriverRefusalKind::SourcePageOverflow),
+                ]
+            })?;
         let (pages, parsed) = self.parse_batch(first_page, layout, timings)?;
         for page in pages {
             syntax.adopt_page(page);
@@ -136,9 +141,10 @@ impl SourceInput {
         let (pages, mut sources) = self.parse_batch(1, Layout::Independent, timings)?;
         let records = sources.sources.span_mut_or_empty(sources.batch);
         if records.len() != pages.len() {
-            return Err(vec![Diagnostic::error(
-                "independent parse lost the page of a source",
-            )]);
+            return Err(vec![
+                Diagnostic::error("independent parse lost the page of a source")
+                    .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
+            ]);
         }
         Ok(pages
             .into_iter()

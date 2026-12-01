@@ -19,11 +19,10 @@
 //! `TokenStream`, the product the parser consumes, and `LexError::span`.
 
 use crate::frontend_fixture::Lexer;
+use diagnostics::LexRefusalKind;
 use tokens::{
     CommentKind, IntegerLiteralKind, NumericBase, NumericLiteralKind, TokenKind, TokenStream,
 };
-
-const OUTSIDE_LEXICAL_PROFILE: &str = "spelling is outside the current language profile";
 
 /// Each token's kind, start and end.
 fn extents(source: &str) -> Vec<(TokenKind, usize, usize)> {
@@ -35,12 +34,12 @@ fn extents(source: &str) -> Vec<(TokenKind, usize, usize)> {
         .collect()
 }
 
-/// The message of the lexer's refusal and the bytes it names.
-fn refusal(source: &str) -> (String, usize, usize) {
+/// The kind of the lexer's refusal and the bytes it names.
+fn refusal(source: &str) -> (LexRefusalKind, usize, usize) {
     let error = Lexer::new(source)
         .tokenize()
         .expect_err("the lexer refuses this source");
-    (error.message, error.span.start, error.span.end)
+    (error.kind, error.span.start, error.span.end)
 }
 
 /// The one-character operators and delimiters. Written out here, not read
@@ -91,16 +90,12 @@ fn every_ascii_byte_alone_is_one_token_or_is_refused_at_that_byte() {
                 "byte {byte:#04x}"
             );
         } else {
-            let message = if byte == b'"' {
-                "unterminated string literal"
+            let kind = if byte == b'"' {
+                LexRefusalKind::UnterminatedStringLiteral
             } else {
-                OUTSIDE_LEXICAL_PROFILE
+                LexRefusalKind::OutsideLexicalProfile
             };
-            assert_eq!(
-                refusal(&source),
-                (message.to_owned(), 0, 1),
-                "byte {byte:#04x}"
-            );
+            assert_eq!(refusal(&source), (kind, 0, 1), "byte {byte:#04x}");
             refused.push(byte);
         }
     }
@@ -121,11 +116,14 @@ fn every_ascii_byte_alone_is_one_token_or_is_refused_at_that_byte() {
 fn a_byte_order_mark_and_a_nul_are_refused_at_their_own_bytes() {
     assert_eq!(
         refusal("\u{feff}let"),
-        (OUTSIDE_LEXICAL_PROFILE.to_owned(), 0, 3)
+        (LexRefusalKind::OutsideLexicalProfile, 0, 3)
     );
     assert_eq!(extents("let").len(), 1);
 
-    assert_eq!(refusal("a\0b"), (OUTSIDE_LEXICAL_PROFILE.to_owned(), 1, 2));
+    assert_eq!(
+        refusal("a\0b"),
+        (LexRefusalKind::OutsideLexicalProfile, 1, 2)
+    );
     assert_eq!(extents("a b").len(), 3);
 }
 

@@ -4,7 +4,7 @@
 
 use crate::driver::judge_lowered_source::{FrozenSource, JudgedSource, SettledSource};
 use crate::source_state::opaque_representations::OpaqueRepresentationSelection;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use prepared_source::EntryApplication;
 use provider_choice_inputs::ProviderSelection;
 use std::sync::Arc;
@@ -107,9 +107,10 @@ impl<'request> SourcePreparationRequest<'request> {
                 &evaluated.constant_reaches,
             )
             .map_err(|reason| {
-                vec![Diagnostic::error(format!(
-                    "constant materialization receipt join: {reason}"
-                ))]
+                vec![
+                    Diagnostic::error(format!("constant materialization receipt join: {reason}"))
+                        .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
+                ]
             })?;
             Ok((program, evaluated.inputs))
         })();

@@ -37,7 +37,7 @@ pub use source_declarations::source_selections::WireCompatibilityDemand;
 use representations::{declaration_selection, source_inputs, source_state, source_symbols};
 
 use compile_product::{ProductEntry, ProductSourceInputs};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use driver::resolve_and_type::SourceTypingCheckpoint;
 use std::sync::Arc;
 
@@ -202,9 +202,10 @@ pub fn review_package(
     accounting: &mut crate::compile_time_invocations::SourceCompletionAccounting,
 ) -> Result<(CheckedPackageDeclarations, PublishedTargetProgram), Vec<Diagnostic>> {
     let package = source.product.subject.ok_or_else(|| {
-        vec![Diagnostic::error(
-            "package review requires a named source subject",
-        )]
+        vec![
+            Diagnostic::error("package review requires a named source subject")
+                .with_refusal_kind(DriverRefusalKind::MissingNamedPackage),
+        ]
     })?;
     verify_deployment(&source, target)?;
     let PublishedProductSource {
@@ -237,9 +238,12 @@ fn verify_deployment(source: &StageSource<'_>, target: &str) -> Result<(), Vec<D
     if source.product.calling_targets.contains(&target) {
         Ok(())
     } else {
-        Err(vec![Diagnostic::error(format!(
-            "source program did not select deployment target `{target}`"
-        ))])
+        Err(vec![
+            Diagnostic::error(format!(
+                "source program did not select deployment target `{target}`"
+            ))
+            .with_refusal_kind(DriverRefusalKind::UnselectedDeploymentTarget),
+        ])
     }
 }
 
@@ -352,9 +356,10 @@ impl CheckedPackageDeclarations {
             if matches!(&choice.use_as, lowered_source_publication::provider_selections::ProviderUse::Selection { target: selected, .. } if selected == target)
             {
                 let schema = choice.schema.scope(source).ok_or_else(|| {
-                    vec![Diagnostic::error(
-                        "checked provider selection lost its source schema",
-                    )]
+                    vec![
+                        Diagnostic::error("checked provider selection lost its source schema")
+                            .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+                    ]
                 })?;
                 let slot_application = if !schema.declaration.type_parameters.is_empty()
                     || !schema.declaration.lifetime_parameters.is_empty()
@@ -363,23 +368,31 @@ impl CheckedPackageDeclarations {
                         .portable_application_identity(source)
                         .and_then(|identity| source.type_identity_text(identity))
                         .ok_or_else(|| {
-                            vec![Diagnostic::error(
-                                "checked provider selection lost its service application identity",
-                            )]
+                            vec![
+                                Diagnostic::error(
+                                    "checked provider selection lost its service application identity",
+                                )
+                                .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+                            ]
                         })?;
                     Some(identity)
                 } else {
                     None
                 };
-                let provider_application = choice
-                    .provider_application
-                    .map(|handle| {
-                        source
-                            .product_operand_application_identity(handle)
-                            .map_err(|reason| vec![Diagnostic::error(reason)])
-                    })
-                    .transpose()?
-                    .flatten();
+                let provider_application =
+                    choice
+                        .provider_application
+                        .map(|handle| {
+                            source
+                                .product_operand_application_identity(handle)
+                                .map_err(|reason| {
+                                    vec![Diagnostic::error(reason).with_refusal_kind(
+                                        DriverRefusalKind::ProviderSelectionInvalid,
+                                    )]
+                                })
+                        })
+                        .transpose()?
+                        .flatten();
                 declarations.push(SuppliedProviderDeclaration {
                     slot: schema.declaration.symbol,
                     slot_application,

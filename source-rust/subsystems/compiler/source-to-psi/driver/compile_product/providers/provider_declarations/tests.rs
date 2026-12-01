@@ -10,6 +10,7 @@ use crate::declaration_selection::BuildOperation;
 use crate::declaration_selection::ExecutedProductSelection;
 use crate::declaration_selection::ProductDeclarationRequest;
 use crate::source_state::TypedTrees;
+use diagnostics::{DriverRefusalKind, RefusalKind};
 use semantic_vocabulary::PackageKeyIdentity;
 use semantic_vocabulary::source_selections::ProductTarget;
 use source_admission::SourceOrigin;
@@ -289,7 +290,15 @@ fn a_runnable_product_batch_requires_a_named_implementation() {
         if provider == "SelectedLookup" {
             assert_eq!(selected.unwrap().len(), 1);
         } else {
-            assert_eq!(selected.unwrap_err()[0].message, expected);
+            let err = selected.unwrap_err();
+            assert_eq!(
+                err[0].refusal_kind,
+                Some(RefusalKind::Driver(
+                    DriverRefusalKind::ProviderNotNamedImplementation
+                )),
+                "{err:?}"
+            );
+            assert_eq!(err[0].message, expected);
         }
     }
 }
@@ -329,10 +338,13 @@ fn a_provider_batch_keeps_the_source_of_applied_type_arguments() {
         if actual == "Tag" {
             assert_eq!(selected.unwrap().len(), 1);
         } else {
-            assert!(
-                selected.unwrap_err()[0]
-                    .message
-                    .contains("does not satisfy the selected application")
+            let err = selected.unwrap_err();
+            assert_eq!(
+                err[0].refusal_kind,
+                Some(RefusalKind::Driver(
+                    DriverRefusalKind::ProviderApplicationMismatch
+                )),
+                "{err:?}"
             );
         }
     }
@@ -386,10 +398,17 @@ fn unexecuted_provider_formations_still_validate_both_operands() {
         assert_eq!(fixture.declared.len(), 1);
         let refused = fixture.collect(&[]).unwrap_err();
         assert_eq!(
-            refused[0].message,
-            format!(
-                "cannot select provider operand `|app|::{invalid_operand}` here; it must name one visible declaration of the required kind"
-            )
+            refused[0].refusal_kind,
+            Some(RefusalKind::Driver(
+                DriverRefusalKind::BuildRequestOperandInvalid
+            )),
+            "{refused:?}"
+        );
+        assert!(
+            refused[0]
+                .message
+                .contains(&format!("|app|::{invalid_operand}")),
+            "{refused:?}"
         );
     }
 }
@@ -404,8 +423,11 @@ fn a_runtime_data_declaration_is_not_a_static_provider_record() {
     let events = fixture.events(&[(ProductTarget::LinuxX86_64, CompositionMode::Fused)]);
     let refused = fixture.collect(&events).unwrap_err();
     assert_eq!(
-        refused[0].message,
-        "provider selection `|app|::RuntimeDescriptor` is not a static operation record from a named implementation; a data type is not a provider value"
+        refused[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::ProviderNotNamedImplementation
+        )),
+        "{refused:?}"
     );
 }
 
@@ -421,8 +443,11 @@ fn a_product_dependency_does_not_expose_its_private_provider() {
     let events = fixture.events(&[(ProductTarget::LinuxX86_64, CompositionMode::Fused)]);
     let refused = fixture.collect(&events).unwrap_err();
     assert_eq!(
-        refused[0].message,
-        "cannot select provider operand `|dep|::Hidden` here; it must name one visible declaration of the required kind"
+        refused[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::BuildRequestOperandInvalid
+        )),
+        "{refused:?}"
     );
 }
 
@@ -438,8 +463,15 @@ fn provider_events_cannot_replace_their_declared_occurrence_or_lexical_author() 
         Some(fixture.activation),
         &[],
         &events,
+    )
+    .unwrap_err();
+    assert_eq!(
+        orphan[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::BuildRequestOccurrenceMissing
+        )),
+        "{orphan:?}"
     );
-    assert!(orphan.is_err(), "an event requires its declared request");
     let unrelated = fixture
         .typed
         .machines()
@@ -449,17 +481,23 @@ fn provider_events_cannot_replace_their_declared_occurrence_or_lexical_author() 
         .symbol;
     let mut changed = events.clone();
     changed[0].selecting_machine = fixture.typed.symbols.symbol_source_span(unrelated);
-    assert!(
-        fixture.collect(&changed).is_err(),
-        "a sibling cannot supply another helper's selection occurrence"
+    let mismatched_author = fixture.collect(&changed).unwrap_err();
+    assert_eq!(
+        mismatched_author[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::BuildRequestOccurrenceMissing
+        )),
+        "{mismatched_author:?}"
     );
     let mut missing_composition = events;
     missing_composition[0].composition = None;
     let refused = fixture.collect(&missing_composition).unwrap_err();
-    assert!(
-        refused
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("evaluated composition mode"))
+    assert_eq!(
+        refused[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::BuildRequestOperandInvalid
+        )),
+        "{refused:?}"
     );
 }
 
@@ -572,11 +610,11 @@ fn a_retained_provider_choice_is_not_rejoined_by_name_alone() {
     let error = super::rejoin_provider_defaults(&mut consumer, std::slice::from_ref(&retained))
         .unwrap_err();
     assert_eq!(
-        error[0].message,
-        format!(
-            "provider declaration in `{}` is absent or changed in the receiving Product sources",
-            retained.provider.source().path.display()
-        )
+        error[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::RetainedDeclarationMissing
+        )),
+        "{error:?}"
     );
 
     let mut consumer = Fixture::new(TWO_CHOICES, PRODUCT, None).typed;
@@ -586,8 +624,11 @@ fn a_retained_provider_choice_is_not_rejoined_by_name_alone() {
     mismatched.provider_identity = second.provider_identity;
     let error = super::rejoin_provider_defaults(&mut consumer, &[mismatched]).unwrap_err();
     assert_eq!(
-        error[0].message,
-        "retained declaration is absent or changed in the admitted source context"
+        error[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::RetainedDeclarationMissing
+        )),
+        "{error:?}"
     );
 }
 
@@ -653,8 +694,11 @@ fn a_local_build_selection_owns_every_exact_boundary_operator_coordinate() {
         );
         let errors = super::rejoin_provider_defaults(&mut receiving, &[partial]).unwrap_err();
         assert_eq!(
-            errors[0].message,
-            "retained provider family changed its complete source roster"
+            errors[0].refusal_kind,
+            Some(RefusalKind::Driver(
+                DriverRefusalKind::RetainedApplicationMismatch
+            )),
+            "{errors:?}"
         );
         orders.push(members);
     }
@@ -726,5 +770,12 @@ fn a_provider_for_an_operator_must_include_the_exact_overload_in_its_record() {
     )
     .err()
     .expect("the missing overload must refuse the entire provider choice");
+    assert_eq!(
+        error[0].refusal_kind,
+        Some(RefusalKind::Driver(
+            DriverRefusalKind::ProviderCoverageIncomplete
+        )),
+        "{error:?}"
+    );
     assert!(error[0].message.contains(missing[0]), "{error:?}");
 }

@@ -2,7 +2,7 @@
 use crate::compile_product::provider_declarations::capture_provider_selection;
 use crate::{StageSource, declaration_selection};
 use declaration_selection::{CapturedNativeIntent, NativeBindingFormation};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use retained_product_selections::{CapturedNativeDeclaration, RetainedProviderSelection};
 use semantic_vocabulary::source_selections::ProductTarget;
 
@@ -81,9 +81,12 @@ impl InterpretedProviderSelections {
             {
                 for span in application.declaration_spans() {
                     let file = application.sources.get(span.source_id).ok_or_else(|| {
-                        vec![Diagnostic::error(
-                            "interpreter provider application lost its captured source",
-                        )]
+                        vec![
+                            Diagnostic::error(
+                                "interpreter provider application lost its captured source",
+                            )
+                            .with_refusal_kind(DriverRefusalKind::RetainedDeclarationMissing),
+                        ]
                     })?;
                     require(file);
                 }
@@ -136,7 +139,12 @@ fn capture_providers<'a>(
 ) -> Result<Vec<RetainedProviderSelection>, Vec<Diagnostic>> {
     selected
         .map(|row| {
-            capture_provider_selection(typed, row).map_err(|reason| vec![Diagnostic::error(reason)])
+            capture_provider_selection(typed, row).map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+                ]
+            })
         })
         .collect()
 }
@@ -146,9 +154,10 @@ pub fn package_handoff_declarations(
     formations: &[NativeBindingFormation],
 ) -> Result<PackageHandoffDeclarations, Vec<Diagnostic>> {
     let package = source.product.subject.ok_or_else(|| {
-        vec![Diagnostic::error(
-            "a dependency Build handoff requires a named package",
-        )]
+        vec![
+            Diagnostic::error("a dependency Build handoff requires a named package")
+                .with_refusal_kind(DriverRefusalKind::MissingNamedPackage),
+        ]
     })?;
     let (product, declarations) = source.resolve_declarations(&mut Default::default())?;
     // Dependency handoff uses only the package's typed declarations and Build requests.

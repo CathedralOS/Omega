@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 
 use super::{CompletedSource, SourceCompletionInput};
 
@@ -36,7 +36,12 @@ impl AuthoredCompletions {
             .source
             .accounting
             .validate_charges()
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
+                ]
+            })?;
         Ok(Some(completion.source.clone()))
     }
 
@@ -48,10 +53,12 @@ impl AuthoredCompletions {
         if !source.accounting.has_complete_usage() {
             return Ok(());
         }
-        source
-            .accounting
-            .validate_charges()
-            .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        source.accounting.validate_charges().map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::AccountingValidationFailed),
+            ]
+        })?;
         self.entries
             .lock()
             .map_err(|_| unavailable())?
@@ -64,7 +71,8 @@ impl AuthoredCompletions {
 }
 
 fn unavailable() -> Vec<Diagnostic> {
-    vec![Diagnostic::error(
-        "authored source completion retention owner is poisoned",
-    )]
+    vec![
+        Diagnostic::error("authored source completion retention owner is poisoned")
+            .with_refusal_kind(DriverRefusalKind::RetainedSourceStateInvalid),
+    ]
 }

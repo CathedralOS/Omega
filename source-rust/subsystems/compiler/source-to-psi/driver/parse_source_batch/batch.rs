@@ -1,6 +1,6 @@
 //! Run stages 00 and 01 for each fresh file and place retained files in the same input order.
 use arena::Arena;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, DriverRefusalKind};
 use rayon::prelude::*;
 use source_files::LoadedSource;
 use source_files::LoadedSources;
@@ -37,9 +37,10 @@ pub(super) fn parse(
                 .and_then(|last| first_page.checked_add(last))
                 .is_none())
     {
-        return Err(vec![Diagnostic::error(
-            "parser exhausted its source-page directory",
-        )]);
+        return Err(vec![
+            Diagnostic::error("parser exhausted its source-page directory")
+                .with_refusal_kind(DriverRefusalKind::SourcePageOverflow),
+        ]);
     }
     let restore_or_parse = |page_index: usize,
                             first_file: usize,
@@ -65,7 +66,12 @@ pub(super) fn parse(
                         import_root_range: unit.import_root_range.clone(),
                     });
                 }
-                Err(reason) => page.reuse_error = Some(Diagnostic::error(reason)),
+                Err(reason) => {
+                    page.reuse_error = Some(
+                        Diagnostic::error(reason)
+                            .with_refusal_kind(DriverRefusalKind::ParsedSourceMismatch),
+                    )
+                }
             }
             return page;
         }
