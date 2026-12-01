@@ -50,7 +50,6 @@ requires width > 0 && width <= 8192
 requires height > 0 && height <= 8192
 requires pixels.length == (width as u64) * (height as u64)
 reaches none
-invokes MacosImageData invokes MacosImageObjects
 {
     let bytes: @[u8] = pixels as @[u8];
     // CFIndex is signed even though Omega view lengths are unsigned counts.
@@ -62,7 +61,6 @@ invokes MacosImageData invokes MacosImageObjects
 
     machine copy(width: u32, height: u32, space: u64, bytes: @[u8]) -> u64
     requires bytes.length <= 0x7fff_ffff_ffff_ffffu64
-    invokes MacosImageData invokes MacosImageObjects
     {
         let data: u64 = MacosImageData::copy(0, bytes);
         transition data != 0 {
@@ -73,7 +71,6 @@ invokes MacosImageData invokes MacosImageObjects
 
     machine provider(width: u32, height: u32, space: u64, data: u64) -> u64
     requires data != 0
-    invokes MacosImageObjects
     {
         let backing: u64 = MacosImageObjects::provider(data);
         transition backing != 0 {
@@ -84,7 +81,6 @@ invokes MacosImageData invokes MacosImageObjects
 
     machine failed_provider(data: u64) -> u64
     requires data != 0
-    invokes MacosImageObjects
     {
         MacosImageObjects::release_data(data);
         0
@@ -93,7 +89,6 @@ invokes MacosImageData invokes MacosImageObjects
     machine image(width: u32, height: u32, space: u64,
         data: u64, backing: u64) -> u64
     requires data != 0 && backing != 0
-    invokes MacosImageObjects
     {
         let stride: u64 = (width as u64) * 4;
         // Preserve the existing little-endian 32-bit RGB/unused-alpha format.

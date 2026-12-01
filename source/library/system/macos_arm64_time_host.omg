@@ -5,7 +5,6 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 public DarwinTimeHost satisfies |time_host|::TimeHost {
     machine monotonic_ticks() -> u64
     reaches |time_host|::TimeHost
-    invokes |raw_time|::DarwinTimeRead
     {
         |raw_time|::DarwinTimeRead::clock_nanoseconds(8)
     }
@@ -17,7 +16,6 @@ public DarwinTimeHost satisfies |time_host|::TimeHost {
 
     machine wall_clock_raw() -> u64
     reaches |time_host|::TimeHost
-    invokes |raw_time|::DarwinTimeRead
     {
         |raw_time|::DarwinTimeRead::clock_nanoseconds(0)
     }
@@ -35,7 +33,6 @@ public DarwinTimeHost satisfies |time_host|::TimeHost {
     // Split large waits into signed-representable poll timeouts.
     machine sleep(milliseconds: u32)
     reaches |time_host|::TimeHost
-    invokes |raw_time|::DarwinTimeRead
     blocks?
     {
         transition milliseconds > 2147483647 {

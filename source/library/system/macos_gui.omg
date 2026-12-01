@@ -173,7 +173,6 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes ObjectiveC
 {
     let mutable terminated: [u8; 256];
     let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
@@ -183,7 +182,6 @@ invokes ObjectiveC
 
 machine macos_objc_selector(name: @[u8]) -> u64
 reaches none
-invokes ObjectiveC
 {
     let mutable terminated: [u8; 256];
     let fits: bool = |raw_fs|::posix_terminated_path(name, @mutable terminated[..]);
@@ -221,9 +219,6 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes ObjectiveC
-invokes AppKit
-invokes CoreGraphics
 {
     let loaded: bool = AppKit::load();
     let rx: f64 = |float_operations|::F64::from_i32(x);
@@ -353,8 +348,6 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes ObjectiveC
-invokes CoreGraphics
 {
     let close_name: [u8; 6] = "close\0";
     let close_selector: u64 = macos_objc_selector(@close_name[..]);
@@ -378,7 +371,6 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes ObjectiveC
 {
     // Cycle the rolling autorelease pool opened at window_create: the pop
     // drains the PREVIOUS peek's autoreleased NSEvent (already dispatched by
@@ -406,7 +398,6 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes ObjectiveC
 {
     let rc: u64 = ObjectiveC::send_scalar(window_state.app, window_state.dsel, window_state.evt);
     rc
@@ -419,7 +410,6 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes ObjectiveC
 {
     let rc: u64 = ObjectiveC::send(window, window_state.vsel);
     let r32: u32 = |numeric|::narrow_u64_to_u32_wrapping(rc);
@@ -433,7 +423,6 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes ObjectiveC invokes |image|::MacosImageData invokes |image|::MacosImageObjects
 {
     macos_window_present(window_state, source_width, source_height, @pixels[0..4096])
 }
@@ -446,7 +435,6 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes ObjectiveC invokes |image|::MacosImageData invokes |image|::MacosImageObjects
 {
     let count: u64 = (source_width as u64) * (source_height as u64);
     transition source_width > 0 && source_width <= 8192 && source_height > 0 && source_height <= 8192 && pixels.length == count && pixels.length > 0 {
@@ -457,7 +445,6 @@ invokes ObjectiveC invokes |image|::MacosImageData invokes |image|::MacosImageOb
     requires source_width > 0 && source_width <= 8192
     requires source_height > 0 && source_height <= 8192
     requires pixels.length == (source_width as u64) * (source_height as u64)
-    invokes ObjectiveC invokes |image|::MacosImageData invokes |image|::MacosImageObjects
     {
         let cgimg: u64 = |image|::macos_image_snapshot(source_width, source_height, pixels, window_state.space);
         transition cgimg != 0 {
@@ -468,7 +455,6 @@ invokes ObjectiveC invokes |image|::MacosImageData invokes |image|::MacosImageOb
 
     machine image(window_state: @Window, source_width: u32, source_height: u32, cgimg: u64) -> u32
     requires cgimg != 0
-    invokes ObjectiveC invokes |image|::MacosImageObjects
     {
         let fbwf: f64 = |float_operations|::F64::from_u32(source_width);
         let fbhf: f64 = |float_operations|::F64::from_u32(source_height);
@@ -488,7 +474,6 @@ invokes ObjectiveC invokes |image|::MacosImageData invokes |image|::MacosImageOb
 
     machine failed_image(cgimg: u64) -> u32
     requires cgimg != 0
-    invokes |image|::MacosImageObjects
     {
         |image|::MacosImageObjects::release_image(cgimg);
         0
@@ -496,7 +481,6 @@ invokes ObjectiveC invokes |image|::MacosImageData invokes |image|::MacosImageOb
 
     machine display(window_state: @Window, source_height: u32, cgimg: u64, nsimg: u64) -> u32
     requires cgimg != 0 && nsimg != 0
-    invokes ObjectiveC invokes |image|::MacosImageObjects
     {
         let cbuf33: [u8; 10] = "setImage:\0";
         let sel: u64 = macos_objc_selector(@cbuf33[..]);
@@ -519,7 +503,6 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes ObjectiveC
 {
     let current: u64 = ObjectiveC::send(window_state.app, window_state.ksel);
     current
@@ -593,7 +576,6 @@ public machine macos_map_keycode(virtual_key: u32) -> u64 {
 
 public machine macos_key_state(virtual_key: u32) -> u64
 reaches |presentation|::GlobalInputObservation
-invokes CoreGraphics
 {
     let keycode: u64 = macos_map_keycode(virtual_key);
     let result: u64 = CoreGraphics::event_source_key_state(1, keycode);
@@ -615,7 +597,6 @@ public boundary trait DarwinClock {
 // the former u32-to-i32 wrapping contract.
 public machine macos_sleep(milliseconds: u32)
 reaches |time|::ExecutionDelay
-invokes DarwinClock
 {
     let timeout: i32 = |numeric|::narrow_u32_to_i32_wrapping(milliseconds);
     let result: i32 = DarwinClock::poll(0, 0, timeout);
@@ -624,7 +605,6 @@ invokes DarwinClock
 // CLOCK_MONOTONIC milliseconds since boot, retaining the low 32 bits.
 public machine macos_get_tick_count() -> u32
 reaches |time|::ClockObservation
-invokes DarwinClock
 {
     let nanoseconds: u64 = DarwinClock::clock_ns(6);
     let milliseconds: u64 = nanoseconds / 1000000;
@@ -633,7 +613,6 @@ invokes DarwinClock
 
 public machine macos_perf_counter() -> u64
 reaches |time|::ClockObservation
-invokes DarwinClock
 {
     DarwinClock::clock_ns(6)
 }

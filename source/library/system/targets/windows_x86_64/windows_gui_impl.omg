@@ -99,7 +99,7 @@ boundary trait WindowsGuiIo {
 
 machine windows_gui_native_key_state(virtual_key: u32) -> u64
 reaches |presentation|::GlobalInputObservation
-invokes WindowsGuiIo {
+{
     // SHORT's high bit marks the key down; the low-bit pressed-latch is noise
     // for a live-state query and is dropped by the mask.
     let raw: i32 = WindowsGuiIo::key_state(virtual_key);
@@ -114,7 +114,7 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes WindowsGuiIo {
+{
     transition class_name.length > 0 && title.length > 0 {
         true -> terminated(class_name, title, style, x, y, width, height),
         _ -> (0)
@@ -137,12 +137,12 @@ invokes WindowsGuiIo {
 }
 machine windows_gui_native_foreground_window() -> u64
 reaches |presentation|::WindowManagement
-invokes WindowsGuiIo {
+{
     WindowsGuiIo::foreground_window()
 }
 machine windows_gui_native_is_window(window: u64) -> bool
 reaches |presentation|::WindowManagement
-invokes WindowsGuiIo {
+{
     let answer: i32 = WindowsGuiIo::is_window(window);
     answer != 0
 }
@@ -154,7 +154,7 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes WindowsGuiIo {
+{
     let answer: i32 = WindowsGuiIo::destroy_window(window);
     answer != 0
 }
@@ -166,7 +166,7 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes WindowsGuiIo {
+{
     let answer: i32 = WindowsGuiIo::peek_message(message, 0, 0, 0, 1);
     transition answer != 0 { true -> dispatch(message), _ -> (false) }
     machine dispatch(message: @|gui|::WindowsMessage) -> bool {
@@ -183,7 +183,7 @@ reaches
         |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite +
         |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
         |authority|::FilesystemNamespaceMutation
-invokes WindowsGuiIo {
+{
     WindowsGuiIo::get_dc(window)
 }
 
@@ -192,13 +192,13 @@ reaches
         |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite +
         |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
         |authority|::FilesystemNamespaceMutation
-invokes WindowsGuiIo {
+{
     WindowsGuiIo::release_dc(window, device)
 }
 
 machine windows_gui_native_client_rectangle(window: u64, rectangle: @mutable |gui|::WindowsRectangle) -> i32
 reaches |presentation|::WindowManagement
-invokes WindowsGuiIo {
+{
     WindowsGuiIo::client_rectangle(window, rectangle)
 }
 
@@ -207,7 +207,7 @@ reaches
             |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite +
             |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
             |authority|::FilesystemNamespaceMutation
-invokes WindowsGuiIo {
+{
     WindowsGuiIo::stretch_dibits(device, destination_x, destination_y, destination_width, destination_height, source_x, source_y, source_width, source_height, pixels, info, usage, raster_operation)
 }
 
@@ -219,7 +219,7 @@ reaches
     |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation +
     |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput +
     |process|::StandardOutput + |process_exit|::ProcessExit
-invokes WindowsGuiIo {
+{
     let mutable rectangle: |gui|::WindowsRectangle = |gui|::WindowsRectangle { left: 0, top: 0, right: width, bottom: height };
     let adjusted: i32 = WindowsGuiIo::adjust_rectangle(@mutable rectangle, style, 0, 0);
     let outer_width: i64 = (rectangle.right as i64) - (rectangle.left as i64);
