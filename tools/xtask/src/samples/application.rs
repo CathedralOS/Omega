@@ -350,7 +350,7 @@ fn run_artifact(
     } else {
         "other"
     };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
     let unit_return_excluded = report.lines().any(|line| line == "unit-return-excluded");
     let termination = match explicit_exit {
         Some(process_exit::ExitEvidence::Explicit(code)) => format!("explicit-exit\t{code}"),
@@ -362,6 +362,10 @@ fn run_artifact(
         }
         #[cfg(target_os = "macos")]
         Some(process_exit::ExitEvidence::SignedZero) => String::from("signed-zero"),
+        #[cfg(target_os = "windows")]
+        None if unit_return_excluded && admission != "excluded" && status.code() == Some(0) => {
+            String::from("explicit-exit\t0")
+        }
         None => termination.replace(' ', "\t"),
     };
     fs::create_dir(directory)
