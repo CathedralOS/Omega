@@ -551,6 +551,28 @@ pub enum TypingRefusalKind {
     RuntimeCallableInvalid,
     /// Two declarations bound the same fixed operator token for the same owner and operand shape.
     DuplicateOperatorBinding,
+    /// An indexed domain argument had an ineligible binder, invalid substitution, non-const expression, or mismatched declaration value.
+    DomainIndexArgumentInvalid,
+    /// An indexed domain const argument had a different canonical type than its declared parameter.
+    DomainIndexTypeMismatch,
+    /// An indexed domain const argument did not resolve to any declaration.
+    DomainIndexUnresolved,
+    /// A sealed compiler primitive lacked exact declaration custody or drifted from its required signature or contract.
+    SealedCompilerPrimitiveInvalid,
+    /// A compiler-owned native binding locator vocabulary, carrier shape, or byte-width application failed validation.
+    NativeLocatorInvalid,
+    /// A prepared service catalog or provider inventory was queried against another source snapshot or dependency scope.
+    ServiceCatalogOwnerMismatch,
+    /// A prepared service catalog had duplicate, conflicting, missing, or unowned service schemas or unpublished trust declarations.
+    ServiceCatalogInvalid,
+    /// An admitted declaration lacked an exact normalized declaration identity.
+    ServiceDeclarationIdentityInvalid,
+    /// Projecting a boundary service contract or checking its ordered source correspondence failed.
+    ServiceProjectionInvalid,
+    /// A boundary trait's `Calling<Policy>` relationship, policy arguments, or applied signatures failed validation.
+    BoundaryCallingPolicyInvalid,
+    /// A sealed placement lifecycle, placed accessor primitive, scalar accessor declaration, or access-field projection failed validation.
+    AccessViewInvalid,
 }
 
 impl TypingRefusalKind {
@@ -644,6 +666,19 @@ impl TypingRefusalKind {
             Self::CollectionMemberNotFound => "typing:collection_member_not_found",
             Self::RuntimeCallableInvalid => "typing:runtime_callable_invalid",
             Self::DuplicateOperatorBinding => "typing:duplicate_operator_binding",
+            Self::DomainIndexArgumentInvalid => "typing:domain_index_argument_invalid",
+            Self::DomainIndexTypeMismatch => "typing:domain_index_type_mismatch",
+            Self::DomainIndexUnresolved => "typing:domain_index_unresolved",
+            Self::SealedCompilerPrimitiveInvalid => "typing:sealed_compiler_primitive_invalid",
+            Self::NativeLocatorInvalid => "typing:native_locator_invalid",
+            Self::ServiceCatalogOwnerMismatch => "typing:service_catalog_owner_mismatch",
+            Self::ServiceCatalogInvalid => "typing:service_catalog_invalid",
+            Self::ServiceDeclarationIdentityInvalid => {
+                "typing:service_declaration_identity_invalid"
+            }
+            Self::ServiceProjectionInvalid => "typing:service_projection_invalid",
+            Self::BoundaryCallingPolicyInvalid => "typing:boundary_calling_policy_invalid",
+            Self::AccessViewInvalid => "typing:access_view_invalid",
         }
     }
 }
@@ -906,7 +941,7 @@ pub enum PublicationRefusalKind {
     TargetProviderValidationFailed,
     /// A canonical float operation had no realization on the selected target.
     UnsupportedTargetNumericOperation,
-    /// Source publication was queried out of lifecycle order or without an accepted roster.
+    /// Source publication or roster preparation was queried out of lifecycle order or without an accepted roster.
     PublicationLifecycleViolation,
     /// Producing or admitting the portable Psi artifact failed.
     PortableArtifactPublicationFailed,
@@ -926,6 +961,10 @@ pub enum PublicationRefusalKind {
     RequirementCallRecordSchemaChanged,
     /// A requirement call changed its retained implementation operand, supplier, or parameter selection.
     RequirementCallOperandChanged,
+    /// A locked root Build attempted to grant a dependency's claims through its own source.
+    LockedRootGrantInvalid,
+    /// A published target program lacked a unique checked service, method, or nominal declaration identity.
+    RuntimePermissionDeclarationInvalid,
 }
 
 impl PublicationRefusalKind {
@@ -969,6 +1008,10 @@ impl PublicationRefusalKind {
                 "publication:requirement_call_record_schema_changed"
             }
             Self::RequirementCallOperandChanged => "publication:requirement_call_operand_changed",
+            Self::LockedRootGrantInvalid => "publication:locked_root_grant_invalid",
+            Self::RuntimePermissionDeclarationInvalid => {
+                "publication:runtime_permission_declaration_invalid"
+            }
         }
     }
 }

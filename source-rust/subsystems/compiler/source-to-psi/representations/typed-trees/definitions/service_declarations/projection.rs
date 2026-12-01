@@ -130,7 +130,7 @@ pub(crate) mod applied_receivers {
 pub(crate) mod correspondence {
     use super::{ProjectedServiceSurface, ProviderSchemaDeclaration};
     use crate::source_state::TypedTrees;
-    use diagnostics::Diagnostic;
+    use diagnostics::{Diagnostic, TypingRefusalKind};
 
     type SourceKey = (symbols::SymbolHandle, symbols::SymbolHandle);
     // Include generations in source order: reusing a slot does not reuse
@@ -230,9 +230,10 @@ pub(crate) mod correspondence {
         projection: &ProjectedServiceSurface,
     ) -> Result<(), Diagnostic> {
         if projection.declaration.methods.len() != projection.requirements.len() {
-            return Err(Diagnostic::error(
-                "service row lost its ordered source correspondence",
-            ));
+            return Err(
+                Diagnostic::error("service row lost its ordered source correspondence")
+                    .with_refusal_kind(TypingRefusalKind::ServiceProjectionInvalid),
+            );
         }
         if !matches!(
             projection.schema,
@@ -253,14 +254,16 @@ pub(crate) mod correspondence {
                 .iter()
                 .filter(|declaration| declaration.symbol == symbol);
             let Some(declaration) = matches.next() else {
-                return Err(Diagnostic::error(
-                    "service inheritance has no exact declaration",
-                ));
+                return Err(
+                    Diagnostic::error("service inheritance has no exact declaration")
+                        .with_refusal_kind(TypingRefusalKind::ServiceProjectionInvalid),
+                );
             };
             if matches.next().is_some() {
-                return Err(Diagnostic::error(
-                    "service inheritance has ambiguous declarations",
-                ));
+                return Err(
+                    Diagnostic::error("service inheritance has ambiguous declarations")
+                        .with_refusal_kind(TypingRefusalKind::ServiceProjectionInvalid),
+                );
             }
             declarations.push(declaration);
             pending.extend(
@@ -294,11 +297,13 @@ pub(crate) mod correspondence {
                     .trait_definition_by_symbol(source.declaring_trait)
                     .ok_or_else(|| {
                         Diagnostic::error("service row lost its exact declaring trait")
+                            .with_refusal_kind(TypingRefusalKind::ServiceProjectionInvalid)
                     })?;
                 let signature = program
                     .trait_machine_signature_by_symbol(owner, source.symbol)
                     .ok_or_else(|| {
                         Diagnostic::error("service row lost its exact declared requirement")
+                            .with_refusal_kind(TypingRefusalKind::ServiceProjectionInvalid)
                     })?;
                 program.trait_requirement_callable_identity(owner, signature)
             };
@@ -326,7 +331,8 @@ pub(crate) mod correspondence {
             if !is_exact {
                 return Err(Diagnostic::error(
                     "service row has no unique exact inherited requirement",
-                ));
+                )
+                .with_refusal_kind(TypingRefusalKind::ServiceProjectionInvalid));
             }
         }
         Ok(())
@@ -385,7 +391,8 @@ pub(super) fn projection_failure(
     let path = program.symbols.display_path(symbol, "::");
     let diagnostic = diagnostics::Diagnostic::error(format!(
         "cannot read service contract for `{path}`: {reason}"
-    ));
+    ))
+    .with_refusal_kind(diagnostics::TypingRefusalKind::ServiceProjectionInvalid);
     if let Some(span) = program.symbols.symbol_provenance_source_span(symbol) {
         diagnostic.with_source_span(span)
     } else {

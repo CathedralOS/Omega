@@ -25,7 +25,9 @@ impl TypedTrees {
     pub fn check_build_provider_declarations(&self) -> Result<(), diagnostics::Diagnostic> {
         for (request, owner) in self.expression_table.build_provider_readiness_calls() {
             let refuse = |why: &str| {
-                diagnostics::Diagnostic::error(why).with_source_span(request.backing.source_span)
+                diagnostics::Diagnostic::error(why)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::BuildSelectionInvalid)
+                    .with_source_span(request.backing.source_span)
             };
             let backing = self
                 .build_provider_backing(&request.backing)

@@ -9,8 +9,12 @@ use crate::source_state::types::{
     FixedArrayLength, PrimitiveType, TypeReferenceHandle, TypeReferenceNode,
 };
 use application_identity::const_value::DecodedCanonicalConstValue;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolHandle;
+
+fn locator_error(message: impl Into<String>) -> Vec<Diagnostic> {
+    vec![Diagnostic::error(message).with_refusal_kind(TypingRefusalKind::NativeLocatorInvalid)]
+}
 
 #[derive(Debug, Clone, Copy)]
 pub struct NativeLocatorVocabulary {
@@ -47,9 +51,9 @@ pub fn vocabulary(
     let bindings = exact("ForeignBinding");
     let imports = exact("DllImport");
     let ([binding], [dll_import]) = (bindings.as_slice(), imports.as_slice()) else {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "native locator requires the unique compiler-owned ForeignBinding and DllImport vocabulary",
-        )]);
+        ));
     };
     let binding_parameters = exact_width_parameters(typed, binding)?;
     let import_parameters = exact_width_parameters(typed, dll_import)?;
@@ -65,14 +69,13 @@ pub fn application_widths(
     typed: &TypedTrees,
     reference: TypeReferenceHandle,
 ) -> Result<[u64; 3], Vec<Diagnostic>> {
-    let application =
-        binding_application(typed, reference).map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let application = binding_application(typed, reference).map_err(locator_error)?;
     let TypeReferenceNode::Generic { base_symbol, .. } =
         typed.type_reference_table.type_reference(application)
     else {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "native locator lost its exact generic origin",
-        )]);
+        ));
     };
     let binding = exact_vocabulary(
         typed,
@@ -94,9 +97,7 @@ pub fn application_widths(
             }
         })
         .ok_or_else(|| {
-            vec![Diagnostic::error(
-                "compiler-owned ForeignBinding lost its exact DllImport payload",
-            )]
+            locator_error("compiler-owned ForeignBinding lost its exact DllImport payload")
         })?;
     let import = exact_vocabulary(
         typed,
@@ -107,8 +108,7 @@ pub fn application_widths(
     let import_parameters = exact_width_parameters(typed, import)?;
     validate_dll_import_shape(typed, import, import_parameters)?;
     validate_binding_shape(typed, binding, parameters, import.symbol)?;
-    binding_widths(typed, binding.symbol, reference)
-        .map_err(|message| vec![Diagnostic::error(message)])
+    binding_widths(typed, binding.symbol, reference).map_err(locator_error)
 }
 
 fn exact_vocabulary(
@@ -128,9 +128,9 @@ fn exact_vocabulary(
     let definition = typed
         .unique_data_definition_by_symbol(symbol)
         .ok_or_else(|| {
-            vec![Diagnostic::error(format!(
+            locator_error(format!(
                 "native binding lost the exact `{name}` template declaration"
-            ))]
+            ))
         })?;
     let admitted = typed.symbols.core_vocabulary(symbol)
         == Some(language_core::core_vocabulary::CoreVocabulary::ExternalBinding(vocabulary))
@@ -138,9 +138,9 @@ fn exact_vocabulary(
         && definition.is_public
         && definition.supply_mode == language_core::DataSupplyMode::CheckedShape;
     if !admitted {
-        return Err(vec![Diagnostic::error(format!(
+        return Err(locator_error(format!(
             "native binding requires the exact compiler-owned `{name}` declaration"
-        ))]);
+        )));
     }
     Ok(definition)
 }
@@ -165,27 +165,27 @@ fn exact_width_parameters(
 ) -> Result<[SymbolHandle; 3], Vec<Diagnostic>> {
     let parameters = typed.data_type_parameters(definition);
     if parameters.len() != 3 {
-        return Err(vec![Diagnostic::error(format!(
+        return Err(locator_error(format!(
             "compiler-owned `{}` must retain exactly three width parameters",
             definition.name
-        ))]);
+        )));
     }
     let names = ["ObjectLength", "SymbolLength", "VersionLength"];
     let mut symbols = [SymbolHandle::invalid(); 3];
     for (index, (parameter, expected_name)) in parameters.iter().zip(names).enumerate() {
         let TypeParameterKind::Const { type_reference } = parameter.kind else {
-            return Err(vec![Diagnostic::error(format!(
+            return Err(locator_error(format!(
                 "compiler-owned `{}` parameter `{expected_name}` must remain const u64",
                 definition.name
-            ))]);
+            )));
         };
         if parameter.name.as_str() != expected_name
             || typed.primitive_type_reference(type_reference) != Some(PrimitiveType::U64)
         {
-            return Err(vec![Diagnostic::error(format!(
+            return Err(locator_error(format!(
                 "compiler-owned `{}` parameter `{expected_name}` drifted from const u64",
                 definition.name
-            ))]);
+            )));
         }
         symbols[index] = parameter.symbol;
     }
@@ -205,15 +205,13 @@ fn validate_dll_import_shape(
         ("MachODylibSymbol", &["install_name", "symbol"][..]),
     ];
     if members.len() != expected.len() {
-        return Err(vec![Diagnostic::error(
-            "compiler-owned DllImport case set drifted",
-        )]);
+        return Err(locator_error("compiler-owned DllImport case set drifted"));
     }
     for (index, (member, (variant_name, field_names))) in members.iter().zip(expected).enumerate() {
         let Some(variant) = member.as_variant() else {
-            return Err(vec![Diagnostic::error(
+            return Err(locator_error(
                 "compiler-owned DllImport must remain a closed case sum",
-            )]);
+            ));
         };
         let fields = typed.data_payload_fields(variant);
         if variant.name.as_str() != variant_name
@@ -223,9 +221,9 @@ fn validate_dll_import_shape(
                 .zip(field_names)
                 .any(|(field, name)| field.name.as_str() != *name)
         {
-            return Err(vec![Diagnostic::error(format!(
+            return Err(locator_error(format!(
                 "compiler-owned DllImport::{variant_name} shape drifted"
-            ))]);
+            )));
         }
         match index {
             0 => {
@@ -239,9 +237,9 @@ fn validate_dll_import_shape(
                         numerics::integer_carrier::FixedInteger::unsigned(16),
                     ))
                 {
-                    return Err(vec![Diagnostic::error(
+                    return Err(locator_error(
                         "compiler-owned PeByOrdinal ordinal must remain u16",
-                    )]);
+                    ));
                 }
             }
             2 => {
@@ -272,19 +270,19 @@ fn validate_binding_shape(
         ],
     ) = typed.data_members(definition).as_array()
     else {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "compiler-owned Binding must retain the exact DllImport and Syscall cases",
-        )]);
+        ));
     };
     let Some([field]) = typed.data_payload_fields(import_variant).as_array() else {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "compiler-owned ForeignBinding::DllImport payload drifted",
-        )]);
+        ));
     };
     if import_variant.name.as_str() != "DllImport" || field.name.as_str() != "import" {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "compiler-owned ForeignBinding::DllImport names drifted",
-        )]);
+        ));
     }
     let TypeReferenceNode::Generic {
         base_symbol,
@@ -294,17 +292,17 @@ fn validate_binding_shape(
         .type_reference_table
         .type_reference(field.type_reference)
     else {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "compiler-owned Binding payload must remain an exact DllImport application",
-        )]);
+        ));
     };
     let arguments = typed
         .type_reference_table
         .type_reference_handles(*arguments);
     if *base_symbol != dll_import || arguments.len() != 3 {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "compiler-owned Binding payload generic identity drifted",
-        )]);
+        ));
     }
     for (argument, expected) in arguments.iter().zip(widths) {
         let Some(symbol) = typed
@@ -312,28 +310,28 @@ fn validate_binding_shape(
             .type_reference(*argument)
             .as_named_symbol()
         else {
-            return Err(vec![Diagnostic::error(
+            return Err(locator_error(
                 "compiler-owned Binding widths must pass through exact const binders",
-            )]);
+            ));
         };
         if symbol != expected {
-            return Err(vec![Diagnostic::error(
+            return Err(locator_error(
                 "compiler-owned Binding width binder identity drifted",
-            )]);
+            ));
         }
     }
     let Some([number]) = typed.data_payload_fields(syscall_variant).as_array() else {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "compiler-owned ForeignBinding::Syscall payload drifted",
-        )]);
+        ));
     };
     if syscall_variant.name.as_str() != "Syscall"
         || number.name.as_str() != "number"
         || typed.primitive_type_reference(number.type_reference) != Some(PrimitiveType::U64)
     {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "compiler-owned ForeignBinding::Syscall must retain one u64 `number` field",
-        )]);
+        ));
     }
     Ok(())
 }
@@ -348,15 +346,15 @@ fn require_fixed_bytes(
         length: FixedArrayLength::ConstParameter { symbol, .. },
     } = typed.type_reference_table.type_reference(reference)
     else {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "compiler-owned foreign coordinate must remain a const-sized byte array",
-        )]);
+        ));
     };
     if *symbol != width || typed.primitive_type_reference(*element_type) != Some(PrimitiveType::U8)
     {
-        return Err(vec![Diagnostic::error(
+        return Err(locator_error(
             "compiler-owned foreign coordinate width or element type drifted",
-        )]);
+        ));
     }
     Ok(())
 }

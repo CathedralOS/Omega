@@ -488,7 +488,7 @@ pub mod calling_applications {
     };
     use crate::source_state::types::TypeReferenceHandle;
     use arena::{Arena, Handle, HandleSpan};
-    use diagnostics::Diagnostic;
+    use diagnostics::{Diagnostic, TypingRefusalKind};
     use symbols::SymbolHandle;
 
     pub struct PreparedCallingRequest {
@@ -579,19 +579,29 @@ pub mod calling_applications {
                 let span = relationship.source_span;
                 let instances = (|| {
                     if relationships.len() != 1 {
-                        return Err(vec![Diagnostic::error(format!(
-                    "boundary trait `{}` selects {} Calling<Policy> policies; exactly one concrete policy may define a boundary contract",
-                    boundary.name, relationships.len(),
-                )).with_source_span(span)]);
+                        return Err(vec![
+                            Diagnostic::error(format!(
+                                "boundary trait `{}` selects {} Calling<Policy> policies; exactly one concrete policy may define a boundary contract",
+                                boundary.name,
+                                relationships.len(),
+                            ))
+                            .with_refusal_kind(TypingRefusalKind::BoundaryCallingPolicyInvalid)
+                            .with_source_span(span),
+                        ]);
                     }
                     let arguments = typed
                         .type_reference_table
                         .type_reference_handles(relationship.arguments);
                     if arguments.len() != 1 {
-                        return Err(vec![Diagnostic::error(format!(
-                    "boundary trait `{}` has a Calling relationship with {} policy arguments; expected one",
-                    boundary.name, arguments.len(),
-                )).with_source_span(span)]);
+                        return Err(vec![
+                            Diagnostic::error(format!(
+                                "boundary trait `{}` has a Calling relationship with {} policy arguments; expected one",
+                                boundary.name,
+                                arguments.len(),
+                            ))
+                            .with_refusal_kind(TypingRefusalKind::BoundaryCallingPolicyInvalid)
+                            .with_source_span(span),
+                        ]);
                     }
                     let Some((calling, policy)) = vocabularies
                         .iter()
@@ -600,6 +610,7 @@ pub mod calling_applications {
                     else {
                         return Err(vec![
                             Diagnostic::error("calling relationship lost its exact vocabulary")
+                                .with_refusal_kind(TypingRefusalKind::BoundaryCallingPolicyInvalid)
                                 .with_source_span(span),
                         ]);
                     };
@@ -610,6 +621,7 @@ pub mod calling_applications {
                                     "boundary trait `{}` cannot evaluate Calling<Policy>: {reason}",
                                     boundary.name
                                 ))
+                                .with_refusal_kind(TypingRefusalKind::BoundaryCallingPolicyInvalid)
                                 .with_source_span(span),
                             ]
                         })?;
@@ -631,7 +643,15 @@ pub mod calling_applications {
                             instance.argument_owner,
                             &mut signatures,
                         )
-                        .map_err(|reason| vec![Diagnostic::error(reason).with_source_span(span)])?;
+                        .map_err(|reason| {
+                            vec![
+                                Diagnostic::error(reason)
+                                    .with_refusal_kind(
+                                        TypingRefusalKind::BoundaryCallingPolicyInvalid,
+                                    )
+                                    .with_source_span(span),
+                            ]
+                        })?;
                         let signatures = signatures
                             .into_iter()
                             .map(|signature| {

@@ -2,7 +2,7 @@
 
 use crate::{PublishedPsi, source_state};
 use checked_program_to_psi::PublishedTargetProviders;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, PublicationRefusalKind};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -61,9 +61,12 @@ impl RuntimeServiceDeclaration {
             .iter()
             .filter(|method| method.callable == callable);
         let (Some(method), None) = (methods.next(), methods.next()) else {
-            return Err(vec![Diagnostic::error(format!(
-                "no unique checked method `{callable}` on `{declaration_path}`"
-            ))]);
+            return Err(vec![
+                Diagnostic::error(format!(
+                    "no unique checked method `{callable}` on `{declaration_path}`"
+                ))
+                .with_refusal_kind(PublicationRefusalKind::RuntimePermissionDeclarationInvalid),
+            ]);
         };
         method.identity.as_ref().map_err(Clone::clone)
     }
@@ -95,9 +98,14 @@ impl RuntimePermissionDeclarations {
         let mut nominal =
             |symbol: symbols::SymbolHandle| -> Result<RuntimeNominalIdentity, Vec<Diagnostic>> {
                 let unavailable = |reason: &str| {
-                    vec![Diagnostic::error(format!(
-                        "cannot identify the accepted declaration: {reason}"
-                    ))]
+                    vec![
+                        Diagnostic::error(format!(
+                            "cannot identify the accepted declaration: {reason}"
+                        ))
+                        .with_refusal_kind(
+                            PublicationRefusalKind::RuntimePermissionDeclarationInvalid,
+                        ),
+                    ]
                 };
                 let symbols = &source.symbols;
                 if !symbols.symbols().nodes().is_valid(symbol) {
@@ -184,10 +192,13 @@ impl RuntimePermissionDeclarations {
             if *selecting_package != Some(root)
                 || grant.subject_package.is_some_and(|package| package != root)
             {
-                return Err(vec![Diagnostic::error(
-                    "a locked root Build cannot grant a dependency's claims through its own source",
-                )
-                .with_source_span(grant.source_span)]);
+                return Err(vec![
+                    Diagnostic::error(
+                        "a locked root Build cannot grant a dependency's claims through its own source",
+                    )
+                    .with_refusal_kind(PublicationRefusalKind::LockedRootGrantInvalid)
+                    .with_source_span(grant.source_span),
+                ]);
             }
         }
         Ok(&self.root_grants)
@@ -209,9 +220,12 @@ impl RuntimePermissionDeclarations {
         });
         match (services.next(), services.next()) {
             (Some(service), None) => Ok(service),
-            _ => Err(vec![Diagnostic::error(format!(
-                "no unique checked Product service declaration for `{declaration_path}`"
-            ))]),
+            _ => Err(vec![
+                Diagnostic::error(format!(
+                    "no unique checked Product service declaration for `{declaration_path}`"
+                ))
+                .with_refusal_kind(PublicationRefusalKind::RuntimePermissionDeclarationInvalid),
+            ]),
         }
     }
 }
@@ -287,7 +301,14 @@ mod tests {
         };
 
         assert_eq!(declarations.root_provider_grants(root).unwrap().len(), 1);
-        assert!(declarations.root_provider_grants(other).is_err());
+        let grant_refusal = declarations.root_provider_grants(other).unwrap_err();
+        assert_eq!(
+            grant_refusal[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Publication(
+                PublicationRefusalKind::LockedRootGrantInvalid
+            ))
+        );
+        assert_eq!(grant_refusal[0].source_span, Some(Default::default()));
 
         let service = declarations
             .service_declaration("pkg::Service", root, false)
@@ -299,15 +320,23 @@ mod tests {
                 .unwrap(),
             &method_identity
         );
-        assert!(
-            service
-                .requirement_identity("missing", "pkg::Service")
-                .is_err()
+        let missing_method = service
+            .requirement_identity("missing", "pkg::Service")
+            .unwrap_err();
+        assert_eq!(
+            missing_method[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Publication(
+                PublicationRefusalKind::RuntimePermissionDeclarationInvalid
+            ))
         );
-        assert!(
-            declarations
-                .service_declaration("pkg::Service", other, false)
-                .is_err()
+        let missing_service = declarations
+            .service_declaration("pkg::Service", other, false)
+            .unwrap_err();
+        assert_eq!(
+            missing_service[0].refusal_kind,
+            Some(diagnostics::RefusalKind::Publication(
+                PublicationRefusalKind::RuntimePermissionDeclarationInvalid
+            ))
         );
     }
 }

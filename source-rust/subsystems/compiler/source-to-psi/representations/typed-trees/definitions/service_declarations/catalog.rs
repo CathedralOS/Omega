@@ -6,7 +6,7 @@ use crate::source_state::trait_definition::AppliedTraitScope;
 use crate::source_state::type_identity::TypeIdentityId;
 use crate::source_state::types::TypeReferenceHandle;
 use arena::{Arena, Handle, HandleSpan};
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use semantic_vocabulary::PackageKeyIdentity;
 use service_surface::ServiceSurface;
 use std::sync::Arc;
@@ -309,7 +309,8 @@ impl PreparedServiceCatalog {
         {
             return Err(Diagnostic::error(
                 "service catalog belongs to another source snapshot or dependency purpose",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::ServiceCatalogOwnerMismatch));
         }
         Ok(ServiceCatalog {
             context,
@@ -393,9 +394,10 @@ impl<'catalog> ServiceCatalog<'catalog> {
             .collect::<Vec<_>>();
         wanted.sort_unstable_by(|left, right| left.0.cmp(&right.0));
         if wanted.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(Diagnostic::error(
-                "service namespace repeats an exact schema application",
-            ));
+            return Err(
+                Diagnostic::error("service namespace repeats an exact schema application")
+                    .with_refusal_kind(TypingRefusalKind::ServiceCatalogInvalid),
+            );
         }
         let mut retained = vec![None::<RetainedServiceSurface>; applications.len()];
         for (handle, record) in self.catalog.records.iter() {
@@ -422,7 +424,8 @@ impl<'catalog> ServiceCatalog<'catalog> {
                 {
                     return Err(Diagnostic::error(
                         "service application has conflicting complete source schemas",
-                    ));
+                    )
+                    .with_refusal_kind(TypingRefusalKind::ServiceCatalogInvalid));
                 }
             } else {
                 retained[selected] = Some(RetainedServiceSurface {
@@ -433,6 +436,7 @@ impl<'catalog> ServiceCatalog<'catalog> {
         }
         retained.into_iter().map(|surface| surface.ok_or_else(|| {
             Diagnostic::error("service namespace has no complete prepared schema for its exact application")
+                .with_refusal_kind(TypingRefusalKind::ServiceCatalogInvalid)
         })).collect()
     }
 
@@ -471,6 +475,7 @@ impl PreparedServiceCatalog {
                 .cloned()
                 .unwrap_or_else(|| {
                     Diagnostic::error("retained service declaration lost its prepared surface")
+                        .with_refusal_kind(TypingRefusalKind::ServiceCatalogInvalid)
                 })
         })
     }
@@ -649,4 +654,5 @@ pub fn exact_identity(
 
 fn missing_declaration_owner() -> Diagnostic {
     Diagnostic::error("service declaration has no exact package or toolchain owner")
+        .with_refusal_kind(TypingRefusalKind::ServiceCatalogInvalid)
 }

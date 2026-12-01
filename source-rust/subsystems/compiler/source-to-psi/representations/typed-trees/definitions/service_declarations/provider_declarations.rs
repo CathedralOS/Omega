@@ -2,7 +2,7 @@ pub use super::inventory_records::{
     AcceptedContractDeclaration, AcceptedMachineDeclaration, AcceptedTemplateDeclaration,
     SelectedTargetMachineOrigin, TrustDeclarationCardinality, TrustDeclarations,
 };
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use std::sync::{Arc, OnceLock};
 
 pub(crate) mod context {
@@ -102,7 +102,8 @@ impl<Owner: AsRef<crate::source_state::TypedTrees>> PreparedProviderInventory<Ow
         if !std::ptr::eq(self.owner.as_ref(), owner) {
             return Err(Diagnostic::error(
                 "provider declarations belong to another source program",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::ServiceCatalogOwnerMismatch));
         }
         Ok(())
     }
@@ -111,7 +112,10 @@ impl<Owner: AsRef<crate::source_state::TypedTrees>> PreparedProviderInventory<Ow
     pub fn published_trust_declarations(&self) -> Result<&TrustDeclarations, Diagnostic> {
         self.trust
             .get()
-            .ok_or_else(|| Diagnostic::error("root grants have no published source declarations"))?
+            .ok_or_else(|| {
+                Diagnostic::error("root grants have no published source declarations")
+                    .with_refusal_kind(TypingRefusalKind::ServiceCatalogInvalid)
+            })?
             .as_ref()
             .map_err(Clone::clone)
     }
@@ -138,6 +142,9 @@ impl<Owner: AsRef<crate::source_state::TypedTrees>> PreparedProviderInventory<Ow
                                     "admitted machine `{}` has no exact declaration identity: {reason}",
                                     machine.name,
                                 ))
+                                .with_refusal_kind(
+                                    TypingRefusalKind::ServiceDeclarationIdentityInvalid,
+                                )
                             })?;
                         Ok(AcceptedMachineDeclaration {
                             machine: machine.symbol,
@@ -198,8 +205,18 @@ mod inventory_tests {
         assert!(Arc::ptr_eq(inventory.program(), &owner));
         assert!(inventory.services_for(&owner).is_ok());
         assert!(inventory.origins_for(&owner).is_ok());
-        assert!(inventory.services_for(&other).is_err());
-        assert!(inventory.origins_for(&other).is_err());
+        assert_eq!(
+            inventory.services_for(&other).err().unwrap().refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::ServiceCatalogOwnerMismatch
+            ))
+        );
+        assert_eq!(
+            inventory.origins_for(&other).err().unwrap().refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::ServiceCatalogOwnerMismatch
+            ))
+        );
         assert_eq!(
             inventory
                 .services_for(&owner)
@@ -208,13 +225,18 @@ mod inventory_tests {
             &issued,
         );
         let catalog = inventory.retained_service_catalog();
-        assert!(
+        assert_eq!(
             catalog
                 .bind(super::ProviderPlanningContext::new(
                     owner.as_ref().as_ref(),
                     source_provenance::DependencyScope::Build,
                 ))
-                .is_err()
+                .err()
+                .unwrap()
+                .refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::ServiceCatalogOwnerMismatch
+            ))
         );
     }
 
@@ -226,7 +248,15 @@ mod inventory_tests {
             &inventory.retained_service_catalog(),
             &inventory.retained_service_catalog()
         ));
-        assert!(inventory.published_trust_declarations().is_err());
+        assert_eq!(
+            inventory
+                .published_trust_declarations()
+                .unwrap_err()
+                .refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::ServiceCatalogInvalid
+            ))
+        );
         let trust = inventory.trust_declarations().unwrap();
         assert!(std::ptr::eq(
             trust,
@@ -262,7 +292,12 @@ mod inventory_tests {
         let inventory =
             PreparedProviderInventory::new(Arc::new(FrozenTypedTrees::from(typed)), &[]);
         let error = inventory.trust_declarations().unwrap_err();
-        assert!(error.message.contains("has no exact declaration identity"));
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::ServiceDeclarationIdentityInvalid
+            ))
+        );
         assert!(error.message.contains("First"));
     }
 }

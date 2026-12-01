@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use build_model::receipts::NativeBindingMaterialization;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, PublicationRefusalKind};
 use psi_provider_selections::logical_reach::ClosedLogicalProviderReach;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_codec::{CanonicalTerminalArtifact, TerminalArtifactIdentity};
@@ -85,9 +85,12 @@ impl PublishedTargetProviders {
         target: &str,
     ) -> Result<SourceProviderDemand, Vec<Diagnostic>> {
         if self.manifest != artifact.manifest().identity() || self.target != target {
-            return Err(vec![Diagnostic::error(
-                "source provider publication names a different program or deployment target",
-            )]);
+            return Err(vec![
+                Diagnostic::error(
+                    "source provider publication names a different program or deployment target",
+                )
+                .with_refusal_kind(PublicationRefusalKind::ForeignProviderDemand),
+            ]);
         }
         Ok(self.demand)
     }
@@ -143,8 +146,10 @@ mod tests {
         for (artifact, deployment) in [(&other, target), (&reopened, "windows_x86_64")] {
             let refusal = publish().receive(artifact, deployment).err().unwrap();
             assert_eq!(
-                refusal[0].message,
-                "source provider publication names a different program or deployment target"
+                refusal[0].refusal_kind,
+                Some(diagnostics::RefusalKind::Publication(
+                    PublicationRefusalKind::ForeignProviderDemand
+                ))
             );
         }
     }

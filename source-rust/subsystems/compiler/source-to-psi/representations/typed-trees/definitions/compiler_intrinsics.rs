@@ -14,7 +14,7 @@ use crate::source_state::type_identity::identity_context::{
 };
 use crate::source_state::type_identity::{LifetimeParameterIdentity, NormalizedTypeIdentity};
 use application_identity::type_identity::vocabulary::Spelled;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use language_core::sealed_intrinsics::{
     CollectionPrimitive, CompilerPrimitive, NativeBorrow, PackedIntegerPrimitive, SealedIntrinsic,
 };
@@ -39,9 +39,10 @@ impl TypedTrees {
             return if machine.supply_mode
                 == source_declarations::MachineSupplyMode::CompilerProvided
             {
-                Err(Diagnostic::error(
-                    "compiler primitive has no exact sealed declaration custody",
-                ))
+                Err(
+                    Diagnostic::error("compiler primitive has no exact sealed declaration custody")
+                        .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid),
+                )
             } else {
                 Ok(None)
             };
@@ -51,35 +52,40 @@ impl TypedTrees {
         {
             return Err(Diagnostic::error(
                 "sealed compiler primitive has a different supply mode or an authored body",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
         if matches!(operation, CompilerPrimitive::ByteObservation(_))
             && !byte_observation_header(self, machine)
         {
             return Err(Diagnostic::error(
                 "sealed byte observation differs from its complete pure shared-byte declaration",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
         if let CompilerPrimitive::PackedInteger(primitive) = operation
             && !packed_integer_header(self, machine, primitive)
         {
             return Err(Diagnostic::error(
                 "sealed packed arithmetic differs from its array, immediate or effect contract",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
         if let CompilerPrimitive::NativeBorrow(borrow) = operation
             && !native_borrow_header(self, machine, borrow)
         {
             return Err(Diagnostic::error(
                 "sealed native borrow differs from its generic reference or unsafe reach contract",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
         if let CompilerPrimitive::Collection(primitive) = operation
             && !collection_primitive_header(self, machine, primitive)
         {
             return Err(Diagnostic::error(
                 "sealed collection operation differs from its generic signature, lifetime or contract",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
         normalized_schema(
             self,
@@ -89,6 +95,7 @@ impl TypedTrees {
         .map(|schema| Some((operation, schema)))
         .ok_or_else(|| {
             Diagnostic::error("no product route yet: complete compiler primitive signature schema")
+                .with_refusal_kind(TypingRefusalKind::NoProductRoute)
         })
     }
 }
@@ -1835,11 +1842,15 @@ mod tests {
     fn a_complete_header_does_not_grant_catalog_custody() {
         let fixture = Fixture::ordinary();
         assert!(fixture.text().is_some());
-        assert!(
-            fixture
-                .program
-                .compiler_primitive_schema(fixture.program.machines()[0].symbol)
-                .is_err()
+        let refusal = fixture
+            .program
+            .compiler_primitive_schema(fixture.program.machines()[0].symbol)
+            .unwrap_err();
+        assert_eq!(
+            refusal.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                TypingRefusalKind::SealedCompilerPrimitiveInvalid
+            ))
         );
     }
 }

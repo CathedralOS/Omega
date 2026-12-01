@@ -4,7 +4,7 @@ use crate::source_state::type_identity::{IndexIdentityArgument, normalized_index
 use crate::source_state::types::TypeReferenceHandle;
 use crate::source_state::types::TypeReferenceNode::Named;
 use arena::HandleSpan;
-use diagnostics::Diagnostic;
+use diagnostics::{Diagnostic, TypingRefusalKind};
 use symbols::SymbolHandle;
 
 /// The policy a domain selects with `access Policy`
@@ -312,7 +312,8 @@ pub fn indexed_domain_instance_name_with_substitutions(
     if parameters.len() != arguments.len() {
         return Err(Diagnostic::error(
             "indexed-domain argument arity does not match its declaration",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::DomainIndexArityMismatch));
     }
     if arguments.is_empty() {
         return Ok(program
@@ -341,7 +342,8 @@ pub fn indexed_domain_instance_name_with_substitutions(
                 return Err(Diagnostic::error(format!(
                     "domain family `{}` has an ineligible index binder `{}`",
                     domain.name, parameter.name
-                )));
+                ))
+                .with_refusal_kind(TypingRefusalKind::DomainIndexArgumentInvalid));
             }
         }
     }
@@ -362,7 +364,10 @@ fn substituted_type_identity_text(
         IndexIdentityArgument::TypeArgument(argument),
         substitutions,
     )
-    .ok_or_else(|| Diagnostic::error("indexed-domain argument has no valid substitution identity"))
+    .ok_or_else(|| {
+        Diagnostic::error("indexed-domain argument has no valid substitution identity")
+            .with_refusal_kind(TypingRefusalKind::DomainIndexArgumentInvalid)
+    })
 }
 
 /// How a domain family's leading parameter is bound by its carrier type.
@@ -530,7 +535,8 @@ fn extract_integer_width_argument(
             else {
                 return Err(Diagnostic::error(
                     "width-indexed integer carrier must carry one width argument",
-                ));
+                )
+                .with_refusal_kind(TypingRefusalKind::DomainCarrierIncompatible));
             };
             return Ok(*width_arg);
         }
@@ -539,7 +545,8 @@ fn extract_integer_width_argument(
     let Some(bits) = width_bits else {
         return Err(Diagnostic::error(
             "domain carrier does not match its declared width-indexed integer family",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::DomainCarrierIncompatible));
     };
     let literal = crate::source_state::expression::ExpressionNode::Integer(
         numeric_literals::IntegerLiteral::from_integer(bignum::BigInt::from(bits)).with_landing(
@@ -803,7 +810,8 @@ fn const_index_type_name(
         TypeReferenceNode::Unit => Ok("()".to_owned()),
         _ => Err(Diagnostic::error(
             "indexed-domain const parameter types must have canonical structural identity",
-        )),
+        )
+        .with_refusal_kind(TypingRefusalKind::DomainIndexArgumentInvalid)),
     }
 }
 
@@ -842,7 +850,8 @@ fn closed_domain_argument_identity(
         }
         return Err(Diagnostic::error(
             "indexed-domain arguments must be canonical const values, direct const binders, or supported open const expressions",
-        ));
+        )
+        .with_refusal_kind(TypingRefusalKind::DomainIndexArgumentInvalid));
     };
     if let Some((_, replacement)) = substitutions.iter().find(|(binder, _)| binder == symbol) {
         return match replacement {
@@ -856,7 +865,8 @@ fn closed_domain_argument_identity(
             )),
             _ => Err(Diagnostic::error(
                 "indexed-domain const argument requires a type reference or exact subject",
-            )),
+            )
+            .with_refusal_kind(TypingRefusalKind::DomainIndexArgumentInvalid)),
         };
     }
     if let Some(value) = crate::source_state::canonical_const_declaration_value(program, *symbol) {
@@ -864,7 +874,8 @@ fn closed_domain_argument_identity(
             return Err(Diagnostic::error(format!(
                 "indexed-domain selected constant has canonical type `{}`, expected `{expected}`",
                 value.type_name
-            )));
+            ))
+            .with_refusal_kind(TypingRefusalKind::DomainIndexTypeMismatch));
         }
         if let Some(retained) =
             application_identity::const_value::CanonicalConstValue::from_atom(name.as_str())
@@ -872,7 +883,8 @@ fn closed_domain_argument_identity(
         {
             return Err(Diagnostic::error(
                 "indexed-domain constant differs from its selected declaration value",
-            ));
+            )
+            .with_refusal_kind(TypingRefusalKind::DomainIndexArgumentInvalid));
         }
         return canonical_domain_const_identity(&value, expected);
     }
@@ -887,7 +899,8 @@ fn closed_domain_argument_identity(
     if !symbol.is_valid() {
         return Err(Diagnostic::error(format!(
             "indexed-domain const argument `{name}` has no resolved declaration"
-        )));
+        ))
+        .with_refusal_kind(TypingRefusalKind::DomainIndexUnresolved));
     }
     let declared_type = match program
         .data_type_parameter_by_symbol(*symbol)
@@ -905,12 +918,14 @@ fn closed_domain_argument_identity(
         Diagnostic::error(format!(
             "indexed-domain const argument `{name}` must name a constant or a const parameter"
         ))
+        .with_refusal_kind(TypingRefusalKind::DomainIndexArgumentInvalid)
     })?;
     let actual = const_index_type_name(program, declared_type)?;
     if actual != expected {
         return Err(Diagnostic::error(format!(
             "indexed-domain const argument `{name}` has type `{actual}`, expected `{expected}`"
-        )));
+        ))
+        .with_refusal_kind(TypingRefusalKind::DomainIndexTypeMismatch));
     }
     Ok(format!(
         "binder:{}:{expected}",
@@ -947,16 +962,22 @@ fn a_const_domain_index_uses_its_binders_declared_carrier() {
     });
     assert!(closed_domain_argument_identity(&trees, argument, "()", &[]).is_ok());
     let wrong = closed_domain_argument_identity(&trees, argument, "u8", &[]).unwrap_err();
-    assert!(wrong.message.contains("has type `()`, expected `u8`"));
+    assert_eq!(
+        wrong.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            TypingRefusalKind::DomainIndexTypeMismatch
+        ))
+    );
     let argument = trees.type_reference_table.insert(Named {
         symbol: named_type,
         name: Identifier::from("bool"),
     });
     let wrong = closed_domain_argument_identity(&trees, argument, "u8", &[]).unwrap_err();
-    assert!(
-        wrong
-            .message
-            .contains("must name a constant or a const parameter")
+    assert_eq!(
+        wrong.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            TypingRefusalKind::DomainIndexArgumentInvalid
+        ))
     );
 }
 
@@ -969,10 +990,11 @@ fn an_unresolved_const_index_cannot_supply_a_binder_identity() {
         name: Identifier::from("Missing"),
     });
     let refusal = closed_domain_argument_identity(&trees, argument, "Unit", &[]).unwrap_err();
-    assert!(
-        refusal
-            .message
-            .contains("`Missing` has no resolved declaration")
+    assert_eq!(
+        refusal.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            TypingRefusalKind::DomainIndexUnresolved
+        ))
     );
 }
 
@@ -1002,10 +1024,11 @@ fn boolean_domain_indices_use_the_same_value_in_literal_and_expression_form() {
                 expected
             );
             let error = closed_domain_argument_identity(&trees, reference, "u8", &[]).unwrap_err();
-            assert!(
-                error
-                    .message
-                    .contains("canonical type `bool`, expected `u8`")
+            assert_eq!(
+                error.refusal_kind,
+                Some(diagnostics::RefusalKind::Typing(
+                    TypingRefusalKind::DomainIndexTypeMismatch
+                ))
             );
         }
     }
@@ -1520,7 +1543,8 @@ fn canonical_domain_const_identity(
         return Err(Diagnostic::error(format!(
             "indexed-domain argument has canonical type `{}`, expected `{expected}`",
             value.type_name
-        )));
+        ))
+        .with_refusal_kind(TypingRefusalKind::DomainIndexTypeMismatch));
     }
     if let Some(application_identity::const_value::DecodedCanonicalConstValue::Integer {
         value,
