@@ -749,82 +749,180 @@ impl<'a> Storage<'a> {
     ) -> Checked<Proposition> {
         use terminal_check_tables::obligations::ExecutionSite;
         let concerns = Construct::Obligation(obligation);
-        let projections = match site {
+        let ExecutionSite::Operation(id) = site else {
+            return Err(self.foreign(
+                concerns,
+                "terminator index bounds must be proved through a collection contract",
+            ));
+        };
+        let operation = self.operation(id, concerns)?;
+        if let Some(semantics) =
+            terminal_semantics::proof_bearing_scalar_leaf_semantics(operation, types)
+                .map_err(crate::semantics_refusal(self.machine, id))?
+            && semantics.obligation() == obligation
+        {
+            return semantics
+                .canonical_goal()
+                .kernel_proposition()
+                .map_err(crate::semantics_refusal(self.machine, id));
+        }
+        if let OperationKind::ElementViewFixedArray {
+            obligation: owned, ..
+        } = &operation.kind
+        {
+            if *owned != obligation {
+                return Err(
+                    self.foreign(concerns, "a fixed-array reference owns another obligation")
+                );
+            }
+            return self.fixed_array_goal(operation, types);
+        }
+        if let OperationKind::EstablishElementView {
+            region:
+                terminal_psi::ElementViewRegion::WholeRepresentation {
+                    obligation: owned, ..
+                },
+            ..
+        } = &operation.kind
+        {
+            if *owned != obligation {
+                return Err(self.foreign(concerns, "a re-view owns another obligation"));
+            }
+            return self.representation_count_goal(operation);
+        }
+        Err(self.foreign(
+            concerns,
+            "operation owns no non-collection operation-safety obligation",
+        ))
+    }
+
+    /// Independently validate one `CollectionOperationContract` against the
+    /// actual Terminal Psi operation or `RuntimeIndex` path at `contract.site`
+    /// (checking access, carrier, exact preceding length measurement, exact
+    /// selector actuals, and exact array extent), and return the canonical
+    /// Terminal Psi bound goal when the site carries a proof-bearing
+    /// `terminal_obligation`.
+    pub(crate) fn collection_contract_canonical_goal(
+        &self,
+        contract: &terminal_check_tables::contracts::CollectionOperationContract,
+        types: &IdTable<ValueId, ScalarType>,
+        concerns: Construct,
+    ) -> Checked<Option<Proposition>> {
+        use semantic_vocabulary::{IntegerValue, ScalarTerm};
+        use terminal_check_tables::obligations::ExecutionSite;
+        use terminal_semantics::CollectionExtent;
+
+        let extent_matches = |declared: CollectionExtent, supplied: Option<&ScalarTerm>| -> bool {
+            match (declared, supplied) {
+                (
+                    CollectionExtent::Fixed(expected),
+                    Some(ScalarTerm::Integer {
+                        value: IntegerValue::Unsigned(actual),
+                        ..
+                    }),
+                ) => *actual == u128::from(expected),
+                (
+                    CollectionExtent::Parameter { owner, value },
+                    Some(ScalarTerm::Value { id, .. }),
+                ) => owner == self.machine && *id == value,
+                (
+                    CollectionExtent::Application(expected),
+                    Some(ScalarTerm::Application { application, .. }),
+                ) => *application == expected,
+                (CollectionExtent::StoredLength | CollectionExtent::LiveLength { .. }, None) => {
+                    true
+                }
+                _ => false,
+            }
+        };
+
+        let Some(obligation) = contract.terminal_obligation else {
+            let ExecutionSite::Operation(id) = contract.site else {
+                return Err(self.foreign(
+                    concerns,
+                    "a bound-free collection contract must name a view formation operation",
+                ));
+            };
+            let operation = self.operation(id, concerns)?;
+            let extent = self.array_view_formation(operation)?;
+            if !extent_matches(extent, contract.extent.as_ref()) {
+                return Err(self.foreign(
+                    concerns,
+                    "array view collection contract extent disagrees with its backing array",
+                ));
+            }
+            return Ok(None);
+        };
+
+        let projections = match contract.site {
             ExecutionSite::Operation(id) => {
                 let operation = self.operation(id, concerns)?;
-                if let Some(semantics) =
-                    terminal_semantics::proof_bearing_scalar_leaf_semantics(operation, types)
-                        .map_err(crate::semantics_refusal(self.machine, id))?
-                    && semantics.obligation() == obligation
-                {
-                    return semantics
-                        .canonical_goal()
-                        .kernel_proposition()
-                        .map_err(crate::semantics_refusal(self.machine, id));
-                }
-                if let OperationKind::ByteSequenceSubslice {
-                    obligation: owned, ..
-                }
-                | OperationKind::ElementViewSubslice {
-                    obligation: owned, ..
-                } = &operation.kind
-                {
-                    if *owned != obligation {
-                        return Err(self.foreign(concerns, "a subslice owns another obligation"));
+                match &operation.kind {
+                    OperationKind::ByteSequenceSubslice {
+                        start,
+                        end,
+                        length,
+                        obligation: owned,
+                        ..
                     }
-                    return self.subslice_goal(operation, types);
-                }
-                if let OperationKind::ElementViewFixedArray {
-                    obligation: owned, ..
-                } = &operation.kind
-                {
-                    if *owned != obligation {
-                        return Err(self
-                            .foreign(concerns, "a fixed-array reference owns another obligation"));
+                    | OperationKind::ElementViewSubslice {
+                        start,
+                        end,
+                        length,
+                        obligation: owned,
+                        ..
+                    } if *owned == obligation => {
+                        if contract.collection_length != Some(*length)
+                            || contract.scalar_actuals != [*start, *end]
+                        {
+                            return Err(self.foreign(
+                                concerns,
+                                "subslice collection contract actuals disagree with its operation",
+                            ));
+                        }
+                        return self.subslice_goal(operation, types).map(Some);
                     }
-                    return self.fixed_array_goal(operation, types);
-                }
-                if let OperationKind::ByteSequenceRead {
-                    obligation: owned, ..
-                }
-                | OperationKind::ByteSequenceWrite {
-                    obligation: owned, ..
-                }
-                | OperationKind::StructuralByteSequenceFieldRead {
-                    obligation: owned, ..
-                } = &operation.kind
-                {
-                    if *owned != obligation {
-                        return Err(
-                            self.foreign(concerns, "a byte operation owns another obligation")
-                        );
+                    OperationKind::ByteSequenceRead {
+                        index,
+                        length,
+                        obligation: owned,
+                        ..
                     }
-                    return self.collection_index_goal(operation, types);
-                }
-                if matches!(operation.kind, OperationKind::ElementViewRead {
-                    obligation: owned, ..
-                } if owned == obligation)
-                {
-                    return self.collection_index_goal(operation, types);
-                }
-                if let OperationKind::EstablishElementView {
-                    region:
-                        terminal_psi::ElementViewRegion::WholeRepresentation {
-                            obligation: owned, ..
-                        },
-                    ..
-                } = &operation.kind
-                {
-                    if *owned != obligation {
-                        return Err(self.foreign(concerns, "a re-view owns another obligation"));
+                    | OperationKind::StructuralByteSequenceFieldRead {
+                        index,
+                        length,
+                        obligation: owned,
+                        ..
                     }
-                    return self.representation_count_goal(operation);
+                    | OperationKind::ByteSequenceWrite {
+                        index,
+                        length,
+                        obligation: owned,
+                        ..
+                    }
+                    | OperationKind::ElementViewRead {
+                        index,
+                        length,
+                        obligation: owned,
+                        ..
+                    } if *owned == obligation => {
+                        if contract.collection_length != Some(*length)
+                            || contract.scalar_actuals != [*index]
+                        {
+                            return Err(self.foreign(
+                                concerns,
+                                "collection read/write contract actuals disagree with its operation",
+                            ));
+                        }
+                        return self.collection_index_goal(operation, types).map(Some);
+                    }
+                    _ => operation.kind.structural_projections(),
                 }
-                operation.kind.structural_projections()
             }
             ExecutionSite::Block(id) => self.block(id)?.terminator.storage_uses(),
         };
-        let preceding = match site {
+
+        let preceding = match contract.site {
             ExecutionSite::Operation(id) => {
                 let (block, after) = self.graph.locate(ProgramPoint::AfterOperation(id))?;
                 let before = after.checked_sub(1).ok_or_else(|| {
@@ -834,15 +932,106 @@ impl<'a> Storage<'a> {
             }
             ExecutionSite::Block(id) => self.block(id)?.operations.as_slice(),
         };
+
         let mut found = None;
         for projection in projections {
-            if !projection.path.iter().any(|step| {
-                step.runtime_index()
-                    .is_some_and(|(_, owned)| owned == obligation)
-            }) {
+            let Some((step_position, (selector, _))) =
+                projection.path.iter().enumerate().find_map(|(pos, step)| {
+                    step.runtime_index()
+                        .filter(|&(_, owned)| owned == obligation)
+                        .map(|pair| (pos, pair))
+                })
+            else {
                 continue;
+            };
+            if contract.scalar_actuals != [selector] {
+                return Err(self.foreign(
+                    concerns,
+                    "runtime index collection contract selector disagrees with its path segment",
+                ));
             }
             let root = self.root_type(projection.root, concerns)?;
+            let prefix = &projection.path[..step_position];
+            let owner_decl =
+                terminal_semantics::runtime_structural_path_tip(self.type_index, root, prefix)
+                    .ok_or_else(|| {
+                        self.foreign(concerns, "an indexed path lost its actual array type")
+                    })?;
+            match owner_decl.shape {
+                StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Literal(extent),
+                    ..
+                } => {
+                    if !extent_matches(CollectionExtent::Fixed(extent), contract.extent.as_ref()) {
+                        return Err(self.foreign(
+                            concerns,
+                            "fixed-array collection contract extent disagrees with its array type",
+                        ));
+                    }
+                }
+                StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Parameter { owner, value },
+                    ..
+                } => {
+                    if !extent_matches(
+                        CollectionExtent::Parameter { owner, value },
+                        contract.extent.as_ref(),
+                    ) {
+                        return Err(self.foreign(
+                            concerns,
+                            "const-generic array collection contract extent disagrees with its array type",
+                        ));
+                    }
+                }
+                StructuralTypeShape::FixedArray {
+                    length: terminal_psi::ArrayExtent::Application(app),
+                    ..
+                } => {
+                    if !extent_matches(CollectionExtent::Application(app), contract.extent.as_ref())
+                    {
+                        return Err(self.foreign(
+                            concerns,
+                            "computed-extent array collection contract disagrees with its array type",
+                        ));
+                    }
+                }
+                StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BoundedView { capacity, .. },
+                ) => {
+                    if !extent_matches(CollectionExtent::Fixed(capacity), contract.extent.as_ref())
+                    {
+                        return Err(self.foreign(
+                            concerns,
+                            "bounded-view collection contract extent disagrees with its capacity",
+                        ));
+                    }
+                }
+                StructuralTypeShape::ElementView { .. }
+                | StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView { .. }
+                    | terminal_psi::ByteSequenceCarrier::BoundedOwned { .. },
+                ) => {
+                    let measured = terminal_semantics::preceding_collection_length(
+                        preceding,
+                        projection.root,
+                        prefix,
+                        terminal_semantics::runtime_structural_field(self.type_index, root, prefix)
+                            .map(|field| field.id),
+                    );
+                    if measured.is_none() || contract.collection_length != measured {
+                        return Err(self.foreign(
+                            concerns,
+                            "view runtime-index collection contract length disagrees with its preceding measurement",
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(self.unsupported(
+                        concerns,
+                        "index into storage without a closed array extent",
+                    ));
+                }
+            }
             let mut duplicate = false;
             terminal_semantics::visit_runtime_index_goals(
                 self.types.iter(),
@@ -898,10 +1087,10 @@ impl<'a> Storage<'a> {
                 );
             }
         }
-        found.ok_or_else(|| {
+        found.map(Some).ok_or_else(|| {
             self.foreign(
                 concerns,
-                "operation owns neither this scalar safety goal nor this index bound",
+                "collection contract names no matching indexing or range obligation",
             )
         })
     }

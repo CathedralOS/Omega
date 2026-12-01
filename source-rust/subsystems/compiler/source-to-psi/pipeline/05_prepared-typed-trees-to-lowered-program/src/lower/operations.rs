@@ -67,6 +67,21 @@ impl Lowering<'_> {
         kind: OperationKind,
     ) -> Checked<()> {
         let block = self.current()?;
+        let before = self.here()?;
+        let runtime_indices: Vec<ObligationId> = kind
+            .structural_projections()
+            .into_iter()
+            .flat_map(|projection| projection.path.iter())
+            .filter_map(|segment| match segment {
+                terminal_psi::StructuralPathSegment::RuntimeIndex { obligation, .. } => {
+                    Some(*obligation)
+                }
+                _ => None,
+            })
+            .collect();
+        for obligation in runtime_indices {
+            self.reanchor_runtime_index_obligation(obligation, before)?;
+        }
         let ordinal = self.draft()?.operations.len();
         let location = self.operation_locations.get_mut(operation).ok_or_else(|| {
             terminal_check_tables::Refusal {
@@ -881,7 +896,11 @@ impl Lowering<'_> {
                     None => Err(self.internal("a slot is read before it is bound")),
                 }
             }
-            ExpressionKind::Index { base, index } => self.read_index(base, index, expression),
+            ExpressionKind::Index {
+                base,
+                index,
+                contract,
+            } => self.read_index(base, index, contract, expression),
             ExpressionKind::NativeBorrow { .. } => {
                 Err(self.internal("a native reference requires structural result storage"))
             }
@@ -904,11 +923,13 @@ impl Lowering<'_> {
                 query,
                 place,
                 first_element,
+                first_element_contract,
                 ..
             } => self.storage_location(
                 *query,
                 place,
                 *first_element,
+                first_element_contract.as_deref(),
                 self.result_type(expression)?,
                 source,
             ),
@@ -933,9 +954,12 @@ impl Lowering<'_> {
                 )
                 .map(Reached::Value)
             }
-            ExpressionKind::ByteElement { base, index, .. } => {
-                self.read_byte_element(base, index, source)
-            }
+            ExpressionKind::ByteElement {
+                base,
+                index,
+                contract,
+                ..
+            } => self.read_byte_element(base, index, contract, source),
             ExpressionKind::CollectionSubslice { .. } | ExpressionKind::CollectionView { .. } => {
                 Err(self.internal("a byte descriptor is used as a scalar"))
             }

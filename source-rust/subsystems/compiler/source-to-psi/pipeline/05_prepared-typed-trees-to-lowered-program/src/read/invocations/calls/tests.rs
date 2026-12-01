@@ -240,6 +240,12 @@ fn saved_subject_reads_keep_loan_provenance_without_replaying_selectors() {
             kind: ExpressionKind::Index {
                 base: Box::new(slot(0)),
                 index: Box::new(slot(1)),
+                contract: Box::new(crate::body::CollectionContract {
+                    primitive: language_core::sealed_intrinsics::CollectionPrimitive::ReadArray,
+                    requires: Vec::new(),
+                    ensures: Vec::new(),
+                    extent: None,
+                }),
             },
             result: Some(record),
             source,

@@ -242,7 +242,9 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
                 expression(machine, element)?;
             }
         }
-        ExpressionKind::CollectionSubslice { base, start, end } => {
+        ExpressionKind::CollectionSubslice {
+            base, start, end, ..
+        } => {
             for operand in std::iter::once(base.as_ref())
                 .chain(start.as_deref())
                 .chain(end.as_deref())
@@ -250,7 +252,8 @@ fn expression(machine: MachineId, value: &Expression) -> Checked<()> {
                 expression(machine, operand)?;
             }
         }
-        ExpressionKind::Index { base, index } | ExpressionKind::ByteElement { base, index, .. } => {
+        ExpressionKind::Index { base, index, .. }
+        | ExpressionKind::ByteElement { base, index, .. } => {
             expression(machine, base)?;
             expression(machine, index)?;
         }

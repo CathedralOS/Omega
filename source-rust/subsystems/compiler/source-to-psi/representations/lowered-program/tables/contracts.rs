@@ -445,6 +445,33 @@ pub struct StaticProviderCandidate<Declaration = terminal_psi::NominalDeclaratio
     pub package: Option<PackageKeyIdentity>,
 }
 
+/// The selected core collection operation contract carried by one lowered
+/// indexing, ranging, or array-view formation occurrence
+/// (`wiki/spec/language/expressions.md#contract-gated-core-operations`).
+///
+/// Every clause in `requires` is proved through ordinary call-contract
+/// substitution against the exact actuals at `point`. When the site also
+/// carries a Terminal Psi proof-bearing obligation (`ByteSequenceRead`,
+/// `StructuralByteSequenceFieldRead`, `ByteSequenceWrite`, `ElementViewRead`,
+/// `ByteSequenceSubslice`, `ElementViewSubslice`, or a `RuntimeIndex` path
+/// segment), `terminal_obligation` names that exact obligation so publication
+/// seals the derived bound certificate without repeating proof search.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CollectionOperationContract {
+    pub site: crate::obligations::ExecutionSite,
+    pub primitive: language_core::sealed_intrinsics::CollectionPrimitive,
+    pub terminal_obligation: Option<semantic_vocabulary::ObligationId>,
+    pub point: crate::ProgramPoint,
+    pub collection_place: crate::ExactPlaceId,
+    pub collection_length: Option<ValueId>,
+    pub extent: Option<semantic_vocabulary::ScalarTerm>,
+    pub scalar_actuals: Vec<ValueId>,
+    pub result_place: Option<crate::ExactPlaceId>,
+    pub requires: Vec<Proposition>,
+    pub ensures: Vec<Proposition>,
+    pub requirement_obligations: Vec<semantic_vocabulary::ObligationId>,
+}
+
 #[cfg(test)]
 mod static_record_instance_tests {
     use super::*;

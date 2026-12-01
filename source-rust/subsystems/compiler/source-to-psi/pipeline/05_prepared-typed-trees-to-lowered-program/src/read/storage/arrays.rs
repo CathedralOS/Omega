@@ -444,14 +444,44 @@ impl Program<'_> {
         // Lend the actual collection before evaluating endpoints. A mutable
         // descriptor must reborrow its payload, not move out of its caller's
         // storage and leave a restoration debt there.
+        let result_vt = ValueType::Record(view, Qualification::NONE, regions);
+        let view_contract = if !byte_view
+            && matches!(
+                self.data_type(machine, backing)?.shape,
+                StorageShape::FixedArray { .. }
+            ) {
+            let primitive = if written_access == ReferenceAccess::Mutable {
+                language_core::sealed_intrinsics::CollectionPrimitive::ArrayViewMut
+            } else {
+                language_core::sealed_intrinsics::CollectionPrimitive::ArrayView
+            };
+            let (_, _, extent) = self.array_element(
+                machine,
+                crate::read::authority::Opened::constructing(backing),
+            )?;
+            let target_symbol = self.sealed_collection_declaration(machine, primitive)?;
+            Some(Box::new(self.read_collection_contract(
+                machine,
+                target_symbol,
+                primitive,
+                backing_type,
+                None,
+                None,
+                Some(result_vt),
+                Some(extent),
+            )?))
+        } else {
+            None
+        };
         let whole = Expression {
             call_context: None,
             kind: ExpressionKind::CollectionView {
                 base: Box::new(base),
                 access: written_access,
                 element,
+                contract: view_contract,
             },
-            result: Some(ValueType::Record(view, Qualification::NONE, regions)),
+            result: Some(result_vt),
             source,
         };
         let formed = if partial {
@@ -733,6 +763,7 @@ impl Program<'_> {
                         base: Box::new(fixed),
                         access: ReferenceAccess::Shared,
                         element,
+                        contract: None,
                     },
                     result: Some(ValueType::Record(view, Qualification::NONE, regions)),
                     call_context: None,
@@ -767,6 +798,7 @@ impl Program<'_> {
                 base: Box::new(base),
                 access: ReferenceAccess::Shared,
                 element,
+                contract: None,
             },
             result: Some(ValueType::Record(view, Qualification::NONE, regions)),
             call_context: None,
@@ -886,7 +918,7 @@ impl Program<'_> {
             ));
         }
         if byte_view {
-            return self.byte_element(machine, slots, base, indexed.index, source);
+            return self.byte_element(machine, slots, base, indexed.index, access, source);
         }
         let (element, qualification, extent) = self.array_element(machine, array)?;
         let stored_length = matches!(extent, CollectionExtent::StoredLength);
@@ -957,11 +989,52 @@ impl Program<'_> {
                 Unserved::Typing("slice index that is not a u64"),
             ));
         }
+        let index_scalar = index.result.and_then(ValueType::scalar).ok_or_else(|| {
+            refuse_at(
+                machine,
+                Unserved::Typing("array index is not a fixed integer"),
+            )
+        })?;
+        let primitive = {
+            use language_core::sealed_intrinsics::CollectionPrimitive;
+            if stored_length {
+                match access {
+                    Access::Read => CollectionPrimitive::Read,
+                    Access::Borrow => CollectionPrimitive::Borrow,
+                    Access::Write | Access::Replace => CollectionPrimitive::Write,
+                }
+            } else {
+                match access {
+                    Access::Read => CollectionPrimitive::ReadArray,
+                    Access::Borrow => CollectionPrimitive::BorrowArray,
+                    Access::Write | Access::Replace => CollectionPrimitive::WriteArray,
+                }
+            }
+        };
+        let target_symbol = self.sealed_collection_declaration(machine, primitive)?;
+        let collection_type = base
+            .result
+            .ok_or_else(|| refuse_at(machine, Unserved::Typing("indexed base has no type")))?;
+        let contract = self.read_collection_contract(
+            machine,
+            target_symbol,
+            primitive,
+            collection_type,
+            Some(index_scalar),
+            Some(result),
+            if matches!(access, Access::Write | Access::Replace) {
+                None
+            } else {
+                Some(result)
+            },
+            Some(extent),
+        )?;
         Ok(Expression {
             call_context: None,
             kind: ExpressionKind::Index {
                 base: Box::new(base),
                 index: Box::new(index),
+                contract: Box::new(contract),
             },
             result: Some(result),
             source,

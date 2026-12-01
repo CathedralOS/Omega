@@ -121,8 +121,14 @@ impl<'a> Lowering<'a> {
         value: &Expression,
         source: SourceOrigin,
     ) -> Evaluation<()> {
-        if let ExpressionKind::ByteElement { base, index, .. } = &destination.kind {
-            return self.store_byte_element(base, index, value, source);
+        if let ExpressionKind::ByteElement {
+            base,
+            index,
+            contract,
+            ..
+        } = &destination.kind
+        {
+            return self.store_byte_element(base, index, contract, value, source);
         }
         // Capturing visits the destination before the right-hand side and
         // retains each selector's exact SSA value in the existing Step roster.
@@ -346,6 +352,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         base: &Expression,
         index: &Expression,
+        contract: &crate::body::CollectionContract,
         value: &Expression,
         source: SourceOrigin,
     ) -> Evaluation<()> {
@@ -394,13 +401,18 @@ impl<'a> Lowering<'a> {
         };
         let operation = self.operation_identity(source);
         let before = self.here()?;
-        let obligation = self.obligation(
-            ObligationKind::OperationSafety {
-                site: ExecutionSite::Operation(operation),
-            },
-            before,
-            source,
-        );
+        let obligation = self
+            .collection_requirement(
+                contract.clone(),
+                ExecutionSite::Operation(operation),
+                before,
+                exact,
+                Some(length),
+                vec![selector],
+                None,
+                source,
+            )?
+            .ok_or_else(|| self.internal("byte store contract owes no bound requirement"))?;
         self.emit(
             operation,
             None,

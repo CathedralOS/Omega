@@ -99,10 +99,7 @@ impl Lowering<'_> {
                 if let terminal_psi::StructuralPathSegment::RuntimeIndex { obligation, .. } =
                     segment
                 {
-                    let Some(row) = self.tables.obligations.get_mut(*obligation) else {
-                        return Err(self.internal("a terminator's index obligation has no row"));
-                    };
-                    row.created_at = point;
+                    self.reanchor_runtime_index_obligation(*obligation, point)?;
                 }
             }
         }

@@ -19,7 +19,7 @@ use semantic_vocabulary::{
     StructuralCaseId, ValueId,
 };
 
-use crate::{ExactPlaceId, InvocationId, ProgramPoint};
+use crate::{CollectionContractId, ExactPlaceId, InvocationId, ProgramPoint};
 
 /// One obligation, indexed by the lowered form's `ObligationId`. Elaboration
 /// mints an `ObligationId` for every obligation it reconstructs, of either
@@ -109,6 +109,16 @@ pub enum ObligationKind {
     /// one exact obligation for every callee `requires` clause."
     CallRequirement {
         invocation: InvocationId,
+        clause: u32,
+    },
+    /// One `requires` clause of a selected core collection operation, by
+    /// position (`wiki/spec/language/expressions.md#contract-gated-core-operations`).
+    /// Proved by ordinary call-contract substitution against the occurrence's
+    /// exact actuals; when this obligation is the contract's
+    /// `terminal_obligation`, publication derives the Terminal Psi bound seal
+    /// directly from its accepted proof.
+    CollectionRequirement {
+        contract: CollectionContractId,
         clause: u32,
     },
     /// The safety of a partial operation, proved before it executes.
@@ -236,6 +246,7 @@ impl ObligationKind {
             Self::Loan { .. }
             | Self::OperationSafety { .. }
             | Self::CallRequirement { .. }
+            | Self::CollectionRequirement { .. }
             | Self::DataDomain { .. }
             | Self::CrashCoverage { .. } => true,
             Self::Claim { .. }

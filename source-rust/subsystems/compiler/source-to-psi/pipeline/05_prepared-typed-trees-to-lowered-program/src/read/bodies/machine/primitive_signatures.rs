@@ -1,4 +1,5 @@
 use super::*;
+use semantic_vocabulary::Proposition;
 
 impl<'t> Program<'t> {
     /// A trait requirement's signature and contract. The typed trees hold a
@@ -535,5 +536,357 @@ impl<'t> Program<'t> {
         };
         self.numeric_contract_sources(id, &requirement, &signature)?;
         Ok(signature)
+    }
+
+    /// Locate and authenticate the unique toolchain-custody declaration for one
+    /// core collection primitive in `source/library/core/indexing/indexing.omg`.
+    /// There is no declaration-free fallback: if the catalog is missing,
+    /// altered, or forged, indexing and ranging refuse.
+    pub(in crate::read) fn sealed_collection_declaration(
+        &self,
+        id: MachineId,
+        primitive: language_core::sealed_intrinsics::CollectionPrimitive,
+    ) -> Checked<SymbolHandle> {
+        use language_core::sealed_intrinsics::{CompilerPrimitive, SealedIntrinsic};
+        let unavailable = |detail| refuse_at(id, Unserved::Call(detail));
+        let mut found = None;
+        for machine in self.typed.machines() {
+            if self.typed.sealed_callable(machine.symbol)
+                != Some(SealedIntrinsic::CompilerPrimitive(
+                    CompilerPrimitive::Collection(primitive),
+                ))
+            {
+                continue;
+            }
+            if self
+                .typed
+                .symbols
+                .symbol_source_span(machine.symbol)
+                .and_then(|span| self.typed.symbols.source_file(span))
+                .is_some_and(|file| file.dependency_scope != self.purpose)
+            {
+                continue;
+            }
+            let Some((CompilerPrimitive::Collection(checked), _)) = self
+                .typed
+                .compiler_primitive_schema(machine.symbol)
+                .map_err(|_| {
+                    unavailable("core indexing declaration has no complete authenticated schema")
+                })?
+            else {
+                return Err(unavailable(
+                    "core indexing declaration lost exact catalog custody",
+                ));
+            };
+            if checked != primitive {
+                return Err(unavailable(
+                    "core indexing declaration schema differs from its primitive",
+                ));
+            }
+            if found.replace(machine.symbol).is_some() {
+                return Err(unavailable(
+                    "core indexing operation has duplicate authenticated declarations",
+                ));
+            }
+        }
+        found.ok_or_else(|| {
+            unavailable(
+                "core indexing operation has no authenticated declaration in core::indexing",
+            )
+        })
+    }
+
+    /// Read the exact `requires` and `ensures` contract clauses from the
+    /// authenticated `core::indexing` declaration for `primitive` at the
+    /// caller's actual collection, index, element, result, and extent types.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::read) fn read_collection_contract(
+        &mut self,
+        id: MachineId,
+        target: SymbolHandle,
+        primitive: language_core::sealed_intrinsics::CollectionPrimitive,
+        collection_type: ValueType,
+        index_type: Option<semantic_vocabulary::ScalarType>,
+        element_type: Option<ValueType>,
+        result_type: Option<ValueType>,
+        extent: Option<terminal_semantics::CollectionExtent>,
+    ) -> Checked<crate::body::CollectionContract> {
+        use language_core::ReferenceAccess;
+        use language_core::sealed_intrinsics::{CollectionPrimitive, CompilerPrimitive};
+        use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue, ScalarTerm, ScalarType};
+        use terminal_semantics::CollectionExtent;
+
+        let unavailable = |detail| refuse_at(id, Unserved::Call(detail));
+        let Some((CompilerPrimitive::Collection(checked), _)) =
+            self.typed.compiler_primitive_schema(target).map_err(|_| {
+                unavailable("core indexing declaration has no complete authenticated schema")
+            })?
+        else {
+            return Err(unavailable(
+                "core indexing declaration has no exact catalog custody",
+            ));
+        };
+        if checked != primitive {
+            return Err(unavailable(
+                "core indexing declaration changed its primitive",
+            ));
+        }
+        let (machine, state) = self.declaration(id, target)?;
+        let formals = self.typed.state_parameters(state);
+        let u64_type = IntegerType::new(IntegerSign::Unsigned, 64)
+            .map_err(|_| unavailable("u64 count carrier"))?;
+        let u64_scalar = ScalarType::Integer(u64_type);
+        let extent = match extent {
+            Some(CollectionExtent::Fixed(length)) => Some(
+                ScalarTerm::integer(u64_type, IntegerValue::Unsigned(u128::from(length)))
+                    .map_err(|_| refuse_at(id, Unserved::Type("fixed array extent literal")))?,
+            ),
+            Some(CollectionExtent::Parameter { owner, value }) => {
+                if owner != id {
+                    return Err(refuse_at(
+                        id,
+                        Unserved::Type("array extent parameter belongs to another machine"),
+                    ));
+                }
+                let scalar_type = self
+                    .const_scope
+                    .iter()
+                    .find(|input| input.owner == owner && input.value == value)
+                    .map(|input| input.scalar_type)
+                    .unwrap_or(u64_scalar);
+                Some(ScalarTerm::value(value, scalar_type))
+            }
+            Some(CollectionExtent::Application(application)) => {
+                let scalar_type = self
+                    .scalar_applications
+                    .scalar_type(application)
+                    .ok_or_else(|| {
+                        refuse_at(
+                            id,
+                            Unserved::Type("array extent application has no scalar type"),
+                        )
+                    })?;
+                Some(ScalarTerm::Application {
+                    application,
+                    scalar_type,
+                })
+            }
+            Some(CollectionExtent::StoredLength | CollectionExtent::LiveLength { .. }) | None => {
+                None
+            }
+        };
+        let collection_access = match primitive {
+            CollectionPrimitive::Read
+            | CollectionPrimitive::Borrow
+            | CollectionPrimitive::Range
+            | CollectionPrimitive::ArrayView
+            | CollectionPrimitive::ReadArray
+            | CollectionPrimitive::BorrowArray => ReferenceAccess::Shared,
+            CollectionPrimitive::BorrowMut
+            | CollectionPrimitive::Write
+            | CollectionPrimitive::RangeMut
+            | CollectionPrimitive::ArrayViewMut
+            | CollectionPrimitive::BorrowArrayMut
+            | CollectionPrimitive::WriteArray => ReferenceAccess::Mutable,
+        };
+        let mut slots = Vec::with_capacity(formals.len());
+        for (position, formal) in formals.iter().enumerate() {
+            let (value_type, borrowed) = match (position, primitive) {
+                (0, _) => (collection_type, Some(collection_access)),
+                (
+                    1,
+                    CollectionPrimitive::Read
+                    | CollectionPrimitive::Borrow
+                    | CollectionPrimitive::BorrowMut
+                    | CollectionPrimitive::Write
+                    | CollectionPrimitive::Range
+                    | CollectionPrimitive::RangeMut,
+                ) => (ValueType::plain(u64_scalar), None),
+                (
+                    1,
+                    CollectionPrimitive::ReadArray
+                    | CollectionPrimitive::BorrowArray
+                    | CollectionPrimitive::BorrowArrayMut
+                    | CollectionPrimitive::WriteArray,
+                ) => {
+                    let index = index_type.ok_or_else(|| {
+                        unavailable("fixed-array indexing requires an index type")
+                    })?;
+                    (ValueType::plain(index), None)
+                }
+                (2, CollectionPrimitive::Range | CollectionPrimitive::RangeMut) => {
+                    (ValueType::plain(u64_scalar), None)
+                }
+                (2, CollectionPrimitive::Write | CollectionPrimitive::WriteArray) => {
+                    let element = element_type
+                        .ok_or_else(|| unavailable("collection write requires an element type"))?;
+                    (element, None)
+                }
+                _ => {
+                    return Err(unavailable(
+                        "core indexing declaration formal count differs from its primitive",
+                    ));
+                }
+            };
+            slots.push(Slot {
+                symbol: formal.symbol,
+                value_type,
+                assignable: false,
+                homed: false,
+                erased: false,
+                borrowed,
+                borrowed_regions: crate::body::Regions::NONE,
+            });
+        }
+        let values = crate::body::formal_values(
+            slots
+                .iter()
+                .map(|slot| (slot.value_type, slot.erased, slot.borrowed.is_some())),
+            result_type,
+        );
+        let mut bound_requires = Vec::new();
+        let mut bound_ensures = Vec::new();
+        for parameter in self.typed.machine_type_parameters(machine) {
+            if matches!(
+                parameter.kind,
+                crate::source_state::data::TypeParameterKind::Const { .. }
+            ) {
+                let extent_term = extent.clone().ok_or_else(|| {
+                    unavailable("fixed-array core operation lost its extent term")
+                })?;
+                // Represent non-literal `Extent` (const parameters and computed
+                // applications) as `collection.length` (`Extent(PlaceId(1))`)
+                // so caller `ValueId`s never collide with formal scalar
+                // placeholders during `CollectionContractBindings` substitution.
+                // Literal extents that fit the selector type narrow directly to
+                // match Terminal Psi's exact bound carrier.
+                let collection_root =
+                    semantic_vocabulary::PlaceId::new(1).expect("collection root is nonzero");
+                let symbolic_extent =
+                    ScalarTerm::view_extent(collection_root, Vec::new(), u64_type);
+                let requires_extent = match (&extent_term, index_type) {
+                    (
+                        ScalarTerm::Integer {
+                            value: IntegerValue::Unsigned(raw),
+                            ..
+                        },
+                        Some(ScalarType::Integer(index_int)),
+                    ) if !index_int.is_address() => {
+                        let narrowed = match index_int.sign() {
+                            IntegerSign::Signed => {
+                                i128::try_from(*raw).ok().map(IntegerValue::Signed)
+                            }
+                            IntegerSign::Unsigned => Some(IntegerValue::Unsigned(*raw)),
+                        };
+                        match narrowed.filter(|value| index_int.admits(*value)) {
+                            Some(value) => ScalarTerm::integer(index_int, value)
+                                .unwrap_or_else(|_| symbolic_extent.clone()),
+                            None => symbolic_extent.clone(),
+                        }
+                    }
+                    _ => symbolic_extent.clone(),
+                };
+                bound_requires.push((parameter.symbol, requires_extent));
+                bound_ensures.push((parameter.symbol, symbolic_extent));
+            }
+        }
+        let scalar_formals = slots
+            .iter()
+            .filter(|slot| {
+                slot.value_type.declared().is_some() && !slot.erased && slot.borrowed.is_none()
+            })
+            .count();
+        let result_value = ValueId::new(scalar_formals as u64 + 1)
+            .ok_or_else(|| unavailable("collection contract result identity"))?;
+        let required_scope = ClauseScope {
+            slots: &slots,
+            values: &values,
+            bound: &bound_requires,
+            owner: state.symbol,
+            result: ResultTerm::Absent("result in an entry clause"),
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+        let exit_scope = ClauseScope {
+            slots: &slots,
+            values: &values,
+            bound: &bound_ensures,
+            owner: state.symbol,
+            result: match result_type {
+                Some(ValueType::Scalar(scalar_type, qualification)) => {
+                    ResultTerm::Named(result_value, scalar_type, qualification)
+                }
+                Some(value_type @ ValueType::Record(_, _, _)) => ResultTerm::Structural(
+                    crate::read::contracts::formal_place(id, &slots, slots.len())?,
+                    value_type,
+                ),
+                Some(ValueType::Rigid(_)) => ResultTerm::Absent("result of a rigid type"),
+                None => ResultTerm::Absent("result of a Unit machine"),
+            },
+            subject: None,
+            formal_fields: true,
+            logical: None,
+        };
+        let contracts = span(
+            |span| self.typed.signature_contracts.span(span),
+            machine.contracts,
+            id,
+            "collection contract span",
+        )?;
+        let outer_calls = self.reading_clause_calls.replace(Vec::new());
+        let outer_phase = std::mem::replace(&mut self.clause_at_completion, false);
+        let outer_premises = std::mem::take(&mut self.enclosing_requires);
+        let read: Checked<(Vec<Proposition>, Vec<Proposition>)> = (|| {
+            let mut requires = Vec::new();
+            let mut ensures = Vec::new();
+            for contract in contracts {
+                let facts = span(
+                    |span| self.typed.proof_facts.span(span),
+                    contract.facts,
+                    id,
+                    "collection contract fact span",
+                )?;
+                match contract.kind {
+                    SignatureContractKind::Requires => {
+                        for fact in facts {
+                            if let Some((clause, _)) =
+                                self.contract_clause(id, &required_scope, fact, true)?
+                            {
+                                requires.push(clause);
+                            }
+                        }
+                    }
+                    SignatureContractKind::Ensures => {
+                        let prev = std::mem::replace(&mut self.clause_at_completion, true);
+                        let res: Checked<()> = (|| {
+                            for fact in facts {
+                                if let Some((clause, _)) =
+                                    self.contract_clause(id, &exit_scope, fact, false)?
+                                {
+                                    ensures.push(clause);
+                                }
+                            }
+                            Ok(())
+                        })();
+                        self.clause_at_completion = prev;
+                        res?;
+                    }
+                    SignatureContractKind::Crashes { .. }
+                    | SignatureContractKind::EnsuresForResultCase { .. } => {}
+                }
+            }
+            Ok((requires, ensures))
+        })();
+        self.enclosing_requires = outer_premises;
+        self.clause_at_completion = outer_phase;
+        let _ = std::mem::replace(&mut self.reading_clause_calls, outer_calls);
+        let (requires, ensures) = read?;
+        Ok(crate::body::CollectionContract {
+            primitive,
+            requires,
+            ensures,
+            extent,
+        })
     }
 }

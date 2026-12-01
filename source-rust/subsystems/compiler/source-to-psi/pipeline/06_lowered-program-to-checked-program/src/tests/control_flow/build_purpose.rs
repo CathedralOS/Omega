@@ -107,6 +107,29 @@ pub(in crate::tests) fn frontier_with_product_files(
             .unwrap();
         crate::frontend_fixture::parse(&mut syntax, id, &tokens).unwrap();
     }
+    if !loaded.contains(&"indexing/indexing.omg") {
+        let indexing_text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../../../../source/library/core/indexing/indexing.omg"
+        ));
+        let indexing_tokens = crate::frontend_fixture::Lexer::new(indexing_text)
+            .tokenize()
+            .unwrap();
+        for scope in [DependencyScope::Product, DependencyScope::Build] {
+            let id = sources
+                .add_checked_instance(
+                    root.join("indexing/indexing.omg"),
+                    indexing_text,
+                    root.clone(),
+                    None,
+                    source_admission::SourceOrigin::Toolchain,
+                    source_admission::SourceResolutionStratum::Base,
+                    scope,
+                )
+                .source_id;
+            crate::frontend_fixture::parse(&mut syntax, id, &indexing_tokens).unwrap();
+        }
+    }
     if !loaded.contains(&"foundation.omg") {
         sources.add_checked_instance(
             root.join("foundation.omg"),
@@ -331,7 +354,12 @@ fn a_build_subject_cannot_hide_a_generic_guarantee_rejection() {
 pub(in crate::tests) fn judge_build_all(
     build: &str,
 ) -> Vec<Result<RouteVerdict, crate::CompilationRefusal>> {
-    let typed = crate::prepare_fixture(frontier_of("machine product_entry() { }", build));
+    let typed = crate::prepare_fixture(frontier_with_core(
+        "machine product_entry() { }",
+        build,
+        DependencyScope::Build,
+        &[],
+    ));
     let entry = symbol(typed.trees(), "build_entry");
     crate::judge_compilation(
         crate::lowering::prepare_compilation(

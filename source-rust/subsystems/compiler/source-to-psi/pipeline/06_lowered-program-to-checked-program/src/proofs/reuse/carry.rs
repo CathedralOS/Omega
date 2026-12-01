@@ -371,7 +371,9 @@ impl Carry<'_> {
                 matches!(other, ObligationKind::NormalGuarantee { exit: e, clause: c, .. }
                     if *e == exit && *c == clause)
             }),
-            ObligationKind::OperationSafety { .. } | ObligationKind::DataDomain { .. } => {
+            ObligationKind::OperationSafety { .. }
+            | ObligationKind::CollectionRequirement { .. }
+            | ObligationKind::DataDomain { .. } => {
                 let kind = *kind;
                 Box::new(move |other| *other == kind)
             }

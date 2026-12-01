@@ -294,6 +294,21 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
             source_admission::SourceOrigin::Toolchain,
         )
         .source_id;
+    let indexing_text = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../../../../source/library/core/indexing/indexing.omg"
+    ));
+    let indexing = sources
+        .add_checked_instance(
+            core_root.join("indexing/indexing.omg"),
+            indexing_text,
+            core_root.clone(),
+            None,
+            source_admission::SourceOrigin::Toolchain,
+            source_admission::SourceResolutionStratum::Base,
+            source_provenance::DependencyScope::Product,
+        )
+        .source_id;
     let tokens = crate::frontend_fixture::Lexer::new(text)
         .tokenize()
         .unwrap();
@@ -302,6 +317,10 @@ pub(crate) fn typed_with_ranking_catalog(text: &str) -> crate::source_state::Typ
         .tokenize()
         .unwrap();
     crate::frontend_fixture::parse(&mut syntax, core, &tokens).unwrap();
+    let indexing_tokens = crate::frontend_fixture::Lexer::new(indexing_text)
+        .tokenize()
+        .unwrap();
+    crate::frontend_fixture::parse(&mut syntax, indexing, &indexing_tokens).unwrap();
     let bindings = crate::resolution::test_support::fixture_local_and_core_imports(
         &syntax, &sources, &core_root,
     );

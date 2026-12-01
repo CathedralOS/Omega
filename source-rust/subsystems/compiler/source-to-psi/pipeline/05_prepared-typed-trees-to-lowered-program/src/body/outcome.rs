@@ -755,7 +755,9 @@ impl<'b> Walk<'b> {
             }
             ExpressionKind::CollectionView { base, .. }
             | ExpressionKind::CollectionFixedArray { base, .. } => self.expression(machine, base),
-            ExpressionKind::CollectionSubslice { base, start, end } => {
+            ExpressionKind::CollectionSubslice {
+                base, start, end, ..
+            } => {
                 for operand in std::iter::once(base.as_ref())
                     .chain(start.as_deref())
                     .chain(end.as_deref())
@@ -766,7 +768,7 @@ impl<'b> Walk<'b> {
                 }
                 Ok(true)
             }
-            ExpressionKind::Index { base, index }
+            ExpressionKind::Index { base, index, .. }
             | ExpressionKind::ByteElement { base, index, .. } => {
                 Ok(self.expression(machine, base)? && self.expression(machine, index)?)
             }
