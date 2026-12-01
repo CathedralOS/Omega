@@ -150,6 +150,27 @@ fn shares_source_receiver(left: &[String], right: &[String]) -> bool {
     left.iter().any(|left_row| right.contains(left_row))
 }
 
+fn has_calling_policy(
+    source: &FrozenTypedTrees,
+    schema: &TraitApplicationEnvironment,
+) -> Result<bool, Vec<Diagnostic>> {
+    let scope = schema.scope(source).ok_or_else(|| {
+        diagnostic(
+            DriverRefusalKind::ProviderSelectionInvalid,
+            "provider schema scope became stale",
+        )
+    })?;
+    let scopes = projection::inherited_scopes(source, scope).map_err(|error| vec![error])?;
+    Ok(scopes.iter().any(|inherited| {
+        inherited.declaration.is_boundary
+            && source
+                .boundary_signatures()
+                .calling()
+                .requests()
+                .any(|request| request.boundary == inherited.declaration.symbol)
+    }))
+}
+
 enum SourceSubjectKind {
     Trait,
     OperatorFamily(Vec<SymbolHandle>),
@@ -745,10 +766,14 @@ pub(crate) fn prepare_in_scope(
                         &previous.boundary_receivers,
                         &candidate.boundary_receivers,
                     )
+                    && !has_calling_policy(source, &previous.scope)?
+                    && !has_calling_policy(source, &candidate.scope)?
                 {
                     return Err(diagnostic(
-                        DriverRefusalKind::ProviderSelectionInvalid,
-                        "source provider choices with a shared receiver need their owner-bound calling application comparison",
+                        DriverRefusalKind::ConflictingProviders,
+                        format!(
+                            "conflicting providers on target `{target}`: selected slots share an inherited boundary receiver under the default calling convention",
+                        ),
                     ));
                 }
             }

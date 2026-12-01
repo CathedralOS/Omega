@@ -585,3 +585,45 @@ public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl;
         "{conflict:?}"
     );
 }
+
+#[test]
+fn shared_inherited_receiver_under_default_calling_rejects_as_conflicting_providers() {
+    let product = "public boundary trait Parent {
+    machine ping() -> u32 reaches none;
+}
+public boundary trait FirstChild : Parent {
+    machine first() -> u32 reaches none;
+}
+public boundary trait SecondChild : Parent {
+    machine second() -> u32 reaches none;
+}
+public FirstImpl satisfies FirstChild {
+    machine ping() -> u32 reaches none { 1 }
+    machine first() -> u32 reaches none { 2 }
+}
+public SecondImpl satisfies SecondChild {
+    machine ping() -> u32 reaches none { 3 }
+    machine second() -> u32 reaches none { 4 }
+}
+data FirstDefaults {}
+data SecondDefaults {}
+machine FirstDefaults::provider_defaults(defaults: @mutable FirstDefaults) {
+    FirstDefaults::select_provider::<FirstChild, FirstImpl>(defaults);
+}
+machine SecondDefaults::provider_defaults(defaults: @mutable SecondDefaults) {
+    SecondDefaults::select_provider::<SecondChild, SecondImpl>(defaults);
+}";
+    let fixture = typed(product, REACHES_NOTHING);
+    let refusal = prepare(&fixture, &[], fixture.defaults.clone())
+        .err()
+        .expect(
+            "sibling descendants sharing an inherited receiver under default calling must conflict",
+        );
+    assert_eq!(
+        refusal[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            diagnostics::DriverRefusalKind::ConflictingProviders
+        )),
+        "{refusal:?}"
+    );
+}
