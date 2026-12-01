@@ -449,3 +449,113 @@ fn interpreted_build_checks_and_executes_the_provider_chosen_for_its_source() {
         assert_eq!(value, expected);
     }
 }
+
+#[test]
+fn boundary_operator_family_projects_every_coordinate_and_rejects_partial_coverage() {
+    use crate::compile_product::provider_declarations::{
+        ProviderOperatorCoordinateSelection, ProviderOperatorFamilySelection,
+        ProviderSelectionIdentity, ProviderSelectionSubject,
+    };
+    use lowered_source_publication::provider_selections::ProviderSchemaInput;
+    use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
+
+    let product = "public data Buffer {}
+public boundary operator [] Buffer::index(items: @Buffer, index: u32) -> u8;
+public boundary operator [] Buffer::index(items: @Buffer, index: u64) -> u8;
+public trait One { machine narrow(items: @Buffer, index: u32) -> u8; }
+public trait Two {
+    machine narrow(items: @Buffer, index: u32) -> u8;
+    machine wide(items: @Buffer, index: u64) -> u8;
+}
+machine narrow_impl(items: @Buffer, index: u32) -> u8 satisfies Buffer::index { 1u8 }
+machine wide_impl(items: @Buffer, index: u64) -> u8 satisfies Buffer::index { 2u8 }
+public Narrow satisfies One { One::narrow = narrow_impl; }
+public Both satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl; }
+public AltBoth satisfies Two { Two::wide = wide_impl; Two::narrow = narrow_impl; }";
+    let fixture = typed(product, REACHES_NOTHING);
+    let typed_trees = fixture.source.trees();
+    let mut coordinates: Vec<_> = typed_trees
+        .all_operators()
+        .filter(|operator| operator.is_boundary)
+        .map(|operator| ProviderOperatorCoordinateSelection {
+            symbol: operator.symbol,
+            requirement_identity: typed_trees
+                .normalized_hermetic_symbol_identity(operator.symbol)
+                .expect("operator identity"),
+            static_parameter_count: 0,
+        })
+        .collect();
+    coordinates.sort_by(|left, right| left.requirement_identity.cmp(&right.requirement_identity));
+    assert_eq!(coordinates.len(), 2);
+    let family = ProviderOperatorFamilySelection::new(
+        Some(package()),
+        "Buffer::index".into(),
+        "Buffer::index".into(),
+        coordinates.clone(),
+    )
+    .expect("complete operator family");
+    let make_selection = |provider_name: &str| {
+        let provider_symbol = typed_trees
+            .conformances()
+            .iter()
+            .find(|conformance| typed_trees.symbols.name(conformance.symbol) == provider_name)
+            .expect("provider conformance")
+            .symbol;
+        ProviderSelection {
+            target: Some(ProductTarget::LinuxX86_64),
+            composition_mode: CompositionMode::Fused,
+            subject: ProviderSelectionSubject::BoundaryOperatorFamily(family.clone()),
+            provider_type: ProviderSelectionIdentity {
+                symbol: provider_symbol,
+                application: Default::default(),
+                applied: false,
+                application_identity: None,
+                package: Some(package()),
+                canonical_path: provider_name.into(),
+                authored_path: provider_name.into(),
+            },
+            provider_package: Some(package()),
+            source_span: Default::default(),
+        }
+    };
+
+    // Complete family coverage emits one BoundaryOperator projection per coordinate.
+    let prepared = prepare(&fixture, &[make_selection("Both")], Vec::new())
+        .expect("complete operator family should project");
+    let projected_symbols: Vec<_> = prepared
+        .selections
+        .iter()
+        .map(|choice| match choice.schema {
+            ProviderSchemaInput::BoundaryOperator(symbol) => symbol,
+            ref other => panic!("expected BoundaryOperator schema, got {other:?}"),
+        })
+        .collect();
+    let expected_symbols: Vec<_> = coordinates.iter().map(|coord| coord.symbol).collect();
+    assert_eq!(projected_symbols, expected_symbols);
+
+    // Partial coverage (missing one overload) rejects with ProviderCoverageIncomplete.
+    let partial = prepare(&fixture, &[make_selection("Narrow")], Vec::new())
+        .expect_err("partial operator family must reject");
+    assert_eq!(
+        partial[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            diagnostics::DriverRefusalKind::ProviderCoverageIncomplete
+        )),
+        "{partial:?}"
+    );
+
+    // Competing selections for the same operator family on one target reject as a conflict.
+    let conflict = prepare(
+        &fixture,
+        &[make_selection("Both"), make_selection("AltBoth")],
+        Vec::new(),
+    )
+    .expect_err("competing operator family selections must reject");
+    assert_eq!(
+        conflict[0].refusal_kind,
+        Some(diagnostics::RefusalKind::Driver(
+            diagnostics::DriverRefusalKind::ConflictingProviders
+        )),
+        "{conflict:?}"
+    );
+}
