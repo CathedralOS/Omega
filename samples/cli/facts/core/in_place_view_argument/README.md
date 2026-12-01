@@ -1,7 +1,6 @@
 # In-place view argument
 
-Owner: `RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY` in [TASKS.md](../../../../../TASKS.md),
-the requirement to lower the call argument `Input { bytes: @main.packet }` built
+Requirement: lower the call argument `Input { bytes: @main.packet }` built
 in place.
 
 Fact: a shared byte view formed inside a constructed call argument borrows the

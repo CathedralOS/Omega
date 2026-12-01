@@ -503,12 +503,17 @@ impl Calls<'_> {
             Entry::ProjectedParameter { parameter, path }
         })
     }
-    /// Preserve symbolic formal origins. Concrete descriptors authenticate a
-    /// code value; selecting one never inspects its body to narrow the type.
-    fn holder(&self, query: CallableValueQuery, reached: &mut Contributions) -> Checked<()> {
-        // The resolver checks each concrete selection against the contract at
-        // its construction. A checked package read may bridge that stored type
-        // to an opened type at this call without changing the selected code.
+    /// Contribute the operational and reach demands of a runtime callable value
+    /// using its resolved selections' published envelopes, falling back to the
+    /// governing callable contract for unknown formal inputs or unresolved
+    /// alternatives (`wiki/spec/language/effects.md#known-dynamic-selections`).
+    fn resolved_callable(
+        &self,
+        elaboration: &terminal_check_tables::program::Elaboration,
+        query: CallableValueQuery,
+        parameter: &mut dyn FnMut(u32, &[InvocationPathSegment], &mut Contributions) -> Checked<()>,
+        reached: &mut Contributions,
+    ) -> Checked<()> {
         let values = self.resolve(query)?;
         if values.descriptors.is_empty()
             && values.inputs.is_empty()
@@ -516,21 +521,63 @@ impl Calls<'_> {
         {
             return Err(self.foreign("invoked callable has no value origin or explicit ceiling"));
         }
-        for descriptor in &values.descriptors {
+        for descriptor_id in &values.descriptors {
             let descriptor = self
                 .module
                 .execution
                 .callables
-                .descriptor(*descriptor)
+                .descriptor(*descriptor_id)
                 .ok_or_else(|| {
                     self.foreign("invoked value names no exact constructed descriptor")
                 })?;
             if self.module.machine(descriptor.machine).is_none() {
                 return Err(self.foreign("invoked descriptor has no selected machine"));
             }
+            let target_envelope = machine_envelope(elaboration, descriptor.machine)?;
+            if let Some(reach) = target_envelope.reach() {
+                union(&mut reached.reach, reach.iter().copied());
+            } else if self.ceiling.reach().is_some() {
+                return Err(self.unsupported(
+                    "open abstract service reach cannot establish a finite caller ceiling",
+                ));
+            }
+            if let Some(entries) = target_envelope.entries() {
+                for entry in entries {
+                    match entry {
+                        Entry::Service(service) => {
+                            union(&mut reached.entries, [Entry::Service(service)]);
+                        }
+                        Entry::Parameter(position) => parameter(position, &[], reached)?,
+                        Entry::ProjectedParameter {
+                            parameter: position,
+                            path,
+                        } => parameter(position, &path, reached)?,
+                    }
+                }
+            } else if self.ceiling.entries().is_some() {
+                return Err(self.unsupported(
+                    "open abstract invocation ceiling cannot establish a finite caller ceiling",
+                ));
+            }
+            self.operational(target_envelope, reached)?;
         }
         for input in &values.inputs {
             union(&mut reached.entries, [self.formal(input)?]);
+            let envelope = &self.contract(input.contract)?.envelope;
+            self.operational(Envelope::Runtime(envelope), reached)?;
+            union(&mut reached.reach, envelope.service_reach.iter().copied());
+            for entry in &envelope.invocations {
+                match entry {
+                    Entry::Service(service) => {
+                        union(&mut reached.entries, [Entry::Service(*service)]);
+                    }
+                    Entry::Parameter(_) | Entry::ProjectedParameter { .. } => {
+                        return Err(self.unsupported(
+                            "nested callable invocation needs its exact invocation actual mapping",
+                        ));
+                    }
+                }
+            }
         }
         for ceiling in &values.unresolved_ceilings {
             let envelope = &self.contract(*ceiling)?.envelope;
@@ -583,6 +630,7 @@ impl Calls<'_> {
     }
     fn parameter(
         &self,
+        elaboration: &terminal_check_tables::program::Elaboration,
         position: u32,
         path: &[InvocationPathSegment],
         site: InvocationSite,
@@ -687,11 +735,12 @@ impl Calls<'_> {
                 )
             }
         };
-        self.invoke_value(contract, query, reached)
+        self.invoke_value(elaboration, contract, query, reached)
     }
 
     fn tail_parameter(
         &self,
+        elaboration: &terminal_check_tables::program::Elaboration,
         position: u32,
         path: &[InvocationPathSegment],
         call: &crate::call_contracts::TailCall<'_>,
@@ -788,30 +837,26 @@ impl Calls<'_> {
                 )
             }
         };
-        self.invoke_value(contract, query, reached)
+        self.invoke_value(elaboration, contract, query, reached)
     }
 
     fn invoke_value(
         &self,
-        contract: CallableContractId,
+        elaboration: &terminal_check_tables::program::Elaboration,
+        _contract: CallableContractId,
         query: CallableValueQuery,
         reached: &mut Contributions,
     ) -> Checked<()> {
-        self.holder(query, reached)?;
-        let envelope = &self.contract(contract)?.envelope;
-        self.operational(Envelope::Runtime(envelope), reached)?;
-        union(&mut reached.reach, envelope.service_reach.iter().copied());
-        for entry in &envelope.invocations {
-            match entry {
-                Entry::Service(service) => union(&mut reached.entries, [Entry::Service(*service)]),
-                Entry::Parameter(_) | Entry::ProjectedParameter { .. } => {
-                    return Err(self.unsupported(
-                        "nested callable invocation needs its exact invocation actual mapping",
-                    ));
-                }
-            }
-        }
-        Ok(())
+        self.resolved_callable(
+            elaboration,
+            query,
+            &mut |_, _, _| {
+                Err(self.unsupported(
+                    "nested callable invocation needs its exact invocation actual mapping",
+                ))
+            },
+            reached,
+        )
     }
 }
 
@@ -1297,6 +1342,44 @@ fn judge_axes(
                 axes,
                 at,
             };
+            if let Callee::Selected { callable } = call.inputs.callee {
+                let contract = call.inputs.contract.ok_or_else(|| {
+                    context.foreign("selected invocation lost its exact contract")
+                })?;
+                let mut reached = Contributions::default();
+                context.resolved_callable(
+                    elaboration,
+                    CallableValueQuery::Scalar {
+                        machine: caller.id,
+                        value: callable,
+                        contract,
+                    },
+                    &mut |position, path, reached| {
+                        context.parameter(elaboration, position, path, row.site, &call, reached)
+                    },
+                    &mut reached,
+                )?;
+                if reached.conditional_progress
+                    && matches!(
+                        ceiling.termination(),
+                        terminal_psi::TerminalCallableTermination::Terminates { .. }
+                    )
+                {
+                    return Err(context.unsupported(
+                        "callee termination premises need their exact invocation proof",
+                    ));
+                }
+                contain(
+                    ceiling,
+                    &reached,
+                    caller.id,
+                    call.inputs.callee,
+                    at,
+                    &mut found,
+                    axes,
+                );
+                continue;
+            }
             let applied =
                 crate::static_reach::call_reach(elaboration, caller.id, row.site, call.inputs)?;
             contribution(
@@ -1305,23 +1388,7 @@ fn judge_axes(
                 envelope,
                 applied,
                 &mut |position, path, reached| {
-                    context.parameter(position, path, row.site, &call, reached)
-                },
-                &mut |reached| {
-                    let Callee::Selected { callable } = call.inputs.callee else {
-                        return Ok(());
-                    };
-                    let contract = call.inputs.contract.ok_or_else(|| {
-                        context.foreign("selected invocation lost its exact contract")
-                    })?;
-                    context.holder(
-                        CallableValueQuery::Scalar {
-                            machine: caller.id,
-                            value: callable,
-                            contract,
-                        },
-                        reached,
-                    )
+                    context.parameter(elaboration, position, path, row.site, &call, reached)
                 },
                 (call.inputs.callee, call.inputs.required_contract),
                 &mut found,
@@ -1408,8 +1475,9 @@ fn tail_contribution(
         &context,
         machine_envelope(elaboration, callee)?,
         None,
-        &mut |position, path, reached| context.tail_parameter(position, path, &tail, reached),
-        &mut |_| Ok(()),
+        &mut |position, path, reached| {
+            context.tail_parameter(elaboration, position, path, &tail, reached)
+        },
         (Callee::Declared(callee.into()), None),
         found,
     )
@@ -1418,8 +1486,7 @@ fn tail_contribution(
 /// What one call or tail jump contributes, contained in the caller's
 /// ceiling (`contain`). Both reach their callee's envelope the same way. An
 /// invocation row first takes the reach the static analysis applied to it
-/// (`applied`), and `holder` adds what a selected callable's holders reach,
-/// after the envelope's operational effects.
+/// (`applied`).
 #[allow(clippy::too_many_arguments)]
 fn contribution(
     elaboration: &terminal_check_tables::program::Elaboration,
@@ -1427,7 +1494,6 @@ fn contribution(
     envelope: Envelope<'_>,
     applied: Option<crate::static_reach::ReachContribution>,
     parameter: &mut dyn FnMut(u32, &[InvocationPathSegment], &mut Contributions) -> Checked<()>,
-    holder: &mut dyn FnMut(&mut Contributions) -> Checked<()>,
     (callee, required_contract): (Callee, Option<semantic_vocabulary::ContractId>),
     found: &mut Vec<Excess>,
 ) -> Checked<()> {
@@ -1464,7 +1530,6 @@ fn contribution(
         ));
     }
     context.operational(envelope, &mut reached)?;
-    holder(&mut reached)?;
     // A generic machine authoring `terminates` discharges silent static
     // callback calls and forwarded generic calls through its published binder
     // termination premises (verified in `effects::static_reach`).

@@ -281,10 +281,9 @@ opened-package evidence, and value arguments separate. The abstract plan keeps
 the callable catalog (`plan.callables`). The invoked callable contract owns the
 argument ABI; no implementation supplies a representative signature. Ordinary
 scalar flow carries forwarding, rebinding, storage and joins, separately from
-ownership of borrowed data.
-unselected row still changes identity.
+ownership of borrowed or owned `some` state.
 
-The current public slot vocabulary carries Unit or scalar results and ordinary
+The current public callable vocabulary carries Unit or scalar results and ordinary
 structural parameters. It does not carry structural result origins,
 qualification preconditions or ingress claim schemas. Missing metadata is
 rejected, not inferred from private bodies. Native lowering,

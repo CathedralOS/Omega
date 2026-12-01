@@ -1,6 +1,5 @@
 # Suspension-capable dynamic calls
 
-Parent: `RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY` in [TASKS.md](../../../../../TASKS.md).
 Requirement: support suspending requirements in dynamic call planning while
 preserving the separate selector, ordinary operand lanes, public result contract,
 and checked suspension frontier.

@@ -58,6 +58,56 @@ pub fn call_may_suspend(module: &TerminalModule, operation: &Operation) -> Optio
     suspension_call(module, operation).map(|(_, may_suspend)| may_suspend)
 }
 
+/// Like `call_may_suspend`, but narrows a `CallMachine` to the union of its
+/// resolved selections' published suspension contracts when `callable_values`
+/// is supplied (`wiki/spec/language/effects.md#known-dynamic-selections`).
+pub fn call_may_suspend_in(
+    module: &TerminalModule,
+    machine: semantic_vocabulary::MachineId,
+    operation: &Operation,
+    callable_values: Option<&crate::callable_values::CallableValueProgram<'_>>,
+) -> Option<bool> {
+    if let Some(call) = operation.kind.callable_invocation()
+        && let Some(values) = callable_values
+        && let Ok(possibilities) = crate::callable_values::resolve_callable_value(
+            values,
+            crate::callable_values::CallableValueQuery::Scalar {
+                machine,
+                value: call.callee,
+                contract: call.contract,
+            },
+        )
+        && (!possibilities.descriptors.is_empty()
+            || !possibilities.inputs.is_empty()
+            || !possibilities.unresolved_ceilings.is_empty())
+    {
+        let mut may_suspend = false;
+        for descriptor_id in &possibilities.descriptors {
+            let descriptor = module.execution.callables.descriptor(*descriptor_id)?;
+            let target = module.machine(descriptor.machine)?;
+            may_suspend |= target.published_may_suspend;
+        }
+        for input in &possibilities.inputs {
+            may_suspend |= module
+                .execution
+                .callables
+                .contract(input.contract)?
+                .envelope
+                .suspends;
+        }
+        for ceiling in &possibilities.unresolved_ceilings {
+            may_suspend |= module
+                .execution
+                .callables
+                .contract(*ceiling)?
+                .envelope
+                .suspends;
+        }
+        return Some(may_suspend);
+    }
+    call_may_suspend(module, operation)
+}
+
 fn suspension_call(
     module: &TerminalModule,
     operation: &Operation,

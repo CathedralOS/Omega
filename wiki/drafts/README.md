@@ -49,8 +49,6 @@ An audit reports its recorded revision. Recheck a finding before treating it as
 current. Retain unresolved evidence with its owning repair; completed history
 belongs in Git rather than an enduring instruction to preserve old machinery.
 
-- [`dyn` retirement](audits/dyn_retirement_inventory.md): drain the parser and
-  representation, then delete the inventory.
 - [Operator-introducer retirement](audits/operator_introducer_retirement_inventory.md):
   remove the separate introducer and its consumers, then delete the inventory.
 - [Pipeline placement](audits/pipeline_placement_audit.md): ownership of durable

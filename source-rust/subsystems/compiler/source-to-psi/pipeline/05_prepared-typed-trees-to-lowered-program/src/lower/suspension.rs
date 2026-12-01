@@ -15,17 +15,30 @@
 
 use semantic_vocabulary::SuspensionCrossingId;
 use terminal_psi::TerminalModule;
-use terminal_semantics::suspension_frontier::{MachineFrontiers, call_may_suspend, call_site};
+use terminal_semantics::suspension_frontier::{MachineFrontiers, call_may_suspend_in, call_site};
 
 /// Marks every possibly suspending call operation of `module` with a
 /// crossing, in machine, block and operation order, and publishes its site
 /// and plan.
 pub(crate) fn publish_crossings(module: &mut TerminalModule) -> Result<(), &'static str> {
+    let has_callable_calls = module.machines.iter().any(|machine| {
+        machine.blocks.iter().any(|block| {
+            block
+                .operations
+                .iter()
+                .any(|op| op.kind.callable_invocation().is_some())
+        })
+    });
+    let callable_values = has_callable_calls
+        .then(|| terminal_semantics::callable_values::terminal_callable_values(module).ok())
+        .flatten();
     let mut crossings = Vec::new();
     for (machine_position, machine) in module.machines.iter().enumerate() {
         for (block_position, block) in machine.blocks.iter().enumerate() {
             for (position, operation) in block.operations.iter().enumerate() {
-                if call_may_suspend(module, operation) == Some(true) {
+                if call_may_suspend_in(module, machine.id, operation, callable_values.as_ref())
+                    == Some(true)
+                {
                     crossings.push((machine_position, block_position, position));
                 }
             }

@@ -1,6 +1,5 @@
 # Selected dynamic service reach
 
-Parent: `RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY` in [TASKS.md](../../../../../TASKS.md).
 Requirement: complete the operational envelope refinement for dynamic
 requirements beyond suspension and blocking. A coercion retains the selected
 conformance's exact envelope ([dynamic dispatch](../../../../../wiki/spec/terminal-psi/dynamic_dispatch.md)).

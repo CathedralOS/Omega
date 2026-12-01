@@ -4,9 +4,8 @@ An element of a fixed array of two shared byte windows keeps its backing and
 one-byte extent when lent to a callee, so the callee reads byte 11 from the
 first window and byte 29 from the second.
 
-Owning task: **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY**. The requirement
-is the Terminal interpreter's custody of a shared byte descriptor that is copied
-out of an aggregate. Its acceptance fixture `traits/runtime_dyn_byte_array_result`
+The requirement is the Terminal interpreter's custody of a shared byte
+descriptor that is copied out of an aggregate. Its acceptance fixture `traits/runtime_dyn_byte_array_result`
 (a `dyn` call returns `[@[u8]; 2]`, then the first window is lent to a reader)
 ran natively with exit 0 and was declined by the Terminal interpreter with
 ``StructuralArgumentPreparation ... prepare byte backing loan:
