@@ -1137,24 +1137,30 @@ fn machine_candidates(
                 )
                 .map_err(|error| Error::from_graph(module, error))?;
             if !retained.is_empty() {
-                let call = operation.declared_invocation().ok_or_else(|| {
-                    Error::local(
-                        machine.id,
-                        Some(operation.id),
-                        "retained reference disposition lost its invocation",
-                    )
-                })?;
+                let structural_arguments = operation
+                    .declared_invocation()
+                    .map(|call| call.structural_arguments)
+                    .or_else(|| {
+                        operation
+                            .kind
+                            .callable_invocation()
+                            .map(|call| call.structural_arguments)
+                    })
+                    .ok_or_else(|| {
+                        Error::local(
+                            machine.id,
+                            Some(operation.id),
+                            "retained reference disposition lost its invocation",
+                        )
+                    })?;
                 for retained in retained {
-                    let input = call
-                        .structural_arguments
-                        .get(retained.position)
-                        .ok_or_else(|| {
-                            Error::local(
-                                machine.id,
-                                Some(operation.id),
-                                "retained reference disposition lost its exact input",
-                            )
-                        })?;
+                    let input = structural_arguments.get(retained.position).ok_or_else(|| {
+                        Error::local(
+                            machine.id,
+                            Some(operation.id),
+                            "retained reference disposition lost its exact input",
+                        )
+                    })?;
                     // The retained region, which can be narrower than the input.
                     let source = StructuralArgument {
                         place: input.place,
