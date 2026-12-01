@@ -10,12 +10,13 @@ machine macos_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit
+terminates? {
     main.pumped = 0;
     |app|::advance_pacer(pacer, true, |macos_gui|::macos_perf_counter());
     transition { _ -> pump(main, pacer, window) }
 
-    machine pump(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, mutable window: |macos_gui|::Window) {
+    machine pump(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, mutable window: |macos_gui|::Window) terminates? {
         let available: u32 = |macos_gui|::macos_window_msg_peek(@mutable window, [0, 0, 0, 0, 0, 0]);
         transition available > 0 && main.pumped < |configuration|::EVENT_BUDGET {
             true -> dispatch(main, pacer, window),
@@ -23,38 +24,39 @@ machine macos_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer
         }
     }
     machine dispatch(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window)
-    requires main.pumped < |configuration|::EVENT_BUDGET {
+    requires main.pumped < |configuration|::EVENT_BUDGET
+    terminates? {
         _ = |macos_gui|::macos_window_msg_dispatch(@window, [0, 0, 0, 0, 0, 0]);
         main.pumped = main.pumped + 1;
         transition { _ -> pump(main, pacer, window) }
     }
-    machine visible(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine visible(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         let alive: u32 = |macos_gui|::macos_window_is_window(@window, window.window);
         transition alive > 0 { true -> focus(main, pacer, window), _ -> close(window) }
     }
-    machine focus(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine focus(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         let focused: u64 = |macos_gui|::macos_window_foreground_window(@window);
         transition focused == window.window { true -> escape(main, pacer, window), _ -> unfocused(main, pacer, window) }
     }
-    machine unfocused(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine unfocused(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         pacer.accumulator = 0;
         |app|::clear_controls(main);
         transition { _ -> draw(main, pacer, window) }
     }
-    machine escape(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine escape(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         let escape_key: u64 = |macos_gui|::macos_key_state(27);
         transition escape_key > 0 { true -> close(window), _ -> restart(main, pacer, window) }
     }
-    machine restart(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine restart(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         let restart_key: u64 = |macos_gui|::macos_key_state(82);
         transition restart_key > 0 { true -> reset(main, pacer, window), _ -> input(main, pacer, window) }
     }
-    machine reset(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine reset(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         |app|::reset_game(main);
         pacer.accumulator = 0;
         transition { _ -> draw(main, pacer, window) }
     }
-    machine input(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine input(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         let attack: u64 = |macos_gui|::macos_key_state(32);
         let up: u64 = |macos_gui|::macos_key_state(38);
         let north_key: u64 = |macos_gui|::macos_key_state(87);
@@ -75,29 +77,31 @@ machine macos_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer
         transition { _ -> sim_loop(main, pacer, window, 0) }
     }
     machine sim_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window, steps: u32)
-    requires steps <= |app|::MAX_STEPS_PER_FRAME {
+    requires steps <= |app|::MAX_STEPS_PER_FRAME
+    terminates? {
         transition pacer.accumulator >= pacer.step_ticks && steps < |app|::MAX_STEPS_PER_FRAME {
             true -> update(main, pacer, window, steps),
             _ -> draw(main, pacer, window)
         }
     }
     machine update(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window, steps: u32)
-    requires pacer.accumulator >= pacer.step_ticks && steps < |app|::MAX_STEPS_PER_FRAME {
+    requires pacer.accumulator >= pacer.step_ticks && steps < |app|::MAX_STEPS_PER_FRAME
+    terminates? {
         |app|::tick_game(main);
         pacer.accumulator = pacer.accumulator - pacer.step_ticks;
         transition { _ -> sim_loop(main, pacer, window, steps + 1) }
     }
-    machine draw(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine draw(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         transition main.dirty {
             true -> rasterize(main, pacer, window),
             _ -> present(main, pacer, window)
         }
     }
-    machine rasterize(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine rasterize(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         |app|::render_frame(main);
         transition { _ -> present(main, pacer, window) }
     }
-    machine present(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) {
+    machine present(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: |macos_gui|::Window) terminates? {
         let copied: u32 = |macos_gui|::macos_window_present(@window, |configuration|::FRAME_WIDTH, |configuration|::FRAME_HEIGHT, @main.pixels[..|configuration|::FRAME_PIXELS]);
         |macos_gui|::macos_sleep(4);
         transition copied == |configuration|::FRAME_HEIGHT { true -> macos_loop(main, pacer, window), _ -> close(window) }
@@ -113,7 +117,8 @@ public machine entry_start() reaches
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit
+terminates? {
     let mutable main: |app|::Main;
     let ready: bool = |app|::prepare(@mutable main);
     transition ready { true -> open(@mutable main), _ -> fail() }
@@ -122,7 +127,7 @@ public machine entry_start() reaches
         |app|::fail_self_test();
     }
 
-    machine open(main: @mutable |app|::Main) {
+    machine open(main: @mutable |app|::Main) terminates? {
         let class_name: [u8; 7] = "#32770\0";
         let title: [u8; 16] = "HOLLOW / OMEGA\0\0";
         let window: |macos_gui|::Window = |macos_gui|::macos_window_create::<16>(
@@ -131,7 +136,7 @@ public machine entry_start() reaches
         transition window.window != 0 { true -> start_loop(main, window), _ -> close(window) }
     }
 
-    machine start_loop(main: @mutable |app|::Main, window: |macos_gui|::Window) {
+    machine start_loop(main: @mutable |app|::Main, window: |macos_gui|::Window) terminates? {
         let mutable pacer: |app|::FramePacer = |app|::init_pacer(true, |macos_gui|::macos_perf_frequency(), |macos_gui|::macos_perf_counter());
         macos_loop(main, @mutable pacer, window);
     }

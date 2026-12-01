@@ -75,12 +75,13 @@ machine windows_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePac
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit
+terminates? {
     windows_advance_pacer(pacer);
     main.pumped = 0;
     transition { _ -> pump(main, pacer, window, device) }
 
-    machine pump(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine pump(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         let available: bool = pump_one(window, @mutable main.message, @mutable main.close_requested);
         transition available && !main.close_requested && main.pumped < |configuration|::EVENT_BUDGET {
             true -> pump_next(main, pacer, window, device),
@@ -88,37 +89,38 @@ machine windows_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePac
         }
     }
     machine pump_next(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64)
-    requires main.pumped < |configuration|::EVENT_BUDGET {
+    requires main.pumped < |configuration|::EVENT_BUDGET
+    terminates? {
         main.pumped = main.pumped + 1;
         transition { _ -> pump(main, pacer, window, device) }
     }
-    machine visible(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine visible(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         let alive: bool = |windows_gui_host|::WindowsGuiHost::is_window(window);
         transition alive && !main.close_requested { true -> focus(main, pacer, window, device), _ -> close(window, device) }
     }
-    machine focus(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine focus(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         let focused: u64 = |windows_gui_host|::WindowsGuiHost::foreground_window();
         transition focused == window { true -> escape(main, pacer, window, device), _ -> pause_and_draw(main, pacer, window, device) }
     }
-    machine pause_and_draw(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine pause_and_draw(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         pacer.accumulator = 0;
         |app|::clear_controls(main);
         transition { _ -> draw(main, pacer, window, device) }
     }
-    machine escape(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine escape(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         let escape_key: u64 = |windows_gui_host|::WindowsGuiHost::key_state(27);
         transition escape_key > 0 { true -> close(window, device), _ -> restart(main, pacer, window, device) }
     }
-    machine restart(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine restart(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         let restart_key: u64 = |windows_gui_host|::WindowsGuiHost::key_state(82);
         transition restart_key > 0 { true -> reset(main, pacer, window, device), _ -> poll_input(main, pacer, window, device) }
     }
-    machine reset(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine reset(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         |app|::reset_game(main);
         pacer.accumulator = 0;
         transition { _ -> draw(main, pacer, window, device) }
     }
-    machine poll_input(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine poll_input(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         let attack: u64 = |windows_gui_host|::WindowsGuiHost::key_state(32);
         let up: u64 = |windows_gui_host|::WindowsGuiHost::key_state(38);
         let north_key: u64 = |windows_gui_host|::WindowsGuiHost::key_state(87);
@@ -139,29 +141,31 @@ machine windows_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePac
         transition { _ -> sim_loop(main, pacer, window, device, 0) }
     }
     machine sim_loop(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64, steps: u32)
-    requires steps <= |app|::MAX_STEPS_PER_FRAME {
+    requires steps <= |app|::MAX_STEPS_PER_FRAME
+    terminates? {
         transition pacer.accumulator >= pacer.step_ticks && steps < |app|::MAX_STEPS_PER_FRAME {
             true -> update(main, pacer, window, device, steps),
             _ -> draw(main, pacer, window, device)
         }
     }
     machine update(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64, steps: u32)
-    requires pacer.accumulator >= pacer.step_ticks && steps < |app|::MAX_STEPS_PER_FRAME {
+    requires pacer.accumulator >= pacer.step_ticks && steps < |app|::MAX_STEPS_PER_FRAME
+    terminates? {
         |app|::tick_game(main);
         pacer.accumulator = pacer.accumulator - pacer.step_ticks;
         transition { _ -> sim_loop(main, pacer, window, device, steps + 1) }
     }
-    machine draw(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine draw(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         transition main.dirty {
             true -> rasterize(main, pacer, window, device),
             _ -> present(main, pacer, window, device)
         }
     }
-    machine rasterize(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine rasterize(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         |app|::render_frame(main);
         transition { _ -> present(main, pacer, window, device) }
     }
-    machine present(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) {
+    machine present(main: @mutable |app|::Main, pacer: @mutable |app|::FramePacer, window: u64, device: u64) terminates? {
         let shown: bool = present_frame(device, @main.pixels);
         let flushed: i32 = WindowsDisplaySync::flush();
         let synced: bool = flushed == 0 || flushed != 0;
@@ -186,7 +190,8 @@ public machine entry_start() reaches
     ClockObservation + ExecutionDelay + FilesystemContentRead +
     FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation +
     DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput +
-    |process_authority|::StandardOutput + |process_exit|::ProcessExit {
+    |process_authority|::StandardOutput + |process_exit|::ProcessExit
+terminates? {
     let mutable main: |app|::Main;
     let ready: bool = |app|::prepare(@mutable main);
     transition ready { true -> open(@mutable main), _ -> fail() }
@@ -195,7 +200,7 @@ public machine entry_start() reaches
         |app|::fail_self_test();
     }
 
-    machine open(main: @mutable |app|::Main) {
+    machine open(main: @mutable |app|::Main) terminates? {
         let class_name: [u8; 7] = "#32770\0";
         let title: [u8; 16] = "HOLLOW / OMEGA\0\0";
         // WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX (0x10CA0000):
@@ -206,12 +211,12 @@ public machine entry_start() reaches
         transition window != 0 { true -> acquire_dc(main, window), _ -> done() }
     }
 
-    machine acquire_dc(main: @mutable |app|::Main, window: u64) {
+    machine acquire_dc(main: @mutable |app|::Main, window: u64) terminates? {
         let device: u64 = |windows_gui_host|::WindowsGuiHost::get_dc(window);
         transition device != 0 { true -> start_loop(main, window, device), _ -> destroy_only(window) }
     }
 
-    machine start_loop(main: @mutable |app|::Main, window: u64, device: u64) {
+    machine start_loop(main: @mutable |app|::Main, window: u64, device: u64) terminates? {
         let mutable pacer: |app|::FramePacer = windows_init_pacer();
         windows_loop(main, @mutable pacer, window, device);
     }
