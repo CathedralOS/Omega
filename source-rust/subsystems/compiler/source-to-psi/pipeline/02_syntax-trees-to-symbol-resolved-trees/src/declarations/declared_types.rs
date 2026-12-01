@@ -504,10 +504,10 @@ fn only_proof_binders(
 ) -> Result<(), Diagnostic> {
     let has_requires = syntax
         .items
-        .signature_contracts(signature.contracts)
+        .capability_contracts(signature.contracts)
         .iter()
         .any(|contract| {
-            contract.kind == syntax_trees::item::SignatureContractKind::Requires
+            contract.kind == syntax_trees::item::CapabilityContractKind::Requires
         });
     for parameter in syntax.items.type_parameters(signature.type_parameters) {
         if matches!(parameter.kind, TypeParameterKind::Value { .. }) && !has_requires {

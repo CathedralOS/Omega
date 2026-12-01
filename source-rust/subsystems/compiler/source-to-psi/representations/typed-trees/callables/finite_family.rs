@@ -16,7 +16,8 @@ use crate::source_state::expression::{BinaryOperator, ExpressionHandle, Expressi
 use crate::source_state::name::Identifier;
 use crate::source_state::signature::SignatureContractKind;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
-use numeric_literals::{ArithmeticDomain, IntegerLanding, IntegerLiteral, LandedIntegerType};
+use numeric_literals::{IntegerLanding, IntegerLiteral, LandedIntegerType};
+use numerics::arithmetic::ArithmeticDomain;
 use symbols::SymbolHandle;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, record_storage::Record)]
@@ -393,7 +394,7 @@ impl TypedTrees {
                     .anonymous_numeric_literal_value(argument)
                     && let FiniteFamilyCarrier::Integer(landed) = carrier
                 {
-                    let big = bignum::BigInt::from_u64(value);
+                    let big = bignum::BigInt::from_u64(value as u64);
                     return fits_landed_integer(&big, landed)
                         .then_some(FiniteFamilyValue::Integer(big));
                 }
@@ -428,9 +429,8 @@ impl TypedTrees {
                             },
                             FiniteFamilyCarrier::Integer(landed),
                         ) => {
-                            let big = bignum::BigInt::from_decimal_str(&value)?;
-                            fits_landed_integer(&big, landed)
-                                .then_some(FiniteFamilyValue::Integer(big))
+                            fits_landed_integer(&value, landed)
+                                .then_some(FiniteFamilyValue::Integer(value))
                         }
                         _ => None,
                     };
@@ -514,9 +514,15 @@ fn parameter_index(
         return None;
     }
     match program.expression_table.expression(expression) {
-        ExpressionNode::Name(path) => parameters
-            .iter()
-            .position(|param| param.symbol == path.symbol || param.name == path.name),
+        ExpressionNode::Name(path) => {
+            let single_name = program
+                .expression_table
+                .name_path_members(path.members);
+            parameters.iter().position(|param| {
+                (path.symbol.is_valid() && param.symbol == path.symbol)
+                    || (single_name.len() == 1 && param.name == single_name[0])
+            })
+        }
         _ => None,
     }
 }
@@ -553,6 +559,5 @@ fn extract_closed_scalar_value(
 }
 
 fn fits_landed_integer(value: &bignum::BigInt, landed: LandedIntegerType) -> bool {
-    let literal = IntegerLiteral::from_integer(value.clone());
-    literal.fits_landed_type(landed)
+    landed.admits(value)
 }

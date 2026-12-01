@@ -168,7 +168,7 @@ pub struct CopiedCallableBody {
 /// Reuse the same application for types, facts and static arguments that share a scope.
 pub struct CallableApplication {
     specialized_regions: std::collections::VecDeque<specialization_regions::RegionUse>,
-    owned_signature: SymbolHandle,
+    pub(crate) owned_signature: SymbolHandle,
     runtime_values: Vec<SymbolHandle>,
     region_scope: SymbolHandle,
     trait_region_application: Option<(
