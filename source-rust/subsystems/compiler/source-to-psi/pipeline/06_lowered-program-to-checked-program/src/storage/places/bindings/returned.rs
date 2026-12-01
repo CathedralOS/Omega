@@ -389,10 +389,11 @@ impl<'a, Inputs: InputPlaces<'a>> crate::Bindings for Returned<'_, 'a, Inputs> {
 }
 
 impl<'a> Storage<'a> {
-    /// Body-derived facts about a returned record or sum at one normal exit,
-    /// stated on the machine's declared result place `declared_place` and its
+    /// Body-derived facts about a returned record/sum or exclusive-borrow
+    /// formal at one normal exit, stated on `declared_place` and the machine's
     /// scalar formals. Each fact is later checked by `NormalGuarantee` and
     /// `formation::contract` before entering the local call summary.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn structural_return_facts(
         &self,
         references: &mut DescriptorAnalysis<'a>,
@@ -401,6 +402,7 @@ impl<'a> Storage<'a> {
         declared_place: PlaceId,
         declared_type: StructuralTypeId,
         returned: PlaceId,
+        allow_sum_case: bool,
     ) -> Checked<Vec<Proposition>> {
         let concerns = Construct::Edge(exit);
         let (block, up_to) = self.graph.locate(ProgramPoint::Edge(exit))?;
@@ -441,76 +443,69 @@ impl<'a> Storage<'a> {
             }
         };
         let mut facts = Vec::new();
-        let collect_fields = |storage_prefix: &[Segment],
-                              canonical_prefix: &[CanonicalStructuralPathSegment],
-                              fields: &[terminal_psi::StructuralFieldDeclaration],
-                              references: &mut DescriptorAnalysis<'a>,
-                              facts: &mut Vec<Proposition>|
+        let collect_leaf = |segments: Vec<Segment>,
+                            path: Vec<CanonicalStructuralPathSegment>,
+                            scalar_type: ScalarType,
+                            references: &mut DescriptorAnalysis<'a>,
+                            facts: &mut Vec<Proposition>|
          -> Checked<()> {
-            for field in fields {
-                if field.relevance.is_erased() {
-                    continue;
-                }
-                let Some(scalar_type) = field.field_type.scalar_type() else {
-                    continue;
-                };
-                if !matches!(scalar_type, ScalarType::Integer(_) | ScalarType::Boolean) {
-                    continue;
-                }
-                let mut segments = storage_prefix.to_vec();
-                segments.push(Segment::Field(field.id));
-                let leaf = Lineage {
-                    root: returned,
-                    segments,
-                };
-                let mut budget = self.snapshot_budget();
-                let reached = self.reaching(
-                    references,
-                    tables,
-                    Asked::Contents(&leaf),
-                    (block, up_to),
-                    &mut budget,
-                    concerns,
-                )?;
-                let Some((held, held_type)) =
-                    self.reached_scalar_term(tables, reached, concerns)?
-                else {
-                    continue;
-                };
-                if held_type != scalar_type {
-                    continue;
-                }
-                let Some(held) = resolve_summary_value(held) else {
-                    continue;
-                };
-                let mut path = canonical_prefix.to_vec();
-                path.push(CanonicalStructuralPathSegment::Field(field.id));
-                let field_term = match scalar_type {
-                    ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
-                        version: semantic_vocabulary::ContentPlaceVersion::Current,
-                        root: declared_place,
-                        path,
-                        scalar_type,
-                    },
-                    ScalarType::Boolean => ScalarTerm::BooleanField {
-                        version: semantic_vocabulary::ContentPlaceVersion::Current,
-                        root: declared_place,
-                        path,
-                    },
-                    _ => continue,
-                };
-                let fact = Proposition::Equal(field_term, held);
-                if !facts.contains(&fact) {
-                    facts.push(fact);
-                }
+            if !matches!(scalar_type, ScalarType::Integer(_) | ScalarType::Boolean) {
+                return Ok(());
+            }
+            let leaf = Lineage {
+                root: returned,
+                segments,
+            };
+            let mut budget = self.snapshot_budget();
+            let reached = self.reaching(
+                references,
+                tables,
+                Asked::Contents(&leaf),
+                (block, up_to),
+                &mut budget,
+                concerns,
+            )?;
+            let Some((held, held_type)) = self.reached_scalar_term(tables, reached, concerns)?
+            else {
+                return Ok(());
+            };
+            if held_type != scalar_type {
+                return Ok(());
+            }
+            let Some(held) = resolve_summary_value(held) else {
+                return Ok(());
+            };
+            let field_term = match scalar_type {
+                ScalarType::Integer(scalar_type) => ScalarTerm::IntegerField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: declared_place,
+                    path,
+                    scalar_type,
+                },
+                ScalarType::Boolean => ScalarTerm::BooleanField {
+                    version: semantic_vocabulary::ContentPlaceVersion::Current,
+                    root: declared_place,
+                    path,
+                },
+                _ => return Ok(()),
+            };
+            let fact = Proposition::Equal(field_term, held);
+            if !facts.contains(&fact) {
+                facts.push(fact);
             }
             Ok(())
         };
+        const MAX_INLINE_RECORD_DEPTH: usize = 4;
+        let mut work = Vec::new();
         match &declaration.shape {
-            StructuralTypeShape::Record { fields, .. } => {
-                collect_fields(&[], &[], fields, references, &mut facts)?;
+            StructuralTypeShape::PrimitiveScalar(scalar_type) => {
+                collect_leaf(Vec::new(), Vec::new(), *scalar_type, references, &mut facts)?;
             }
-            StructuralTypeShape::Sum { cases } => {
+            StructuralTypeShape::Record { fields, .. }
+            | StructuralTypeShape::Mixed { fields, .. } => {
+                work.push((Vec::new(), Vec::new(), fields.as_slice(), 0usize));
+            }
+            StructuralTypeShape::Sum { cases } if allow_sum_case => {
                 let root = Lineage {
                     root: returned,
                     segments: Vec::new(),
@@ -533,16 +528,39 @@ impl<'a> Storage<'a> {
                         case: case_id,
                     };
                     facts.push(membership);
-                    collect_fields(
-                        &[Segment::Case(case_id)],
-                        &[CanonicalStructuralPathSegment::Case(case_id)],
-                        &case.fields,
-                        references,
-                        &mut facts,
-                    )?;
+                    work.push((
+                        vec![Segment::Case(case_id)],
+                        vec![CanonicalStructuralPathSegment::Case(case_id)],
+                        case.fields.as_slice(),
+                        0usize,
+                    ));
                 }
             }
             _ => {}
+        }
+        while let Some((storage_prefix, canonical_prefix, fields, depth)) = work.pop() {
+            for field in fields {
+                if field.relevance.is_erased() {
+                    continue;
+                }
+                let mut segments = storage_prefix.clone();
+                segments.push(Segment::Field(field.id));
+                let mut path = canonical_prefix.clone();
+                path.push(CanonicalStructuralPathSegment::Field(field.id));
+                if let Some(scalar_type) = field.field_type.scalar_type() {
+                    collect_leaf(segments, path, scalar_type, references, &mut facts)?;
+                } else if depth < MAX_INLINE_RECORD_DEPTH
+                    && let terminal_psi::StructuralFieldType::Structural(nested_type) =
+                        field.field_type
+                    && let Ok(nested) = self.declaration(nested_type, concerns)
+                    && let StructuralTypeShape::Record {
+                        fields: nested_fields,
+                        ..
+                    } = &nested.shape
+                {
+                    work.push((segments, path, nested_fields.as_slice(), depth + 1));
+                }
+            }
         }
         Ok(facts)
     }
