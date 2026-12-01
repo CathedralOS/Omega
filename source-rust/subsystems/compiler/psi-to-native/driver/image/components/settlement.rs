@@ -28,7 +28,12 @@ impl<'input> ComponentCall<'input> {
         plan: &'input build_providers::plans::ProviderPlan,
         identities: &terminal_psi::TerminalIdentityTable,
     ) -> Result<Self, Vec<Diagnostic>> {
-        let invalid = |message: &str| vec![Diagnostic::error(message)];
+        let invalid = |message: &str| {
+            vec![
+                Diagnostic::error(message)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+            ]
+        };
         let application = call.application();
         let selection = call.selection();
         if product.selection() != selection

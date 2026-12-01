@@ -24,16 +24,21 @@ impl ProductPolicySource {
         let module = artifact.semantic_module();
         for &machine in reached {
             let body = module.machine(machine).ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "native reach names a missing Psi machine",
-                )]
+                vec![
+                    Diagnostic::error("native reach names a missing Psi machine")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::SavedPsiPolicyMissing),
+                ]
             })?;
             for operation in body.operations() {
                 let Some((name, atoms)) =
                     terminal_semantics::storage::native_borrows::required_authority(
                         module, operation,
                     )
-                    .map_err(|reason| vec![Diagnostic::error(reason)])?
+                    .map_err(|reason| {
+                        vec![Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::NativeRefusalKind::SavedPsiPolicyMissing,
+                        )]
+                    })?
                 else {
                     continue;
                 };
@@ -45,9 +50,12 @@ impl ProductPolicySource {
                     .publication_metadata()
                     .map(|metadata| metadata.machine_provenance().label(machine))
                     .unwrap_or_else(|| format!("Psi machine {machine}"));
-                return Err(vec![Diagnostic::error(format!(
-                    "saved Psi has no source Build policy for {name} ({reach}) in {caller}; build the original source Product to check its unsafe grants and dependency ceilings"
-                ))]);
+                return Err(vec![
+                    Diagnostic::error(format!(
+                        "saved Psi has no source Build policy for {name} ({reach}) in {caller}; build the original source Product to check its unsafe grants and dependency ceilings"
+                    ))
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::SavedPsiPolicyMissing),
+                ]);
             }
         }
         Ok(())
@@ -112,9 +120,12 @@ pub fn prepare_source_program_with_timings(
     timings: &mut CompileTimings,
     receive: impl FnOnce(&crate::NativeProgram) -> Result<(), Vec<Diagnostic>>,
 ) -> Result<crate::NativeProgram, provider_realization::TargetPreparationError> {
-    let packages = publication
-        .independent_packages()
-        .map_err(|reason| vec![Diagnostic::error(reason)])?;
+    let packages = publication.independent_packages().map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+        ]
+    })?;
     let issued = timings.record_result(
         StageMeta::new("Native 00 demand", "PublishedPsi", "IssuedDemand"),
         || {
@@ -168,8 +179,12 @@ pub fn review_source_providers(
         target.package_permissions,
         target.semantic_bindings,
     )?;
-    let admitted = native_inputs::admit(authorization.into(), issued)
-        .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
+    let admitted = native_inputs::admit(authorization.into(), issued).map_err(|error| {
+        vec![
+            Diagnostic::error(error.to_string())
+                .with_refusal_kind(diagnostics::NativeRefusalKind::NativeInputAdmissionFailed),
+        ]
+    })?;
     let selected = provider_realization::bind(provider_realization::PublishedProviderSelection {
         demand: admitted,
         components,
@@ -184,8 +199,13 @@ pub fn review_source_providers(
     // selected this package. Only the older candidate-only publication is optional.
     let description = if !interfaces.provider_exports.is_empty() {
         Some(
-            native_artifact::describe_portable_component(artifact, selected.plans())
-                .map_err(|error| vec![Diagnostic::error(error.to_string())])?,
+            native_artifact::describe_portable_component(artifact, selected.plans()).map_err(
+                |error| {
+                    vec![Diagnostic::error(error.to_string()).with_refusal_kind(
+                        diagnostics::NativeRefusalKind::NativeInputAdmissionFailed,
+                    )]
+                },
+            )?,
         )
     } else if has_candidates {
         native_artifact::describe_portable_component(artifact, selected.plans()).ok()
@@ -293,7 +313,12 @@ fn prepare_issued_program<Publisher>(
             ),
             || native_inputs::admit(authorization, issued),
         )
-        .map_err(|error| vec![Diagnostic::error(error.to_string())])?;
+        .map_err(|error| {
+            vec![
+                Diagnostic::error(error.to_string())
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::NativeInputAdmissionFailed),
+            ]
+        })?;
     let descriptions = components
         .iter()
         .map(|(&package, supplier)| (package, Arc::clone(&supplier.component)))

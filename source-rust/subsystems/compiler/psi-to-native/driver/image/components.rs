@@ -34,22 +34,25 @@ pub(crate) fn bind<'a>(
             .iter()
             .find(|plan| plan.identity_digest() == import.plan())
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "component import lost its selected provider plan",
-                )]
+                vec![
+                    Diagnostic::error("component import lost its selected provider plan")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+                ]
             })?;
         let supplier = plan
             .provider_type_package_identity
             .and_then(|package| suppliers.get(&package))
             .ok_or_else(|| {
-                vec![Diagnostic::error(
-                    "component import lost its supplier Product",
-                )]
+                vec![
+                    Diagnostic::error("component import lost its supplier Product")
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+                ]
             })?;
         if supplier.component != *import.component() {
-            return Err(vec![Diagnostic::error(
-                "component import differs from its verified supplier",
-            )]);
+            return Err(vec![
+                Diagnostic::error("component import differs from its verified supplier")
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+            ]);
         }
         let mut effective_exclusions = supplier.exclusions.clone();
         if !receiver.behavior_exclusions().is_empty() {
@@ -159,7 +162,12 @@ pub(crate) fn emit<'a>(
                 export.plan,
                 &receiver.boundary_applications().calling,
             )
-            .map_err(|why| vec![Diagnostic::error(why)])?;
+            .map_err(|why| {
+                vec![
+                    Diagnostic::error(why)
+                        .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+                ]
+            })?;
         // A diamond can reach the same receiving slot and provider export more than once.
         // Rejoin its checked occurrence only when the existing receipt also covers
         // this proposal's exclusion set; otherwise verify under the stricter policy.
@@ -299,7 +307,12 @@ pub(crate) fn emit<'a>(
             evidence.authority,
             execution.selection(),
         )
-        .map_err(|why| vec![Diagnostic::error(why)])?;
+        .map_err(|why| {
+            vec![
+                Diagnostic::error(why)
+                    .with_refusal_kind(diagnostics::NativeRefusalKind::ComponentSupplyInvalid),
+            ]
+        })?;
         let exclusion_receipt = Arc::new(
             exclusion_receipt.with_realization_identity(*product.locator().identity_digest()),
         );

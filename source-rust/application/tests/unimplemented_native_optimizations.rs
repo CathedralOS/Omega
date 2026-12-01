@@ -8,11 +8,11 @@
 mod project;
 
 const MAIN: &str = "machine add(a: u64, b: u64) -> u64 { a +% b }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let x: u64 = add(3u64, 4u64);
     transition x == 7u64 { true -> done(), false -> failed() }
     machine done() {}
-    machine failed() { crash Trap; }
+    machine failed() crashes Trap { crash Trap; }
 }
 ";
 
