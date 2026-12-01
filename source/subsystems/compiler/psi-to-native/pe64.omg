@@ -59,7 +59,7 @@ public data Pe64Image {
     ok: bool;
 }
 
-public machine reset_pe64(img: @mutable Pe64Image) {
+public machine reset_pe64(img: @mutable Pe64Image) terminates? {
     let end_c: u64 = img.dirty_code_end;
     img.len = 0;
     img.ok = false;
@@ -68,19 +68,19 @@ public machine reset_pe64(img: @mutable Pe64Image) {
         true -> zero_dirty(img, end_c),
         _ -> {}
     }
-    machine zero_dirty(img: @mutable Pe64Image, end_c: u64) {
+    machine zero_dirty(img: @mutable Pe64Image, end_c: u64) terminates? {
         let cap: u64 = match end_c <= 66048 { true -> end_c, _ -> 66048 };
         zero_range(img, 0, cap);
         zero_range(img, 66048, 66560);
     }
-    machine zero_range(img: @mutable Pe64Image, i: u64, end_i: u64) {
+    machine zero_range(img: @mutable Pe64Image, i: u64, end_i: u64) terminates? {
         transition i < end_i && i <= 66496 {
             true -> step64(img, i, end_i),
             _ -> {}
         }
     }
     machine step64(img: @mutable Pe64Image, i: u64, end_i: u64)
-    requires i <= 66496 {
+    requires i <= 66496 terminates? {
         img.bytes[i] = 0; img.bytes[i + 1] = 0; img.bytes[i + 2] = 0; img.bytes[i + 3] = 0;
         img.bytes[i + 4] = 0; img.bytes[i + 5] = 0; img.bytes[i + 6] = 0; img.bytes[i + 7] = 0;
         img.bytes[i + 8] = 0; img.bytes[i + 9] = 0; img.bytes[i + 10] = 0; img.bytes[i + 11] = 0;
@@ -102,18 +102,18 @@ public machine reset_pe64(img: @mutable Pe64Image) {
 }
 
 machine put_u8(img: @mutable Pe64Image, pos: u64, v: u8)
-requires pos < 66560 {
+requires pos < 66560 terminates? {
     img.bytes[pos] = v;
 }
 
 machine put_u16(img: @mutable Pe64Image, pos: u64, v: u16)
-requires pos < 66559 {
+requires pos < 66559 terminates? {
     img.bytes[pos]     = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
 }
 
 machine put_u32(img: @mutable Pe64Image, pos: u64, v: u32)
-requires pos < 66557 {
+requires pos < 66557 terminates? {
     img.bytes[pos]     = (v & 255) as u8;
     img.bytes[pos + 1] = ((v >> 8) & 255) as u8;
     img.bytes[pos + 2] = ((v >> 16) & 255) as u8;
@@ -121,27 +121,27 @@ requires pos < 66557 {
 }
 
 machine put_u64(img: @mutable Pe64Image, pos: u64, v: u64)
-requires pos < 66553 {
+requires pos < 66553 terminates? {
     put_u32(img, pos, (v & 4294967295) as u32);
     put_u32(img, pos + 4, ((v >> 32) & 4294967295) as u32);
 }
 
-machine copy_slice(img: @mutable Pe64Image, dst_pos: u64, src: @[u8]) {
+machine copy_slice(img: @mutable Pe64Image, dst_pos: u64, src: @[u8]) terminates? {
     walk(img, dst_pos, src, 0);
-    machine walk(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64) {
+    machine walk(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64) terminates? {
         transition i < src.length && dst_pos < 66560 && i < 66560 - dst_pos {
             true -> step(img, dst_pos, src, i),
             _ -> {}
         }
     }
     machine step(img: @mutable Pe64Image, dst_pos: u64, src: @[u8], i: u64)
-    requires i < src.length, dst_pos < 66560, i < 66560 - dst_pos {
+    requires i < src.length, dst_pos < 66560, i < 66560 - dst_pos terminates? {
         img.bytes[dst_pos + i] = src[i];
         transition { _ -> walk(img, dst_pos, src, i + 1) }
     }
 }
 
-machine write_headers(img: @mutable Pe64Image) {
+machine write_headers(img: @mutable Pe64Image) terminates? {
     put_u8(img, 0, 77); put_u8(img, 1, 90); put_u32(img, 60, 128);
     put_u8(img, 128, 80); put_u8(img, 129, 69);
     put_u16(img, 132, 34404); put_u16(img, 134, 3); put_u16(img, 148, 240); put_u16(img, 150, 34);
@@ -179,7 +179,7 @@ machine write_headers(img: @mutable Pe64Image) {
     put_u32(img, 480, 65536); put_u32(img, 484, 73728); put_u32(img, 488, 0); put_u32(img, 492, 0); put_u32(img, 508, 3221225600);
 }
 
-machine write_idata(img: @mutable Pe64Image) {
+machine write_idata(img: @mutable Pe64Image) terminates? {
     // Sector 129 starts at file offset 0x10200 (66048), RVA 0x11000 (69632).
     put_u32(img, 66048, 69672);      // ILT = 0x11028
     put_u32(img, 66060, 69768);      // Name = 0x11088
@@ -203,24 +203,24 @@ machine write_idata(img: @mutable Pe64Image) {
 }
 
 machine put_lea_rip(img: @mutable Pe64Image, pos: u64, modrm: u8, tgt_rva: u64)
-requires pos >= 512, pos <= 1024, tgt_rva >= 69632, tgt_rva <= 131072 {
+requires pos >= 512, pos <= 1024, tgt_rva >= 69632, tgt_rva <= 131072 terminates? {
     put_u8(img, pos, 72); put_u8(img, pos + 1, 141); put_u8(img, pos + 2, modrm);
     put_u32(img, pos + 3, (tgt_rva - (pos + 3591)) as u32);
 }
 
 machine put_call_iat(img: @mutable Pe64Image, pos: u64, iat_rva: u64)
-requires pos >= 512, pos <= 1024, iat_rva >= 69632, iat_rva <= 73728 {
+requires pos >= 512, pos <= 1024, iat_rva >= 69632, iat_rva <= 73728 terminates? {
     put_u8(img, pos, 255); put_u8(img, pos + 1, 21);
     put_u32(img, pos + 2, (iat_rva - (pos + 3590)) as u32);
 }
 
 machine put_mov_rsp_imm(img: @mutable Pe64Image, pos: u64, off: u8, imm: u32)
-requires pos <= 1024 {
+requires pos <= 1024 terminates? {
     put_u8(img, pos, 72); put_u8(img, pos + 1, 199); put_u8(img, pos + 2, 68);
     put_u8(img, pos + 3, 36); put_u8(img, pos + 4, off); put_u32(img, pos + 5, imm);
 }
 
-machine write_rt_stubs(img: @mutable Pe64Image) {
+machine write_rt_stubs(img: @mutable Pe64Image) terminates? {
     // 1. __rt_read_in at RVA 0x1020 (file 544): reads "in.omg" into in_buf (0x12000, max 32768B) -> rax=nread.
     put_u8(img, 544, 83);
     put_u8(img, 545, 72); put_u8(img, 546, 131); put_u8(img, 547, 236); put_u8(img, 548, 64);
@@ -277,13 +277,13 @@ machine write_rt_stubs(img: @mutable Pe64Image) {
     put_u8(img, 839, 72); put_u8(img, 840, 15); put_u8(img, 841, 182); put_u8(img, 842, 4); put_u8(img, 843, 8); put_u8(img, 844, 195); // movzx rax, byte [rax+rcx]; ret
 }
 
-machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64, write_stubs: bool) -> bool {
+machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64, write_stubs: bool) -> bool terminates? {
     transition out.ok && out.len <= 65200 && main_off < out.len {
         true -> do_write(img, out, main_off, write_stubs),
         _ -> false
     }
     machine do_write(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off: u64, write_stubs: bool) -> bool
-    requires out.len <= 65200, main_off < out.len {
+    requires out.len <= 65200, main_off < out.len terminates? {
         put_u8(img, 512, 72); put_u8(img, 513, 131); put_u8(img, 514, 236); put_u8(img, 515, 40);
         put_u8(img, 516, 232);
         put_u32(img, 517, (327 + main_off) as u32);
@@ -301,31 +301,31 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
         };
         true
     }
-    machine patch_iat_fixups(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64) {
+    machine patch_iat_fixups(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64) terminates? {
         transition i < out.fixup_count && i < 2048 {
             true -> step_iat(img, out, i),
             _ -> {}
         }
     }
     machine step_iat(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires i < 2048 {
+    requires i < 2048 terminates? {
         let f: |emit|::Fixup = out.fixups[i];
         let p: u64 = f.patch_pos as u64;
         maybe_patch_iat(img, f.kind, p);
         transition { _ -> patch_iat_fixups(img, out, i + 1) }
     }
-    machine maybe_patch_iat(img: @mutable Pe64Image, kind: u8, p: u64) {
+    machine maybe_patch_iat(img: @mutable Pe64Image, kind: u8, p: u64) terminates? {
         transition kind == |emit|::FIXUP_IAT_EXIT_PROCESS && p <= 65192 {
             true -> do_patch_iat(img, p),
             _ -> {}
         }
     }
     machine do_patch_iat(img: @mutable Pe64Image, p: u64)
-    requires p <= 65192 {
+    requires p <= 65192 terminates? {
         put_u32(img, 848 + p, (65284 - p) as u32);
     }
     machine copy_code(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 65200 {
+    requires out.len <= 65200 terminates? {
         transition {
             i <= 65168 && i + 32 <= out.len -> step32(img, out, i),
             i < out.len && i < 65200 -> step(img, out, i),
@@ -333,7 +333,7 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
         }
     }
     machine step32(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 65200, i <= 65168 {
+    requires out.len <= 65200, i <= 65168 terminates? {
         img.bytes[848 + i] = out.bytes[i]; img.bytes[848 + i + 1] = out.bytes[i + 1];
         img.bytes[848 + i + 2] = out.bytes[i + 2]; img.bytes[848 + i + 3] = out.bytes[i + 3];
         img.bytes[848 + i + 4] = out.bytes[i + 4]; img.bytes[848 + i + 5] = out.bytes[i + 5];
@@ -353,22 +353,22 @@ machine write_text(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, main_off
         transition { _ -> copy_code(img, out, i + 32) }
     }
     machine step(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 65200, i < 65200 {
+    requires out.len <= 65200, i < 65200 terminates? {
         img.bytes[848 + i] = out.bytes[i];
         transition { _ -> copy_code(img, out, i + 1) }
     }
 }
 
-machine zero_pe64_code(img: @mutable Pe64Image, start_i: u64, end_i: u64) {
+machine zero_pe64_code(img: @mutable Pe64Image, start_i: u64, end_i: u64) terminates? {
     walk(img, start_i, end_i);
-    machine walk(img: @mutable Pe64Image, i: u64, end_i: u64) {
+    machine walk(img: @mutable Pe64Image, i: u64, end_i: u64) terminates? {
         transition i < end_i && i <= 65984 {
             true -> step64(img, i, end_i),
             _ -> {}
         }
     }
     machine step64(img: @mutable Pe64Image, i: u64, end_i: u64)
-    requires i <= 65984 {
+    requires i <= 65984 terminates? {
         img.bytes[i] = 0; img.bytes[i + 1] = 0; img.bytes[i + 2] = 0; img.bytes[i + 3] = 0;
         img.bytes[i + 4] = 0; img.bytes[i + 5] = 0; img.bytes[i + 6] = 0; img.bytes[i + 7] = 0;
         img.bytes[i + 8] = 0; img.bytes[i + 9] = 0; img.bytes[i + 10] = 0; img.bytes[i + 11] = 0;
@@ -389,7 +389,7 @@ machine zero_pe64_code(img: @mutable Pe64Image, start_i: u64, end_i: u64) {
     }
 }
 
-public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Pe64Image) -> bool {
+public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mutable Pe64Image) -> bool terminates? {
     let prev_end: u64 = img.dirty_code_end;
     img.len = 0;
     img.ok = false;
@@ -398,13 +398,13 @@ public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mu
         _ -> false
     }
     machine check_main(out: @|emit|::OutputBuffer, did: u64, prev_end: u64, img: @mutable Pe64Image) -> bool
-    requires did < 512 {
+    requires did < 512 terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> build_img(out, out.decl_offsets[did], prev_end, img),
             _ -> false
         }
     }
-    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, prev_end: u64, img: @mutable Pe64Image) -> bool {
+    machine build_img(out: @|emit|::OutputBuffer, main_off: u64, prev_end: u64, img: @mutable Pe64Image) -> bool terminates? {
         let pristine: bool = prev_end == 0;
         let cap: u64 = match prev_end <= 66048 { true -> prev_end, _ -> 66048 };
         let d_end: u64 = match out.len <= 65200 { true -> 848 + out.len, _ -> 66048 };
@@ -418,7 +418,7 @@ public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mu
             _ -> false
         }
     }
-    machine mark_ok(img: @mutable Pe64Image) -> bool {
+    machine mark_ok(img: @mutable Pe64Image) -> bool terminates? {
         img.len = 66560;
         img.ok = true;
         true
@@ -427,21 +427,21 @@ public machine emit_pe64(out: @|emit|::OutputBuffer, main_decl_id: u64, img: @mu
 
 // --- Full multi-machine program driver: source -> PE32+ executable ---
 
-machine is_main_name(src: @[u8], s: u64, l: u64) -> bool {
+machine is_main_name(src: @[u8], s: u64, l: u64) -> bool terminates? {
     let want: [u8; 4] = "main";
     transition l == 4 && s <= 1000000000 && s <= src.length && 4 <= src.length - s {
         true -> cmp(src, @want[..], s, 0),
         _ -> false
     }
     machine cmp(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
-    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4 {
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4 terminates? {
         transition i < 4 {
             true -> step(src, want, s, i),
             _ -> true
         }
     }
     machine step(src: @[u8], want: @[u8], s: u64, i: u64) -> bool
-    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4, i < 4 {
+    requires s <= 1000000000, s <= src.length, 4 <= src.length - s, want.length == 4, i < 4 terminates? {
         transition src[s + i] == want[i] {
             true -> cmp(src, want, s, i + 1),
             _ -> false
@@ -449,13 +449,13 @@ machine is_main_name(src: @[u8], s: u64, l: u64) -> bool {
     }
 }
 
-machine parent_is_template(prog: @|arena|::ProgramArena, parent_did: u64) -> bool {
+machine parent_is_template(prog: @|arena|::ProgramArena, parent_did: u64) -> bool terminates? {
     transition parent_did > 0 && parent_did <= prog.decl_count && parent_did < 512 {
         true -> check_p(prog, parent_did),
         _ -> false
     }
     machine check_p(prog: @|arena|::ProgramArena, parent_did: u64) -> bool
-    requires parent_did < 512 {
+    requires parent_did < 512 terminates? {
         let pd: |arena|::Decl = prog.decls[parent_did];
         (pd.flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0
             || pd.kind == |arena|::DECL_TRAIT
@@ -473,7 +473,7 @@ public machine compile_indexed_to_pe64_prov(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable Pe64Image
-) -> bool {
+) -> bool terminates? {
     |emit|::reset_output(out);
     |mono|::reset_mono(mono);
     img.len = 0;
@@ -485,7 +485,7 @@ public machine compile_indexed_to_pe64_prov(
         _ -> false
     }
 
-    machine emit_all(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+    machine emit_all(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool terminates? {
         transition did <= init_decls && did < 512 {
             true -> step_decl(src, prov, ts, prog, mono, did, init_decls, main_id, ir, cs, out, img),
             _ -> drain_mono(src, prov, ts, prog, mono, main_id, ir, cs, out, img)
@@ -493,7 +493,7 @@ public machine compile_indexed_to_pe64_prov(
     }
 
     machine step_decl(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool
-    requires did < 512 {
+    requires did < 512 terminates? {
         let d: |arena|::Decl = prog.decls[did];
         let is_concrete_m: bool = d.kind == |arena|::DECL_MACHINE
             && (d.flags & |arena|::FLAG_GENERIC_TEMPLATE) == 0
@@ -507,7 +507,7 @@ public machine compile_indexed_to_pe64_prov(
     }
 
     machine compile_one(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, did: u64, d: |arena|::Decl, init_decls: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool
-    requires did < 512 {
+    requires did < 512 terminates? {
         let next_main: u64 = match main_id == 0 && d.parent_decl == 0 && is_main_name(src, d.name_start, d.name_len) { true -> did, _ -> main_id };
         let empty_s: |mono|::TypeSubst = |mono|::empty_subst();
         let ok: bool = |lower|::lower_machine_mono_prov(src, prog, mono, prov, did, @empty_s, 0, ts, ir)
@@ -520,7 +520,7 @@ public machine compile_indexed_to_pe64_prov(
     }
 
     // 2-state monomorphization worklist draining `mono.work_head ..= mono.mono_count`.
-    machine drain_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+    machine drain_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool terminates? {
         let mid: u64 = mono.work_head;
         transition mid > 0 && mid <= mono.mono_count && mid < 128 {
             true -> step_mono(src, prov, ts, prog, mono, mid, main_id, ir, cs, out, img),
@@ -529,7 +529,7 @@ public machine compile_indexed_to_pe64_prov(
     }
 
     machine step_mono(src: @[u8], prov: @|arena|::ProviderTable, ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, mid: u64, main_id: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool
-    requires mid < 128 {
+    requires mid < 128 terminates? {
         mono.work_head = mid + 1;
         let st: u8 = mono.state[mid];
         let cdid: u64 = mono.concrete_decl[mid];
@@ -548,7 +548,7 @@ public machine compile_indexed_to_pe64_prov(
         }
     }
 
-    machine finish(prog: @mutable |arena|::ProgramArena, cs: @mutable |chk|::CheckState, main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+    machine finish(prog: @mutable |arena|::ProgramArena, cs: @mutable |chk|::CheckState, main_id: u64, out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool terminates? {
         transition main_id > 0 && |chk|::verify_program_termination(prog, cs) && |emit|::patch_call_fixups(out) {
             true -> emit_pe64(out, main_id, img),
             _ -> false
@@ -565,7 +565,7 @@ public machine compile_indexed_to_pe64_mono(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable Pe64Image
-) -> bool {
+) -> bool terminates? {
     let mutable prov: |arena|::ProviderTable;
     |arena|::reset_providers(@mutable prov, |emit|::ABI_WIN64);
     compile_indexed_to_pe64_prov(src, @prov, ts, prog, mono, ir, cs, out, img)
@@ -579,7 +579,7 @@ public machine compile_indexed_to_pe64(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable Pe64Image
-) -> bool {
+) -> bool terminates? {
     let mutable mono: |mono|::MonoTable;
     compile_indexed_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
 }
@@ -593,12 +593,12 @@ public machine compile_program_to_pe64_mono(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable Pe64Image
-) -> bool {
+) -> bool terminates? {
     transition |index|::scan_file(src, ts, prog) {
         true -> compile_indexed_to_pe64_mono(src, ts, prog, mono, ir, cs, out, img),
         _ -> fail_clean(out, img)
     }
-    machine fail_clean(out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool {
+    machine fail_clean(out: @mutable |emit|::OutputBuffer, img: @mutable Pe64Image) -> bool terminates? {
         |emit|::reset_output(out);
         img.len = 0;
         img.ok = false;
@@ -614,12 +614,12 @@ public machine compile_program_to_pe64(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable Pe64Image
-) -> bool {
+) -> bool terminates? {
     let mutable mono: |mono|::MonoTable;
     compile_program_to_pe64_mono(src, ts, prog, @mutable mono, ir, cs, out, img)
 }
 
-public machine lifecycle_example() -> bool {
+public machine lifecycle_example() -> bool terminates? {
     let mutable ts: |lex|::TokenStream;
     let mutable prog: |arena|::ProgramArena;
     let mutable ir: |fir|::FlatIR;
@@ -633,14 +633,14 @@ public machine lifecycle_example() -> bool {
 
 // --- M18 UEFI PE32+ EFI Application Emitter (`Subsystem = 10`, zero `.idata`, `.reloc`, >= 128 KiB stack) ---
 
-public machine emit_uefi_pe64(code: @|emit|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool {
+public machine emit_uefi_pe64(code: @|emit|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool terminates? {
     reset_pe64(img);
     transition code.ok && code.len <= 65536 && stack_bytes >= 131072 {
         true -> build_efi(code, stack_bytes, img),
         _ -> false
     }
     machine build_efi(code: @|emit|::OutputBuffer, stack_bytes: u64, img: @mutable Pe64Image) -> bool
-    requires code.len <= 65536 {
+    requires code.len <= 65536 terminates? {
         // DOS + PE\0\0 + COFF (AMD64, 2 sections: .text & .reloc, Characteristics = 0x22)
         put_u8(img, 0, 77); put_u8(img, 1, 90); put_u32(img, 60, 128);
         put_u8(img, 128, 80); put_u8(img, 129, 69);
@@ -684,14 +684,14 @@ public machine emit_uefi_pe64(code: @|emit|::OutputBuffer, stack_bytes: u64, img
         true
     }
     machine copy_code(code: @|emit|::OutputBuffer, img: @mutable Pe64Image, i: u64)
-    requires code.len <= 65536 {
+    requires code.len <= 65536 terminates? {
         transition i < code.len && i < 65536 {
             true -> step_cc(code, img, i),
             _ -> {}
         }
     }
     machine step_cc(code: @|emit|::OutputBuffer, img: @mutable Pe64Image, i: u64)
-    requires code.len <= 65536, i < 65536 {
+    requires code.len <= 65536, i < 65536 terminates? {
         img.bytes[512 + i] = code.bytes[i];
         transition { _ -> copy_code(code, img, i + 1) }
     }
@@ -719,7 +719,7 @@ public data Pe64DynamicLayout [copy] {
 
 machine pe_align_512(val: u64) -> u64
 requires val <= 134217728
-ensures result <= 134218240 {
+ensures result <= 134218240 terminates? {
     let rem: u64 = val & 511;
     match rem == 0 {
         true -> val,
@@ -729,7 +729,7 @@ ensures result <= 134218240 {
 
 machine pe_align_4096(val: u64) -> u64
 requires val <= 134217728
-ensures result <= 134221824 {
+ensures result <= 134221824 terminates? {
     let rem: u64 = val & 4095;
     match rem == 0 {
         true -> val,
@@ -737,7 +737,7 @@ ensures result <= 134221824 {
     }
 }
 
-public machine compute_pe64_dynamic_layout(code_len: u64, rdata_len: u64, bss_len: u64) -> Pe64DynamicLayout {
+public machine compute_pe64_dynamic_layout(code_len: u64, rdata_len: u64, bss_len: u64) -> Pe64DynamicLayout terminates? {
     transition code_len > 0 && code_len <= 67108864 && rdata_len <= 67108864 && bss_len <= 67108864 {
         true -> build_lay(code_len, rdata_len, bss_len),
         _ -> Pe64DynamicLayout {
@@ -748,7 +748,7 @@ public machine compute_pe64_dynamic_layout(code_len: u64, rdata_len: u64, bss_le
         }
     }
     machine build_lay(code_len: u64, rdata_len: u64, bss_len: u64) -> Pe64DynamicLayout
-    requires code_len > 0, code_len <= 67108864, rdata_len <= 67108864, bss_len <= 67108864 {
+    requires code_len > 0, code_len <= 67108864, rdata_len <= 67108864, bss_len <= 67108864 terminates? {
         let text_used: u64 = 18 + code_len;
         let t_raw: u64 = pe_align_512(text_used);
         let t_vsize: u64 = pe_align_4096(text_used);
@@ -797,13 +797,13 @@ public machine emit_pe64_dynamic(
     bss_len: u64,
     img: @mutable |slab|::ImageView,
     img_bytes: @mutable [u8]
-) -> Pe64DynamicLayout {
+) -> Pe64DynamicLayout terminates? {
     let lay: Pe64DynamicLayout = compute_pe64_dynamic_layout(code_len, rdata_len, bss_len);
     transition lay.ok && code_len <= 67108864 && code_len <= code.length && rdata_len <= rdata.length && main_off < code_len && lay.idata_rva <= 4000000000 && lay.rdata_raw <= 4000000000 && lay.total_file_bytes <= img.cap && lay.total_file_bytes <= img_bytes.length {
         true -> emit_all(lay, code, code_len, main_off, rdata, rdata_len, img, img_bytes),
         _ -> fail_dyn(img)
     }
-    machine fail_dyn(img: @mutable |slab|::ImageView) -> Pe64DynamicLayout {
+    machine fail_dyn(img: @mutable |slab|::ImageView) -> Pe64DynamicLayout terminates? {
         img.ok = false;
         img.len = 0;
         img.err_code = |slab|::SLAB_ERR_CAPACITY;
@@ -820,7 +820,7 @@ public machine emit_pe64_dynamic(
         rdata: @[u8], rdata_len: u64,
         img: @mutable |slab|::ImageView, img_bytes: @mutable [u8]
     ) -> Pe64DynamicLayout
-    requires code_len <= 67108864, main_off <= 67108864, lay.idata_rva <= 4000000000, lay.rdata_raw <= 4000000000 {
+    requires code_len <= 67108864, main_off <= 67108864, lay.idata_rva <= 4000000000, lay.rdata_raw <= 4000000000 terminates? {
         // Zero headers, padding, and .idata (skipping the overwritten code[0..code_len] region)
         // so dirty backing slabs never leak non-determinism while avoiding double-writing .text!
         let code_start: u64 = (lay.text_file as u64) + 18;
@@ -840,13 +840,13 @@ public machine emit_pe64_dynamic(
             _ -> fail_dyn(img)
         }
     }
-    machine finish_dyn(lay: Pe64DynamicLayout, img: @mutable |slab|::ImageView) -> Pe64DynamicLayout {
+    machine finish_dyn(lay: Pe64DynamicLayout, img: @mutable |slab|::ImageView) -> Pe64DynamicLayout terminates? {
         img.len = lay.total_file_bytes;
         img.ok = true;
         lay
     }
     machine write_dyn_headers(lay: Pe64DynamicLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
-    requires lay.idata_rva <= 4000000000, lay.rdata_raw <= 4000000000 {
+    requires lay.idata_rva <= 4000000000, lay.rdata_raw <= 4000000000 terminates? {
         let s_text: [u8; 5]  = ".text";
         let s_rdata: [u8; 6] = ".rdata";
         let s_idata: [u8; 6] = ".idata";
@@ -919,7 +919,7 @@ public machine emit_pe64_dynamic(
             && |slab|::img_view_put_u32_le(img, b, 548, 3221225600)
     }
     machine write_dyn_start(lay: Pe64DynamicLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
-    requires main_off <= 67108864, lay.idata_rva <= 4000000000 {
+    requires main_off <= 67108864, lay.idata_rva <= 4000000000 terminates? {
         let base: u64 = lay.text_file as u64;
         // 18-byte _start at RVA 0x1000:
         //   0..4:   48 83 EC 28        sub rsp, 40
@@ -944,7 +944,7 @@ public machine emit_pe64_dynamic(
             && |slab|::img_view_put_u8(img, b, base + 17, 204)
     }
     machine write_dyn_idata(lay: Pe64DynamicLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool
-    requires lay.idata_rva <= 4000000000 {
+    requires lay.idata_rva <= 4000000000 terminates? {
         let f: u64 = lay.idata_file as u64;
         let r: u32 = lay.idata_rva;
         let dll: [u8; 12] = "KERNEL32.dll";
@@ -978,7 +978,7 @@ public machine emit_pe64_debug(
     lm: @|ud|::LineMapTable,
     pdb_name: @[u8],
     img: @mutable Pe64Image
-) -> bool {
+) -> bool terminates? {
     reset_pe64(img);
     transition out.ok && out.len > 0 && out.len <= 63152 && main_decl_id > 0 && main_decl_id < 512 {
         true -> check_main(out, main_decl_id, ut, lm, pdb_name, img),
@@ -986,7 +986,7 @@ public machine emit_pe64_debug(
     }
 
     machine check_main(out: @|emit|::OutputBuffer, did: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
-    requires out.len <= 63152, did < 512 {
+    requires out.len <= 63152, did < 512 terminates? {
         transition out.decl_emitted[did] == 1 {
             true -> check_off(out, out.decl_offsets[did], ut, lm, pdb_name, img),
             _ -> false
@@ -994,7 +994,7 @@ public machine emit_pe64_debug(
     }
 
     machine check_off(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
-    requires out.len <= 63152 {
+    requires out.len <= 63152 terminates? {
         transition main_off < out.len {
             true -> build_debug_img(out, main_off, ut, lm, pdb_name, img),
             _ -> false
@@ -1002,7 +1002,7 @@ public machine emit_pe64_debug(
     }
 
     machine build_debug_img(out: @|emit|::OutputBuffer, main_off: u64, ut: @|ud|::UnwindTable, lm: @|ud|::LineMapTable, pdb_name: @[u8], img: @mutable Pe64Image) -> bool
-    requires out.len <= 63152, main_off < out.len {
+    requires out.len <= 63152, main_off < out.len terminates? {
         img.dirty_code_end = PE64_IMAGE_SIZE;
         // 1. Write .pdata (0xFE00..0x10000, RVA 0x12000) & .xdata (0x10000..0x10200, RVA 0x13000):
         //    User code begins at file offset 0x400 + 18 = 0x412 (RVA 0x1012 = 4114).
@@ -1033,7 +1033,7 @@ public machine emit_pe64_debug(
     }
 
     machine finish_pe_debug(out: @|emit|::OutputBuffer, main_off: u64, pdata_sz: u32, img: @mutable Pe64Image) -> bool
-    requires out.len <= 63152, main_off < out.len {
+    requires out.len <= 63152, main_off < out.len terminates? {
         write_debug_headers(img, pdata_sz);
         write_debug_idata(img);
         // 18-byte `_start` at file offset 0x400 (1024, RVA 0x1000):
@@ -1056,19 +1056,19 @@ public machine emit_pe64_debug(
     }
 
     machine copy_code_dbg(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-    requires out.len <= 63152 {
+    requires out.len <= 63152 terminates? {
         transition i < out.len && i < 63152 {
             true -> step_c(img, out, i),
             _ -> {}
         }
         machine step_c(img: @mutable Pe64Image, out: @|emit|::OutputBuffer, i: u64)
-        requires out.len <= 63152, i < 63152 {
+        requires out.len <= 63152, i < 63152 terminates? {
             img.bytes[1042 + i] = out.bytes[i];
             transition { _ -> copy_code_dbg(img, out, i + 1) }
         }
     }
 
-    machine write_debug_headers(img: @mutable Pe64Image, pdata_sz: u32) {
+    machine write_debug_headers(img: @mutable Pe64Image, pdata_sz: u32) terminates? {
         put_u8(img, 0, 77); put_u8(img, 1, 90); put_u32(img, 60, 128);
         put_u8(img, 128, 80); put_u8(img, 129, 69);
         put_u16(img, 132, 34404); put_u16(img, 134, 5); put_u16(img, 148, 240); put_u16(img, 150, 34);
@@ -1112,7 +1112,7 @@ public machine emit_pe64_debug(
         put_u32(img, 560, 65536); put_u32(img, 564, 81920); put_u32(img, 568, 0); put_u32(img, 572, 0); put_u32(img, 588, 3221225600);
     }
 
-    machine write_debug_idata(img: @mutable Pe64Image) {
+    machine write_debug_idata(img: @mutable Pe64Image) terminates? {
         // File offset 64512 (0xFC00), RVA 69632 (0x11000)
         put_u32(img, 64512, 69672); // ILT = 0x11028
         put_u32(img, 64524, 69768); // Name = 0x11088
@@ -1195,7 +1195,7 @@ public data Pe64LinkedLayout [copy] {
     ok: bool;
 }
 
-public machine pe_link_spec_init(subsystem: u16, is_dll: bool, is_arm64: bool, spec: @mutable PeLinkSpec) {
+public machine pe_link_spec_init(subsystem: u16, is_dll: bool, is_arm64: bool, spec: @mutable PeLinkSpec) terminates? {
     spec.subsystem = subsystem;
     spec.is_dll = is_dll;
     spec.is_arm64 = is_arm64;
@@ -1208,49 +1208,49 @@ public machine pe_link_spec_init(subsystem: u16, is_dll: bool, is_arm64: bool, s
     spec.export_dll_len = 0;
 }
 
-machine pe_pool_append(spec: @mutable PeLinkSpec, s: @[u8]) -> u16 {
+machine pe_pool_append(spec: @mutable PeLinkSpec, s: @[u8]) -> u16 terminates? {
     let cur: u64 = spec.pool_len as u64;
     transition s.length > 0 && s.length <= 255 && cur <= PE_POOL_CAP && s.length <= PE_POOL_CAP - cur {
         true -> walk(spec, s, cur, 0),
         _ -> 65535
     }
     machine walk(spec: @mutable PeLinkSpec, s: @[u8], base: u64, i: u64) -> u16
-    requires base <= PE_POOL_CAP, s.length <= 255, s.length <= PE_POOL_CAP - base {
+    requires base <= PE_POOL_CAP, s.length <= 255, s.length <= PE_POOL_CAP - base terminates? {
         transition i < s.length { true -> step(spec, s, base, i), _ -> done(spec, base, s.length) }
     }
     machine step(spec: @mutable PeLinkSpec, s: @[u8], base: u64, i: u64) -> u16
-    requires base <= PE_POOL_CAP, s.length <= 255, s.length <= PE_POOL_CAP - base, i < s.length {
+    requires base <= PE_POOL_CAP, s.length <= 255, s.length <= PE_POOL_CAP - base, i < s.length terminates? {
         spec.pool[base + i] = s[i];
         transition { _ -> walk(spec, s, base, i + 1) }
     }
     machine done(spec: @mutable PeLinkSpec, base: u64, slen: u64) -> u16
-    requires base <= PE_POOL_CAP, slen <= PE_POOL_CAP - base {
+    requires base <= PE_POOL_CAP, slen <= PE_POOL_CAP - base terminates? {
         spec.pool_len = (base + slen) as u16;
         base as u16
     }
 }
 
-public machine pe_link_set_export_dll(spec: @mutable PeLinkSpec, name: @[u8]) -> bool {
+public machine pe_link_set_export_dll(spec: @mutable PeLinkSpec, name: @[u8]) -> bool terminates? {
     let off: u16 = pe_pool_append(spec, name);
     transition off != 65535 && name.length <= 255 {
         true -> set_it(spec, off, name.length as u16),
         _ -> false
     }
-    machine set_it(spec: @mutable PeLinkSpec, off: u16, nlen: u16) -> bool {
+    machine set_it(spec: @mutable PeLinkSpec, off: u16, nlen: u16) -> bool terminates? {
         spec.export_dll_off = off;
         spec.export_dll_len = nlen;
         true
     }
 }
 
-public machine pe_link_add_dll(spec: @mutable PeLinkSpec, dll_name: @[u8]) -> u8 {
+public machine pe_link_add_dll(spec: @mutable PeLinkSpec, dll_name: @[u8]) -> u8 terminates? {
     let idx: u64 = spec.dll_count as u64;
     transition idx < PE_MAX_DLLS && dll_name.length > 0 && dll_name.length <= 255 {
         true -> do_add(spec, idx, dll_name),
         _ -> 255
     }
     machine do_add(spec: @mutable PeLinkSpec, idx: u64, dll_name: @[u8]) -> u8
-    requires idx < PE_MAX_DLLS, dll_name.length <= 255 {
+    requires idx < PE_MAX_DLLS, dll_name.length <= 255 terminates? {
         let off: u16 = pe_pool_append(spec, dll_name);
         transition off != 65535 {
             true -> store(spec, idx, off, dll_name.length as u16),
@@ -1258,7 +1258,7 @@ public machine pe_link_add_dll(spec: @mutable PeLinkSpec, dll_name: @[u8]) -> u8
         }
     }
     machine store(spec: @mutable PeLinkSpec, idx: u64, off: u16, nlen: u16) -> u8
-    requires idx < PE_MAX_DLLS {
+    requires idx < PE_MAX_DLLS terminates? {
         spec.dll_name_off[idx] = off;
         spec.dll_name_len[idx] = nlen;
         spec.dll_count = (idx + 1) as u8;
@@ -1266,14 +1266,14 @@ public machine pe_link_add_dll(spec: @mutable PeLinkSpec, dll_name: @[u8]) -> u8
     }
 }
 
-public machine pe_link_add_import_name(spec: @mutable PeLinkSpec, dll_idx: u8, sym: @[u8]) -> u8 {
+public machine pe_link_add_import_name(spec: @mutable PeLinkSpec, dll_idx: u8, sym: @[u8]) -> u8 terminates? {
     let idx: u64 = spec.import_count as u64;
     transition idx < PE_MAX_IMPORTS && dll_idx < spec.dll_count && sym.length > 0 && sym.length <= 255 {
         true -> do_add(spec, idx, dll_idx, sym),
         _ -> 255
     }
     machine do_add(spec: @mutable PeLinkSpec, idx: u64, dll_idx: u8, sym: @[u8]) -> u8
-    requires idx < PE_MAX_IMPORTS, sym.length <= 255 {
+    requires idx < PE_MAX_IMPORTS, sym.length <= 255 terminates? {
         let off: u16 = pe_pool_append(spec, sym);
         transition off != 65535 {
             true -> store(spec, idx, dll_idx, off, sym.length as u16),
@@ -1281,7 +1281,7 @@ public machine pe_link_add_import_name(spec: @mutable PeLinkSpec, dll_idx: u8, s
         }
     }
     machine store(spec: @mutable PeLinkSpec, idx: u64, dll_idx: u8, off: u16, slen: u16) -> u8
-    requires idx < PE_MAX_IMPORTS {
+    requires idx < PE_MAX_IMPORTS terminates? {
         spec.imp_dll_idx[idx] = dll_idx;
         spec.imp_by_ordinal[idx] = 0;
         spec.imp_ordinal[idx] = 0;
@@ -1292,14 +1292,14 @@ public machine pe_link_add_import_name(spec: @mutable PeLinkSpec, dll_idx: u8, s
     }
 }
 
-public machine pe_link_add_import_ordinal(spec: @mutable PeLinkSpec, dll_idx: u8, ordinal: u16) -> u8 {
+public machine pe_link_add_import_ordinal(spec: @mutable PeLinkSpec, dll_idx: u8, ordinal: u16) -> u8 terminates? {
     let idx: u64 = spec.import_count as u64;
     transition idx < PE_MAX_IMPORTS && dll_idx < spec.dll_count && ordinal > 0 {
         true -> store(spec, idx, dll_idx, ordinal),
         _ -> 255
     }
     machine store(spec: @mutable PeLinkSpec, idx: u64, dll_idx: u8, ordinal: u16) -> u8
-    requires idx < PE_MAX_IMPORTS {
+    requires idx < PE_MAX_IMPORTS terminates? {
         spec.imp_dll_idx[idx] = dll_idx;
         spec.imp_by_ordinal[idx] = 1;
         spec.imp_ordinal[idx] = ordinal;
@@ -1310,14 +1310,14 @@ public machine pe_link_add_import_ordinal(spec: @mutable PeLinkSpec, dll_idx: u8
     }
 }
 
-public machine pe_link_add_export(spec: @mutable PeLinkSpec, sym: @[u8], code_off: u32) -> bool {
+public machine pe_link_add_export(spec: @mutable PeLinkSpec, sym: @[u8], code_off: u32) -> bool terminates? {
     let idx: u64 = spec.export_count as u64;
     transition idx < PE_MAX_EXPORTS && sym.length > 0 && sym.length <= 255 {
         true -> do_add(spec, idx, sym, code_off),
         _ -> false
     }
     machine do_add(spec: @mutable PeLinkSpec, idx: u64, sym: @[u8], code_off: u32) -> bool
-    requires idx < PE_MAX_EXPORTS, sym.length <= 255 {
+    requires idx < PE_MAX_EXPORTS, sym.length <= 255 terminates? {
         let off: u16 = pe_pool_append(spec, sym);
         transition off != 65535 {
             true -> store(spec, idx, off, sym.length as u16, code_off),
@@ -1325,7 +1325,7 @@ public machine pe_link_add_export(spec: @mutable PeLinkSpec, sym: @[u8], code_of
         }
     }
     machine store(spec: @mutable PeLinkSpec, idx: u64, off: u16, slen: u16, code_off: u32) -> bool
-    requires idx < PE_MAX_EXPORTS {
+    requires idx < PE_MAX_EXPORTS terminates? {
         spec.exp_name_off[idx] = off;
         spec.exp_name_len[idx] = slen;
         spec.exp_code_off[idx] = code_off;
@@ -1334,14 +1334,14 @@ public machine pe_link_add_export(spec: @mutable PeLinkSpec, sym: @[u8], code_of
     }
 }
 
-public machine pe_link_add_call_patch(spec: @mutable PeLinkSpec, code_off: u32, imp_idx: u8) -> bool {
+public machine pe_link_add_call_patch(spec: @mutable PeLinkSpec, code_off: u32, imp_idx: u8) -> bool terminates? {
     let idx: u64 = spec.call_patch_count as u64;
     transition idx < PE_MAX_PATCHES && imp_idx < spec.import_count {
         true -> store(spec, idx, code_off, imp_idx),
         _ -> false
     }
     machine store(spec: @mutable PeLinkSpec, idx: u64, code_off: u32, imp_idx: u8) -> bool
-    requires idx < PE_MAX_PATCHES {
+    requires idx < PE_MAX_PATCHES terminates? {
         spec.call_code_off[idx] = code_off;
         spec.call_imp_idx[idx] = imp_idx;
         spec.call_patch_count = (idx + 1) as u8;
@@ -1349,7 +1349,7 @@ public machine pe_link_add_call_patch(spec: @mutable PeLinkSpec, code_off: u32, 
     }
 }
 
-machine pe_fail_linked_layout() -> Pe64LinkedLayout {
+machine pe_fail_linked_layout() -> Pe64LinkedLayout terminates? {
     let zeros: [u32; 32];
     Pe64LinkedLayout {
         text_rva: 0, text_file: 0, text_raw: 0, text_vsize: 0,
@@ -1362,7 +1362,7 @@ machine pe_fail_linked_layout() -> Pe64LinkedLayout {
     }
 }
 
-public machine compute_pe64_linked_layout(spec: @PeLinkSpec, code_len: u64) -> Pe64LinkedLayout {
+public machine compute_pe64_linked_layout(spec: @PeLinkSpec, code_len: u64) -> Pe64LinkedLayout terminates? {
     let sub_ok: bool = spec.subsystem == PE_SUBSYS_GUI || spec.subsystem == PE_SUBSYS_CONSOLE || spec.subsystem == PE_SUBSYS_EFI_APP;
     let efi_ok: bool = spec.subsystem != PE_SUBSYS_EFI_APP || (spec.dll_count == 0 && spec.import_count == 0 && !spec.is_dll);
     let dll_ok: bool = !spec.is_dll || spec.export_dll_len > 0;
@@ -1371,7 +1371,7 @@ public machine compute_pe64_linked_layout(spec: @PeLinkSpec, code_len: u64) -> P
         _ -> pe_fail_linked_layout()
     }
     machine calc(spec: @PeLinkSpec, code_len: u64) -> Pe64LinkedLayout
-    requires code_len <= 49152 {
+    requires code_len <= 49152 terminates? {
         let ic: u64 = spec.import_count as u64;
         let dc: u64 = spec.dll_count as u64;
         let ec: u64 = spec.export_count as u64;
@@ -1462,32 +1462,32 @@ public machine compute_pe64_linked_layout(spec: @PeLinkSpec, code_len: u64) -> P
         }
     }
     machine fill_thunk_rvas(ic: u64, base_rva: u64, stride: u64, out: @mutable [u32; 32], i: u64)
-    requires stride <= 16 {
+    requires stride <= 16 terminates? {
         transition i < ic && i < PE_MAX_IMPORTS && base_rva <= 16777216 {
             true -> step_tr(ic, base_rva, stride, out, i),
             _ -> {}
         }
     }
     machine step_tr(ic: u64, base_rva: u64, stride: u64, out: @mutable [u32; 32], i: u64)
-    requires i < PE_MAX_IMPORTS, base_rva <= 16777216, stride <= 16 {
+    requires i < PE_MAX_IMPORTS, base_rva <= 16777216, stride <= 16 terminates? {
         out[i] = (base_rva + i * stride) as u32;
         transition { _ -> fill_thunk_rvas(ic, base_rva, stride, out, i + 1) }
     }
-    machine assign_iat_rvas(spec: @PeLinkSpec, iat_base: u64, out: @mutable [u32; 32], d: u64, slot: u64) {
+    machine assign_iat_rvas(spec: @PeLinkSpec, iat_base: u64, out: @mutable [u32; 32], d: u64, slot: u64) terminates? {
         transition d < (spec.dll_count as u64) && d < PE_MAX_DLLS && iat_base <= 16777216 && slot <= 64 {
             true -> scan_dll(spec, iat_base, out, d, 0, slot),
             _ -> {}
         }
     }
     machine scan_dll(spec: @PeLinkSpec, iat_base: u64, out: @mutable [u32; 32], d: u64, i: u64, slot: u64)
-    requires d < PE_MAX_DLLS, iat_base <= 16777216, slot <= 64 {
+    requires d < PE_MAX_DLLS, iat_base <= 16777216, slot <= 64 terminates? {
         transition i < (spec.import_count as u64) && i < PE_MAX_IMPORTS && slot < 64 {
             true -> step_imp(spec, iat_base, out, d, i, slot),
             _ -> assign_iat_rvas(spec, iat_base, out, d + 1, slot + 1)
         }
     }
     machine step_imp(spec: @PeLinkSpec, iat_base: u64, out: @mutable [u32; 32], d: u64, i: u64, slot: u64)
-    requires d < PE_MAX_DLLS, i < PE_MAX_IMPORTS, iat_base <= 16777216, slot < 64 {
+    requires d < PE_MAX_DLLS, i < PE_MAX_IMPORTS, iat_base <= 16777216, slot < 64 terminates? {
         let is_d: bool = (spec.imp_dll_idx[i] as u64) == d;
         match is_d {
             true -> { out[i] = (iat_base + slot * 8) as u32; },
@@ -1498,7 +1498,7 @@ public machine compute_pe64_linked_layout(spec: @PeLinkSpec, code_len: u64) -> P
     }
 }
 
-machine pe_copy_pool_view(spec: @PeLinkSpec, p_off: u16, p_len: u16, img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64) -> bool {
+machine pe_copy_pool_view(spec: @PeLinkSpec, p_off: u16, p_len: u16, img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64) -> bool terminates? {
     let po: u64 = p_off as u64;
     let pl: u64 = p_len as u64;
     transition dst <= 67108864 && po <= PE_POOL_CAP && pl <= PE_POOL_CAP && po + pl <= PE_POOL_CAP {
@@ -1506,11 +1506,11 @@ machine pe_copy_pool_view(spec: @PeLinkSpec, p_off: u16, p_len: u16, img: @mutab
         _ -> false
     }
     machine walk(spec: @PeLinkSpec, po: u64, pl: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64, i: u64) -> bool
-    requires dst <= 67108864, po <= PE_POOL_CAP, pl <= PE_POOL_CAP {
+    requires dst <= 67108864, po <= PE_POOL_CAP, pl <= PE_POOL_CAP terminates? {
         transition i < pl && po + i < PE_POOL_CAP { true -> step(spec, po, pl, img, b, dst, i), _ -> true }
     }
     machine step(spec: @PeLinkSpec, po: u64, pl: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], dst: u64, i: u64) -> bool
-    requires dst <= 67108864, po <= PE_POOL_CAP, pl <= PE_POOL_CAP, i < pl, po + i < PE_POOL_CAP {
+    requires dst <= 67108864, po <= PE_POOL_CAP, pl <= PE_POOL_CAP, i < pl, po + i < PE_POOL_CAP terminates? {
         let ok: bool = |slab|::img_view_put_u8(img, b, dst + i, spec.pool[po + i]);
         transition ok { true -> walk(spec, po, pl, img, b, dst, i + 1), _ -> false }
     }
@@ -1518,7 +1518,7 @@ machine pe_copy_pool_view(spec: @PeLinkSpec, p_off: u16, p_len: u16, img: @mutab
 
 // Compare two export names in `spec.pool` lexicographically (returns true if `a < b`).
 machine pe_export_name_lt(spec: @PeLinkSpec, idx_a: u64, idx_b: u64) -> bool
-requires idx_a < PE_MAX_EXPORTS, idx_b < PE_MAX_EXPORTS {
+requires idx_a < PE_MAX_EXPORTS, idx_b < PE_MAX_EXPORTS terminates? {
     let oa: u64 = spec.exp_name_off[idx_a] as u64;
     let la: u64 = spec.exp_name_len[idx_a] as u64;
     let ob: u64 = spec.exp_name_off[idx_b] as u64;
@@ -1528,7 +1528,7 @@ requires idx_a < PE_MAX_EXPORTS, idx_b < PE_MAX_EXPORTS {
         _ -> false
     }
     machine walk(spec: @PeLinkSpec, oa: u64, la: u64, ob: u64, lb: u64, i: u64) -> bool
-    requires oa <= PE_POOL_CAP, la <= PE_POOL_CAP - oa, ob <= PE_POOL_CAP, lb <= PE_POOL_CAP - ob {
+    requires oa <= PE_POOL_CAP, la <= PE_POOL_CAP - oa, ob <= PE_POOL_CAP, lb <= PE_POOL_CAP - ob terminates? {
         let shorter: bool = la < lb;
         transition i < la && i < lb {
             true -> step(spec, oa, la, ob, lb, i),
@@ -1536,7 +1536,7 @@ requires idx_a < PE_MAX_EXPORTS, idx_b < PE_MAX_EXPORTS {
         }
     }
     machine step(spec: @PeLinkSpec, oa: u64, la: u64, ob: u64, lb: u64, i: u64) -> bool
-    requires oa <= PE_POOL_CAP, la <= PE_POOL_CAP - oa, ob <= PE_POOL_CAP, lb <= PE_POOL_CAP - ob, i < la, i < lb {
+    requires oa <= PE_POOL_CAP, la <= PE_POOL_CAP - oa, ob <= PE_POOL_CAP, lb <= PE_POOL_CAP - ob, i < la, i < lb terminates? {
         let ca: u8 = spec.pool[oa + i];
         let cb: u8 = spec.pool[ob + i];
         transition {
@@ -1559,7 +1559,7 @@ public machine write_pe64_linked_tables(
     lay: Pe64LinkedLayout,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
-) -> bool {
+) -> bool terminates? {
     let mach: u16 = match spec.is_arm64 { true -> 43620, _ -> 34404 };
     let chars: u16 = match spec.is_dll { true -> PE_CHAR_DLL, _ -> PE_CHAR_EXE };
     let stack_res: u64 = match spec.subsystem == PE_SUBSYS_EFI_APP { true -> 131072, _ -> 1048576 };
@@ -1611,7 +1611,7 @@ public machine write_pe64_linked_tables(
     let rl_ok: bool = ed_ok && match lay.reloc_raw > 0 { true -> write_reloc(lay, img, b), _ -> true };
     rl_ok
 
-    machine put_shdr(img: @mutable |slab|::ImageView, b: @mutable [u8], pc: @mutable PeCursor, name: @[u8], vsz: u32, rva: u32, raw: u32, foff: u32, sc: u32) -> bool {
+    machine put_shdr(img: @mutable |slab|::ImageView, b: @mutable [u8], pc: @mutable PeCursor, name: @[u8], vsz: u32, rva: u32, raw: u32, foff: u32, sc: u32) -> bool terminates? {
         let p: u64 = pc.pos;
         let ok: bool = p <= 960
             && |slab|::img_view_copy_slice(img, b, p, name, name.length)
@@ -1623,7 +1623,7 @@ public machine write_pe64_linked_tables(
         pc.pos = match p <= 960 { true -> p + 40, _ -> p };
         ok
     }
-    machine write_sec_hdrs(lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+    machine write_sec_hdrs(lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
         let s_text: [u8; 5]  = ".text";
         let s_idata: [u8; 6] = ".idata";
         let s_edata: [u8; 6] = ".edata";
@@ -1645,7 +1645,7 @@ public machine write_pe64_linked_tables(
         }
     }
 
-    machine write_multi_idata(spec: @PeLinkSpec, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+    machine write_multi_idata(spec: @PeLinkSpec, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
         let dc: u64 = spec.dll_count as u64;
         let ic: u64 = spec.import_count as u64;
         let fbase: u64 = lay.idata_file as u64;
@@ -1663,14 +1663,14 @@ public machine write_pe64_linked_tables(
         }
     }
     machine walk_dlls(spec: @PeLinkSpec, fbase: u64, rbase: u64, ilt_rel: u64, iat_rel: u64, pc: @mutable PeCursor, img: @mutable |slab|::ImageView, b: @mutable [u8], d: u64) -> bool
-    requires ilt_rel <= 4096, iat_rel <= 4096 {
+    requires ilt_rel <= 4096, iat_rel <= 4096 terminates? {
         transition d < (spec.dll_count as u64) && d < PE_MAX_DLLS && fbase <= 65536 && rbase <= 16777216 && pc.slot <= 64 {
             true -> do_dll(spec, fbase, rbase, ilt_rel, iat_rel, pc, img, b, d),
             _ -> true
         }
     }
     machine do_dll(spec: @PeLinkSpec, fbase: u64, rbase: u64, ilt_rel: u64, iat_rel: u64, pc: @mutable PeCursor, img: @mutable |slab|::ImageView, b: @mutable [u8], d: u64) -> bool
-    requires d < PE_MAX_DLLS, fbase <= 65536, rbase <= 16777216, ilt_rel <= 4096, iat_rel <= 4096, pc.slot <= 64 {
+    requires d < PE_MAX_DLLS, fbase <= 65536, rbase <= 16777216, ilt_rel <= 4096, iat_rel <= 4096, pc.slot <= 64 terminates? {
         let dname_rel: u64 = match pc.str_rel <= 3800 { true -> pc.str_rel, _ -> 0 };
         let sl0: u64 = pc.slot;
         let d_pos: u64 = fbase + d * 20;
@@ -1692,21 +1692,21 @@ public machine write_pe64_linked_tables(
         }
     }
     machine walk_dll_imps(spec: @PeLinkSpec, fbase: u64, rbase: u64, ilt_rel: u64, iat_rel: u64, pc: @mutable PeCursor, img: @mutable |slab|::ImageView, b: @mutable [u8], d: u64, i: u64) -> bool
-    requires fbase <= 65536, rbase <= 16777216, ilt_rel <= 4096, iat_rel <= 4096 {
+    requires fbase <= 65536, rbase <= 16777216, ilt_rel <= 4096, iat_rel <= 4096 terminates? {
         transition i < (spec.import_count as u64) && i < PE_MAX_IMPORTS {
             true -> step_di(spec, fbase, rbase, ilt_rel, iat_rel, pc, img, b, d, i),
             _ -> true
         }
     }
     machine step_di(spec: @PeLinkSpec, fbase: u64, rbase: u64, ilt_rel: u64, iat_rel: u64, pc: @mutable PeCursor, img: @mutable |slab|::ImageView, b: @mutable [u8], d: u64, i: u64) -> bool
-    requires i < PE_MAX_IMPORTS, fbase <= 65536, rbase <= 16777216, ilt_rel <= 4096, iat_rel <= 4096 {
+    requires i < PE_MAX_IMPORTS, fbase <= 65536, rbase <= 16777216, ilt_rel <= 4096, iat_rel <= 4096 terminates? {
         transition (spec.imp_dll_idx[i] as u64) == d {
             true -> emit_one_imp(spec, fbase, rbase, ilt_rel, iat_rel, pc, img, b, d, i),
             _ -> walk_dll_imps(spec, fbase, rbase, ilt_rel, iat_rel, pc, img, b, d, i + 1)
         }
     }
     machine emit_one_imp(spec: @PeLinkSpec, fbase: u64, rbase: u64, ilt_rel: u64, iat_rel: u64, pc: @mutable PeCursor, img: @mutable |slab|::ImageView, b: @mutable [u8], d: u64, i: u64) -> bool
-    requires i < PE_MAX_IMPORTS, fbase <= 65536, rbase <= 16777216, ilt_rel <= 4096, iat_rel <= 4096 {
+    requires i < PE_MAX_IMPORTS, fbase <= 65536, rbase <= 16777216, ilt_rel <= 4096, iat_rel <= 4096 terminates? {
         let sl: u64 = pc.slot;
         let by_ord: bool = spec.imp_by_ordinal[i] != 0;
         let hn_rel: u64 = match pc.str_rel <= 3800 { true -> pc.str_rel, _ -> 0 };
@@ -1731,7 +1731,7 @@ public machine write_pe64_linked_tables(
     }
 
     // Write `IMAGE_EXPORT_DIRECTORY` with lexicographically sorted `AddressOfNames`.
-    machine write_edata(spec: @PeLinkSpec, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+    machine write_edata(spec: @PeLinkSpec, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
         let ec: u64 = spec.export_count as u64;
         let fbase: u64 = lay.edata_file as u64;
         let rbase: u64 = lay.edata_rva as u64;
@@ -1758,29 +1758,29 @@ public machine write_pe64_linked_tables(
         let ok_fn: bool = ok_hdr && emit_exp_funcs(spec, lay, fbase + funcs_rel, ec, img, b, 0);
         ok_fn && emit_exp_names(spec, fbase, rbase, names_rel, ords_rel, @order, ec, @mutable pc, img, b, 0)
     }
-    machine init_order(ec: u64, ord: @mutable [u64; 32], i: u64) {
+    machine init_order(ec: u64, ord: @mutable [u64; 32], i: u64) terminates? {
         transition i < ec && i < PE_MAX_EXPORTS { true -> step_io(ec, ord, i), _ -> {} }
     }
     machine step_io(ec: u64, ord: @mutable [u64; 32], i: u64)
-    requires i < PE_MAX_EXPORTS {
+    requires i < PE_MAX_EXPORTS terminates? {
         ord[i] = i;
         transition { _ -> init_order(ec, ord, i + 1) }
     }
-    machine sort_order(spec: @PeLinkSpec, ec: u64, ord: @mutable [u64; 32], i: u64) {
+    machine sort_order(spec: @PeLinkSpec, ec: u64, ord: @mutable [u64; 32], i: u64) terminates? {
         transition i < ec && i < PE_MAX_EXPORTS {
             true -> insert_one(spec, ec, ord, i, i),
             _ -> {}
         }
     }
     machine insert_one(spec: @PeLinkSpec, ec: u64, ord: @mutable [u64; 32], i: u64, j: u64)
-    requires i < PE_MAX_EXPORTS, j < PE_MAX_EXPORTS {
+    requires i < PE_MAX_EXPORTS, j < PE_MAX_EXPORTS terminates? {
         transition j > 0 {
             true -> chk_swap(spec, ec, ord, i, j),
             _ -> sort_order(spec, ec, ord, i + 1)
         }
     }
     machine chk_swap(spec: @PeLinkSpec, ec: u64, ord: @mutable [u64; 32], i: u64, j: u64)
-    requires i < PE_MAX_EXPORTS, j > 0, j < PE_MAX_EXPORTS {
+    requires i < PE_MAX_EXPORTS, j > 0, j < PE_MAX_EXPORTS terminates? {
         let a: u64 = ord[j];
         let b_idx: u64 = ord[j - 1];
         let do_swap: bool = a < PE_MAX_EXPORTS && b_idx < PE_MAX_EXPORTS && pe_export_name_lt(spec, a, b_idx);
@@ -1793,14 +1793,14 @@ public machine write_pe64_linked_tables(
             _ -> sort_order(spec, ec, ord, i + 1)
         }
     }
-    machine emit_exp_funcs(spec: @PeLinkSpec, lay: Pe64LinkedLayout, dst: u64, ec: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool {
+    machine emit_exp_funcs(spec: @PeLinkSpec, lay: Pe64LinkedLayout, dst: u64, ec: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
         transition i < ec && i < PE_MAX_EXPORTS && dst <= 65536 {
             true -> step_ef(spec, lay, dst, ec, img, b, i),
             _ -> true
         }
     }
     machine step_ef(spec: @PeLinkSpec, lay: Pe64LinkedLayout, dst: u64, ec: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
-    requires i < PE_MAX_EXPORTS, dst <= 65536 {
+    requires i < PE_MAX_EXPORTS, dst <= 65536 terminates? {
         let rva_u64: u64 = (lay.user_code_rva as u64) + (spec.exp_code_off[i] as u64);
         let rva: u32 = (rva_u64 & 4294967295) as u32;
         transition |slab|::img_view_put_u32_le(img, b, dst + i * 4, rva) {
@@ -1808,14 +1808,14 @@ public machine write_pe64_linked_tables(
             _ -> false
         }
     }
-    machine emit_exp_names(spec: @PeLinkSpec, fbase: u64, rbase: u64, names_rel: u64, ords_rel: u64, ord: @[u64; 32], ec: u64, pc: @mutable PeCursor, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool {
+    machine emit_exp_names(spec: @PeLinkSpec, fbase: u64, rbase: u64, names_rel: u64, ords_rel: u64, ord: @[u64; 32], ec: u64, pc: @mutable PeCursor, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool terminates? {
         transition k < ec && k < PE_MAX_EXPORTS && fbase <= 65536 && rbase <= 16777216 && names_rel <= 4096 && ords_rel <= 4096 {
             true -> step_en(spec, fbase, rbase, names_rel, ords_rel, ord, ec, pc, img, b, k),
             _ -> true
         }
     }
     machine step_en(spec: @PeLinkSpec, fbase: u64, rbase: u64, names_rel: u64, ords_rel: u64, ord: @[u64; 32], ec: u64, pc: @mutable PeCursor, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool
-    requires k < PE_MAX_EXPORTS, fbase <= 65536, rbase <= 16777216, names_rel <= 4096, ords_rel <= 4096 {
+    requires k < PE_MAX_EXPORTS, fbase <= 65536, rbase <= 16777216, names_rel <= 4096, ords_rel <= 4096 terminates? {
         let ei: u64 = ord[k];
         let srel: u64 = pc.str_rel;
         let ok: bool = ei < PE_MAX_EXPORTS && srel <= 3800
@@ -1829,7 +1829,7 @@ public machine write_pe64_linked_tables(
         }
     }
 
-    machine write_reloc(lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+    machine write_reloc(lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
         let rf: u64 = lay.reloc_file as u64;
         rf <= 65536
             && |slab|::img_view_put_u32_le(img, b, rf, lay.text_rva) // PageRVA = 0x1000
@@ -1846,20 +1846,20 @@ public machine emit_pe64_linked(
     main_off: u64,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
-) -> Pe64LinkedLayout {
+) -> Pe64LinkedLayout terminates? {
     let lay: Pe64LinkedLayout = compute_pe64_linked_layout(spec, code_len);
     let main_ok: bool = spec.is_dll || main_off < code_len;
     transition !spec.is_arm64 && lay.ok && main_ok && code_len <= code.length && lay.total_file_bytes <= img.cap && lay.total_file_bytes <= b.length {
         true -> do_emit(spec, lay, code, code_len, main_off, img, b),
         _ -> fail_p(img)
     }
-    machine fail_p(img: @mutable |slab|::ImageView) -> Pe64LinkedLayout {
+    machine fail_p(img: @mutable |slab|::ImageView) -> Pe64LinkedLayout terminates? {
         img.ok = false;
         img.len = 0;
         img.err_code = |slab|::SLAB_ERR_CAPACITY;
         pe_fail_linked_layout()
     }
-    machine do_emit(spec: @PeLinkSpec, lay: Pe64LinkedLayout, code: @[u8], code_len: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout {
+    machine do_emit(spec: @PeLinkSpec, lay: Pe64LinkedLayout, code: @[u8], code_len: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> Pe64LinkedLayout terminates? {
         let z_ok: bool = |slab|::img_view_zero_range(img, b, 0, lay.total_file_bytes);
         let t_ok: bool = z_ok && write_pe64_linked_tables(spec, lay, img, b);
         let e_ok: bool = t_ok && write_x64_entry(spec, lay, main_off, img, b);
@@ -1871,12 +1871,12 @@ public machine emit_pe64_linked(
             _ -> fail_p(img)
         }
     }
-    machine finish_p(lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView) -> Pe64LinkedLayout {
+    machine finish_p(lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView) -> Pe64LinkedLayout terminates? {
         img.len = lay.total_file_bytes;
         img.ok = true;
         lay
     }
-    machine write_x64_entry(spec: @PeLinkSpec, lay: Pe64LinkedLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+    machine write_x64_entry(spec: @PeLinkSpec, lay: Pe64LinkedLayout, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
         let f: u64 = lay.text_file as u64;
         transition {
             spec.is_dll -> write_dll_entry(f, img, b),
@@ -1884,13 +1884,13 @@ public machine emit_pe64_linked(
             _ -> write_exit_entry(lay, f, main_off, img, b)
         }
     }
-    machine write_dll_entry(f: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+    machine write_dll_entry(f: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
         // DllMain: mov eax, 1; ret (B8 01 00 00 00 C3)
         |slab|::img_view_put_u8(img, b, f, 184)
             && |slab|::img_view_put_u32_le(img, b, f + 1, 1)
             && |slab|::img_view_put_u8(img, b, f + 5, 195)
     }
-    machine write_ret_entry(lay: Pe64LinkedLayout, f: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+    machine write_ret_entry(lay: Pe64LinkedLayout, f: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
         let tgt: u64 = match main_off <= 65536 { true -> (lay.user_code_rva as u64) + main_off, _ -> 0 };
         let next_ip: u64 = (lay.text_rva as u64) + 9;
         let rel: u32 = match tgt >= next_ip && tgt <= 16777216 { true -> (tgt - next_ip) as u32, _ -> 0 };
@@ -1901,7 +1901,7 @@ public machine emit_pe64_linked(
             && |slab|::img_view_put_u8(img, b, f + 11, 196) && |slab|::img_view_put_u8(img, b, f + 12, 40)
             && |slab|::img_view_put_u8(img, b, f + 13, 195)
     }
-    machine write_exit_entry(lay: Pe64LinkedLayout, f: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool {
+    machine write_exit_entry(lay: Pe64LinkedLayout, f: u64, main_off: u64, img: @mutable |slab|::ImageView, b: @mutable [u8]) -> bool terminates? {
         let tgt: u64 = match main_off <= 65536 { true -> (lay.user_code_rva as u64) + main_off, _ -> 0 };
         let next_ip: u64 = (lay.text_rva as u64) + 9;
         let rel: u32 = match tgt >= next_ip && tgt <= 16777216 { true -> (tgt - next_ip) as u32, _ -> 0 };
@@ -1916,14 +1916,14 @@ public machine emit_pe64_linked(
             && |slab|::img_view_put_u32_le(img, b, f + 13, disp)
             && |slab|::img_view_put_u8(img, b, f + 17, 204)
     }
-    machine write_x64_thunks(spec: @PeLinkSpec, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool {
+    machine write_x64_thunks(spec: @PeLinkSpec, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool terminates? {
         transition i < (spec.import_count as u64) && i < PE_MAX_IMPORTS {
             true -> step_th(spec, lay, img, b, i),
             _ -> true
         }
     }
     machine step_th(spec: @PeLinkSpec, lay: Pe64LinkedLayout, img: @mutable |slab|::ImageView, b: @mutable [u8], i: u64) -> bool
-    requires i < PE_MAX_IMPORTS {
+    requires i < PE_MAX_IMPORTS terminates? {
         // 6-byte x86-64 import thunk: FF 25 <disp32> (jmp qword ptr [rip + disp32])
         let tf: u64 = (lay.thunks_file as u64) + i * 6;
         let tr: u64 = lay.thunk_rvas[i] as u64;
@@ -1934,13 +1934,13 @@ public machine emit_pe64_linked(
             && |slab|::img_view_put_u32_le(img, b, tf + 2, disp);
         transition ok { true -> write_x64_thunks(spec, lay, img, b, i + 1), _ -> false }
     }
-    machine patch_x64_calls(spec: @PeLinkSpec, lay: Pe64LinkedLayout, code_len: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool {
+    machine patch_x64_calls(spec: @PeLinkSpec, lay: Pe64LinkedLayout, code_len: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool terminates? {
         transition k < (spec.call_patch_count as u64) && k < PE_MAX_PATCHES {
             true -> step_pc(spec, lay, code_len, img, b, k),
             _ -> true
         }
     }
-    machine pe_rel32_calc(tgt: u64, next_ip: u64) -> u32 {
+    machine pe_rel32_calc(tgt: u64, next_ip: u64) -> u32 terminates? {
         match tgt >= next_ip && tgt <= 16777216 {
             true -> ((tgt - next_ip) & 4294967295) as u32,
             _ -> match next_ip > tgt && next_ip <= 16777216 {
@@ -1950,7 +1950,7 @@ public machine emit_pe64_linked(
         }
     }
     machine step_pc(spec: @PeLinkSpec, lay: Pe64LinkedLayout, code_len: u64, img: @mutable |slab|::ImageView, b: @mutable [u8], k: u64) -> bool
-    requires k < PE_MAX_PATCHES {
+    requires k < PE_MAX_PATCHES terminates? {
         let coff: u64 = spec.call_code_off[k] as u64;
         let imp_i: u64 = spec.call_imp_idx[k] as u64;
         let site_f: u64 = (lay.user_code_file as u64) + coff;
@@ -1972,13 +1972,13 @@ public machine emit_callback_trampoline_x64(
     budget_words: u32,
     buf: @mutable [u8],
     pos: u64
-) -> u64 {
+) -> u64 terminates? {
     transition budget_words > 0 && budget_words <= 65536 && pos <= 1000000000 && pos + 24 <= buf.length {
         true -> do_emit(target_rel32, budget_words, buf, pos),
         _ -> 0
     }
     machine do_emit(rel: u32, bud: u32, buf: @mutable [u8], p: u64) -> u64
-    requires p <= 1000000000, p + 24 <= buf.length {
+    requires p <= 1000000000, p + 24 <= buf.length terminates? {
         // 0..4: sub rsp, 40 (48 83 EC 28)
         buf[p] = 72; buf[p + 1] = 131; buf[p + 2] = 236; buf[p + 3] = 40;
         // 4..9: mov eax, budget_words (B8 <imm32>)
