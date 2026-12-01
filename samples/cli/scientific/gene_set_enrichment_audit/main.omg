@@ -4,6 +4,7 @@ use domain/sets/sets.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Runtime data is supplied through five bounded newline-terminated rows.
 
 data Main { }
@@ -26,15 +27,15 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         }
     }
     machine analyze(context: @mutable Main, universe: |sets|::Parsed, query: |sets|::Parsed, first: |sets|::Parsed, second: |sets|::Parsed, third: |sets|::Parsed) {
-        let total: u64 in Wrapping = |sets|::size(universe.mask);
-        let selected: u64 in Wrapping = |sets|::size(query.mask);
+        let total: u64 in |numeric_policy|::Wrapping = |sets|::size(universe.mask);
+        let selected: u64 in |numeric_policy|::Wrapping = |sets|::size(query.mask);
         let one: |exact|::Fraction = |exact|::tail(total, |sets|::size(first.mask), selected, |sets|::size(|sets|::intersection(first.mask, query.mask)));
         let two: |exact|::Fraction = |exact|::tail(total, |sets|::size(second.mask), selected, |sets|::size(|sets|::intersection(second.mask, query.mask)));
         let three: |exact|::Fraction = |exact|::tail(total, |sets|::size(third.mask), selected, |sets|::size(|sets|::intersection(third.mask, query.mask)));
         // Stable rank: ties retain annotation order. Reverse cumulative minimum is BH.
-        let rank_one: u64 in Wrapping = ranking(one, two, three, 1);
-        let rank_two: u64 in Wrapping = ranking(two, one, three, 2);
-        let rank_three: u64 in Wrapping = ranking(three, one, two, 3);
+        let rank_one: u64 in |numeric_policy|::Wrapping = ranking(one, two, three, 1);
+        let rank_two: u64 in |numeric_policy|::Wrapping = ranking(two, one, three, 2);
+        let rank_three: u64 in |numeric_policy|::Wrapping = ranking(three, one, two, 3);
         let adjusted_one: |exact|::Fraction = correction(one, rank_one, two, rank_two, three, rank_three);
         let adjusted_two: |exact|::Fraction = correction(two, rank_two, one, rank_one, three, rank_three);
         let adjusted_three: |exact|::Fraction = correction(three, rank_three, one, rank_one, two, rank_two);
@@ -49,27 +50,27 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     machine reject(context: @mutable Main) { |console|::Console::write_line("INVALID_INPUT"); |process_exit|::ProcessExit::exit_process(65); }
 }
 
-machine ranking(value: |exact|::Fraction, other: |exact|::Fraction, last: |exact|::Fraction, identifier: u64 in Wrapping) -> u64 in Wrapping {
+machine ranking(value: |exact|::Fraction, other: |exact|::Fraction, last: |exact|::Fraction, identifier: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     transition { _ -> first(value, other, last, identifier, 1) }
-    machine first(value: |exact|::Fraction, other: |exact|::Fraction, last: |exact|::Fraction, identifier: u64 in Wrapping, rank: u64 in Wrapping) -> u64 in Wrapping {
+    machine first(value: |exact|::Fraction, other: |exact|::Fraction, last: |exact|::Fraction, identifier: u64 in |numeric_policy|::Wrapping, rank: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition |exact|::less(other, value) || (!|exact|::less(value, other) && identifier > 1) {
             true -> second(value, last, identifier, rank + 1),
             false -> second(value, last, identifier, rank)
         }
     }
-    machine second(value: |exact|::Fraction, last: |exact|::Fraction, identifier: u64 in Wrapping, rank: u64 in Wrapping) -> u64 in Wrapping {
+    machine second(value: |exact|::Fraction, last: |exact|::Fraction, identifier: u64 in |numeric_policy|::Wrapping, rank: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
         transition |exact|::less(last, value) || (!|exact|::less(value, last) && identifier == 3) { true -> (rank + 1),
  false -> rank
  }
     }
 }
 
-machine correction(value: |exact|::Fraction, rank: u64 in Wrapping, other: |exact|::Fraction, other_rank: u64 in Wrapping, last: |exact|::Fraction, last_rank: u64 in Wrapping) -> |exact|::Fraction {
+machine correction(value: |exact|::Fraction, rank: u64 in |numeric_policy|::Wrapping, other: |exact|::Fraction, other_rank: u64 in |numeric_policy|::Wrapping, last: |exact|::Fraction, last_rank: u64 in |numeric_policy|::Wrapping) -> |exact|::Fraction {
     let initial: |exact|::Fraction = |exact|::scaled(value, rank);
     transition other_rank > rank { true -> finish(initial, last, rank, last_rank, |exact|::scaled(other, other_rank)),
  false -> finish(initial, last, rank, last_rank, initial)
  }
-    machine finish(initial: |exact|::Fraction, last: |exact|::Fraction, rank: u64 in Wrapping, last_rank: u64 in Wrapping, candidate: |exact|::Fraction) -> |exact|::Fraction {
+    machine finish(initial: |exact|::Fraction, last: |exact|::Fraction, rank: u64 in |numeric_policy|::Wrapping, last_rank: u64 in |numeric_policy|::Wrapping, candidate: |exact|::Fraction) -> |exact|::Fraction {
         let current: |exact|::Fraction = |exact|::minimum(initial, candidate);
         transition last_rank > rank { true -> |exact|::minimum(current, |exact|::scaled(last, last_rank)),
  false -> current

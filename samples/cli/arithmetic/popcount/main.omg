@@ -15,6 +15,7 @@
 use {system}/console.omg as console;
 use {omega}/language/core/process_authority.omg as streams;
 use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public machine main()
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput
@@ -30,10 +31,10 @@ blocks?
 }
 
 machine population_count(word: u32) -> i32 {
-    step(word as +Wrapping, 0i32)
+    step(word as + |numeric_policy|::Wrapping, 0i32)
 
-    machine step(remaining: u32 in Wrapping, count: i32) -> i32 {
-        let bit: u32 in Wrapping = remaining & 1;
+    machine step(remaining: u32 in |numeric_policy|::Wrapping, count: i32) -> i32 {
+        let bit: u32 in |numeric_policy|::Wrapping = remaining & 1;
         transition {
             remaining == 0 -> count,
             bit == 0 -> step(remaining >> 1, count),

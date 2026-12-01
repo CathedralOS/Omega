@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Record [copy] {
     identifier: u64;
     title: u64;
@@ -11,35 +12,35 @@ public data Record [copy] {
 // The observed byte moves through a local, a field, a parameter, and a call result.
 public data ScoreCell { bytes: [u8; 4]; }
 
-public machine read_score_byte(rows: @[ScoreCell; 2], index: u64, dynamic: bool) -> u64 in Wrapping {
+public machine read_score_byte(rows: @[ScoreCell; 2], index: u64, dynamic: bool) -> u64 in |numeric_policy|::Wrapping {
     transition index < 2 {
         true -> choose_score_cell(rows, index, dynamic),
         _ -> (0)
     }
-    machine choose_score_cell(rows: @[ScoreCell; 2], index: u64, dynamic: bool) -> u64 in Wrapping {
+    machine choose_score_cell(rows: @[ScoreCell; 2], index: u64, dynamic: bool) -> u64 in |numeric_policy|::Wrapping {
         transition dynamic {
             true -> score_cell(@rows[index]),
             _ -> score_cell(@rows[1])
         }
     }
-    machine score_cell(value: @ScoreCell) -> u64 in Wrapping {
+    machine score_cell(value: @ScoreCell) -> u64 in |numeric_policy|::Wrapping {
         transition { _ -> score_bytes(@value.bytes, 1) }
     }
-    machine score_bytes(value: @[u8; 4], index: u64) -> u64 in Wrapping {
+    machine score_bytes(value: @[u8; 4], index: u64) -> u64 in |numeric_policy|::Wrapping {
         transition index < 4 {
             true -> score_scalar(@value[index]),
             _ -> (0)
         }
     }
-    machine score_scalar(value: @u8) -> u64 in Wrapping { $value as u64 +Wrapping }
+    machine score_scalar(value: @u8) -> u64 in |numeric_policy|::Wrapping { $value as u64 + |numeric_policy|::Wrapping }
 }
 
-public machine score_byte_witness() -> u64 in Wrapping {
+public machine score_byte_witness() -> u64 in |numeric_policy|::Wrapping {
     let mutable rows: [ScoreCell; 2];
     rows[0].bytes[1] = 20;
     rows[1].bytes[1] = 22;
-    let first: u64 in Wrapping = read_score_byte(@rows, 0, true);
-    let second: u64 in Wrapping = read_score_byte(@rows, 0, false);
+    let first: u64 in |numeric_policy|::Wrapping = read_score_byte(@rows, 0, true);
+    let second: u64 in |numeric_policy|::Wrapping = read_score_byte(@rows, 0, false);
     (first + second)
 }
 
@@ -270,7 +271,7 @@ public machine solve(linkage: @mutable Linkage) {
         transition { _ -> assignments(linkage) }
     }
     machine audit_start(linkage: @mutable Linkage) {
-        let observed: u64 in Wrapping = score_byte_witness();
+        let observed: u64 in |numeric_policy|::Wrapping = score_byte_witness();
         linkage.row = 0;
         transition observed == 42 {
             true -> audit(linkage),

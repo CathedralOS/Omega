@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Fixed-capacity ring buffer over invocation-local storage.
 // Runtime indices are checked from Ring's head/tail invariant. Push and pop
 // borrow the ring explicitly; popped values and console input are locals.
@@ -8,23 +9,23 @@ use {system}/console.omg;
 // Expected exit: 70.
 
 data Ring [copy] requires head < 8, tail < 8 {
-    slots: [i32 in Saturating; 8];
+    slots: [i32 in |numeric_policy|::Saturating; 8];
     head: u64;
     tail: u64;
-    size: i32 in Saturating;
+    size: i32 in |numeric_policy|::Saturating;
 }
 
 // This sample scripts only available-capacity pushes and nonempty pops.
-machine push(ring: @mutable Ring, value: i32 in Saturating) {
+machine push(ring: @mutable Ring, value: i32 in |numeric_policy|::Saturating) {
     let slot: u64 = ring.tail;
     ring.slots[slot] = value;
     ring.tail = (slot + 1) % 8;
     ring.size = ring.size + 1;
 }
 
-machine pop(ring: @mutable Ring) -> i32 in Saturating {
+machine pop(ring: @mutable Ring) -> i32 in |numeric_policy|::Saturating {
     let slot: u64 = ring.head;
-    let value: i32 in Saturating = ring.slots[slot];
+    let value: i32 in |numeric_policy|::Saturating = ring.slots[slot];
     ring.head = (slot + 1) % 8;
     ring.size = ring.size - 1;
     (value)
@@ -34,28 +35,28 @@ data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable ring: Ring;
     |console|::Console::write_line("generic_ring_buffer: pushes and pops through a fixed 8-slot ring");
-    push(@mutable ring, 20i32 as +Saturating);
-    push(@mutable ring, 30i32 as +Saturating);
-    push(@mutable ring, 40i32 as +Saturating);
-    push(@mutable ring, 50i32 as +Saturating);
-    let first: i32 in Saturating = pop(@mutable ring);
-    push(@mutable ring, 5i32 as +Saturating);
-    push(@mutable ring, 15i32 as +Saturating);
-    let second: i32 in Saturating = pop(@mutable ring);
-    let last: i32 in Saturating = pop(@mutable ring);
+    push(@mutable ring, 20i32 as + |numeric_policy|::Saturating);
+    push(@mutable ring, 30i32 as + |numeric_policy|::Saturating);
+    push(@mutable ring, 40i32 as + |numeric_policy|::Saturating);
+    push(@mutable ring, 50i32 as + |numeric_policy|::Saturating);
+    let first: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
+    push(@mutable ring, 5i32 as + |numeric_policy|::Saturating);
+    push(@mutable ring, 15i32 as + |numeric_policy|::Saturating);
+    let second: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
+    let last: i32 in |numeric_policy|::Saturating = pop(@mutable ring);
     transition ring.size == 3 {
         true -> blocks? check_popped(@ring, first, second, last),
         _ -> blocks? bad_size()
     }
 
-    machine check_popped(ring: @Ring, first: i32 in Saturating, second: i32 in Saturating, last: i32 in Saturating) blocks? {
+    machine check_popped(ring: @Ring, first: i32 in |numeric_policy|::Saturating, second: i32 in |numeric_policy|::Saturating, last: i32 in |numeric_policy|::Saturating) blocks? {
         transition first == 20 && second == 30 && last == 40 {
             true -> blocks? check_sum(ring),
             _ -> blocks? bad_pop()
         }
     }
     machine check_sum(ring: @Ring) blocks? {
-        let sum: i32 in Saturating = ring.slots[3] + ring.slots[4] + ring.slots[5];
+        let sum: i32 in |numeric_policy|::Saturating = ring.slots[3] + ring.slots[4] + ring.slots[5];
         transition sum == 70 {
             true -> blocks? good(),
             _ -> blocks? bad_sum()

@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // stack_vm: tiny stack-based bytecode evaluator.
 //
 // Opcodes (case type):
@@ -37,7 +38,7 @@ use {system}/console.omg;
 
 
 data Opcode {
-    case Push(value: i32 in Wrapping);
+    case Push(value: i32 in |numeric_policy|::Wrapping);
     case Add;
     case Sub;
     case Mul;
@@ -46,8 +47,8 @@ data Opcode {
 }
 
 data Vm [copy] {
-    stack: [i32 in Wrapping; 8];
-    sp: i32 in Wrapping;
+    stack: [i32 in |numeric_policy|::Wrapping; 8];
+    sp: i32 in |numeric_policy|::Wrapping;
 }
 
 data Main {
@@ -57,62 +58,62 @@ data Main {
 
 // Initialize VM: sp = -1 (empty stack).
 machine init(main: @mutable Main) {
-    main.vm.sp = (0i32 - 1) as +Wrapping;
+    main.vm.sp = (0i32 - 1) as + |numeric_policy|::Wrapping;
 }
 
 // Push a value onto the stack.
-machine push(main: @mutable Main, value: i32 in Wrapping) {
-    let new_sp: i32 in Wrapping = main.vm.sp + 1;
+machine push(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
+    let new_sp: i32 in |numeric_policy|::Wrapping = main.vm.sp + 1;
     main.vm.sp = new_sp;
     transition new_sp == 0 {
         true -> push0(main, value),
         _ -> try_push1(main, new_sp, value)
     }
-    machine push0(main: @mutable Main, value: i32 in Wrapping) { main.vm.stack[0] = value; }
-    machine try_push1(main: @mutable Main, new_sp: i32 in Wrapping, value: i32 in Wrapping) {
+    machine push0(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[0] = value; }
+    machine try_push1(main: @mutable Main, new_sp: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) {
         transition new_sp == 1 {
             true -> push1(main, value),
             _ -> try_push2(main, new_sp, value)
         }
     }
-    machine push1(main: @mutable Main, value: i32 in Wrapping) { main.vm.stack[1] = value; }
-    machine try_push2(main: @mutable Main, new_sp: i32 in Wrapping, value: i32 in Wrapping) {
+    machine push1(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[1] = value; }
+    machine try_push2(main: @mutable Main, new_sp: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) {
         transition new_sp == 2 {
             true -> push2(main, value),
             _ -> try_push3(main, new_sp, value)
         }
     }
-    machine push2(main: @mutable Main, value: i32 in Wrapping) { main.vm.stack[2] = value; }
-    machine try_push3(main: @mutable Main, new_sp: i32 in Wrapping, value: i32 in Wrapping) {
+    machine push2(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[2] = value; }
+    machine try_push3(main: @mutable Main, new_sp: i32 in |numeric_policy|::Wrapping, value: i32 in |numeric_policy|::Wrapping) {
         transition new_sp == 3 {
             true -> push3(main, value),
             _ -> push4(main, value)
         }
     }
-    machine push3(main: @mutable Main, value: i32 in Wrapping) { main.vm.stack[3] = value; }
-    machine push4(main: @mutable Main, value: i32 in Wrapping) { main.vm.stack[4] = value; }
+    machine push3(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[3] = value; }
+    machine push4(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) { main.vm.stack[4] = value; }
 }
 
 // Read top of stack (sp slot) as a value-returning machine.
-machine top(main: @mutable Main) -> i32 in Wrapping {
-    let sp: i32 in Wrapping = main.vm.sp;
+machine top(main: @mutable Main) -> i32 in |numeric_policy|::Wrapping {
+    let sp: i32 in |numeric_policy|::Wrapping = main.vm.sp;
     transition sp == 0 {
         true -> (main.vm.stack[0]),
         _ -> try1(main, sp)
     }
-    machine try1(main: @mutable Main, sp: i32 in Wrapping) -> i32 in Wrapping {
+    machine try1(main: @mutable Main, sp: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition sp == 1 {
             true -> (main.vm.stack[1]),
             _ -> try2(main, sp)
         }
     }
-    machine try2(main: @mutable Main, sp: i32 in Wrapping) -> i32 in Wrapping {
+    machine try2(main: @mutable Main, sp: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition sp == 2 {
             true -> (main.vm.stack[2]),
             _ -> try3(main, sp)
         }
     }
-    machine try3(main: @mutable Main, sp: i32 in Wrapping) -> i32 in Wrapping {
+    machine try3(main: @mutable Main, sp: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition sp == 3 {
             true -> (main.vm.stack[3]),
             _ -> (main.vm.stack[4])
@@ -122,8 +123,8 @@ machine top(main: @mutable Main) -> i32 in Wrapping {
 
 // Pop the top value off the stack (decrements sp, returns old top).
 // THIS IS THE MISCOMPILE TRIGGER when called twice sequentially.
-machine pop_val(main: @mutable Main) -> i32 in Wrapping {
-    let v: i32 in Wrapping = top(main);
+machine pop_val(main: @mutable Main) -> i32 in |numeric_policy|::Wrapping {
+    let v: i32 in |numeric_policy|::Wrapping = top(main);
     main.vm.sp = main.vm.sp - 1;
     transition {
         _ -> (v)
@@ -142,34 +143,34 @@ machine step(main: @mutable Main, op: Opcode) {
         _ -> done(main)
     }
 
-    machine do_push(main: @mutable Main, value: i32 in Wrapping) {
+    machine do_push(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) {
         push(main, value);
     }
 
     machine do_add(main: @mutable Main) {
-        let b: i32 in Wrapping = pop_val(main);
-        let a: i32 in Wrapping = pop_val(main);
-        let result: i32 in Wrapping = a + b;
+        let b: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let a: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let result: i32 in |numeric_policy|::Wrapping = a + b;
         push(main, result);
     }
 
     machine do_sub(main: @mutable Main) {
         // Sub: second - top (i.e. a - b where b was pushed last).
-        let b: i32 in Wrapping = pop_val(main);
-        let a: i32 in Wrapping = pop_val(main);
-        let result: i32 in Wrapping = a - b;
+        let b: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let a: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let result: i32 in |numeric_policy|::Wrapping = a - b;
         push(main, result);
     }
 
     machine do_mul(main: @mutable Main) {
-        let b: i32 in Wrapping = pop_val(main);
-        let a: i32 in Wrapping = pop_val(main);
-        let result: i32 in Wrapping = a * b;
+        let b: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let a: i32 in |numeric_policy|::Wrapping = pop_val(main);
+        let result: i32 in |numeric_policy|::Wrapping = a * b;
         push(main, result);
     }
 
     machine do_dup(main: @mutable Main) {
-        let v: i32 in Wrapping = top(main);
+        let v: i32 in |numeric_policy|::Wrapping = top(main);
         push(main, v);
     }
 
@@ -186,19 +187,19 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     init(main);
 
     // Run program: (3 + 4) * 2 - 1 = 13.
-    step(main, Opcode::Push { value: 3i32 as +Wrapping });
-    step(main, Opcode::Push { value: 4i32 as +Wrapping });
+    step(main, Opcode::Push { value: 3i32 as + |numeric_policy|::Wrapping });
+    step(main, Opcode::Push { value: 4i32 as + |numeric_policy|::Wrapping });
     step(main, Opcode::Add);
-    step(main, Opcode::Push { value: 2i32 as +Wrapping });
+    step(main, Opcode::Push { value: 2i32 as + |numeric_policy|::Wrapping });
     step(main, Opcode::Mul);
-    step(main, Opcode::Push { value: 1i32 as +Wrapping });
+    step(main, Opcode::Push { value: 1i32 as + |numeric_policy|::Wrapping });
     step(main, Opcode::Sub);
     step(main, Opcode::Dup);
     step(main, Opcode::Pop);
 
     // Read top-of-stack: should be 13.
-    let result: i32 in Wrapping = top(main);
-    let code: i32 in Wrapping = result + 57;
+    let result: i32 in |numeric_policy|::Wrapping = top(main);
+    let code: i32 in |numeric_policy|::Wrapping = result + 57;
 
     transition code == 70 {
         true -> blocks? good(main),

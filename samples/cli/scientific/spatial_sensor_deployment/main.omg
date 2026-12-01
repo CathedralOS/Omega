@@ -3,6 +3,7 @@ use domain/search/search.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: placement mask=0005 cost=0004 score=0012
 data Main { }
@@ -15,11 +16,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine command(main: @mutable Main, value: i32) {
         transition value >= 48 && value <= 55 {
-            true -> execute(main, (value - 48) as u64 +Wrapping),
+            true -> execute(main, (value - 48) as u64 + |numeric_policy|::Wrapping),
             false -> invalid(main)
         }
     }
-    machine execute(main: @mutable Main, variant: u64 in Wrapping) {
+    machine execute(main: @mutable Main, variant: u64 in |numeric_policy|::Wrapping) {
         let mutable problem: Problem;
         |fixtures|::load(@mutable problem, variant);
         let mutable search: Search;
@@ -35,7 +36,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 }
 // Four decimal digits keep the certificate format bounded and inspectable.
-machine number(main: @mutable Main, value: u64 in Wrapping) reaches |process_authority|::StandardOutput {
+machine number(main: @mutable Main, value: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((((value / 1000) % 10) as i32) + 48);
     |console|::Console::write_byte((((value / 100) % 10) as i32) + 48);
     |console|::Console::write_byte((((value / 10) % 10) as i32) + 48);
@@ -43,13 +44,13 @@ machine number(main: @mutable Main, value: u64 in Wrapping) reaches |process_aut
 }
 machine report(main: @mutable Main, search: @Search, problem: @Problem) reaches |process_authority|::StandardOutput {
     transition { _ -> row(main, search, problem, 0) }
-    machine row(main: @mutable Main, search: @Search, problem: @Problem, mask: u64 in Wrapping) {
+    machine row(main: @mutable Main, search: @Search, problem: @Problem, mask: u64 in |numeric_policy|::Wrapping) {
         transition mask < 8 {
             true -> emit(main, search, problem, mask),
             false -> placement(main, search, problem)
         }
     }
-    machine emit(main: @mutable Main, search: @Search, problem: @Problem, mask: u64 in Wrapping) {
+    machine emit(main: @mutable Main, search: @Search, problem: @Problem, mask: u64 in |numeric_policy|::Wrapping) {
         |console|::Console::write("certificate mask="); number(main, mask);
         |console|::Console::write(" cost="); number(main, search.rows[mask].cost);
         |console|::Console::write(" score="); number(main, search.rows[mask].score);
@@ -70,17 +71,17 @@ machine report(main: @mutable Main, search: @Search, problem: @Problem) reaches 
             false -> status(main, search, 0)
         }
     }
-    machine status(main: @mutable Main, search: @Search, accepted: u64 in Wrapping) {
+    machine status(main: @mutable Main, search: @Search, accepted: u64 in |numeric_policy|::Wrapping) {
         number(main, accepted); |console|::Console::write_byte(10);
         transition { _ -> demand(main, search.code, 0) }
     }
-    machine demand(main: @mutable Main, remaining: u64 in Wrapping, position: u64 in Wrapping) {
+    machine demand(main: @mutable Main, remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) {
         transition position < 4 {
             true -> coverage(main, remaining, position),
             false -> done()
         }
     }
-    machine coverage(main: @mutable Main, remaining: u64 in Wrapping, position: u64 in Wrapping) {
+    machine coverage(main: @mutable Main, remaining: u64 in |numeric_policy|::Wrapping, position: u64 in |numeric_policy|::Wrapping) {
         |console|::Console::write("demand="); number(main, position);
         |console|::Console::write(" site="); number(main, remaining % 4); |console|::Console::write_byte(10);
         transition { _ -> demand(main, remaining / 4, position + 1) }

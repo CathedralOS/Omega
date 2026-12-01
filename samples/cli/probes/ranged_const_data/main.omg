@@ -8,6 +8,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Buffer<const Capacity: u64> requires Capacity >= 1 && Capacity <= 64 {
     items: [i32; Capacity];
 }
@@ -15,19 +16,19 @@ data Buffer<const Capacity: u64> requires Capacity >= 1 && Capacity <= 64 {
 data Main {
     small: Buffer<2>;
     large: Buffer<64>;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.small.items[1] = 30;
     main.large.items[63] = 40;
     transition main.small.items[0] == 0 && main.large.items[62] == 0 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

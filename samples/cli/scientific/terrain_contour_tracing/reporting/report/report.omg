@@ -3,6 +3,7 @@ use terrain/stitch/stitch.omg;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Main {
     input: [u8; 16];
     terrain: |model|::Terrain;
@@ -10,7 +11,7 @@ public data Main {
     paths: |stitch|::Paths;
 }
 // Four decimal digits are sufficient for coordinates <= 5040 and counts <=16.
-machine number(value: i32 in Wrapping, context: @mutable Main) reaches |process_authority|::StandardOutput {
+machine number(value: i32 in |numeric_policy|::Wrapping, context: @mutable Main) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((value / 1000 % 10 + 48) as i32);
     |console|::Console::write_byte((value / 100 % 10 + 48) as i32);
     |console|::Console::write_byte((value / 10 % 10 + 48) as i32);
@@ -18,15 +19,15 @@ machine number(value: i32 in Wrapping, context: @mutable Main) reaches |process_
 }
 public machine report(context: @mutable Main) reaches |process_authority|::StandardOutput {
     |console|::Console::write("TOPO segments=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.count) as i32 +Wrapping, context);
+    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.count) as i32 + |numeric_policy|::Wrapping, context);
     |console|::Console::write(" paths=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.count) as i32 +Wrapping, context);
+    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.count) as i32 + |numeric_policy|::Wrapping, context);
     |console|::Console::write(" loops=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.loops as u64) as i32 +Wrapping, context);
+    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.loops as u64) as i32 + |numeric_policy|::Wrapping, context);
     |console|::Console::write(" exits=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.boundary as u64) as i32 +Wrapping, context);
+    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.paths.boundary as u64) as i32 + |numeric_policy|::Wrapping, context);
     |console|::Console::write(" saddles=");
-    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.saddles as u64) as i32 +Wrapping, context);
+    number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.saddles as u64) as i32 + |numeric_policy|::Wrapping, context);
     |console|::Console::write_line("");
     transition { _ -> segment(context, 0) }
     machine segment(context: @mutable Main, segment: u64) {
@@ -34,11 +35,11 @@ public machine report(context: @mutable Main) reaches |process_authority|::Stand
     }
     machine segment_emit(context: @mutable Main, segment: u64) requires segment < 8 {
         |console|::Console::write("SEG ");
-        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.owner[segment]) as i32 +Wrapping, context);
+        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.owner[segment]) as i32 + |numeric_policy|::Wrapping, context);
         |console|::Console::write(" ");
-        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.first[segment]) as i32 +Wrapping, context);
+        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.first[segment]) as i32 + |numeric_policy|::Wrapping, context);
         |console|::Console::write(" ");
-        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.second[segment]) as i32 +Wrapping, context);
+        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(context.graph.second[segment]) as i32 + |numeric_policy|::Wrapping, context);
         |console|::Console::write_line("");
         transition { _ -> segment(context, segment + 1) }
     }
@@ -47,7 +48,7 @@ public machine report(context: @mutable Main) reaches |process_authority|::Stand
     }
     machine header(context: @mutable Main, path: u64) requires path < 8 {
         |console|::Console::write("PATH ");
-        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(path) as i32 +Wrapping, context);
+        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(path) as i32 + |numeric_policy|::Wrapping, context);
         transition context.paths.closed[path] { true -> closed(context, path), false -> open(context, path) }
     }
     machine closed(context: @mutable Main, path: u64) { |console|::Console::write(" closed"); transition { _ -> vertex(context, path, 0) } }
@@ -71,7 +72,7 @@ public machine report(context: @mutable Main) reaches |process_authority|::Stand
     }
     machine emit(context: @mutable Main, path: u64, index: u64, edge: u64) requires edge < 12 {
         |console|::Console::write(" ");
-        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(edge) as i32 +Wrapping, context);
+        number(|numeric_conversion|::narrow_u64_to_i32_wrapping(edge) as i32 + |numeric_policy|::Wrapping, context);
         |console|::Console::write(":");
         number(context.graph.x[edge], context);
         |console|::Console::write(",");

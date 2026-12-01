@@ -1,6 +1,6 @@
 // Splices the shared `Optimization` catalog into the toolchain Build prelude.
 //
-// Optimization counters use `u8 in Saturating` so synthesized increments are
+// Optimization counters increment with `+|` so synthesized increments are
 // obligation-free, clamp at `u8::MAX` instead of wrapping a report count back
 // to zero, and emit no `crashes Trap` bucket. Storing `selected` as a single
 // array indexed in `Optimization::ALL` order avoids checking one field and one
@@ -20,7 +20,7 @@ pub(super) fn declarations() -> String {
         text.push_str(&format!("    case {};\n", optimization.build_case_name()));
     }
     text.push_str(&format!(
-        "}}\npublic data Optimizations {{\n    human_report: u8 in Saturating;\n    selected: [u8 in Saturating; {}];\n}}\n",
+        "}}\npublic data Optimizations {{\n    human_report: u8;\n    selected: [u8; {}];\n}}\n",
         Optimization::ALL.len()
     ));
     text
@@ -38,7 +38,7 @@ fn enable_machine() -> String {
         ));
     }
     text.push_str(
-        "    }\n}\npublic machine enable(optimizations: @mutable Optimizations, optimization: Optimization) {\n    let slot: u64 = optimization_selection_slot(optimization);\n    optimizations.selected[slot] = optimizations.selected[slot] + 1;\n}\n",
+        "    }\n}\npublic machine enable(optimizations: @mutable Optimizations, optimization: Optimization) {\n    let slot: u64 = optimization_selection_slot(optimization);\n    optimizations.selected[slot] = optimizations.selected[slot] +| 1u8;\n}\n",
     );
     text
 }

@@ -10,6 +10,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Inner {
     value: u64;
 }
@@ -19,8 +20,8 @@ data Outer {
     extra: u64;
 }
 
-machine inspect(inner: @Inner) -> u64 in Wrapping {
-    inner.value as u64 +Wrapping
+machine inspect(inner: @Inner) -> u64 in |numeric_policy|::Wrapping {
+    inner.value as u64 + |numeric_policy|::Wrapping
 }
 
 machine read_value(inner: @Inner) -> @u64 {
@@ -28,31 +29,31 @@ machine read_value(inner: @Inner) -> @u64 {
 }
 
 machine probe(outer: @Outer) -> u64 {
-    let via_machine: u64 in Wrapping = inspect(@outer.inner);
+    let via_machine: u64 in |numeric_policy|::Wrapping = inspect(@outer.inner);
     let via_ref: @u64 = read_value(@outer.inner);
-    transition (via_machine + ($via_ref as u64 +Wrapping)) as u64 == 14 {
+    transition (via_machine + ($via_ref as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping == 14 {
         true -> finish(outer),
         _ -> finish(outer)
     }
     machine finish(forwarded: @Outer) -> u64 {
-        (inspect(@forwarded.inner) + (forwarded.extra as u64 +Wrapping)) as u64
+        (inspect(@forwarded.inner) + (forwarded.extra as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
     }
 }
 
 data Main {
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     let outer: Outer = Outer { inner: Inner { value: 7 }, extra: 10 };
     let answer: u64 = probe(@outer);
     transition answer == 17 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

@@ -1,6 +1,7 @@
 // Expected exit: 0.
 // Target-scoped implementations retain a requirement signature at selection.
 // Range operands still evaluate into the same access-preserving view values.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 boundary trait ByteObserver {
     machine count(prefix: u64, bytes: @[u8], suffix: u64) -> u64 reaches none;
     machine observe(bytes: @[u8], destination: @mutable Observation) reaches none;
@@ -23,7 +24,7 @@ machine validated_count(prefix: u64, bytes: @[u8], suffix: u64) -> u64 {
 
 data Payload [copy] { bytes: [u8; 8]; length: u64; }
 data CountResult { case Error; case Ok(count: u64); }
-data Sequence [copy] { digits: u64 in Wrapping; }
+data Sequence [copy] { digits: u64 in |numeric_policy|::Wrapping; }
 machine ordered_prefix(sequence: @mutable Sequence) -> u64 {
     sequence.digits = sequence.digits * 10 + 1;
     17

@@ -1,17 +1,18 @@
-machine partial(value: f32) -> u8 in Saturating
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine partial(value: f32) -> u8 in |numeric_policy|::Saturating
 crashes? Trap {
-    let discarded: u8 in Trapping = (255u8 as u8 +Trapping) + (1u8 as u8 +Trapping);
-    0u8 as u8 +Saturating
+    let discarded: u8 in |numeric_policy|::Trapping = (255u8 as u8 + |numeric_policy|::Trapping) + (1u8 as u8 + |numeric_policy|::Trapping);
+    0u8 as u8 + |numeric_policy|::Saturating
 }
 
-machine harmless(value: f32) -> u8 in Saturating
-requires (partial(value) as -Saturating as u8) == (partial(value) as -Saturating as u8)
-ensures (partial(value) as -Saturating as u8) == (partial(value) as -Saturating as u8) {
-    0u8 as u8 +Saturating
+machine harmless(value: f32) -> u8 in |numeric_policy|::Saturating
+requires (partial(value) as - |numeric_policy|::Saturating as u8) == (partial(value) as - |numeric_policy|::Saturating as u8)
+ensures (partial(value) as - |numeric_policy|::Saturating as u8) == (partial(value) as - |numeric_policy|::Saturating as u8) {
+    0u8 as u8 + |numeric_policy|::Saturating
 }
 
 machine main() crashes? Trap {
-    let observed: u8 in Saturating = 0u8 as u8 +Saturating;
+    let observed: u8 in |numeric_policy|::Saturating = 0u8 as u8 + |numeric_policy|::Saturating;
     transition observed == 0u8 {
         true -> done(),
         _ -> bad()

@@ -3,21 +3,22 @@ use landcover/resampling/resampling.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Complete bounded CLI: choose a fixture with one ASCII digit and LF.
 
 data Main {
     input: [u8; 4];
     config: |catalog|::Configuration; cell: |resampling|::Areas; totals: |resampling|::Areas; clipped: |resampling|::Areas;
-    column: i32 in Wrapping; row: i32 in Wrapping; area: i32 in Wrapping;
-    outside: i32 in Wrapping; outside_total: i32 in Wrapping;
+    column: i32 in |numeric_policy|::Wrapping; row: i32 in |numeric_policy|::Wrapping; area: i32 in |numeric_policy|::Wrapping;
+    outside: i32 in |numeric_policy|::Wrapping; outside_total: i32 in |numeric_policy|::Wrapping;
 }
 // Bounded decimal reporting uses byte output, preserving exact integer values.
-machine number(main: @mutable Main, value: i32 in Wrapping) reaches |process_authority|::StandardOutput {
+machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((value / 100 % 10 + 48) as i32);
     |console|::Console::write_byte((value / 10 % 10 + 48) as i32);
     |console|::Console::write_byte((value % 10 + 48) as i32);
 }
-machine fraction(main: @mutable Main, numerator: i32 in Wrapping, denominator: i32 in Wrapping) reaches |process_authority|::StandardOutput {
+machine fraction(main: @mutable Main, numerator: i32 in |numeric_policy|::Wrapping, denominator: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     number(main, numerator); |console|::Console::write("/"); number(main, denominator); |console|::Console::write(" ");
 }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
@@ -56,8 +57,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> cell(main) }
     }
     machine cell(main: @mutable Main) {
-        let x: i32 in Wrapping = main.config.grid.x + main.column * main.config.grid.width;
-        let y: i32 in Wrapping = main.config.grid.y + main.row * main.config.grid.height;
+        let x: i32 in |numeric_policy|::Wrapping = main.config.grid.x + main.column * main.config.grid.width;
+        let y: i32 in |numeric_policy|::Wrapping = main.config.grid.y + main.row * main.config.grid.height;
         |resampling|::resample(@mutable main.cell, x, y, main.config.grid.width, main.config.grid.height,
             main.config.a, main.config.b, main.config.c, main.config.d);
         main.outside = main.area - main.cell.forest - main.cell.water - main.cell.urban - main.cell.nodata;
@@ -65,15 +66,15 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine report(main: @mutable Main) {
         // Stage immutable report values before borrowing the complete context.
-        let row: i32 in Wrapping = main.row;
-        let column: i32 in Wrapping = main.column;
-        let forest: i32 in Wrapping = main.cell.forest;
-        let water: i32 in Wrapping = main.cell.water;
-        let urban: i32 in Wrapping = main.cell.urban;
-        let nodata: i32 in Wrapping = main.cell.nodata;
-        let outside: i32 in Wrapping = main.outside;
-        let area: i32 in Wrapping = main.area;
-        let winner: i32 in Wrapping = |resampling|::dominant(@main.cell);
+        let row: i32 in |numeric_policy|::Wrapping = main.row;
+        let column: i32 in |numeric_policy|::Wrapping = main.column;
+        let forest: i32 in |numeric_policy|::Wrapping = main.cell.forest;
+        let water: i32 in |numeric_policy|::Wrapping = main.cell.water;
+        let urban: i32 in |numeric_policy|::Wrapping = main.cell.urban;
+        let nodata: i32 in |numeric_policy|::Wrapping = main.cell.nodata;
+        let outside: i32 in |numeric_policy|::Wrapping = main.outside;
+        let area: i32 in |numeric_policy|::Wrapping = main.area;
+        let winner: i32 in |numeric_policy|::Wrapping = |resampling|::dominant(@main.cell);
         |console|::Console::write("CELL "); number(main, row); |console|::Console::write(" "); number(main, column); |console|::Console::write(" ");
         fraction(main, forest, area); fraction(main, water, area);
         fraction(main, urban, area); fraction(main, nodata, area); fraction(main, outside, area);
@@ -93,23 +94,23 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine audit(main: @mutable Main) {
         // Independent conservation calculation clips each source rectangle once
         // against the complete destination footprint, rather than summing cells.
-        let width: i32 in Wrapping = main.config.grid.width * main.config.grid.columns;
-        let height: i32 in Wrapping = main.config.grid.height * main.config.grid.rows;
+        let width: i32 in |numeric_policy|::Wrapping = main.config.grid.width * main.config.grid.columns;
+        let height: i32 in |numeric_policy|::Wrapping = main.config.grid.height * main.config.grid.rows;
         |resampling|::resample(@mutable main.clipped, main.config.grid.x, main.config.grid.y, width, height,
             main.config.a, main.config.b, main.config.c, main.config.d);
-        let total_area: i32 in Wrapping = width * height;
+        let total_area: i32 in |numeric_policy|::Wrapping = width * height;
         transition main.totals.forest == main.clipped.forest && main.totals.water == main.clipped.water &&
             main.totals.urban == main.clipped.urban && main.totals.nodata == main.clipped.nodata &&
             main.totals.forest + main.totals.water + main.totals.urban + main.totals.nodata + main.outside_total == total_area {
             true -> passed(main, total_area), false -> failed(main)
         }
     }
-    machine passed(main: @mutable Main, total_area: i32 in Wrapping) {
-        let forest: i32 in Wrapping = main.totals.forest;
-        let water: i32 in Wrapping = main.totals.water;
-        let urban: i32 in Wrapping = main.totals.urban;
-        let nodata: i32 in Wrapping = main.totals.nodata;
-        let outside: i32 in Wrapping = main.outside_total;
+    machine passed(main: @mutable Main, total_area: i32 in |numeric_policy|::Wrapping) {
+        let forest: i32 in |numeric_policy|::Wrapping = main.totals.forest;
+        let water: i32 in |numeric_policy|::Wrapping = main.totals.water;
+        let urban: i32 in |numeric_policy|::Wrapping = main.totals.urban;
+        let nodata: i32 in |numeric_policy|::Wrapping = main.totals.nodata;
+        let outside: i32 in |numeric_policy|::Wrapping = main.outside_total;
         |console|::Console::write("TOTAL forest water urban nodata outside area ");
         number(main, forest); |console|::Console::write(" "); number(main, water); |console|::Console::write(" ");
         number(main, urban); |console|::Console::write(" "); number(main, nodata); |console|::Console::write(" ");

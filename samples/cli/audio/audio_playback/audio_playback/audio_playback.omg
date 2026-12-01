@@ -14,6 +14,7 @@
 // result is the provider's failure code — no error state. Providers that
 // cannot play the PCM view may use the whole image instead.
 use {omega}/language/core/numeric_conversion.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public boundary trait AudioPlayback {
     machine play(image: @u8, image_length: u32, pcm: @u8, frames: u32) -> i32
@@ -218,11 +219,11 @@ MacosAudioPlayback satisfies AudioPlayback {
             // Read the queue-owned mAudioData pointer out of the AudioQueueBuffer.
             // Foreign addresses are wrapping arithmetic: an AudioToolbox-owned
             // pointer has no provable headroom for exact `+`.
-            let pointer_field: u64 = ((buffer as u64 +Wrapping) + 8) as u64;
+            let pointer_field: u64 = ((buffer as u64 + |numeric_policy|::Wrapping) + 8) as - |numeric_policy|::Wrapping;
             let mutable data: u64 = 0;
             MacosAudioPlaybackIo::c_load_pointer(pointer_field, @mutable data, 8);
             // mAudioDataByteSize (offset 16) is the frame count; then copy PCM.
-            let size_field: u64 = ((buffer as u64 +Wrapping) + 16) as u64;
+            let size_field: u64 = ((buffer as u64 + |numeric_policy|::Wrapping) + 16) as - |numeric_policy|::Wrapping;
             let mutable bytes: [u8; 4] = [0, 0, 0, 0];
             bytes[0] = |numeric_conversion|::narrow_u32_to_u8_wrapping(frames);
             bytes[1] = |numeric_conversion|::narrow_u32_to_u8_wrapping(frames / 256);
@@ -241,17 +242,17 @@ MacosAudioPlayback satisfies AudioPlayback {
         machine start(queue: u64, frames: u32) -> i32 blocks? {
             let rc: i32 = MacosAudioPlaybackIo::c_start(queue, 0);
             transition rc == 0 {
-                true -> blocks? rest(queue, (frames as u32 +Wrapping) / 400 + 5),
+                true -> blocks? rest(queue, (frames as u32 + |numeric_policy|::Wrapping) / 400 + 5),
                 _ -> teardown(queue, rc)
             }
         }
 
         // Sleep the authored duration in ~50 ms chunks: each chunk covers 400
         // frames at 8000 Hz and five extra chunks give a 250 ms start-up margin.
-        machine rest(queue: u64, chunks: u32 in Wrapping) -> i32 blocks? {
+        machine rest(queue: u64, chunks: u32 in |numeric_policy|::Wrapping) -> i32 blocks? {
             transition chunks > 0 { true -> blocks? chunk(queue, chunks), _ -> stop(queue) }
         }
-        machine chunk(queue: u64, chunks: u32 in Wrapping) -> i32 blocks? {
+        machine chunk(queue: u64, chunks: u32 in |numeric_policy|::Wrapping) -> i32 blocks? {
             let rc: i32 = blocks? MacosAudioPlaybackIo::c_usleep(50000);
             transition { _ -> blocks? rest(queue, chunks - 1) }
         }

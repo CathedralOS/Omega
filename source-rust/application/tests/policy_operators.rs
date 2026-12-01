@@ -290,3 +290,35 @@ machine mixed(
         assert!(!out.status.success(), "{domain}: {report}");
     }
 }
+
+#[test]
+fn bare_policy_names_without_declaration_are_refused() {
+    for domain in ["Wrapping", "Saturating", "Trapping"] {
+        let in_type =
+            format!("machine bad(value: u32 in {domain}) -> u32 in {domain} {{ value }}\n");
+        let (out, report) = invoke_source(&in_type, &["--check"]);
+        assert!(
+            !out.status.success(),
+            "bare type constraint `{domain}` must be refused: {report}"
+        );
+
+        let in_cast = format!("machine bad() -> u32 {{ (1u32 as +{domain}) as -{domain} }}\n");
+        let (out, report) = invoke_source(&in_cast, &["--check"]);
+        assert!(
+            !out.status.success(),
+            "bare cast domain `{domain}` must be refused: {report}"
+        );
+
+        // Even when numeric_policy is imported, a bare policy spelling without
+        // its file qualifier (`|numeric_policy|::...`) has no declaration in scope.
+        let imported_but_bare = format!(
+            "use {{omega}}/language/core/numeric_policy/numeric_policy.omg;\n\
+             machine bad(value: u32 in {domain}) -> u32 in {domain} {{ value }}\n"
+        );
+        let (out, report) = invoke_source(&imported_but_bare, &["--check"]);
+        assert!(
+            !out.status.success(),
+            "bare `{domain}` despite file import must be refused: {report}"
+        );
+    }
+}

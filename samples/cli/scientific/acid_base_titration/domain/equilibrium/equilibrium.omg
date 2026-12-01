@@ -1,5 +1,6 @@
 use domain/input/input.omg;
 use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Equilibrium { hydrogen: f64; hydroxide: f64; species: [f64; 3]; total: f64; counterion: f64; closure: f64; charge: f64; ph: f64; }
 // Positive H: charge is strictly increasing because protonation increases
 // with H and Kw/H decreases. The domain brackets the unique physical root.
@@ -7,8 +8,8 @@ public machine solve(input: @|input|::Input, volume: f64, result: @mutable Equil
     let dilution: f64 = input.values[0] + volume;
     result.total = input.values[0] * input.values[1] / dilution;
     result.counterion = volume * input.values[5] / dilution;
-    transition { _ -> bisect(input, result, 0.00000000000000000001, 10.0, 0 as +Wrapping) }
-    machine bisect(input: @|input|::Input, result: @mutable Equilibrium, lower: f64, upper: f64, iteration: i32 in Wrapping) {
+    transition { _ -> bisect(input, result, 0.00000000000000000001, 10.0, 0 as + |numeric_policy|::Wrapping) }
+    machine bisect(input: @|input|::Input, result: @mutable Equilibrium, lower: f64, upper: f64, iteration: i32 in |numeric_policy|::Wrapping) {
         let hydrogen: f64 = lower + (upper - lower) * 0.5;
         species(input, result, hydrogen);
         transition iteration < 160 {
@@ -16,7 +17,7 @@ public machine solve(input: @|input|::Input, volume: f64, result: @mutable Equil
             _ -> finish(result)
         }
     }
-    machine direction(input: @|input|::Input, result: @mutable Equilibrium, lower: f64, upper: f64, hydrogen: f64, iteration: i32 in Wrapping) {
+    machine direction(input: @|input|::Input, result: @mutable Equilibrium, lower: f64, upper: f64, hydrogen: f64, iteration: i32 in |numeric_policy|::Wrapping) {
         transition result.charge > 0.0 {
             true -> bisect(input, result, lower, hydrogen, iteration + 1),
             _ -> bisect(input, result, hydrogen, upper, iteration + 1)
@@ -41,8 +42,8 @@ machine species(input: @|input|::Input, result: @mutable Equilibrium, hydrogen: 
 }
 // Range reduction followed by the atanh series; ratio <= 1/3, 24 terms.
 machine logarithm(value: f64) -> f64 {
-    transition { _ -> reduce(value, 0.0, 0 as +Wrapping) }
-    machine reduce(value: f64, offset: f64, iteration: i32 in Wrapping) -> f64 {
+    transition { _ -> reduce(value, 0.0, 0 as + |numeric_policy|::Wrapping) }
+    machine reduce(value: f64, offset: f64, iteration: i32 in |numeric_policy|::Wrapping) -> f64 {
         transition value < 1.0 && iteration < 80 {
             true -> reduce(value * 2.0, offset - 0.6931471805599453094, iteration + 1),
             _ -> series(value, offset)
@@ -50,11 +51,11 @@ machine logarithm(value: f64) -> f64 {
     }
     machine series(value: f64, offset: f64) -> f64 {
         let ratio: f64 = (value - 1.0) / (value + 1.0);
-        transition { _ -> sum(ratio, ratio * ratio, 1 as +Wrapping, offset) }
+        transition { _ -> sum(ratio, ratio * ratio, 1 as + |numeric_policy|::Wrapping, offset) }
     }
-    machine sum(term: f64, square: f64, index: i32 in Wrapping, accumulated: f64) -> f64 {
+    machine sum(term: f64, square: f64, index: i32 in |numeric_policy|::Wrapping, accumulated: f64) -> f64 {
         transition index < 49 {
-            true -> sum(term * square, square, index + 2, accumulated + 2.0 * term / |float_operations|::F64::from_i32(index as i32)),
+            true -> sum(term * square, square, index + 2, accumulated + 2.0 * term / |float_operations|::F64::from_i32(index as - |numeric_policy|::Wrapping)),
             _ -> accumulated
         }
     }

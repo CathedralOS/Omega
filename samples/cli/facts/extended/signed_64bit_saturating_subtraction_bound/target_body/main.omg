@@ -2,6 +2,7 @@
 // Place: another target body. Target-scoped implementations across all four platforms verify the bounds.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes? Trap;
 }
@@ -32,10 +33,10 @@ X86SubtractTarget satisfies SelectedSubtractTarget {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires lhs >= 80i64 && lhs <= 120i64 requires rhs >= 20i64 && rhs <= 40i64
     {
         SelectedBodyCheck::require_tag(17u64);
-        let a: i64 in Saturating = lhs as +Saturating;
-        let b: i64 in Saturating = rhs as +Saturating;
-        let d_sat: i64 in Saturating = a - b;
-        let diff: i64 = d_sat as i64;
+        let a: i64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+        let b: i64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+        let d_sat: i64 in |numeric_policy|::Saturating = a - b;
+        let diff: i64 = d_sat as - |numeric_policy|::Saturating;
         let headroom: i64 = 100i64 - diff;
         let margin: i64 = diff - 40i64;
         let check_h: u64 = headroom as u64;
@@ -54,10 +55,10 @@ ArmSubtractTarget satisfies SelectedSubtractTarget {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires lhs >= 80i64 && lhs <= 120i64 requires rhs >= 20i64 && rhs <= 40i64
     {
         SelectedBodyCheck::require_tag(29u64);
-        let a: i64 in Saturating = lhs as +Saturating;
-        let b: i64 in Saturating = rhs as +Saturating;
-        let d_sat: i64 in Saturating = a - b;
-        let diff: i64 = d_sat as i64;
+        let a: i64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+        let b: i64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+        let d_sat: i64 in |numeric_policy|::Saturating = a - b;
+        let diff: i64 = d_sat as - |numeric_policy|::Saturating;
         let headroom: i64 = 100i64 - diff;
         let margin: i64 = diff - 40i64;
         let check_h: u64 = headroom as u64;

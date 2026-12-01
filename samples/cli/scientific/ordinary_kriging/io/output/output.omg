@@ -3,36 +3,37 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Decimal scientific tokens retain sixteen significant digits without a fixed
 // point output range or silent saturation of large finite scientific values.
 public machine number(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console {
     |console|::Console::write(" ");
     transition value < 0.0 { true -> negative(value), false -> normalize(value, 0) }
     machine negative(value: f64) { |console|::Console::write("-"); transition { _ -> normalize(0.0 - value, 0) } }
-    machine normalize(value: f64, exponent: i64 in Wrapping) {
+    machine normalize(value: f64, exponent: i64 in |numeric_policy|::Wrapping) {
         transition {
             value >= 10.0 -> normalize(value / 10.0, exponent + 1),
             value > 0.0 && value < 1.0 -> normalize(value * 10.0, exponent - 1),
             _ -> mantissa(value, exponent)
         }
     }
-    machine mantissa(value: f64, exponent: i64 in Wrapping) {
-        let scaled: i64 in Saturating = |float_operations|::I64::from_f64(value * 1000000000000000.0);
-        integer(scaled as -Saturating +Wrapping);
+    machine mantissa(value: f64, exponent: i64 in |numeric_policy|::Wrapping) {
+        let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000000000000.0);
+        integer(scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping);
         |console|::Console::write("e"); integer(exponent - 15);
     }
 }
-machine integer(value: i64 in Wrapping) reaches |process_authority|::StandardOutput invokes |console|::Console {
+machine integer(value: i64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput invokes |console|::Console {
     transition value < 0 { true -> negative(value), false -> digit(value, 1000000000000000000, false) }
-    machine negative(value: i64 in Wrapping) { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000, false) } }
-    machine digit(value: i64 in Wrapping, place: i64 in Wrapping, started: bool) requires place > 0 {
-        let character: i64 in Wrapping = value / place;
+    machine negative(value: i64 in |numeric_policy|::Wrapping) { |console|::Console::write("-"); transition { _ -> digit(0 - value, 1000000000000000000, false) } }
+    machine digit(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool) requires place > 0 {
+        let character: i64 in |numeric_policy|::Wrapping = value / place;
         transition character != 0 || started || place == 1 { true -> write(value, place, character), false -> advance(value, place, false) }
     }
-    machine write(value: i64 in Wrapping, place: i64 in Wrapping, character: i64 in Wrapping) requires place > 0 {
+    machine write(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, character: i64 in |numeric_policy|::Wrapping) requires place > 0 {
         |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((character + 48) as i64)); transition { _ -> advance(value, place, true) }
     }
-    machine advance(value: i64 in Wrapping, place: i64 in Wrapping, started: bool) requires place > 0 {
+    machine advance(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool) requires place > 0 {
         transition place >= 10 { true -> digit(value % place, place / 10, started), false -> done() }
     }
     machine done() { }

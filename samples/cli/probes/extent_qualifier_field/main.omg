@@ -13,6 +13,7 @@
 // ProcessExit provider.
 
 use {omega}/language/core/extent.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Held {
     e: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant;
@@ -24,10 +25,10 @@ machine keep(whole: |extent|::Extent in |extent|::Extent::Granted & |extent|::Ex
     held.e as |extent|::Extent
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (1i32) as +Wrapping;
+    main.hits = (1i32) as + |numeric_policy|::Wrapping;
 }
 
 // The entry owns ordinary local state; selection supplies no context.

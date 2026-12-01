@@ -3,7 +3,8 @@ use partition/allocation/allocation.omg;
 use partition/audit/audit.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
-public machine number(value: i32 in Saturating)
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public machine number(value: i32 in |numeric_policy|::Saturating)
 reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
@@ -22,19 +23,19 @@ invokes |console|::Console
     |console|::Console::write(" total_error "); number(result.total_error); |console|::Console::write_line("");
     transition { _ -> rows(data, result, audit, 1) }
     // Canonical output sorted by record ID, independent of input order.
-    machine rows(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in Saturating) {
+    machine rows(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating) {
         transition id <= 99 {
             true -> find(data, result, audit, id, 0),
             _ -> metrics(data, result, audit)
         }
     }
-    machine find(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in Saturating, index: i32 in Saturating) {
+    machine find(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating, index: i32 in |numeric_policy|::Saturating) {
         transition index < data.count && index >= 0 && index < 16 {
             true -> match_id(data, result, audit, id, index),
             _ -> rows(data, result, audit, id + 1)
         }
     }
-    machine match_id(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in Saturating, index: i32 in Saturating)
+    machine match_id(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating, index: i32 in |numeric_policy|::Saturating)
     requires index >= 0 && index < 16
     {
         transition data.records[index].id == id {
@@ -42,7 +43,7 @@ invokes |console|::Console
             _ -> find(data, result, audit, id, index + 1)
         }
     }
-    machine assignment(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in Saturating, index: i32 in Saturating)
+    machine assignment(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating, index: i32 in |numeric_policy|::Saturating)
     requires index >= 0 && index < 16
     {
         |console|::Console::write("id "); number(id);
@@ -53,11 +54,11 @@ invokes |console|::Console
             _ -> train(data, result, audit, id)
         }
     }
-    machine test(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in Saturating) {
+    machine test(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating) {
         |console|::Console::write_line(" test");
         transition { _ -> rows(data, result, audit, id + 1) }
     }
-    machine train(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in Saturating) {
+    machine train(data: @|dataset|::Dataset, result: @|allocation|::Allocation, audit: @|audit|::Audit, id: i32 in |numeric_policy|::Saturating) {
         |console|::Console::write_line(" train");
         transition { _ -> rows(data, result, audit, id + 1) }
     }

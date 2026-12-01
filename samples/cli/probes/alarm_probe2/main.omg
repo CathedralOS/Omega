@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // Probe 2: Trigger FIRST (position 0, ZII = no-payload), then payload variants.
 // If the bug is positional (arm 3+), this should work.
@@ -11,12 +12,12 @@ data AlarmEvent {
     case Trigger;
     case Dismiss;
     case Cancel;
-    case Set(hour: i32 in Saturating, minute: i32 in Saturating);
-    case Snooze(minutes: i32 in Saturating);
+    case Set(hour: i32 in |numeric_policy|::Saturating, minute: i32 in |numeric_policy|::Saturating);
+    case Snooze(minutes: i32 in |numeric_policy|::Saturating);
 }
 
 data Main {
-    fire_count: i32 in Saturating;
+    fire_count: i32 in |numeric_policy|::Saturating;
     pause: [u8; 256];
 }
 
@@ -33,8 +34,8 @@ machine dispatch(main: @mutable Main, event: AlarmEvent) {
     machine do_trigger(main: @mutable Main) { main.fire_count = main.fire_count + 1; }
     machine do_dismiss() {}
     machine do_cancel() {}
-    machine do_set(hour: i32 in Saturating, minute: i32 in Saturating) {}
-    machine do_snooze(minutes: i32 in Saturating) {}
+    machine do_set(hour: i32 in |numeric_policy|::Saturating, minute: i32 in |numeric_policy|::Saturating) {}
+    machine do_snooze(minutes: i32 in |numeric_policy|::Saturating) {}
     machine done() {}
 }
 

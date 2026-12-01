@@ -4,6 +4,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0
 // Empty input exits normally; frozen nonempty streams and status-3 limits are in data/.
 
@@ -38,8 +39,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine encoding(main: @mutable Main, records: i32) {
-        let first: i32 in Wrapping = symbol(main.input[1]);
-        let second: i32 in Wrapping = symbol(main.input[2]);
+        let first: i32 in |numeric_policy|::Wrapping = symbol(main.input[1]);
+        let second: i32 in |numeric_policy|::Wrapping = symbol(main.input[2]);
         transition first < 5 && second < 5 {
             true -> encoded(main, records, |field|::encode(first, second)),
             false -> malformed(main, records)
@@ -93,11 +94,11 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine done(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(0); }
     machine limit(main: @mutable Main) { |console|::Console::write_line("LIMIT"); |process_exit|::ProcessExit::exit_process(3); }
 }
-machine symbol(byte: u8) -> i32 in Wrapping {
-    transition { byte >= 48 && byte <= 52 -> ((|numeric_conversion|::widen_u8_to_i32(byte) as i32 +Wrapping) - 48),
+machine symbol(byte: u8) -> i32 in |numeric_policy|::Wrapping {
+    transition { byte >= 48 && byte <= 52 -> ((|numeric_conversion|::widen_u8_to_i32(byte) as i32 + |numeric_policy|::Wrapping) - 48),
         byte == 95 -> 5, _ -> 6 }
 }
-machine digit(main: @mutable Main, value: i32 in Wrapping) reaches |process_authority|::StandardOutput {
+machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((value + 48) as i32);
 }
 machine syndromes(main: @mutable Main, frame: @|field|::Frame) reaches |process_authority|::StandardOutput {

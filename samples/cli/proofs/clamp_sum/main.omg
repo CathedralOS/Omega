@@ -2,6 +2,7 @@ use {omega}/language/core/math.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Clamp a series of raw sensor readings into a valid band and sum the results.
 // Each reading is clamped to [0, 60] via the standard idiom `max(lo, min(v, hi))`,
 // This composes the ordinary integer min/max helper contracts. For readings [80, -5, 50, 200, 30] the clamped values
@@ -14,9 +15,9 @@ use {system}/console.omg;
 
 
 // Wrapping DECLARED: the accumulator sums an unbounded number of clamped steps.
-machine clamp_sum(s: @[i32 in Wrapping], acc: i32 in Wrapping) -> i32 in Wrapping {
+machine clamp_sum(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
     transition s.length > 0 {
-        true -> clamp_sum(s[1..], acc + (|math|::max_i32(0, |math|::min_i32(s[0] as i32, 60)) as i32 +Wrapping)),
+        true -> clamp_sum(s[1..], acc + (|math|::max_i32(0, |math|::min_i32(s[0] as i32, 60)) as i32 + |numeric_policy|::Wrapping)),
         false -> (acc)
     }
 }
@@ -26,10 +27,10 @@ data Main {
 
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("clamp_sum: clamp readings [80, -5, 50, 200, 30] to [0, 60] and sum them");
-    let values: [i32 in Wrapping; 5] = [80i32 as +Wrapping, (-5i32) as +Wrapping, 50i32 as +Wrapping, 200i32 as +Wrapping, 30i32 as +Wrapping];
+    let values: [i32 in |numeric_policy|::Wrapping; 5] = [80i32 as + |numeric_policy|::Wrapping, (-5i32) as + |numeric_policy|::Wrapping, 50i32 as + |numeric_policy|::Wrapping, 200i32 as + |numeric_policy|::Wrapping, 30i32 as + |numeric_policy|::Wrapping];
 
-    let slice: @[i32 in Wrapping] = @values[..];
-    let total: i32 = clamp_sum(slice, 0i32 as +Wrapping) as i32;
+    let slice: @[i32 in |numeric_policy|::Wrapping] = @values[..];
+    let total: i32 = clamp_sum(slice, 0i32 as + |numeric_policy|::Wrapping) as - |numeric_policy|::Wrapping;
     |console|::Console::write_line("result: the clamped sum, 200 for these readings (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     let mutable pause: [u8; 256];

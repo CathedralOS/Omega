@@ -9,6 +9,7 @@ use {compiler_psi_to_native}/macho64_arm64.omg as macho;
 use {compiler_psi_to_native}/pe64.omg as pe64;
 use {compiler_psi_to_native}/pe64_arm64.omg as pe64_a64;
 use {compiler_psi_to_native}/obj_verify.omg as ov;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // --- Small bounds-checked byte-slice readers/writers for exact structural assertions ---
 
@@ -497,7 +498,7 @@ machine fnv1a_slice(b: @[u8], len: u64) -> u64 terminates? {
     machine step(b: @[u8], len: u64, i: u64, h: u64) -> u64
     requires len <= b.length, i < len terminates? {
         let x: u64 = h ^ (b[i] as u64);
-        let prod: u64 in Wrapping = (x as +Wrapping) * (1099511628211u64 as +Wrapping);
+        let prod: u64 in |numeric_policy|::Wrapping = (x as +Wrapping) * (1099511628211u64 as +Wrapping);
         transition { _ -> walk(b, len, i + 1, prod as -Wrapping) }
     }
 }

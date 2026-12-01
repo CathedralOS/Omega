@@ -4,6 +4,7 @@
 // tickets and checks their contents and worker association before returning its
 // checksum. Zero, odd and even rounds select the corresponding job.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Worker { identifier: u32; last_round: u32; }
 data Workers { first: Worker; second: Worker; }
 public data Ticket [linear] dropped by drop_ticket { number: u32; }
@@ -25,8 +26,8 @@ machine complete_jobs(selected: Job, waiting: Job) -> u32 {
     let unused: u32 = complete_ticket(waiting.ticket);
     transition (number == 9 && label == 10 && worker == 1)
         || (number == 8 && label == 20 && worker == 2) {
-        true -> (((number as +Wrapping) + (label as u32 +Wrapping))
-            + (worker as +Wrapping)) as u32,
+        true -> (((number as + |numeric_policy|::Wrapping) + (label as u32 + |numeric_policy|::Wrapping))
+            + (worker as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping,
         false -> 0
     }
 }

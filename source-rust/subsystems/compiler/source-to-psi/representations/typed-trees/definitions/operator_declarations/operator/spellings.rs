@@ -91,6 +91,11 @@ pub fn binary_operator_spelling(operator: BinaryOperator) -> Option<OperatorSpel
         BinaryOperator::Multiply => OperatorSpelling::Multiply,
         BinaryOperator::Divide => OperatorSpelling::Divide,
         BinaryOperator::Modulo => OperatorSpelling::Modulo,
+        BinaryOperator::BitwiseAnd => OperatorSpelling::BitAnd,
+        BinaryOperator::BitwiseOr => OperatorSpelling::BitOr,
+        BinaryOperator::BitwiseXor => OperatorSpelling::BitXor,
+        BinaryOperator::ShiftLeft => OperatorSpelling::ShiftLeft,
+        BinaryOperator::ShiftRight => OperatorSpelling::ShiftRight,
         _ => return comparison_operator_spelling(operator),
     })
 }
@@ -189,10 +194,19 @@ pub fn core_integer_result(
         None => Some(None),
     };
     let left_type = read(left)?;
-    let right_type = read(right)?;
     let policy = |operand: Option<(TypeReferenceHandle, CoreIntegerCarrier, ArithmeticDomain)>| {
         operand.map_or(ArithmeticDomain::Exact, |(_, _, policy)| policy)
     };
+    if operator.is_shift()
+        && let Some((_, _, left_policy)) = left_type
+        && (written == ArithmeticDomain::Exact || left_policy == ArithmeticDomain::Exact)
+        && right.is_some_and(|r| {
+            read(Some(r)).is_none() && operator_operand_is_qualified(program, r) == Some(false)
+        })
+    {
+        return left;
+    }
+    let right_type = read(right)?;
     if written != ArithmeticDomain::Exact
         && [policy(left_type), policy(right_type)]
             .into_iter()

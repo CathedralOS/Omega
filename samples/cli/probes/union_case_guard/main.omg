@@ -1,5 +1,6 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Command { case None; case Quit; case Move(dx: i32); case Say(volume: i32); }
-data Main { cmd: Command; hits: i32 in Wrapping; }
+data Main { cmd: Command; hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     main.cmd = Command::Move { dx: 2 };
     transition (main.cmd in Command::Quit | Command::Move) {

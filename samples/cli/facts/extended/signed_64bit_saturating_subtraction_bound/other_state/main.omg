@@ -2,14 +2,15 @@
 // Place: another state. A successor state receives the difference and verifies the arithmetic interval.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine subtract_other_state(lhs: i64, rhs: i64) -> i32
     requires lhs >= 80i64 && lhs <= 120i64
     requires rhs >= 20i64 && rhs <= 40i64
 {
-    let a: i64 in Saturating = lhs as +Saturating;
-    let b: i64 in Saturating = rhs as +Saturating;
-    let d_sat: i64 in Saturating = a - b;
-    let diff: i64 = d_sat as i64;
+    let a: i64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+    let b: i64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+    let d_sat: i64 in |numeric_policy|::Saturating = a - b;
+    let diff: i64 = d_sat as - |numeric_policy|::Saturating;
     transition {
         _ -> check_state(diff)
     }

@@ -3,11 +3,12 @@
 
 use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain i32::Degrees;
 
 machine + Degrees::add(left: i32 in Degrees, right: i32 in Degrees) -> i32 in Degrees {
-    let total: i32 in Wrapping = (left as -Degrees +Wrapping) + (right as -Degrees +Wrapping);
-    total as -Wrapping +Degrees
+    let total: i32 in |numeric_policy|::Wrapping = (left as -Degrees + |numeric_policy|::Wrapping) + (right as -Degrees + |numeric_policy|::Wrapping);
+    total as - |numeric_policy|::Wrapping +Degrees
 }
 
 data Token {

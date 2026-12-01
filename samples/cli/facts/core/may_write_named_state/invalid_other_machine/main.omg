@@ -2,6 +2,7 @@
 // Expected exit: 0
 // Place: other_machine.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine choose<'storage>(chosen: @'storage mutable u64, other: @'storage mutable u64, pick_chosen: bool) -> @'storage mutable u64 {
     transition pick_chosen {
         true -> chosen,
@@ -19,12 +20,12 @@ machine relay<'storage>(chosen: @'storage mutable u64, other: @'storage mutable 
     }
 }
 
-machine overwrite(slot: @mutable u64) -> u64 in Wrapping {
+machine overwrite(slot: @mutable u64) -> u64 in |numeric_policy|::Wrapping {
     $slot = 9;
-    (1 as u64 +Wrapping)
+    (1 as u64 + |numeric_policy|::Wrapping)
 }
 
-machine add(first: u64 in Wrapping, second: u64 in Wrapping) -> u64 in Wrapping {
+machine add(first: u64 in |numeric_policy|::Wrapping, second: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     first + second
 }
 
@@ -38,10 +39,10 @@ machine main() crashes? Trap {
     let mutable chosen: u64 = 0;
     let mutable other: u64 = 1;
     let items: [u8; 4] = [4, 7, 8, 9];
-    let zero: u64 in Wrapping = 0u64 as +Wrapping;
-    let marker: u64 in Wrapping = add(overwrite(relay(@mutable chosen, @mutable other, false)), zero);
+    let zero: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
+    let marker: u64 in |numeric_policy|::Wrapping = add(overwrite(relay(@mutable chosen, @mutable other, false)), zero);
     let found: u8 = read_at(@items, other);
-    transition (marker as -Wrapping) == 1 && chosen == 9 && found == 7 {
+    transition (marker as - |numeric_policy|::Wrapping) == 1 && chosen == 9 && found == 7 {
         true -> done(),
         _ -> bad()
     }

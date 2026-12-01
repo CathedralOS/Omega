@@ -5,6 +5,7 @@ use io/output/output.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
@@ -15,14 +16,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("raw,code,reconstructed_num,reconstructed_den,clip,error_num,error_den,bound_num,bound_den");
         transition { _ -> blocks? sample(configuration, 0) }
     }
-    machine sample(configuration: @|settings|::Settings, index: i64 in Wrapping) blocks? {
+    machine sample(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping) blocks? {
         transition index < configuration.count { true -> blocks? read(configuration, index), _ -> blocks? trailing() }
     }
-    machine read(configuration: @|settings|::Settings, index: i64 in Wrapping) blocks? {
-        let raw: i64 in Wrapping = blocks? |input|::number();
+    machine read(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping) blocks? {
+        let raw: i64 in |numeric_policy|::Wrapping = blocks? |input|::number();
         transition raw >= -1000 && raw <= 1000 { true -> blocks? convert(configuration, index, raw), _ -> invalid() }
     }
-    machine convert(configuration: @|settings|::Settings, index: i64 in Wrapping, raw: i64 in Wrapping) blocks? {
+    machine convert(configuration: @|settings|::Settings, index: i64 in |numeric_policy|::Wrapping, raw: i64 in |numeric_policy|::Wrapping) blocks? {
         let mutable result: |adc|::Conversion;
         |adc|::quantize(configuration, raw, @mutable result);
         |output|::integer(raw); |console|::Console::write(",");
@@ -37,7 +38,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> blocks? sample(configuration, index + 1) }
     }
     machine trailing() blocks? {
-        let extra: i64 in Wrapping = blocks? |input|::number();
+        let extra: i64 in |numeric_policy|::Wrapping = blocks? |input|::number();
         transition extra == 2002 { true -> done(), _ -> invalid() }
     }
     machine done() { |process_exit|::ProcessExit::exit_process(0); }

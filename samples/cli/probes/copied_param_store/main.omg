@@ -10,6 +10,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Kind [copy] {
     case First;
     case Second;
@@ -17,17 +18,17 @@ data Kind [copy] {
 
 data Item [copy] {
     kind: Kind;
-    count: u64 in Trapping;
+    count: u64 in |numeric_policy|::Trapping;
 }
 
-machine tag(kind: Kind) -> u64 in Trapping {
+machine tag(kind: Kind) -> u64 in |numeric_policy|::Trapping {
     transition kind {
         Kind::First -> one(),
         _ -> two()
     }
 
-    machine one() -> u64 in Trapping { 1 }
-    machine two() -> u64 in Trapping { 2 }
+    machine one() -> u64 in |numeric_policy|::Trapping { 1 }
+    machine two() -> u64 in |numeric_policy|::Trapping { 2 }
 }
 
 machine promoted(item: Item) -> Item {
@@ -37,10 +38,10 @@ machine promoted(item: Item) -> Item {
     copy
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     let original: Item = Item { kind: Kind::First, count: 2 };
     let lifted: Item = promoted(original);
     transition original.kind == Kind::First
@@ -49,8 +50,8 @@ machine exercise(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

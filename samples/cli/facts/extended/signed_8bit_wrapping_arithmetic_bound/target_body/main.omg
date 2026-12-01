@@ -2,6 +2,7 @@
 // Place: target_body. Each of four target bodies performs 8-bit signed wrapping addition and discharges subtraction bounds.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine verify_sum(sum: i8) -> i32
 requires sum >= 50i8 && sum <= 100i8
 {
@@ -42,10 +43,10 @@ X86VerifyTarget satisfies SelectedVerifyTarget {
         SelectedBodyCheck::require_tag(17u64);
         let lhs: i8 = 60i8;
         let rhs: i8 = 15i8;
-        let w_lhs: i8 in Wrapping = lhs as +Wrapping;
-        let w_rhs: i8 in Wrapping = rhs as +Wrapping;
-        let sum_wrap: i8 in Wrapping = w_lhs + w_rhs;
-        let sum: i8 = sum_wrap as i8;
+        let w_lhs: i8 in |numeric_policy|::Wrapping = lhs as + |numeric_policy|::Wrapping;
+        let w_rhs: i8 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
+        let sum_wrap: i8 in |numeric_policy|::Wrapping = w_lhs + w_rhs;
+        let sum: i8 = sum_wrap as - |numeric_policy|::Wrapping;
         verify_sum(sum)
     }
 }
@@ -57,10 +58,10 @@ ArmVerifyTarget satisfies SelectedVerifyTarget {
         SelectedBodyCheck::require_tag(29u64);
         let lhs: i8 = 60i8;
         let rhs: i8 = 15i8;
-        let w_lhs: i8 in Wrapping = lhs as +Wrapping;
-        let w_rhs: i8 in Wrapping = rhs as +Wrapping;
-        let sum_wrap: i8 in Wrapping = w_lhs + w_rhs;
-        let sum: i8 = sum_wrap as i8;
+        let w_lhs: i8 in |numeric_policy|::Wrapping = lhs as + |numeric_policy|::Wrapping;
+        let w_rhs: i8 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
+        let sum_wrap: i8 in |numeric_policy|::Wrapping = w_lhs + w_rhs;
+        let sum: i8 = sum_wrap as - |numeric_policy|::Wrapping;
         verify_sum(sum)
     }
 }

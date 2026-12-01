@@ -6,6 +6,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // ADD02: Complete offline hydrostatic loading of a vertical gate silhouette.
 // Expected exit: 0. The rectangle fixture is valid. Invalid input exits 64.
 // Expected output contains: HYDROSTATIC_GATE_V1 micro_units
@@ -15,14 +16,14 @@ data Application {
     reader: |tokens|::Reader;
     profile: |profile|::Profile;
     levels: [f64; 8];
-    level_count: u64 in Wrapping;
+    level_count: u64 in |numeric_policy|::Wrapping;
     gamma: f64;
     hinge: f64;
     area: f64;
     force: f64;
     first_moment: f64;
     hinge_moment: f64;
-    wetted_count: i64 in Wrapping;
+    wetted_count: i64 in |numeric_policy|::Wrapping;
 }
 
 data Main { }
@@ -34,7 +35,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         false -> invalid()
     }
     machine header(application: @mutable Application) blocks? {
-        application.profile.count = application.reader.value as -Wrapping as u64 +Wrapping;
+        application.profile.count = application.reader.value as - |numeric_policy|::Wrapping as u64 + |numeric_policy|::Wrapping;
         blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value >= 1 && application.reader.value <= 8 {
             true -> blocks? gamma(application),
@@ -42,7 +43,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine gamma(application: @mutable Application) blocks? {
-        application.level_count = application.reader.value as -Wrapping as u64 +Wrapping;
+        application.level_count = application.reader.value as - |numeric_policy|::Wrapping as u64 + |numeric_policy|::Wrapping;
         blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value >= 1 && application.reader.value <= 20000 {
             true -> blocks? hinge(application),
@@ -50,7 +51,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine hinge(application: @mutable Application) blocks? {
-        application.gamma = |float_operations|::F64::from_i64(application.reader.value as -Wrapping);
+        application.gamma = |float_operations|::F64::from_i64(application.reader.value as - |numeric_policy|::Wrapping);
         blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value <= 100000 {
             true -> blocks? begin_nodes(application),
@@ -58,60 +59,60 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine begin_nodes(application: @mutable Application) blocks? {
-        application.hinge = (|float_operations|::F64::from_i64(application.reader.value as -Wrapping)) / 1000.0;
-        transition { _ -> blocks? node(application, 0u64 as +Wrapping) }
+        application.hinge = (|float_operations|::F64::from_i64(application.reader.value as - |numeric_policy|::Wrapping)) / 1000.0;
+        transition { _ -> blocks? node(application, 0u64 as + |numeric_policy|::Wrapping) }
     }
-    machine node(application: @mutable Application, index: u64 in Wrapping) blocks? {
+    machine node(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping) blocks? {
         transition index < application.profile.count && index < 8 {
             true -> blocks? elevation(application, index),
-            false -> blocks? level(application, 0u64 as +Wrapping)
+            false -> blocks? level(application, 0u64 as + |numeric_policy|::Wrapping)
         }
     }
-    machine elevation(application: @mutable Application, index: u64 in Wrapping) blocks? {
+    machine elevation(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping) blocks? {
         blocks? |tokens|::next(@mutable application.reader);
-        let node_elevation: f64 = |float_operations|::F64::from_i64(application.reader.value as -Wrapping) / 1000.0;
+        let node_elevation: f64 = |float_operations|::F64::from_i64(application.reader.value as - |numeric_policy|::Wrapping) / 1000.0;
         transition application.reader.status == 1 && application.reader.value <= 100000 {
             true -> blocks? width(application, index, node_elevation),
             false -> invalid()
         }
     }
-    machine width(application: @mutable Application, index: u64 in Wrapping, elevation: f64) blocks? {
+    machine width(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping, elevation: f64) blocks? {
         blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value <= 100000 && index < 8 {
             true -> blocks? store_node(application, index, elevation),
             false -> invalid()
         }
     }
-    machine store_node(application: @mutable Application, index: u64 in Wrapping, elevation: f64) blocks? {
-        application.profile.nodes[index as -Wrapping].elevation = elevation;
-        application.profile.nodes[index as -Wrapping].width = (|float_operations|::F64::from_i64(application.reader.value as -Wrapping)) / 1000.0;
+    machine store_node(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping, elevation: f64) blocks? {
+        application.profile.nodes[index as - |numeric_policy|::Wrapping].elevation = elevation;
+        application.profile.nodes[index as - |numeric_policy|::Wrapping].width = (|float_operations|::F64::from_i64(application.reader.value as - |numeric_policy|::Wrapping)) / 1000.0;
         transition index > 0 {
             true -> blocks? validate_order(application, index, elevation),
             false -> blocks? node(application, index + 1)
         }
     }
-    machine validate_order(application: @mutable Application, index: u64 in Wrapping, elevation: f64) blocks? {
-        let previous: u64 in Wrapping = index - 1;
-        transition previous < 8 && elevation > application.profile.nodes[previous as -Wrapping].elevation {
+    machine validate_order(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping, elevation: f64) blocks? {
+        let previous: u64 in |numeric_policy|::Wrapping = index - 1;
+        transition previous < 8 && elevation > application.profile.nodes[previous as - |numeric_policy|::Wrapping].elevation {
             true -> blocks? node(application, index + 1),
             false -> invalid()
         }
     }
-    machine level(application: @mutable Application, index: u64 in Wrapping) blocks? {
+    machine level(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping) blocks? {
         transition index < application.level_count && index < 8 {
             true -> blocks? read_level(application, index),
             false -> blocks? trailing(application)
         }
     }
-    machine read_level(application: @mutable Application, index: u64 in Wrapping) blocks? {
+    machine read_level(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping) blocks? {
         blocks? |tokens|::next(@mutable application.reader);
         transition application.reader.status == 1 && application.reader.value <= 100000 && index < 8 {
             true -> blocks? store_level(application, index),
             false -> invalid()
         }
     }
-    machine store_level(application: @mutable Application, index: u64 in Wrapping) blocks? {
-        application.levels[index as -Wrapping] = (|float_operations|::F64::from_i64(application.reader.value as -Wrapping)) / 1000.0;
+    machine store_level(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping) blocks? {
+        application.levels[index as - |numeric_policy|::Wrapping] = (|float_operations|::F64::from_i64(application.reader.value as - |numeric_policy|::Wrapping)) / 1000.0;
         transition { _ -> blocks? level(application, index + 1) }
     }
     machine trailing(application: @mutable Application) blocks? {
@@ -123,50 +124,50 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine begin(application: @mutable Application) {
         |console|::Console::write_line("HYDROSTATIC_GATE_V1 micro_units");
-        transition { _ -> water(application, 0u64 as +Wrapping) }
+        transition { _ -> water(application, 0u64 as + |numeric_policy|::Wrapping) }
     }
-    machine water(application: @mutable Application, index: u64 in Wrapping) {
+    machine water(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping) {
         transition index < application.level_count && index < 8 {
             true -> reset(application, index),
             false -> done()
         }
     }
-    machine reset(application: @mutable Application, index: u64 in Wrapping)
+    machine reset(application: @mutable Application, index: u64 in |numeric_policy|::Wrapping)
     requires index < 8
     {
         application.area = 0.0;
         application.force = 0.0;
         application.first_moment = 0.0;
         application.hinge_moment = 0.0;
-        application.wetted_count = 0i64 as +Wrapping;
-        |console|::Console::write("LEVEL "); |numbers|::write_integer(index as -Wrapping as i64 +Wrapping);
-        |console|::Console::write(" water_um="); |numbers|::write_scaled(application.levels[index as -Wrapping]);
+        application.wetted_count = 0i64 as + |numeric_policy|::Wrapping;
+        |console|::Console::write("LEVEL "); |numbers|::write_integer(index as - |numeric_policy|::Wrapping as i64 + |numeric_policy|::Wrapping);
+        |console|::Console::write(" water_um="); |numbers|::write_scaled(application.levels[index as - |numeric_policy|::Wrapping]);
         |console|::Console::write_line("");
-        transition { _ -> segment(application, index, 0u64 as +Wrapping) }
+        transition { _ -> segment(application, index, 0u64 as + |numeric_policy|::Wrapping) }
     }
-    machine segment(application: @mutable Application, water_index: u64 in Wrapping, segment_index: u64 in Wrapping) {
-        let next: u64 in Wrapping = segment_index + 1;
+    machine segment(application: @mutable Application, water_index: u64 in |numeric_policy|::Wrapping, segment_index: u64 in |numeric_policy|::Wrapping) {
+        let next: u64 in |numeric_policy|::Wrapping = segment_index + 1;
         transition next < application.profile.count && next < 8 && segment_index < 8 && water_index < 8 {
             true -> calculate(application, water_index, segment_index, next),
             false -> summary(application, water_index)
         }
     }
-    machine calculate(application: @mutable Application, water_index: u64 in Wrapping, segment_index: u64 in Wrapping, next: u64 in Wrapping) {
-        let water: f64 = application.levels[water_index as -Wrapping];
-        let wet: |profile|::WetSegment = |profile|::clip(application.profile.nodes[segment_index as -Wrapping], application.profile.nodes[next as -Wrapping], water);
+    machine calculate(application: @mutable Application, water_index: u64 in |numeric_policy|::Wrapping, segment_index: u64 in |numeric_policy|::Wrapping, next: u64 in |numeric_policy|::Wrapping) {
+        let water: f64 = application.levels[water_index as - |numeric_policy|::Wrapping];
+        let wet: |profile|::WetSegment = |profile|::clip(application.profile.nodes[segment_index as - |numeric_policy|::Wrapping], application.profile.nodes[next as - |numeric_policy|::Wrapping], water);
         transition wet.upper > wet.lower {
             true -> accumulate(application, water_index, segment_index, wet, water),
             false -> segment(application, water_index, next)
         }
     }
-    machine accumulate(application: @mutable Application, water_index: u64 in Wrapping, segment_index: u64 in Wrapping, wet: |profile|::WetSegment, water: f64) {
+    machine accumulate(application: @mutable Application, water_index: u64 in |numeric_policy|::Wrapping, segment_index: u64 in |numeric_policy|::Wrapping, wet: |profile|::WetSegment, water: f64) {
         let load: |pressure|::SegmentLoad = |pressure|::integrate(wet, water, application.gamma, application.hinge);
         application.area = application.area + load.area;
         application.force = application.force + load.force;
         application.first_moment = application.first_moment + load.first_moment;
         application.hinge_moment = application.hinge_moment + load.hinge_moment;
         application.wetted_count = application.wetted_count + 1;
-        |console|::Console::write("WET "); |numbers|::write_integer(segment_index as -Wrapping as i64 +Wrapping);
+        |console|::Console::write("WET "); |numbers|::write_integer(segment_index as - |numeric_policy|::Wrapping as i64 + |numeric_policy|::Wrapping);
         |console|::Console::write(" lower_um="); |numbers|::write_scaled(wet.lower);
         |console|::Console::write(" upper_um="); |numbers|::write_scaled(wet.upper);
         |console|::Console::write(" lower_width_um="); |numbers|::write_scaled(wet.lower_width);
@@ -177,7 +178,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("");
         transition { _ -> segment(application, water_index, segment_index + 1) }
     }
-    machine summary(application: @mutable Application, water_index: u64 in Wrapping) {
+    machine summary(application: @mutable Application, water_index: u64 in |numeric_policy|::Wrapping) {
         |console|::Console::write("TOTAL wetted="); |numbers|::write_integer(application.wetted_count);
         |console|::Console::write(" area_micro_m2="); |numbers|::write_scaled(application.area);
         |console|::Console::write(" force_uN="); |numbers|::write_scaled(application.force);
@@ -187,12 +188,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> dry_summary(application, water_index)
         }
     }
-    machine center(application: @mutable Application, water_index: u64 in Wrapping) {
+    machine center(application: @mutable Application, water_index: u64 in |numeric_policy|::Wrapping) {
         |console|::Console::write(" center_um="); |numbers|::write_scaled(application.first_moment / application.force);
         |console|::Console::write_line("");
         transition { _ -> water(application, water_index + 1) }
     }
-    machine dry_summary(application: @mutable Application, water_index: u64 in Wrapping) {
+    machine dry_summary(application: @mutable Application, water_index: u64 in |numeric_policy|::Wrapping) {
         |console|::Console::write_line(" center_um=undefined");
         transition { _ -> water(application, water_index + 1) }
     }

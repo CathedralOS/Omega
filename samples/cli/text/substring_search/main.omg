@@ -2,6 +2,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Naive substring search: find the index of the first occurrence of `pat` in `text`, or -1 if
 // absent. For "abracadabra" / "cad" the match is at index 4. Two nested scans over carriers: an
 // outer position `i`, and an inner pattern index `j` with a running text index `k` (kept
@@ -23,12 +24,12 @@ requires
 data Main {
     text: [u8; 11] in Utf8;
     pat: [u8; 3] in Utf8;
-    i: u32 in Wrapping;
-    j: u32 in Wrapping;
-    k: u32 in Wrapping;
-    tb: u8 in Wrapping;
-    pb: u8 in Wrapping;
-    found: i32 in Wrapping;
+    i: u32 in |numeric_policy|::Wrapping;
+    j: u32 in |numeric_policy|::Wrapping;
+    k: u32 in |numeric_policy|::Wrapping;
+    tb: u8 in |numeric_policy|::Wrapping;
+    pb: u8 in |numeric_policy|::Wrapping;
+    found: i32 in |numeric_policy|::Wrapping;
     pause: [u8; 256];
 }
 
@@ -70,8 +71,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine compare(main: @mutable Main) blocks? {
-        main.tb = main.text[main.k] as u8 +Wrapping;
-        main.pb = main.pat[main.j] as u8 +Wrapping;
+        main.tb = main.text[main.k] as u8 + |numeric_policy|::Wrapping;
+        main.pb = main.pat[main.j] as u8 + |numeric_policy|::Wrapping;
         transition main.tb == main.pb {
             true -> blocks? adv_inner(main),
             false -> blocks? mismatch(main)
@@ -83,7 +84,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition { _ -> blocks? inner(main) }
     }
     machine matched(main: @mutable Main) blocks? {
-        main.found = |numeric_conversion|::narrow_u32_to_i32_trapping(main.i as u32) as i32 +Wrapping;
+        main.found = |numeric_conversion|::narrow_u32_to_i32_trapping(main.i as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
         transition { _ -> blocks? done(main) }
     }
     machine mismatch(main: @mutable Main) blocks? {
@@ -94,7 +95,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("result: the match index, 4 for cad in abracadabra (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.found as i32);
+        |process_exit|::ProcessExit::exit_process(main.found as - |numeric_policy|::Wrapping);
     }
 }
 

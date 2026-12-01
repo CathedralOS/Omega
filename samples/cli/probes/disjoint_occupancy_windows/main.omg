@@ -1,13 +1,14 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Two resource windows of one occupancy row, lent across a state edge.
 // The field pair leaves main; the later state builds its own row and lends
 // that too. Writes through either window are the row's own cells.
 // Expected exit: 0
 // Expected output contains: 3 9 5 7
 
-data Occupancy { cells: [i32 in Wrapping; 4]; }
+data Occupancy { cells: [i32 in |numeric_policy|::Wrapping; 4]; }
 data Main { }
 
 machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
@@ -18,7 +19,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         true -> field_windows(main, @mutable occupancy.cells[0..2], @mutable occupancy.cells[2..4]),
         _ -> bad(main)
     }
-    machine field_windows(main: @mutable Main, left: @mutable [i32 in Wrapping], right: @mutable [i32 in Wrapping])
+    machine field_windows(main: @mutable Main, left: @mutable [i32 in |numeric_policy|::Wrapping], right: @mutable [i32 in |numeric_policy|::Wrapping])
     requires left.length >= 1 && right.length >= 1
     {
         left[0] = 3;
@@ -30,10 +31,10 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
         transition { _ -> build(main) }
     }
     machine build(main: @mutable Main) {
-        let mutable row: [i32 in Wrapping; 4] = [0, 0, 0, 0];
+        let mutable row: [i32 in |numeric_policy|::Wrapping; 4] = [0, 0, 0, 0];
         transition { _ -> local_windows(main, @mutable row[0..2], @mutable row[2..4]) }
     }
-    machine local_windows(main: @mutable Main, left: @mutable [i32 in Wrapping], right: @mutable [i32 in Wrapping])
+    machine local_windows(main: @mutable Main, left: @mutable [i32 in |numeric_policy|::Wrapping], right: @mutable [i32 in |numeric_policy|::Wrapping])
     requires left.length >= 1 && right.length >= 1
     {
         left[0] = 5;

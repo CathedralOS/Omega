@@ -15,9 +15,10 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
-data Countdown { remaining: u32 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Countdown { remaining: u32 in |numeric_policy|::Wrapping; }
 
-machine arm(timer: @mutable Countdown, start: u32 in Wrapping)
+machine arm(timer: @mutable Countdown, start: u32 in |numeric_policy|::Wrapping)
 requires start < 8
 ensures
     timer.remaining > 0,
@@ -26,7 +27,7 @@ ensures
     timer.remaining = start + 1;
 }
 
-machine tick(countdown: @mutable Countdown) -> u32 in Wrapping
+machine tick(countdown: @mutable Countdown) -> u32 in |numeric_policy|::Wrapping
 requires
     countdown.remaining > 0,
     countdown.remaining - 1 < 8
@@ -45,18 +46,18 @@ ensures result == 70
 
 data Main {
     timer: Countdown;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) crashes? Trap {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     arm(@mutable main.timer, 4);
-    let remaining: u32 in Wrapping = tick(@mutable main.timer);
+    let remaining: u32 in |numeric_policy|::Wrapping = tick(@mutable main.timer);
     transition remaining == 4 && forward() == 70 {
         true -> done(main),
         _ -> bad(main)
     }
-    machine done(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
+    machine done(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
     machine bad(main: @mutable Main) { crash Trap; }
 }
 

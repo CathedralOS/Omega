@@ -3,6 +3,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A two-digit calculator -- a small but complete app that ties together everything
 // needed to read and evaluate input. It parses the expression "12+34": the operands
 // are read from the text through named widening, subtracting '0', and combining
@@ -25,10 +26,10 @@ data Main {
     text: [u8; 5] in Utf8;
     // Wrapping DECLARED: parse accumulators over carrier bytes -- element reads
     // carry no range facts yet, so tens*10+ones cannot prove its bounds.
-    a: i32 in Wrapping;
-    b: i32 in Wrapping;
-    tmp: i32 in Wrapping;
-    result: i32 in Wrapping;
+    a: i32 in |numeric_policy|::Wrapping;
+    b: i32 in |numeric_policy|::Wrapping;
+    tmp: i32 in |numeric_policy|::Wrapping;
+    result: i32 in |numeric_policy|::Wrapping;
     pause: [u8; 256];
 }
 
@@ -37,18 +38,18 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.text = "12+34" as +Utf8;
 
     // First operand from text[0..1].
-    main.a = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[0]) as i32 +Wrapping;
+    main.a = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[0]) as i32 + |numeric_policy|::Wrapping;
     main.a = main.a - 48;
     main.a = main.a * 10;
-    main.tmp = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[1]) as i32 +Wrapping;
+    main.tmp = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[1]) as i32 + |numeric_policy|::Wrapping;
     main.tmp = main.tmp - 48;
     main.a = main.a + main.tmp;
 
     // Second operand from text[3..4].
-    main.b = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[3]) as i32 +Wrapping;
+    main.b = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[3]) as i32 + |numeric_policy|::Wrapping;
     main.b = main.b - 48;
     main.b = main.b * 10;
-    main.tmp = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[4]) as i32 +Wrapping;
+    main.tmp = |numeric_conversion|::widen_u8_to_i32((main.text as -Utf8)[4]) as i32 + |numeric_policy|::Wrapping;
     main.tmp = main.tmp - 48;
     main.b = main.b + main.tmp;
 
@@ -74,7 +75,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("result: the evaluated expression, 12+34 = 46 (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.result as -Wrapping);
+        |process_exit|::ProcessExit::exit_process(main.result as - |numeric_policy|::Wrapping);
     }
 }
 

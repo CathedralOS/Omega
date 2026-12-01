@@ -13,6 +13,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Mode [copy] {
     case Idle;
     case Busy;
@@ -22,18 +23,18 @@ data Table
 requires
     count <= 4,
 {
-    modes: [Mode; 4] in Trapping;
+    modes: [Mode; 4] in |numeric_policy|::Trapping;
     count: u64;
 }
 
-machine weigh(table: @Table, index: u64 in Trapping) -> u64
+machine weigh(table: @Table, index: u64 in |numeric_policy|::Trapping) -> u64
 crashes? Trap
 {
     transition index < table.count {
         true -> classify(table, index),
         _ -> absent()
     }
-    machine classify(table: @Table, index: u64 in Trapping) -> u64 {
+    machine classify(table: @Table, index: u64 in |numeric_policy|::Trapping) -> u64 {
         transition table.modes[index] {
             Mode::Idle -> idle(),
             Mode::Busy -> occupied()
@@ -46,7 +47,7 @@ crashes? Trap
 
 data Main {
     table: Table;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

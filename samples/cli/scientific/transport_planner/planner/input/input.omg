@@ -1,11 +1,12 @@
 // Private decimal parser. One line, exactly fifteen signed integers.
 // Limit the accumulator BEFORE multiplying: malformed input cannot wrap.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data TransportInput { values: [i32; 15]; }
 
 public machine parse_transport(bytes: @[u8], input: @mutable TransportInput) -> bool {
     transition { _ -> scan(bytes, input, 0, 0, 0, false, false, false) }
     machine scan(bytes: @[u8], input: @mutable TransportInput, position: u64,
-               token: u64, value: i32 in Wrapping, negative: bool,
+               token: u64, value: i32 in |numeric_policy|::Wrapping, negative: bool,
                started: bool, digit_seen: bool) -> bool {
         transition position < bytes.length {
             true -> character(bytes, input, position, token, value, negative, started, digit_seen, bytes[position]),
@@ -13,7 +14,7 @@ public machine parse_transport(bytes: @[u8], input: @mutable TransportInput) -> 
         }
     }
     machine character(bytes: @[u8], input: @mutable TransportInput, position: u64,
-                    token: u64, value: i32 in Wrapping, negative: bool,
+                    token: u64, value: i32 in |numeric_policy|::Wrapping, negative: bool,
                     started: bool, digit_seen: bool, character: u8) -> bool {
         transition character == 32 || character == 9 || character == 13 || character == 10 {
             true -> separator(bytes, input, position, token, value, negative, started, digit_seen),
@@ -21,7 +22,7 @@ public machine parse_transport(bytes: @[u8], input: @mutable TransportInput) -> 
         }
     }
     machine nonspace(bytes: @[u8], input: @mutable TransportInput, position: u64,
-                   token: u64, value: i32 in Wrapping, negative: bool,
+                   token: u64, value: i32 in |numeric_policy|::Wrapping, negative: bool,
                    started: bool, digit_seen: bool, character: u8) -> bool {
         transition character == 45 && !started {
             true -> scan(bytes, input, position + 1, token, 0, true, true, false),
@@ -29,15 +30,15 @@ public machine parse_transport(bytes: @[u8], input: @mutable TransportInput) -> 
         }
     }
     machine decimal(bytes: @[u8], input: @mutable TransportInput, position: u64,
-                  token: u64, value: i32 in Wrapping, negative: bool, character: u8) -> bool {
+                  token: u64, value: i32 in |numeric_policy|::Wrapping, negative: bool, character: u8) -> bool {
         transition character >= 48 && character <= 57 && value <= 9 {
             true -> scan(bytes, input, position + 1, token,
-                         value * 10 + (character as i32 +Wrapping) - 48, negative, true, true),
+                         value * 10 + (character as i32 + |numeric_policy|::Wrapping) - 48, negative, true, true),
             false -> false
         }
     }
     machine separator(bytes: @[u8], input: @mutable TransportInput, position: u64,
-                    token: u64, value: i32 in Wrapping, negative: bool,
+                    token: u64, value: i32 in |numeric_policy|::Wrapping, negative: bool,
                     started: bool, digit_seen: bool) -> bool {
         transition started {
             true -> finish_token(bytes, input, position, token, value, negative, digit_seen),
@@ -45,40 +46,40 @@ public machine parse_transport(bytes: @[u8], input: @mutable TransportInput) -> 
         }
     }
     machine finish_token(bytes: @[u8], input: @mutable TransportInput, position: u64,
-                       token: u64, value: i32 in Wrapping, negative: bool, digit_seen: bool) -> bool {
+                       token: u64, value: i32 in |numeric_policy|::Wrapping, negative: bool, digit_seen: bool) -> bool {
         transition token < 15 && digit_seen {
             true -> store(bytes, input, position, token, value, negative),
             false -> false
         }
     }
     machine store(bytes: @[u8], input: @mutable TransportInput, position: u64,
-                token: u64, value: i32 in Wrapping, negative: bool) -> bool {
-        let signed: i32 in Wrapping = signed_value(value, negative);
-        input.values[token] = signed as i32;
+                token: u64, value: i32 in |numeric_policy|::Wrapping, negative: bool) -> bool {
+        let signed: i32 in |numeric_policy|::Wrapping = signed_value(value, negative);
+        input.values[token] = signed as - |numeric_policy|::Wrapping;
         transition { _ -> scan(bytes, input, position + 1, token + 1, 0, false, false, false) }
     }
-    machine end(input: @mutable TransportInput, token: u64, value: i32 in Wrapping,
+    machine end(input: @mutable TransportInput, token: u64, value: i32 in |numeric_policy|::Wrapping,
               negative: bool, started: bool, digit_seen: bool) -> bool {
         transition started {
             true -> last(input, token, value, negative, digit_seen),
             false -> (token == 15)
         }
     }
-    machine last(input: @mutable TransportInput, token: u64, value: i32 in Wrapping,
+    machine last(input: @mutable TransportInput, token: u64, value: i32 in |numeric_policy|::Wrapping,
                negative: bool, digit_seen: bool) -> bool {
         transition token == 14 && digit_seen {
             true -> last_store(input, token, value, negative),
             false -> false
         }
     }
-    machine last_store(input: @mutable TransportInput, token: u64, value: i32 in Wrapping,
+    machine last_store(input: @mutable TransportInput, token: u64, value: i32 in |numeric_policy|::Wrapping,
                      negative: bool) -> bool {
-        let signed: i32 in Wrapping = signed_value(value, negative);
-        input.values[token] = signed as i32;
+        let signed: i32 in |numeric_policy|::Wrapping = signed_value(value, negative);
+        input.values[token] = signed as - |numeric_policy|::Wrapping;
         transition { _ -> true }
     }
 }
-machine signed_value(value: i32 in Wrapping, negative: bool) -> i32 in Wrapping {
+machine signed_value(value: i32 in |numeric_policy|::Wrapping, negative: bool) -> i32 in |numeric_policy|::Wrapping {
     transition negative { true -> (0 - value), false -> value }
 }
 

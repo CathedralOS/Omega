@@ -13,6 +13,63 @@ use crate::source_state::expression::{
 use crate::{SourceOrigin, Unserved, reject};
 
 impl<'t> Program<'t> {
+    fn core_policy_plain_left_shift(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        call: &crate::source_state::expression::TableCallExpression,
+        expected: Option<ValueType>,
+        source: SourceOrigin,
+    ) -> Checked<Option<Expression>> {
+        let target = call.target_symbol;
+        if !target.is_valid() {
+            return Ok(None);
+        }
+        let Some(span) = self.typed.symbols.symbol_source_span(target) else {
+            return Ok(None);
+        };
+        if self.typed.symbols.bundled_core_file(span)
+            != Some(language_core::bundled_files::BundledFile::CoreNumericPolicy)
+        {
+            return Ok(None);
+        }
+        let path = self.typed.symbols.display_path(target, "::");
+        if !path.contains("::shl_plain_left_") {
+            return Ok(None);
+        }
+        let [left_expr, right_expr] = self
+            .typed
+            .expression_table
+            .expression_handles(call.arguments)
+        else {
+            return Ok(None);
+        };
+        let left = self.expression(id, slots, *left_expr, expected)?;
+        let right = self.expression(id, slots, *right_expr, None)?;
+        let right_result = right
+            .result
+            .and_then(|ty| ty.qualified(Qualification::NONE));
+        let right_source = right.source;
+        let stripped = Expression {
+            call_context: None,
+            kind: ExpressionKind::Requalify(Box::new(right)),
+            result: right_result,
+            source: right_source,
+        };
+        let result = left.result;
+        Ok(Some(Expression {
+            call_context: None,
+            kind: ExpressionKind::Strict {
+                operation: Strict::ShiftLeft,
+                policy: None,
+                left: Box::new(left),
+                right: Box::new(stripped),
+            },
+            result,
+            source,
+        }))
+    }
+
     pub(super) fn read_expression(
         &mut self,
         id: MachineId,
@@ -488,6 +545,11 @@ impl<'t> Program<'t> {
                 );
             }
             ExpressionNode::Call(call) => {
+                if let Some(exact_shift) =
+                    self.core_policy_plain_left_shift(id, slots, call, expected, source)?
+                {
+                    return Ok(exact_shift);
+                }
                 self.expected = expected;
                 return self.call_expression(id, slots, call, handle, source);
             }

@@ -1,4 +1,5 @@
 use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 83
 
 
@@ -16,7 +17,7 @@ machine byte_hash(key: @[u8; 8]) -> u64 {
 machine byte_same(left: @[u8; 8], right: @[u8; 8]) -> bool { left == right }
 
 data Slot<K, V> { key: K; value: V; tag: u64; }
-data Table<K, V> { slots: [Slot<K, V>; 16]; live: u64 in Wrapping; }
+data Table<K, V> { slots: [Slot<K, V>; 16]; live: u64 in |numeric_policy|::Wrapping; }
 
 // blank fills every slot with a placeholder so borrowed reads of empty
 // slots observe initialized storage; tag 0 keeps them unreachable.

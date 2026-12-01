@@ -3,6 +3,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Compute the right-padding needed to align a message to a fixed column width,
 // from the message's carrier length (10 for "ALERT temp").
 //
@@ -32,14 +33,14 @@ requires
 
 data Main {
     message: [u8; 10] in Utf8;
-    padding: i32 in Saturating;
+    padding: i32 in |numeric_policy|::Saturating;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("text_padding: computes right-padding to a 16-column width from carrier length");
     main.message = "ALERT temp" as +Utf8;
-    main.padding = 16 - (|numeric_conversion|::narrow_u64_to_i32_saturating(main.message.length) as i32 +Saturating);
+    main.padding = 16 - (|numeric_conversion|::narrow_u64_to_i32_saturating(main.message.length) as i32 + |numeric_policy|::Saturating);
     let displayed: [u8; 10] = main.message as -Utf8;
     |console|::Console::write_line(@displayed[..]);
 
@@ -49,7 +50,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("result: the padding count, 6 for this 10-char message (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.padding as -Saturating);
+        |process_exit|::ProcessExit::exit_process(main.padding as - |numeric_policy|::Saturating);
     }
 }
 

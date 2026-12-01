@@ -21,6 +21,7 @@
 //
 // Expected exit: 0.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain i32::Counted requires self >= -1000000; self <= 1000000;
 
 boundary machine == Integer::equal(left: i32 in Counted, right: i32 in Counted) -> bool
@@ -46,7 +47,7 @@ machine compare(value: i32 in Counted) -> bool {
     prepare(@mutable held) == held
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine main(main: @mutable Main) crashes? Trap {
     main.hits = 0;

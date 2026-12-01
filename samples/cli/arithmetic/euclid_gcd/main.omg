@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Greatest common divisor by Euclid's algorithm: repeatedly replace (a, b) with
 // (b, a mod b) until b is 0; a is then the GCD. gcd(48, 36) = 12. Two-and-a-half
 // millennia old and still the standard way to reduce a fraction. Showcases the
@@ -17,30 +18,30 @@ data Main {
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("euclid_gcd: Euclid's algorithm on (48, 36) via the remainder loop");
     transition {
-        _ -> blocks? step(context, 48 as +Wrapping, 36 as +Wrapping)
+        _ -> blocks? step(context, 48 as + |numeric_policy|::Wrapping, 36 as + |numeric_policy|::Wrapping)
     }
 
     // Retain the sample's Wrapping arithmetic domain on the explicit operands.
-    machine step(context: @mutable Main, left: i32 in Wrapping, right: i32 in Wrapping) blocks? {
+    machine step(context: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) blocks? {
         transition right == 0 {
             true -> blocks? done(context, left),
             _ -> blocks? reduce(context, left, right)
         }
     }
 
-    machine reduce(context: @mutable Main, left: i32 in Wrapping, right: i32 in Wrapping) blocks? {
-        let remainder: i32 in Wrapping = left % right;
+    machine reduce(context: @mutable Main, left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) blocks? {
+        let remainder: i32 in |numeric_policy|::Wrapping = left % right;
         transition {
             _ -> blocks? step(context, right, remainder)
         }
     }
 
-    machine done(context: @mutable Main, result: i32 in Wrapping) blocks? {
+    machine done(context: @mutable Main, result: i32 in |numeric_policy|::Wrapping) blocks? {
         |console|::Console::write_line("result: the GCD, 12 for (48, 36) (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
-        |process_exit|::ProcessExit::exit_process(result as i32);
+        |process_exit|::ProcessExit::exit_process(result as - |numeric_policy|::Wrapping);
     }
 }
 

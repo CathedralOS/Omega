@@ -1,6 +1,7 @@
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Raw { values: [f64; 17]; count: u32; }
 public data Feed { count: u32; fractions: [f64; 8]; ratios: [f64; 8]; }
@@ -100,8 +101,8 @@ public machine validate(raw: @Raw, feed: @mutable Feed) -> bool {
         false -> bad()
     }
     machine count(raw: @Raw, feed: @mutable Feed) -> bool {
-        let converted: i32 in Saturating = |float_operations|::I32::from_f64(raw.values[0]);
-        transition { _ -> narrowed(raw, feed, converted as i32) }
+        let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(raw.values[0]);
+        transition { _ -> narrowed(raw, feed, converted as - |numeric_policy|::Saturating) }
     }
     machine narrowed(raw: @Raw, feed: @mutable Feed, count: i32) -> bool {
         transition count >= 2 && count <= 8 && raw.values[0] == (count as f64) {

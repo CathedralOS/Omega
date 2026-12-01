@@ -2,13 +2,14 @@ use nodes/nodes.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Complete intended-invalid control: an unguarded ordinal cannot index six nodes.
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     let mutable input: [u8; 8];
     _ = blocks? |console|::Console::read_line(@mutable input[..]);
     let coordinates: [i64; 6] = [0,10,3,7,3,7];
-    let value: i64 = |nodes|::unguarded(@coordinates, input[0] as i32 +Wrapping);
+    let value: i64 = |nodes|::unguarded(@coordinates, input[0] as i32 + |numeric_policy|::Wrapping);
     |process_exit|::ProcessExit::exit_process(0);
 }
 

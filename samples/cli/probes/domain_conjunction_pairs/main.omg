@@ -13,6 +13,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Socket [copy] {
     connected: bool;
     authenticated: bool;
@@ -44,17 +45,17 @@ requires
 }
 
 machine good(main: @mutable Main) {
-    main.hits = 3i32 as +Wrapping;
+    main.hits = 3i32 as + |numeric_policy|::Wrapping;
 }
 
 machine bad(main: @mutable Main) {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
 }
 
 data Main {
     socket: Socket;
     other: Socket;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {

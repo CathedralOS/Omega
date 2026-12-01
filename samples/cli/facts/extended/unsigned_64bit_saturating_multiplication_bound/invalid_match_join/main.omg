@@ -3,12 +3,13 @@
 // Invalid control: lhs upper bound widened to 21u64, allowing prod up to 210u64 and failing exact headroom subtraction.
 // Expected rejection: may overflow `u64`
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine multiply_match_join(lhs: u64, rhs: u64, choose: bool) -> i32
     requires lhs >= 10u64 && lhs <= 21u64
     requires rhs >= 5u64 && rhs <= 10u64
 {
-    let a: u64 in Saturating = lhs as +Saturating;
-    let b: u64 in Saturating = rhs as +Saturating;
+    let a: u64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+    let b: u64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
     let prod: u64 = match choose {
         true -> (a * b) as u64,
         false -> (a * b) as u64

@@ -1,6 +1,7 @@
 use time_host.omg as time_host;
 use targets/linux_x86_64/time_host_impl.omg as raw_time;
 use {omega}/language/core/numeric_conversion.omg as numeric;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // The kernel's 64-bit timespec, in declaration order. Both fields are SIGNED;
 // a CLOCK_MONOTONIC read or a post-1970 CLOCK_REALTIME read is nonnegative,
@@ -17,8 +18,8 @@ public data LinuxX64TimeHostInstant { seconds: i64; nanoseconds: i64; }
 public machine linux_x86_64_time_host_ticks(seconds: i64, nanoseconds: i64) -> u64 {
     let seconds_unsigned: u64 = |numeric|::narrow_i64_to_u64_saturating(seconds);
     let nanoseconds_unsigned: u64 = |numeric|::narrow_i64_to_u64_saturating(nanoseconds);
-    let scaled: u64 in Wrapping = (seconds_unsigned as +Wrapping) * 1000000000;
-    let total: u64 in Wrapping = scaled + (nanoseconds_unsigned as +Wrapping);
+    let scaled: u64 in |numeric_policy|::Wrapping = (seconds_unsigned as +Wrapping) * 1000000000;
+    let total: u64 in |numeric_policy|::Wrapping = scaled + (nanoseconds_unsigned as +Wrapping);
     total as -Wrapping
 }
 public LinuxX8664TimeHost satisfies |time_host|::TimeHost {

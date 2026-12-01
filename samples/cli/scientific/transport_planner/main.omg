@@ -4,6 +4,7 @@ use planner/solver/solver.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Closed stdin is invalid runtime input for the ordinary sample harness.
 // Expected exit: 2.
 // Expected output contains: INVALID: expected 15 integers
@@ -41,10 +42,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
     machine balanced(main: @mutable Main, input: @|input|::TransportInput) {
-        let supply: i32 in Wrapping = (input.values[0] as i32 +Wrapping)
-            + (input.values[1] as i32 +Wrapping) + (input.values[2] as i32 +Wrapping);
-        let demand: i32 in Wrapping = (input.values[3] as i32 +Wrapping)
-            + (input.values[4] as i32 +Wrapping) + (input.values[5] as i32 +Wrapping);
+        let supply: i32 in |numeric_policy|::Wrapping = (input.values[0] as i32 + |numeric_policy|::Wrapping)
+            + (input.values[1] as i32 + |numeric_policy|::Wrapping) + (input.values[2] as i32 + |numeric_policy|::Wrapping);
+        let demand: i32 in |numeric_policy|::Wrapping = (input.values[3] as i32 + |numeric_policy|::Wrapping)
+            + (input.values[4] as i32 + |numeric_policy|::Wrapping) + (input.values[5] as i32 + |numeric_policy|::Wrapping);
         transition supply == demand {
             true -> optimize(main, input),
             false -> infeasible(main, supply, demand)
@@ -62,7 +63,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |output|::emit_plan(plan);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine infeasible(main: @mutable Main, supply: i32 in Wrapping, demand: i32 in Wrapping) {
+    machine infeasible(main: @mutable Main, supply: i32 in |numeric_policy|::Wrapping, demand: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_line("INFEASIBLE: unequal totals");
         |console|::Console::write("supply ");
         |output|::emit_integer(supply);

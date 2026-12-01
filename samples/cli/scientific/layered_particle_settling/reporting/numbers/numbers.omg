@@ -1,6 +1,7 @@
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Output is signed integer microunits, truncated toward zero. Fixed width makes
 // every zero and every negative value visible without relying on a format package.
@@ -8,8 +9,8 @@ public machine number(value: i32) reaches |process_authority|::StandardOutput in
     transition value < 0 { true -> negative(value), false -> positive(value) }
     machine negative(value: i32) {
         |console|::Console::write_byte(45);
-        let magnitude: i32 in Wrapping = 0 - (value as i32 +Wrapping);
-        digits(magnitude as i32);
+        let magnitude: i32 in |numeric_policy|::Wrapping = 0 - (value as i32 + |numeric_policy|::Wrapping);
+        digits(magnitude as - |numeric_policy|::Wrapping);
     }
     machine positive(value: i32) {
         |console|::Console::write_byte(43);
@@ -18,7 +19,7 @@ public machine number(value: i32) reaches |process_authority|::StandardOutput in
 }
 
 machine digits(value: i32) reaches |process_authority|::StandardOutput invokes |console|::Console {
-    let magnitude: i32 in Wrapping = value as i32 +Wrapping;
+    let magnitude: i32 in |numeric_policy|::Wrapping = value as i32 + |numeric_policy|::Wrapping;
     |console|::Console::write_byte(((magnitude / 10000000) % 10 + 48) as i32);
     |console|::Console::write_byte(((magnitude / 1000000) % 10 + 48) as i32);
     |console|::Console::write_byte(((magnitude / 100000) % 10 + 48) as i32);
@@ -30,6 +31,6 @@ machine digits(value: i32) reaches |process_authority|::StandardOutput invokes |
 }
 
 public machine micro(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {
-    let scaled: i32 in Trapping = |float_operations|::I32::from_f64(value * 1000000.0);
-    number(scaled as i32);
+    let scaled: i32 in |numeric_policy|::Trapping = |float_operations|::I32::from_f64(value * 1000000.0);
+    number(scaled as - |numeric_policy|::Trapping);
 }

@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Bank ledger with fixed-capacity transaction list.
 //
 // Exercises: [i32 in Saturating; 8] fixed-array with indexed writes and
@@ -21,9 +22,9 @@ use {system}/console.omg;
 
 
 data Ledger [copy] {
-    txns: [i32 in Saturating; 8];
+    txns: [i32 in |numeric_policy|::Saturating; 8];
     count: u64;
-    balance: i32 in Saturating;
+    balance: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -33,15 +34,15 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bank_ledger: 6 deposits/withdrawals into a fixed transaction list, then a const-indexed balance sum");
-    deposit(main, 500 as +Saturating);
-    deposit(main, 200 as +Saturating);
-    withdraw(main, 150 as +Saturating);
-    deposit(main, 300 as +Saturating);
-    withdraw(main, 80 as +Saturating);
-    withdraw(main, 700 as +Saturating);
+    deposit(main, 500 as + |numeric_policy|::Saturating);
+    deposit(main, 200 as + |numeric_policy|::Saturating);
+    withdraw(main, 150 as + |numeric_policy|::Saturating);
+    deposit(main, 300 as + |numeric_policy|::Saturating);
+    withdraw(main, 80 as + |numeric_policy|::Saturating);
+    withdraw(main, 700 as + |numeric_policy|::Saturating);
 
     // Compute balance from transaction list (const-indexed reads).
-    let sum: i32 in Saturating = main.ledger.txns[0]
+    let sum: i32 in |numeric_policy|::Saturating = main.ledger.txns[0]
                  + main.ledger.txns[1]
                  + main.ledger.txns[2]
                  + main.ledger.txns[3]
@@ -84,14 +85,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // Deposit: write amount to the slot given by count, then increment count.
-machine deposit(main: @mutable Main, amount: i32 in Saturating) {
+machine deposit(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) {
     let slot: u64 = main.ledger.count;
     transition slot < 8 {
         true -> write(main, slot, amount),
         _ -> done()
     }
 
-    machine write(main: @mutable Main, slot: u64, amount: i32 in Saturating)
+    machine write(main: @mutable Main, slot: u64, amount: i32 in |numeric_policy|::Saturating)
     requires slot < 8
     {
         main.ledger.txns[slot] = amount;
@@ -102,8 +103,8 @@ machine deposit(main: @mutable Main, amount: i32 in Saturating) {
 }
 
 // Withdraw: store as negative amount.
-machine withdraw(main: @mutable Main, amount: i32 in Saturating) {
-    let neg: i32 in Saturating = 0 - amount;
+machine withdraw(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) {
+    let neg: i32 in |numeric_policy|::Saturating = 0 - amount;
     deposit(main, neg);
 }
 

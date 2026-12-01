@@ -4,13 +4,14 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0 for input.txt; numerical oracle: fixtures.json.
 
 data Application {
     reader: |input|::Reader;
     original: [f64; 64]; retained: [f64; 64]; scratch: [[f64; 2]; 32];
-    length: i32 in Wrapping; levels: i32 in Wrapping; depth: i32 in Wrapping;
-    width: i32 in Wrapping; index: i32 in Wrapping; cutoff: i32 in Wrapping;
+    length: i32 in |numeric_policy|::Wrapping; levels: i32 in |numeric_policy|::Wrapping; depth: i32 in |numeric_policy|::Wrapping;
+    width: i32 in |numeric_policy|::Wrapping; index: i32 in |numeric_policy|::Wrapping; cutoff: i32 in |numeric_policy|::Wrapping;
     threshold: f64; input_energy: f64; coefficient_energy: f64; retained_energy: f64;
 }
 machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
@@ -27,13 +28,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         |console|::Console::write_line("ERROR input or options"); |process_exit|::ProcessExit::exit_process(10);
     }
     machine options(application: @mutable Application, length: f64, threshold: f64, levels: f64) blocks? {
-        let depth: i32 in Wrapping = match length == 8.0 { true -> 3, _ -> match length == 16.0 { true -> 4, _ -> match length == 32.0 { true -> 5, _ -> 6 } } };
-        transition levels <= |float_operations|::F64::from_i32(depth as i32) { true -> blocks? configure(application, length, threshold, levels, depth), _ -> invalid(application) }
+        let depth: i32 in |numeric_policy|::Wrapping = match length == 8.0 { true -> 3, _ -> match length == 16.0 { true -> 4, _ -> match length == 32.0 { true -> 5, _ -> 6 } } };
+        transition levels <= |float_operations|::F64::from_i32(depth as - |numeric_policy|::Wrapping) { true -> blocks? configure(application, length, threshold, levels, depth), _ -> invalid(application) }
     }
-    machine configure(application: @mutable Application, length: f64, threshold: f64, levels: f64, depth: i32 in Wrapping) blocks? {
-        let size: i32 in Saturating = |float_operations|::I32::from_f64(length);
-        let selected: i32 in Saturating = |float_operations|::I32::from_f64(levels);
-        application.length = size as -Saturating +Wrapping; application.levels = selected as -Saturating +Wrapping;
+    machine configure(application: @mutable Application, length: f64, threshold: f64, levels: f64, depth: i32 in |numeric_policy|::Wrapping) blocks? {
+        let size: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(length);
+        let selected: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(levels);
+        application.length = size as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping; application.levels = selected as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
         application.depth = depth; application.threshold = threshold;
         application.index = 0; application.input_energy = 0.0;
         transition { _ -> blocks? read(application) }
@@ -70,14 +71,14 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine forward_bounds(application: @mutable Application)
     requires application.index >= 0 && application.index < 32
     {
-        let first: i32 in Wrapping = application.index * 2;
-        let second: i32 in Wrapping = first + 1;
-        let detail: i32 in Wrapping = application.width / 2 + application.index;
+        let first: i32 in |numeric_policy|::Wrapping = application.index * 2;
+        let second: i32 in |numeric_policy|::Wrapping = first + 1;
+        let detail: i32 in |numeric_policy|::Wrapping = application.width / 2 + application.index;
         transition first >= 0 && first < 64 && second >= 0 && second < 64 && detail >= 0 && detail < 64 {
             true -> forward(application, first, second, detail), _ -> invalid(application)
         }
     }
-    machine forward(application: @mutable Application, first: i32 in Wrapping, second: i32 in Wrapping, detail: i32 in Wrapping)
+    machine forward(application: @mutable Application, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, detail: i32 in |numeric_policy|::Wrapping)
     requires first >= 0 && first < 64 && second >= 0 && second < 64 && detail >= 0 && detail < 64
     requires application.index >= 0 && application.index < 32
     {
@@ -94,10 +95,10 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine copy_bounds(application: @mutable Application)
     requires application.index >= 0 && application.index < 32
     {
-        let detail: i32 in Wrapping = application.width / 2 + application.index;
+        let detail: i32 in |numeric_policy|::Wrapping = application.width / 2 + application.index;
         transition detail >= 0 && detail < 64 { true -> copied(application, detail), _ -> invalid(application) }
     }
-    machine copied(application: @mutable Application, detail: i32 in Wrapping)
+    machine copied(application: @mutable Application, detail: i32 in |numeric_policy|::Wrapping)
     requires detail >= 0 && detail < 64
     requires application.index >= 0 && application.index < 32
     {
@@ -149,14 +150,14 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine inverse_bounds(application: @mutable Application)
     requires application.index >= 0 && application.index < 32
     {
-        let first: i32 in Wrapping = application.index * 2;
-        let second: i32 in Wrapping = first + 1;
-        let detail: i32 in Wrapping = application.width / 2 + application.index;
+        let first: i32 in |numeric_policy|::Wrapping = application.index * 2;
+        let second: i32 in |numeric_policy|::Wrapping = first + 1;
+        let detail: i32 in |numeric_policy|::Wrapping = application.width / 2 + application.index;
         transition first >= 0 && first < 64 && second >= 0 && second < 64 && detail >= 0 && detail < 64 {
             true -> inverse(application, first, second, detail), _ -> invalid(application)
         }
     }
-    machine inverse(application: @mutable Application, first: i32 in Wrapping, second: i32 in Wrapping, detail: i32 in Wrapping)
+    machine inverse(application: @mutable Application, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping, detail: i32 in |numeric_policy|::Wrapping)
     requires first >= 0 && first < 64 && second >= 0 && second < 64 && detail >= 0 && detail < 64
     requires application.index >= 0 && application.index < 32
     {
@@ -172,13 +173,13 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine inverse_copy_bounds(application: @mutable Application)
     requires application.index >= 0 && application.index < 32
     {
-        let first: i32 in Wrapping = application.index * 2;
-        let second: i32 in Wrapping = first + 1;
+        let first: i32 in |numeric_policy|::Wrapping = application.index * 2;
+        let second: i32 in |numeric_policy|::Wrapping = first + 1;
         transition first >= 0 && first < 64 && second >= 0 && second < 64 {
             true -> inverse_copied(application, first, second), _ -> invalid(application)
         }
     }
-    machine inverse_copied(application: @mutable Application, first: i32 in Wrapping, second: i32 in Wrapping)
+    machine inverse_copied(application: @mutable Application, first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping)
     requires first >= 0 && first < 64 && second >= 0 && second < 64
     requires application.index >= 0 && application.index < 32
     {

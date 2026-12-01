@@ -3,22 +3,23 @@ use domain/report/report.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Declared synthetic instrument model: A sensor fault, B power fault,
 // C shared environmental cause. Input contains complete joint weights.
 
 data Main {
     input: [i32; 13];
     terms: [i32; 4];
-    token: i32 in Wrapping;
+    token: i32 in |numeric_policy|::Wrapping;
     digits: i32;
     position: i32;
     bytes: i32;
     index: i32;
-    total: i32 in Wrapping;
-    failure: i32 in Wrapping;
-    repaired: i32 in Wrapping;
-    forced: i32 in Wrapping;
-    marginal: i32 in Wrapping;
+    total: i32 in |numeric_policy|::Wrapping;
+    failure: i32 in |numeric_policy|::Wrapping;
+    repaired: i32 in |numeric_policy|::Wrapping;
+    forced: i32 in |numeric_policy|::Wrapping;
+    marginal: i32 in |numeric_policy|::Wrapping;
     event: i32;
 }
 
@@ -54,7 +55,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine accumulate(main: @mutable Main, value: i32)
     requires main.digits >= 0 && main.digits < 7 blocks? {
-        main.token = main.token * 10 + (value as +Wrapping) - 48;
+        main.token = main.token * 10 + (value as + |numeric_policy|::Wrapping) - 48;
         main.digits = main.digits + 1;
         transition main.token <= 1000000 {
             true -> blocks? read(main),
@@ -81,7 +82,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine save(main: @mutable Main)
     requires main.position >= 0 && main.position < 13 blocks? {
-        main.input[main.position] = main.token as i32;
+        main.input[main.position] = main.token as - |numeric_policy|::Wrapping;
         main.position = main.position + 1;
         main.token = 0;
         main.digits = 0;
@@ -101,7 +102,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine save_last(main: @mutable Main)
     requires main.position >= 0 && main.position < 13 {
-        main.input[main.position] = main.token as i32;
+        main.input[main.position] = main.token as - |numeric_policy|::Wrapping;
         main.position = main.position + 1;
         transition { _ -> validate(main) }
     }
@@ -147,7 +148,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine weight(main: @mutable Main)
     requires main.index >= 0 && main.index < 8 {
-        main.total = main.total + (main.input[main.index + 5] as i32 +Wrapping);
+        main.total = main.total + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition |logic|::fails(@main.terms, main.input[0], main.index) {
             true -> failed_weight(main),
             _ -> next_weight(main)
@@ -155,7 +156,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine failed_weight(main: @mutable Main)
     requires main.index >= 0 && main.index < 8 {
-        main.failure = main.failure + (main.input[main.index + 5] as i32 +Wrapping);
+        main.failure = main.failure + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> next_weight(main) }
     }
     machine next_weight(main: @mutable Main)
@@ -171,7 +172,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine report(main: @mutable Main) {
         |console|::Console::write("failure_ppm=");
-        |report|::number(main.failure as i32);
+        |report|::number(main.failure as - |numeric_policy|::Wrapping);
         |console|::Console::write_line("/1000000");
         main.index = 0;
         transition { _ -> cuts(main) }
@@ -234,7 +235,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine marginal(main: @mutable Main, off: i32, on: i32)
     requires main.index >= 0 && main.index < 8 {
-        main.marginal = main.marginal + (main.input[main.index + 5] as i32 +Wrapping);
+        main.marginal = main.marginal + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> repair(main, off, on) }
     }
     machine repair(main: @mutable Main, off: i32, on: i32) {
@@ -245,7 +246,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine add_repair(main: @mutable Main, on: i32)
     requires main.index >= 0 && main.index < 8 {
-        main.repaired = main.repaired + (main.input[main.index + 5] as i32 +Wrapping);
+        main.repaired = main.repaired + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> force(main, on) }
     }
     machine force(main: @mutable Main, on: i32) {
@@ -256,7 +257,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine add_force(main: @mutable Main)
     requires main.index >= 0 && main.index < 8 {
-        main.forced = main.forced + (main.input[main.index + 5] as i32 +Wrapping);
+        main.forced = main.forced + (main.input[main.index + 5] as i32 + |numeric_policy|::Wrapping);
         transition { _ -> next_audit(main) }
     }
     machine next_audit(main: @mutable Main)
@@ -267,10 +268,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine emit_audit(main: @mutable Main)
     requires main.event >= 0 && main.event < 3 {
         |console|::Console::write("event="); |report|::number(main.event);
-        |console|::Console::write(" marginal_ppm="); |report|::number(main.marginal as i32);
-        |console|::Console::write(" repaired_ppm="); |report|::number(main.repaired as i32);
+        |console|::Console::write(" marginal_ppm="); |report|::number(main.marginal as - |numeric_policy|::Wrapping);
+        |console|::Console::write(" repaired_ppm="); |report|::number(main.repaired as - |numeric_policy|::Wrapping);
         |console|::Console::write(" reduction_ppm="); |report|::number((main.failure - main.repaired) as i32);
-        |console|::Console::write(" forced_ppm="); |report|::number(main.forced as i32);
+        |console|::Console::write(" forced_ppm="); |report|::number(main.forced as - |numeric_policy|::Wrapping);
         |console|::Console::write_line("");
         // Refresh the Exact cursor bound after service calls, directly on the
         // increment edge. A state arrival fact is not a post-call guarantee.

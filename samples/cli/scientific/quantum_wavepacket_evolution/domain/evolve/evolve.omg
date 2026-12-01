@@ -4,6 +4,7 @@
 // Factor once; forward/back substitution preserves the authored complex state.
 use domain/complex/complex.omg;
 use domain/model/model.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public machine factor(problem: @mutable |model|::Problem) {
     transition { _ -> rows(problem, 0) }
     machine rows(problem: @mutable |model|::Problem, row: i32) {
@@ -58,8 +59,8 @@ public machine step(problem: @mutable |model|::Problem) {
         transition { _ -> rhs_row(problem, row + 1) }
     }
     machine forward(problem: @mutable |model|::Problem, row: i32) {
-        let last: i32 in Wrapping = (problem.cells as i32 +Wrapping) - 1;
-        transition row >= 0 && row < problem.cells && row < 32 { true -> forward_column(problem, row, 0, |complex|::Complex { real: 0.0, imaginary: 0.0 }), false -> backward(problem, last as i32) }
+        let last: i32 in |numeric_policy|::Wrapping = (problem.cells as i32 + |numeric_policy|::Wrapping) - 1;
+        transition row >= 0 && row < problem.cells && row < 32 { true -> forward_column(problem, row, 0, |complex|::Complex { real: 0.0, imaginary: 0.0 }), false -> backward(problem, last as - |numeric_policy|::Wrapping) }
     }
     machine forward_column(problem: @mutable |model|::Problem, row: i32, column: i32, sum: |complex|::Complex) requires row >= 0 && row < 32 {
         transition column >= 0 && column < row && column < 32 { true -> forward_add(problem, row, column, sum), false -> forward_store(problem, row, sum) }

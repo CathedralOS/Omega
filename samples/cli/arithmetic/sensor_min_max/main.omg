@@ -3,6 +3,7 @@ use {omega}/language/core/math.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Running min/max/range over a stream of float readings -- the everyday shape
 // of sensor telemetry (thermostat, ADC, gauge). It exercises the numeric
@@ -99,8 +100,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         // Sum both so the exit reflects the min/max fold AND the float clamp.
         main.total = main.range + main.banded;
         // A named saturating conversion truncates the float, then the policy erases.
-        let converted: i32 in Saturating = |float_operations|::I32::from_f64(main.total);
-        main.result = converted as i32;
+        let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(main.total);
+        main.result = converted as - |numeric_policy|::Saturating;
 
         |console|::Console::write_line("result: range(8) + clamp(peak,0,25)=25 -> 33 (the exit code)");
         |console|::Console::write_line("[press Enter to close]");

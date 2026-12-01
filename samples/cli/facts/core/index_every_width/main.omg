@@ -7,6 +7,7 @@
 //     `requires position < values.length`.
 //   * `hits` records the reached arm.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine combine_fixed(
     values: [u64; 4],
     index_u8: u8,
@@ -40,18 +41,18 @@ requires 0 <= position && position <= 3
 
 data Main {
     values: [u64; 4];
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) crashes? Trap {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.values = [1, 2, 4, 8];
     transition combine_fixed(main.values, 0, 1, 2, 3, 0, 1, 2, 2) == 12
         && read_slice(@main.values[..], 2) == 4 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
     machine fail(main: @mutable Main) { crash Trap; }
 }
 

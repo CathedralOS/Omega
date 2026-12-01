@@ -1,12 +1,13 @@
 // The live fact 0 <= b * 20 + a < 200 permits storing 7 at grid[b * 20 + a].
 // Expected exit: 0
-const STRIDE: i32 in Wrapping = 20;
-const LIMIT: i32 in Wrapping = 200;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+const STRIDE: i32 in |numeric_policy|::Wrapping = 20;
+const LIMIT: i32 in |numeric_policy|::Wrapping = 200;
 data Main {
-    hits: i32 in Wrapping;
-    a: i32 in Wrapping;
-    b: i32 in Wrapping;
-    grid: [i32; 200] in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
+    a: i32 in |numeric_policy|::Wrapping;
+    b: i32 in |numeric_policy|::Wrapping;
+    grid: [i32; 200] in |numeric_policy|::Wrapping;
 }
 // Preserve the original setup before code checked for unrestricted Main.
 machine run_main(main: @mutable Main) crashes? Trap {

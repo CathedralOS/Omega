@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Integer RPN (reverse-Polish notation) calculator over a fixed-capacity stack.
 //
 // Stack: [i32 in Saturating; 4], growing from index 0. `sp` is the next free index (0=empty).
@@ -27,9 +28,9 @@ use {system}/console.omg;
 
 
 data Stack [copy] {
-    slots: [i32 in Saturating; 4];
-    sp: i32 in Saturating;        // stack pointer: index of next free slot (0 = empty)
-    result: i32 in Saturating;    // set by pop_result() to hold the final answer
+    slots: [i32 in |numeric_policy|::Saturating; 4];
+    sp: i32 in |numeric_policy|::Saturating;        // stack pointer: index of next free slot (0 = empty)
+    result: i32 in |numeric_policy|::Saturating;    // set by pop_result() to hold the final answer
 }
 
 data Main {
@@ -41,38 +42,38 @@ data Main {
 // push(value): write value at slots[sp], then sp++.
 // Dispatches on sp so we can use const-indexed writes.
 // ---------------------------------------------------------------------------
-machine push(main: @mutable Main, value: i32 in Saturating) {
-    let s: i32 in Saturating = main.stack.sp;
+machine push(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) {
+    let s: i32 in |numeric_policy|::Saturating = main.stack.sp;
     main.stack.sp = s + 1;
     write_slot(main, s, value);
 }
 
-machine write_slot(main: @mutable Main, idx: i32 in Saturating, value: i32 in Saturating) {
+machine write_slot(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, value: i32 in |numeric_policy|::Saturating) {
     transition idx == 0 {
         true -> w0(main, value),
         _ -> try_w1(main, idx, value)
     }
 
-    machine w0(main: @mutable Main, value: i32 in Saturating) { main.stack.slots[0] = value; }
+    machine w0(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) { main.stack.slots[0] = value; }
 
-    machine try_w1(main: @mutable Main, idx: i32 in Saturating, value: i32 in Saturating) {
+    machine try_w1(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, value: i32 in |numeric_policy|::Saturating) {
         transition idx == 1 {
             true -> w1(main, value),
             _ -> try_w2(main, idx, value)
         }
     }
 
-    machine w1(main: @mutable Main, value: i32 in Saturating) { main.stack.slots[1] = value; }
+    machine w1(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) { main.stack.slots[1] = value; }
 
-    machine try_w2(main: @mutable Main, idx: i32 in Saturating, value: i32 in Saturating) {
+    machine try_w2(main: @mutable Main, idx: i32 in |numeric_policy|::Saturating, value: i32 in |numeric_policy|::Saturating) {
         transition idx == 2 {
             true -> w2(main, value),
             _ -> w3(main, value)
         }
     }
 
-    machine w2(main: @mutable Main, value: i32 in Saturating) { main.stack.slots[2] = value; }
-    machine w3(main: @mutable Main, value: i32 in Saturating) { main.stack.slots[3] = value; }
+    machine w2(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) { main.stack.slots[2] = value; }
+    machine w3(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) { main.stack.slots[3] = value; }
 }
 
 // ---------------------------------------------------------------------------
@@ -81,7 +82,7 @@ machine write_slot(main: @mutable Main, idx: i32 in Saturating, value: i32 in Sa
 // ---------------------------------------------------------------------------
 machine pop_result(main: @mutable Main) {
     main.stack.result = main.stack.slots[0];
-    main.stack.sp = 0i32 as +Saturating;
+    main.stack.sp = 0i32 as + |numeric_policy|::Saturating;
 }
 
 // ---------------------------------------------------------------------------
@@ -99,9 +100,9 @@ machine add(main: @mutable Main) {
     }
 
     machine add_sp2(main: @mutable Main) {
-        let a: i32 in Saturating = main.stack.slots[0];
-        let b: i32 in Saturating = main.stack.slots[1];
-        main.stack.sp = 1i32 as +Saturating;
+        let a: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
+        let b: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
+        main.stack.sp = 1i32 as + |numeric_policy|::Saturating;
         main.stack.slots[0] = a + b;
     }
 
@@ -118,9 +119,9 @@ machine sub(main: @mutable Main) {
     }
 
     machine sub_sp2(main: @mutable Main) {
-        let a: i32 in Saturating = main.stack.slots[0];
-        let b: i32 in Saturating = main.stack.slots[1];
-        main.stack.sp = 1i32 as +Saturating;
+        let a: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
+        let b: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
+        main.stack.sp = 1i32 as + |numeric_policy|::Saturating;
         main.stack.slots[0] = a - b;
     }
 
@@ -137,9 +138,9 @@ machine mul(main: @mutable Main) {
     }
 
     machine mul_sp2(main: @mutable Main) {
-        let a: i32 in Saturating = main.stack.slots[0];
-        let b: i32 in Saturating = main.stack.slots[1];
-        main.stack.sp = 1i32 as +Saturating;
+        let a: i32 in |numeric_policy|::Saturating = main.stack.slots[0];
+        let b: i32 in |numeric_policy|::Saturating = main.stack.slots[1];
+        main.stack.sp = 1i32 as + |numeric_policy|::Saturating;
         main.stack.slots[0] = a * b;
     }
 
@@ -151,14 +152,14 @@ machine mul(main: @mutable Main) {
 // ---------------------------------------------------------------------------
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("calculator_rpn: evaluate \"32 4 + 2 * 2 -\" on a fixed-capacity stack");
-    push(main, 32i32 as +Saturating);
-    push(main, 4i32 as +Saturating);
+    push(main, 32i32 as + |numeric_policy|::Saturating);
+    push(main, 4i32 as + |numeric_policy|::Saturating);
     add(main);       // stack: [36], sp=1
 
-    push(main, 2i32 as +Saturating);
+    push(main, 2i32 as + |numeric_policy|::Saturating);
     mul(main);       // stack: [72], sp=1
 
-    push(main, 2i32 as +Saturating);
+    push(main, 2i32 as + |numeric_policy|::Saturating);
     sub(main);       // stack: [70], sp=1
 
     // Extract result from slot 0.

@@ -1,4 +1,5 @@
 use domain/model/model.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Serial schedule generation enumerates all 4^n priority words, discarding
 // repetitions and orders that place a successor before its predecessors.
@@ -17,13 +18,13 @@ public machine solve(problem: @|model|::Problem, best: @mutable |model|::Schedul
         best.feasible = true;
         transition { _ -> true }
     }
-    machine enumerate(problem: @|model|::Problem, best: @mutable |model|::Schedule, code: i32 in Wrapping) -> bool {
+    machine enumerate(problem: @|model|::Problem, best: @mutable |model|::Schedule, code: i32 in |numeric_policy|::Wrapping) -> bool {
         transition code < 256 {
             true -> candidate(problem, best, code),
             _ -> (best.feasible)
         }
     }
-    machine candidate(problem: @|model|::Problem, best: @mutable |model|::Schedule, code: i32 in Wrapping) -> bool {
+    machine candidate(problem: @|model|::Problem, best: @mutable |model|::Schedule, code: i32 in |numeric_policy|::Wrapping) -> bool {
         let mutable trial: |model|::Schedule;
         |model|::reset_schedule(@mutable trial);
         let feasible: bool = schedule_order(problem, @mutable trial, code);
@@ -33,7 +34,7 @@ public machine solve(problem: @|model|::Problem, best: @mutable |model|::Schedul
         }
     }
     machine compare(problem: @|model|::Problem, best: @mutable |model|::Schedule, trial: @|model|::Schedule,
-                  code: i32 in Wrapping) -> bool {
+                  code: i32 in |numeric_policy|::Wrapping) -> bool {
         let preferred: bool = better(trial, best);
         transition preferred {
             true -> retain(problem, best, trial, code),
@@ -41,7 +42,7 @@ public machine solve(problem: @|model|::Problem, best: @mutable |model|::Schedul
         }
     }
     machine retain(problem: @|model|::Problem, best: @mutable |model|::Schedule, trial: @|model|::Schedule,
-                 code: i32 in Wrapping) -> bool {
+                 code: i32 in |numeric_policy|::Wrapping) -> bool {
         best.starts = trial.starts;
         best.ends = trial.ends;
         best.makespan = trial.makespan;
@@ -62,19 +63,19 @@ machine better(trial: @|model|::Schedule, best: @|model|::Schedule) -> bool {
             _ -> false
         }
     }
-    machine compare(trial: @|model|::Schedule, best: @|model|::Schedule, index: i32 in Wrapping) -> bool {
+    machine compare(trial: @|model|::Schedule, best: @|model|::Schedule, index: i32 in |numeric_policy|::Wrapping) -> bool {
         transition index >= 0 && index < 4 {
             true -> values(trial, best, index),
             _ -> false
         }
     }
-    machine values(trial: @|model|::Schedule, best: @|model|::Schedule, index: i32 in Wrapping) -> bool {
+    machine values(trial: @|model|::Schedule, best: @|model|::Schedule, index: i32 in |numeric_policy|::Wrapping) -> bool {
         transition trial.starts[index] < best.starts[index] {
             true -> true,
             _ -> equal(trial, best, index)
         }
     }
-    machine equal(trial: @|model|::Schedule, best: @|model|::Schedule, index: i32 in Wrapping) -> bool {
+    machine equal(trial: @|model|::Schedule, best: @|model|::Schedule, index: i32 in |numeric_policy|::Wrapping) -> bool {
         transition trial.starts[index] == best.starts[index] {
             true -> compare(trial, best, index + 1),
             _ -> false
@@ -83,24 +84,24 @@ machine better(trial: @|model|::Schedule, best: @|model|::Schedule) -> bool {
 }
 
 machine schedule_order(problem: @|model|::Problem, schedule: @mutable |model|::Schedule,
-                       code: i32 in Wrapping) -> bool {
+                       code: i32 in |numeric_policy|::Wrapping) -> bool {
     transition { _ -> position(problem, schedule, code, 0) }
-    machine position(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, code: i32 in Wrapping,
-                   placed: i32 in Wrapping) -> bool {
+    machine position(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, code: i32 in |numeric_policy|::Wrapping,
+                   placed: i32 in |numeric_policy|::Wrapping) -> bool {
         transition placed < problem.count {
             true -> selected(problem, schedule, code / 4, placed, code % 4),
             _ -> true
         }
     }
-    machine selected(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                   placed: i32 in Wrapping, task: i32 in Wrapping) -> bool {
+    machine selected(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                   placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping) -> bool {
         transition task >= 0 && task < problem.count && task < 4 {
             true -> unscheduled(problem, schedule, rest, placed, task),
             _ -> false
         }
     }
-    machine unscheduled(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                      placed: i32 in Wrapping, task: i32 in Wrapping) -> bool {
+    machine unscheduled(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                      placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping) -> bool {
         transition schedule.starts[task] < 0
             && problem.demand_a[task] <= problem.capacity_a
             && problem.demand_b[task] <= problem.capacity_b {
@@ -108,69 +109,69 @@ machine schedule_order(problem: @|model|::Problem, schedule: @mutable |model|::S
             _ -> false
         }
     }
-    machine dependencies(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                        placed: i32 in Wrapping, task: i32 in Wrapping,
-                        other: i32 in Wrapping, earliest: i32 in Wrapping) -> bool {
+    machine dependencies(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                        placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping,
+                        other: i32 in |numeric_policy|::Wrapping, earliest: i32 in |numeric_policy|::Wrapping) -> bool {
         transition other >= 0 && other < problem.count && other < 4 && task >= 0 && task < 4 {
             true -> dependency(problem, schedule, rest, placed, task, other, earliest),
             _ -> search(problem, schedule, rest, placed, task, earliest)
         }
     }
-    machine dependency(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                      placed: i32 in Wrapping, task: i32 in Wrapping,
-                      other: i32 in Wrapping, earliest: i32 in Wrapping) -> bool {
+    machine dependency(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                      placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping,
+                      other: i32 in |numeric_policy|::Wrapping, earliest: i32 in |numeric_policy|::Wrapping) -> bool {
         let required: bool = |model|::predecessor(problem.predecessors[task], other);
         transition required {
             true -> predecessor_end(problem, schedule, rest, placed, task, other, earliest),
             _ -> dependencies(problem, schedule, rest, placed, task, other + 1, earliest)
         }
     }
-    machine predecessor_end(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                           placed: i32 in Wrapping, task: i32 in Wrapping,
-                           other: i32 in Wrapping, earliest: i32 in Wrapping) -> bool {
+    machine predecessor_end(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                           placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping,
+                           other: i32 in |numeric_policy|::Wrapping, earliest: i32 in |numeric_policy|::Wrapping) -> bool {
         transition schedule.starts[other] >= 0 {
             true -> maximum(problem, schedule, rest, placed, task, other, earliest),
             _ -> false
         }
     }
-    machine maximum(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                   placed: i32 in Wrapping, task: i32 in Wrapping,
-                   other: i32 in Wrapping, earliest: i32 in Wrapping) -> bool {
-        let previous_end: i32 in Wrapping = schedule.ends[other];
+    machine maximum(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                   placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping,
+                   other: i32 in |numeric_policy|::Wrapping, earliest: i32 in |numeric_policy|::Wrapping) -> bool {
+        let previous_end: i32 in |numeric_policy|::Wrapping = schedule.ends[other];
         transition previous_end > earliest {
             true -> dependencies(problem, schedule, rest, placed, task, other + 1, previous_end),
             _ -> dependencies(problem, schedule, rest, placed, task, other + 1, earliest)
         }
     }
-    machine search(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                  placed: i32 in Wrapping, task: i32 in Wrapping,
-                  start: i32 in Wrapping) -> bool {
+    machine search(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                  placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping,
+                  start: i32 in |numeric_policy|::Wrapping) -> bool {
         transition start >= 0 && start <= 20 && task >= 0 && task < 4 {
             true -> fit(problem, schedule, rest, placed, task, start),
             _ -> false
         }
     }
-    machine fit(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-               placed: i32 in Wrapping, task: i32 in Wrapping,
-               start: i32 in Wrapping) -> bool {
-        let end: i32 in Wrapping = start + problem.durations[task];
+    machine fit(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+               placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping,
+               start: i32 in |numeric_policy|::Wrapping) -> bool {
+        let end: i32 in |numeric_policy|::Wrapping = start + problem.durations[task];
         transition end <= 20 {
             true -> capacity(problem, schedule, rest, placed, task, start, end),
             _ -> false
         }
     }
-    machine capacity(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                    placed: i32 in Wrapping, task: i32 in Wrapping,
-                    start: i32 in Wrapping, end: i32 in Wrapping) -> bool {
+    machine capacity(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                    placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping,
+                    start: i32 in |numeric_policy|::Wrapping, end: i32 in |numeric_policy|::Wrapping) -> bool {
         let available: bool = fits(problem, schedule, task, start, end);
         transition available {
             true -> commit(problem, schedule, rest, placed, task, start, end),
             _ -> search(problem, schedule, rest, placed, task, start + 1)
         }
     }
-    machine commit(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                  placed: i32 in Wrapping, task: i32 in Wrapping,
-                  start: i32 in Wrapping, end: i32 in Wrapping) -> bool {
+    machine commit(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                  placed: i32 in |numeric_policy|::Wrapping, task: i32 in |numeric_policy|::Wrapping,
+                  start: i32 in |numeric_policy|::Wrapping, end: i32 in |numeric_policy|::Wrapping) -> bool {
         schedule.starts[task] = start;
         schedule.ends[task] = end;
         transition end > schedule.makespan {
@@ -178,8 +179,8 @@ machine schedule_order(problem: @|model|::Problem, schedule: @mutable |model|::S
             _ -> position(problem, schedule, rest, placed + 1)
         }
     }
-    machine span(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in Wrapping,
-                placed: i32 in Wrapping, end: i32 in Wrapping) -> bool {
+    machine span(problem: @|model|::Problem, schedule: @mutable |model|::Schedule, rest: i32 in |numeric_policy|::Wrapping,
+                placed: i32 in |numeric_policy|::Wrapping, end: i32 in |numeric_policy|::Wrapping) -> bool {
         schedule.makespan = end;
         transition { _ -> position(problem, schedule, rest, placed + 1) }
     }
@@ -187,28 +188,28 @@ machine schedule_order(problem: @|model|::Problem, schedule: @mutable |model|::S
 
 // Check every tick of [start,end), so tasks sharing only an endpoint do not
 // consume capacity together. Previously placed tasks may lie after the gap.
-machine fits(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in Wrapping,
-             start: i32 in Wrapping, end: i32 in Wrapping) -> bool {
+machine fits(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in |numeric_policy|::Wrapping,
+             start: i32 in |numeric_policy|::Wrapping, end: i32 in |numeric_policy|::Wrapping) -> bool {
     transition { _ -> tick(problem, schedule, task, start, end) }
-    machine tick(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in Wrapping,
-                time: i32 in Wrapping, end: i32 in Wrapping) -> bool {
+    machine tick(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in |numeric_policy|::Wrapping,
+                time: i32 in |numeric_policy|::Wrapping, end: i32 in |numeric_policy|::Wrapping) -> bool {
         transition time < end && task >= 0 && task < 4 {
             true -> collect(problem, schedule, task, time, end, 0,
                             problem.demand_a[task], problem.demand_b[task]),
             _ -> true
         }
     }
-    machine collect(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in Wrapping,
-                   time: i32 in Wrapping, end: i32 in Wrapping, other: i32 in Wrapping,
-                   used_a: i32 in Wrapping, used_b: i32 in Wrapping) -> bool {
+    machine collect(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in |numeric_policy|::Wrapping,
+                   time: i32 in |numeric_policy|::Wrapping, end: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping,
+                   used_a: i32 in |numeric_policy|::Wrapping, used_b: i32 in |numeric_policy|::Wrapping) -> bool {
         transition other >= 0 && other < problem.count && other < 4 {
             true -> overlap(problem, schedule, task, time, end, other, used_a, used_b),
             _ -> capacities(problem, schedule, task, time, end, used_a, used_b)
         }
     }
-    machine overlap(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in Wrapping,
-                   time: i32 in Wrapping, end: i32 in Wrapping, other: i32 in Wrapping,
-                   used_a: i32 in Wrapping, used_b: i32 in Wrapping) -> bool {
+    machine overlap(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in |numeric_policy|::Wrapping,
+                   time: i32 in |numeric_policy|::Wrapping, end: i32 in |numeric_policy|::Wrapping, other: i32 in |numeric_policy|::Wrapping,
+                   used_a: i32 in |numeric_policy|::Wrapping, used_b: i32 in |numeric_policy|::Wrapping) -> bool {
         transition schedule.starts[other] >= 0 && schedule.starts[other] <= time
             && time < schedule.ends[other] {
             true -> collect(problem, schedule, task, time, end, other + 1,
@@ -216,9 +217,9 @@ machine fits(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32
             _ -> collect(problem, schedule, task, time, end, other + 1, used_a, used_b)
         }
     }
-    machine capacities(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in Wrapping,
-                      time: i32 in Wrapping, end: i32 in Wrapping,
-                      used_a: i32 in Wrapping, used_b: i32 in Wrapping) -> bool {
+    machine capacities(problem: @|model|::Problem, schedule: @|model|::Schedule, task: i32 in |numeric_policy|::Wrapping,
+                      time: i32 in |numeric_policy|::Wrapping, end: i32 in |numeric_policy|::Wrapping,
+                      used_a: i32 in |numeric_policy|::Wrapping, used_b: i32 in |numeric_policy|::Wrapping) -> bool {
         transition used_a <= problem.capacity_a && used_b <= problem.capacity_b {
             true -> tick(problem, schedule, task, time + 1, end),
             _ -> false

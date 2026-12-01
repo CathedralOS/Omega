@@ -3,6 +3,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Parse an integer from a `[u8;N] in Utf8` carrier string (`atoi`) -- a core
 // text-processing primitive. It walks the digits, bounded by the string's
 // runtime `.length`, accumulating `result = result*10 + (digit - '0')`:
@@ -25,13 +26,13 @@ requires
     |bytes|::valid_utf8(@self[..]);
 // Parsing borrows its input. Only the cursor and accumulator cross state edges;
 // the byte and widened digit exist for one iteration.
-machine parse_decimal(text: @[u8; 3] in Utf8) -> i32 in Wrapping {
+machine parse_decimal(text: @[u8; 3] in Utf8) -> i32 in |numeric_policy|::Wrapping {
     transition {
-        _ -> step(text, 0, 0 as +Wrapping)
+        _ -> step(text, 0, 0 as + |numeric_policy|::Wrapping)
     }
 
     // Loop over the digit bytes, bounded by the string's runtime length.
-    machine step(text: @[u8; 3] in Utf8, index: i32, result: i32 in Wrapping) -> i32 in Wrapping
+    machine step(text: @[u8; 3] in Utf8, index: i32, result: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
     requires index >= 0
     {
         transition index < text.length {
@@ -41,12 +42,12 @@ machine parse_decimal(text: @[u8; 3] in Utf8) -> i32 in Wrapping {
     }
 
     // result = result * 10 + (byte - '0').
-    machine digit(text: @[u8; 3] in Utf8, index: i32, result: i32 in Wrapping) -> i32 in Wrapping
+    machine digit(text: @[u8; 3] in Utf8, index: i32, result: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
     requires index >= 0 && index < text.length
     {
         let byte: u8 = (text as -Utf8)[index];
-        let digit_value: i32 in Wrapping = (|numeric_conversion|::widen_u8_to_i32(byte) as i32 +Wrapping) - 48;
-        let next_result: i32 in Wrapping = result * 10 + digit_value;
+        let digit_value: i32 in |numeric_policy|::Wrapping = (|numeric_conversion|::widen_u8_to_i32(byte) as i32 + |numeric_policy|::Wrapping) - 48;
+        let next_result: i32 in |numeric_policy|::Wrapping = result * 10 + digit_value;
         // Re-guard against the carrier CAPACITY (8) so the increment's direct
         // edge proves `i + 1` lands in [1..=8] -- len <= 8, so this is always true.
         transition index >= 0 && index < 8 {
@@ -55,7 +56,7 @@ machine parse_decimal(text: @[u8; 3] in Utf8) -> i32 in Wrapping {
         }
     }
 
-    machine advance(text: @[u8; 3] in Utf8, index: i32, result: i32 in Wrapping) -> i32 in Wrapping
+    machine advance(text: @[u8; 3] in Utf8, index: i32, result: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
     requires index >= 0 && index < 8
     {
         let next_index: i32 = index + 1;
@@ -69,12 +70,12 @@ machine parse_decimal(text: @[u8; 3] in Utf8) -> i32 in Wrapping {
 machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("parse_int: atoi over a text carrier, digit by digit");
     let text: [u8; 3] in Utf8 = "150" as +Utf8;
-    let result: i32 in Wrapping = parse_decimal(@text);
+    let result: i32 in |numeric_policy|::Wrapping = parse_decimal(@text);
     |console|::Console::write_line("result: the parsed value of the text 150 (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     let mutable pause: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);
-    |process_exit|::ProcessExit::exit_process(result as i32);
+    |process_exit|::ProcessExit::exit_process(result as - |numeric_policy|::Wrapping);
 }
 
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {

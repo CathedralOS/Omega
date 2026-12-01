@@ -76,7 +76,8 @@ machine main() crashes? Trap {
 #[test]
 fn owned_cleanup_lifecycle_direct_calls_into_parts_nested_construction_and_ignored_components() {
     let source = r#"
-data Counter { value: u64 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Counter { value: u64 in |numeric_policy|::Wrapping; }
 
 data Inner<'v> dropped by drop_inner {
     counter: @'v mutable Counter;
@@ -161,9 +162,9 @@ machine run_ignored_rest(oc: @mutable Counter, ic: @mutable Counter, hc: @mutabl
 }
 
 machine main() crashes? Trap {
-    let mutable oc: Counter = Counter { value: 0u64 as +Wrapping };
-    let mutable ic: Counter = Counter { value: 0u64 as +Wrapping };
-    let mutable hc: Counter = Counter { value: 0u64 as +Wrapping };
+    let mutable oc: Counter = Counter { value: 0u64 as + |numeric_policy|::Wrapping };
+    let mutable ic: Counter = Counter { value: 0u64 as + |numeric_policy|::Wrapping };
+    let mutable hc: Counter = Counter { value: 0u64 as + |numeric_policy|::Wrapping };
 
     run_auto(@mutable oc, @mutable ic, @mutable hc);
     run_direct(@mutable oc, @mutable ic, @mutable hc);
@@ -189,6 +190,7 @@ machine main() crashes? Trap {
 #[test]
 fn address_stable_subject_and_backing_stay_in_place_through_cleanup_in_native_and_psi() {
     let source = r#"
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Flag dropped by clear_flag {
     held: AtomicU32;
 }
@@ -198,7 +200,7 @@ machine clear_flag(flag: Flag) {
 }
 
 data Observe { in_cleanup: address; }
-data Backing { value: u64 in Wrapping; }
+data Backing { value: u64 in |numeric_policy|::Wrapping; }
 data Guard<'b, 'o> dropped by release_guard {
     backing: @'b mutable Backing;
     obs: @'o mutable Observe;
@@ -220,7 +222,7 @@ machine use_guard(backing: @mutable Backing, obs: @mutable Observe) {
 
 machine main() crashes? Trap {
     use_flag();
-    let mutable backing: Backing = Backing { value: 5u64 as +Wrapping };
+    let mutable backing: Backing = Backing { value: 5u64 as + |numeric_policy|::Wrapping };
     let mutable obs: Observe = Observe { in_cleanup: 0 };
     let before: address = address_of(@backing);
     use_guard(@mutable backing, @mutable obs);

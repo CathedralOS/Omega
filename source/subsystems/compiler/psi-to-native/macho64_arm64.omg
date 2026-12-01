@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
 
@@ -130,8 +131,8 @@ machine copy_str(img: @mutable MachO64Arm64Image, dst_pos: u64, src: @[u8]) term
 machine rotr32(x: u32, n: u8) -> u32
 requires n >= 1, n < 32 terminates? {
     let r: u32 = x >> n;
-    let xw: u32 in Wrapping = x as +Wrapping;
-    let lw: u32 in Wrapping = xw << (32 - n);
+    let xw: u32 in |numeric_policy|::Wrapping = x as +Wrapping;
+    let lw: u32 in |numeric_policy|::Wrapping = xw << (32 - n);
     r | (lw as -Wrapping)
 }
 
@@ -174,7 +175,7 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
         let wm2: u32  = st.w[i - 2];
         let s0: u32 = rotr32(wm15, 7) ^ rotr32(wm15, 18) ^ (wm15 >> 3);
         let s1: u32 = rotr32(wm2, 17) ^ rotr32(wm2, 19) ^ (wm2 >> 10);
-        let sum: u32 in Wrapping = (st.w[i - 16] as +Wrapping) + (s0 as +Wrapping) + (st.w[i - 7] as +Wrapping) + (s1 as +Wrapping);
+        let sum: u32 in |numeric_policy|::Wrapping = (st.w[i - 16] as +Wrapping) + (s0 as +Wrapping) + (st.w[i - 7] as +Wrapping) + (s1 as +Wrapping);
         st.w[i] = sum as -Wrapping;
         transition { _ -> expand_w(st, i + 1) }
     }
@@ -188,12 +189,12 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
     requires i < 64 terminates? {
         let s1: u32 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
         let ch: u32 = (e & f) ^ ((~e) & g);
-        let t1: u32 in Wrapping = (hh as +Wrapping) + (s1 as +Wrapping) + (ch as +Wrapping) + (sha256_k(i) as +Wrapping) + (st.w[i] as +Wrapping);
+        let t1: u32 in |numeric_policy|::Wrapping = (hh as +Wrapping) + (s1 as +Wrapping) + (ch as +Wrapping) + (sha256_k(i) as +Wrapping) + (st.w[i] as +Wrapping);
         let s0: u32 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
         let maj: u32 = (a & b) ^ (a & c) ^ (b & c);
-        let t2: u32 in Wrapping = (s0 as +Wrapping) + (maj as +Wrapping);
-        let nd: u32 in Wrapping = (d as +Wrapping) + t1;
-        let na: u32 in Wrapping = t1 + t2;
+        let t2: u32 in |numeric_policy|::Wrapping = (s0 as +Wrapping) + (maj as +Wrapping);
+        let nd: u32 in |numeric_policy|::Wrapping = (d as +Wrapping) + t1;
+        let na: u32 in |numeric_policy|::Wrapping = t1 + t2;
         transition { _ -> rounds(st, i + 1, na as -Wrapping, a, b, c, nd as -Wrapping, e, f, g) }
     }
     machine finish(st: @mutable Sha256State, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
@@ -1132,7 +1133,7 @@ public machine lookup_macho_export_trie(buf: @[u8], trie_off: u64, trie_len: u64
     machine rd_u(buf: @[u8], base: u64, lim: u64, pos: u64, shift: u8, acc: u64, mc: @mutable MachOCursor) -> u64
     requires lim <= 65536, base <= 1000000000, pos < lim, shift <= 56 terminates? {
         let byte: u8 = trie_u8(buf, base + pos);
-        let sh: u64 in Wrapping = (((byte & 127) as u64) as +Wrapping) << shift;
+        let sh: u64 in |numeric_policy|::Wrapping = (((byte & 127) as u64) as +Wrapping) << shift;
         let val: u64 = acc | (sh as -Wrapping);
         transition (byte & 128) == 0 {
             true -> done_u(val, pos + 1, mc),

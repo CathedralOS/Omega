@@ -2,6 +2,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Convert a Celsius temperature to Fahrenheit with f64 floating-point arithmetic --
 // the first sample to exercise floats, the backbone of measurement/scientific code.
 // `fahrenheit = celsius * 1.8 + 32.0` evaluates the standard formula (a multiply and
@@ -22,8 +23,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.celsius = 20.0;
     main.fahrenheit = main.celsius * 1.8 + 32.0;
     // A named saturating conversion truncates the float, then the policy erases.
-    let converted: i32 in Saturating = |float_operations|::I32::from_f64(main.fahrenheit);
-    main.result = converted as i32;
+    let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(main.fahrenheit);
+    main.result = converted as - |numeric_policy|::Saturating;
 
     transition { _ -> blocks? done(main) }
 

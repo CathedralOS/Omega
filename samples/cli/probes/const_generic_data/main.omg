@@ -13,6 +13,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 const SIZE: u64 = (7 / 2 * 2) as u64;
 const MATCH_SIZE: u64 = (((match true { true -> 7 / 2, false -> 9 / 2 }) * 2) as u64) + 0u64;
 const ENABLED: bool = SIZE == 7;
@@ -30,7 +31,7 @@ data Main {
     buf: Buffer<7>;
     flag: Flag<true>;
     indexed: Indexed<SIZES>;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

@@ -1,9 +1,10 @@
 // Seed.code == 7 survives each place into borrowed anonymous storage and its exact normal cleanup, including scalar copies through returned descriptors.
 // Expected exit: 0
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data CapturedReceipt<'view> dropped by drop_captured_receipt { code: u64; counter: @'view mutable [u64; 1]; }
 machine drop_captured_receipt(receipt: CapturedReceipt) requires receipt.code == 7 {
     let CapturedReceipt { code as _, counter } = move receipt;
-    counter[0] = ((counter[0] as u64 +Wrapping) + 1) as u64;
+    counter[0] = ((counter[0] as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
 }
 data CapturedView<'borrow, 'view> { receipt: @'borrow CapturedReceipt<'view>; }
 machine capture<'borrow, 'view>(receipt: @'borrow CapturedReceipt<'view>) -> CapturedView<'borrow, 'view> {
@@ -23,7 +24,7 @@ machine drop_captured_token(token: CapturedToken) requires token.code == 7 { let
 data CapturedPair<'view> dropped by drop_captured_pair { first: CapturedToken; second: CapturedToken; counter: @'view mutable [u64; 1]; }
 machine drop_captured_pair(pair: CapturedPair) {
     let CapturedPair { first as _, second as _, counter } = move pair;
-    counter[0] = ((counter[0] as u64 +Wrapping) + 1) as u64;
+    counter[0] = ((counter[0] as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
 }
 data CapturedPairView<'borrow, 'view> { pair: @'borrow CapturedPair<'view>; }
 machine capture_pair<'borrow, 'view>(pair: @'borrow CapturedPair<'view>) -> CapturedPairView<'borrow, 'view> {

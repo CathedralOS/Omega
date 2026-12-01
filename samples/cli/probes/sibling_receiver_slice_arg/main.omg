@@ -13,6 +13,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Sink {
     filled: u64;
 }
@@ -34,7 +35,7 @@ machine fill(sink: @mutable Sink, bytes: @mutable [u8]) {
 data Main {
     sink: Sink;
     buf: [u8; 4];
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

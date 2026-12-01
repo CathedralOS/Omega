@@ -14,12 +14,13 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Receipt [linear] { code: i32; }
 boundary trait ReceiptAck {
     machine ack(receipt: Receipt) reaches none;
 }
 
-data Main { choose_first: bool; hits: i32 in Wrapping; }
+data Main { choose_first: bool; hits: i32 in |numeric_policy|::Wrapping; }
 
 machine run(main: @mutable Main) -> i32 {
     let receipt: Receipt = Receipt { code: 7 };
@@ -41,5 +42,5 @@ machine run(main: @mutable Main) -> i32 {
 
 machine exercise(main: @mutable Main) {
     main.choose_first = true;
-    main.hits = (run(main) == 70) as i32 +Wrapping;
+    main.hits = (run(main) == 70) as i32 + |numeric_policy|::Wrapping;
 }

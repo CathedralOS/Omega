@@ -13,6 +13,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Mode<const Inner: u32> [copy] { value: u32; }
 
 data Box<Payload [copy], const Count: u32> [copy]
@@ -29,19 +30,19 @@ requires Payload == Mode<Count>
 
 data Main {
     box: Box<Mode<4> >;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.box.value.value = 11;
     transition capacity::<Mode<4>>() == 4 && recovered::<4>() == 4
         && main.box.value.value == 11 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

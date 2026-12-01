@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Stopwatch with split/lap commands as case payloads.
 //
 // Stresses: case members (Tick, Lap, Split), payload-bound i32 args,
@@ -27,16 +28,16 @@ use {system}/console.omg;
 
 
 data Command {
-    case Tick(n: i32 in Saturating);
+    case Tick(n: i32 in |numeric_policy|::Saturating);
     case Lap;
     case Split;
 }
 
 data Watch [copy] {
-    elapsed: i32 in Saturating;
-    total: i32 in Saturating;
-    last_lap: i32 in Saturating;
-    last_split: i32 in Saturating;
+    elapsed: i32 in |numeric_policy|::Saturating;
+    total: i32 in |numeric_policy|::Saturating;
+    last_lap: i32 in |numeric_policy|::Saturating;
+    last_split: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -46,12 +47,12 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("stopwatch: replays tick/lap/split commands against a stopwatch machine");
-    send(main, Command::Tick { n: 10 as +Saturating });
+    send(main, Command::Tick { n: 10 as + |numeric_policy|::Saturating });
     send(main, Command::Split);
-    send(main, Command::Tick { n: 20 as +Saturating });
+    send(main, Command::Tick { n: 20 as + |numeric_policy|::Saturating });
     send(main, Command::Lap);
-    send(main, Command::Tick { n: 15 as +Saturating });
-    send(main, Command::Tick { n: 25 as +Saturating });
+    send(main, Command::Tick { n: 15 as + |numeric_policy|::Saturating });
+    send(main, Command::Tick { n: 25 as + |numeric_policy|::Saturating });
     send(main, Command::Split);
 
     // total==70, split==40, lap==30, elapsed==40.
@@ -122,14 +123,14 @@ machine send(main: @mutable Main, cmd: Command) {
         _ -> done()
     }
 
-    machine do_tick(main: @mutable Main, n: i32 in Saturating) {
+    machine do_tick(main: @mutable Main, n: i32 in |numeric_policy|::Saturating) {
         main.watch.elapsed = main.watch.elapsed + n;
         main.watch.total = main.watch.total + n;
     }
 
     machine do_lap(main: @mutable Main) {
         main.watch.last_lap = main.watch.elapsed;
-        main.watch.elapsed = 0 as +Saturating;
+        main.watch.elapsed = 0 as + |numeric_policy|::Saturating;
     }
 
     machine do_split(main: @mutable Main) {

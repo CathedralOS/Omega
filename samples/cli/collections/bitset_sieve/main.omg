@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // Sieve of Eratosthenes over a bitset: bit k of a u32 means "k is composite". Starting empty (all
 // bits 0 = all candidates prime), walk k = 2..30; if k is unmarked it is prime, so mark every
@@ -11,19 +12,19 @@ use {system}/console.omg;
 
 
 data Main {
-    bits: u32 in Wrapping;
-    i: u32 in Wrapping;
-    j: u32 in Wrapping;
-    m: u32 in Wrapping;
-    k: u32 in Wrapping;
-    count: i32 in Wrapping;
+    bits: u32 in |numeric_policy|::Wrapping;
+    i: u32 in |numeric_policy|::Wrapping;
+    j: u32 in |numeric_policy|::Wrapping;
+    m: u32 in |numeric_policy|::Wrapping;
+    k: u32 in |numeric_policy|::Wrapping;
+    count: i32 in |numeric_policy|::Wrapping;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bitset_sieve: Sieve of Eratosthenes over a u32 bitset -- counting primes in 2..30");
-    main.bits = 0u32 as +Wrapping;
-    main.i = 2u32 as +Wrapping;
+    main.bits = 0u32 as + |numeric_policy|::Wrapping;
+    main.i = 2u32 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? outer(main) }
 
     machine outer(main: @mutable Main) blocks? {
@@ -42,7 +43,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition main.j <= 30 { true -> blocks? set_bit(main), _ -> blocks? outer_next(main) }
     }
     machine set_bit(main: @mutable Main) blocks? {
-        main.m = 1u32 as +Wrapping;
+        main.m = 1u32 as + |numeric_policy|::Wrapping;
         main.m = main.m << main.j;
         main.bits = main.bits | main.m;
         main.j = main.j + main.i;
@@ -54,8 +55,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 
     machine count_init(main: @mutable Main) blocks? {
-        main.count = 0i32 as +Wrapping;
-        main.k = 2u32 as +Wrapping;
+        main.count = 0i32 as + |numeric_policy|::Wrapping;
+        main.k = 2u32 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? count_loop(main) }
     }
     machine count_loop(main: @mutable Main) blocks? {
@@ -87,7 +88,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("FAIL: prime count != 10 -- exiting the actual count (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.count as i32);
+        |process_exit|::ProcessExit::exit_process(main.count as - |numeric_policy|::Wrapping);
     }
 }
 

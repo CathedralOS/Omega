@@ -1,15 +1,16 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
-data Fraction [copy] { numerator: u64 in Wrapping; denominator: u64 in Wrapping; }
-machine make(value: u64 in Wrapping) -> Fraction { Fraction { numerator: value, denominator: 3 as +Wrapping } }
-machine calculate(flag: bool, value: u64 in Wrapping) -> u64 in Wrapping {
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Fraction [copy] { numerator: u64 in |numeric_policy|::Wrapping; denominator: u64 in |numeric_policy|::Wrapping; }
+machine make(value: u64 in |numeric_policy|::Wrapping) -> Fraction { Fraction { numerator: value, denominator: 3 as + |numeric_policy|::Wrapping } }
+machine calculate(flag: bool, value: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     let fraction: Fraction = make(value);
     transition flag {
         true -> sum(fraction, fraction),
         false -> sum(fraction, fraction)
     }
-    machine sum(first: Fraction, second: Fraction) -> u64 in Wrapping {
+    machine sum(first: Fraction, second: Fraction) -> u64 in |numeric_policy|::Wrapping {
         first.numerator + second.denominator
     }
 }
@@ -18,11 +19,11 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition byte {
         |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
-        |console|::ByteRead::Eof -> finish(context, 7 as +Wrapping),
+        |console|::ByteRead::Eof -> finish(context, 7 as + |numeric_policy|::Wrapping),
         |console|::ByteRead::Byte { value } -> finish(context, value)
     }
-    machine finish(context: @mutable Main, value: u64 in Wrapping) {
-        let result: u64 in Wrapping = calculate(value > 70, value);
+    machine finish(context: @mutable Main, value: u64 in |numeric_policy|::Wrapping) {
+        let result: u64 in |numeric_policy|::Wrapping = calculate(value > 70, value);
         transition result == value + 3 { true -> correct(context), false -> incorrect(context) }
     }
     machine correct(context: @mutable Main) { |process_exit|::ProcessExit::exit_process(0); }

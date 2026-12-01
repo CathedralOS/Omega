@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Coin { value: i32; year: i32; }
 CoinStructural satisfies Equatable<Coin> { }
 CoinByValue satisfies Equatable<Coin> {
@@ -19,7 +20,7 @@ machine marks_share_x(left: @Mark, right: @Mark) -> bool {
 MarkByX satisfies Equatable<Mark> {
     machine equals(left: @Mark, right: @Mark) -> bool { marks_share_x(left, right) }
 }
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine main(main: @mutable Main) {
     let penny: Coin = Coin { value: 1, year: 2001 };
     let cent: Coin = Coin { value: 1, year: 1999 };

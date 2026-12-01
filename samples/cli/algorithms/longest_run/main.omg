@@ -8,6 +8,7 @@ use {system}/console.omg;
 use {omega}/language/core/byte_observation/byte_observation.omg as observations;
 use {omega}/language/core/process_authority.omg as streams;
 use {omega}/language/core/process_exit.omg as process;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 domain [u8; 12]::Utf8 requires |observations|::valid_utf8(@self[..]);
 
@@ -19,20 +20,20 @@ blocks?
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
     |console|::Console::write_line("longest_run: finding the longest run of equal bytes in aaabbbbccdaa");
     let text: [u8; 12] in Utf8 = "aaabbbbccdaa" as +Utf8;
-    let maximum: i32 in Wrapping = longest_run(@text);
+    let maximum: i32 in |numeric_policy|::Wrapping = longest_run(@text);
     |console|::Console::write_line("result: the longest run length, 4 (the bbbb) for this text (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     let mutable pause: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);
-    |process|::ProcessExit::exit_process(maximum as -Wrapping);
+    |process|::ProcessExit::exit_process(maximum as - |numeric_policy|::Wrapping);
 }
 
-machine longest_run(text: @[u8; 12] in Utf8) -> i32 in Wrapping {
-    let zero: i32 in Wrapping = 0i32 as +Wrapping;
+machine longest_run(text: @[u8; 12] in Utf8) -> i32 in |numeric_policy|::Wrapping {
+    let zero: i32 in |numeric_policy|::Wrapping = 0i32 as + |numeric_policy|::Wrapping;
     transition { _ -> scan(text as -Utf8, 0, 0, zero, zero) }
 
     machine scan(bytes: @[u8; 12], index: u64, previous: u8,
-                 run: i32 in Wrapping, longest: i32 in Wrapping) -> i32 in Wrapping {
+                 run: i32 in |numeric_policy|::Wrapping, longest: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition index < bytes.length {
             true -> consume(bytes, index, previous, run, longest),
             _ -> longest
@@ -40,14 +41,14 @@ machine longest_run(text: @[u8; 12] in Utf8) -> i32 in Wrapping {
     }
 
     machine consume(bytes: @[u8; 12], index: u64, previous: u8,
-                    run: i32 in Wrapping, longest: i32 in Wrapping) -> i32 in Wrapping
+                    run: i32 in |numeric_policy|::Wrapping, longest: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
     requires index < bytes.length {
         let byte: u8 = bytes[index];
-        let next_run: i32 in Wrapping = match byte == previous {
+        let next_run: i32 in |numeric_policy|::Wrapping = match byte == previous {
             true -> run + 1,
-            false -> 1i32 as +Wrapping
+            false -> 1i32 as + |numeric_policy|::Wrapping
         };
-        let next_longest: i32 in Wrapping = match next_run > longest {
+        let next_longest: i32 in |numeric_policy|::Wrapping = match next_run > longest {
             true -> next_run,
             false -> longest
         };

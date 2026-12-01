@@ -5,6 +5,7 @@
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Reader { consumed: i32; }
 public data Number [copy] { valid: bool; ended: bool; value: f64; }
@@ -39,83 +40,83 @@ crashes? Trap
             -1 -> Number { valid: false, ended: true, value: 0.0 },
             45 -> blocks? signed(reader, -1.0),
             43 -> blocks? signed(reader, 1.0),
-            _ -> blocks? digit(reader, byte, 1.0, 0 as +Wrapping, 0 as +Wrapping, false, 0 as +Wrapping)
+            _ -> blocks? digit(reader, byte, 1.0, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false, 0 as + |numeric_policy|::Wrapping)
         }
     }
     machine signed(reader: @mutable Reader, sign: f64) -> Number blocks? {
         let byte: i32 = blocks? character(reader);
-        transition { _ -> blocks? digit(reader, byte, sign, 0 as +Wrapping, 0 as +Wrapping, false, 0 as +Wrapping) }
+        transition { _ -> blocks? digit(reader, byte, sign, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping, false, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine digit(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in Wrapping,
-                digits: i32 in Wrapping, point: bool, fractional: i32 in Wrapping) -> Number blocks? {
+    machine digit(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
         transition byte >= 48 && byte <= 57 && digits < 18 {
             true -> blocks? append(reader, byte, sign, accumulated, digits, point, fractional),
             _ -> blocks? punctuation(reader, byte, sign, accumulated, digits, point, fractional)
         }
     }
-    machine append(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in Wrapping,
-                 digits: i32 in Wrapping, point: bool, fractional: i32 in Wrapping) -> Number blocks? {
-        let next: i64 in Wrapping = accumulated * 10 + ((byte - 48) as i64 +Wrapping);
+    machine append(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                 digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
+        let next: i64 in |numeric_policy|::Wrapping = accumulated * 10 + ((byte - 48) as i64 + |numeric_policy|::Wrapping);
         transition point { true -> blocks? following(reader, sign, next, digits + 1, true, fractional + 1),
                            _ -> blocks? following(reader, sign, next, digits + 1, false, fractional) }
     }
-    machine following(reader: @mutable Reader, sign: f64, accumulated: i64 in Wrapping,
-                    digits: i32 in Wrapping, point: bool, fractional: i32 in Wrapping) -> Number blocks? {
+    machine following(reader: @mutable Reader, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                    digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
         let byte: i32 = blocks? character(reader);
         transition { _ -> blocks? digit(reader, byte, sign, accumulated, digits, point, fractional) }
     }
-    machine punctuation(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in Wrapping,
-                      digits: i32 in Wrapping, point: bool, fractional: i32 in Wrapping) -> Number blocks? {
+    machine punctuation(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                      digits: i32 in |numeric_policy|::Wrapping, point: bool, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
         transition byte == 46 && !point {
             true -> blocks? following(reader, sign, accumulated, digits, true, fractional),
             _ -> blocks? exponent(reader, byte, sign, accumulated, digits, fractional)
         }
     }
-    machine exponent(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in Wrapping,
-                   digits: i32 in Wrapping, fractional: i32 in Wrapping) -> Number blocks? {
+    machine exponent(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                   digits: i32 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
         transition digits > 0 && (byte == 101 || byte == 69) {
             true -> blocks? exponent_first(reader, sign, accumulated, fractional),
             _ -> finish(byte, sign, accumulated, digits, fractional)
         }
     }
-    machine exponent_first(reader: @mutable Reader, sign: f64, accumulated: i64 in Wrapping, fractional: i32 in Wrapping) -> Number blocks? {
+    machine exponent_first(reader: @mutable Reader, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
         let byte: i32 = blocks? character(reader);
         transition byte { 45 -> blocks? exponent_sign(reader, sign, accumulated, fractional, true),
                           43 -> blocks? exponent_sign(reader, sign, accumulated, fractional, false),
-                          _ -> blocks? exponent_digit(reader, byte, sign, accumulated, fractional, false, 0 as +Wrapping, 0 as +Wrapping) }
+                          _ -> blocks? exponent_digit(reader, byte, sign, accumulated, fractional, false, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine exponent_sign(reader: @mutable Reader, sign: f64, accumulated: i64 in Wrapping,
-                        fractional: i32 in Wrapping, negative: bool) -> Number blocks? {
+    machine exponent_sign(reader: @mutable Reader, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                        fractional: i32 in |numeric_policy|::Wrapping, negative: bool) -> Number blocks? {
         let byte: i32 = blocks? character(reader);
-        transition { _ -> blocks? exponent_digit(reader, byte, sign, accumulated, fractional, negative, 0 as +Wrapping, 0 as +Wrapping) }
+        transition { _ -> blocks? exponent_digit(reader, byte, sign, accumulated, fractional, negative, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping) }
     }
-    machine exponent_digit(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in Wrapping,
-                         fractional: i32 in Wrapping, negative: bool, exponent: i32 in Wrapping, digits: i32 in Wrapping) -> Number blocks? {
+    machine exponent_digit(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                         fractional: i32 in |numeric_policy|::Wrapping, negative: bool, exponent: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
         transition byte >= 48 && byte <= 57 && digits < 2 {
             true -> blocks? exponent_append(reader, byte, sign, accumulated, fractional, negative, exponent, digits),
             _ -> exponent_end(byte, sign, accumulated, fractional, negative, exponent, digits)
         }
     }
-    machine exponent_append(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in Wrapping,
-                          fractional: i32 in Wrapping, negative: bool, exponent: i32 in Wrapping, digits: i32 in Wrapping) -> Number blocks? {
+    machine exponent_append(reader: @mutable Reader, byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                          fractional: i32 in |numeric_policy|::Wrapping, negative: bool, exponent: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping) -> Number blocks? {
         let observed: i32 = blocks? character(reader);
         transition { _ -> blocks? exponent_digit(reader, observed, sign, accumulated, fractional, negative,
-                     exponent * 10 + (byte as i32 +Wrapping) - 48, digits + 1) }
+                     exponent * 10 + (byte as i32 + |numeric_policy|::Wrapping) - 48, digits + 1) }
     }
-    machine exponent_end(byte: i32, sign: f64, accumulated: i64 in Wrapping,
-                       fractional: i32 in Wrapping, negative: bool, exponent: i32 in Wrapping, digits: i32 in Wrapping) -> Number {
+    machine exponent_end(byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                       fractional: i32 in |numeric_policy|::Wrapping, negative: bool, exponent: i32 in |numeric_policy|::Wrapping, digits: i32 in |numeric_policy|::Wrapping) -> Number {
         transition digits > 0 && exponent <= 30 && (whitespace(byte) || byte == -1) {
             true -> exponent_value(sign, accumulated, fractional, negative, exponent),
             _ -> Number { valid: false, ended: false, value: 0.0 }
         }
     }
-    machine exponent_value(sign: f64, accumulated: i64 in Wrapping, fractional: i32 in Wrapping,
-                         negative: bool, exponent: i32 in Wrapping) -> Number {
+    machine exponent_value(sign: f64, accumulated: i64 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping,
+                         negative: bool, exponent: i32 in |numeric_policy|::Wrapping) -> Number {
         transition negative { true -> normalize(sign, accumulated, 0 - exponent - fractional),
                               _ -> normalize(sign, accumulated, exponent - fractional) }
     }
-    machine finish(byte: i32, sign: f64, accumulated: i64 in Wrapping,
-                 digits: i32 in Wrapping, fractional: i32 in Wrapping) -> Number {
+    machine finish(byte: i32, sign: f64, accumulated: i64 in |numeric_policy|::Wrapping,
+                 digits: i32 in |numeric_policy|::Wrapping, fractional: i32 in |numeric_policy|::Wrapping) -> Number {
         transition digits > 0 && (whitespace(byte) || byte == -1) {
             true -> normalize(sign, accumulated, 0 - fractional),
             _ -> Number { valid: false, ended: false, value: 0.0 }
@@ -124,33 +125,33 @@ crashes? Trap
     // Canonicalize decimal integer coefficient and combined exponent first.
     // Equivalent spellings of domain endpoints then use exactly the same
     // conversion. Eighteen digits fit i64; bounded powers cannot be nonfinite.
-    machine normalize(sign: f64, coefficient: i64 in Wrapping, exponent: i32 in Wrapping) -> Number {
+    machine normalize(sign: f64, coefficient: i64 in |numeric_policy|::Wrapping, exponent: i32 in |numeric_policy|::Wrapping) -> Number {
         transition coefficient > 0 && coefficient % 10 == 0 {
             true -> normalize(sign, coefficient / 10, exponent + 1),
             _ -> convert(sign, coefficient, exponent)
         }
     }
-    machine convert(sign: f64, coefficient: i64 in Wrapping, exponent: i32 in Wrapping) -> Number {
+    machine convert(sign: f64, coefficient: i64 in |numeric_policy|::Wrapping, exponent: i32 in |numeric_policy|::Wrapping) -> Number {
         transition exponent >= -48 && exponent <= 48 {
             true -> scaled(sign, coefficient, exponent + 48),
             _ -> Number { valid: false, ended: false, value: 0.0 }
         }
     }
-    machine scaled(sign: f64, coefficient: i64 in Wrapping, position: i32 in Wrapping) -> Number
+    machine scaled(sign: f64, coefficient: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) -> Number
     requires position >= 0 && position < 97
     {
         let powers: [f64; 97] = [1.0e-48, 1.0e-47, 1.0e-46, 1.0e-45, 1.0e-44, 1.0e-43, 1.0e-42, 1.0e-41, 1.0e-40, 1.0e-39, 1.0e-38, 1.0e-37, 1.0e-36, 1.0e-35, 1.0e-34, 1.0e-33, 1.0e-32, 1.0e-31, 1.0e-30, 1.0e-29, 1.0e-28, 1.0e-27, 1.0e-26, 1.0e-25, 1.0e-24, 1.0e-23, 1.0e-22, 1.0e-21, 1.0e-20, 1.0e-19, 1.0e-18, 1.0e-17, 1.0e-16, 1.0e-15, 1.0e-14, 1.0e-13, 1.0e-12, 1.0e-11, 1.0e-10, 1.0e-9, 1.0e-8, 1.0e-7, 1.0e-6, 1.0e-5, 1.0e-4, 1.0e-3, 1.0e-2, 1.0e-1, 1.0e0, 1.0e1, 1.0e2, 1.0e3, 1.0e4, 1.0e5, 1.0e6, 1.0e7, 1.0e8, 1.0e9, 1.0e10, 1.0e11, 1.0e12, 1.0e13, 1.0e14, 1.0e15, 1.0e16, 1.0e17, 1.0e18, 1.0e19, 1.0e20, 1.0e21, 1.0e22, 1.0e23, 1.0e24, 1.0e25, 1.0e26, 1.0e27, 1.0e28, 1.0e29, 1.0e30, 1.0e31, 1.0e32, 1.0e33, 1.0e34, 1.0e35, 1.0e36, 1.0e37, 1.0e38, 1.0e39, 1.0e40, 1.0e41, 1.0e42, 1.0e43, 1.0e44, 1.0e45, 1.0e46, 1.0e47, 1.0e48];
-        let value: f64 = sign * |float_operations|::F64::from_i64(coefficient as i64) * powers[position as -Wrapping];
+        let value: f64 = sign * |float_operations|::F64::from_i64(coefficient as - |numeric_policy|::Wrapping) * powers[position as - |numeric_policy|::Wrapping];
         transition { _ -> Number { valid: true, ended: false, value: value } }
     }
 }
-public data Input { values: [f64; 22]; count: i32 in Wrapping; }
+public data Input { values: [f64; 22]; count: i32 in |numeric_policy|::Wrapping; }
 public machine read_input(reader: @mutable Reader, input: @mutable Input) -> bool reaches |process_authority|::StandardInput
 invokes |console|::Console
 blocks?
 crashes? Trap
 {
-    input.count = 0 as +Wrapping;
+    input.count = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? scan(reader, input) }
     machine scan(reader: @mutable Reader, input: @mutable Input) -> bool blocks? {
         let item: Number = blocks? read_number(reader);
@@ -163,7 +164,7 @@ crashes? Trap
         }
     }
     machine store(reader: @mutable Reader, input: @mutable Input, item: Number) -> bool blocks? {
-        input.values[input.count as -Wrapping] = item.value;
+        input.values[input.count as - |numeric_policy|::Wrapping] = item.value;
         input.count = input.count + 1;
         transition { _ -> blocks? scan(reader, input) }
     }
@@ -176,17 +177,17 @@ machine validate(input: @Input) -> bool {
         && input.values[3] >= 0.00000000000001 && input.values[3] <= input.values[2]
         && input.values[4] >= 0.0000000000000001 && input.values[4] <= 0.000000000001
         && input.values[5] >= 0.000001 && input.values[5] <= 1.0 {
-        true -> volumes(input, 6 as +Wrapping),
+        true -> volumes(input, 6 as + |numeric_policy|::Wrapping),
         _ -> false
     }
-    machine volumes(input: @Input, position: i32 in Wrapping) -> bool {
+    machine volumes(input: @Input, position: i32 in |numeric_policy|::Wrapping) -> bool {
         transition position >= 6 && position < 22 && position < input.count {
             true -> volume(input, position),
             _ -> true
         }
     }
-    machine volume(input: @Input, position: i32 in Wrapping) -> bool {
-        transition input.values[position as -Wrapping] >= 0.0 && input.values[position as -Wrapping] <= 1000.0 {
+    machine volume(input: @Input, position: i32 in |numeric_policy|::Wrapping) -> bool {
+        transition input.values[position as - |numeric_policy|::Wrapping] >= 0.0 && input.values[position as - |numeric_policy|::Wrapping] <= 1000.0 {
             true -> volumes(input, position + 1),
             _ -> false
         }

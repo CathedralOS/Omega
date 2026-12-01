@@ -1,24 +1,25 @@
 // Two nested states pass mutable views back and forth unchanged; native code
 // keeps both states' view parameters in one slot, and writes through them
 // still land in the caller's buffers.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Span [copy] { s: u64; d: u64; n: u64; }
 
 machine add_row(raw: @mutable [u8], out: @mutable [u8], r: Span) -> bool {
     transition { _ -> step(raw, out, r, 0u64) }
 
     machine step(raw: @mutable [u8], out: @mutable [u8], r: Span, i: u64) -> bool requires true {
-        let si: u64 in Wrapping = (r.s as +Wrapping) + (i as +Wrapping);
-        let di: u64 in Wrapping = (r.d as +Wrapping) + (i as +Wrapping);
-        transition i < r.n && (si as -Wrapping) < raw.length && (di as -Wrapping) < out.length {
-            true -> put(raw, out, r, i, si as -Wrapping, di as -Wrapping),
+        let si: u64 in |numeric_policy|::Wrapping = (r.s as + |numeric_policy|::Wrapping) + (i as + |numeric_policy|::Wrapping);
+        let di: u64 in |numeric_policy|::Wrapping = (r.d as + |numeric_policy|::Wrapping) + (i as + |numeric_policy|::Wrapping);
+        transition i < r.n && (si as - |numeric_policy|::Wrapping) < raw.length && (di as - |numeric_policy|::Wrapping) < out.length {
+            true -> put(raw, out, r, i, si as - |numeric_policy|::Wrapping, di as - |numeric_policy|::Wrapping),
             false -> (i >= r.n),
         }
     }
 
     machine put(raw: @mutable [u8], out: @mutable [u8], r: Span, i: u64, si: u64, di: u64) -> bool
     requires i < r.n && si < raw.length && di < out.length {
-        let v: u8 in Wrapping = (raw[si] as +Wrapping) + (out[di] as +Wrapping);
-        out[di] = v as -Wrapping;
+        let v: u8 in |numeric_policy|::Wrapping = (raw[si] as + |numeric_policy|::Wrapping) + (out[di] as + |numeric_policy|::Wrapping);
+        out[di] = v as - |numeric_policy|::Wrapping;
         raw[si] = 0u8;
         transition { _ -> step(raw, out, r, i + 1u64) }
     }

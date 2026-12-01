@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-12-01)
 
@@ -65,23 +66,23 @@ data Mul64Pair [copy] {
 // --- Wrapping u64 primitives for multi-limb carry arithmetic ---
 
 machine u64_wrap_add(a: u64, b: u64) -> u64 terminates? {
-    let aw: u64 in Wrapping = a as +Wrapping;
-    let bw: u64 in Wrapping = b as +Wrapping;
-    let sw: u64 in Wrapping = aw + bw;
+    let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as +Wrapping;
+    let sw: u64 in |numeric_policy|::Wrapping = aw + bw;
     sw as -Wrapping
 }
 
 machine u64_wrap_sub(a: u64, b: u64) -> u64 terminates? {
-    let aw: u64 in Wrapping = a as +Wrapping;
-    let bw: u64 in Wrapping = b as +Wrapping;
-    let dw: u64 in Wrapping = aw - bw;
+    let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as +Wrapping;
+    let dw: u64 in |numeric_policy|::Wrapping = aw - bw;
     dw as -Wrapping
 }
 
 machine u64_wrap_shl(a: u64, s: u64) -> u64
 requires s < 64 terminates? {
-    let aw: u64 in Wrapping = a as +Wrapping;
-    let rw: u64 in Wrapping = aw << (s as u8);
+    let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
+    let rw: u64 in |numeric_policy|::Wrapping = aw << (s as u8);
     rw as -Wrapping
 }
 

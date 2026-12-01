@@ -6,13 +6,13 @@ fn high_bits_and_negative_counts_change_the_amount_of_a_thirteen_bit_shift() {
     program::assert_silent_return(
         r"
 machine left(value: u13, count: u64) -> u13 {
-    ((value as +Wrapping) << count) as -Wrapping
+    (value <<% count)
 }
 machine right(value: i13, count: u64) -> i13 {
-    ((value as +Wrapping) >> count) as -Wrapping
+    (value >>% count)
 }
 machine signed(value: u13, count: i64) -> u13 {
-    ((value as +Wrapping) << count) as -Wrapping
+    (value <<% count)
 }
 machine main() crashes Trap {
     match left(3u13, 9223372036854775819u64) == 192u13

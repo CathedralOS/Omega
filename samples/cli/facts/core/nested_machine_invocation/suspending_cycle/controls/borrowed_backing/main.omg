@@ -1,11 +1,12 @@
 // A ranked terminal cycle of nested machines whose every edge acknowledges `suspend` adds each parked step's answer and forwards the total to its ordinary caller.
 // Control: the cycle also carries the caller's exclusive borrow across every parked step.
 // Expected exit: 0
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public boundary trait Scheduler {
     machine advance(value: u64) -> u64 reaches none suspends?;
 }
 InlineScheduler satisfies Scheduler {
-    machine advance(value: u64) -> u64 { (value as +Wrapping * 3) as u64 }
+    machine advance(value: u64) -> u64 { (value as + |numeric_policy|::Wrapping * 3) as - |numeric_policy|::Wrapping }
 }
 machine sum(counter: @mutable u64, total: u64, remaining: u64) -> u64 reaches Scheduler suspends? terminates by remaining {
     transition remaining == 0 {
@@ -16,8 +17,8 @@ machine sum(counter: @mutable u64, total: u64, remaining: u64) -> u64 reaches Sc
     requires remaining > 0
     {
         let seen: u64 = suspends? Scheduler::advance(remaining);
-        $counter = (($counter as u64 +Wrapping) + 1) as u64;
-        let next: u64 = ((total as +Wrapping) + (seen as +Wrapping)) as u64;
+        $counter = (($counter as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
+        let next: u64 = ((total as + |numeric_policy|::Wrapping) + (seen as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
         transition { _ -> suspends? sum(counter, next, remaining - 1) }
     }
 }

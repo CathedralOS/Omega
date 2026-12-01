@@ -1,6 +1,7 @@
 use {omega}/language/core/foundation.omg as proof;
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/relation.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70
 // Checked quotient operations over custody-free copy representatives.
 
@@ -82,10 +83,10 @@ data Holder [copy] { item: EquivalenceClass; }
 machine forwarded(value: EquivalenceClass) -> i32 { observe(admitted(value)) }
 machine constructed(value: i32) -> EquivalenceClass { Representative { value: value } as EquivalenceClass }
 
-machine computed_result() -> i32 in Trapping crashes? Trap {
+machine computed_result() -> i32 in |numeric_policy|::Trapping crashes? Trap {
     let local: EquivalenceClass = Representative { value: 11 } as EquivalenceClass;
     let field: Holder = Holder { item: Representative { value: 13 } as EquivalenceClass };
-    (observe(admitted(local)) as i32 +Trapping) + (observe(lifted(field.item)) as i32 +Trapping) + (forwarded(constructed(17)) as i32 +Trapping) + (observe(constructed(29)) as i32 +Trapping)
+    (observe(admitted(local)) as i32 + |numeric_policy|::Trapping) + (observe(lifted(field.item)) as i32 + |numeric_policy|::Trapping) + (forwarded(constructed(17)) as i32 + |numeric_policy|::Trapping) + (observe(constructed(29)) as i32 + |numeric_policy|::Trapping)
 }
 
 
@@ -98,7 +99,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit crashe
     let field_result: i32 = observe(lifted(field.item));
     let parameter_result: i32 = forwarded(constructed(17));
     let call_result: i32 = observe(constructed(29));
-    let result: i32 in Trapping = computed_result();
+    let result: i32 in |numeric_policy|::Trapping = computed_result();
     transition local_result == 11 && field_result == 13 && parameter_result == 17 && call_result == 29 && result == 70 {
         true -> matched(main),
         false -> mismatched(main)

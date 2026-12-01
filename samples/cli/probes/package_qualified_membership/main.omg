@@ -12,6 +12,7 @@
 // provider.
 
 use {leaf}/outcomes/outcomes.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 machine is_empty(value: @|outcomes|::Outcome) -> bool {
     value.kind in |outcomes|::Outcome::Kind::Empty
@@ -29,7 +30,7 @@ machine braces() -> |outcomes|::Outcome {
 }
 
 data Main {
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) {

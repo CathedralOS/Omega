@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // The entity/particle-list pattern: an array of structs `[Monster; N]` updated by a
 // runtime-indexed loop -- the shape every simulation and game needs. Each pass reads
 // a field of `monsters[i]`, transforms it, and writes it back.
@@ -18,23 +19,23 @@ use {system}/console.omg;
 
 
 data Monster {
-    hp: i32 in Wrapping;
+    hp: i32 in |numeric_policy|::Wrapping;
 }
 
 data Main {
     monsters: [Monster; 4];
     i: u64;
-    scratch: i32 in Wrapping;
-    total: i32 in Wrapping;
+    scratch: i32 in |numeric_policy|::Wrapping;
+    total: i32 in |numeric_policy|::Wrapping;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("entity_list: [Monster; 4] -- deal 10 damage to each, then sum HP");
-    main.monsters[0].hp = 30i32 as +Wrapping;
-    main.monsters[1].hp = 12i32 as +Wrapping;
-    main.monsters[2].hp = 25i32 as +Wrapping;
-    main.monsters[3].hp = 8i32 as +Wrapping;
+    main.monsters[0].hp = 30i32 as + |numeric_policy|::Wrapping;
+    main.monsters[1].hp = 12i32 as + |numeric_policy|::Wrapping;
+    main.monsters[2].hp = 25i32 as + |numeric_policy|::Wrapping;
+    main.monsters[3].hp = 8i32 as + |numeric_policy|::Wrapping;
     main.i = 0;
     transition { _ -> blocks? damage_loop(main) }
 
@@ -51,7 +52,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine sum_start(main: @mutable Main) blocks? {
         main.i = 0;
-        main.total = 0i32 as +Wrapping;
+        main.total = 0i32 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? sum_loop(main) }
     }
     machine sum_loop(main: @mutable Main) blocks? {
@@ -68,7 +69,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("result: total remaining HP is the exit code (35)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.total as -Wrapping);
+        |process_exit|::ProcessExit::exit_process(main.total as - |numeric_policy|::Wrapping);
     }
 }
 

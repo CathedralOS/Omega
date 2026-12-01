@@ -559,6 +559,11 @@ impl Program<'_> {
             ExpressionNode::Binary(binary) => {
                 crate::source_state::operator::binary_operator_spelling(binary.operator)
             }
+            ExpressionNode::Unary(unary)
+                if unary.operator == crate::source_state::expression::UnaryOperator::BitwiseNot =>
+            {
+                Some(OperatorSpelling::BitNot)
+            }
             ExpressionNode::Unary(_) => None,
             ExpressionNode::Indexed(indexed) => Some(
                 if matches!(

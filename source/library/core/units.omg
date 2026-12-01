@@ -7,6 +7,7 @@
 // deliberately publishes closed named combinations rather than computed
 // index expressions (`A / B` belongs to PDI3).
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Unit [copy] {
     scale_numerator: i32;
     scale_denominator: i32;
@@ -75,8 +76,8 @@ public machine + Quantity::add_i64_meters(
     left: i64 in Quantity<Units::METER>,
     right: i64 in Quantity<Units::METER>
 ) -> i64 in Quantity<Units::METER> crashes? Trap {
-    let sum: i64 in Trapping = (left as -Quantity<Units::METER> +Trapping) + (right as -Quantity<Units::METER> +Trapping);
-    sum as -Trapping +Quantity<Units::METER>
+    let sum: i64 in |numeric_policy|::Trapping = (left as -Quantity<Units::METER> + |numeric_policy|::Trapping) + (right as -Quantity<Units::METER> + |numeric_policy|::Trapping);
+    sum as - |numeric_policy|::Trapping +Quantity<Units::METER>
 }
 
 public machine + Quantity::add_f64_meters(
@@ -91,8 +92,8 @@ public machine / Quantity::divide_i64_meters_by_seconds(
     distance: i64 in Quantity<Units::METER>,
     duration: i64 in Quantity<Units::SECOND>
 ) -> i64 in Quantity<Units::METER_PER_SECOND> crashes? Trap {
-    let speed: i64 in Trapping = (distance as -Quantity<Units::METER> +Trapping) / (duration as -Quantity<Units::SECOND> +Trapping);
-    speed as -Trapping +Quantity<Units::METER_PER_SECOND>
+    let speed: i64 in |numeric_policy|::Trapping = (distance as -Quantity<Units::METER> + |numeric_policy|::Trapping) / (duration as -Quantity<Units::SECOND> + |numeric_policy|::Trapping);
+    speed as - |numeric_policy|::Trapping +Quantity<Units::METER_PER_SECOND>
 }
 
 public machine / Quantity::divide_f64_meters_by_seconds(
@@ -144,8 +145,8 @@ public machine hours_f64(value: f64) -> f64 in Quantity<Units::HOUR> {
 public machine kilometers_to_meters_trapping_i64(
     value: i64 in Quantity<Units::KILOMETER>
 ) -> i64 in Quantity<Units::METER> crashes? Trap {
-    let scaled: i64 in Trapping = (value as -Quantity<Units::KILOMETER> +Trapping) * 1000;
-    scaled as -Trapping +Quantity<Units::METER>
+    let scaled: i64 in |numeric_policy|::Trapping = (value as -Quantity<Units::KILOMETER> + |numeric_policy|::Trapping) * 1000;
+    scaled as - |numeric_policy|::Trapping +Quantity<Units::METER>
 }
 
 // Integer division rounds toward zero. The operation says so in its name and
@@ -153,8 +154,8 @@ public machine kilometers_to_meters_trapping_i64(
 public machine meters_to_kilometers_truncating_i64(
     value: i64 in Quantity<Units::METER>
 ) -> i64 in Quantity<Units::KILOMETER> {
-    let scaled: i64 in Trapping = (value as -Quantity<Units::METER> +Trapping) / 1000;
-    scaled as -Trapping +Quantity<Units::KILOMETER>
+    let scaled: i64 in |numeric_policy|::Trapping = (value as -Quantity<Units::METER> + |numeric_policy|::Trapping) / 1000;
+    scaled as - |numeric_policy|::Trapping +Quantity<Units::KILOMETER>
 }
 
 public machine kilometers_to_meters_f64(

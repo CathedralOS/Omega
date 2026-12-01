@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 70.
 // Recursive sum over a fixed-size integer array via a value-returning machine.
 //
@@ -33,42 +34,42 @@ use {system}/console.omg;
 
 
 data Main {
-    arr: [i32 in Wrapping; 4];
+    arr: [i32 in |numeric_policy|::Wrapping; 4];
     pause: [u8; 256];
 }
 
 // Recursive value-returning machine: sum all elements in slice s.
 // The guard `s.length > 0` proves bounds for both s[0] and s[1..].
-machine sum(s: @[i32 in Wrapping], acc: i32 in Wrapping) -> i32
+machine sum(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32
 terminates by s -> Slice::Length
 {
     transition s.length > 0 {
         true -> sum(s[1..], acc + s[0]),
-        false -> (acc as i32)
+        false -> (acc as - |numeric_policy|::Wrapping)
     }
 }
 
 // Recursive value-returning machine: count elements in slice s.
-machine count(s: @[i32 in Wrapping], acc: i32 in Wrapping) -> i32
+machine count(s: @[i32 in |numeric_policy|::Wrapping], acc: i32 in |numeric_policy|::Wrapping) -> i32
 terminates by s -> Slice::Length
 {
     transition s.length > 0 {
         true -> count(s[1..], acc + 1),
-        false -> (acc as i32)
+        false -> (acc as - |numeric_policy|::Wrapping)
     }
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("recursive_sum: recursive slice sum + count via value-returning machines");
     // Initialize the array elements.
-    main.arr[0] = 5 as +Wrapping;
-    main.arr[1] = 10 as +Wrapping;
-    main.arr[2] = 15 as +Wrapping;
-    main.arr[3] = 20 as +Wrapping;
+    main.arr[0] = 5 as + |numeric_policy|::Wrapping;
+    main.arr[1] = 10 as + |numeric_policy|::Wrapping;
+    main.arr[2] = 15 as + |numeric_policy|::Wrapping;
+    main.arr[3] = 20 as + |numeric_policy|::Wrapping;
 
     // Compute sum via recursive value-returning call.
-    let s: @[i32 in Wrapping] = @main.arr[..];
-    let sum_result: i32 = sum(s, 0 as +Wrapping);
+    let s: @[i32 in |numeric_policy|::Wrapping] = @main.arr[..];
+    let sum_result: i32 = sum(s, 0 as + |numeric_policy|::Wrapping);
 
     // Check sum == 50 directly on the local.
     transition sum_result == 50 {
@@ -85,8 +86,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine check_count(main: @mutable Main) blocks? {
         // Compute count via recursive value-returning call.
-        let s2: @[i32 in Wrapping] = @main.arr[..];
-        let cnt: i32 = count(s2, 0 as +Wrapping);
+        let s2: @[i32 in |numeric_policy|::Wrapping] = @main.arr[..];
+        let cnt: i32 = count(s2, 0 as + |numeric_policy|::Wrapping);
 
         // Check element count == 4.
         transition cnt == 4 {

@@ -2,6 +2,7 @@
 // Place: const_name. Named constants supply operands for wrapping addition.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 const LHS: i8 = 60i8;
 const RHS: i8 = 15i8;
 
@@ -14,10 +15,10 @@ requires sum >= 50i8 && sum <= 100i8
 }
 
 machine compute_const() -> i32 {
-    let w_lhs: i8 in Wrapping = LHS as +Wrapping;
-    let w_rhs: i8 in Wrapping = RHS as +Wrapping;
-    let sum_wrap: i8 in Wrapping = w_lhs + w_rhs;
-    let sum: i8 = sum_wrap as i8;
+    let w_lhs: i8 in |numeric_policy|::Wrapping = LHS as + |numeric_policy|::Wrapping;
+    let w_rhs: i8 in |numeric_policy|::Wrapping = RHS as + |numeric_policy|::Wrapping;
+    let sum_wrap: i8 in |numeric_policy|::Wrapping = w_lhs + w_rhs;
+    let sum: i8 = sum_wrap as - |numeric_policy|::Wrapping;
     verify_sum(sum)
 }
 

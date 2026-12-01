@@ -1,4 +1,5 @@
 use geometry/model/model.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Exactly 17 small signed decimal fields. No partial record is admitted. The
 // parser bounds magnitude before accumulation, rejects extra fields and any
@@ -6,14 +7,14 @@ use geometry/model/model.omg;
 public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
     transition { _ -> scan(bytes, problem, 0, 0, 0, false, false, false) }
     machine scan(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
-        magnitude: i32 in Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool {
+        magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool {
         transition cursor < bytes.length {
             true -> byte(bytes, problem, cursor, field, magnitude, negative, started, digit_seen),
             false -> finish(problem, field, magnitude, negative, started, digit_seen)
         }
     }
     machine byte(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
-        magnitude: i32 in Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool
+        magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool
     requires cursor < bytes.length
     {
         let value: u8 = bytes[cursor];
@@ -25,17 +26,17 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
         }
     }
     machine digit(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
-        magnitude: i32 in Wrapping, negative: bool, value: u8) -> bool
+        magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, value: u8) -> bool
     requires cursor < bytes.length
     {
-        let next: i32 in Wrapping = magnitude * 10 + (value as i32 +Wrapping) - 48;
+        let next: i32 in |numeric_policy|::Wrapping = magnitude * 10 + (value as i32 + |numeric_policy|::Wrapping) - 48;
         transition next <= 20 {
             true -> scan(bytes, problem, cursor + 1, field, next, negative, true, true),
             false -> (false)
         }
     }
     machine separator(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
-        magnitude: i32 in Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool
+        magnitude: i32 in |numeric_policy|::Wrapping, negative: bool, started: bool, digit_seen: bool) -> bool
     requires cursor < bytes.length
     {
         transition {
@@ -45,7 +46,7 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
         }
     }
     machine store(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
-        magnitude: i32 in Wrapping, negative: bool) -> bool
+        magnitude: i32 in |numeric_policy|::Wrapping, negative: bool) -> bool
     requires cursor < bytes.length && field < 17
     {
         transition negative {
@@ -54,13 +55,13 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
         }
     }
     machine write(bytes: @[u8], problem: @mutable |model|::Problem, cursor: u64, field: u64,
-        value: i32 in Wrapping) -> bool
+        value: i32 in |numeric_policy|::Wrapping) -> bool
     requires cursor < bytes.length && field < 17
     {
         problem.values[field] = value;
         transition { _ -> scan(bytes, problem, cursor + 1, field + 1, 0, false, false, false) }
     }
-    machine finish(problem: @mutable |model|::Problem, field: u64, magnitude: i32 in Wrapping,
+    machine finish(problem: @mutable |model|::Problem, field: u64, magnitude: i32 in |numeric_policy|::Wrapping,
         negative: bool, started: bool, digit_seen: bool) -> bool {
         transition {
             !started -> (field == 17),
@@ -68,13 +69,13 @@ public machine parse(bytes: @[u8], problem: @mutable |model|::Problem) -> bool {
             _ -> (false)
         }
     }
-    machine last(problem: @mutable |model|::Problem, magnitude: i32 in Wrapping, negative: bool) -> bool {
+    machine last(problem: @mutable |model|::Problem, magnitude: i32 in |numeric_policy|::Wrapping, negative: bool) -> bool {
         transition negative {
             true -> final_value(problem, -magnitude),
             false -> final_value(problem, magnitude)
         }
     }
-    machine final_value(problem: @mutable |model|::Problem, value: i32 in Wrapping) -> bool {
+    machine final_value(problem: @mutable |model|::Problem, value: i32 in |numeric_policy|::Wrapping) -> bool {
         problem.values[16] = value;
         true
     }

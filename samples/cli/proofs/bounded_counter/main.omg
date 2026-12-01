@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A counter saturating at a bound. Showcases `[copy]` type
 // properties and saturating arithmetic over a dispatched self-write path
 // driven by scalar arguments.
@@ -8,8 +9,8 @@ use {system}/console.omg;
 
 
 data Counter [copy] {
-    value: i32 in Saturating;
-    bound: i32 in Saturating;
+    value: i32 in |numeric_policy|::Saturating;
+    bound: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -19,11 +20,11 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("bounded_counter: saturating counter -- three add(40)s against a bound of 100");
-    main.counter.bound = 100 as +Saturating;
+    main.counter.bound = 100 as + |numeric_policy|::Saturating;
 
-    add(main, 40 as +Saturating);
-    add(main, 40 as +Saturating);
-    add(main, 40 as +Saturating);   // 120, saturates to 100
+    add(main, 40 as + |numeric_policy|::Saturating);
+    add(main, 40 as + |numeric_policy|::Saturating);
+    add(main, 40 as + |numeric_policy|::Saturating);   // 120, saturates to 100
 
     transition main.counter.value == 100 {
         true -> blocks? good_msg(main),
@@ -56,8 +57,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
 // add saturates at the bound; the self-write happens in a dispatched substate
 // reached via a scalar-argument call.
-machine add(main: @mutable Main, amount: i32 in Saturating) {
-    let next: i32 in Saturating = main.counter.value + amount;
+machine add(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) {
+    let next: i32 in |numeric_policy|::Saturating = main.counter.value + amount;
     transition next > main.counter.bound {
         true -> saturate(main),
         _ -> set_value(main, next)
@@ -65,7 +66,7 @@ machine add(main: @mutable Main, amount: i32 in Saturating) {
     machine saturate(main: @mutable Main) {
         main.counter.value = main.counter.bound;
     }
-    machine set_value(main: @mutable Main, next: i32 in Saturating) {
+    machine set_value(main: @mutable Main, next: i32 in |numeric_policy|::Saturating) {
         main.counter.value = next;
     }
 }

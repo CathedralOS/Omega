@@ -21,13 +21,14 @@
 //
 // Expected exit: 0.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Receipt [linear] { code: i32; }
 
 public boundary trait Acknowledgement {
     machine ack(receipt: Receipt) -> i32 reaches none;
 }
 
-data Main { hits: i32 in Wrapping; choose_first: bool; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; choose_first: bool; }
 
 machine verify(correct: bool) crashes? Trap {
     transition correct {
@@ -39,7 +40,7 @@ machine verify(correct: bool) crashes? Trap {
 }
 
 machine exercise(main: @mutable Main) reaches Acknowledgement crashes? Trap {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.choose_first = true;
     let receipt: Receipt = Receipt { code: 7 };
     transition main.choose_first {
@@ -49,13 +50,13 @@ machine exercise(main: @mutable Main) reaches Acknowledgement crashes? Trap {
 
     machine consume_first(main: @mutable Main, receipt: Receipt) {
         let code: i32 = Acknowledgement::ack(receipt);
-        main.hits = (1i32) as +Wrapping;
+        main.hits = (1i32) as + |numeric_policy|::Wrapping;
         verify(code == 7);
     }
 
     machine consume_second(main: @mutable Main, receipt: Receipt) {
         let code: i32 = Acknowledgement::ack(receipt);
-        main.hits = (2i32) as +Wrapping;
+        main.hits = (2i32) as + |numeric_policy|::Wrapping;
         verify(false);
     }
 }

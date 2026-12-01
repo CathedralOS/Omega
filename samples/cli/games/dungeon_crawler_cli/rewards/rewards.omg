@@ -1,4 +1,5 @@
 use inventory/items.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data RewardKind [copy] {
     case None;
@@ -9,6 +10,6 @@ data RewardKind [copy] {
 
 data Reward [copy] {
     kind: RewardKind;
-    gold: u32 in Wrapping;
+    gold: u32 in |numeric_policy|::Wrapping;
     item: |items|::ItemKind;
 }

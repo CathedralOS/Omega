@@ -1,11 +1,12 @@
 // Complete intended-invalid control for fixed_limb_bignum: storing the 9th
 // carry limb at index 8 overflows the fixed 8-limb `[u32; 8]` bignum record.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Bignum [copy] {
-    limbs: [u32 in Wrapping; 8];
+    limbs: [u32 in |numeric_policy|::Wrapping; 8];
 }
 
-machine store_overflow_carry(out: @mutable Bignum, carry: u32 in Wrapping) {
+machine store_overflow_carry(out: @mutable Bignum, carry: u32 in |numeric_policy|::Wrapping) {
     out.limbs[8] = carry;
 }
 
@@ -14,5 +15,5 @@ data Main {
 }
 
 machine main(main: @mutable Main) {
-    store_overflow_carry(@mutable main.value, 1 as +Wrapping);
+    store_overflow_carry(@mutable main.value, 1 as + |numeric_policy|::Wrapping);
 }

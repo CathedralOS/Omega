@@ -18,6 +18,7 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 trait Decider {
     machine pick(value: u64) -> u64;
 }
@@ -33,17 +34,17 @@ trait Service<Policy satisfies Decider> { }
 
 HostService satisfies Service<RegistrarDecider> { }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     let picked: u64 = registrar_pick(6);
     transition picked == 6 {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

@@ -2,14 +2,15 @@
 // Place: another state. A successor state receives the product and verifies the arithmetic interval.
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine multiply_other_state(lhs: u64, rhs: u64) -> i32
     requires lhs >= 10u64 && lhs <= 20u64
     requires rhs >= 5u64 && rhs <= 10u64
 {
-    let a: u64 in Saturating = lhs as +Saturating;
-    let b: u64 in Saturating = rhs as +Saturating;
-    let p_sat: u64 in Saturating = a * b;
-    let prod: u64 = p_sat as u64;
+    let a: u64 in |numeric_policy|::Saturating = lhs as + |numeric_policy|::Saturating;
+    let b: u64 in |numeric_policy|::Saturating = rhs as + |numeric_policy|::Saturating;
+    let p_sat: u64 in |numeric_policy|::Saturating = a * b;
+    let prod: u64 = p_sat as - |numeric_policy|::Saturating;
     transition {
         _ -> check_state(prod)
     }

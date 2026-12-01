@@ -1,29 +1,30 @@
 // Expected rejection: signed32 does not exclude the conversion's Trap guard.
 // These crashes-none helpers must exclude their conversion's Trap guard.
 use {omega}/language/core/float_operations.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine signed32(value: f32) -> i32
 requires true
  {
-    let converted: i32 in Trapping = |float_operations|::I32::from_f32(value);
-    converted as -Trapping
+    let converted: i32 in |numeric_policy|::Trapping = |float_operations|::I32::from_f32(value);
+    converted as - |numeric_policy|::Trapping
 }
 machine signed64(value: f64) -> i32
 requires !(value != value || value <= -2147483649.0f64 || value >= 2147483648.0f64)
  {
-    let converted: i32 in Trapping = |float_operations|::I32::from_f64(value);
-    converted as -Trapping
+    let converted: i32 in |numeric_policy|::Trapping = |float_operations|::I32::from_f64(value);
+    converted as - |numeric_policy|::Trapping
 }
 machine unsigned32(value: f32) -> u32
 requires !(value != value || value <= -1.0f32 || value >= 4294967296.0f32)
  {
-    let converted: u32 in Trapping = |float_operations|::U32::from_f32(value);
-    converted as -Trapping
+    let converted: u32 in |numeric_policy|::Trapping = |float_operations|::U32::from_f32(value);
+    converted as - |numeric_policy|::Trapping
 }
 machine unsigned64(value: f64) -> u32
 requires !(value != value || value <= -1.0f64 || value >= 4294967296.0f64)
  {
-    let converted: u32 in Trapping = |float_operations|::U32::from_f64(value);
-    converted as -Trapping
+    let converted: u32 in |numeric_policy|::Trapping = |float_operations|::U32::from_f64(value);
+    converted as - |numeric_policy|::Trapping
 }
 machine main() crashes? Trap {
     transition signed32(42.75f32) == 42i32

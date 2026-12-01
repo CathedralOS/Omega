@@ -1,15 +1,16 @@
 // Expected exit: 0.
 // Repeated subtraction preserves a mathematical decimal-state invariant.
-machine digit(value: u64 in Trapping)
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+machine digit(value: u64 in |numeric_policy|::Trapping)
 requires 48 <= value && value <= 57
 { }
 
-machine decimal(value: u64 in Trapping) -> i32 {
+machine decimal(value: u64 in |numeric_policy|::Trapping) -> i32 {
     transition value <= 999 {
         true -> hundreds(value, 0),
         _ -> 2
     }
-    machine hundreds(rest: u64 in Trapping, count: u64 in Trapping) -> i32
+    machine hundreds(rest: u64 in |numeric_policy|::Trapping, count: u64 in |numeric_policy|::Trapping) -> i32
     requires count <= 9 && embed(rest) + embed(count) * 100 <= 999
     {
         transition rest >= 100 {
@@ -17,17 +18,17 @@ machine decimal(value: u64 in Trapping) -> i32 {
             _ -> hundreds_emit(rest, count)
         }
     }
-    machine hundreds_emit(rest: u64 in Trapping, count: u64 in Trapping) -> i32 {
+    machine hundreds_emit(rest: u64 in |numeric_policy|::Trapping, count: u64 in |numeric_policy|::Trapping) -> i32 {
         transition count == 0 {
             true -> loop(rest, 0),
             _ -> hundreds_digit(rest, 48 + count)
         }
     }
-    machine hundreds_digit(rest: u64 in Trapping, code: u64 in Trapping) -> i32 {
+    machine hundreds_digit(rest: u64 in |numeric_policy|::Trapping, code: u64 in |numeric_policy|::Trapping) -> i32 {
         digit(code);
         transition { _ -> loop(rest, 0) }
     }
-    machine loop(rest: u64 in Trapping, count: u64 in Trapping) -> i32
+    machine loop(rest: u64 in |numeric_policy|::Trapping, count: u64 in |numeric_policy|::Trapping) -> i32
     requires count <= 9 && embed(rest) + embed(count) * 10 <= 99
     {
         transition rest >= 10 {
@@ -35,7 +36,7 @@ machine decimal(value: u64 in Trapping) -> i32 {
             _ -> emit(rest, count)
         }
     }
-    machine emit(rest: u64 in Trapping, count: u64 in Trapping) -> i32 {
+    machine emit(rest: u64 in |numeric_policy|::Trapping, count: u64 in |numeric_policy|::Trapping) -> i32 {
         digit(48 + count);
         digit(48 + rest);
         transition rest == 9 && count == 9 {

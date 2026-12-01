@@ -6,6 +6,7 @@ use {omega}/language/core/reflect/reflect.omg;
 use {system}/console.omg;
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Registers {
     status: u32;
@@ -74,7 +75,7 @@ public data Plain { value: u32; }
 
 machine mixed(seed: u32, plain: @Plain, view: @mutable RegisterStorage in Registers::Placed) -> u64 {
     let status: u32 = delegate_mutable(view);
-    (seed as u64) + (plain.value as u64) + (status as u64)
+    (seed as u64) + (plain.value as - |numeric_policy|::Wrapping) + (status as u64)
 }
 
 machine ordinary_alias(view: @RegisterStorage in Registers::Placed, storage: @mutable Plain) -> u32 {
@@ -229,22 +230,22 @@ machine ram_unit_write() -> u64 {
 
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
-    number(main, ram_capture_only() as u64 +Wrapping);
-    number(main, ram_capture_helper() as u64 +Wrapping);
-    number(main, ram_capture_return() as u64 +Wrapping);
-    number(main, ram_borrow() as u64 +Wrapping);
-    number(main, ram_original_backing() as u64 +Wrapping);
-    number(main, ram_descriptor() as u64 +Wrapping);
-    number(main, ram_indexed() as u64 +Wrapping);
-    number(main, ram_stored_return() as u64 +Wrapping);
-    number(main, ram_stored_access() as u64 +Wrapping);
-    number(main, ram_return_access() as u64 +Wrapping);
-    number(main, ram_forwarded() as u64 +Wrapping);
-    number(main, ram_state_access() as u64 +Wrapping);
-    number(main, ram_unit_write() as u64 +Wrapping);
+    number(main, ram_capture_only() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_capture_helper() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_capture_return() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_borrow() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_original_backing() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_descriptor() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_indexed() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_stored_return() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_stored_access() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_return_access() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_forwarded() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_state_access() as u64 + |numeric_policy|::Wrapping);
+    number(main, ram_unit_write() as u64 + |numeric_policy|::Wrapping);
     |process_exit|::ProcessExit::exit_process(0);
 }
-machine number(main: @mutable Main, value: u64 in Wrapping) reaches |process_authority|::StandardOutput {
+machine number(main: @mutable Main, value: u64 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     |console|::Console::write_byte((((value / 1000) % 10) as i32) + 48);
     |console|::Console::write_byte((((value / 100) % 10) as i32) + 48);
     |console|::Console::write_byte((((value / 10) % 10) as i32) + 48);

@@ -2,6 +2,7 @@
 // Invalid: target bodies compute with lhs 121u64 and rhs 20u64, causing 100u64 - diff to underflow. Place: target_body.
 // Expected diagnostic: may overflow `u64`
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 boundary trait SelectedBodyCheck {
     machine require_tag(tag: u64) reaches none crashes? Trap;
 }
@@ -34,10 +35,10 @@ X86VerifyTarget satisfies SelectedVerifyTarget {
         SelectedBodyCheck::require_tag(17u64);
         let lhs: u64 = 121u64;
         let rhs: u64 = 20u64;
-        let w_lhs: u64 in Wrapping = lhs as +Wrapping;
-        let w_rhs: u64 in Wrapping = rhs as +Wrapping;
-        let diff_wrap: u64 in Wrapping = w_lhs - w_rhs;
-        let diff: u64 = diff_wrap as u64;
+        let w_lhs: u64 in |numeric_policy|::Wrapping = lhs as + |numeric_policy|::Wrapping;
+        let w_rhs: u64 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
+        let diff_wrap: u64 in |numeric_policy|::Wrapping = w_lhs - w_rhs;
+        let diff: u64 = diff_wrap as - |numeric_policy|::Wrapping;
         let headroom: u64 = 100u64 - diff;
         let margin: u64 = diff - 40u64;
         0i32
@@ -51,10 +52,10 @@ ArmVerifyTarget satisfies SelectedVerifyTarget {
         SelectedBodyCheck::require_tag(29u64);
         let lhs: u64 = 121u64;
         let rhs: u64 = 20u64;
-        let w_lhs: u64 in Wrapping = lhs as +Wrapping;
-        let w_rhs: u64 in Wrapping = rhs as +Wrapping;
-        let diff_wrap: u64 in Wrapping = w_lhs - w_rhs;
-        let diff: u64 = diff_wrap as u64;
+        let w_lhs: u64 in |numeric_policy|::Wrapping = lhs as + |numeric_policy|::Wrapping;
+        let w_rhs: u64 in |numeric_policy|::Wrapping = rhs as + |numeric_policy|::Wrapping;
+        let diff_wrap: u64 in |numeric_policy|::Wrapping = w_lhs - w_rhs;
+        let diff: u64 = diff_wrap as - |numeric_policy|::Wrapping;
         let headroom: u64 = 100u64 - diff;
         let margin: u64 = diff - 40u64;
         0i32

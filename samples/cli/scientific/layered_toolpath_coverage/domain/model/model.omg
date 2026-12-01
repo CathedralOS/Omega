@@ -1,22 +1,23 @@
 // Integer unit-cell fabrication model; private storage, no numeric library.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Job {
     mask: [i32; 256];
     covered: [i32; 256];
-    width: i32 in Wrapping;
-    height: i32 in Wrapping;
-    layers: i32 in Wrapping;
-    orientation: i32 in Wrapping;
-    stride: i32 in Wrapping;
-    previous_x: i32 in Wrapping;
-    previous_y: i32 in Wrapping;
-    previous_z: i32 in Wrapping;
-    deposition: i32 in Wrapping;
-    travel: i32 in Wrapping;
-    deposition_segments: i32 in Wrapping;
-    travel_segments: i32 in Wrapping;
-    region: i32 in Wrapping;
-    covered_count: i32 in Wrapping;
-    missed: i32 in Wrapping;
-    waste: i32 in Wrapping;
-    duplicate: i32 in Wrapping;
+    width: i32 in |numeric_policy|::Wrapping;
+    height: i32 in |numeric_policy|::Wrapping;
+    layers: i32 in |numeric_policy|::Wrapping;
+    orientation: i32 in |numeric_policy|::Wrapping;
+    stride: i32 in |numeric_policy|::Wrapping;
+    previous_x: i32 in |numeric_policy|::Wrapping;
+    previous_y: i32 in |numeric_policy|::Wrapping;
+    previous_z: i32 in |numeric_policy|::Wrapping;
+    deposition: i32 in |numeric_policy|::Wrapping;
+    travel: i32 in |numeric_policy|::Wrapping;
+    deposition_segments: i32 in |numeric_policy|::Wrapping;
+    travel_segments: i32 in |numeric_policy|::Wrapping;
+    region: i32 in |numeric_policy|::Wrapping;
+    covered_count: i32 in |numeric_policy|::Wrapping;
+    missed: i32 in |numeric_policy|::Wrapping;
+    waste: i32 in |numeric_policy|::Wrapping;
+    duplicate: i32 in |numeric_policy|::Wrapping;
 }

@@ -10,7 +10,7 @@ fn fixed_width_saturation_preserves_both_integer_bounds() {
 #[test]
 fn saturating_division_requires_a_nonzero_divisor() {
     let (output, report) = program::invoke(
-        "machine quotient(x: i13, y: i13) -> i13 { ((x as +Saturating) / y) as -Saturating }
+        "machine quotient(x: i13, y: i13) -> i13 { (x /| y) }
          machine main() crashes Trap {
              match quotient(4i13, 0i13) == 2i13 { true -> {}, false -> { crash Trap; }, }
          }",

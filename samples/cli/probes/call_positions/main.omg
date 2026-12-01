@@ -14,6 +14,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine twelve() -> i32
 ensures result == 12
 {
@@ -22,8 +23,8 @@ ensures result == 12
 
 data Main {
     total: i32;
-    ticks: u32 in Wrapping;
-    hits: i32 in Wrapping;
+    ticks: u32 in |numeric_policy|::Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine add(main: @mutable Main, left: i32, right: i32) -> i32
@@ -39,8 +40,8 @@ machine tick(main: @mutable Main) -> i32 {
 
 machine exercise(main: @mutable Main) {
     main.total = 0;
-    main.ticks = 0u32 as +Wrapping;
-    main.hits = 0i32 as +Wrapping;
+    main.ticks = 0u32 as + |numeric_policy|::Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     main.total = twelve() * 2;
     let casted: i64 = twelve() as i64;
     let cmp: bool = twelve() == 12;
@@ -55,8 +56,8 @@ machine exercise(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

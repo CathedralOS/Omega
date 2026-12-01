@@ -12,6 +12,7 @@
 
 
 use {omega}/language/core/drop.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Receipt [linear] dropped by drop_receipt { code: i32; }
 machine drop_receipt(receipt: Receipt) { let Receipt { code as _ } = move receipt; }
 
@@ -23,19 +24,19 @@ Settler satisfies Settlement {
     machine settle(prefix: i32, receipt: Receipt, suffix: i32) -> i32 {
         let code: i32 = receipt.code;
         |drop|::drop(receipt);
-        (((prefix as +Wrapping) + (code as +Wrapping)) + (suffix as +Wrapping)) as i32
+        (((prefix as + |numeric_policy|::Wrapping) + (code as + |numeric_policy|::Wrapping)) + (suffix as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
     }
 }
 
 machine forward(prefix: i32, receipt: Receipt, suffix: i32) -> i32 reaches Settlement {
-    ((Settlement::settle(prefix, receipt, suffix) as i32 +Wrapping) + (1 as i32 +Wrapping)) as i32
+    ((Settlement::settle(prefix, receipt, suffix) as i32 + |numeric_policy|::Wrapping) + (1 as i32 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 
 machine direct(receipt: Receipt) -> i32 reaches Settlement {
-    ((Settlement::settle(2, receipt, 3) as i32 +Wrapping) + (1 as i32 +Wrapping)) as i32
+    ((Settlement::settle(2, receipt, 3) as i32 + |numeric_policy|::Wrapping) + (1 as i32 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
     main.hits = 1;

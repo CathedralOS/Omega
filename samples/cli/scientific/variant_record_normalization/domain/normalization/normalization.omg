@@ -1,22 +1,23 @@
 use domain/sequence/sequence.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Variant [copy] {
-    contig: u64 in Wrapping;
-    position: u64 in Wrapping;
-    removed: u64 in Wrapping;
+    contig: u64 in |numeric_policy|::Wrapping;
+    position: u64 in |numeric_policy|::Wrapping;
+    removed: u64 in |numeric_policy|::Wrapping;
     inserted: |sequence|::Sequence;
-    provenance: u64 in Wrapping;
+    provenance: u64 in |numeric_policy|::Wrapping;
 }
 public data Normalization {
     canonical: Variant;
     haplotype: |sequence|::Sequence;
-    cost: u64 in Wrapping;
-    status: u64 in Wrapping;
+    cost: u64 in |numeric_policy|::Wrapping;
+    status: u64 in |numeric_policy|::Wrapping;
 }
 // Validate the declared reference allele before constructing the haplotype.
 // Canonical ordering is (removed+inserted, position, removed). For a fixed
 // haplotype and candidate coordinates, the inserted sequence is uniquely fixed.
-public machine normalize(reference: @|sequence|::Sequence, position: u64 in Wrapping,
+public machine normalize(reference: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
                       removed: @|sequence|::Sequence, inserted: @|sequence|::Sequence, result: @mutable Normalization) {
     result.status = 1;
     transition reference.length <= 8 && position <= reference.length
@@ -25,26 +26,26 @@ public machine normalize(reference: @|sequence|::Sequence, position: u64 in Wrap
         true -> reference_match(reference, position, removed, inserted, result, 0),
         _ -> stop()
     }
-    machine reference_match(reference: @|sequence|::Sequence, position: u64 in Wrapping,
+    machine reference_match(reference: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
                           removed: @|sequence|::Sequence, inserted: @|sequence|::Sequence,
-                          result: @mutable Normalization, index: u64 in Wrapping) {
+                          result: @mutable Normalization, index: u64 in |numeric_policy|::Wrapping) {
         transition index < removed.length {
             true -> base_match(reference, position, removed, inserted, result, index),
             _ -> construct(reference, position, removed, inserted, result)
         }
     }
-    machine base_match(reference: @|sequence|::Sequence, position: u64 in Wrapping,
+    machine base_match(reference: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
                      removed: @|sequence|::Sequence, inserted: @|sequence|::Sequence,
-                     result: @mutable Normalization, index: u64 in Wrapping) {
-        let observed: u64 in Wrapping = |sequence|::sequence_base(reference, position + index);
-        let declared: u64 in Wrapping = |sequence|::sequence_base(removed, index);
+                     result: @mutable Normalization, index: u64 in |numeric_policy|::Wrapping) {
+        let observed: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(reference, position + index);
+        let declared: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(removed, index);
         transition observed == declared {
             true -> reference_match(reference, position, removed, inserted, result, index + 1),
             _ -> mismatch(result)
         }
     }
     machine mismatch(result: @mutable Normalization) { result.status = 2; }
-    machine construct(reference: @|sequence|::Sequence, position: u64 in Wrapping,
+    machine construct(reference: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
                     removed: @|sequence|::Sequence, inserted: @|sequence|::Sequence, result: @mutable Normalization) {
         result.haplotype.length = 0;
         let prefix: bool = |sequence|::copy_range(reference, 0, position, @mutable result.haplotype);
@@ -68,38 +69,38 @@ public machine normalize(reference: @|sequence|::Sequence, position: u64 in Wrap
         result.cost = 25;
         transition { _ -> position_scan(reference, result, 0) }
     }
-    machine position_scan(reference: @|sequence|::Sequence, result: @mutable Normalization, position: u64 in Wrapping) {
+    machine position_scan(reference: @|sequence|::Sequence, result: @mutable Normalization, position: u64 in |numeric_policy|::Wrapping) {
         transition position <= reference.length {
             true -> width_scan(reference, result, position, 0),
             _ -> finished(result)
         }
     }
     machine width_scan(reference: @|sequence|::Sequence, result: @mutable Normalization,
-                     position: u64 in Wrapping, removed: u64 in Wrapping) {
+                     position: u64 in |numeric_policy|::Wrapping, removed: u64 in |numeric_policy|::Wrapping) {
         transition removed <= 4 && position + removed <= reference.length {
             true -> candidate(reference, result, position, removed),
             _ -> position_scan(reference, result, position + 1)
         }
     }
     machine candidate(reference: @|sequence|::Sequence, result: @mutable Normalization,
-                    position: u64 in Wrapping, removed: u64 in Wrapping) {
-        let length: u64 in Wrapping = result.haplotype.length;
-        let inserted: u64 in Wrapping = length + removed - reference.length;
+                    position: u64 in |numeric_policy|::Wrapping, removed: u64 in |numeric_policy|::Wrapping) {
+        let length: u64 in |numeric_policy|::Wrapping = result.haplotype.length;
+        let inserted: u64 in |numeric_policy|::Wrapping = length + removed - reference.length;
         transition length + removed >= reference.length {
             true -> insertion_width(reference, result, position, removed, inserted),
             _ -> width_scan(reference, result, position, removed + 1)
         }
     }
     machine insertion_width(reference: @|sequence|::Sequence, result: @mutable Normalization,
-                          position: u64 in Wrapping, removed: u64 in Wrapping,
-                          inserted: u64 in Wrapping) {
+                          position: u64 in |numeric_policy|::Wrapping, removed: u64 in |numeric_policy|::Wrapping,
+                          inserted: u64 in |numeric_policy|::Wrapping) {
         transition inserted <= 4 && removed + inserted < result.cost {
             true -> test(reference, result, position, removed, inserted),
             _ -> width_scan(reference, result, position, removed + 1)
         }
     }
     machine test(reference: @|sequence|::Sequence, result: @mutable Normalization,
-               position: u64 in Wrapping, removed: u64 in Wrapping, inserted: u64 in Wrapping) {
+               position: u64 in |numeric_policy|::Wrapping, removed: u64 in |numeric_policy|::Wrapping, inserted: u64 in |numeric_policy|::Wrapping) {
         let equivalent: bool = equivalent_edit(reference, @result.haplotype, position, removed, inserted);
         transition equivalent {
             true -> save(reference, result, position, removed, inserted),
@@ -107,7 +108,7 @@ public machine normalize(reference: @|sequence|::Sequence, position: u64 in Wrap
         }
     }
     machine save(reference: @|sequence|::Sequence, result: @mutable Normalization,
-               position: u64 in Wrapping, removed: u64 in Wrapping, inserted: u64 in Wrapping) {
+               position: u64 in |numeric_policy|::Wrapping, removed: u64 in |numeric_policy|::Wrapping, inserted: u64 in |numeric_policy|::Wrapping) {
         result.canonical.position = position;
         result.canonical.removed = removed;
         result.canonical.inserted.length = 0;
@@ -129,36 +130,36 @@ public machine normalize(reference: @|sequence|::Sequence, position: u64 in Wrap
 }
 // Prefix and suffix equality prove the candidate reproduces the exact haplotype.
 machine equivalent_edit(reference: @|sequence|::Sequence, haplotype: @|sequence|::Sequence,
-                         position: u64 in Wrapping, removed: u64 in Wrapping,
-                         inserted: u64 in Wrapping) -> bool {
+                         position: u64 in |numeric_policy|::Wrapping, removed: u64 in |numeric_policy|::Wrapping,
+                         inserted: u64 in |numeric_policy|::Wrapping) -> bool {
     transition { _ -> prefix(reference, haplotype, position, removed, inserted, 0) }
-    machine prefix(reference: @|sequence|::Sequence, haplotype: @|sequence|::Sequence, position: u64 in Wrapping,
-                 removed: u64 in Wrapping, inserted: u64 in Wrapping, index: u64 in Wrapping) -> bool {
+    machine prefix(reference: @|sequence|::Sequence, haplotype: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
+                 removed: u64 in |numeric_policy|::Wrapping, inserted: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping) -> bool {
         transition index < position {
             true -> prefix_item(reference, haplotype, position, removed, inserted, index),
             _ -> suffix(reference, haplotype, position, removed, inserted, 0)
         }
     }
-    machine prefix_item(reference: @|sequence|::Sequence, haplotype: @|sequence|::Sequence, position: u64 in Wrapping,
-                      removed: u64 in Wrapping, inserted: u64 in Wrapping, index: u64 in Wrapping) -> bool {
-        let first: u64 in Wrapping = |sequence|::sequence_base(reference, index);
-        let second: u64 in Wrapping = |sequence|::sequence_base(haplotype, index);
+    machine prefix_item(reference: @|sequence|::Sequence, haplotype: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
+                      removed: u64 in |numeric_policy|::Wrapping, inserted: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping) -> bool {
+        let first: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(reference, index);
+        let second: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(haplotype, index);
         transition first == second {
             true -> prefix(reference, haplotype, position, removed, inserted, index + 1),
             _ -> false
         }
     }
-    machine suffix(reference: @|sequence|::Sequence, haplotype: @|sequence|::Sequence, position: u64 in Wrapping,
-                 removed: u64 in Wrapping, inserted: u64 in Wrapping, index: u64 in Wrapping) -> bool {
+    machine suffix(reference: @|sequence|::Sequence, haplotype: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
+                 removed: u64 in |numeric_policy|::Wrapping, inserted: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping) -> bool {
         transition position + removed + index < reference.length {
             true -> suffix_item(reference, haplotype, position, removed, inserted, index),
             _ -> true
         }
     }
-    machine suffix_item(reference: @|sequence|::Sequence, haplotype: @|sequence|::Sequence, position: u64 in Wrapping,
-                      removed: u64 in Wrapping, inserted: u64 in Wrapping, index: u64 in Wrapping) -> bool {
-        let first: u64 in Wrapping = |sequence|::sequence_base(reference, position + removed + index);
-        let second: u64 in Wrapping = |sequence|::sequence_base(haplotype, position + inserted + index);
+    machine suffix_item(reference: @|sequence|::Sequence, haplotype: @|sequence|::Sequence, position: u64 in |numeric_policy|::Wrapping,
+                      removed: u64 in |numeric_policy|::Wrapping, inserted: u64 in |numeric_policy|::Wrapping, index: u64 in |numeric_policy|::Wrapping) -> bool {
+        let first: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(reference, position + removed + index);
+        let second: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(haplotype, position + inserted + index);
         transition first == second {
             true -> suffix(reference, haplotype, position, removed, inserted, index + 1),
             _ -> false

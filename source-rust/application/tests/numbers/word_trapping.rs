@@ -35,41 +35,41 @@ fn assert_trap_agreement(source: &str) {
 fn partial_width_trapping_operations_agree_natively_and_on_psi() {
     program::assert_silent_return(
         r"
-machine add_u1(a: u1, b: u1) -> u1 crashes Trap { ((a as +Trapping) + b) as -Trapping }
-machine sub_u1(a: u1, b: u1) -> u1 crashes Trap { ((a as +Trapping) - b) as -Trapping }
-machine mul_u1(a: u1, b: u1) -> u1 crashes Trap { ((a as +Trapping) * b) as -Trapping }
-machine div_u1(a: u1, b: u1) -> u1 crashes Trap { ((a as +Trapping) / b) as -Trapping }
-machine rem_u1(a: u1, b: u1) -> u1 crashes Trap { ((a as +Trapping) % b) as -Trapping }
-machine shl_u1(a: u1, c: u1) -> u1 crashes Trap { ((a as +Trapping) << c) as -Trapping }
-machine shr_u1(a: u1, c: u1) -> u1 crashes Trap { ((a as +Trapping) >> c) as -Trapping }
+machine add_u1(a: u1, b: u1) -> u1 crashes Trap { (a +! b) }
+machine sub_u1(a: u1, b: u1) -> u1 crashes Trap { (a -! b) }
+machine mul_u1(a: u1, b: u1) -> u1 crashes Trap { (a *! b) }
+machine div_u1(a: u1, b: u1) -> u1 crashes Trap { (a /! b) }
+machine rem_u1(a: u1, b: u1) -> u1 crashes Trap { (a %! b) }
+machine shl_u1(a: u1, c: u1) -> u1 crashes Trap { (a <<! c) }
+machine shr_u1(a: u1, c: u1) -> u1 crashes Trap { (a >>! c) }
 
-machine add_i1(a: i1, b: i1) -> i1 crashes Trap { ((a as +Trapping) + b) as -Trapping }
-machine sub_i1(a: i1, b: i1) -> i1 crashes Trap { ((a as +Trapping) - b) as -Trapping }
-machine mul_i1(a: i1, b: i1) -> i1 crashes Trap { ((a as +Trapping) * b) as -Trapping }
-machine div_i1(a: i1, b: i1) -> i1 crashes Trap { ((a as +Trapping) / b) as -Trapping }
-machine rem_i1(a: i1, b: i1) -> i1 crashes Trap { ((a as +Trapping) % b) as -Trapping }
-machine shl_i1(a: i1, c: u1) -> i1 crashes Trap { ((a as +Trapping) << c) as -Trapping }
-machine shr_i1(a: i1, c: u1) -> i1 crashes Trap { ((a as +Trapping) >> c) as -Trapping }
+machine add_i1(a: i1, b: i1) -> i1 crashes Trap { (a +! b) }
+machine sub_i1(a: i1, b: i1) -> i1 crashes Trap { (a -! b) }
+machine mul_i1(a: i1, b: i1) -> i1 crashes Trap { (a *! b) }
+machine div_i1(a: i1, b: i1) -> i1 crashes Trap { (a /! b) }
+machine rem_i1(a: i1, b: i1) -> i1 crashes Trap { (a %! b) }
+machine shl_i1(a: i1, c: u1) -> i1 crashes Trap { (a <<! c) }
+machine shr_i1(a: i1, c: u1) -> i1 crashes Trap { (a >>! c) }
 
-machine add_u13(a: u13, b: u13) -> u13 crashes Trap { ((a as +Trapping) + b) as -Trapping }
-machine sub_u13(a: u13, b: u13) -> u13 crashes Trap { ((a as +Trapping) - b) as -Trapping }
-machine mul_u13(a: u13, b: u13) -> u13 crashes Trap { ((a as +Trapping) * b) as -Trapping }
-machine div_u13(a: u13, b: u13) -> u13 crashes Trap { ((a as +Trapping) / b) as -Trapping }
-machine rem_u13(a: u13, b: u13) -> u13 crashes Trap { ((a as +Trapping) % b) as -Trapping }
-machine shl_u13(a: u13, c: u13) -> u13 crashes Trap { ((a as +Trapping) << c) as -Trapping }
-machine shl_u13_signed_count(a: u13, c: i13) -> u13 crashes Trap { ((a as +Trapping) << c) as -Trapping }
-machine shr_u13(a: u13, c: u13) -> u13 crashes Trap { ((a as +Trapping) >> c) as -Trapping }
+machine add_u13(a: u13, b: u13) -> u13 crashes Trap { (a +! b) }
+machine sub_u13(a: u13, b: u13) -> u13 crashes Trap { (a -! b) }
+machine mul_u13(a: u13, b: u13) -> u13 crashes Trap { (a *! b) }
+machine div_u13(a: u13, b: u13) -> u13 crashes Trap { (a /! b) }
+machine rem_u13(a: u13, b: u13) -> u13 crashes Trap { (a %! b) }
+machine shl_u13(a: u13, c: u13) -> u13 crashes Trap { (a <<! c) }
+machine shl_u13_signed_count(a: u13, c: i13) -> u13 crashes Trap { (a <<! c) }
+machine shr_u13(a: u13, c: u13) -> u13 crashes Trap { (a >>! c) }
 
-machine add_i13(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) + b) as -Trapping }
-machine sub_i13(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) - b) as -Trapping }
-machine mul_i13(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) * b) as -Trapping }
-machine div_i13(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) / b) as -Trapping }
-machine rem_i13(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) % b) as -Trapping }
-machine shl_i13(a: i13, c: u13) -> i13 crashes Trap { ((a as +Trapping) << c) as -Trapping }
-machine shr_i13(a: i13, c: i13) -> i13 crashes Trap { ((a as +Trapping) >> c) as -Trapping }
+machine add_i13(a: i13, b: i13) -> i13 crashes Trap { (a +! b) }
+machine sub_i13(a: i13, b: i13) -> i13 crashes Trap { (a -! b) }
+machine mul_i13(a: i13, b: i13) -> i13 crashes Trap { (a *! b) }
+machine div_i13(a: i13, b: i13) -> i13 crashes Trap { (a /! b) }
+machine rem_i13(a: i13, b: i13) -> i13 crashes Trap { (a %! b) }
+machine shl_i13(a: i13, c: u13) -> i13 crashes Trap { (a <<! c) }
+machine shr_i13(a: i13, c: i13) -> i13 crashes Trap { (a >>! c) }
 
-machine add_u63(a: u63, b: u63) -> u63 crashes Trap { ((a as +Trapping) + b) as -Trapping }
-machine sub_i63(a: i63, b: i63) -> i63 crashes Trap { ((a as +Trapping) - b) as -Trapping }
+machine add_u63(a: u63, b: u63) -> u63 crashes Trap { (a +! b) }
+machine sub_i63(a: i63, b: i63) -> i63 crashes Trap { (a -! b) }
 
 machine main() crashes Trap {
     let ok_u1: bool = add_u1(0u1, 1u1) == 1u1
@@ -121,49 +121,49 @@ machine main() crashes Trap {
 fn partial_width_trapping_overflows_and_invalid_inputs_crash_natively_and_on_psi() {
     let cases = [
         // u13 add overflow (8191 + 1)
-        "machine f(a: u13, b: u13) -> u13 crashes Trap { ((a as +Trapping) + b) as -Trapping }
+        "machine f(a: u13, b: u13) -> u13 crashes Trap { (a +! b) }
          machine main() crashes Trap { let _x: u13 = f(8191u13, 1u13); }",
         // u13 sub underflow (0 - 1)
-        "machine f(a: u13, b: u13) -> u13 crashes Trap { ((a as +Trapping) - b) as -Trapping }
+        "machine f(a: u13, b: u13) -> u13 crashes Trap { (a -! b) }
          machine main() crashes Trap { let _x: u13 = f(0u13, 1u13); }",
         // u13 mul overflow (128 * 64 = 8192)
-        "machine f(a: u13, b: u13) -> u13 crashes Trap { ((a as +Trapping) * b) as -Trapping }
+        "machine f(a: u13, b: u13) -> u13 crashes Trap { (a *! b) }
          machine main() crashes Trap { let _x: u13 = f(128u13, 64u13); }",
         // i13 add overflow (4095 + 1)
-        "machine f(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) + b) as -Trapping }
+        "machine f(a: i13, b: i13) -> i13 crashes Trap { (a +! b) }
          machine main() crashes Trap { let _x: i13 = f(4095i13, 1i13); }",
         // i13 sub underflow (-4096 - 1)
-        "machine f(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) - b) as -Trapping }
+        "machine f(a: i13, b: i13) -> i13 crashes Trap { (a -! b) }
          machine main() crashes Trap { let _x: i13 = f(-4096i13, 1i13); }",
         // i13 MIN / -1
-        "machine f(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) / b) as -Trapping }
+        "machine f(a: i13, b: i13) -> i13 crashes Trap { (a /! b) }
          machine main() crashes Trap { let _x: i13 = f(-4096i13, -1i13); }",
         // i13 MIN % -1
-        "machine f(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) % b) as -Trapping }
+        "machine f(a: i13, b: i13) -> i13 crashes Trap { (a %! b) }
          machine main() crashes Trap { let _x: i13 = f(-4096i13, -1i13); }",
         // u13 shift count >= width
-        "machine f(a: u13, c: u13) -> u13 crashes Trap { ((a as +Trapping) << c) as -Trapping }
+        "machine f(a: u13, c: u13) -> u13 crashes Trap { (a <<! c) }
          machine main() crashes Trap { let _x: u13 = f(1u13, 13u13); }",
         // u13 negative signed shift count
-        "machine f(a: u13, c: i13) -> u13 crashes Trap { ((a as +Trapping) >> c) as -Trapping }
+        "machine f(a: u13, c: i13) -> u13 crashes Trap { (a >>! c) }
          machine main() crashes Trap { let _x: u13 = f(1u13, -1i13); }",
         // u13 shift left overflow (4096 << 1 = 8192)
-        "machine f(a: u13, c: u13) -> u13 crashes Trap { ((a as +Trapping) << c) as -Trapping }
+        "machine f(a: u13, c: u13) -> u13 crashes Trap { (a <<! c) }
          machine main() crashes Trap { let _x: u13 = f(4096u13, 1u13); }",
         // i13 shift left overflow (-4096 << 1 = -8192)
-        "machine f(a: i13, c: u13) -> i13 crashes Trap { ((a as +Trapping) << c) as -Trapping }
+        "machine f(a: i13, c: u13) -> i13 crashes Trap { (a <<! c) }
          machine main() crashes Trap { let _x: i13 = f(-4096i13, 1u13); }",
         // i1 add underflow (-1 + -1)
-        "machine f(a: i1, b: i1) -> i1 crashes Trap { ((a as +Trapping) + b) as -Trapping }
+        "machine f(a: i1, b: i1) -> i1 crashes Trap { (a +! b) }
          machine main() crashes Trap { let _x: i1 = f(-1i1, -1i1); }",
         // i1 MIN / -1 (-1 / -1)
-        "machine f(a: i1, b: i1) -> i1 crashes Trap { ((a as +Trapping) / b) as -Trapping }
+        "machine f(a: i1, b: i1) -> i1 crashes Trap { (a /! b) }
          machine main() crashes Trap { let _x: i1 = f(-1i1, -1i1); }",
         // u63 add overflow
-        "machine f(a: u63, b: u63) -> u63 crashes Trap { ((a as +Trapping) + b) as -Trapping }
+        "machine f(a: u63, b: u63) -> u63 crashes Trap { (a +! b) }
          machine main() crashes Trap { let _x: u63 = f(9223372036854775807u63, 1u63); }",
         // i63 sub underflow
-        "machine f(a: i63, b: i63) -> i63 crashes Trap { ((a as +Trapping) - b) as -Trapping }
+        "machine f(a: i63, b: i63) -> i63 crashes Trap { (a -! b) }
          machine main() crashes Trap { let _x: i63 = f(-4611686018427387904i63, 1i63); }",
     ];
     for case in cases {
@@ -174,9 +174,9 @@ fn partial_width_trapping_overflows_and_invalid_inputs_crash_natively_and_on_psi
 #[test]
 fn partial_width_trapping_builds_natively_for_all_hosted_targets() {
     let source = r"
-machine add_u13(a: u13, b: u13) -> u13 crashes Trap { ((a as +Trapping) + b) as -Trapping }
-machine rem_i13(a: i13, b: i13) -> i13 crashes Trap { ((a as +Trapping) % b) as -Trapping }
-machine shl_u13(a: u13, c: i13) -> u13 crashes Trap { ((a as +Trapping) << c) as -Trapping }
+machine add_u13(a: u13, b: u13) -> u13 crashes Trap { (a +! b) }
+machine rem_i13(a: i13, b: i13) -> i13 crashes Trap { (a %! b) }
+machine shl_u13(a: u13, c: i13) -> u13 crashes Trap { (a <<! c) }
 machine main() crashes Trap {
     match add_u13(4000u13, 100u13) == 4100u13
         && rem_i13(-4096i13, 3i13) == -1i13

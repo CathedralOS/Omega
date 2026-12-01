@@ -1,10 +1,11 @@
 // An arm-bound record member moves to a state parameter, and a nested leaf of
 // it loans onward as `@inner.leaf` to another state parameter.
-data Leaf [copy] { v: i32 in Wrapping; }
-data Inner [copy] { leaf: Leaf; other: i32 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Leaf [copy] { v: i32 in |numeric_policy|::Wrapping; }
+data Inner [copy] { leaf: Leaf; other: i32 in |numeric_policy|::Wrapping; }
 data Shape {
     case Point;
-    case Line(inner: Inner, tag: i32 in Wrapping);
+    case Line(inner: Inner, tag: i32 in |numeric_policy|::Wrapping);
 }
 data Main { shape: Shape; }
 machine exercise(main: @mutable Main) {

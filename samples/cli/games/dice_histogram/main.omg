@@ -3,6 +3,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A dice-roll frequency chart -- a data-analytics output: roll 60 dice from the xorshift32
 // PRNG, tally how often each face 1..6 comes up, and render the distribution as a labeled
 // bar chart. Distinct from samples/histogram (which only counts and exits a number) and
@@ -18,32 +19,32 @@ domain [u8; 24]::Ascii
 requires
     |bytes|::ascii_only(@self[..]);
 data Main {
-    counts: [i32 in Wrapping; 6];
+    counts: [i32 in |numeric_policy|::Wrapping; 6];
     line: [u8; 24] in Ascii;
-    st: u32 in Wrapping;   // xorshift state
-    sc: u32 in Wrapping;
-    n: i32 in Wrapping;    // roll index
-    v: i32 in Wrapping;    // face 0..5
+    st: u32 in |numeric_policy|::Wrapping;   // xorshift state
+    sc: u32 in |numeric_policy|::Wrapping;
+    n: i32 in |numeric_policy|::Wrapping;    // roll index
+    v: i32 in |numeric_policy|::Wrapping;    // face 0..5
     // render
-    val: i32 in Wrapping;  // face 0..5 being drawn
-    cnt: i32 in Wrapping;
-    k: i32 in Wrapping;
-    bo: i32 in Wrapping;   // bar offset
+    val: i32 in |numeric_policy|::Wrapping;  // face 0..5 being drawn
+    cnt: i32 in |numeric_policy|::Wrapping;
+    k: i32 in |numeric_policy|::Wrapping;
+    bo: i32 in |numeric_policy|::Wrapping;   // bar offset
     lab: u8;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("dice_histogram: 60 xorshift32 dice rolls tallied into a labeled bar chart");
-    main.counts[0] = 0i32 as +Wrapping;
-    main.counts[1] = 0i32 as +Wrapping;
-    main.counts[2] = 0i32 as +Wrapping;
-    main.counts[3] = 0i32 as +Wrapping;
-    main.counts[4] = 0i32 as +Wrapping;
-    main.counts[5] = 0i32 as +Wrapping;
+    main.counts[0] = 0i32 as + |numeric_policy|::Wrapping;
+    main.counts[1] = 0i32 as + |numeric_policy|::Wrapping;
+    main.counts[2] = 0i32 as + |numeric_policy|::Wrapping;
+    main.counts[3] = 0i32 as + |numeric_policy|::Wrapping;
+    main.counts[4] = 0i32 as + |numeric_policy|::Wrapping;
+    main.counts[5] = 0i32 as + |numeric_policy|::Wrapping;
     main.line = "                        " as +Ascii;
-    main.st = 1 as +Wrapping;
-    main.n = 0 as +Wrapping;
+    main.st = 1 as + |numeric_policy|::Wrapping;
+    main.n = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? roll_loop(main) }
 
     // --- roll 60 dice, tally each face ---
@@ -57,20 +58,20 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.st = main.st ^ main.sc;
         main.sc = main.st << 5;
         main.st = main.st ^ main.sc;
-        main.v = (main.st % 6) as -Wrapping as i32 +Wrapping;
+        main.v = (main.st % 6) as - |numeric_policy|::Wrapping as i32 + |numeric_policy|::Wrapping;
         transition main.v >= 0 && main.v < 6 { true -> blocks? tally(main), _ -> blocks? bad(main) }
     }
     machine tally(main: @mutable Main) blocks? {
         // Read-modify-write straight into the runtime-indexed element (`counts[v] += 1`).
         // The face `v` is proven `>= 0 && < 6` by the guard that reaches this state.
-        main.counts[main.v as -Wrapping] = main.counts[main.v as -Wrapping] + 1;
+        main.counts[main.v as - |numeric_policy|::Wrapping] = main.counts[main.v as - |numeric_policy|::Wrapping] + 1;
         main.n = main.n + 1;
         transition { _ -> blocks? roll_loop(main) }
     }
 
     // --- render the bar chart, one row per face ---
     machine draw_init(main: @mutable Main) blocks? {
-        main.val = 0 as +Wrapping;
+        main.val = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? draw_loop(main) }
     }
     machine draw_loop(main: @mutable Main) blocks? {
@@ -78,7 +79,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine draw_row(main: @mutable Main) blocks? {
         // clear, then label "v: " at the start
-        main.lab = |numeric_conversion|::narrow_i32_to_u8_trapping((main.val + 49) as -Wrapping); // '1'..'6'
+        main.lab = |numeric_conversion|::narrow_i32_to_u8_trapping((main.val + 49) as - |numeric_policy|::Wrapping); // '1'..'6'
         transition main.lab < 0x80 && main.val >= 0 && main.val < 6 {
             true -> blocks? draw_row_label(main),
             _ -> blocks? bad(main)
@@ -88,8 +89,8 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.line = "                        " as +Ascii;
         (@mutable main.line as -Ascii)[0] = main.lab;
         (@mutable main.line as -Ascii)[1] = 58; // ':'
-        main.cnt = main.counts[main.val as -Wrapping];
-        main.k = 0 as +Wrapping;
+        main.cnt = main.counts[main.val as - |numeric_policy|::Wrapping];
+        main.k = 0 as + |numeric_policy|::Wrapping;
         transition { _ -> blocks? bar_loop(main) }
     }
     machine bar_loop(main: @mutable Main) blocks? {
@@ -100,7 +101,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition main.bo >= 0 && main.bo < 24 { true -> blocks? bar_write(main), _ -> blocks? emit_row(main) }
     }
     machine bar_write(main: @mutable Main) blocks? {
-        (@mutable main.line as -Ascii)[main.bo as -Wrapping] = 35; // '#'
+        (@mutable main.line as -Ascii)[main.bo as - |numeric_policy|::Wrapping] = 35; // '#'
         main.k = main.k + 1;
         transition { _ -> blocks? bar_loop(main) }
     }

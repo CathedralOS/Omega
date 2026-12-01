@@ -2,6 +2,7 @@ use rooms/map.omg;
 use rooms/room_lookup.omg;
 use rooms/rooms.omg;
 use {system}/calling.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data CommandParser {
     lookup: |room_lookup|::RoomLookup;
@@ -75,7 +76,7 @@ machine find_exit(
     let exits: @[|rooms|::Exit] = @room.exits[..];
 
     transition room.exit_count > 0 {
-        true -> find_exit_at(command_parser, exits, room.exit_count, command, 0u64 as +Wrapping),
+        true -> find_exit_at(command_parser, exits, room.exit_count, command, 0u64 as + |numeric_policy|::Wrapping),
         false -> invalid_navigation(command_parser)
     }
 }
@@ -83,9 +84,9 @@ machine find_exit(
 machine find_exit_at(
     command_parser: @mutable CommandParser,
     exits: @[|rooms|::Exit],
-    exit_count: u64 in Wrapping,
+    exit_count: u64 in |numeric_policy|::Wrapping,
     command: @[u8] in |calling|::Utf8,
-    index: u64 in Wrapping
+    index: u64 in |numeric_policy|::Wrapping
     ) -> |map|::Navigation {
     transition index < exits.length {
         true -> inspect_exit(command_parser, exits, exit_count, command, index),
@@ -96,16 +97,16 @@ machine find_exit_at(
     machine inspect_exit(
         command_parser: @mutable CommandParser,
         exits: @[|rooms|::Exit],
-        exit_count: u64 in Wrapping,
+        exit_count: u64 in |numeric_policy|::Wrapping,
         command: @[u8] in |calling|::Utf8,
-        index: u64 in Wrapping
+        index: u64 in |numeric_policy|::Wrapping
     ) -> |map|::Navigation {
-        let found: bool = direction_matches(exits[index as -Wrapping].direction, command);
-        let next_index: u64 in Wrapping = index + 1;
+        let found: bool = direction_matches(exits[index as - |numeric_policy|::Wrapping].direction, command);
+        let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
         let has_next: bool = next_index < exit_count && next_index < exits.length;
 
         transition {
-            found -> navigation(|map|::NavigationChoice::Move, exits[index as -Wrapping].destination),
+            found -> navigation(|map|::NavigationChoice::Move, exits[index as - |numeric_policy|::Wrapping].destination),
             has_next -> find_exit_at(command_parser, exits, exit_count, command, next_index),
             _ -> invalid_navigation(command_parser)
         }

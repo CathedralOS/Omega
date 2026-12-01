@@ -9,6 +9,7 @@
 // The run also shows that a refusal does not stick: the next valid digest
 // clears `bad`.
 use {omega}/language/core/sha256/sha256.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 machine fill_a(state: @mutable |sha256|::Sha256) {
     transition { _ -> step(state, 0u64, 8192u64) }
@@ -59,7 +60,7 @@ machine abc_digest(state: @mutable |sha256|::Sha256) -> bool {
     state.msg[0] = 97;
     state.msg[1] = 98;
     state.msg[2] = 99;
-    state.msg_n = 3u64 as u64 +Wrapping;
+    state.msg_n = 3u64 as u64 + |numeric_policy|::Wrapping;
     |sha256|::digest(state);
     !state.bad && matches(@state.out32, @expected)
 }
@@ -70,7 +71,7 @@ machine full_capacity_digest(state: @mutable |sha256|::Sha256) -> bool {
         226, 67, 153, 214, 235, 164, 255, 98, 241, 48, 19, 201, 237, 48, 239, 135
     ];
     fill_a(state);
-    state.msg_n = 8192u64 as u64 +Wrapping;
+    state.msg_n = 8192u64 as u64 + |numeric_policy|::Wrapping;
     |sha256|::digest(state);
     !state.bad && matches(@state.out32, @expected)
 }
@@ -81,7 +82,7 @@ machine over_capacity_refused(state: @mutable |sha256|::Sha256, length: u64) -> 
         0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
     ];
     fill_a(state);
-    state.msg_n = length as +Wrapping;
+    state.msg_n = length as + |numeric_policy|::Wrapping;
     |sha256|::digest(state);
     state.bad && matches(@state.out32, @zeros)
 }

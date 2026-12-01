@@ -2,21 +2,22 @@
 // Input validation establishes [0,100]; the scanner selects one of three
 // positive-width intervals and never extrapolates. Products fit signed i32:
 // the largest response delta is 50000 and the largest stimulus delta is 50.
-public data Knot [copy] { stimulus: i32 in Wrapping; response: i32 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public data Knot [copy] { stimulus: i32 in |numeric_policy|::Wrapping; response: i32 in |numeric_policy|::Wrapping; }
 public data Calibration { forward: [Knot; 4]; reverse: [Knot; 4]; }
 machine knot(stimulus: i32, response: i32) -> Knot {
-    Knot { stimulus: stimulus as +Wrapping, response: response as +Wrapping }
+    Knot { stimulus: stimulus as + |numeric_policy|::Wrapping, response: response as + |numeric_policy|::Wrapping }
 }
 public machine initialize(table: @mutable Calibration) {
     table.forward = [knot(0, 0), knot(20, 18000), knot(50, 55000), knot(100, 105000)];
     table.reverse = [knot(0, 4000), knot(20, 25000), knot(50, 60000), knot(100, 105000)];
 }
-public machine interpolate(points: @[Knot], stimulus: i32 in Wrapping) -> i32 in Wrapping {
+public machine interpolate(points: @[Knot], stimulus: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
     transition points.length >= 2 {
         true -> interval(points, stimulus),
-        false -> (-1 as i32 +Wrapping)
+        false -> (-1 as i32 + |numeric_policy|::Wrapping)
     }
-    machine interval(points: @[Knot], stimulus: i32 in Wrapping) -> i32 in Wrapping
+    machine interval(points: @[Knot], stimulus: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
     requires points.length >= 2 {
         let left: Knot = points[0];
         let right: Knot = points[1];
@@ -25,21 +26,21 @@ public machine interpolate(points: @[Knot], stimulus: i32 in Wrapping) -> i32 in
             false -> scan(points[1..], stimulus)
         }
     }
-    machine width(left: Knot, right: Knot, stimulus: i32 in Wrapping) -> i32 in Wrapping {
-        let denominator: i32 in Wrapping = right.stimulus - left.stimulus;
+    machine width(left: Knot, right: Knot, stimulus: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
+        let denominator: i32 in |numeric_policy|::Wrapping = right.stimulus - left.stimulus;
         transition denominator > 0 {
             true -> evaluate(left, right, stimulus, denominator),
-            false -> (-1 as i32 +Wrapping)
+            false -> (-1 as i32 + |numeric_policy|::Wrapping)
         }
     }
-    machine evaluate(left: Knot, right: Knot, stimulus: i32 in Wrapping, denominator: i32 in Wrapping) -> i32 in Wrapping
+    machine evaluate(left: Knot, right: Knot, stimulus: i32 in |numeric_policy|::Wrapping, denominator: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
     requires denominator > 0 {
         left.response + (stimulus - left.stimulus) * (right.response - left.response) / denominator
     }
-    machine scan(points: @[Knot], stimulus: i32 in Wrapping) -> i32 in Wrapping {
+    machine scan(points: @[Knot], stimulus: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
         transition points.length >= 2 {
             true -> interval(points, stimulus),
-            false -> (-1 as i32 +Wrapping)
+            false -> (-1 as i32 + |numeric_policy|::Wrapping)
         }
     }
 }

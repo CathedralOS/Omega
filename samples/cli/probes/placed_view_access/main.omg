@@ -1,6 +1,7 @@
 use {omega}/language/core/access/access.omg;
 use {omega}/language/core/layout.omg;
 use {omega}/language/core/reflect/reflect.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Registers { status: u32; transmit: u8; }
 public domain Registers::Placed access RegisterAccess;
@@ -31,7 +32,7 @@ machine inspect(view: @mutable RegisterStorage in Registers::Placed) -> u32 {
     |layout|::write::<|layout|::Accessor<u8>, u8>(@mutable view.transmit, 9u8);
     |layout|::read::<|layout|::Accessor<u32>, u32>(@view.status)
 }
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     main.hits = main.hits + 1;
 }

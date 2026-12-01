@@ -3,6 +3,7 @@ use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/clock.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A 2D ball bouncing in a box under GRAVITY, animated in place -- the first physics
 // SIMULATION (a continuous state integrated over time), as opposed to the
 // static-per-frame fractals. Each frame homes the cursor (\x1b[H), redraws a 24x12
@@ -147,10 +148,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
     machine recompute(main: @mutable Main) blocks? {
         // Named saturating conversions truncate the float positions; the policy
         // then erases.
-        let column: i32 in Saturating = |float_operations|::I32::from_f64(main.bx);
-        let row: i32 in Saturating = |float_operations|::I32::from_f64(main.by);
-        main.ball_x = column as i32;
-        main.ball_y = row as i32;
+        let column: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(main.bx);
+        let row: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(main.by);
+        main.ball_x = column as - |numeric_policy|::Saturating;
+        main.ball_y = row as - |numeric_policy|::Saturating;
         blocks? |clock|::Clock::sleep(40);
         transition main.frame < 70 { true -> blocks? frame_bump(main), _ -> blocks? frame_loop(main) }
     }

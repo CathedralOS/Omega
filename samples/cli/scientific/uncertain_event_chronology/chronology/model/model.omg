@@ -1,5 +1,6 @@
 // Private finite scientific model: three quantized timestamps, inclusive bounds,
 // and destination >= source + lag. No continuous-time inference is claimed.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Chronology {
     lower: [i32; 3];
     upper: [i32; 3];
@@ -9,7 +10,7 @@ public data Chronology {
     enabled: [i32; 4];
 }
 public data Reconciliation {
-    count: i32 in Wrapping;
+    count: i32 in |numeric_policy|::Wrapping;
     lower: [i32; 3];
     upper: [i32; 3];
 }

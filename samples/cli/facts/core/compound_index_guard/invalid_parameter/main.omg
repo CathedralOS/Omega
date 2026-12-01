@@ -1,12 +1,13 @@
 // The live fact 0 <= b * 20 + a < 200 permits storing 7 at grid[b * 20 + a].
 // Expected exit: 0
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main {
-    hits: i32 in Wrapping;
-    a: i32 in Wrapping;
-    b: i32 in Wrapping;
-    grid: [i32; 200] in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
+    a: i32 in |numeric_policy|::Wrapping;
+    b: i32 in |numeric_policy|::Wrapping;
+    grid: [i32; 200] in |numeric_policy|::Wrapping;
 }
-machine store(main: @mutable Main, a: i32 in Wrapping, b: i32 in Wrapping)
+machine store(main: @mutable Main, a: i32 in |numeric_policy|::Wrapping, b: i32 in |numeric_policy|::Wrapping)
 requires b * 20 + a >= 0
 {
     main.grid[b * 20 + a] = 7;
@@ -25,8 +26,8 @@ machine guarded_store(main: @mutable Main) crashes? Trap {
         _ -> done(main)
     }
     machine put(main: @mutable Main) {
-        let a: i32 in Wrapping = main.a;
-        let b: i32 in Wrapping = main.b;
+        let a: i32 in |numeric_policy|::Wrapping = main.a;
+        let b: i32 in |numeric_policy|::Wrapping = main.b;
         store(main, a, b);
         main.hits = 1;
         transition main.hits == 1 && main.grid[75] == 7 {

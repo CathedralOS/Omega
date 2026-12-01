@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Token interpreter: a small state machine that mixes equality guards,
 // range guards (> N), and case-payload guards in the same transitions.
 //
@@ -31,13 +32,13 @@ use {system}/console.omg;
 
 
 data Token {
-    case Literal(value: i32 in Saturating);
+    case Literal(value: i32 in |numeric_policy|::Saturating);
     case Add;
-    case Clamp(max: i32 in Saturating);
+    case Clamp(max: i32 in |numeric_policy|::Saturating);
 }
 
 data Interp [copy] {
-    acc: i32 in Saturating;
+    acc: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -56,7 +57,7 @@ machine exec(main: @mutable Main, tok: Token) {
     }
 
     // Literal: add value to accumulator.
-    machine do_literal(main: @mutable Main, value: i32 in Saturating) {
+    machine do_literal(main: @mutable Main, value: i32 in |numeric_policy|::Saturating) {
         main.interp.acc = main.interp.acc + value;
     }
 
@@ -75,26 +76,26 @@ machine exec(main: @mutable Main, tok: Token) {
 
     // Clamp: cap accumulator at max.
     // Uses an equality guard (exact match path) AND a range guard (over path).
-    machine do_clamp(main: @mutable Main, max: i32 in Saturating) {
+    machine do_clamp(main: @mutable Main, max: i32 in |numeric_policy|::Saturating) {
         transition main.interp.acc == max {
             true -> clamp_exact(main, max),
             _ -> check_over(main, max)
         }
     }
 
-    machine clamp_exact(main: @mutable Main, max: i32 in Saturating) {
+    machine clamp_exact(main: @mutable Main, max: i32 in |numeric_policy|::Saturating) {
         // Already at the max; no change needed.
         main.interp.acc = max;
     }
 
-    machine check_over(main: @mutable Main, max: i32 in Saturating) {
+    machine check_over(main: @mutable Main, max: i32 in |numeric_policy|::Saturating) {
         transition main.interp.acc > max {
             true -> apply_clamp(main, max),
             _ -> done()
         }
     }
 
-    machine apply_clamp(main: @mutable Main, max: i32 in Saturating) {
+    machine apply_clamp(main: @mutable Main, max: i32 in |numeric_policy|::Saturating) {
         main.interp.acc = max;
     }
 
@@ -106,12 +107,12 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     // Scripted token sequence:
     // Literal(10) -> acc=10; Add -> acc=20; Literal(5) -> acc=25;
     // Clamp(30) -> acc=25 (no clamp); Add -> acc=50; Literal(20) -> acc=70.
-    exec(main, Token::Literal { value: 10i32 as +Saturating });
+    exec(main, Token::Literal { value: 10i32 as + |numeric_policy|::Saturating });
     exec(main, Token::Add);
-    exec(main, Token::Literal { value: 5i32 as +Saturating });
-    exec(main, Token::Clamp { max: 30i32 as +Saturating });
+    exec(main, Token::Literal { value: 5i32 as + |numeric_policy|::Saturating });
+    exec(main, Token::Clamp { max: 30i32 as + |numeric_policy|::Saturating });
     exec(main, Token::Add);
-    exec(main, Token::Literal { value: 20i32 as +Saturating });
+    exec(main, Token::Literal { value: 20i32 as + |numeric_policy|::Saturating });
 
     transition main.interp.acc == 70 {
         true -> blocks? good(main),

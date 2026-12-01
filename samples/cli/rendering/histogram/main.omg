@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 4.
 // Histogram: tally how many samples fall in each of four categories, then report
 // the count for category 2. A real counting computation -- the kind that was
@@ -24,18 +25,18 @@ data Main {
     samples: [u64; 8];
     // Wrapping DECLARED: the tallies accumulate values read back OUT of the
     // histogram array, and array elements carry no range facts yet.
-    histogram: [i32 in Wrapping; 4];
+    histogram: [i32 in |numeric_policy|::Wrapping; 4];
     k: u64;
     v: u64;
-    result: i32 in Wrapping;
+    result: i32 in |numeric_policy|::Wrapping;
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("histogram: counting value frequencies into a fixed-bucket array");
-    main.histogram[0] = 0 as +Wrapping;
-    main.histogram[1] = 0 as +Wrapping;
-    main.histogram[2] = 0 as +Wrapping;
-    main.histogram[3] = 0 as +Wrapping;
+    main.histogram[0] = 0 as + |numeric_policy|::Wrapping;
+    main.histogram[1] = 0 as + |numeric_policy|::Wrapping;
+    main.histogram[2] = 0 as + |numeric_policy|::Wrapping;
+    main.histogram[3] = 0 as + |numeric_policy|::Wrapping;
 
     main.samples[0] = 2;
     main.samples[1] = 0;
@@ -94,7 +95,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("result: the count for category 2, 4 for this dataset (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.result as i32);
+        |process_exit|::ProcessExit::exit_process(main.result as - |numeric_policy|::Wrapping);
     }
 }
 

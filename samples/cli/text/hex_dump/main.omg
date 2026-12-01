@@ -2,6 +2,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Hex dump -- renders a fixed 16-byte record as one canonical dump line:
 // offset, sixteen lowercase hex pairs, then an ASCII gutter that maps every
 // byte outside 32..126 to '.'. Bytes are streamed through Console::write_byte
@@ -23,11 +24,11 @@ data Main {
     data: [u8; 16] in Utf8;
     // Counters are `in Wrapping`: increments are defined arithmetic; the index
     // uses stay bounded by the `i < 16` loop guards.
-    i: i32 in Wrapping;
+    i: i32 in |numeric_policy|::Wrapping;
     b: u8;
-    bw: u32 in Wrapping;
-    hi: u32 in Wrapping;
-    lo: u32 in Wrapping;
+    bw: u32 in |numeric_policy|::Wrapping;
+    hi: u32 in |numeric_policy|::Wrapping;
+    lo: u32 in |numeric_policy|::Wrapping;
     chi: i32;
     pause: [u8; 256];
 }
@@ -52,7 +53,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine read_byte(main: @mutable Main) blocks? {
         main.b = main.data[main.i];
-        main.bw = |numeric_conversion|::widen_u8_to_u32(main.b) as u32 +Wrapping;
+        main.bw = |numeric_conversion|::widen_u8_to_u32(main.b) as u32 + |numeric_policy|::Wrapping;
         main.hi = main.bw / 16;
         main.lo = main.bw - (main.hi * 16);
         transition {
@@ -135,7 +136,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     machine read_glyph(main: @mutable Main) {
         main.b = main.data[main.i];
-        main.bw = |numeric_conversion|::widen_u8_to_u32(main.b) as u32 +Wrapping;
+        main.bw = |numeric_conversion|::widen_u8_to_u32(main.b) as u32 + |numeric_policy|::Wrapping;
         transition main.bw >= 32 && main.bw < 127 {
             true -> keep_glyph(main),
             _ -> dot_glyph(main)

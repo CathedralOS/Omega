@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Fletcher-16 checksum over a byte sequence. Two running sums mod 255: sum1
 // accumulates the bytes, sum2 accumulates sum1 (so position-sensitive, unlike a
 // plain sum). The 16-bit checksum is sum2 * 256 + sum1; here we report sum2, the
@@ -18,13 +19,13 @@ use {system}/console.omg;
 
 
 data Adder {
-    bytes: [i32 in Wrapping; 6];
+    bytes: [i32 in |numeric_policy|::Wrapping; 6];
 }
 
 machine fletcher(
-    s: @[i32 in Wrapping],
-    sum1: i32 in Wrapping,
-    sum2: i32 in Wrapping
+    s: @[i32 in |numeric_policy|::Wrapping],
+    sum1: i32 in |numeric_policy|::Wrapping,
+    sum2: i32 in |numeric_policy|::Wrapping
 ) -> i32 {
     transition s.length > 0 {
         true -> fletcher(s[1..], (sum1 + s[0]) % 255, (sum2 + ((sum1 + s[0]) % 255)) % 255),
@@ -39,14 +40,14 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("fletcher_checksum: fletcher-16 position-sensitive checksum over [1..6]");
-    main.adder.bytes[0] = 1 as +Wrapping;
-    main.adder.bytes[1] = 2 as +Wrapping;
-    main.adder.bytes[2] = 3 as +Wrapping;
-    main.adder.bytes[3] = 4 as +Wrapping;
-    main.adder.bytes[4] = 5 as +Wrapping;
-    main.adder.bytes[5] = 6 as +Wrapping;
+    main.adder.bytes[0] = 1 as + |numeric_policy|::Wrapping;
+    main.adder.bytes[1] = 2 as + |numeric_policy|::Wrapping;
+    main.adder.bytes[2] = 3 as + |numeric_policy|::Wrapping;
+    main.adder.bytes[3] = 4 as + |numeric_policy|::Wrapping;
+    main.adder.bytes[4] = 5 as + |numeric_policy|::Wrapping;
+    main.adder.bytes[5] = 6 as + |numeric_policy|::Wrapping;
 
-    let s: @[i32 in Wrapping] = @main.adder.bytes[..];
+    let s: @[i32 in |numeric_policy|::Wrapping] = @main.adder.bytes[..];
     let checksum: i32 = fletcher(s, 0, 0);
     |console|::Console::write_line("result: the checksum high byte sum2, 56 for this data (the exit code)");
     |console|::Console::write_line("[press Enter to close]");

@@ -18,6 +18,7 @@ use {system}/console.omg;
 
 use {system}/filesystem_host.omg as paths;
 use {wav_output}/wav_output/wav_output.omg as output;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data Main {
     n: i64;
@@ -25,10 +26,10 @@ data Main {
     magnitude: i64;
     digit: i32;
     buffer: [u8; 8044];
-    i: i32 in Wrapping;        // sample index 0..8000
-    phase: u32 in Wrapping;    // 16.16 fixed-point phase
-    top: u32 in Wrapping;      // phase / 65536
-    index: u32 in Wrapping;    // top % 32
+    i: i32 in |numeric_policy|::Wrapping;        // sample index 0..8000
+    phase: u32 in |numeric_policy|::Wrapping;    // 16.16 fixed-point phase
+    top: u32 in |numeric_policy|::Wrapping;      // phase / 65536
+    index: u32 in |numeric_policy|::Wrapping;    // top % 32
     byte: u8;
 }
 

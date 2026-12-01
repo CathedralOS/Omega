@@ -13,6 +13,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain i32::Ten requires self >= 0 && self <= 10;
 
 data Slot {
@@ -29,21 +30,21 @@ requires level in Ten
     level
 }
 
-machine read(slot: @Slot) -> i32 in Wrapping {
+machine read(slot: @Slot) -> i32 in |numeric_policy|::Wrapping {
     transition slot.operation {
-        Slot::Operation::Ready { level } -> value(scale(level) as i32 +Wrapping),
+        Slot::Operation::Ready { level } -> value(scale(level) as i32 + |numeric_policy|::Wrapping),
         Slot::Operation::Idle -> value(0)
     }
-    machine value(code: i32 in Wrapping) -> i32 in Wrapping { code }
+    machine value(code: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping { code }
 }
 
 data Main {
     slot: Slot;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     main.slot = Slot { stamp: 9, operation: Slot::Operation::Ready { level: 5 } };
     let fresh: Slot = Slot { operation: Slot::Operation::Ready { level: 3 }, .. };
     main.slot = fresh;
@@ -51,8 +52,8 @@ machine exercise(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

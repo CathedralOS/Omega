@@ -2,6 +2,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 161.
 // Fibonacci numbers and the golden ratio. Compute consecutive Fibonacci terms (a, b) by the
 // classic iterative loop -- tmp = a + b; a = b; b = tmp -- then the ratio b / a as a float, which
@@ -19,35 +20,35 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     |console|::Console::write_line("fibonacci_golden: iterating fibonacci pairs to approximate the golden ratio");
 
     transition {
-        _ -> blocks? step(1 as +Wrapping, 1 as +Wrapping, 0 as +Wrapping)
+        _ -> blocks? step(1 as + |numeric_policy|::Wrapping, 1 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping)
     }
 
-    machine step(left: i32 in Wrapping, right: i32 in Wrapping, iteration: i32 in Wrapping) blocks? {
+    machine step(left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping, iteration: i32 in |numeric_policy|::Wrapping) blocks? {
         transition iteration == 13 {
             true -> blocks? ratio_calc(left, right),
             _ -> blocks? advance(left, right, iteration)
         }
     }
 
-    machine advance(left: i32 in Wrapping, right: i32 in Wrapping, iteration: i32 in Wrapping) blocks? {
-        let next: i32 in Wrapping = left + right;
-        let next_iteration: i32 in Wrapping = iteration + 1;
+    machine advance(left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping, iteration: i32 in |numeric_policy|::Wrapping) blocks? {
+        let next: i32 in |numeric_policy|::Wrapping = left + right;
+        let next_iteration: i32 in |numeric_policy|::Wrapping = iteration + 1;
         transition {
             _ -> blocks? step(right, next, next_iteration)
         }
     }
 
-    machine ratio_calc(left: i32 in Wrapping, right: i32 in Wrapping) blocks? {
-        let left_float: f64 = |float_operations|::F64::from_i32(left as i32);
-        let right_float: f64 = |float_operations|::F64::from_i32(right as i32);
+    machine ratio_calc(left: i32 in |numeric_policy|::Wrapping, right: i32 in |numeric_policy|::Wrapping) blocks? {
+        let left_float: f64 = |float_operations|::F64::from_i32(left as - |numeric_policy|::Wrapping);
+        let right_float: f64 = |float_operations|::F64::from_i32(right as - |numeric_policy|::Wrapping);
         let ratio: f64 = right_float / left_float;
         let scaled: f64 = ratio * 100.0;
-        let result: i32 in Saturating = |float_operations|::I32::from_f64(scaled);
+        let result: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(scaled);
         |console|::Console::write_line("result: floor(100 * fib(15)/fib(14)), 161 for this run (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
         _ = blocks? |console|::Console::read_line(@mutable pause[..]);
-        |process_exit|::ProcessExit::exit_process(result as i32);
+        |process_exit|::ProcessExit::exit_process(result as - |numeric_policy|::Saturating);
     }
 }
 

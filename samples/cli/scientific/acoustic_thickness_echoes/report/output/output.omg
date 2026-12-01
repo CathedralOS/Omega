@@ -2,33 +2,34 @@ use model/records/records.omg;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Decimal output is authored here rather than relying on a numeric library.
-public machine write_number(value: i64 in Saturating) reaches |process_authority|::StandardOutput
+public machine write_number(value: i64 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     transition value < 0 {
         true -> negative(value),
         false -> digit(value, 1000000000, false)
     }
-    machine negative(value: i64 in Saturating) {
+    machine negative(value: i64 in |numeric_policy|::Saturating) {
         |console|::Console::write("-");
         transition { _ -> digit(0 - value, 1000000000, false) }
     }
-    machine digit(value: i64 in Saturating, place: i64 in Saturating, started: bool)
+    machine digit(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, started: bool)
     requires place > 0 {
-        let number: i64 in Saturating = value / place;
-        let remaining: i64 in Saturating = value % place;
+        let number: i64 in |numeric_policy|::Saturating = value / place;
+        let remaining: i64 in |numeric_policy|::Saturating = value % place;
         transition number > 0 || started || place == 1 {
             true -> emit(remaining, place, number),
             false -> next(remaining, place, started)
         }
     }
-    machine emit(value: i64 in Saturating, place: i64 in Saturating, number: i64 in Saturating) {
+    machine emit(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, number: i64 in |numeric_policy|::Saturating) {
         |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((number + 48) as i64));
         transition { _ -> next(value, place, true) }
     }
-    machine next(value: i64 in Saturating, place: i64 in Saturating, started: bool) {
-        let following: i64 in Saturating = place / 10;
+    machine next(value: i64 in |numeric_policy|::Saturating, place: i64 in |numeric_policy|::Saturating, started: bool) {
+        let following: i64 in |numeric_policy|::Saturating = place / 10;
         transition following > 0 {
             true -> digit(value, following, started),
             false -> done()
@@ -36,11 +37,11 @@ invokes |console|::Console
     }
     machine done() {}
 }
-public machine write_echo(index: u64 in Saturating, result: |records|::EchoResult) reaches |process_authority|::StandardOutput
+public machine write_echo(index: u64 in |numeric_policy|::Saturating, result: |records|::EchoResult) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
     |console|::Console::write("echo ");
-    write_number(|numeric_conversion|::narrow_u64_to_i64_saturating(index as u64) as i64 +Saturating);
+    write_number(|numeric_conversion|::narrow_u64_to_i64_saturating(index as - |numeric_policy|::Saturating) as i64 + |numeric_policy|::Saturating);
     |console|::Console::write(" ");
     transition {
         result.matches == 0 -> unmatched(),

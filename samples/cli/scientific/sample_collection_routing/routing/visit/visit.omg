@@ -1,13 +1,14 @@
 use routing/model/model.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-machine travel(tour: @mutable |model|::Tour, destination: i32 in Saturating) {
+machine travel(tour: @mutable |model|::Tour, destination: i32 in |numeric_policy|::Saturating) {
     // Snapshot before transferring the mutable tour to the successor.
-    let position: i32 in Saturating = tour.position;
+    let position: i32 in |numeric_policy|::Saturating = tour.position;
     transition position > destination {
         true -> move(tour, destination, position - destination),
         false -> move(tour, destination, destination - position)
     }
-    machine move(tour: @mutable |model|::Tour, destination: i32 in Saturating, length: i32 in Saturating) {
+    machine move(tour: @mutable |model|::Tour, destination: i32 in |numeric_policy|::Saturating, length: i32 in |numeric_policy|::Saturating) {
         // Runtime index: the leg span is an arithmetic operand, not a scratch copy.
         let slot: u64 = 0;
         tour.legs[slot].span = length;
@@ -47,18 +48,18 @@ public machine visit(plan: @|model|::Plan, tour: @mutable |model|::Tour, event: 
         tour.picked_b = true;
         transition { _ -> window(tour, plan.ready_b, plan.latest_b) }
     }
-    machine window(tour: @mutable |model|::Tour, ready: i32 in Saturating, latest: i32 in Saturating) -> bool {
+    machine window(tour: @mutable |model|::Tour, ready: i32 in |numeric_policy|::Saturating, latest: i32 in |numeric_policy|::Saturating) -> bool {
         transition tour.time < ready {
             true -> wait(tour, ready, latest),
             false -> admit(tour, latest)
         }
     }
-    machine wait(tour: @mutable |model|::Tour, ready: i32 in Saturating, latest: i32 in Saturating) -> bool {
+    machine wait(tour: @mutable |model|::Tour, ready: i32 in |numeric_policy|::Saturating, latest: i32 in |numeric_policy|::Saturating) -> bool {
         tour.waiting = tour.waiting + ready - tour.time;
         tour.time = ready;
         transition { _ -> admit(tour, latest) }
     }
-    machine admit(tour: @mutable |model|::Tour, latest: i32 in Saturating) -> bool {
+    machine admit(tour: @mutable |model|::Tour, latest: i32 in |numeric_policy|::Saturating) -> bool {
         transition tour.time <= latest {
             true -> loaded(tour),
             false -> false

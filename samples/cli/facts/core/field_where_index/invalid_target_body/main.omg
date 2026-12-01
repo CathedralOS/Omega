@@ -3,11 +3,12 @@
 //
 // Reject control: k <= 4 allows index + 1 == 5 out of bounds for length 5.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main requires 0 <= k, k <= 4 {
-    arr: [i32 in Wrapping; 5];
+    arr: [i32 in |numeric_policy|::Wrapping; 5];
     k: u64;
-    r: i32 in Wrapping;
-    hits: i32 in Wrapping;
+    r: i32 in |numeric_policy|::Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 boundary trait SelectedBodyCheck {
@@ -31,12 +32,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 }
 
 boundary trait SelectedReadTarget {
-    machine read_target(main: @Main) -> i32 in Wrapping
+    machine read_target(main: @Main) -> i32 in |numeric_policy|::Wrapping
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86ReadTarget satisfies SelectedReadTarget {
-    machine read_target(main: @Main) -> i32 in Wrapping
+    machine read_target(main: @Main) -> i32 in |numeric_policy|::Wrapping
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
@@ -45,7 +46,7 @@ X86ReadTarget satisfies SelectedReadTarget {
 }
 
 ArmReadTarget satisfies SelectedReadTarget {
-    machine read_target(main: @Main) -> i32 in Wrapping
+    machine read_target(main: @Main) -> i32 in |numeric_policy|::Wrapping
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);

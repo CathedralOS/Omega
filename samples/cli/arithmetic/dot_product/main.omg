@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Dot product of two vectors: sum over i of a[i] * b[i]. This reads cleanly now
 // that a runtime-indexed read works as a sub-expression operand -- two indexed
 // reads inside a multiplication inside the running sum, written directly:
@@ -21,20 +22,20 @@ data Main {
 
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("dot_product: [1,2,3] . [4,5,6] via inline indexed multiply-accumulate");
-    let a: [i32 in Wrapping; 3] = [1 as +Wrapping, 2 as +Wrapping, 3 as +Wrapping];
-    let b: [i32 in Wrapping; 3] = [4 as +Wrapping, 5 as +Wrapping, 6 as +Wrapping];
-    let sum: i32 in Wrapping = compute_dot_product(@a, @b);
+    let a: [i32 in |numeric_policy|::Wrapping; 3] = [1 as + |numeric_policy|::Wrapping, 2 as + |numeric_policy|::Wrapping, 3 as + |numeric_policy|::Wrapping];
+    let b: [i32 in |numeric_policy|::Wrapping; 3] = [4 as + |numeric_policy|::Wrapping, 5 as + |numeric_policy|::Wrapping, 6 as + |numeric_policy|::Wrapping];
+    let sum: i32 in |numeric_policy|::Wrapping = compute_dot_product(@a, @b);
     |console|::Console::write_line("result: the dot product, 32 for these vectors (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     let mutable pause: [u8; 256];
     _ = blocks? |console|::Console::read_line(@mutable pause[..]);
-    |process_exit|::ProcessExit::exit_process(sum as i32);
+    |process_exit|::ProcessExit::exit_process(sum as - |numeric_policy|::Wrapping);
 }
 
-machine compute_dot_product(a: @[i32 in Wrapping; 3], b: @[i32 in Wrapping; 3]) -> i32 in Wrapping {
-    transition { _ -> step(a, b, 0, 0 as +Wrapping) }
+machine compute_dot_product(a: @[i32 in |numeric_policy|::Wrapping; 3], b: @[i32 in |numeric_policy|::Wrapping; 3]) -> i32 in |numeric_policy|::Wrapping {
+    transition { _ -> step(a, b, 0, 0 as + |numeric_policy|::Wrapping) }
 
-    machine step(a: @[i32 in Wrapping; 3], b: @[i32 in Wrapping; 3], index: i32, sum: i32 in Wrapping) -> i32 in Wrapping
+    machine step(a: @[i32 in |numeric_policy|::Wrapping; 3], b: @[i32 in |numeric_policy|::Wrapping; 3], index: i32, sum: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
     requires index >= 0 {
         transition index < 3 {
             true -> accumulate(a, b, index, sum),
@@ -42,14 +43,14 @@ machine compute_dot_product(a: @[i32 in Wrapping; 3], b: @[i32 in Wrapping; 3]) 
         }
     }
 
-    machine accumulate(a: @[i32 in Wrapping; 3], b: @[i32 in Wrapping; 3], index: i32, sum: i32 in Wrapping) -> i32 in Wrapping
+    machine accumulate(a: @[i32 in |numeric_policy|::Wrapping; 3], b: @[i32 in |numeric_policy|::Wrapping; 3], index: i32, sum: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
     requires index >= 0
     requires index < 3 {
-        let next_sum: i32 in Wrapping = sum + a[index] * b[index];
+        let next_sum: i32 in |numeric_policy|::Wrapping = sum + a[index] * b[index];
         transition { _ -> step(a, b, index + 1, next_sum) }
     }
 
-    machine done(sum: i32 in Wrapping) -> i32 in Wrapping { sum }
+    machine done(sum: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping { sum }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

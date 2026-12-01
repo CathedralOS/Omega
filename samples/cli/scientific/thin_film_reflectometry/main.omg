@@ -7,14 +7,15 @@ use {omega}/language/core/math.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0 with input.txt; malformed or out-of-domain stdin exits 10.
 // Numerical output oracle: fixtures.json (both engines).
 
 data Application {
     reader: |input|::Reader;
     indices: [f64; 8]; thicknesses: [f64; 8]; wavelengths: [f64; 32];
-    ambient: f64; substrate: f64; layers: i32 in Wrapping; count: i32 in Wrapping;
-    index: i32 in Wrapping; layer: i32 in Wrapping;
+    ambient: f64; substrate: f64; layers: i32 in |numeric_policy|::Wrapping; count: i32 in |numeric_policy|::Wrapping;
+    index: i32 in |numeric_policy|::Wrapping; layer: i32 in |numeric_policy|::Wrapping;
     // Characteristic matrix [[a, i*b], [i*c, d]], mapping right face to left.
     a: f64; b: f64; c: f64; d: f64;
     minimum: f64; minimum_wavelength: f64;
@@ -30,14 +31,14 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     }
     machine invalid(application: @mutable Application) { |console|::Console::write_line("ERROR input or domain"); |process_exit|::ProcessExit::exit_process(10); }
     machine options(application: @mutable Application, ambient: f64, substrate: f64, layers: f64, count: f64) blocks? {
-        let layer_integer: i32 in Saturating = |float_operations|::I32::from_f64(layers);
-        let count_integer: i32 in Saturating = |float_operations|::I32::from_f64(count);
-        transition ambient >= 1.0 && ambient <= 4.0 && substrate >= 1.0 && substrate <= 4.0 && layers >= 0.0 && layers <= 8.0 && count >= 1.0 && count <= 32.0 && layers == |float_operations|::F64::from_i32(layer_integer as i32) && count == |float_operations|::F64::from_i32(count_integer as i32) {
-            true -> blocks? configure(application, ambient, substrate, layer_integer as -Saturating +Wrapping, count_integer as -Saturating +Wrapping),
+        let layer_integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(layers);
+        let count_integer: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(count);
+        transition ambient >= 1.0 && ambient <= 4.0 && substrate >= 1.0 && substrate <= 4.0 && layers >= 0.0 && layers <= 8.0 && count >= 1.0 && count <= 32.0 && layers == |float_operations|::F64::from_i32(layer_integer as - |numeric_policy|::Saturating) && count == |float_operations|::F64::from_i32(count_integer as - |numeric_policy|::Saturating) {
+            true -> blocks? configure(application, ambient, substrate, layer_integer as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping, count_integer as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping),
             _ -> invalid(application)
         }
     }
-    machine configure(application: @mutable Application, ambient: f64, substrate: f64, layers: i32 in Wrapping, count: i32 in Wrapping) blocks? {
+    machine configure(application: @mutable Application, ambient: f64, substrate: f64, layers: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) blocks? {
         application.ambient = ambient; application.substrate = substrate;
         application.layers = layers; application.count = count; application.index = 0;
         transition { _ -> blocks? read_layer(application) }

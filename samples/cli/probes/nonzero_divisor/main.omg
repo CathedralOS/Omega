@@ -11,6 +11,7 @@
 //
 // Expected exit: 0
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain i32::NonZero requires self != 0;
 
 data Divisor {
@@ -20,20 +21,20 @@ data Divisor {
 
 data Main {
     divisor: Divisor;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     main.divisor = Divisor::By { amount: 7i32 as +NonZero };
     transition main.divisor {
         Divisor::By { amount } -> quotient(main, 490 / (amount as -NonZero)),
         Divisor::Unset -> wrong(main)
     }
     machine quotient(main: @mutable Main, value: i32) {
-        main.hits = ((value == 70) as i32) as +Wrapping;
+        main.hits = ((value == 70) as i32) as + |numeric_policy|::Wrapping;
     }
-    machine wrong(main: @mutable Main) { main.hits = -1i32 as +Wrapping; }
+    machine wrong(main: @mutable Main) { main.hits = -1i32 as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

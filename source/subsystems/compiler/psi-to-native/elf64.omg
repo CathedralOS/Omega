@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-28)
 
@@ -810,7 +811,7 @@ public machine elf_sysv_hash(buf: @[u8], off: u64, len: u64) -> u32 terminates? 
     machine step(buf: @[u8], off: u64, len: u64, i: u64, h: u32) -> u32
     requires off <= buf.length, len <= buf.length - off, i < len terminates? {
         let c: u32 = buf[off + i] as u32;
-        let hw: u32 in Wrapping = ((h as +Wrapping) << 4) + (c as +Wrapping);
+        let hw: u32 in |numeric_policy|::Wrapping = ((h as +Wrapping) << 4) + (c as +Wrapping);
         let h1: u32 = hw as -Wrapping;
         let g: u32 = h1 & 4026531840u32; // 0xF0000000
         let h2: u32 = match g != 0 { true -> h1 ^ (g >> 24), _ -> h1 };
@@ -835,7 +836,7 @@ public machine elf_gnu_hash(buf: @[u8], off: u64, len: u64) -> u32 terminates? {
     machine step(buf: @[u8], off: u64, len: u64, i: u64, h: u32) -> u32
     requires off <= buf.length, len <= buf.length - off, i < len terminates? {
         let c: u32 = buf[off + i] as u32;
-        let hw: u32 in Wrapping = ((h as +Wrapping) << 5) + (h as +Wrapping) + (c as +Wrapping);
+        let hw: u32 in |numeric_policy|::Wrapping = ((h as +Wrapping) << 5) + (h as +Wrapping) + (c as +Wrapping);
         transition { _ -> walk(buf, off, len, i + 1, hw as -Wrapping) }
     }
 }
@@ -1260,8 +1261,8 @@ public machine write_elf64_linked_metadata(
         let gh: u32 = elf_gnu_hash(@spec.pool[..], spec.exp_name_off[j] as u64, spec.exp_name_len[j] as u64);
         let b1: u8 = (gh & 63) as u8;
         let b2: u8 = ((gh >> 6) & 63) as u8;
-        let mask1: u64 in Wrapping = (1u64 as +Wrapping) << b1;
-        let mask2: u64 in Wrapping = (1u64 as +Wrapping) << b2;
+        let mask1: u64 in |numeric_policy|::Wrapping = (1u64 as +Wrapping) << b1;
+        let mask2: u64 in |numeric_policy|::Wrapping = (1u64 as +Wrapping) << b2;
         dc.bloom = dc.bloom | (mask1 as -Wrapping) | (mask2 as -Wrapping);
         let is_last: bool = j + 1 == (spec.export_count as u64);
         let chain_val: u32 = match is_last { true -> (gh | 1), _ -> (gh & 4294967294u32) };

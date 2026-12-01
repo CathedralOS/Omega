@@ -4,6 +4,7 @@ use domain/report/report.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Select exactly one declared scenario with an ASCII digit then LF (or EOF).
 // The application consumes at most three bytes and never silently truncates.
@@ -36,8 +37,8 @@ crashes? Trap
         }
     }
     machine delimiter(application: @mutable Application, value: i32) blocks? {
-        let wrapped: i32 in Wrapping = value as +Wrapping;
-        application.selection = (wrapped - 48) as -Wrapping;
+        let wrapped: i32 in |numeric_policy|::Wrapping = value as + |numeric_policy|::Wrapping;
+        application.selection = (wrapped - 48) as - |numeric_policy|::Wrapping;
         let tail: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition tail {
             |console|::ByteRead::Eof -> start(application),

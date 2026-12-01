@@ -1,5 +1,6 @@
 // Expected exit: 0
 use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Keep a plain byte array and a UTF-8 array of the same size in one machine.
 // Read the plain array by reference and compare the text's bytes to "gate".
 
@@ -15,10 +16,10 @@ machine spells_gate(bytes: @[u8]) -> bool {
     transition { _ -> (bytes.length == 4 && bytes == "gate") }
 }
 
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let mutable plain: [u8; 4] = "GATE";
     let text: [u8; 4] in Utf8 = "gate" as +Utf8;
     let last: u8 = plain[3];
@@ -29,15 +30,15 @@ machine exercise(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
-    transition (entry_storage.hits as -Wrapping) == 1 { true -> passed(), _ -> failed() }
+    transition (entry_storage.hits as - |numeric_policy|::Wrapping) == 1 { true -> passed(), _ -> failed() }
     machine passed() {}
     machine failed() { crash Trap; }
 }

@@ -1,6 +1,7 @@
 // A finite-family result retains the captured ordinary input index through selection, forwarding and storage, and its payload remains 7.
 // Expected exit: 0
 // Place: field.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Indexed<Limit: u32> { value: u32; }
 trait Family {
     machine row<Width: u32>(first: u32, limit: u32, observations: @mutable [u32; 5]) -> Indexed<limit>
@@ -31,7 +32,7 @@ Other satisfies Family {
 }
 machine input(slot: @mutable u32, observations: @mutable [u32; 5]) -> u32
 {
-    observations[4] = ((observations[4] as u32 +Wrapping) + 1) as u32;
+    observations[4] = ((observations[4] as u32 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     7
 }
 machine create(selected: dyn Family, width: u32, observations: @mutable [u32; 5]) -> Indexed<16>

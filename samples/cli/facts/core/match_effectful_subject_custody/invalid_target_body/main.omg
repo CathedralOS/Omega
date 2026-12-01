@@ -1,12 +1,13 @@
 // A match subject call installs a fresh token in the slot it borrows, the selected arm's branch-local call takes custody of that installed token or of the other token, and every token the arms leave behind is cleaned up exactly once.
 // Place: target_body.
 // Expected rejection: the arm moved `slot`, so reading it after the match is a use after transfer.
-data Counter { count: u64 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Counter { count: u64 in |numeric_policy|::Wrapping; }
 data Token<'c> dropped by drop_token<'c> { counter: @'c mutable Counter; mark: u64; }
 
 machine drop_token<'c>(token: Token<'c>) {
     let Token { counter, mark } = move token;
-    counter.count = counter.count + (mark as u64 +Wrapping);
+    counter.count = counter.count + (mark as u64 + |numeric_policy|::Wrapping);
 }
 
 machine relay<'c>(token: Token<'c>) -> Token<'c> {

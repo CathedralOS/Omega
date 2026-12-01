@@ -1,5 +1,6 @@
 // Expected exit: 0
 use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 domain [u8; 3]::Utf8
 requires
@@ -9,11 +10,11 @@ domain [u8; 3]::Ascii requires |bytes|::ascii_only(@self[..]);
 
 data Main {
     label: [u8; 3] in Utf8 & Ascii;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     transition { _ -> fill(main) }
     machine fill(main: @mutable Main) {
         main.label = "abc" as +Utf8 +Ascii;
@@ -31,14 +32,14 @@ machine exercise(main: @mutable Main) {
             _ -> fail(main)
         }
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() crashes? Trap {
     let mutable entry_storage: Main = Main { label: "   " as +Utf8 +Ascii, .. };
     exercise(@mutable entry_storage);
-    transition (entry_storage.hits as -Wrapping) == 1 { true -> {}, _ -> failed() }
+    transition (entry_storage.hits as - |numeric_policy|::Wrapping) == 1 { true -> {}, _ -> failed() }
     machine failed() { crash Trap; }
 }

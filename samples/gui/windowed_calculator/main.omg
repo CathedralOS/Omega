@@ -6,6 +6,7 @@ use {system}/macos_gui.omg;
 use {system}/macos_image.omg;
 use {system}/targets/windows_x86_64/windows_gui_impl.omg;
 use {system}/windows_gui_host.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // A persistent software-rendered windowed calculator.
 //
@@ -133,9 +134,9 @@ requires
     // Calculator model. Arithmetic is explicit Saturating arithmetic so this
     // sample can focus on UI/state pressure instead of proving arbitrary user
     // input cannot overflow.
-    current: i32 in Saturating;
-    accumulator: i32 in Saturating;
-    memory: i32 in Saturating;
+    current: i32 in |numeric_policy|::Saturating;
+    accumulator: i32 in |numeric_policy|::Saturating;
+    memory: i32 in |numeric_policy|::Saturating;
     pending: i32; // 0 none, 1 add, 2 subtract, 3 multiply, 4 divide
     typing: u32;
     error: u32;
@@ -146,14 +147,14 @@ requires
     row: i32;
     col: i32;
     px: i32;
-    display_value: i32 in Saturating;
-    display_work: i32 in Saturating;
+    display_value: i32 in |numeric_policy|::Saturating;
+    display_work: i32 in |numeric_policy|::Saturating;
     sign: u32;
-    digit0: i32 in Saturating;
-    digit1: i32 in Saturating;
-    digit2: i32 in Saturating;
-    digit3: i32 in Saturating;
-    draw_digit: i32 in Saturating;
+    digit0: i32 in |numeric_policy|::Saturating;
+    digit1: i32 in |numeric_policy|::Saturating;
+    digit2: i32 in |numeric_policy|::Saturating;
+    digit3: i32 in |numeric_policy|::Saturating;
+    draw_digit: i32 in |numeric_policy|::Saturating;
     segment: i32;
     local_x: i32;
     local_y: i32;

@@ -1,9 +1,10 @@
 // A selected Complete or End edge retains the mutable Application record and shared 64-byte line loans, so storing count in application.ledger.count and reading line[0] observes 37 + 5 = 42.
 // Place: local.
 // Expected exit: 0.
-data Sequence { bases: [u64 in Wrapping; 12]; length: u64 in Wrapping; }
-data Variant { first: Sequence; second: Sequence; position: u64 in Wrapping; }
-data Ledger { variants: [Variant; 32]; count: u64 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Sequence { bases: [u64 in |numeric_policy|::Wrapping; 12]; length: u64 in |numeric_policy|::Wrapping; }
+data Variant { first: Sequence; second: Sequence; position: u64 in |numeric_policy|::Wrapping; }
+data Ledger { variants: [Variant; 32]; count: u64 in |numeric_policy|::Wrapping; }
 data Application { first: Sequence; second: Sequence; ledger: Ledger; }
 data ReadOutcome {
     case Invalid;
@@ -28,16 +29,16 @@ machine exercise(application: @mutable Application, end: bool) -> bool {
         }
     }
     machine observe(application: @mutable Application, line: @[u8; 64], count: u64) -> bool {
-        application.ledger.count = count as u64 +Wrapping;
-        ((line[0] as u64 +Wrapping) + application.ledger.count) == 42
+        application.ledger.count = count as u64 + |numeric_policy|::Wrapping;
+        ((line[0] as u64 + |numeric_policy|::Wrapping) + application.ledger.count) == 42
     }
 }
 machine main() crashes? Trap {
     let mutable application: Application;
-    application.ledger.count = 99u64 as +Wrapping;
+    application.ledger.count = 99u64 as + |numeric_policy|::Wrapping;
     let complete: bool = exercise(@mutable application, false);
-    let completed_count: u64 in Wrapping = application.ledger.count;
-    application.ledger.count = 99u64 as +Wrapping;
+    let completed_count: u64 in |numeric_policy|::Wrapping = application.ledger.count;
+    application.ledger.count = 99u64 as + |numeric_policy|::Wrapping;
     let ended: bool = exercise(@mutable application, true);
     transition complete && completed_count == 5 && ended && application.ledger.count == 5 {
         true -> done(),

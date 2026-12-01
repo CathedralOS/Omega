@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Conway's Game of Life on a 4x4 flat grid ([i32; 16], row-major).
 //
 // Seed pattern: 2x2 Block (still-life) at rows 1-2, cols 1-2:
@@ -164,7 +165,7 @@ ensures cells[index] >= 0 && cells[index] <= 1
 data Grid [copy] requires cells_valid(@board) == true, cells_valid(@next) == true {
     board: [i32; 16];
     next: [i32; 16];
-    offset: i32 in Wrapping;
+    offset: i32 in |numeric_policy|::Wrapping;
 }
 
 data Main {
@@ -186,20 +187,20 @@ machine compute_cell_0(context: @mutable Main) {
     cell_is_bit(@context.g.board, 1);
     cell_is_bit(@context.g.board, 4);
     cell_is_bit(@context.g.board, 5);
-    let n: i32 in Wrapping = (context.g.board[1] + context.g.board[4] + context.g.board[5]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[0] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[1] + context.g.board[4] + context.g.board[5]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[0] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_0(context),
         _ -> check_cur_0(context, cur, n)
     }
     machine live_0(context: @mutable Main) { context.g.next[0] = 1; }
-    machine check_cur_0(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_0(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_0(context, n),
             _ -> die_0(context)
         }
     }
-    machine check_two_0(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_0(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_0(context),
             _ -> die_0(context)
@@ -216,20 +217,20 @@ machine compute_cell_1(context: @mutable Main) {
     cell_is_bit(@context.g.board, 4);
     cell_is_bit(@context.g.board, 5);
     cell_is_bit(@context.g.board, 6);
-    let n: i32 in Wrapping = (context.g.board[0] + context.g.board[2] + context.g.board[4] + context.g.board[5] + context.g.board[6]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[1] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[0] + context.g.board[2] + context.g.board[4] + context.g.board[5] + context.g.board[6]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[1] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_1(context),
         _ -> check_cur_1(context, cur, n)
     }
     machine live_1(context: @mutable Main) { context.g.next[1] = 1; }
-    machine check_cur_1(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_1(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_1(context, n),
             _ -> die_1(context)
         }
     }
-    machine check_two_1(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_1(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_1(context),
             _ -> die_1(context)
@@ -246,20 +247,20 @@ machine compute_cell_2(context: @mutable Main) {
     cell_is_bit(@context.g.board, 5);
     cell_is_bit(@context.g.board, 6);
     cell_is_bit(@context.g.board, 7);
-    let n: i32 in Wrapping = (context.g.board[1] + context.g.board[3] + context.g.board[5] + context.g.board[6] + context.g.board[7]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[2] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[1] + context.g.board[3] + context.g.board[5] + context.g.board[6] + context.g.board[7]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[2] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_2(context),
         _ -> check_cur_2(context, cur, n)
     }
     machine live_2(context: @mutable Main) { context.g.next[2] = 1; }
-    machine check_cur_2(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_2(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_2(context, n),
             _ -> die_2(context)
         }
     }
-    machine check_two_2(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_2(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_2(context),
             _ -> die_2(context)
@@ -274,20 +275,20 @@ machine compute_cell_3(context: @mutable Main) {
     cell_is_bit(@context.g.board, 2);
     cell_is_bit(@context.g.board, 6);
     cell_is_bit(@context.g.board, 7);
-    let n: i32 in Wrapping = (context.g.board[2] + context.g.board[6] + context.g.board[7]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[3] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[2] + context.g.board[6] + context.g.board[7]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[3] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_3(context),
         _ -> check_cur_3(context, cur, n)
     }
     machine live_3(context: @mutable Main) { context.g.next[3] = 1; }
-    machine check_cur_3(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_3(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_3(context, n),
             _ -> die_3(context)
         }
     }
-    machine check_two_3(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_3(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_3(context),
             _ -> die_3(context)
@@ -304,20 +305,20 @@ machine compute_cell_4(context: @mutable Main) {
     cell_is_bit(@context.g.board, 5);
     cell_is_bit(@context.g.board, 8);
     cell_is_bit(@context.g.board, 9);
-    let n: i32 in Wrapping = (context.g.board[0] + context.g.board[1] + context.g.board[5] + context.g.board[8] + context.g.board[9]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[4] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[0] + context.g.board[1] + context.g.board[5] + context.g.board[8] + context.g.board[9]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[4] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_4(context),
         _ -> check_cur_4(context, cur, n)
     }
     machine live_4(context: @mutable Main) { context.g.next[4] = 1; }
-    machine check_cur_4(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_4(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_4(context, n),
             _ -> die_4(context)
         }
     }
-    machine check_two_4(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_4(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_4(context),
             _ -> die_4(context)
@@ -338,21 +339,21 @@ machine compute_cell_5(context: @mutable Main) {
     cell_is_bit(@context.g.board, 8);
     cell_is_bit(@context.g.board, 9);
     cell_is_bit(@context.g.board, 10);
-    let n: i32 in Wrapping = (context.g.board[0] + context.g.board[1] + context.g.board[2] + context.g.board[4]
-               + context.g.board[6] + context.g.board[8] + context.g.board[9] + context.g.board[10]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[5] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[0] + context.g.board[1] + context.g.board[2] + context.g.board[4]
+               + context.g.board[6] + context.g.board[8] + context.g.board[9] + context.g.board[10]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[5] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_5(context),
         _ -> check_cur_5(context, cur, n)
     }
     machine live_5(context: @mutable Main) { context.g.next[5] = 1; }
-    machine check_cur_5(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_5(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_5(context, n),
             _ -> die_5(context)
         }
     }
-    machine check_two_5(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_5(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_5(context),
             _ -> die_5(context)
@@ -373,21 +374,21 @@ machine compute_cell_6(context: @mutable Main) {
     cell_is_bit(@context.g.board, 9);
     cell_is_bit(@context.g.board, 10);
     cell_is_bit(@context.g.board, 11);
-    let n: i32 in Wrapping = (context.g.board[1] + context.g.board[2] + context.g.board[3] + context.g.board[5]
-               + context.g.board[7] + context.g.board[9] + context.g.board[10] + context.g.board[11]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[6] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[1] + context.g.board[2] + context.g.board[3] + context.g.board[5]
+               + context.g.board[7] + context.g.board[9] + context.g.board[10] + context.g.board[11]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[6] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_6(context),
         _ -> check_cur_6(context, cur, n)
     }
     machine live_6(context: @mutable Main) { context.g.next[6] = 1; }
-    machine check_cur_6(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_6(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_6(context, n),
             _ -> die_6(context)
         }
     }
-    machine check_two_6(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_6(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_6(context),
             _ -> die_6(context)
@@ -404,20 +405,20 @@ machine compute_cell_7(context: @mutable Main) {
     cell_is_bit(@context.g.board, 6);
     cell_is_bit(@context.g.board, 10);
     cell_is_bit(@context.g.board, 11);
-    let n: i32 in Wrapping = (context.g.board[2] + context.g.board[3] + context.g.board[6] + context.g.board[10] + context.g.board[11]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[7] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[2] + context.g.board[3] + context.g.board[6] + context.g.board[10] + context.g.board[11]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[7] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_7(context),
         _ -> check_cur_7(context, cur, n)
     }
     machine live_7(context: @mutable Main) { context.g.next[7] = 1; }
-    machine check_cur_7(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_7(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_7(context, n),
             _ -> die_7(context)
         }
     }
-    machine check_two_7(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_7(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_7(context),
             _ -> die_7(context)
@@ -434,20 +435,20 @@ machine compute_cell_8(context: @mutable Main) {
     cell_is_bit(@context.g.board, 9);
     cell_is_bit(@context.g.board, 12);
     cell_is_bit(@context.g.board, 13);
-    let n: i32 in Wrapping = (context.g.board[4] + context.g.board[5] + context.g.board[9] + context.g.board[12] + context.g.board[13]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[8] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[4] + context.g.board[5] + context.g.board[9] + context.g.board[12] + context.g.board[13]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[8] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_8(context),
         _ -> check_cur_8(context, cur, n)
     }
     machine live_8(context: @mutable Main) { context.g.next[8] = 1; }
-    machine check_cur_8(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_8(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_8(context, n),
             _ -> die_8(context)
         }
     }
-    machine check_two_8(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_8(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_8(context),
             _ -> die_8(context)
@@ -468,21 +469,21 @@ machine compute_cell_9(context: @mutable Main) {
     cell_is_bit(@context.g.board, 12);
     cell_is_bit(@context.g.board, 13);
     cell_is_bit(@context.g.board, 14);
-    let n: i32 in Wrapping = (context.g.board[4] + context.g.board[5] + context.g.board[6] + context.g.board[8]
-               + context.g.board[10] + context.g.board[12] + context.g.board[13] + context.g.board[14]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[9] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[4] + context.g.board[5] + context.g.board[6] + context.g.board[8]
+               + context.g.board[10] + context.g.board[12] + context.g.board[13] + context.g.board[14]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[9] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_9(context),
         _ -> check_cur_9(context, cur, n)
     }
     machine live_9(context: @mutable Main) { context.g.next[9] = 1; }
-    machine check_cur_9(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_9(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_9(context, n),
             _ -> die_9(context)
         }
     }
-    machine check_two_9(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_9(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_9(context),
             _ -> die_9(context)
@@ -503,21 +504,21 @@ machine compute_cell_10(context: @mutable Main) {
     cell_is_bit(@context.g.board, 13);
     cell_is_bit(@context.g.board, 14);
     cell_is_bit(@context.g.board, 15);
-    let n: i32 in Wrapping = (context.g.board[5] + context.g.board[6] + context.g.board[7] + context.g.board[9]
-               + context.g.board[11] + context.g.board[13] + context.g.board[14] + context.g.board[15]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[10] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[5] + context.g.board[6] + context.g.board[7] + context.g.board[9]
+               + context.g.board[11] + context.g.board[13] + context.g.board[14] + context.g.board[15]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[10] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_10(context),
         _ -> check_cur_10(context, cur, n)
     }
     machine live_10(context: @mutable Main) { context.g.next[10] = 1; }
-    machine check_cur_10(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_10(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_10(context, n),
             _ -> die_10(context)
         }
     }
-    machine check_two_10(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_10(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_10(context),
             _ -> die_10(context)
@@ -534,20 +535,20 @@ machine compute_cell_11(context: @mutable Main) {
     cell_is_bit(@context.g.board, 10);
     cell_is_bit(@context.g.board, 14);
     cell_is_bit(@context.g.board, 15);
-    let n: i32 in Wrapping = (context.g.board[6] + context.g.board[7] + context.g.board[10] + context.g.board[14] + context.g.board[15]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[11] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[6] + context.g.board[7] + context.g.board[10] + context.g.board[14] + context.g.board[15]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[11] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_11(context),
         _ -> check_cur_11(context, cur, n)
     }
     machine live_11(context: @mutable Main) { context.g.next[11] = 1; }
-    machine check_cur_11(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_11(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_11(context, n),
             _ -> die_11(context)
         }
     }
-    machine check_two_11(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_11(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_11(context),
             _ -> die_11(context)
@@ -562,20 +563,20 @@ machine compute_cell_12(context: @mutable Main) {
     cell_is_bit(@context.g.board, 8);
     cell_is_bit(@context.g.board, 9);
     cell_is_bit(@context.g.board, 13);
-    let n: i32 in Wrapping = (context.g.board[8] + context.g.board[9] + context.g.board[13]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[12] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[8] + context.g.board[9] + context.g.board[13]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[12] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_12(context),
         _ -> check_cur_12(context, cur, n)
     }
     machine live_12(context: @mutable Main) { context.g.next[12] = 1; }
-    machine check_cur_12(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_12(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_12(context, n),
             _ -> die_12(context)
         }
     }
-    machine check_two_12(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_12(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_12(context),
             _ -> die_12(context)
@@ -592,20 +593,20 @@ machine compute_cell_13(context: @mutable Main) {
     cell_is_bit(@context.g.board, 10);
     cell_is_bit(@context.g.board, 12);
     cell_is_bit(@context.g.board, 14);
-    let n: i32 in Wrapping = (context.g.board[8] + context.g.board[9] + context.g.board[10] + context.g.board[12] + context.g.board[14]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[13] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[8] + context.g.board[9] + context.g.board[10] + context.g.board[12] + context.g.board[14]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[13] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_13(context),
         _ -> check_cur_13(context, cur, n)
     }
     machine live_13(context: @mutable Main) { context.g.next[13] = 1; }
-    machine check_cur_13(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_13(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_13(context, n),
             _ -> die_13(context)
         }
     }
-    machine check_two_13(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_13(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_13(context),
             _ -> die_13(context)
@@ -622,20 +623,20 @@ machine compute_cell_14(context: @mutable Main) {
     cell_is_bit(@context.g.board, 11);
     cell_is_bit(@context.g.board, 13);
     cell_is_bit(@context.g.board, 15);
-    let n: i32 in Wrapping = (context.g.board[9] + context.g.board[10] + context.g.board[11] + context.g.board[13] + context.g.board[15]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[14] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[9] + context.g.board[10] + context.g.board[11] + context.g.board[13] + context.g.board[15]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[14] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_14(context),
         _ -> check_cur_14(context, cur, n)
     }
     machine live_14(context: @mutable Main) { context.g.next[14] = 1; }
-    machine check_cur_14(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_14(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_14(context, n),
             _ -> die_14(context)
         }
     }
-    machine check_two_14(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_14(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_14(context),
             _ -> die_14(context)
@@ -650,20 +651,20 @@ machine compute_cell_15(context: @mutable Main) {
     cell_is_bit(@context.g.board, 10);
     cell_is_bit(@context.g.board, 11);
     cell_is_bit(@context.g.board, 14);
-    let n: i32 in Wrapping = (context.g.board[10] + context.g.board[11] + context.g.board[14]) as i32 +Wrapping;
-    let cur: i32 in Wrapping = context.g.board[15] as i32 +Wrapping;
+    let n: i32 in |numeric_policy|::Wrapping = (context.g.board[10] + context.g.board[11] + context.g.board[14]) as i32 + |numeric_policy|::Wrapping;
+    let cur: i32 in |numeric_policy|::Wrapping = context.g.board[15] as i32 + |numeric_policy|::Wrapping;
     transition n == 3 {
         true -> live_15(context),
         _ -> check_cur_15(context, cur, n)
     }
     machine live_15(context: @mutable Main) { context.g.next[15] = 1; }
-    machine check_cur_15(context: @mutable Main, cur: i32 in Wrapping, n: i32 in Wrapping) {
+    machine check_cur_15(context: @mutable Main, cur: i32 in |numeric_policy|::Wrapping, n: i32 in |numeric_policy|::Wrapping) {
         transition cur == 1 {
             true -> check_two_15(context, n),
             _ -> die_15(context)
         }
     }
-    machine check_two_15(context: @mutable Main, n: i32 in Wrapping) {
+    machine check_two_15(context: @mutable Main, n: i32 in |numeric_policy|::Wrapping) {
         transition n == 2 {
             true -> live2_15(context),
             _ -> die_15(context)
@@ -730,8 +731,8 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     step(context);
 
     // Checksum the next board: should be 4 (4 alive cells).
-    let sum: i32 in Wrapping = checksum(context) as i32 +Wrapping;
-    let code: i32 in Wrapping = sum + context.g.offset;
+    let sum: i32 in |numeric_policy|::Wrapping = checksum(context) as i32 + |numeric_policy|::Wrapping;
+    let code: i32 in |numeric_policy|::Wrapping = sum + context.g.offset;
 
     transition code == 70 {
         true -> blocks? good(context),

@@ -14,6 +14,7 @@
 //     guarantee ('cannot prove requires contract').
 //
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Choice {
     case Cell(counter: u32);
     case Empty;
@@ -35,7 +36,7 @@ machine take(choice: Choice, amount: u32) -> u32
 requires choice in Choice::Cell
 {
     transition choice {
-        Choice::Cell { counter } -> (((counter as +Wrapping) + (amount as +Wrapping)) as u32),
+        Choice::Cell { counter } -> (((counter as + |numeric_policy|::Wrapping) + (amount as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping),
         Choice::Empty -> (0)
     }
 }

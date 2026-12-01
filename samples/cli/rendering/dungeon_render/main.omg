@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // A tile-map / dungeon renderer -- the tile-based rendering shape a real game or map viewer uses.
 // A flat array of `Cell` enums (Wall / Floor / Door / Water) is scanned row by row and each cell is
 // classified by matching it DIRECTLY at a runtime index -- `transition main.grid[main.k] { Cell::Wall
@@ -29,8 +30,8 @@ data Cell {
 data Main {
     grid: [Cell; 24];
     line: [u8; 6];
-    r: u32 in Wrapping;   // current row
-    c: u32 in Wrapping;   // current column (write index into the line buffer)
+    r: u32 in |numeric_policy|::Wrapping;   // current row
+    c: u32 in |numeric_policy|::Wrapping;   // current column (write index into the line buffer)
     lab: u8;              // glyph for the current cell
     pause: [u8; 256];
 }
@@ -43,14 +44,14 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         Cell::Wall,  Cell::Floor, Cell::Water, Cell::Floor, Cell::Floor, Cell::Wall,
         Cell::Wall,  Cell::Wall,  Cell::Wall,  Cell::Wall,  Cell::Wall,  Cell::Wall
     ];
-    main.r = 0u32 as +Wrapping;
+    main.r = 0u32 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? row_loop(main) }
 
     machine row_loop(main: @mutable Main) blocks? {
         transition main.r < 4 { true -> blocks? col_start(main), _ -> blocks? done(main) }
     }
     machine col_start(main: @mutable Main) blocks? {
-        main.c = 0u32 as +Wrapping;
+        main.c = 0u32 as + |numeric_policy|::Wrapping;
         main.line = "      ";
         transition { _ -> blocks? col_loop(main) }
     }

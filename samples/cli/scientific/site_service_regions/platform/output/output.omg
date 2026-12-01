@@ -3,32 +3,33 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Runtime recursion is tail-only. Keep pending decimal digits in private
 // fixed storage: every i64 needs at most 19 digits, including i64::MIN.
 data Digits { bytes: [i32; 20]; count: u64; }
-public machine integer(value: i64 in Saturating) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+public machine integer(value: i64 in |numeric_policy|::Saturating) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
 invokes |console|::Console
 {
     let mutable output: Digits;
     transition value < 0 { true -> negative(value, @mutable output), false -> collect(value, @mutable output) }
-    machine negative(value: i64 in Saturating, output: @mutable Digits) {
+    machine negative(value: i64 in |numeric_policy|::Saturating, output: @mutable Digits) {
         |console|::Console::write("-");
         transition { _ -> collect(value, output) }
     }
-    machine collect(value: i64 in Saturating, output: @mutable Digits) {
+    machine collect(value: i64 in |numeric_policy|::Saturating, output: @mutable Digits) {
         transition output.count < 20 {
             true -> remainder(value, output, value % 10),
             false -> failed()
         }
     }
-    machine remainder(value: i64 in Saturating, output: @mutable Digits, digit: i64 in Saturating)
+    machine remainder(value: i64 in |numeric_policy|::Saturating, output: @mutable Digits, digit: i64 in |numeric_policy|::Saturating)
     {
         transition digit < 0 {
             true -> store(value, output, 0 - digit),
             false -> store(value, output, digit)
         }
     }
-    machine store(value: i64 in Saturating, output: @mutable Digits, digit: i64 in Saturating)
+    machine store(value: i64 in |numeric_policy|::Saturating, output: @mutable Digits, digit: i64 in |numeric_policy|::Saturating)
     {
         let count: u64 = output.count;
         transition count < 20 && digit >= 0 && digit <= 9 {
@@ -36,7 +37,7 @@ invokes |console|::Console
             false -> failed()
         }
     }
-    machine write_stored(value: i64 in Saturating, output: @mutable Digits, digit: i64 in Saturating, index: u64)
+    machine write_stored(value: i64 in |numeric_policy|::Saturating, output: @mutable Digits, digit: i64 in |numeric_policy|::Saturating, index: u64)
     requires index < 20 && digit >= 0 && digit <= 9
     {
         output.bytes[index] = (digit + 48) as i32;
@@ -69,11 +70,11 @@ invokes |console|::Console
     transition value < 0.0 { true -> negative(value), false -> positive(value) }
     machine negative(value: f64) {
         |console|::Console::write("-");
-        let rounded: i64 in Saturating = |float_operations|::I64::from_f64((0.0 - value) * 1000000.0 + 0.5);
+        let rounded: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64((0.0 - value) * 1000000.0 + 0.5);
         integer(rounded);
     }
     machine positive(value: f64) {
-        let rounded: i64 in Saturating = |float_operations|::I64::from_f64(value * 1000000.0 + 0.5);
+        let rounded: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000.0 + 0.5);
         integer(rounded);
     }
 }
@@ -91,7 +92,7 @@ invokes |console|::Console
     machine header(partition: @|model|::Partition, owner: u64)
     requires owner < 8
     {
-        |console|::Console::write("CELL "); integer(owner as i64 +Saturating);
+        |console|::Console::write("CELL "); integer(owner as i64 + |numeric_policy|::Saturating);
         |console|::Console::write(" AREA "); micro(partition.areas[owner]); |console|::Console::write_line("");
         transition { _ -> vertex(partition, owner, 0) }
     }
@@ -129,7 +130,7 @@ invokes |console|::Console
     machine connected(partition: @|model|::Partition, owner: u64, rival: u64)
     requires owner < 8
     {
-        |console|::Console::write("ADJACENT "); integer(rival as i64 +Saturating); |console|::Console::write_line("");
+        |console|::Console::write("ADJACENT "); integer(rival as i64 + |numeric_policy|::Saturating); |console|::Console::write_line("");
         transition { _ -> adjacent(partition, owner, rival + 1) }
     }
     machine checked(partition: @|model|::Partition, owner: u64)

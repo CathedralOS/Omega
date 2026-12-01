@@ -1,9 +1,10 @@
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Sequence {
     bases: [u8; 16];
-    length: i32 in Wrapping;
+    length: i32 in |numeric_policy|::Wrapping;
 }
 
 // Read precisely one LF-terminated sequence, or a final sequence ending at EOF.

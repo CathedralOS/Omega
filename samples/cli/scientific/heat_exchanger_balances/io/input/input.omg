@@ -3,6 +3,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Raw { values: [u32; 16]; count: u32; }
 public data Input {
@@ -16,13 +17,13 @@ public data Input {
 
 public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? crashes? Trap {
     transition { _ -> read(raw, 0, false, 0) }
-    machine read(raw: @mutable Raw, accumulator: u32 in Saturating, active: bool, bytes: u32) -> bool {
+    machine read(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32) -> bool {
         transition bytes < 256 {
             true -> receive(raw, accumulator, active, bytes),
             false -> bad()
         }
     }
-    machine receive(raw: @mutable Raw, accumulator: u32 in Saturating, active: bool, bytes: u32) -> bool blocks? {
+    machine receive(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32) -> bool blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(),
@@ -30,57 +31,57 @@ public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::Sta
             |console|::ByteRead::Eof -> finish(raw, accumulator, active)
         }
     }
-    machine classify(raw: @mutable Raw, accumulator: u32 in Saturating, active: bool, bytes: u32, character: i32) -> bool {
+    machine classify(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32, character: i32) -> bool {
         transition character >= 48 && character <= 57 {
             true -> digit(raw, accumulator, bytes, character),
             false -> delimiter(raw, accumulator, active, bytes, character)
         }
     }
-    machine digit(raw: @mutable Raw, accumulator: u32 in Saturating, bytes: u32, character: i32) -> bool {
-        let digit: u32 in Saturating = |numeric_conversion|::narrow_i32_to_u32_trapping(character) as u32 +Saturating;
-        let next: u32 in Saturating = accumulator * 10 + digit - 48;
+    machine digit(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, bytes: u32, character: i32) -> bool {
+        let digit: u32 in |numeric_policy|::Saturating = |numeric_conversion|::narrow_i32_to_u32_trapping(character) as u32 + |numeric_policy|::Saturating;
+        let next: u32 in |numeric_policy|::Saturating = accumulator * 10 + digit - 48;
         transition next <= 200 {
             true -> read(raw, next, true, bytes + 1),
             false -> bad()
         }
     }
-    machine delimiter(raw: @mutable Raw, accumulator: u32 in Saturating, active: bool, bytes: u32, character: i32) -> bool {
+    machine delimiter(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32, character: i32) -> bool {
         transition character == 32 || character == 10 || character == 13 || character == 9 {
             true -> separate(raw, accumulator, active, bytes),
             false -> bad()
         }
     }
-    machine separate(raw: @mutable Raw, accumulator: u32 in Saturating, active: bool, bytes: u32) -> bool {
+    machine separate(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool, bytes: u32) -> bool {
         transition active {
             true -> capacity(raw, accumulator, bytes),
             false -> read(raw, 0, false, bytes + 1)
         }
     }
-    machine capacity(raw: @mutable Raw, accumulator: u32 in Saturating, bytes: u32) -> bool {
+    machine capacity(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, bytes: u32) -> bool {
         transition raw.count < 16 {
             true -> store(raw, accumulator, bytes),
             false -> bad()
         }
     }
-    machine store(raw: @mutable Raw, accumulator: u32 in Saturating, bytes: u32) -> bool {
-        raw.values[raw.count] = accumulator as u32;
+    machine store(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, bytes: u32) -> bool {
+        raw.values[raw.count] = accumulator as - |numeric_policy|::Saturating;
         raw.count = raw.count + 1;
         transition { _ -> read(raw, 0, false, bytes + 1) }
     }
-    machine finish(raw: @mutable Raw, accumulator: u32 in Saturating, active: bool) -> bool {
+    machine finish(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating, active: bool) -> bool {
         transition active {
             true -> final_capacity(raw, accumulator),
             false -> good()
         }
     }
-    machine final_capacity(raw: @mutable Raw, accumulator: u32 in Saturating) -> bool {
+    machine final_capacity(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating) -> bool {
         transition raw.count < 16 {
             true -> final_store(raw, accumulator),
             false -> bad()
         }
     }
-    machine final_store(raw: @mutable Raw, accumulator: u32 in Saturating) -> bool {
-        raw.values[raw.count] = accumulator as u32;
+    machine final_store(raw: @mutable Raw, accumulator: u32 in |numeric_policy|::Saturating) -> bool {
+        raw.values[raw.count] = accumulator as - |numeric_policy|::Saturating;
         raw.count = raw.count + 1;
         transition { _ -> good() }
     }

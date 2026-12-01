@@ -2,6 +2,7 @@
 // Expected exit: 0
 // Place: parameter.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine choose<'storage>(chosen: @'storage mutable u64, other: @'storage mutable u64, pick_chosen: bool) -> @'storage mutable u64 {
     transition pick_chosen {
         true -> chosen,
@@ -19,23 +20,23 @@ machine relay<'storage>(chosen: @'storage mutable u64, other: @'storage mutable 
     }
 }
 
-machine overwrite(slot: @mutable u64) -> u64 in Wrapping {
+machine overwrite(slot: @mutable u64) -> u64 in |numeric_policy|::Wrapping {
     $slot = 9;
-    (1 as u64 +Wrapping)
+    (1 as u64 + |numeric_policy|::Wrapping)
 }
 
-machine add(first: u64 in Wrapping, second: u64 in Wrapping) -> u64 in Wrapping {
+machine add(first: u64 in |numeric_policy|::Wrapping, second: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     first + second
 }
 
 machine probe(chosen: @mutable u64, other: @mutable u64, items: @[u8; 4]) -> u8
 requires $chosen < 4 && $other < 4
 {
-    let zero: u64 in Wrapping = 0u64 as +Wrapping;
-    let marker: u64 in Wrapping = add(overwrite(relay(chosen, other, false)), zero);
+    let zero: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
+    let marker: u64 in |numeric_policy|::Wrapping = add(overwrite(relay(chosen, other, false)), zero);
     let index: u64 = $other;
     let indexed: u8 = items[index];
-    transition (marker as -Wrapping) == 1 && indexed == 7 {
+    transition (marker as - |numeric_policy|::Wrapping) == 1 && indexed == 7 {
         true -> indexed,
         _ -> 0
     }

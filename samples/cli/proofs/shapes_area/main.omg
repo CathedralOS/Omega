@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Shape area computation. Combines value-position machine calls,
 // scalar arithmetic, and multi-arm comparison.
 //
@@ -14,20 +15,20 @@ use {system}/console.omg;
 
 
 data Main {
-    total: i32 in Saturating;
+    total: i32 in |numeric_policy|::Saturating;
     pause: [u8; 256];
 }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("shapes_area: circle + rectangle + triangle areas via value-returning machines");
     // Circle radius 3: r*r*3 = 27.
-    let a1: i32 in Saturating = circle_area(3 as +Saturating);
+    let a1: i32 in |numeric_policy|::Saturating = circle_area(3 as + |numeric_policy|::Saturating);
 
     // Rectangle 5x8: 5*8 = 40.
-    let a2: i32 in Saturating = rect_area(5 as +Saturating, 8 as +Saturating);
+    let a2: i32 in |numeric_policy|::Saturating = rect_area(5 as + |numeric_policy|::Saturating, 8 as + |numeric_policy|::Saturating);
 
     // Triangle base=6, height=1: 6*1/2 = 3.
-    let a3: i32 in Saturating = tri_area(6 as +Saturating, 1 as +Saturating);
+    let a3: i32 in |numeric_policy|::Saturating = tri_area(6 as + |numeric_policy|::Saturating, 1 as + |numeric_policy|::Saturating);
 
     main.total = a1 + a2 + a3;
 
@@ -52,22 +53,22 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // Approximate circle area: r * r * 3.
-machine circle_area(r: i32 in Saturating) -> i32 in Saturating {
-    let rr: i32 in Saturating = r * r;
+machine circle_area(r: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
+    let rr: i32 in |numeric_policy|::Saturating = r * r;
     transition {
         _ -> (rr * 3)
     }
 }
 
 // Rectangle area: w * h.
-machine rect_area(w: i32 in Saturating, h: i32 in Saturating) -> i32 in Saturating {
+machine rect_area(w: i32 in |numeric_policy|::Saturating, h: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
     transition {
         _ -> (w * h)
     }
 }
 
 // Triangle area: integer b * h / 2.
-machine tri_area(b: i32 in Saturating, h: i32 in Saturating) -> i32 in Saturating {
+machine tri_area(b: i32 in |numeric_policy|::Saturating, h: i32 in |numeric_policy|::Saturating) -> i32 in |numeric_policy|::Saturating {
     transition {
         _ -> (b * h / 2)
     }

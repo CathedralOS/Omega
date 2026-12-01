@@ -1,22 +1,23 @@
 // Private bounded acquisition and report storage. Zero status is invalid.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Acquisition {
-    layers: u64 in Saturating;
-    echoes: u64 in Saturating;
-    window: i64 in Saturating;
-    reference_present: i64 in Saturating;
-    reference: i64 in Saturating;
-    speeds: [i64 in Saturating; 4];
-    thicknesses: [i64 in Saturating; 4];
-    arrivals: [i64 in Saturating; 8];
-    boundaries: [i64 in Saturating; 4];
+    layers: u64 in |numeric_policy|::Saturating;
+    echoes: u64 in |numeric_policy|::Saturating;
+    window: i64 in |numeric_policy|::Saturating;
+    reference_present: i64 in |numeric_policy|::Saturating;
+    reference: i64 in |numeric_policy|::Saturating;
+    speeds: [i64 in |numeric_policy|::Saturating; 4];
+    thicknesses: [i64 in |numeric_policy|::Saturating; 4];
+    arrivals: [i64 in |numeric_policy|::Saturating; 8];
+    boundaries: [i64 in |numeric_policy|::Saturating; 4];
 }
 public data EchoResult [copy] {
-    matches: i64 in Saturating;
-    layer: i64 in Saturating;
-    order: i64 in Saturating;
-    thickness: i64 in Saturating;
+    matches: i64 in |numeric_policy|::Saturating;
+    layer: i64 in |numeric_policy|::Saturating;
+    order: i64 in |numeric_policy|::Saturating;
+    thickness: i64 in |numeric_policy|::Saturating;
 }
 public data Token [copy] {
-    value: i64 in Saturating;
+    value: i64 in |numeric_policy|::Saturating;
     valid: bool;
 }

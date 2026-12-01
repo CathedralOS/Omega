@@ -9,6 +9,7 @@ use rewards/rewards.omg;
 use rng/random_state.omg;
 use rooms/rooms.omg;
 use text/buffer.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data EventRuntime {
     combat: |combat|::CombatSystem;
@@ -71,7 +72,7 @@ machine event_runtime_use_event(
         event: @mutable |events|::RoomEvent,
         out_line: @mutable |buffer|::TextBuffer
     ) {
-        |player|::heal(player, 12i32 as +Wrapping);
+        |player|::heal(player, 12i32 as + |numeric_policy|::Wrapping);
         event.consumed = true;
         |buffer|::text_buffer_set(out_line, "The fountain heals your wounds." as + |buffer|::Ascii);
     }

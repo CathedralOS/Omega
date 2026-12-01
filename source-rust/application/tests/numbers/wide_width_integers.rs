@@ -36,19 +36,19 @@ fn wide_width_literals_arithmetic_shifts_bitwise_and_conversions_agree_natively_
     program::assert_silent_return(
         r"
 machine add_u257(a: u257, b: u257) -> u257 {
-    ((a as +Wrapping) + b) as -Wrapping
+    (a +% b)
 }
 
 machine wrap_shift_u129(v: u129, count: u64) -> u129 {
-    ((v as +Wrapping) << count) as -Wrapping
+    (v <<% count)
 }
 
 machine wrap_shift_i200(v: i200, count: i64) -> i200 {
-    ((v as +Wrapping) >> count) as -Wrapping
+    (v >>% count)
 }
 
 machine sat_sub_i200(a: i200, b: i200) -> i200 {
-    ((a as +Saturating) - b) as -Saturating
+    (a -| b)
 }
 
 machine widen_chain(x: u13) -> u257 {
@@ -61,7 +61,7 @@ machine main() crashes Trap {
     // 2^256 = 115792089237316195423570985008687907853269984665640564039457584007913129639936
     let p128: u257 = 340282366920938463463374607431768211456u257;
     let p256: u257 = 115792089237316195423570985008687907853269984665640564039457584007913129639936u257;
-    let max_u257: u257 = add_u257(p256, add_u257(p256, ((0u257 as +Wrapping) - 1u257) as -Wrapping));
+    let max_u257: u257 = add_u257(p256, add_u257(p256, (0u257 -% 1u257)));
     let wrapped: u257 = add_u257(max_u257, 1u257);
 
     // 129 * 1000 + 128 == 129128 -> mod 129 == 128
@@ -90,8 +90,8 @@ machine main() crashes Trap {
     let narrowed: u13 = widened as u13;
 
     // Maximum supported fixed width (4096 bits)
-    let big4096: u4096 = ((1u4096 as +Wrapping) << 4095u64) as -Wrapping;
-    let wrap4096: u4096 = ((big4096 as +Wrapping) + big4096) as -Wrapping;
+    let big4096: u4096 = (1u4096 <<% 4095u64);
+    let wrap4096: u4096 = (big4096 +% big4096);
 
     match wrapped == 0u257
         && s129 == expected_p128_u129
@@ -168,27 +168,27 @@ machine choose_u128(flag: bool, a: u128, b: u128) -> u128 {
 }
 
 machine signed_div_i129(a: i129, b: i129) -> i129 crashes Trap {
-    ((a as +Trapping) / b) as -Trapping
+    (a /! b)
 }
 
 machine signed_rem_i129(a: i129, b: i129) -> i129 crashes Trap {
-    ((a as +Trapping) % b) as -Trapping
+    (a %! b)
 }
 
 machine sat_mul_u65(a: u65, b: u65) -> u65 {
-    ((a as +Saturating) * b) as -Saturating
+    (a *| b)
 }
 
 machine main() crashes Trap {
     let lo: u128 = 18446744073709551615u128;
-    let hi: u128 = ((lo as +Wrapping) + 2u128) as -Wrapping;
+    let hi: u128 = (lo +% 2u128);
     let picked: u128 = choose_u128(true, hi, lo);
     let picked_other: u128 = choose_u128(false, hi, lo);
 
     let q: i129 = signed_div_i129(-100i129, 7i129);
     let r: i129 = signed_rem_i129(-100i129, 7i129);
 
-    let max_u65: u65 = ((0u65 as +Wrapping) - 1u65) as -Wrapping;
+    let max_u65: u65 = (0u65 -% 1u65);
     let clamped: u65 = sat_mul_u65(max_u65, 3u65);
 
     match picked == hi
@@ -210,17 +210,17 @@ fn wide_width_trapping_overflow_crashes_natively_and_on_psi() {
         // u257 trapping add overflow
         r"
 machine trap_add(a: u257, b: u257) -> u257 crashes Trap {
-    ((a as +Trapping) + b) as -Trapping
+    (a +! b)
 }
 machine main() crashes Trap {
-    let max_u257: u257 = ((0u257 as +Wrapping) - 1u257) as -Wrapping;
+    let max_u257: u257 = (0u257 -% 1u257);
     let _boom: u257 = trap_add(max_u257, 1u257);
 }
 ",
         // u128 trapping divide by zero
         r"
 machine trap_div(a: u128, b: u128) -> u128 crashes Trap {
-    ((a as +Trapping) / b) as -Trapping
+    (a /! b)
 }
 machine main() crashes Trap {
     let _boom: u128 = trap_div(100u128, 0u128);
@@ -229,7 +229,7 @@ machine main() crashes Trap {
         // u129 trapping shift out of range
         r"
 machine trap_shl(a: u129, c: u64) -> u129 crashes Trap {
-    ((a as +Trapping) << c) as -Trapping
+    (a <<! c)
 }
 machine main() crashes Trap {
     let _boom: u129 = trap_shl(1u129, 129u64);
@@ -245,13 +245,13 @@ machine main() crashes Trap {
 fn wide_width_builds_natively_for_all_hosted_targets() {
     let source = r"
 machine add_u128(a: u128, b: u128) -> u128 {
-    ((a as +Wrapping) + b) as -Wrapping
+    (a +% b)
 }
 machine add_u257(a: u257, b: u257) -> u257 {
-    ((a as +Wrapping) + b) as -Wrapping
+    (a +% b)
 }
 machine wrap_shift_i200(v: i200, count: i64) -> i200 {
-    ((v as +Wrapping) >> count) as -Wrapping
+    (v >>% count)
 }
 machine main() crashes Trap {
     let a: u128 = 340282366920938463463374607431768211455u128;

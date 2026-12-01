@@ -1,6 +1,7 @@
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Event log: case-payload events updating nested struct state across multiple
 // sub-machine calls.
 //
@@ -33,20 +34,20 @@ use {system}/console.omg;
 
 
 data Event {
-    case Deposit(amount: i32 in Saturating);
-    case Withdraw(amount: i32 in Saturating);
+    case Deposit(amount: i32 in |numeric_policy|::Saturating);
+    case Withdraw(amount: i32 in |numeric_policy|::Saturating);
     case Reset;
 }
 
 data Stats [copy] {
-    deposits: i32 in Saturating;
-    withdrawals: i32 in Saturating;
-    balance: i32 in Saturating;
+    deposits: i32 in |numeric_policy|::Saturating;
+    withdrawals: i32 in |numeric_policy|::Saturating;
+    balance: i32 in |numeric_policy|::Saturating;
 }
 
 data Log [copy] {
     stats: Stats;
-    event_count: i32 in Saturating;
+    event_count: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -63,18 +64,18 @@ machine apply(main: @mutable Main, event: Event) {
         _ -> done()
     }
 
-    machine do_deposit(main: @mutable Main, amount: i32 in Saturating) {
+    machine do_deposit(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) {
         main.log.stats.balance = main.log.stats.balance + amount;
         main.log.stats.deposits = main.log.stats.deposits + 1;
     }
 
-    machine do_withdraw(main: @mutable Main, amount: i32 in Saturating) {
+    machine do_withdraw(main: @mutable Main, amount: i32 in |numeric_policy|::Saturating) {
         main.log.stats.balance = main.log.stats.balance - amount;
         main.log.stats.withdrawals = main.log.stats.withdrawals + 1;
     }
 
     machine do_reset(main: @mutable Main) {
-        main.log.stats.balance = 0 as +Saturating;
+        main.log.stats.balance = 0 as + |numeric_policy|::Saturating;
     }
 
     machine done() {}
@@ -82,11 +83,11 @@ machine apply(main: @mutable Main, event: Event) {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("event_log: case-payload events folding deposits/withdrawals into nested stats");
-    apply(main, Event::Deposit { amount: 100 as +Saturating });
-    apply(main, Event::Deposit { amount: 50 as +Saturating });
-    apply(main, Event::Withdraw { amount: 30 as +Saturating });
-    apply(main, Event::Deposit { amount: 20 as +Saturating });
-    apply(main, Event::Withdraw { amount: 70 as +Saturating });
+    apply(main, Event::Deposit { amount: 100 as + |numeric_policy|::Saturating });
+    apply(main, Event::Deposit { amount: 50 as + |numeric_policy|::Saturating });
+    apply(main, Event::Withdraw { amount: 30 as + |numeric_policy|::Saturating });
+    apply(main, Event::Deposit { amount: 20 as + |numeric_policy|::Saturating });
+    apply(main, Event::Withdraw { amount: 70 as + |numeric_policy|::Saturating });
 
     // Verify balance == 70.
     transition main.log.stats.balance == 70 {

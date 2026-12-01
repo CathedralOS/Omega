@@ -1,3 +1,4 @@
-public machine unguarded(values: @[i64; 6], ordinal: i32 in Wrapping) -> i64 {
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+public machine unguarded(values: @[i64; 6], ordinal: i32 in |numeric_policy|::Wrapping) -> i64 {
     values[ordinal]
 }

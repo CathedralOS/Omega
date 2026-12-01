@@ -1,4 +1,5 @@
 use text/buffer.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 data EnemyKind [copy] {
     case Bat;
@@ -21,10 +22,10 @@ data EnemyTier [copy] {
 data Enemy [copy] {
     kind: EnemyKind;
     name: |buffer|::EnemyName;
-    max_health: i32 in Wrapping;
-    health: i32 in Wrapping;
-    attack: i32 in Wrapping;
-    defense: i32 in Wrapping;
-    xp_reward: u32 in Wrapping;
-    depth: u32 in Wrapping;
+    max_health: i32 in |numeric_policy|::Wrapping;
+    health: i32 in |numeric_policy|::Wrapping;
+    attack: i32 in |numeric_policy|::Wrapping;
+    defense: i32 in |numeric_policy|::Wrapping;
+    xp_reward: u32 in |numeric_policy|::Wrapping;
+    depth: u32 in |numeric_policy|::Wrapping;
 }

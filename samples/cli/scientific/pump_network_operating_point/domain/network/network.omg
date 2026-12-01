@@ -2,16 +2,17 @@
 // linear valve branches r1*q1=r2*q2=H-static, q1+q2=Q.
 // Validated coefficients keep every intermediate below 2^40. Wrapping is
 // explicit carrier policy; accepted inputs never approach a wrapping boundary.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Network [copy] {
-    a: i64 in Wrapping;
-    b: i64 in Wrapping;
-    c: i64 in Wrapping;
-    d: i64 in Wrapping;
-    r1: i64 in Wrapping;
-    r2: i64 in Wrapping;
-    elevation: i64 in Wrapping;
-    maximum: i64 in Wrapping;
-    demand: i64 in Wrapping;
+    a: i64 in |numeric_policy|::Wrapping;
+    b: i64 in |numeric_policy|::Wrapping;
+    c: i64 in |numeric_policy|::Wrapping;
+    d: i64 in |numeric_policy|::Wrapping;
+    r1: i64 in |numeric_policy|::Wrapping;
+    r2: i64 in |numeric_policy|::Wrapping;
+    elevation: i64 in |numeric_policy|::Wrapping;
+    maximum: i64 in |numeric_policy|::Wrapping;
+    demand: i64 in |numeric_policy|::Wrapping;
 }
 
 public machine valid(network: @Network) -> bool {
@@ -28,13 +29,13 @@ public machine valid(network: @Network) -> bool {
         && network.b * (network.r1 + network.r2) == network.d * network.r1 * network.r2)
 }
 
-public machine residual(network: @Network, ticks: i64 in Wrapping) -> i64 in Wrapping {
+public machine residual(network: @Network, ticks: i64 in |numeric_policy|::Wrapping) -> i64 in |numeric_policy|::Wrapping {
     ((network.a - network.elevation * network.d) * 1048576
         + network.b * ticks * 1024 - network.c * ticks * ticks)
         * (network.r1 + network.r2)
         - network.d * network.r1 * network.r2 * ticks * 1024
 }
 
-public machine opposite(left: i64 in Wrapping, right: i64 in Wrapping) -> bool {
+public machine opposite(left: i64 in |numeric_policy|::Wrapping, right: i64 in |numeric_policy|::Wrapping) -> bool {
     (left < 0 && right > 0) || (left > 0 && right < 0)
 }

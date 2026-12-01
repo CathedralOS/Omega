@@ -1,12 +1,13 @@
 // An `[erased]` payload member is supplied from its unique nullary
 // constructor at construction — it takes no runtime position, so the
 // dispatched payload keeps its value and `proof as _` waives it.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Evidence { case Only; }
 data Certified {
     case Proven(value: i32, proof [erased]: Evidence);
     case Void;
 }
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     let c: Certified = Certified::Proven { value: 5 };
     transition c {
@@ -14,7 +15,7 @@ machine exercise(main: @mutable Main) {
         Certified::Void -> bad(main)
     }
     machine seen(main: @mutable Main, value: i32) {
-        main.hits = main.hits + (value as +Wrapping);
+        main.hits = main.hits + (value as + |numeric_policy|::Wrapping);
     }
     machine bad(main: @mutable Main) { }
 }

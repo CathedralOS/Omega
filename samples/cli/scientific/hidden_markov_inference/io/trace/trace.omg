@@ -1,6 +1,7 @@
 use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Decimal integer fields represent trillionths, truncated toward zero. The
 // external oracle requires absolute numerical error at most 1e-9.
@@ -53,7 +54,7 @@ public machine print_integer(value: i64) reaches |process_authority|::StandardOu
     machine finished() { }
 }
 public machine print_number(value: f64) reaches |process_authority|::StandardOutput {
-    let integer: i64 in Saturating = |float_operations|::I64::from_f64(value * 1000000000000.0);
+    let integer: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000000000.0);
     |console|::Console::write(" ");
-    print_integer(integer as i64);
+    print_integer(integer as - |numeric_policy|::Saturating);
 }

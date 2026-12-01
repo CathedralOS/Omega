@@ -11,10 +11,11 @@
 // Compile-checked only: no standard-library dependency, no
 // ProcessExit provider.
 
-data Main { hits: i32 in Wrapping; }
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine exercise(main: @mutable Main) {
-    main.hits = (0i32) as +Wrapping;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let unsigned: u64 = 12u64 / 4u64;
     transition unsigned == 3u64 {
         true -> finish(main, (0i32 - 17) / 5i32 + (0i32 - 17) % 5i32),
@@ -26,8 +27,8 @@ machine exercise(main: @mutable Main) {
             false -> fail(main)
         }
     }
-    machine pass(main: @mutable Main) { main.hits = (1i32) as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

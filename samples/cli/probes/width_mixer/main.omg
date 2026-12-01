@@ -2,6 +2,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Width mixer: mixed integer widths (i16, u8, i32) in arithmetic chains.
 //
 // Exercises: i16 and u8 fields in the same data struct as i32 fields,
@@ -32,7 +33,7 @@ use {system}/console.omg;
 data Readings [copy] {
     flags: u8;
     offset: i16;
-    total: i32 in Saturating;
+    total: i32 in |numeric_policy|::Saturating;
 }
 
 data Main {
@@ -49,11 +50,11 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
     // Compute: flags*10 = 50, offset = -300, 50 + (-300) + 320 = 70.
     // Widen through visible calls, then qualify the Exact results for the
     // saturating arithmetic chain.
-    let flags_i32: i32 in Saturating =
-        |numeric_conversion|::widen_u8_to_i32(main.readings.flags) as +Saturating;
-    let offset_i32: i32 in Saturating =
-        |numeric_conversion|::widen_i16_to_i32(main.readings.offset) as +Saturating;
-    let contrib: i32 in Saturating = flags_i32 * 10;
+    let flags_i32: i32 in |numeric_policy|::Saturating =
+        |numeric_conversion|::widen_u8_to_i32(main.readings.flags) as + |numeric_policy|::Saturating;
+    let offset_i32: i32 in |numeric_policy|::Saturating =
+        |numeric_conversion|::widen_i16_to_i32(main.readings.offset) as + |numeric_policy|::Saturating;
+    let contrib: i32 in |numeric_policy|::Saturating = flags_i32 * 10;
     main.readings.total = contrib + offset_i32 + 320;
 
     transition main.readings.total == 70 {

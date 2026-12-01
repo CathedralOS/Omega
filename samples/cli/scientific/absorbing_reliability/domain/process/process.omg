@@ -1,18 +1,19 @@
 // Exact finite Markov evolution: transition rows contain integer quarters.
 // The absorbing row is (0,0,4). Distribution numerators share denominator.
 // At horizon <= 8 every intermediate is below 2^24, so Wrapping never wraps.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 public data Process {
-    healthy: u64 in Wrapping;
-    degraded: u64 in Wrapping;
-    failed: u64 in Wrapping;
-    denominator: u64 in Wrapping;
-    lifetime: u64 in Wrapping;
-    healthy_stays: u64 in Wrapping;
-    healthy_degrades: u64 in Wrapping;
-    degraded_repairs: u64 in Wrapping;
-    degraded_stays: u64 in Wrapping;
+    healthy: u64 in |numeric_policy|::Wrapping;
+    degraded: u64 in |numeric_policy|::Wrapping;
+    failed: u64 in |numeric_policy|::Wrapping;
+    denominator: u64 in |numeric_policy|::Wrapping;
+    lifetime: u64 in |numeric_policy|::Wrapping;
+    healthy_stays: u64 in |numeric_policy|::Wrapping;
+    healthy_degrades: u64 in |numeric_policy|::Wrapping;
+    degraded_repairs: u64 in |numeric_policy|::Wrapping;
+    degraded_stays: u64 in |numeric_policy|::Wrapping;
 }
-machine initialize(process: @mutable Process, variant: u64 in Wrapping) {
+machine initialize(process: @mutable Process, variant: u64 in |numeric_policy|::Wrapping) {
     process.healthy = 1;
     process.degraded = 0;
     process.failed = 0;
@@ -55,9 +56,9 @@ machine initialize(process: @mutable Process, variant: u64 in Wrapping) {
     machine done() { }
 }
 machine advance(process: @mutable Process) {
-    let healthy: u64 in Wrapping = process.healthy * process.healthy_stays + process.degraded * process.degraded_repairs;
-    let degraded: u64 in Wrapping = process.healthy * process.healthy_degrades + process.degraded * process.degraded_stays;
-    let failed: u64 in Wrapping = process.failed * 4 + process.healthy * (4 - process.healthy_stays - process.healthy_degrades) + process.degraded * (4 - process.degraded_repairs - process.degraded_stays);
+    let healthy: u64 in |numeric_policy|::Wrapping = process.healthy * process.healthy_stays + process.degraded * process.degraded_repairs;
+    let degraded: u64 in |numeric_policy|::Wrapping = process.healthy * process.healthy_degrades + process.degraded * process.degraded_stays;
+    let failed: u64 in |numeric_policy|::Wrapping = process.failed * 4 + process.healthy * (4 - process.healthy_stays - process.healthy_degrades) + process.degraded * (4 - process.degraded_repairs - process.degraded_stays);
     // E[min(T,H)] = sum(t=0..H-1) P(T>t). Rescale the old sum and
     // add the old survival before replacing the distribution.
     process.lifetime = process.lifetime * 4 + (process.healthy + process.degraded) * 4;

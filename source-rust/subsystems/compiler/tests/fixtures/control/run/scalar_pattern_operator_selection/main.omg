@@ -1,6 +1,7 @@
 use {omega}/language/core/process_exit.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
-machine choose(value: u64 in Trapping) -> u8 {
+machine choose(value: u64 in |numeric_policy|::Trapping) -> u8 {
     transition value {
         0 -> (7),
         _ -> (0)
@@ -10,7 +11,7 @@ machine choose(value: u64 in Trapping) -> u8 {
 machine main()
 reaches |process_exit|::ProcessExit
 {
-    let chosen: u8 = choose(0u64 as +Trapping);
+    let chosen: u8 = choose(0u64 as + |numeric_policy|::Trapping);
     transition chosen == 7 {
         true -> |process_exit|::ProcessExit::exit_process(0),
         _ -> |process_exit|::ProcessExit::exit_process(17)

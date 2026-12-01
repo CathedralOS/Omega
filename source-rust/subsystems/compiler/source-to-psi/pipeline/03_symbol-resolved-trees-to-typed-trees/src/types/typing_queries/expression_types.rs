@@ -327,9 +327,28 @@ impl DeclaredExpressionTypes {
                 }
             }
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
+                if let Some(result) = self.selected_operator_result(program, owner, expression) {
+                    return Some(result);
+                }
                 let operand = self.get(program, owner, unary.operand)?;
                 crate::source_state::operator::core_integer_operand(program, operand)
                     .map(|_| operand)
+            }
+            ExpressionNode::Binary(binary)
+                if crate::source_state::operator::comparison_operator_spelling(binary.operator)
+                    .is_some() =>
+            {
+                if let Some(result) = self.selected_operator_result(program, owner, expression) {
+                    return Some(result);
+                }
+                program
+                    .symbols
+                    .builtin_atom_symbol(BuiltinTypeAtom::Bool)
+                    .and_then(|symbol| {
+                        program
+                            .type_reference_table
+                            .find_named_type_reference(symbol)
+                    })
             }
             // Selection supplies the exact declared return type before an enclosing
             // cast is accounted. No contract or membership evidence is inferred.

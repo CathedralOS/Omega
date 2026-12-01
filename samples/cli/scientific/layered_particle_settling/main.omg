@@ -4,6 +4,7 @@ use {omega}/language/core/float_operations.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Closed stdin is an invalid empty request; the generic sample harness uses EOF.
 // Expected exit: 64.
 // Expected output contains: INVALID expected M 0D with M=1..6 density=1..8
@@ -99,7 +100,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let after: i32 = selected_layer(main.mode, main.particle.depth);
         crossing(step, before, after, main.particle.density);
         trace(step, before, main.particle, result.force, result.residual);
-        transition { _ -> iterate(main, remaining - 1, ((step as +Wrapping) + 1) as i32) }
+        transition { _ -> iterate(main, remaining - 1, ((step as + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping) }
     }
     machine bottom(main: @mutable Main, step: i32, before: i32, result: |model|::Step) {
         main.particle.depth = 8.0;

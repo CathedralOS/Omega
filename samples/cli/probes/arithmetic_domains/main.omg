@@ -12,17 +12,18 @@
 // The machine runs all three adds and accepts only on (127, -56, 150) â€”
 // the domain is the observable difference, not the operands.
 // Compile-checked only: no standard-library dependency.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine arithmetic_domains() {
-    let a: i8 in Saturating = 100i8 as +Saturating;
-    let b: i8 in Saturating = 100i8 as +Saturating;
-    let clamped: i8 in Saturating = a + b;
-    let w1: i8 in Wrapping = 100i8 as +Wrapping;
-    let w2: i8 in Wrapping = 100i8 as +Wrapping;
-    let wrapped: i8 in Wrapping = w1 + w2;
-    let t1: u8 in Trapping = 100u8 as +Trapping;
-    let t2: u8 in Trapping = 50u8 as +Trapping;
-    let trapped_free: u8 in Trapping = t1 + t2;
-    transition (clamped as -Saturating) == 127 && (wrapped as -Wrapping) == -56 && (trapped_free as -Trapping) == 150 {
+    let a: i8 in |numeric_policy|::Saturating = 100i8 as + |numeric_policy|::Saturating;
+    let b: i8 in |numeric_policy|::Saturating = 100i8 as + |numeric_policy|::Saturating;
+    let clamped: i8 in |numeric_policy|::Saturating = a + b;
+    let w1: i8 in |numeric_policy|::Wrapping = 100i8 as + |numeric_policy|::Wrapping;
+    let w2: i8 in |numeric_policy|::Wrapping = 100i8 as + |numeric_policy|::Wrapping;
+    let wrapped: i8 in |numeric_policy|::Wrapping = w1 + w2;
+    let t1: u8 in |numeric_policy|::Trapping = 100u8 as + |numeric_policy|::Trapping;
+    let t2: u8 in |numeric_policy|::Trapping = 50u8 as + |numeric_policy|::Trapping;
+    let trapped_free: u8 in |numeric_policy|::Trapping = t1 + t2;
+    transition (clamped as - |numeric_policy|::Saturating) == 127 && (wrapped as - |numeric_policy|::Wrapping) == -56 && (trapped_free as - |numeric_policy|::Trapping) == 150 {
         true -> done(70),
         _ -> done(71)
     }

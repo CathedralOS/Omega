@@ -1,13 +1,14 @@
 // A case `where T == i32` refutes on `Value<bool>`: `Integer` is impossible
 // on this instance, so a transition covering only `Boolean` is already
 // exhaustive — no `_` arm needed.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Value<T> 
     requires ((self in Value::Integer) && (T == i32)) || ((self in Value::Boolean) && (T == bool))
 {
     case Integer(value: T);
     case Boolean(value: T);
 }
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine main(main: @mutable Main) {
     let v: Value<bool> = Value::Boolean { value: true };
     transition v {

@@ -1,6 +1,7 @@
 // An interval-domained payload member: `case Lit(amount: i32 in Ten)` — the
 // construction proves the member's range obligation, and the dispatched
 // payload discharges `scale`'s requires through its domain alone.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 domain i32::Ten requires 0 <= self && self <= 10;
 data Command {
     case Off;
@@ -9,7 +10,7 @@ data Command {
 machine scale(amount: i32) -> i32 requires 0 <= amount && amount <= 10 {
     amount
 }
-data Main { hits: i32 in Wrapping; }
+data Main { hits: i32 in |numeric_policy|::Wrapping; }
 machine exercise(main: @mutable Main) {
     let cmd: Command = Command::Lit { amount: 7 };
     transition cmd {
@@ -17,7 +18,7 @@ machine exercise(main: @mutable Main) {
         Command::Off -> bad(main)
     }
     machine apply(main: @mutable Main, amount: i32 in Ten) {
-        main.hits = main.hits + (scale(amount) as i32 +Wrapping);
+        main.hits = main.hits + (scale(amount) as i32 + |numeric_policy|::Wrapping);
     }
     machine bad(main: @mutable Main) { }
 }

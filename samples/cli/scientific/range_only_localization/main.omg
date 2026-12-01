@@ -4,6 +4,7 @@ use output/report/report.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 0.
 // Expected output contains: status unique
 
@@ -61,27 +62,27 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             false -> invalid()
         }
     }
-    machine search(problem: @|model|::Problem, x: i32 in Wrapping, y: i32 in Wrapping, count: i32 in Wrapping) {
+    machine search(problem: @|model|::Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) {
         transition |model|::feasible(problem, x, y) {
             true -> candidate(problem, x, y, count),
             false -> advance(problem, x, y, count)
         }
     }
-    machine candidate(problem: @|model|::Problem, x: i32 in Wrapping, y: i32 in Wrapping, count: i32 in Wrapping) {
+    machine candidate(problem: @|model|::Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write("candidate "); |report|::number(x); |console|::Console::write(" "); |report|::number(y);
         |console|::Console::write(" residual2");
         residuals(problem, x, y, 0);
         |console|::Console::write_line("");
         transition { _ -> advance(problem, x, y, count + 1) }
     }
-    machine advance(problem: @|model|::Problem, x: i32 in Wrapping, y: i32 in Wrapping, count: i32 in Wrapping) {
+    machine advance(problem: @|model|::Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, count: i32 in |numeric_policy|::Wrapping) {
         transition {
             x < problem.values[1] -> search(problem, x + 1, y, count),
             y < problem.values[3] -> search(problem, problem.values[0], y + 1, count),
             _ -> summary(problem, count)
         }
     }
-    machine summary(problem: @|model|::Problem, count: i32 in Wrapping) {
+    machine summary(problem: @|model|::Problem, count: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write("count "); |report|::number(count); |console|::Console::write_line("");
         transition {
             count == 0 -> inconsistent(),
@@ -97,18 +98,18 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     machine invalid() { |console|::Console::write_line("error invalid input"); |process_exit|::ProcessExit::exit_process(64); }
 }
 
-machine residuals(problem: @|model|::Problem, x: i32 in Wrapping, y: i32 in Wrapping, index: u64)
+machine residuals(problem: @|model|::Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, index: u64)
 reaches |process_authority|::StandardOutput {
     transition index < 3 {
         true -> emit(problem, x, y, index),
         false -> done()
     }
-    machine emit(problem: @|model|::Problem, x: i32 in Wrapping, y: i32 in Wrapping, index: u64)
+    machine emit(problem: @|model|::Problem, x: i32 in |numeric_policy|::Wrapping, y: i32 in |numeric_policy|::Wrapping, index: u64)
     requires index < 3
     {
         let offset: u64 = 5 + index * 4;
-        let lower: i32 in Wrapping = problem.values[offset + 2];
-        let residual: i32 in Wrapping = |model|::distance_squared(x, y, problem.values[offset], problem.values[offset + 1]) - lower * lower;
+        let lower: i32 in |numeric_policy|::Wrapping = problem.values[offset + 2];
+        let residual: i32 in |numeric_policy|::Wrapping = |model|::distance_squared(x, y, problem.values[offset], problem.values[offset + 1]) - lower * lower;
         |console|::Console::write(" "); |report|::number(residual);
         transition { _ -> residuals(problem, x, y, index + 1) }
     }

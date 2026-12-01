@@ -53,6 +53,10 @@ pub enum CoreVocabulary {
     /// The ordinary `Never` data declaration in core `never.omg`.
     /// This identifies a nominal ABI result; it proves no inhabitedness.
     Never,
+    /// Core arithmetic-policy domains in `numeric_policy/numeric_policy.omg`.
+    WrappingPolicy,
+    SaturatingPolicy,
+    TrappingPolicy,
     /// The proof-only meaning, format type and two IEEE format constants.
     FloatMeaning,
     FloatFormat,
@@ -321,6 +325,24 @@ const ROWS: &[CoreVocabularyRow] = &[
         "Content",
         BundledFile::CoreContent,
         CoreVocabulary::Content,
+    ),
+    row(
+        "numeric_policy/numeric_policy.omg",
+        "numeric_policy::Wrapping",
+        BundledFile::CoreNumericPolicy,
+        CoreVocabulary::WrappingPolicy,
+    ),
+    row(
+        "numeric_policy/numeric_policy.omg",
+        "numeric_policy::Saturating",
+        BundledFile::CoreNumericPolicy,
+        CoreVocabulary::SaturatingPolicy,
+    ),
+    row(
+        "numeric_policy/numeric_policy.omg",
+        "numeric_policy::Trapping",
+        BundledFile::CoreNumericPolicy,
+        CoreVocabulary::TrappingPolicy,
     ),
     row(
         "content.omg",

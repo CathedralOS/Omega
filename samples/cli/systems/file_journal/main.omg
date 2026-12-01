@@ -2,6 +2,7 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 use {omega}/language/core/process_exit.omg as process;
 use {system}/filesystem.omg as fs;
 use {system}/filesystem_host.omg as paths;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // A portable filesystem journal: create a directory, write a 17-byte file,
 // inspect it, read its bytes back, rename it, and remove the file/directory.
@@ -14,7 +15,7 @@ data Main {
     opened: |fs|::OpenResult;
     transferred: |fs|::IoResult;
     metadata: |fs|::MetadataResult;
-    passed: i32 in Wrapping;
+    passed: i32 in |numeric_policy|::Wrapping;
     buffer: [u8; 64];
 }
 
@@ -98,7 +99,7 @@ reaches |process|::ProcessExit + |authority|::FilesystemContentRead + |authority
         main.passed = main.passed + 1;
         transition { _ -> done(main) }
     }
-    machine done(main: @mutable Main) { |process|::ProcessExit::exit_process(main.passed as i32); }
+    machine done(main: @mutable Main) { |process|::ProcessExit::exit_process(main.passed as - |numeric_policy|::Wrapping); }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

@@ -1,12 +1,13 @@
 // The live fact 0 <= b * 20 + a < 200 permits storing 7 at grid[b * 20 + a].
 // Expected exit: 0
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Main {
-    hits: i32 in Wrapping;
-    a: i32 in Wrapping;
-    b: i32 in Wrapping;
-    grid: [i32; 200] in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
+    a: i32 in |numeric_policy|::Wrapping;
+    b: i32 in |numeric_policy|::Wrapping;
+    grid: [i32; 200] in |numeric_policy|::Wrapping;
 }
-machine coordinate(a: i32 in Wrapping) -> i32 in Wrapping
+machine coordinate(a: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping
 ensures result == a
 { a }
 // Preserve the original setup before code checked for unrestricted Main.
@@ -23,7 +24,7 @@ machine guarded_store(main: @mutable Main) crashes? Trap {
         _ -> done(main)
     }
     machine put(main: @mutable Main) {
-        let a: i32 in Wrapping = coordinate(main.a);
+        let a: i32 in |numeric_policy|::Wrapping = coordinate(main.a);
         main.grid[main.b * 20 + a] = 7;
         main.hits = 1;
         transition main.hits == 1 && main.grid[75] == 7 {

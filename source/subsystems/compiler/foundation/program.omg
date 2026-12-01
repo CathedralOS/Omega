@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-28)
 
@@ -1170,26 +1171,26 @@ public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 terminates? {
     }
     machine h1(src: @[u8], s: u64) -> u64
     requires s < src.length terminates? {
-        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
-        let x0: u64 in Wrapping = (14695981039346656037u64 ^ (src[s] as u64)) as +Wrapping;
+        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as +Wrapping;
+        let x0: u64 in |numeric_policy|::Wrapping = (14695981039346656037u64 ^ (src[s] as u64)) as +Wrapping;
         (x0 * p) as -Wrapping
     }
     machine h2(src: @[u8], s: u64) -> u64
     requires s < 1000000000, s + 2 <= src.length terminates? {
-        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as +Wrapping;
         let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as +Wrapping) * p) as -Wrapping;
         (((h0 ^ (src[s + 1] as u64)) as +Wrapping) * p) as -Wrapping
     }
     machine h3(src: @[u8], s: u64) -> u64
     requires s < 1000000000, s + 3 <= src.length terminates? {
-        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as +Wrapping;
         let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as +Wrapping) * p) as -Wrapping;
         let h1: u64 = (((h0 ^ (src[s + 1] as u64)) as +Wrapping) * p) as -Wrapping;
         (((h1 ^ (src[s + 2] as u64)) as +Wrapping) * p) as -Wrapping
     }
     machine h4(src: @[u8], s: u64) -> u64
     requires s < 1000000000, s + 4 <= src.length terminates? {
-        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as +Wrapping;
         let h0: u64 = (((14695981039346656037u64 ^ (src[s] as u64)) as +Wrapping) * p) as -Wrapping;
         let h1: u64 = (((h0 ^ (src[s + 1] as u64)) as +Wrapping) * p) as -Wrapping;
         let h2: u64 = (((h1 ^ (src[s + 2] as u64)) as +Wrapping) * p) as -Wrapping;
@@ -1197,8 +1198,8 @@ public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 terminates? {
     }
     machine step(src: @[u8], start: u64, len: u64, i: u64, h: u64) -> u64
     requires start <= src.length, len <= src.length - start, i < len terminates? {
-        let x: u64 in Wrapping = (h ^ (src[start + i] as u64)) as +Wrapping;
-        let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+        let x: u64 in |numeric_policy|::Wrapping = (h ^ (src[start + i] as u64)) as +Wrapping;
+        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as +Wrapping;
         let nh: u64 = (x * p) as -Wrapping;
         transition i + 1 < len {
             true -> step(src, start, len, i + 1, nh),
@@ -1208,8 +1209,8 @@ public machine fnv1a_span(src: @[u8], start: u64, len: u64) -> u64 terminates? {
 }
 
 public machine fnv1a_mix_u64(h: u64, v: u64) -> u64 terminates? {
-    let x: u64 in Wrapping = (h ^ v) as +Wrapping;
-    let p: u64 in Wrapping = 1099511628211u64 as +Wrapping;
+    let x: u64 in |numeric_policy|::Wrapping = (h ^ v) as +Wrapping;
+    let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as +Wrapping;
     (x * p) as -Wrapping
 }
 

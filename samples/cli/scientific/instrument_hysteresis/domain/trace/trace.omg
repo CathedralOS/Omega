@@ -1,64 +1,65 @@
 use {omega}/language/core/math.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // Direction uses the last nonzero stimulus change. A plateau inherits it;
 // without a prior change direction remains ambiguous. At a reversal the new
 // branch applies immediately. The first row is always ambiguous.
 public data Trace {
-    previous: i32 in Wrapping;
-    rows: i32 in Wrapping;
-    branch: i32 in Wrapping;
-    plateaus: i32 in Wrapping;
-    reversals: i32 in Wrapping;
-    ambiguous: i32 in Wrapping;
-    forward_count: i32 in Wrapping;
-    reverse_count: i32 in Wrapping;
-    forward_sum: i32 in Wrapping;
-    reverse_sum: i32 in Wrapping;
-    forward_max: i32 in Wrapping;
-    reverse_max: i32 in Wrapping;
-    width_max: i32 in Wrapping;
+    previous: i32 in |numeric_policy|::Wrapping;
+    rows: i32 in |numeric_policy|::Wrapping;
+    branch: i32 in |numeric_policy|::Wrapping;
+    plateaus: i32 in |numeric_policy|::Wrapping;
+    reversals: i32 in |numeric_policy|::Wrapping;
+    ambiguous: i32 in |numeric_policy|::Wrapping;
+    forward_count: i32 in |numeric_policy|::Wrapping;
+    reverse_count: i32 in |numeric_policy|::Wrapping;
+    forward_sum: i32 in |numeric_policy|::Wrapping;
+    reverse_sum: i32 in |numeric_policy|::Wrapping;
+    forward_max: i32 in |numeric_policy|::Wrapping;
+    reverse_max: i32 in |numeric_policy|::Wrapping;
+    width_max: i32 in |numeric_policy|::Wrapping;
 }
-public machine identify(trace: @mutable Trace, stimulus: i32 in Wrapping) {
+public machine identify(trace: @mutable Trace, stimulus: i32 in |numeric_policy|::Wrapping) {
     transition trace.rows == 0 {
         true -> first(trace, stimulus),
         false -> compare(trace, stimulus)
     }
-    machine first(trace: @mutable Trace, stimulus: i32 in Wrapping) {
+    machine first(trace: @mutable Trace, stimulus: i32 in |numeric_policy|::Wrapping) {
         trace.previous = stimulus;
-        trace.rows = 1 as i32 +Wrapping;
-        trace.ambiguous = 1 as i32 +Wrapping;
+        trace.rows = 1 as i32 + |numeric_policy|::Wrapping;
+        trace.ambiguous = 1 as i32 + |numeric_policy|::Wrapping;
     }
-    machine compare(trace: @mutable Trace, stimulus: i32 in Wrapping) {
+    machine compare(trace: @mutable Trace, stimulus: i32 in |numeric_policy|::Wrapping) {
         transition stimulus == trace.previous {
             true -> plateau(trace, stimulus),
             false -> movement(trace, stimulus)
         }
     }
-    machine plateau(trace: @mutable Trace, stimulus: i32 in Wrapping) {
+    machine plateau(trace: @mutable Trace, stimulus: i32 in |numeric_policy|::Wrapping) {
         trace.plateaus = trace.plateaus + 1;
         transition { _ -> finish(trace, stimulus) }
     }
-    machine movement(trace: @mutable Trace, stimulus: i32 in Wrapping) {
+    machine movement(trace: @mutable Trace, stimulus: i32 in |numeric_policy|::Wrapping) {
         transition stimulus > trace.previous {
-            true -> direction(trace, stimulus, 1 as i32 +Wrapping),
-            false -> direction(trace, stimulus, 2 as i32 +Wrapping)
+            true -> direction(trace, stimulus, 1 as i32 + |numeric_policy|::Wrapping),
+            false -> direction(trace, stimulus, 2 as i32 + |numeric_policy|::Wrapping)
         }
     }
-    machine direction(trace: @mutable Trace, stimulus: i32 in Wrapping, branch: i32 in Wrapping) {
+    machine direction(trace: @mutable Trace, stimulus: i32 in |numeric_policy|::Wrapping, branch: i32 in |numeric_policy|::Wrapping) {
         transition trace.branch != 0 && trace.branch != branch {
             true -> reversal(trace, stimulus, branch),
             false -> assign(trace, stimulus, branch)
         }
     }
-    machine reversal(trace: @mutable Trace, stimulus: i32 in Wrapping, branch: i32 in Wrapping) {
+    machine reversal(trace: @mutable Trace, stimulus: i32 in |numeric_policy|::Wrapping, branch: i32 in |numeric_policy|::Wrapping) {
         trace.reversals = trace.reversals + 1;
         transition { _ -> assign(trace, stimulus, branch) }
     }
-    machine assign(trace: @mutable Trace, stimulus: i32 in Wrapping, branch: i32 in Wrapping) {
+    machine assign(trace: @mutable Trace, stimulus: i32 in |numeric_policy|::Wrapping, branch: i32 in |numeric_policy|::Wrapping) {
         trace.branch = branch;
         transition { _ -> finish(trace, stimulus) }
     }
-    machine finish(trace: @mutable Trace, stimulus: i32 in Wrapping) {
+    machine finish(trace: @mutable Trace, stimulus: i32 in |numeric_policy|::Wrapping) {
         trace.previous = stimulus;
         trace.rows = trace.rows + 1;
         transition trace.branch == 0 {
@@ -69,23 +70,23 @@ public machine identify(trace: @mutable Trace, stimulus: i32 in Wrapping) {
     machine ambiguous(trace: @mutable Trace) { trace.ambiguous = trace.ambiguous + 1; }
     machine done() { }
 }
-machine magnitude(value: i32 in Wrapping) -> i32 in Wrapping {
+machine magnitude(value: i32 in |numeric_policy|::Wrapping) -> i32 in |numeric_policy|::Wrapping {
     transition value < 0 { true -> (0 - value), false -> (value) }
 }
-public machine residual_statistics(trace: @mutable Trace, residual: i32 in Wrapping) {
-    let absolute: i32 in Wrapping = magnitude(residual);
+public machine residual_statistics(trace: @mutable Trace, residual: i32 in |numeric_policy|::Wrapping) {
+    let absolute: i32 in |numeric_policy|::Wrapping = magnitude(residual);
     transition trace.branch == 1 {
         true -> forward(trace, absolute),
         false -> reverse(trace, absolute)
     }
-    machine forward(trace: @mutable Trace, absolute: i32 in Wrapping) {
+    machine forward(trace: @mutable Trace, absolute: i32 in |numeric_policy|::Wrapping) {
         trace.forward_count = trace.forward_count + 1;
         trace.forward_sum = trace.forward_sum + absolute;
-        trace.forward_max = |math|::max_i32(trace.forward_max as -Wrapping, absolute as -Wrapping) as +Wrapping;
+        trace.forward_max = |math|::max_i32(trace.forward_max as - |numeric_policy|::Wrapping, absolute as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
     }
-    machine reverse(trace: @mutable Trace, absolute: i32 in Wrapping) {
+    machine reverse(trace: @mutable Trace, absolute: i32 in |numeric_policy|::Wrapping) {
         trace.reverse_count = trace.reverse_count + 1;
         trace.reverse_sum = trace.reverse_sum + absolute;
-        trace.reverse_max = |math|::max_i32(trace.reverse_max as -Wrapping, absolute as -Wrapping) as +Wrapping;
+        trace.reverse_max = |math|::max_i32(trace.reverse_max as - |numeric_policy|::Wrapping, absolute as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
     }
 }

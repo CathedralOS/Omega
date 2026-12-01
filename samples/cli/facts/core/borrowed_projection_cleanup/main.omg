@@ -2,10 +2,11 @@
 // Expected exit: 0
 // Shared projected arguments retain their whole anonymous owner until the call
 // returns, then dispose every child under the owner's ordinary cleanup plan.
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data CapturedReceipt<'view> dropped by drop_captured_receipt { code: u64; counter: @'view mutable [u64; 1]; }
 machine drop_captured_receipt(receipt: CapturedReceipt) requires receipt.code == 7 {
     let CapturedReceipt { code as _, counter } = move receipt;
-    counter[0] = ((counter[0] as u64 +Wrapping) + 1) as u64;
+    counter[0] = ((counter[0] as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
 }
 data CapturedView<'borrow, 'view> { receipt: @'borrow CapturedReceipt<'view>; }
 machine capture<'borrow, 'view>(receipt: @'borrow CapturedReceipt<'view>) -> CapturedView<'borrow, 'view> {
@@ -24,7 +25,7 @@ machine drop_captured_token(token: CapturedToken) requires token.code == 7 { let
 data CapturedPair<'view> dropped by drop_captured_pair { first: CapturedToken; second: CapturedToken; counter: @'view mutable [u64; 1]; }
 machine drop_captured_pair(pair: CapturedPair) {
     let CapturedPair { first as _, second as _, counter } = move pair;
-    counter[0] = ((counter[0] as u64 +Wrapping) + 1) as u64;
+    counter[0] = ((counter[0] as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
 }
 data CapturedPairView<'borrow, 'view> { pair: @'borrow CapturedPair<'view>; }
 machine capture_pair<'borrow, 'view>(pair: @'borrow CapturedPair<'view>) -> CapturedPairView<'borrow, 'view> {
@@ -39,7 +40,7 @@ machine issue() -> Pair {
     Pair { first: Receipt { code: 17 }, second: Receipt { code: 23 } }
 }
 machine issue_next(counter: @mutable u64) -> Receipt {
-    $counter = (($counter as u64 +Wrapping) + 1) as u64;
+    $counter = (($counter as u64 + |numeric_policy|::Wrapping) + 1) as - |numeric_policy|::Wrapping;
     Receipt { code: $counter }
 }
 machine inspect(receipt: @Receipt) -> u64 { receipt.code }

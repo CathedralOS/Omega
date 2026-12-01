@@ -6,6 +6,7 @@ use {omega}/language/core/numeric_conversion.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Expected exit: 64.
 // Expected output contains: INVALID:
 // The sample harness supplies EOF; positive design cases use data/*.stdin.
@@ -36,10 +37,10 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
     machine parse(input: @[u8; 16]) {
         let mutable request: |model|::Request;
-        request.treatments = (|numeric_conversion|::widen_u8_to_i32(input[0]) as i32 +Wrapping) - 48;
-        request.subjects = (|numeric_conversion|::widen_u8_to_i32(input[2]) as i32 +Wrapping) - 48;
-        request.cap = (|numeric_conversion|::widen_u8_to_i32(input[4]) as i32 +Wrapping) - 48;
-        request.forbidden = (|numeric_conversion|::widen_u8_to_i32(input[6]) as i32 +Wrapping) - 48;
+        request.treatments = (|numeric_conversion|::widen_u8_to_i32(input[0]) as i32 + |numeric_policy|::Wrapping) - 48;
+        request.subjects = (|numeric_conversion|::widen_u8_to_i32(input[2]) as i32 + |numeric_policy|::Wrapping) - 48;
+        request.cap = (|numeric_conversion|::widen_u8_to_i32(input[4]) as i32 + |numeric_policy|::Wrapping) - 48;
+        request.forbidden = (|numeric_conversion|::widen_u8_to_i32(input[6]) as i32 + |numeric_policy|::Wrapping) - 48;
         transition (request.treatments == 2 || request.treatments == 3)
             && request.subjects >= 1 && request.subjects <= 6 && request.cap <= 6
             && request.forbidden <= 6

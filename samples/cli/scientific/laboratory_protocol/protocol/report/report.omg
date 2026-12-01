@@ -1,6 +1,7 @@
 use protocol/model/model.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public data Report { }
 
@@ -9,9 +10,9 @@ invokes |console|::Console
 {
     decision(decision);
     |console|::Console::write(" owner=");
-    number(laboratory.owner as i32 +Saturating);
+    number(laboratory.owner as i32 + |numeric_policy|::Saturating);
     |console|::Console::write(" phase=");
-    number(laboratory.phase as i32 +Saturating);
+    number(laboratory.phase as i32 + |numeric_policy|::Saturating);
     |console|::Console::write(" lid=");
     report_lid(laboratory.closed);
     |console|::Console::write(" tick=");
@@ -23,16 +24,16 @@ invokes |console|::Console
     |console|::Console::write_line("");
 }
 
-machine number(value: i32 in Saturating) reaches |process_authority|::StandardOutput {
+machine number(value: i32 in |numeric_policy|::Saturating) reaches |process_authority|::StandardOutput {
     transition value >= 0 && value <= 99 {
         true -> digits(value),
         false -> invalid()
     }
-    machine digits(value: i32 in Saturating) {
-        let tens: i32 in Saturating = value / 10 + 48;
-        let units: i32 in Saturating = value % 10 + 48;
-        |console|::Console::write_byte(tens as i32);
-        |console|::Console::write_byte(units as i32);
+    machine digits(value: i32 in |numeric_policy|::Saturating) {
+        let tens: i32 in |numeric_policy|::Saturating = value / 10 + 48;
+        let units: i32 in |numeric_policy|::Saturating = value % 10 + 48;
+        |console|::Console::write_byte(tens as - |numeric_policy|::Saturating);
+        |console|::Console::write_byte(units as - |numeric_policy|::Saturating);
     }
     machine invalid() {
         |console|::Console::write("??");

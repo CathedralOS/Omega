@@ -4,6 +4,7 @@ use chronology/solver/solver.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // One-record chronology CLI; EOF without a record is an input error.
 // Expected exit: 2.
 // Expected output contains: invalid input
@@ -40,32 +41,32 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("");
         transition { _ -> event(main, result, 0) }
     }
-    machine event(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in Wrapping) {
+    machine event(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < 3 {
             true -> report(main, result, index),
             false -> success(main)
         }
     }
-    machine report(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in Wrapping)
+    machine report(main: @mutable Main, result: @|model|::Reconciliation, index: i32 in |numeric_policy|::Wrapping)
     requires index >= 0
     requires index < 3
     {
         |console|::Console::write("event ");
         number(main, index);
         |console|::Console::write(" range=");
-        number(main, result.lower[index] as i32 +Wrapping);
+        number(main, result.lower[index] as i32 + |numeric_policy|::Wrapping);
         |console|::Console::write("..");
-        number(main, result.upper[index] as i32 +Wrapping);
+        number(main, result.upper[index] as i32 + |numeric_policy|::Wrapping);
         |console|::Console::write_line("");
         transition { _ -> event(main, result, index + 1) }
     }
     machine witness(main: @mutable Main, model: @mutable |model|::Chronology, result: @mutable |model|::Reconciliation) {
         |solver|::contradiction(model, result);
         |console|::Console::write("infeasible witness bounds+edges=");
-        number(main, model.enabled[0] as i32 +Wrapping);
-        number(main, model.enabled[1] as i32 +Wrapping);
-        number(main, model.enabled[2] as i32 +Wrapping);
-        number(main, model.enabled[3] as i32 +Wrapping);
+        number(main, model.enabled[0] as i32 + |numeric_policy|::Wrapping);
+        number(main, model.enabled[1] as i32 + |numeric_policy|::Wrapping);
+        number(main, model.enabled[2] as i32 + |numeric_policy|::Wrapping);
+        number(main, model.enabled[3] as i32 + |numeric_policy|::Wrapping);
         |console|::Console::write_line(" count=0");
         |process_exit|::ProcessExit::exit_process(0);
     }
@@ -76,24 +77,24 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     }
 }
 
-machine number(main: @mutable Main, value: i32 in Wrapping) reaches |process_authority|::StandardOutput {
+machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     transition { _ -> digit(main, value, 1000, false) }
-    machine digit(main: @mutable Main, value: i32 in Wrapping, divisor: i32 in Wrapping, started: bool) {
+    machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool) {
         transition divisor > 0 {
             true -> extract(main, value, divisor, started),
             false -> done()
         }
     }
-    machine extract(main: @mutable Main, value: i32 in Wrapping, divisor: i32 in Wrapping, started: bool)
+    machine extract(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, started: bool)
     requires divisor > 0
     {
-        let digit: i32 in Wrapping = value / divisor;
+        let digit: i32 in |numeric_policy|::Wrapping = value / divisor;
         transition digit > 0 || started || divisor == 1 {
             true -> emit(main, value, divisor, digit),
             false -> digit(main, value % divisor, divisor / 10, false)
         }
     }
-    machine emit(main: @mutable Main, value: i32 in Wrapping, divisor: i32 in Wrapping, digit: i32 in Wrapping)
+    machine emit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, digit: i32 in |numeric_policy|::Wrapping)
     requires divisor > 0
     {
         |console|::Console::write_byte((digit + 48) as i32);

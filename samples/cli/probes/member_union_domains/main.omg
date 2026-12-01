@@ -14,6 +14,7 @@
 // Compile-checked only: no standard-library dependency, no ProcessExit
 // provider.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 data Password {
     length: i32;
     score: i32;
@@ -29,7 +30,7 @@ requires
 
 data Main {
     password: Password;
-    hits: i32 in Wrapping;
+    hits: i32 in |numeric_policy|::Wrapping;
 }
 
 machine accept(length: i32)
@@ -42,14 +43,14 @@ machine exercise(main: @mutable Main)
 requires
     main.password in Password::Valid
 {
-    main.hits = 0i32 as +Wrapping;
+    main.hits = 0i32 as + |numeric_policy|::Wrapping;
     accept(main.password.length);
     transition (main.password in Password::Valid | Password::Secure) {
         (true) -> good(main),
         _ -> bad(main)
     }
-    machine good(main: @mutable Main) { main.hits = 1i32 as +Wrapping; }
-    machine bad(main: @mutable Main) { main.hits = (-1i32) as +Wrapping; }
+    machine good(main: @mutable Main) { main.hits = 1i32 as + |numeric_policy|::Wrapping; }
+    machine bad(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

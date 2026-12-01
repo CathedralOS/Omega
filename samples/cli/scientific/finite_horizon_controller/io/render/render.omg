@@ -2,38 +2,39 @@ use controller/model/model.omg;
 use {omega}/language/core/process_authority.omg;
 use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // Decimal output is computed from the result, with no expected-value strings.
-machine number(value: i32 in Wrapping) reaches |process_authority|::StandardOutput {
+machine number(value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     transition value < 0 {
         true -> negative(value),
         _ -> magnitude(value)
     }
-    machine negative(value: i32 in Wrapping) {
+    machine negative(value: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte(45);
         transition { _ -> magnitude(0 - value) }
     }
-    machine magnitude(value: i32 in Wrapping) {
+    machine magnitude(value: i32 in |numeric_policy|::Wrapping) {
         transition { _ -> scale(value, 1) }
     }
-    machine scale(value: i32 in Wrapping, divisor: i32 in Wrapping) {
+    machine scale(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) {
         transition divisor > 0 {
             true -> scale_positive(value, divisor),
             _ -> done()
         }
     }
-    machine scale_positive(value: i32 in Wrapping, divisor: i32 in Wrapping) {
+    machine scale_positive(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) {
         transition value / divisor >= 10 && divisor <= 100000000 {
             true -> scale(value, divisor * 10),
             _ -> digit(value, divisor)
         }
     }
-    machine digit(value: i32 in Wrapping, divisor: i32 in Wrapping) {
+    machine digit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) {
         transition divisor > 0 {
             true -> digit_positive(value, divisor),
             _ -> done()
         }
     }
-    machine digit_positive(value: i32 in Wrapping, divisor: i32 in Wrapping) {
+    machine digit_positive(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) {
         |console|::Console::write_byte((value / divisor % 10 + 48) as i32);
         transition divisor > 1 {
             true -> digit(value, divisor / 10),
@@ -58,20 +59,20 @@ public machine report(problem: @|model|::Problem, plan: @|model|::Plan) reaches 
     machine chosen(problem: @|model|::Problem, plan: @|model|::Plan) {
         |console|::Console::write("cost="); number(plan.cost); |console|::Console::write_line("");
         |console|::Console::write("initial="); number(problem.initial); |console|::Console::write_line("");
-        let divisor: i32 in Wrapping = |model|::power_three(problem.horizon - 1);
+        let divisor: i32 in |numeric_policy|::Wrapping = |model|::power_three(problem.horizon - 1);
         transition { _ -> step(problem, plan, 0, divisor, problem.initial) }
     }
     machine step(problem: @|model|::Problem, plan: @|model|::Plan,
-               time: i32 in Wrapping, divisor: i32 in Wrapping, position: i32 in Wrapping) {
+               time: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
         transition divisor > 0 {
             true -> emit(problem, plan, time, divisor, position),
             _ -> finish()
         }
     }
     machine emit(problem: @|model|::Problem, plan: @|model|::Plan,
-               time: i32 in Wrapping, divisor: i32 in Wrapping, position: i32 in Wrapping) {
-        let action: i32 in Wrapping = plan.code / divisor % 3 - 1;
-        let next: i32 in Wrapping = position + action + problem.drift;
+               time: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping) {
+        let action: i32 in |numeric_policy|::Wrapping = plan.code / divisor % 3 - 1;
+        let next: i32 in |numeric_policy|::Wrapping = position + action + problem.drift;
         |console|::Console::write("step="); number(time);
         |console|::Console::write(" action="); number(action);
         |console|::Console::write(" state="); number(next); |console|::Console::write_line("");

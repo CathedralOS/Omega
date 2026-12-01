@@ -2,6 +2,7 @@
 // Expected exit: 0
 // Place: target_body.
 
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 machine choose<'storage>(chosen: @'storage mutable u64, other: @'storage mutable u64, pick_chosen: bool) -> @'storage mutable u64 {
     transition pick_chosen {
         true -> chosen,
@@ -9,12 +10,12 @@ machine choose<'storage>(chosen: @'storage mutable u64, other: @'storage mutable
     }
 }
 
-machine overwrite(slot: @mutable u64) -> u64 in Wrapping {
+machine overwrite(slot: @mutable u64) -> u64 in |numeric_policy|::Wrapping {
     $slot = 9;
-    (1 as u64 +Wrapping)
+    (1 as u64 + |numeric_policy|::Wrapping)
 }
 
-machine add(first: u64 in Wrapping, second: u64 in Wrapping) -> u64 in Wrapping {
+machine add(first: u64 in |numeric_policy|::Wrapping, second: u64 in |numeric_policy|::Wrapping) -> u64 in |numeric_policy|::Wrapping {
     first + second
 }
 
@@ -48,10 +49,10 @@ X86Probe satisfies SelectedProbe {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires $chosen < 4 && $other < 4
     {
         SelectedBodyCheck::require_tag(17u64);
-        let zero: u64 in Wrapping = 0u64 as +Wrapping;
-        let marker: u64 in Wrapping = add(overwrite(choose(chosen, other, true)), zero);
+        let zero: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
+        let marker: u64 in |numeric_policy|::Wrapping = add(overwrite(choose(chosen, other, true)), zero);
         let index: u64 = $other;
-        transition (marker as -Wrapping) == 1 && items[index] == 7 {
+        transition (marker as - |numeric_policy|::Wrapping) == 1 && items[index] == 7 {
             true -> (items[index]),
             _ -> 0
         }
@@ -63,10 +64,10 @@ ArmProbe satisfies SelectedProbe {
         reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires $chosen < 4 && $other < 4
     {
         SelectedBodyCheck::require_tag(29u64);
-        let zero: u64 in Wrapping = 0u64 as +Wrapping;
-        let marker: u64 in Wrapping = add(overwrite(choose(chosen, other, true)), zero);
+        let zero: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
+        let marker: u64 in |numeric_policy|::Wrapping = add(overwrite(choose(chosen, other, true)), zero);
         let index: u64 = $other;
-        transition (marker as -Wrapping) == 1 && items[index] == 7 {
+        transition (marker as - |numeric_policy|::Wrapping) == 1 && items[index] == 7 {
             true -> (items[index]),
             _ -> 0
         }
