@@ -216,11 +216,6 @@ fn action(
     Ok(match operation {
         ActivationOperation::Prepare => {
             let s = owned_activation::prepare_shape(module, boundary)?;
-            if s.selected.storage == terminal_psi::TerminalActivationStorage::Split {
-                return Err(
-                    "activation storage plan Split has no native realization; Fixed is never substituted",
-                );
-            }
             A::Prepare {
                 storage: s.selected.storage,
                 worker: s.selected.entry_machine,
@@ -244,9 +239,22 @@ fn action(
             }
         }
         ActivationOperation::StepSplit | ActivationOperation::StepSplitProgress => {
-            return Err(
-                "activation storage plan Split has no native realization yet; Fixed is never substituted",
-            );
+            let s = owned_activation::step_shape(
+                module,
+                boundary,
+                owned_activation::preparation_for(module, boundary)?,
+            )?;
+            let (rejected_case, rejected_owner) = s
+                .rejected
+                .ok_or("step_split result lacks its Rejected case")?;
+            A::StepSplit {
+                worker: s.selected.entry_machine,
+                progress: operation == ActivationOperation::StepSplitProgress,
+                tag: tag(s.result)?,
+                returned: case(geometry, s.result, s.returned, [s.value, s.retained])?,
+                parked: case(geometry, s.result, s.parked, [s.owner])?,
+                rejected: case(geometry, s.result, rejected_case, [rejected_owner])?,
+            }
         }
         ActivationOperation::Park => {
             let s = owned_activation::park_shape(module, boundary)?;

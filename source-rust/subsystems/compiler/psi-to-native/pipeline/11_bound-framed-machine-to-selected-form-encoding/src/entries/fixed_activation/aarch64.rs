@@ -7,7 +7,7 @@ use super::super::adapters::{AdapterEncodingError, encode_instructions, encode_o
 use super::EncodedFixedTransfer;
 use physical_recipes::fixed_activation::{
     AARCH64_SAVED_D_REGS, AARCH64_SAVED_GPRS, FixedActivationAction, FixedControlLayout,
-    FixedTransferPlan, Phase,
+    FixedTransfer, FixedTransferPlan, Phase, SplitSwitchSite,
 };
 use target::Architecture;
 
@@ -389,6 +389,7 @@ pub(super) fn encode_prepare(
         layout.reply_size,
         layout.lease_payload,
         layout.lease_tag,
+        layout.execution_stack_top,
     ] {
         str_u64(&mut out, 31, 0, offset)?; // xzr
     }
@@ -430,6 +431,7 @@ pub(super) fn encode_park(layout: FixedControlLayout) -> Result<Vec<u8>, Adapter
     str_u64(&mut out, 3, 0, layout.reply_size)?;
     str_u64(&mut out, 31, 0, layout.lease_payload)?;
     str_u64(&mut out, 31, 0, layout.lease_tag)?;
+    str_u64(&mut out, 31, 0, layout.execution_stack_top)?;
     set_phase(&mut out, 0, layout, Phase::Parked)?;
     context(&mut out, 0, layout, layout.worker_context, false)?;
     context(&mut out, 0, layout, layout.caller_context, true)?;
@@ -507,6 +509,7 @@ pub(super) fn encode_park_lease(
     str_u64(&mut out, 4, 0, layout.reply_size)?;
     mov_imm64(&mut out, 11, lease_tag);
     str_u64(&mut out, 11, 0, layout.lease_tag)?;
+    str_u64(&mut out, 31, 0, layout.execution_stack_top)?;
     set_phase(&mut out, 0, layout, Phase::Parked)?;
     context(&mut out, 0, layout, layout.worker_context, false)?;
     context(&mut out, 0, layout, layout.caller_context, true)?;
@@ -594,6 +597,7 @@ pub(super) fn encode_resume_lease(
         layout.reply_destination,
         layout.lease_payload,
         layout.lease_tag,
+        layout.execution_stack_top,
     ] {
         str_u64(&mut out, 31, 0, offset)?; // xzr
     }
@@ -616,6 +620,143 @@ pub(super) fn encode_resume_lease(
     }
     emit(&mut out, 0xd420_0000); // brk #0
     Ok(out)
+}
+
+fn encode_split_step(
+    layout: FixedControlLayout,
+    transfer: &FixedTransfer,
+) -> Result<(Vec<u8>, usize), AdapterEncodingError> {
+    // x0 = owner, x1 = exec_base, x2 = exec_len.
+    // Returns x0 = 0 (Returned), 1 (Parked), 2 (Rejected).
+    let mut step = Vec::new();
+    let mut rejected = Vec::new();
+    if transfer.execution_stack_bytes != 0 {
+        let align = u64::from(transfer.execution_alignment.max(16));
+        let exec_bytes = u64::from(transfer.execution_stack_bytes);
+        rejected.push(step.len());
+        emit(&mut step, 0xb400_0001); // cbz x1, reject
+        adds_reg(&mut step, 10, 1, 2); // x10 = exec_base + exec_len
+        rejected.push(step.len());
+        emit(&mut step, 0x5400_0000 | COND_CS); // b.cs reject
+        mov_imm64(&mut step, 11, align - 1);
+        adds_reg(&mut step, 1, 1, 11);
+        rejected.push(step.len());
+        emit(&mut step, 0x5400_0000 | COND_CS);
+        mov_imm64(&mut step, 11, align.wrapping_neg());
+        and_reg(&mut step, 1, 1, 11); // x1 = aligned exec_base
+        subs_reg(&mut step, 10, 10, 1); // x10 = remaining
+        rejected.push(step.len());
+        emit(&mut step, 0x5400_0000 | COND_CC);
+        mov_imm64(&mut step, 11, exec_bytes);
+        cmp_reg(&mut step, 10, 11);
+        rejected.push(step.len());
+        emit(&mut step, 0x5400_0000 | COND_CC);
+        add_reg(&mut step, 10, 1, 11); // x10 = exec_top
+    } else {
+        mov_imm64(&mut step, 10, 0);
+    }
+    expect_phase(&mut step, 0, layout, Phase::Ready)?;
+    set_phase(&mut step, 0, layout, Phase::Running)?;
+    context(&mut step, 0, layout, layout.caller_context, false)?;
+    let worker_call;
+    if !transfer.root_may_suspend {
+        mov_reg(&mut step, 19, 0);
+        mov_to_sp(&mut step, 10);
+        worker_call = step.len();
+        emit(&mut step, 0x9400_0000); // bl adapter
+        mov_reg(&mut step, 0, 19);
+        set_phase(&mut step, 0, layout, Phase::Finished)?;
+        context(&mut step, 0, layout, layout.caller_context, true)?;
+        mov_imm64(&mut step, 0, 0);
+        emit(&mut step, 0xd65f_03c0); // ret
+    } else {
+        str_u64(&mut step, 10, 0, layout.execution_stack_top)?;
+        ldr_u64(&mut step, 9, 0, layout.worker_context)?;
+        let resume_branch = step.len();
+        emit(&mut step, 0xb500_0009); // cbnz x9, resume
+        mov_reg(&mut step, 19, 0);
+        mov_imm64(&mut step, 9, u64::from(transfer.stack_top));
+        add_reg(&mut step, 9, 0, 9);
+        mov_to_sp(&mut step, 9);
+        worker_call = step.len();
+        emit(&mut step, 0x9400_0000); // bl adapter
+        mov_reg(&mut step, 0, 19);
+        str_u64(&mut step, 31, 0, layout.execution_stack_top)?;
+        set_phase(&mut step, 0, layout, Phase::Finished)?;
+        context(&mut step, 0, layout, layout.caller_context, true)?;
+        mov_imm64(&mut step, 0, 0);
+        emit(&mut step, 0xd65f_03c0); // ret
+        let resume_entry = step.len();
+        patch_branch19(&mut step, resume_branch, resume_entry)?;
+        context(&mut step, 0, layout, layout.worker_context, true)?;
+        emit(&mut step, 0xd65f_03c0); // ret
+    }
+    let reject_entry = step.len();
+    for site in rejected {
+        patch_branch19(&mut step, site, reject_entry)?;
+    }
+    mov_imm64(&mut step, 0, 2); // x0 = 2 (Rejected)
+    emit(&mut step, 0xd65f_03c0); // ret
+    let (adapter, adapter_call) = encode_instructions(&transfer.job)?;
+    let adapter_offset = step.len();
+    patch_branch26(&mut step, worker_call, adapter_offset)?;
+    let final_call = adapter_offset
+        .checked_add(adapter_call)
+        .ok_or(AdapterEncodingError)?;
+    step.extend_from_slice(&adapter);
+    Ok((step, final_call))
+}
+
+fn encode_aarch64_split_switch_stub(
+    layout: FixedControlLayout,
+    site: SplitSwitchSite,
+) -> Result<machine_code::fixed_activation::EncodedSplitSwitchStub, AdapterEncodingError> {
+    let mut out = Vec::new();
+    ldr_u64(&mut out, 9, 19, layout.execution_stack_top)?;
+    let switched_branch = out.len();
+    emit(&mut out, 0xb500_0009); // cbnz x9, switched
+    let direct_jump = out.len();
+    emit(&mut out, 0x1400_0000); // b callee (patched)
+    let switched_entry = out.len();
+    patch_branch19(&mut out, switched_branch, switched_entry)?;
+    let frame = site
+        .outgoing_copy_bytes
+        .checked_add(16)
+        .and_then(|n| n.checked_next_multiple_of(16))
+        .ok_or(AdapterEncodingError)?;
+    let saved_sp_off = frame - 16;
+    let saved_lr_off = frame - 8;
+    mov_imm64(&mut out, 10, u64::from(frame));
+    subs_reg(&mut out, 9, 9, 10); // x9 = exec_top - frame
+    mov_from_sp(&mut out, 10); // x10 = old_sp
+    str_u64(&mut out, 10, 9, saved_sp_off)?;
+    str_u64(&mut out, 30, 9, saved_lr_off)?;
+    let mut off = 0u32;
+    while off + 8 <= site.outgoing_copy_bytes {
+        ldr_u64(&mut out, 11, 10, off)?;
+        str_u64(&mut out, 11, 9, off)?;
+        off += 8;
+    }
+    while off < site.outgoing_copy_bytes {
+        ldrb_u8(&mut out, 11, 10, off)?;
+        strb_u8(&mut out, 11, 9, off)?;
+        off += 1;
+    }
+    mov_to_sp(&mut out, 9);
+    let switched_call = out.len();
+    emit(&mut out, 0x9400_0000); // bl callee (patched)
+    mov_from_sp(&mut out, 9);
+    ldr_u64(&mut out, 10, 9, saved_sp_off)?;
+    ldr_u64(&mut out, 30, 9, saved_lr_off)?;
+    mov_to_sp(&mut out, 10);
+    emit(&mut out, 0xd65f_03c0); // ret
+    Ok(machine_code::fixed_activation::EncodedSplitSwitchStub {
+        caller: site.caller,
+        callee: site.callee,
+        bytes: out,
+        direct_jump,
+        switched_call,
+    })
 }
 
 pub(super) fn encode_call<Origin>(
@@ -647,7 +788,21 @@ pub(super) fn encode_call<Origin>(
         emit(&mut code, 0x1400_0000); // b finish
         let at = code.len();
         patch_branch19(&mut code, nonzero, at)?;
-        emit_seq(&mut code, success)?;
+        if let Some(rejected) = &call.rejected {
+            cmp_imm12(&mut code, 0, 1);
+            let rejected_branch = code.len();
+            emit(&mut code, 0x5400_0000 | COND_NE); // b.ne rejected
+            emit_seq(&mut code, success)?;
+            let finish_from_nonzero = code.len();
+            emit(&mut code, 0x1400_0000); // b finish
+            let at = code.len();
+            patch_branch19(&mut code, rejected_branch, at)?;
+            emit_seq(&mut code, rejected)?;
+            let at = code.len();
+            patch_branch26(&mut code, finish_from_nonzero, at)?;
+        } else {
+            emit_seq(&mut code, success)?;
+        }
         let at = code.len();
         patch_branch26(&mut code, finish_jmp, at)?;
     } else {
@@ -656,12 +811,8 @@ pub(super) fn encode_call<Origin>(
     emit_seq(&mut code, &call.finish)?;
     let helper = code.len();
     patch_branch26(&mut code, helper_call, helper)?;
+    let mut split_switch_stubs = Vec::new();
     let worker_call = match fixed.action {
-        action if action.prepares_split() => {
-            mov_imm64(&mut code, 0, 0);
-            emit(&mut code, 0xd65f_03c0); // ret
-            None
-        }
         FixedActivationAction::Prepare { .. } => {
             let t = call
                 .transfer
@@ -689,6 +840,27 @@ pub(super) fn encode_call<Origin>(
                 patch_branch26(&mut code, field, at)?;
                 field = at.checked_add(callee).ok_or(AdapterEncodingError)?;
                 code.extend(bridge_bytes);
+            }
+            Some((field, worker))
+        }
+        FixedActivationAction::StepSplit { worker, .. } => {
+            let t = call
+                .transfer
+                .as_ref()
+                .ok_or(AdapterEncodingError)?
+                .transfer();
+            let (step_bytes, step_call) = encode_split_step(layout, t)?;
+            let mut field = helper.checked_add(step_call).ok_or(AdapterEncodingError)?;
+            code.extend(step_bytes);
+            if let Some(bridge) = &call.entry_bridge {
+                let (bridge_bytes, callee) = encode_instructions(bridge.instructions())?;
+                let at = code.len();
+                patch_branch26(&mut code, field, at)?;
+                field = at.checked_add(callee).ok_or(AdapterEncodingError)?;
+                code.extend(bridge_bytes);
+            }
+            for &site in &t.split_switches {
+                split_switch_stubs.push(encode_aarch64_split_switch_stub(layout, site)?);
             }
             Some((field, worker))
         }
@@ -728,6 +900,7 @@ pub(super) fn encode_call<Origin>(
             call.binding.clone(),
             code,
             worker_call,
+            split_switch_stubs,
             call.caller_stack_bytes,
         ),
     )

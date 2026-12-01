@@ -601,32 +601,28 @@ machine main() {}
 
 #[test]
 fn selecting_split_activation_storage_rejects_explicitly_without_fallback_to_fixed() {
+    // TaskRuntime Split has no realization yet and must reject explicitly without falling back to Fixed.
     let source = r#"
-use {omega}/language/core/activation.omg;
-use {omega}/language/core/never.omg;
 use {omega}/language/core/task.omg;
 
 machine worker(input: u32) -> u32 reaches none { input +% 1u32 }
-machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
 
-machine try_split<'storage>(backing: @'storage mutable [u8]) crashes? Trap {
-    match |activation|::prepare::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32, backing) {
-        |activation|::ActivationPreparation::Ready { owner } -> failed(),
-        |activation|::ActivationPreparation::Rejected { arguments, retained } -> done()
+public machine main()
+reaches |task|::TaskRuntime reaches |task|::TaskLifecycle
+blocks? suspends? crashes? Trap crashes? Abort {
+    let t: |task|::Task<u32> in |task|::Live<u32> = |task|::TaskRuntime::start::<u32, u32, worker, |task|::ActivationStorage::Split>(1u32);
+    match suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t) {
+        |task|::TaskOutcome::Returned { value } -> done(),
+        |task|::TaskOutcome::Cancelled -> done(),
+        |task|::TaskOutcome::Failed { receipt } -> done()
     }
     machine done() {}
 }
-
-public machine main() crashes? Trap {
-    let mutable stack: [u8; 65536];
-    try_split(@mutable stack[..]);
-}
 "#;
-    // Native build admission refuses unrealized Split explicitly with no fallback to Fixed.
     let build = r#"
 use main.omg as app;
 machine build(plan: @mutable BuildPlan) {
-    plan.product = BuildProduct::Application { name: "split_rejected" };
+    plan.product = BuildProduct::Application { name: "split_task_rejected" };
     Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
 }
 "#;
@@ -637,7 +633,7 @@ machine build(plan: @mutable BuildPlan) {
     );
     assert!(!built, "{diagnostic}");
     assert!(
-        diagnostic.contains("Split") && diagnostic.contains("Fixed is never substituted"),
+        diagnostic.contains("storage plan") || diagnostic.contains("Split"),
         "{diagnostic}"
     );
 }
@@ -1016,4 +1012,246 @@ machine main() crashes? Trap {
     );
     let (output, report) = program::invoke(&unbound, &["--check"]);
     assert!(!output.status.success(), "{report}");
+}
+
+#[test]
+fn split_activation_builds_for_all_five_hosted_targets_and_matches_psi_natively() {
+    let source = r#"
+use {omega}/language/core/activation.omg;
+use {omega}/language/core/generator.omg;
+use {omega}/language/core/never.omg;
+use {omega}/language/core/reply.omg;
+use {omega}/language/core/task.omg;
+
+data Packet { a: u32; b: u32; }
+data SharedReq<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::SharedLease, Packet>, |generator|::Decision>;
+data SharedPermit<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<|reply|::SharedLease, Packet>, |generator|::Decision>;
+data MutReq<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseRequestRole<|reply|::MutableLease, Packet>, |generator|::Decision>;
+data MutPermit<'slot> =
+    |reply|::Publication<'slot> in |reply|::Issued<|reply|::LeaseAnswerRole<|reply|::MutableLease, Packet>, |generator|::Decision>;
+
+data LeaseWork<'slot> {
+    shared_req: SharedReq<'slot>;
+    mut_req: MutReq<'slot>;
+}
+
+machine non_parking_leaf(seed: u32, scratch: [u8; 256]) -> u32 reaches none {
+    seed +% 7u32
+}
+
+machine helper_compute(x: u32) -> u32 reaches none {
+    let mutable scratch: [u8; 256];
+    scratch[0] = 1u8;
+    non_parking_leaf(x, scratch)
+}
+
+machine child_fixed_worker(input: u32) -> u32 reaches none {
+    input +% 5u32
+}
+
+machine step_child_ready<'storage>(
+    ready: |activation|::ReadyActivation<'storage, u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_fixed::<u32, u32, child_fixed_worker>(move ready) {
+        |activation|::ActivationStep::Returned { value, retained } -> value,
+        |activation|::ActivationStep::Parked { owner } -> failed()
+    }
+}
+
+machine run_fixed_child<'storage>(input: u32, backing: @'storage mutable [u8]) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    match |activation|::prepare::<u32, u32, child_fixed_worker, |task|::ActivationStorage::Fixed>(input, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> blocks? step_child_ready(move owner),
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+// Suspending worker that calls a non-parking helper (triggering a native Split
+// stack switch onto borrowed execution backing), parks with shared/mutable
+// leases on a local Packet, and runs a nested Fixed child activation.
+machine lend_local_split<'slot>(work: LeaseWork<'slot>) -> u32
+reaches none blocks? suspends? crashes? Trap crashes? Abort terminates? {
+    let init: u32 = helper_compute(10u32);
+    let mutable local: Packet = Packet { a: init, b: 25u32 };
+    let first: |generator|::Decision =
+        suspends? |activation|::park_shared::<Packet, |generator|::Decision>(move work.shared_req, @local);
+    let second: |generator|::Decision =
+        suspends? |activation|::park_mutable::<Packet, |generator|::Decision>(move work.mut_req, @mutable local);
+    let mutable child_stack: [u8; 16384];
+    let nested: u32 = blocks? run_fixed_child(local.a +% local.b, @mutable child_stack[..]);
+    match first {
+        |generator|::Decision::Continue -> match second {
+            |generator|::Decision::Stop -> nested,
+            |generator|::Decision::Continue -> 1u32
+        },
+        |generator|::Decision::Stop -> 2u32
+    }
+}
+
+data Ready<'back, 'slot> =
+    |activation|::ReadyActivation<'back, LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>;
+data Parked<'back, 'slot> =
+    |activation|::SuspendedActivation<'back, LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>;
+data SharedLease<'back, 'slot> =
+    |activation|::SuspensionLease<'back, 'slot, LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>;
+data MutLease<'back, 'slot> =
+    |activation|::SuspensionLease<'back, 'slot, LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>;
+
+machine failed() -> |never|::Never reaches none crashes? Trap { crash Trap; }
+machine expect(ok: bool) reaches none crashes? Trap {
+    transition ok { true -> done(), false -> failed() }
+    machine done() {}
+}
+
+machine prepare_split<'back, 'slot>(work: LeaseWork<'slot>, backing: @'back mutable [u8]) -> Ready<'back, 'slot> crashes? Trap {
+    match |activation|::prepare::<LeaseWork<'slot>, u32, lend_local_split, |task|::ActivationStorage::Split>(move work, backing) {
+        |activation|::ActivationPreparation::Ready { owner } -> move owner,
+        |activation|::ActivationPreparation::Rejected { arguments, retained } -> failed()
+    }
+}
+
+machine step_reject_then_park<'back, 'exec, 'slot>(
+    ready: Ready<'back, 'slot>,
+    tiny_exec: @'exec mutable [u8],
+    exec: @'exec mutable [u8]
+) -> Parked<'back, 'slot> blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, tiny_exec) {
+        |activation|::SplitActivationStep::Rejected { owner } -> blocks? step_until_park(move owner, exec),
+        |activation|::SplitActivationStep::Parked { owner } -> failed(),
+        |activation|::SplitActivationStep::Returned { value, retained } -> failed()
+    }
+}
+
+machine step_until_park<'back, 'exec, 'slot>(ready: Ready<'back, 'slot>, exec: @'exec mutable [u8]) -> Parked<'back, 'slot>
+blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
+        |activation|::SplitActivationStep::Parked { owner } -> move owner,
+        |activation|::SplitActivationStep::Returned { value, retained } -> failed(),
+        |activation|::SplitActivationStep::Rejected { owner } -> failed()
+    }
+}
+
+machine step_until_return<'back, 'exec, 'slot>(ready: Ready<'back, 'slot>, exec: @'exec mutable [u8]) -> u32
+blocks? crashes? Trap crashes? Abort terminates? {
+    match blocks? |activation|::step_split::<LeaseWork<'slot>, u32, lend_local_split>(move ready, exec) {
+        |activation|::SplitActivationStep::Returned { value, retained } -> value,
+        |activation|::SplitActivationStep::Parked { owner } -> failed(),
+        |activation|::SplitActivationStep::Rejected { owner } -> failed()
+    }
+}
+
+machine open_shared<'back, 'slot>(parked: Parked<'back, 'slot>, allowed: SharedPermit<'slot>) -> SharedLease<'back, 'slot> crashes? Trap {
+    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
+        move parked, move allowed
+    ) {
+        |activation|::LeaseAttempt::Leased { lease } -> move lease,
+        |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
+    }
+}
+
+machine open_mut<'back, 'slot>(parked: Parked<'back, 'slot>, allowed: MutPermit<'slot>) -> MutLease<'back, 'slot> crashes? Trap {
+    match |activation|::open_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(
+        move parked, move allowed
+    ) {
+        |activation|::LeaseAttempt::Leased { lease } -> move lease,
+        |activation|::LeaseAttempt::Mismatch { owner, permit } -> failed()
+    }
+}
+
+machine drive<'back, 'exec, 'slot>(
+    shared_slot: @'slot mutable |reply|::ReplySlot,
+    mut_slot: @'slot mutable |reply|::ReplySlot,
+    retained: @'back mutable [u8],
+    tiny_exec: @'exec mutable [u8],
+    exec: @'exec mutable [u8]
+) -> u32 blocks? crashes? Trap crashes? Abort terminates? {
+    let shared_pair: |reply|::LeasePair<'slot, |reply|::SharedLease, Packet, |generator|::Decision> =
+        |reply|::new_lease_pair::<|reply|::SharedLease, Packet, |generator|::Decision>(shared_slot);
+    let mut_pair: |reply|::LeasePair<'slot, |reply|::MutableLease, Packet, |generator|::Decision> =
+        |reply|::new_lease_pair::<|reply|::MutableLease, Packet, |generator|::Decision>(mut_slot);
+
+    let ready: Ready<'back, 'slot> = prepare_split(
+        LeaseWork { shared_req: move shared_pair.request, mut_req: move mut_pair.request },
+        retained
+    );
+    let parked1: Parked<'back, 'slot> = blocks? step_reject_then_park(move ready, tiny_exec, exec);
+    exec[0] = 77u8;
+
+    let shared_lease: SharedLease<'back, 'slot> = open_shared(move parked1, move shared_pair.permit);
+    let view: @Packet = |activation|::lease_get::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(@shared_lease);
+    expect(view.a == 17u32 && view.b == 25u32);
+    let ready2: Ready<'back, 'slot> = |activation|::resume_lease::<LeaseWork<'slot>, u32, |reply|::SharedLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(move shared_lease, |generator|::Decision::Continue);
+
+    let parked2: Parked<'back, 'slot> = blocks? step_until_park(move ready2, exec);
+    exec[0] = 88u8;
+    let mutable mut_lease: MutLease<'back, 'slot> = open_mut(move parked2, move mut_pair.permit);
+    let view_mut: @mutable Packet = |activation|::lease_get_mutable::<LeaseWork<'slot>, u32, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(@mutable mut_lease);
+    view_mut.a = 30u32;
+    view_mut.b = 43u32;
+    let ready3: Ready<'back, 'slot> = |activation|::resume_lease::<LeaseWork<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, lend_local_split, |task|::ActivationStorage::Split>(move mut_lease, |generator|::Decision::Stop);
+
+    blocks? step_until_return(move ready3, exec)
+}
+
+public machine main() blocks? crashes? Trap crashes? Abort terminates? {
+    let mutable shared_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let mutable mut_slot: |reply|::ReplySlot = |reply|::ReplySlot { anchor: 0u8 };
+    let mutable retained: [u8; 65536];
+    let mutable tiny_exec: [u8; 16];
+    let mutable exec: [u8; 16384];
+    let total: u32 = blocks? drive(@mutable shared_slot, @mutable mut_slot, @mutable retained[..], @mutable tiny_exec[..], @mutable exec[..]);
+    expect(total == 78u32);
+}
+"#;
+    let (psi_output, psi_report) = program::invoke(source, &["run"]);
+    assert!(psi_output.status.success(), "{psi_report}");
+
+    let build = r#"
+use main.omg as app;
+machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Application { name: "split_native" };
+    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, macos_arm64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, windows_arm64::ProgramEntry, |app|::main);
+}
+"#;
+    for target in [
+        "linux_x86_64",
+        "linux_arm64",
+        "macos_arm64",
+        "windows_x86_64",
+        "windows_arm64",
+    ] {
+        let (built, diagnostic) = program::project::check(
+            &format!("split-native-{target}"),
+            &[("build.omg", build), ("main.omg", source)],
+            &["build", "--target", target, "build.omg"],
+        );
+        assert!(
+            built,
+            "split native build failed for {target}:\n{diagnostic}"
+        );
+    }
+
+    // Execute the built native binary on the current host and verify native/Psi agreement.
+    let scratch = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "split-native-host",
+        false,
+    )
+    .unwrap();
+    std::fs::write(scratch.path().join("build.omg"), build).unwrap();
+    std::fs::write(scratch.path().join("main.omg"), source).unwrap();
+    let ran = program::project::build_and_run(scratch.path(), &["build.omg"]);
+    assert!(
+        ran.status.success(),
+        "native split executable failed with {:?}:\nstderr: {}",
+        ran.status.code(),
+        String::from_utf8_lossy(&ran.stderr)
+    );
+    assert!(ran.stdout.is_empty() && ran.stderr.is_empty());
 }

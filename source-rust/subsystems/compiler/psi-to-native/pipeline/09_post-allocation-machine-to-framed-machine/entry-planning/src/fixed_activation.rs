@@ -10,7 +10,11 @@ use calling_conventions::{
 use machine_code::physical_stack::derive_physical_stack_demand;
 pub use wrapper::plan_call;
 
-use physical_recipes::fixed_activation::{FixedControlLayout, FixedTransfer, FixedTransferPlan};
+use physical_recipes::fixed_activation::{
+    FixedControlLayout, FixedTransfer, FixedTransferPlan, SplitSwitchSite,
+};
+use std::collections::BTreeSet;
+use terminal_psi::TerminalActivationStorage;
 const WORD: u32 = 8;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -35,6 +39,7 @@ impl FixedActivationLayout {
     fn measure(
         frame: &frame_planning::PhysicalFrameProgram,
         entry: PlannedCallableEntryTransport,
+        storage: TerminalActivationStorage,
     ) -> Result<(Self, FixedTransfer), &'static str> {
         let entry = entry.into_parts();
         let call = &entry.context.inbound.call;
@@ -169,34 +174,179 @@ impl FixedActivationLayout {
             // cushion for the job adapter's saved link register if any.
             target::Architecture::Aarch64 => 2 * u64::from(WORD),
         };
-        let stack = body
+        let entry_overhead = bridge_bytes
+            .checked_add(u64::from(marshal.frame_bytes) + linkage_overhead)
+            .ok_or("fixed activation entry overhead overflows")?;
+        let full_stack = body
             .ceiling_bytes()
             .ok_or("fixed activation needs a bounded worker call graph")?
-            .checked_add(bridge_bytes)
-            .and_then(|n| n.checked_add(u64::from(marshal.frame_bytes) + linkage_overhead))
+            .checked_add(entry_overhead)
             .ok_or("fixed activation entry stack size overflows")?;
         let stack_alignment =
             u64::from(body.stack_alignment()).max(u64::from(call.stack_alignment));
+
+        let (
+            root_may_suspend,
+            retained_stack,
+            retained_alignment,
+            execution_stack_bytes,
+            execution_alignment,
+            split_switches,
+        ) = match storage {
+            TerminalActivationStorage::Fixed => {
+                (true, full_stack, stack_alignment, 0u32, 16u32, Vec::new())
+            }
+            TerminalActivationStorage::Split => {
+                let may_suspend = compute_may_suspend(frame, &program);
+                let root_may_suspend = may_suspend.contains(&entry.context.entry);
+                if !root_may_suspend {
+                    let exec_bytes = full_stack
+                        .checked_next_multiple_of(stack_alignment)
+                        .and_then(|n| u32::try_from(n).ok())
+                        .ok_or("split execution stack exceeds target displacement range")?;
+                    let exec_align = u32::try_from(stack_alignment)
+                        .map_err(|_| "invalid split execution alignment")?;
+                    (
+                        false,
+                        0,
+                        u64::from(call.stack_alignment),
+                        exec_bytes,
+                        exec_align,
+                        Vec::new(),
+                    )
+                } else {
+                    let mut retained_program = program.clone();
+                    for func in &mut retained_program.functions {
+                        if may_suspend.contains(&func.machine) {
+                            func.calls.retain(|c| may_suspend.contains(&c.target));
+                        }
+                    }
+                    let retained_body = derive_physical_stack_demand(
+                        &retained_program,
+                        entry.context.entry,
+                        vec![],
+                    )
+                    .map_err(|_| "split activation cannot bound retained call graph")?;
+                    let retained_stack = retained_body
+                        .ceiling_bytes()
+                        .ok_or("split activation needs a bounded retained call graph")?
+                        .checked_add(entry_overhead)
+                        .ok_or("split retained stack size overflows")?;
+                    let retained_alignment = u64::from(retained_body.stack_alignment())
+                        .max(u64::from(call.stack_alignment));
+
+                    let shared_frame = frame.frame.shared_plan();
+                    let mut seen_edges = BTreeSet::new();
+                    let mut switches = Vec::new();
+                    let mut max_exec: u64 = 0;
+                    let mut exec_align: u64 = u64::from(call.stack_alignment);
+                    for &caller in retained_body.contributing_machines() {
+                        if !may_suspend.contains(&caller) {
+                            continue;
+                        }
+                        let outgoing_copy = shared_frame
+                            .functions
+                            .iter()
+                            .find(|f| f.machine == caller)
+                            .map_or(0, |f| {
+                                let area = &f.outgoing_abi_area;
+                                area.byte_size.saturating_sub(u64::from(area.shadow_bytes))
+                            });
+                        let outgoing_copy_u32 = u32::try_from(outgoing_copy)
+                            .map_err(|_| "split switch outgoing arguments exceed u32")?;
+                        let stub_overhead = match target.architecture {
+                            target::Architecture::X86_64 => {
+                                let base = u64::from(call.shadow_bytes) + outgoing_copy + 8;
+                                base.checked_next_multiple_of(16)
+                                    .and_then(|n| n.checked_add(8))
+                                    .ok_or("split switch stub frame overflows")?
+                            }
+                            target::Architecture::Aarch64 => (outgoing_copy + 16)
+                                .checked_next_multiple_of(16)
+                                .ok_or("split switch stub frame overflows")?,
+                        };
+                        let Some(calls) = program
+                            .functions
+                            .iter()
+                            .find(|f| f.machine == caller)
+                            .map(|f| &f.calls)
+                        else {
+                            continue;
+                        };
+                        for c in calls {
+                            let callee = c.target;
+                            if may_suspend.contains(&callee) || !seen_edges.insert((caller, callee))
+                            {
+                                continue;
+                            }
+                            let mut callee_program = program.clone();
+                            callee_program.entry = callee;
+                            let callee_body =
+                                derive_physical_stack_demand(&callee_program, callee, vec![])
+                                    .map_err(
+                                        |_| "split activation cannot bound non-suspending callee",
+                                    )?;
+                            let callee_bytes = callee_body
+                                .ceiling_bytes()
+                                .ok_or("split activation callee needs a bounded stack")?
+                                .checked_add(stub_overhead)
+                                .ok_or("split execution stack size overflows")?;
+                            max_exec = max_exec.max(callee_bytes);
+                            exec_align = exec_align.max(u64::from(callee_body.stack_alignment()));
+                            switches.push(SplitSwitchSite {
+                                caller,
+                                callee,
+                                outgoing_copy_bytes: outgoing_copy_u32,
+                            });
+                        }
+                    }
+                    let exec_bytes = if max_exec == 0 {
+                        0
+                    } else {
+                        max_exec
+                            .checked_next_multiple_of(exec_align)
+                            .and_then(|n| u32::try_from(n).ok())
+                            .ok_or("split execution stack exceeds target displacement range")?
+                    };
+                    let exec_align = u32::try_from(exec_align)
+                        .map_err(|_| "invalid split execution alignment")?;
+                    (
+                        true,
+                        retained_stack,
+                        retained_alignment,
+                        exec_bytes,
+                        exec_align,
+                        switches,
+                    )
+                }
+            }
+        };
+
         let layout = Self::pack(
             control.control_bytes,
             argument,
             result,
-            stack,
-            stack_alignment,
+            retained_stack,
+            retained_alignment,
         )?;
         let displacement = i32::try_from(layout.stack_top)
             .map_err(|_| "fixed worker stack exceeds the target displacement range")?;
         let transfer = FixedTransfer {
             target,
             psi: frame.instructions.psi,
+            storage,
             worker: entry.context.entry,
+            root_may_suspend,
             stack_top: displacement as u32,
             alignment: u32::try_from(layout.alignment).map_err(|_| "invalid fixed alignment")?,
+            execution_stack_bytes,
+            execution_alignment,
             argument_offset,
             argument_bytes: argument.map_or(0, native_foreign_bridge::extent),
             result_offset,
             result_bytes: result.map_or(0, native_foreign_bridge::extent),
             job: marshal.instructions,
+            split_switches,
         };
         Ok((layout, transfer))
     }
@@ -265,7 +415,41 @@ impl FixedActivationLayout {
     }
 }
 
+fn compute_may_suspend(
+    frame: &frame_planning::PhysicalFrameProgram,
+    program: &machine_code::physical_stack::PhysicalStackProgram,
+) -> Vec<semantic_vocabulary::MachineId> {
+    use target_vocabulary::FixedActivationAction as Action;
+    let mut may_suspend = Vec::new();
+    for func in &frame.instructions.functions {
+        if func.normalized_foreign_calls.iter().any(|call| {
+            call.call.binding.fixed_activation().is_some_and(|fixed| {
+                matches!(fixed.action, Action::Park { .. } | Action::ParkLease { .. })
+            })
+        }) && !may_suspend.contains(&func.machine)
+        {
+            may_suspend.push(func.machine);
+        }
+    }
+    loop {
+        let mut changed = false;
+        for func in &program.functions {
+            if !may_suspend.contains(&func.machine)
+                && func.calls.iter().any(|c| may_suspend.contains(&c.target))
+            {
+                may_suspend.push(func.machine);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    may_suspend
+}
+
 /// Bind the stack switch to the same machine whose frames and ABI were measured.
+#[cfg(feature = "test-support")]
 pub fn plan_transfer(
     frame: &frame_planning::PhysicalFrameProgram,
     entry: PlannedCallableEntryTransport,
@@ -276,7 +460,22 @@ pub fn plan_transfer(
     ),
     &'static str,
 > {
-    let (layout, transfer) = FixedActivationLayout::measure(frame, entry)?;
+    plan_transfer_for_storage(frame, entry, TerminalActivationStorage::Fixed)
+}
+
+/// Bind a Fixed or Split activation transfer to the same measured worker.
+pub fn plan_transfer_for_storage(
+    frame: &frame_planning::PhysicalFrameProgram,
+    entry: PlannedCallableEntryTransport,
+    storage: TerminalActivationStorage,
+) -> Result<
+    (
+        FixedActivationLayout,
+        FixedTransferPlan<crate::PhysicalRecipeOrigin>,
+    ),
+    &'static str,
+> {
+    let (layout, transfer) = FixedActivationLayout::measure(frame, entry, storage)?;
     let plan = FixedTransferPlan::from_planner(crate::PhysicalRecipeOrigin(()), transfer);
     Ok((layout, plan))
 }

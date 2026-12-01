@@ -64,9 +64,11 @@ pub fn resolved_text<'a>(
         let start = resolved.len();
         resolved.extend_from_slice(routine.bytes());
         match (call.action, routine.worker_call()) {
-            (FixedActivationAction::Step { worker, .. }, Some((offset, selected)))
-                if selected == worker =>
-            {
+            (
+                FixedActivationAction::Step { worker, .. }
+                | FixedActivationAction::StepSplit { worker, .. },
+                Some((offset, selected)),
+            ) if selected == worker => {
                 let target = source.text().function(worker).ok_or(Error::Mismatch(
                     "fixed activation worker was not placed in this program",
                 ))?;
@@ -103,6 +105,52 @@ pub fn resolved_text<'a>(
             }
         }
         offsets.push(start);
+    }
+    let mut switch_stubs = std::collections::BTreeMap::new();
+    for routine in routines {
+        for stub in routine.split_switch_stubs() {
+            if switch_stubs.contains_key(&(stub.caller, stub.callee)) {
+                continue;
+            }
+            let callee_target = source.text().function(stub.callee).ok_or(Error::Mismatch(
+                "split switch callee was not placed in this program",
+            ))?;
+            if arch == target::Architecture::Aarch64 {
+                while !resolved.len().is_multiple_of(4) {
+                    resolved.push(0);
+                }
+            }
+            let stub_start = resolved.len();
+            resolved.extend_from_slice(&stub.bytes);
+            let callee_offset = host(callee_target.section_offset)?;
+            resolve_branch(
+                arch,
+                &mut resolved,
+                stub_start
+                    .checked_add(stub.direct_jump)
+                    .ok_or(Error::Overflow)?,
+                callee_offset,
+            )?;
+            resolve_call(
+                arch,
+                &mut resolved,
+                stub_start
+                    .checked_add(stub.switched_call)
+                    .ok_or(Error::Overflow)?,
+                callee_offset,
+            )?;
+            switch_stubs.insert((stub.caller, stub.callee), stub_start);
+        }
+    }
+    if !switch_stubs.is_empty() {
+        for internal_call in &source.text().resolved_internal_machine_calls {
+            let Some(&stub_start) = switch_stubs.get(&(internal_call.caller, internal_call.callee))
+            else {
+                continue;
+            };
+            let offset = host(internal_call.field_section_offset)?;
+            retarget_call(arch, &mut resolved, offset, stub_start)?;
+        }
     }
     for field in fields {
         let offset = host(field.field_section_offset)?;
@@ -183,6 +231,106 @@ fn resolve_call(
             {
                 return Err(Error::Mismatch(
                     "fixed activation does not have the issued AArch64 bl field",
+                ));
+            }
+            let delta = i64::try_from(target)
+                .map_err(|_| Error::Overflow)?
+                .checked_sub(i64::try_from(field).map_err(|_| Error::Overflow)?)
+                .ok_or(Error::Overflow)?;
+            let words = delta / 4;
+            if !(-(1 << 25)..(1 << 25)).contains(&words) {
+                return Err(Error::Overflow);
+            }
+            let instruction = 0x9400_0000_u32 | ((words as u32) & 0x03ff_ffff);
+            text[field..end].copy_from_slice(&instruction.to_le_bytes());
+            Ok(())
+        }
+    }
+}
+
+fn resolve_branch(
+    arch: target::Architecture,
+    text: &mut [u8],
+    field: usize,
+    target: usize,
+) -> Result<(), Error> {
+    match arch {
+        target::Architecture::X86_64 => {
+            let opcode = field.checked_sub(1).ok_or(Error::Overflow)?;
+            let end = field.checked_add(4).ok_or(Error::Overflow)?;
+            if text.get(opcode..end) != Some(&[0xe9, 0, 0, 0, 0]) {
+                return Err(Error::Mismatch(
+                    "split switch stub does not have the issued jmp field",
+                ));
+            }
+            let displacement = i64::try_from(target)
+                .map_err(|_| Error::Overflow)?
+                .checked_sub(i64::try_from(end).map_err(|_| Error::Overflow)?)
+                .and_then(|delta| i32::try_from(delta).ok())
+                .ok_or(Error::Overflow)?;
+            text[field..end].copy_from_slice(&displacement.to_le_bytes());
+            Ok(())
+        }
+        target::Architecture::Aarch64 => {
+            let end = field.checked_add(4).ok_or(Error::Overflow)?;
+            if !field.is_multiple_of(4)
+                || !target.is_multiple_of(4)
+                || text.get(field..end) != Some(&0x1400_0000_u32.to_le_bytes())
+            {
+                return Err(Error::Mismatch(
+                    "split switch stub does not have the issued AArch64 b field",
+                ));
+            }
+            let delta = i64::try_from(target)
+                .map_err(|_| Error::Overflow)?
+                .checked_sub(i64::try_from(field).map_err(|_| Error::Overflow)?)
+                .ok_or(Error::Overflow)?;
+            let words = delta / 4;
+            if !(-(1 << 25)..(1 << 25)).contains(&words) {
+                return Err(Error::Overflow);
+            }
+            let instruction = 0x1400_0000_u32 | ((words as u32) & 0x03ff_ffff);
+            text[field..end].copy_from_slice(&instruction.to_le_bytes());
+            Ok(())
+        }
+    }
+}
+
+fn retarget_call(
+    arch: target::Architecture,
+    text: &mut [u8],
+    field: usize,
+    target: usize,
+) -> Result<(), Error> {
+    match arch {
+        target::Architecture::X86_64 => {
+            let opcode = field.checked_sub(1).ok_or(Error::Overflow)?;
+            let end = field.checked_add(4).ok_or(Error::Overflow)?;
+            if text.get(opcode) != Some(&0xe8) || end > text.len() {
+                return Err(Error::Mismatch(
+                    "split switch site is not an x86-64 direct call",
+                ));
+            }
+            let displacement = i64::try_from(target)
+                .map_err(|_| Error::Overflow)?
+                .checked_sub(i64::try_from(end).map_err(|_| Error::Overflow)?)
+                .and_then(|delta| i32::try_from(delta).ok())
+                .ok_or(Error::Overflow)?;
+            text[field..end].copy_from_slice(&displacement.to_le_bytes());
+            Ok(())
+        }
+        target::Architecture::Aarch64 => {
+            let end = field.checked_add(4).ok_or(Error::Overflow)?;
+            let raw = text
+                .get(field..end)
+                .ok_or(Error::Mismatch("split switch site lies outside text"))?;
+            let word = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+            if !field.is_multiple_of(4)
+                || !target.is_multiple_of(4)
+                || (word & 0xfc00_0000) != 0x9400_0000
+            {
+                return Err(Error::Mismatch(
+                    "split switch site is not an AArch64 bl instruction",
                 ));
             }
             let delta = i64::try_from(target)
