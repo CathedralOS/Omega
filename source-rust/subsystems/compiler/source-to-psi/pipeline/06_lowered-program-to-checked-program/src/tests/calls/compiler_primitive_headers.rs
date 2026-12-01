@@ -1712,9 +1712,7 @@ public machine [] custom_read<'backing, Element [copy]>(
     items: @'backing [Element], index: u64
 ) -> Element
 reaches none
-requires index < items.length
-crashes none
-terminates;
+requires index < items.length;
 "#;
     for (text, origin) in [
         (INDEXING, source_admission::SourceOrigin::User),

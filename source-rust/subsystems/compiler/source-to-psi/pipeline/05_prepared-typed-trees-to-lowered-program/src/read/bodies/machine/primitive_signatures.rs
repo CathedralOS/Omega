@@ -551,6 +551,18 @@ impl<'t> Program<'t> {
         let unavailable = |detail| refuse_at(id, Unserved::Call(detail));
         let mut found = None;
         for machine in self.typed.machines() {
+            // Specialized applications of a generic core indexing declaration
+            // inherit `sealed_callable` from their template but do not carry
+            // the generic template's schema binders.
+            if self
+                .typed
+                .executable_application_template(machine.symbol)
+                .ok()
+                .flatten()
+                .is_some()
+            {
+                continue;
+            }
             if self.typed.sealed_callable(machine.symbol)
                 != Some(SealedIntrinsic::CompilerPrimitive(
                     CompilerPrimitive::Collection(primitive),

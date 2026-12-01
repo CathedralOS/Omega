@@ -190,9 +190,7 @@ Build provider selection.
 A token-bearing primitive can directly own an operation such as `[]` or `[..]`.
 Its full contract is checked at each use before intrinsic realization, without
 requiring a checked forwarding wrapper or relying on inlining for ordinary
-access cost. This supply extension is ratified; generic catalog admission and
-its indexing consumers are pending **CORE-INDEXING-CONTRACTS** in
-[TASKS.md](../../../TASKS.md).
+access cost.
 
 ### Target-scoped families
 

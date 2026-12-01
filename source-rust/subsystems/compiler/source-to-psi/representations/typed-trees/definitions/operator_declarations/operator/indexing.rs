@@ -45,12 +45,13 @@ pub fn resolve_indexed_spelling_for_operands<'program>(
     resolve_spelling(program, spelling, None, use_site)
         .into_iter()
         .filter(|candidate| {
-            operator_matches_operands_with_indexed_collection(
-                program,
-                candidate.operator,
-                &operand_types,
-                true,
-            )
+            !super::spellings::is_sealed_collection_operator(program, candidate.operator)
+                && operator_matches_operands_with_indexed_collection(
+                    program,
+                    candidate.operator,
+                    &operand_types,
+                    true,
+                )
         })
         .collect()
 }
