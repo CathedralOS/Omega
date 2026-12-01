@@ -1,25 +1,37 @@
 public machine dependency<'storage>(builder: @mutable BuildPlan<'storage>, description: DependencyDescription<'storage>) -> DependencyRegistration reaches BuildRequestOperations invokes BuildRequestOperations {
-    Build::request_dependency(builder, description.explicit_alias, description.alias, description.source, DependencyOptions {}, description.filesystem)
+    Build::request_dependency(builder, description.explicit_alias, description.alias, description.source, DependencyOptions {}, @description.filesystem)
+}
+
+public machine dependency_borrowed<'plan, 'view>(builder: @mutable BuildPlan<'plan>, description: DependencyDescription<'view>) -> BorrowedRegistration<'view> reaches BuildRequestOperations invokes BuildRequestOperations {
+    let reg: DependencyRegistration = Build::request_dependency(builder, description.explicit_alias, description.alias, description.source, DependencyOptions {}, @description.filesystem);
+    BorrowedRegistration { registration: reg, filesystem: description.filesystem }
+}
+
+public machine finish_borrowed<'plan, 'view>(builder: @mutable BuildPlan<'plan>, registered: BorrowedRegistration<'view>) reaches BuildRequestOperations invokes BuildRequestOperations suspends? {
+    suspends? BuildRequestOperations::prepare_dependency(builder, registered.registration);
 }
 
 public machine dependency<'storage>(builder: @mutable BuildPlan<'storage>, source: Source) -> DependencyRegistration reaches BuildRequestOperations invokes BuildRequestOperations {
-    Build::request_dependency(builder, false, "", source, DependencyOptions {}, ChildFilesystem {})
+    let default_fs: ChildFilesystem<'storage> = ChildFilesystem {};
+    Build::request_dependency(builder, false, "", source, DependencyOptions {}, @default_fs)
 }
 
 public machine dependency<'storage>(builder: @mutable BuildPlan<'storage>, source: Source, options: DependencyOptions) -> DependencyRegistration reaches BuildRequestOperations invokes BuildRequestOperations {
-    Build::request_dependency(builder, false, "", source, options, ChildFilesystem {})
+    let default_fs: ChildFilesystem<'storage> = ChildFilesystem {};
+    Build::request_dependency(builder, false, "", source, options, @default_fs)
 }
 
 public machine dependency<'storage>(builder: @mutable BuildPlan<'storage>, description: DependencyDescription<'storage>, options: DependencyOptions) -> DependencyRegistration reaches BuildRequestOperations invokes BuildRequestOperations {
-    Build::request_dependency(builder, description.explicit_alias, description.alias, description.source, options, description.filesystem)
+    Build::request_dependency(builder, description.explicit_alias, description.alias, description.source, options, @description.filesystem)
 }
 
 public machine dependency<'storage>(builder: @mutable BuildPlan<'storage>, source: Source, networking: Networking) -> DependencyRegistration reaches BuildRequestOperations invokes BuildRequestOperations {
-    Build::request_dependency(builder, false, "", source, Build::network_options(networking), ChildFilesystem {})
+    let default_fs: ChildFilesystem<'storage> = ChildFilesystem {};
+    Build::request_dependency(builder, false, "", source, Build::network_options(networking), @default_fs)
 }
 
 public machine dependency<'storage>(builder: @mutable BuildPlan<'storage>, description: DependencyDescription<'storage>, networking: Networking) -> DependencyRegistration reaches BuildRequestOperations invokes BuildRequestOperations {
-    Build::request_dependency(builder, description.explicit_alias, description.alias, description.source, Build::network_options(networking), description.filesystem)
+    Build::request_dependency(builder, description.explicit_alias, description.alias, description.source, Build::network_options(networking), @description.filesystem)
 }
 
 machine network_options(networking: Networking) -> DependencyOptions reaches BuildRequestOperations {
@@ -44,7 +56,7 @@ public machine prepare_dependency(builder: @mutable BuildPlan, registered: Depen
     suspends? BuildRequestOperations::prepare_dependency(builder, registered);
 }
 
-machine request_dependency<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], source: Source, max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches BuildRequestOperations {
+machine request_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], source: Source, max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
     transition source {
         Source::Bundled { name } -> BuildRequestOperations::register_bundled_dependency(builder, explicit_alias, alias, name, max_reach, filesystem),
         Source::Path { location } -> Build::request_path(builder, explicit_alias, alias, location, max_reach, filesystem),
@@ -52,18 +64,18 @@ machine request_dependency<'storage>(builder: @BuildPlan<'storage>, explicit_ali
     }
 }
 
-machine request_path<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches BuildRequestOperations {
+machine request_path<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
     BuildRequestOperations::register_path_dependency(builder, explicit_alias, alias, location, max_reach, filesystem)
 }
 
-machine request_git<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], selection: PackageSelection, max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches BuildRequestOperations {
+machine request_git<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], selection: PackageSelection, max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
     transition selection {
         PackageSelection::Root -> Build::request_selected_git(builder, explicit_alias, alias, repository, revision, false, "", max_reach, filesystem),
         PackageSelection::Named { package } -> Build::request_selected_git(builder, explicit_alias, alias, repository, revision, true, package, max_reach, filesystem),
     }
 }
 
-machine request_selected_git<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches BuildRequestOperations {
+machine request_selected_git<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches BuildRequestOperations {
     BuildRequestOperations::register_git_dependency(builder, explicit_alias, alias, repository, revision, named_package, package, max_reach, filesystem)
 }
 

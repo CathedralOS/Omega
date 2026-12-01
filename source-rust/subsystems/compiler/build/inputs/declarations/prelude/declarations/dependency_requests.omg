@@ -13,9 +13,9 @@ public boundary trait BuildRequestOperations {
     machine copy_bytes<'storage>(builder: @BuildPlan<'storage>, bytes: @[u8]) -> @'storage [u8] reaches none;
     machine extend_workspace(builder: @BuildPlan, prefix: WorkspaceMembers, path: @[u8]) -> WorkspaceMembers reaches none;
     machine artifact_only(builder: @BuildPlan) reaches none;
-    machine register_path_dependency<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches none;
-    machine register_bundled_dependency<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], name: @[u8], max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches none;
-    machine register_git_dependency<'storage>(builder: @BuildPlan<'storage>, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions, filesystem: ChildFilesystem<'storage>) -> DependencyRegistration reaches none;
+    machine register_path_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], location: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches none;
+    machine register_bundled_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], name: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches none;
+    machine register_git_dependency<'plan, 'view>(builder: @BuildPlan<'plan>, explicit_alias: bool, alias: @[u8], repository: @[u8], revision: @[u8], named_package: bool, package: @[u8], max_reach: DependencyOptions, filesystem: @ChildFilesystem<'view>) -> DependencyRegistration reaches none;
     machine input_binding(builder: @BuildPlan, alias: @[u8]) -> PackageBinding reaches none;
     machine inherit_network() -> DependencyOptions reaches none;
     machine delegate_programs(builder: @BuildPlan, prior: DependencyOptions, paths: @[@[u8]]) -> DependencyOptions reaches none;
@@ -55,6 +55,14 @@ public data DependencyDescription<'storage> {
 // registration. Retaining or copying the marker grants nothing; it names the
 // registered edge for later Build operations.
 public data DependencyRegistration [copy] {
+}
+
+// Linear handle for a dependency registered with a borrowed filesystem view.
+// Holding this value keeps the borrowed backing live and prevents conflicting
+// parent access until `Build::finish_borrowed` joins the child Build.
+public data BorrowedRegistration<'view> {
+    registration: DependencyRegistration;
+    filesystem: ChildFilesystem<'view>;
 }
 
 // An issued binding names one immutable input of this Build activation.

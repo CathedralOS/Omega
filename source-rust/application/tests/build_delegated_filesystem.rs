@@ -206,15 +206,16 @@ machine build(plan: @mutable BuildPlan) blocks? {
     .unwrap();
     fs::write(child.join("main.omg"), "public machine ok() -> u32 { 1u32 }").unwrap();
 
-    // Positive twin: a parent creates `tree` in `build` and borrows it for a
-    // child whose use completes at the parent's return, with no conflicting write.
+    // Positive twin: a parent creates `tree` in `build`, borrows it for a child
+    // via `Build::dependency_borrowed`, joins the child with `Build::finish_borrowed`,
+    // and only then releases the borrow.
     let valid_borrow = root.join("valid_borrow");
     fs::create_dir_all(&valid_borrow).unwrap();
     fs::write(
         valid_borrow.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
 use {omega}/build/filesystem.omg as fs;
-machine build(plan: @mutable BuildPlan) {
+machine build(plan: @mutable BuildPlan) suspends? {
     let mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
     _ = |fs|::write_memory(@mutable tree, "token.txt", "B");
     let view: ChildFilesystem = |fs|::borrow_read_only_view(@tree);
@@ -222,7 +223,8 @@ machine build(plan: @mutable BuildPlan) {
         |dependency|::from_source(Source::Path { location: "../child" }),
         view
     );
-    _ = Build::dependency(plan, dep);
+    let reg: BorrowedRegistration = Build::dependency_borrowed(plan, dep);
+    suspends? Build::finish_borrowed(plan, reg);
     plan.product = BuildProduct::Package { name: "valid_borrow" };
 }"#,
     )
@@ -272,7 +274,7 @@ machine build(plan: @mutable BuildPlan) {
         bad_mutation.join("build.omg"),
         r#"use {omega}/build/dependency.omg;
 use {omega}/build/filesystem.omg as fs;
-machine build(plan: @mutable BuildPlan) {
+machine build(plan: @mutable BuildPlan) suspends? {
     let mutable tree: |fs|::MemoryFilesystem = |fs|::create_memory(plan);
     _ = |fs|::write_memory(@mutable tree, "token.txt", "B");
     let view: ChildFilesystem = |fs|::borrow_read_only_view(@tree);
@@ -280,8 +282,9 @@ machine build(plan: @mutable BuildPlan) {
         |dependency|::from_source(Source::Path { location: "../child" }),
         view
     );
-    _ = Build::dependency(plan, dep);
+    let reg: BorrowedRegistration = Build::dependency_borrowed(plan, dep);
     _ = |fs|::write_memory(@mutable tree, "token.txt", "X");
+    suspends? Build::finish_borrowed(plan, reg);
     plan.product = BuildProduct::Package { name: "bad_mutation" };
 }"#,
     )
@@ -377,18 +380,43 @@ fn missing_binding_is_rejected_before_first_observable_write() {
     let sandbox = TemporaryDirectory::create("missing-binding-before-write", false).unwrap();
     let root = sandbox.path();
     let app = root.join("app");
+    let svc = root.join("svc");
     let out = root.join("out");
     fs::create_dir_all(&app).unwrap();
+    fs::create_dir_all(&svc).unwrap();
     fs::create_dir_all(&out).unwrap();
     fs::write(
-        app.join("build.omg"),
-        r#"use {omega}/build/filesystem.omg as fs;
-public boundary trait UnboundService {
+        svc.join("build.omg"),
+        r#"machine build(plan: @mutable BuildPlan) {
+    plan.product = BuildProduct::Package { name: "svc" };
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        svc.join("main.omg"),
+        r#"public boundary trait UnboundService {
     machine ping() -> u32 reaches none;
-}
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    let svc: DependencyDescription = |dependency|::from_source(Source::Path { location: "../svc" });
+    _ = Build::dependency(plan, svc);
+    plan.directories = Build::forward_readwrite(plan.directories, "/out", "/out");
+    plan.product = BuildProduct::InterpretedBuild { entry: "configure.omg" };
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("configure.omg"),
+        r#"use {omega}/build/filesystem.omg as fs;
+use {svc}/main.omg as svc;
 machine build(plan: @mutable BuildPlan) blocks? {
     _ = blocks? |fs|::write_all("/out/leaked.txt", "should-not-exist");
-    _ = UnboundService::ping();
+    _ = |svc|::UnboundService::ping();
     plan.product = BuildProduct::Package { name: "app" };
 }"#,
     )
