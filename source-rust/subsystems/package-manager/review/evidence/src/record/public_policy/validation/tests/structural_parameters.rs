@@ -154,6 +154,7 @@ fn domain_without_requirements() -> PackagePolicyDomainShape {
         semantic_roles: vec![],
         issuance: None,
         access_plan: None,
+        uses: vec![],
     }
 }
 
@@ -1005,4 +1006,66 @@ fn native_image_load_and_foreign_code_execution_classes_round_trip_distinctly() 
     let text = baseline.canonical_text().unwrap();
     assert!(text.contains("native_image_load"), "{text}");
     assert!(text.contains("foreign_code_execution"), "{text}");
+}
+
+#[test]
+fn domain_uses_and_issuance_rows_round_trip_and_respect_schema_version() {
+    use crate::record::{PackageReviewDomainUse, PackageReviewDomainUsePosition};
+
+    let mut restricted = domain_without_requirements();
+    restricted.identity = identity("Ticket::Stamped");
+    restricted.issuance = Some(vec![PackageReviewDomainEstablishmentRoute::ExactMachine {
+        machine_identity: identity("stamp"),
+    }]);
+    restricted.uses = vec![
+        PackageReviewDomainUse {
+            owner: identity("Box"),
+            position: PackageReviewDomainUsePosition::Field,
+            at_boundary_or_service: false,
+        },
+        PackageReviewDomainUse {
+            owner: identity("Service::accept"),
+            position: PackageReviewDomainUsePosition::Parameter,
+            at_boundary_or_service: true,
+        },
+    ];
+
+    let mut open = domain_without_requirements();
+    open.identity = identity("Ticket::Open");
+    open.uses = vec![PackageReviewDomainUse {
+        owner: identity("Service::accept"),
+        position: PackageReviewDomainUsePosition::Result,
+        at_boundary_or_service: true,
+    }];
+
+    let mut baseline = policy(Some(vec![1, 3]));
+    baseline.schema_version = PACKAGE_POLICY_BASELINE_VERSION;
+    baseline.public_api.domains = vec![open, restricted];
+    baseline
+        .public_api
+        .domains
+        .sort_by(|a, b| a.identity.cmp(&b.identity));
+
+    assert_eq!(recover(&baseline), Ok(baseline.clone()));
+
+    let (acceptance_rows, _) = baseline
+        .acceptance_rows_with_limits(PackagePolicyRowLimits::default())
+        .unwrap();
+    let domain_rows: Vec<_> = acceptance_rows
+        .iter()
+        .filter(|row| row.kind() == PackagePolicyRowKind::DomainIssuance)
+        .collect();
+    assert_eq!(domain_rows.len(), 1);
+    assert_eq!(
+        domain_rows[0].key_bytes(),
+        crate::encoding::domain_issuance_row_key(&identity("Ticket::Stamped")).unwrap()
+    );
+    assert!(!domain_rows[0].initial_requires_decision());
+    assert!(!domain_rows[0].audit_recommended_when_present());
+    assert!(domain_rows[0].audit_recommended_on_change());
+
+    // Pre-domain-uses schema rejects populated `uses`.
+    let mut older = baseline.clone();
+    older.schema_version = crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS;
+    assert!(older.validate_canonical_structure().is_err());
 }

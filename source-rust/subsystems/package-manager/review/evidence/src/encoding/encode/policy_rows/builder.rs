@@ -97,7 +97,7 @@ impl Builder {
         key: impl Fn(&mut Encoder) -> Result<(), PackageReviewEncodingError>,
         value: impl Fn(&mut Encoder) -> Result<(), PackageReviewEncodingError>,
     ) -> Result<(), PackageReviewEncodingError> {
-        if self.acceptance_only && !initial {
+        if self.acceptance_only && !kind.retained_in_acceptance(initial) {
             return Ok(());
         }
         self.usage.rows = self

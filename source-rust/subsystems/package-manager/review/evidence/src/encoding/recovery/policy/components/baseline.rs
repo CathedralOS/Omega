@@ -58,6 +58,7 @@ impl PackagePolicyBaseline {
                 | crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS
                 | crate::encoding::BASELINE_WITH_APPLIED_PROVIDERS
                 | crate::encoding::BASELINE_WITH_PATH_PROGRAM_LAUNCH
+                | crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS
                 | PACKAGE_POLICY_BASELINE_VERSION
         ) {
             return Err(Error::UnsupportedVersion);

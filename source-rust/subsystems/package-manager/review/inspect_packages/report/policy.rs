@@ -17,6 +17,7 @@ pub(super) fn render(
     label: &str,
     policy: &PackagePolicyBaseline,
     source: &CanonicalSourceClosureSubject,
+    accepted_restricted_domains: &std::collections::BTreeSet<[u8; 32]>,
     verbose: bool,
 ) -> fmt::Result {
     writeln!(output, "{label}")?;
@@ -50,7 +51,13 @@ pub(super) fn render(
         )?,
     }
     for domain in policy.public_domains() {
-        names.domain(output, domain)?;
+        let was_restricted = review_evidence::encoding::domain_issuance_row_key(&domain.identity)
+            .ok()
+            .is_some_and(|key| {
+                let digest = crate::digest_encoder::content_identity(&key);
+                accepted_restricted_domains.contains(&digest)
+            });
+        names.domain(output, domain, was_restricted)?;
     }
     for constant in policy.public_consts() {
         writeln!(output, "  constant {}", names.name(constant.identity()))?;

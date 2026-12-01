@@ -42,6 +42,12 @@ pub(super) fn count(policy: &PackagePolicyBaseline) -> Result<usize, PackageRevi
         policy.restricted_build_requests.len(),
         policy.service_audits.len(),
         policy.component_assumptions.len(),
+        policy
+            .public_api
+            .domains
+            .iter()
+            .filter(|domain| domain.has_restricted_issuance())
+            .count(),
     ];
     counts
         .into_iter()
@@ -81,6 +87,12 @@ pub(super) fn acceptance_count(
         policy.restricted_build_requests.len(),
         policy.service_audits.len(),
         policy.component_assumptions.len(),
+        policy
+            .public_api
+            .domains
+            .iter()
+            .filter(|domain| domain.has_restricted_issuance())
+            .count(),
     ]
     .into_iter()
     .chain(

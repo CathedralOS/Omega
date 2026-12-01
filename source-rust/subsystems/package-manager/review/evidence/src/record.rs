@@ -340,6 +340,23 @@ pub struct PackageReviewDomainAtom {
     pub access_plan: Option<PackageReviewDomainAccessPlan>,
 }
 
+/// Where a reviewed public domain appears in the package's checked declarations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum PackageReviewDomainUsePosition {
+    Parameter,
+    Result,
+    Field,
+    Predicate,
+}
+
+/// One checked declaration site mentioning a reviewed public domain.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PackageReviewDomainUse {
+    pub owner: PackageReviewNominalIdentity,
+    pub position: PackageReviewDomainUsePosition,
+    pub at_boundary_or_service: bool,
+}
+
 /// Evaluated access rules from a domain's `access Policy` clause.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackageReviewDomainAccessPlan {

@@ -253,13 +253,12 @@ impl<'t> Program<'t> {
                 .type_reference_table
                 .type_reference(type_reference)
         {
-            // Validate the declared fixed-array extent (such as `const N: u64`),
-            // then expose the immutable compile-time reflection sequence as an
+            // Expose the immutable compile-time reflection sequence as an
             // unborrowed `[|reflect|::CallableInfo]` value for `Issuance::Only`
-            // and `allow_readers` / `allow_writers`.
-            self.value_type(id, type_reference).and_then(|_| {
-                self.unborrowed_element_sequence_type(id, type_reference, element_type)
-            })
+            // and `allow_readers` / `allow_writers`. Its element type is checked
+            // by `unborrowed_element_sequence_type`, and each concrete
+            // application's exact length is validated by static operand binding.
+            self.unborrowed_element_sequence_type(id, type_reference, element_type)
         } else {
             self.value_type(id, type_reference)
         };

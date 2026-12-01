@@ -7,10 +7,10 @@ use crate::record::{
     PackageReviewDataKind, PackageReviewDataMember, PackageReviewDataProperties,
     PackageReviewDomainAccessPlan, PackageReviewDomainClassification,
     PackageReviewDomainEstablishmentRoute, PackageReviewDomainRequirements,
-    PackageReviewDomainSemanticRole, PackageReviewEvidenceInterface, PackageReviewNominalIdentity,
-    PackageReviewOperatorCoordinate, PackageReviewParameterQualification,
-    PackageReviewSignatureParameter, PackageReviewSynchronousInvocation, PackageReviewTraitParent,
-    PackageReviewTypeIdentity,
+    PackageReviewDomainSemanticRole, PackageReviewDomainUse, PackageReviewEvidenceInterface,
+    PackageReviewNominalIdentity, PackageReviewOperatorCoordinate,
+    PackageReviewParameterQualification, PackageReviewSignatureParameter,
+    PackageReviewSynchronousInvocation, PackageReviewTraitParent, PackageReviewTypeIdentity,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,9 +73,25 @@ pub struct PackagePolicyDomainShape {
     pub issuance: Option<Vec<PackageReviewDomainEstablishmentRoute>>,
     /// Evaluated access rules from this declaration's `access Policy` clause.
     pub access_plan: Option<PackageReviewDomainAccessPlan>,
+    /// Checked declaration sites mentioning this domain (parameter types, results, fields, predicates).
+    pub uses: Vec<PackageReviewDomainUse>,
 }
 
 impl PackagePolicyDomainShape {
+    /// True when direct issuance or any expanded alias/inherited requirement restricts issuers.
+    pub fn has_restricted_issuance(&self) -> bool {
+        if self.issuance.is_some() {
+            return true;
+        }
+        match &self.requirements {
+            PackageReviewDomainRequirements::Legacy(_) => false,
+            PackageReviewDomainRequirements::Inherited(atoms)
+            | PackageReviewDomainRequirements::Alias(atoms) => {
+                atoms.iter().any(|atom| atom.issuance.is_some())
+            }
+        }
+    }
+
     pub(crate) fn requirements_for_version(
         &self,
         version: u16,
@@ -102,6 +118,13 @@ impl PackagePolicyDomainShape {
             if self.access_plan.is_some() || has_atom_plan {
                 return Err("this package policy version cannot record domain access plans");
             }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn uses_for_version(&self, version: u16) -> Result<(), &'static str> {
+        if version < crate::encoding::BASELINE_WITH_DOMAIN_USES && !self.uses.is_empty() {
+            return Err("this package policy version cannot record domain uses");
         }
         Ok(())
     }

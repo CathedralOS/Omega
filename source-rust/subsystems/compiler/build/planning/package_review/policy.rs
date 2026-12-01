@@ -72,6 +72,7 @@ pub(super) fn project(
     let mut callables = source.callables;
     callables.extend(providers.callables);
     callables.sort_by(|left, right| left.identity.cmp(&right.identity));
+    input.populate_domain_uses(package, &mut public_api.domains, &callables)?;
     let terminal_permissions =
         super::terminal_permissions::project(input, checked, target, package)?;
     let mut semantic_dependencies = providers.semantic_dependencies;

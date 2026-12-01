@@ -47,8 +47,10 @@ pub(super) fn project(
         crate::encoding::BASELINE_WITHOUT_STRUCTURAL_PARAMETERS
     } else if baseline_schema < crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS {
         crate::encoding::BASELINE_WITH_DOMAIN_REQUIREMENTS
-    } else {
+    } else if baseline_schema < crate::encoding::BASELINE_WITH_DOMAIN_USES {
         crate::encoding::BASELINE_WITH_DOMAIN_ACCESS_PLANS
+    } else {
+        crate::encoding::BASELINE_WITH_DOMAIN_USES
     };
     for value in domains {
         builder.push_versioned(
@@ -58,6 +60,15 @@ pub(super) fn project(
             |encoder| encode_nominal(encoder, &value.identity),
             |encoder| encode::domain_shape(encoder, value, baseline_schema),
         )?;
+        if value.has_restricted_issuance() {
+            builder.push(
+                PackagePolicyRowKind::DomainIssuance,
+                false,
+                false,
+                |encoder| encode_nominal(encoder, &value.identity),
+                |encoder| encode::domain_issuance_row(encoder, value),
+            )?;
+        }
     }
     for value in propositions {
         builder.push(

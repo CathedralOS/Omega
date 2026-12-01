@@ -38,6 +38,7 @@ impl PackagePolicyBaseline {
         for domain in &self.public_api.domains {
             domain.requirements_for_version(self.schema_version)?;
             domain.access_plan_for_version(self.schema_version)?;
+            domain.uses_for_version(self.schema_version)?;
         }
         self.public_api.validate_canonical_structure(self.package)?;
         self.callables.validate_canonical_structure()?;

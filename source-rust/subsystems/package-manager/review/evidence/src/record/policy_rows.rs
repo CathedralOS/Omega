@@ -1,6 +1,6 @@
 // Complete, inert comparison rows (`PackagePolicyRow` and `PackagePolicyRowKind`).
 //
-// `PACKAGE_POLICY_ROW_VERSION` (version 11) is independent of legacy review rows
+// `PACKAGE_POLICY_ROW_VERSION` (version 12) is independent of legacy review rows
 // and of the complete baseline grammar; builtin-function slots returned to
 // their published numbers after three fences were briefly inserted mid-table in
 // version 8, so version 8 rows must be re-reviewed rather than decoded.
@@ -12,7 +12,7 @@ use crate::record::accessors::field_projection_accessors;
 mod limits;
 pub use limits::{PackagePolicyRowLimits, PackagePolicyRowUsage};
 
-pub const PACKAGE_POLICY_ROW_VERSION: u16 = 11;
+pub const PACKAGE_POLICY_ROW_VERSION: u16 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum PackagePolicyRowKind {
@@ -43,12 +43,21 @@ pub enum PackagePolicyRowKind {
     NativeBinding,
     ComponentAssumption,
     PublicTypeAlias,
+    DomainIssuance,
 }
 
 impl PackagePolicyRowKind {
     /// The runtime decisions retained for a locked root Product occurrence.
     pub const fn requires_runtime_consent(self) -> bool {
         matches!(self, Self::TerminalPermission | Self::ComponentAssumption)
+    }
+
+    /// Whether a row is retained in `omega.lock` acceptance rows.
+    /// `DomainIssuance` records restricted domains so a later change to
+    /// unrestricted issuance is highlighted without turning restricted domains
+    /// into blocking consent prompts.
+    pub const fn retained_in_acceptance(self, initial: bool) -> bool {
+        initial || matches!(self, Self::DomainIssuance)
     }
 
     pub const fn tag_and_name(self) -> (u8, &'static str) {
@@ -80,6 +89,7 @@ impl PackagePolicyRowKind {
             Self::NativeBinding => (25, "native_binding"),
             Self::ComponentAssumption => (26, "component_assumption"),
             Self::PublicTypeAlias => (27, "public_type_alias"),
+            Self::DomainIssuance => (28, "domain_issuance"),
         }
     }
 
@@ -103,7 +113,8 @@ impl PackagePolicyRowKind {
             | Self::RestrictedBuildRequest
             | Self::ServiceAudit
             | Self::NativeBinding
-            | Self::ComponentAssumption => true,
+            | Self::ComponentAssumption
+            | Self::DomainIssuance => true,
             Self::Header
             | Self::RepresentationTarget
             | Self::PublicTrait
