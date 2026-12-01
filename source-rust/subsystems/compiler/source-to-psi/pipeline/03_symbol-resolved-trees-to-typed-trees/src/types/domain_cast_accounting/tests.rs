@@ -82,10 +82,10 @@ machine read() -> u64 in Wrapping {
 "#,
     );
     let error = result.expect_err("the carrier cast must account for Tagged");
-    assert!(
-        error.message.contains("carrier cast") && error.message.contains("Tagged"),
-        "{}",
-        error.message
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::DomainMembershipInvalid.into()),
+        "{error:?}"
     );
 }
 
@@ -181,8 +181,9 @@ machine update(packet: @mutable Packet) {
         Ok(_) => panic!("a declared Boolean cannot become an inferred byte reference"),
         Err(error) => error,
     };
-    assert!(
-        error.message.contains("Marked") && error.message.contains("bool"),
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::DomainMembershipInvalid.into()),
         "{error:?}"
     );
 }
@@ -482,10 +483,9 @@ machine second(value: i64 in Marked) -> i64 { value as -Marked }
     let refused =
         crate::expressions::expression_meanings::prepare(&resolved, &mut typed, 0, 0, &[])
             .unwrap_err();
-    assert!(
-        refused
-            .message
-            .contains("more than one exact lexical owner"),
+    assert_eq!(
+        refused.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::TypingStateDefect.into()),
         "{refused:?}"
     );
 }
@@ -724,7 +724,11 @@ fn a_selected_index_constant_keeps_its_carrier_before_evaluation() {
                 let Err(refusal) = result else {
                     panic!("{applied} accepted a {carrier} constant in a u8 index");
                 };
-                assert!(refusal.message.contains("declared carrier"), "{refusal:?}");
+                assert_eq!(
+                    refusal.refusal_kind,
+                    Some(diagnostics::TypingRefusalKind::InvalidConstArgument.into()),
+                    "{refusal:?}"
+                );
                 let span = refusal
                     .source_span
                     .expect("point to the named constant")
@@ -773,8 +777,9 @@ fn domain_index_literals_are_checked_against_the_selected_family() {
         }
         for argument in ["256", "4u64", "true"] {
             let refusal = check(argument).expect_err("the index must fit the declared carrier");
-            assert!(
-                refusal.message.contains("must be a `u8`"),
+            assert_eq!(
+                refusal.refusal_kind,
+                Some(diagnostics::TypingRefusalKind::InvalidConstArgument.into()),
                 "{family} with {argument}: {refusal:?}"
             );
         }
@@ -823,10 +828,10 @@ fn a_qualified_domain_cast_still_requires_its_exact_data_carrier() {
          machine wrong(x: u32) -> u32 { x as +Kept::Side }",
     );
     let error = result.expect_err("Side is a domain of u16");
-    assert!(
-        error.message.contains("names no visible domain") && error.message.contains("u32"),
-        "{}",
-        error.message
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::DomainMembershipInvalid.into()),
+        "{error:?}"
     );
 }
 
@@ -897,7 +902,11 @@ fn casts_and_refinements_share_their_familys_typed_index() {
             let error = source_result(&text)
                 .1
                 .expect_err("the argument must inhabit u8");
-            assert!(error.message.contains("must be a `u8`"), "{error:?}");
+            assert_eq!(
+                error.refusal_kind,
+                Some(diagnostics::TypingRefusalKind::InvalidConstArgument.into()),
+                "{error:?}"
+            );
             let span = error.source_span.unwrap().span;
             assert_eq!(&text[span.start..span.end], index);
         }
@@ -976,7 +985,7 @@ machine cast_mutable_reference(x: u32 in Marked) -> u32 {
 
 #[test]
 fn domain_casts_reject_unaccounted_domains_on_calls_matches_blocks_and_references() {
-    for (name, program, expected) in [
+    for (name, program) in [
         (
             "generic_call_result",
             r#"
@@ -987,7 +996,6 @@ machine bad(x: u32 in Marked) -> u32 in Other {
     identity::<u32 in Marked>(x) as +Other
 }
 "#,
-            "leaves attached domain `Marked` unaccounted for",
         ),
         (
             "match_block_annotated_local",
@@ -1004,7 +1012,6 @@ machine bad(flag: bool, x: u32 in Marked) -> u32 in Other {
     }) as +Other
 }
 "#,
-            "leaves attached domain `Marked` unaccounted for",
         ),
         (
             "direct_borrow_reference",
@@ -1015,16 +1022,15 @@ machine bad(x: u32 in Marked) -> @u32 in Other {
     (@x) as +Other
 }
 "#,
-            "leaves attached domain `Marked` unaccounted for",
         ),
     ] {
         let error = source_result(program)
             .1
             .expect_err(&format!("{name} must be rejected"));
-        assert!(
-            error.message.contains(expected),
-            "{name}: unexpected error: {}",
-            error.message
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::TypingRefusalKind::DomainMembershipInvalid.into()),
+            "{name}: unexpected error: {error:?}",
         );
     }
 }
