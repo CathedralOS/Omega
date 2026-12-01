@@ -192,7 +192,8 @@ impl SourceStorage {
             .iter()
             .find(|owner| owner.root == root)
             .and_then(|owner| owner.local_lineage.as_ref());
-        self.package_roots
+        let mut nested: Vec<PathBuf> = self
+            .package_roots
             .iter()
             .filter_map(|owner| {
                 if owner.root == root {
@@ -211,7 +212,38 @@ impl SourceStorage {
                     .ok()?;
                 (!relative.as_os_str().is_empty()).then(|| root.join(relative))
             })
-            .collect()
+            .collect();
+        if let Ok(paths) = self.filesystem.captured_files(root) {
+            for path in paths {
+                if path.file_name().is_some_and(|name| name == "build.omg")
+                    && let Some(package_dir) = path.parent()
+                    && package_dir != root
+                    && !nested.iter().any(|existing| existing == package_dir)
+                    && self.is_nested_build_entry(&path)
+                {
+                    nested.push(package_dir.to_path_buf());
+                }
+            }
+        }
+        nested
+    }
+
+    fn is_nested_build_entry(&self, path: &Path) -> bool {
+        let Ok(source) = self.filesystem.read_to_string(path) else {
+            return false;
+        };
+        let unit = source_admission::LoadedSource {
+            source_id: source_text::SourceId(usize::MAX),
+            path: path.to_path_buf(),
+            source,
+            origin: None,
+            scope: source_provenance::DependencyScope::Build,
+        };
+        source_compiler::SourceInput([unit].into_iter().collect())
+            .into_parsed_units(&mut artifacts::compile_timings::CompileTimings::default())
+            .ok()
+            .and_then(|mut units| units.pop())
+            .is_some_and(|syntax| syntax.free_machines("build").next().is_some())
     }
 
     /// A named Product checks every declaration owned by its subject, including
