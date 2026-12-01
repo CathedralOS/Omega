@@ -796,17 +796,36 @@ fn ensure_dispatch_machine(
             call_args.push(program.expression_table.insert_name_path(&arg_path));
         }
         let args_span = program.expression_table.insert_expression_handles(call_args);
-        program
+        let origin_span = program
+            .symbols
+            .symbol_provenance_source_span(origin)
+            .unwrap_or_default();
+        let occurrence = program
+            .record_late_bound_authored_declaration_selection(
+                origin_span,
+                source_declarations::declaration_selection::AuthoredDeclarationSelectionExposure::PrivateImplementation,
+                source_declarations::declaration_selection::AuthoredDeclarationSelectionKind::Call,
+                source_declarations::declaration_selection::AuthoredDeclarationSelectionLateBinding::CheckedCall,
+            )
+            .ok();
+        let call_expr = program
             .expression_table
             .insert(ExpressionNode::Call(TableCallExpression {
                 runtime_call: Some(RuntimeCallBinding {
                     callee: member_expr,
                     contract: info.row_contracts[row_idx],
                 }),
+                authored_call_selection: occurrence,
                 target: Identifier::generated("$callable"),
                 arguments: args_span,
                 ..Default::default()
-            }))
+            }));
+        if let Some(occurrence) = occurrence {
+            program
+                .expression_table
+                .attach_authored_selection_occurrences(call_expr, [occurrence]);
+        }
+        call_expr
     };
 
     let body_expr = if info.row_contracts.len() == 1 {
