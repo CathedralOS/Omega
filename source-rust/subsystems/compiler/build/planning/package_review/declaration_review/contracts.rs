@@ -5,11 +5,14 @@ use review_evidence::record::PackageReviewNominalOwner;
 use review_evidence::record::{
     PackageReviewArithmeticDomain, PackageReviewCastForm, PackageReviewContractBinaryOperator,
     PackageReviewContractCallTarget, PackageReviewContractExpression,
-    PackageReviewContractOperatorMeaning, PackageReviewTypeIdentity,
+    PackageReviewContractOperatorMeaning, PackageReviewMatchArm, PackageReviewMatchField,
+    PackageReviewMatchFieldAction, PackageReviewMatchPattern, PackageReviewNominalIdentity,
+    PackageReviewTypeIdentity,
 };
 use source_compiler::representations::source_state::expression::{
-    BinaryOperator, CollectionMeasure, ExpressionHandle, ExpressionNode, MemberSelection,
-    TableIndexedExpression, TableUnaryExpression, UnaryOperator,
+    BinaryOperator, CollectionMeasure, CompletedValueCapture, ExpressionHandle, ExpressionNode,
+    MatchFieldAction, MatchPattern, MemberSelection, TableIndexedExpression, TableUnaryExpression,
+    UnaryOperator,
 };
 use source_compiler::representations::source_state::mathematical::MathematicalBody;
 use source_compiler::representations::source_state::type_identity::builtin_type_identity;
@@ -79,6 +82,7 @@ impl PolicySource<'_> {
         &self,
         expression: ExpressionHandle,
         scope: ContractScope<'_>,
+        match_subjects: &[arena::Handle<CompletedValueCapture>],
         depth: usize,
         reviewed_operands: [&PackageReviewContractExpression; 2],
     ) -> Result<(), Vec<Diagnostic>> {
@@ -106,8 +110,8 @@ impl PolicySource<'_> {
             [reference; 2]
         } else {
             [
-                self.operand_type(binary.left, scope, depth + 1)?,
-                self.operand_type(binary.right, scope, depth + 1)?,
+                self.operand_type(binary.left, scope, match_subjects, depth + 1)?,
+                self.operand_type(binary.right, scope, match_subjects, depth + 1)?,
             ]
         };
         let builtin = if let Some(spelling) = binary_operator_spelling(binary.operator) {
@@ -160,6 +164,7 @@ impl PolicySource<'_> {
         &self,
         expression: ExpressionHandle,
         scope: ContractScope<'_>,
+        match_subjects: &[arena::Handle<CompletedValueCapture>],
         depth: usize,
     ) -> Result<Option<TypeReferenceHandle>, Vec<Diagnostic>> {
         let typed = self.typed();
@@ -229,7 +234,7 @@ impl PolicySource<'_> {
             }
             ExpressionNode::Indexed(indexed) => {
                 return self
-                    .builtin_index_element_type(expression, indexed, scope, depth)
+                    .builtin_index_element_type(expression, indexed, scope, match_subjects, depth)
                     .map(Some);
             }
             ExpressionNode::Binary(binary) if binary.operator.is_arithmetic() => {
@@ -245,8 +250,8 @@ impl PolicySource<'_> {
                     typed,
                     binary.operator,
                     binary.policy,
-                    self.operand_type(binary.left, scope, depth + 1)?,
-                    self.operand_type(binary.right, scope, depth + 1)?,
+                    self.operand_type(binary.left, scope, match_subjects, depth + 1)?,
+                    self.operand_type(binary.right, scope, match_subjects, depth + 1)?,
                 )
                 .map(Some)
                 .ok_or_else(|| unavailable("a computed contract operand's exact integer carrier"));
@@ -262,7 +267,7 @@ impl PolicySource<'_> {
             }
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::Dereference => {
                 let reference = self
-                    .operand_type(unary.operand, scope, depth + 1)?
+                    .operand_type(unary.operand, scope, match_subjects, depth + 1)?
                     .filter(|value| typed.type_reference_table.contains_type_reference(*value))
                     .ok_or_else(|| unavailable("the source type of a contract reference read"))?;
                 let TypeReferenceNode::Reference { referee, .. } =
@@ -282,7 +287,34 @@ impl PolicySource<'_> {
             }
             ExpressionNode::Unary(unary) if unary.operator == UnaryOperator::BitwiseNot => {
                 // Complement preserves the operand's integer carrier and arithmetic policy.
-                return self.operand_type(unary.operand, scope, depth + 1);
+                return self.operand_type(unary.operand, scope, match_subjects, depth + 1);
+            }
+            ExpressionNode::SavedSubject(saved) => {
+                let Some(position) = match_subjects
+                    .iter()
+                    .position(|capture| *capture == saved.capture)
+                else {
+                    return Err(unavailable("a saved match subject outside its match scope"));
+                };
+                if !table.contains_value_capture(saved.capture) {
+                    return Err(unavailable("an invalid saved match subject capture"));
+                }
+                let completed = table.value_capture(saved.capture);
+                return self.operand_type(
+                    completed.subject,
+                    scope,
+                    &match_subjects[..position],
+                    depth + 1,
+                );
+            }
+            ExpressionNode::Match(dispatch) => {
+                let captures = table.match_captures(*dispatch);
+                let mut nested = match_subjects.to_vec();
+                nested.extend_from_slice(captures);
+                let Some(first) = table.match_arms(dispatch.arms).first() else {
+                    return Err(unavailable("an empty contract match"));
+                };
+                return self.operand_type(first.value, scope, &nested, depth + 1);
             }
             ExpressionNode::Boolean(_)
             | ExpressionNode::Unary(TableUnaryExpression {
@@ -311,6 +343,7 @@ impl PolicySource<'_> {
         expression: ExpressionHandle,
         indexed: &TableIndexedExpression,
         scope: ContractScope<'_>,
+        match_subjects: &[arena::Handle<CompletedValueCapture>],
         depth: usize,
     ) -> Result<TypeReferenceHandle, Vec<Diagnostic>> {
         use source_compiler::representations::source_state::{
@@ -319,9 +352,9 @@ impl PolicySource<'_> {
         };
         let typed = self.typed();
         let collection = self
-            .operand_type(indexed.collection, scope, depth + 1)?
+            .operand_type(indexed.collection, scope, match_subjects, depth + 1)?
             .ok_or_else(|| unavailable("an indexed contract collection's declared type"))?;
-        let index = self.operand_type(indexed.index, scope, depth + 1)?;
+        let index = self.operand_type(indexed.index, scope, match_subjects, depth + 1)?;
         if !builtin_index_read_is_spelled(
             typed,
             scope.owner,
@@ -340,6 +373,48 @@ impl PolicySource<'_> {
         &self,
         expression: ExpressionHandle,
         scope: ContractScope<'_>,
+        depth: usize,
+    ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
+        self.scoped_expression_in(expression, scope, &[], depth)
+    }
+
+    fn match_pattern_head(
+        &self,
+        head: ExpressionHandle,
+    ) -> Result<Option<PackageReviewNominalIdentity>, Vec<Diagnostic>> {
+        if !head.is_valid() {
+            return Ok(None);
+        }
+        let table = &self.typed().expression_table;
+        if !table.expression_is_valid(head) {
+            return Err(unavailable("an invalid contract match pattern head"));
+        }
+        let symbol = match table.expression(head) {
+            ExpressionNode::Name(name)
+                if name.symbol.is_valid() && !name.static_application.is_valid() =>
+            {
+                name.symbol
+            }
+            ExpressionNode::StructLiteral(literal) if literal.fields.is_empty() => literal
+                .case_symbol
+                .filter(|symbol| symbol.is_valid())
+                .or_else(|| {
+                    literal
+                        .type_symbol
+                        .is_valid()
+                        .then_some(literal.type_symbol)
+                })
+                .ok_or_else(|| unavailable("an unresolved contract match pattern head"))?,
+            _ => return Err(unavailable("a contract match pattern head")),
+        };
+        self.nominal(symbol).map(Some)
+    }
+
+    fn scoped_expression_in(
+        &self,
+        expression: ExpressionHandle,
+        scope: ContractScope<'_>,
+        match_subjects: &[arena::Handle<CompletedValueCapture>],
         depth: usize,
     ) -> Result<PackageReviewContractExpression, Vec<Diagnostic>> {
         use PackageReviewContractBinaryOperator as Output;
@@ -394,7 +469,9 @@ impl PolicySource<'_> {
                     .expression_table
                     .expression_handles(*values)
                     .iter()
-                    .map(|value| self.scoped_expression(*value, scope, depth + 1))
+                    .map(|value| {
+                        self.scoped_expression_in(*value, scope, match_subjects, depth + 1)
+                    })
                     .collect::<Result<_, _>>()?,
             ),
             ExpressionNode::Range(range) => {
@@ -402,7 +479,7 @@ impl PolicySource<'_> {
                     value
                         .is_valid()
                         .then(|| {
-                            self.scoped_expression(value, scope, depth + 1)
+                            self.scoped_expression_in(value, scope, match_subjects, depth + 1)
                                 .map(Box::new)
                         })
                         .transpose()
@@ -415,7 +492,12 @@ impl PolicySource<'_> {
             }
             ExpressionNode::Borrow(borrow) => Expression::Reference {
                 access: reference_access(borrow.access),
-                target: Box::new(self.scoped_expression(borrow.target, scope, depth + 1)?),
+                target: Box::new(self.scoped_expression_in(
+                    borrow.target,
+                    scope,
+                    match_subjects,
+                    depth + 1,
+                )?),
             },
             ExpressionNode::Cast(cast) => {
                 use language_core::cast_form::{CastEntryKind, CastForm};
@@ -445,7 +527,12 @@ impl PolicySource<'_> {
                     None
                 };
                 Expression::Cast {
-                    value: Box::new(self.scoped_expression(cast.value, scope, depth + 1)?),
+                    value: Box::new(self.scoped_expression_in(
+                        cast.value,
+                        scope,
+                        match_subjects,
+                        depth + 1,
+                    )?),
                     target: self.declared_type(scope.owner, target)?,
                     arithmetic_domain: review_arithmetic_domain(cast.domain),
                     semantic_domain,
@@ -517,15 +604,21 @@ impl PolicySource<'_> {
                 }
             }
             ExpressionNode::Indexed(indexed) => {
-                self.builtin_index_element_type(expression, indexed, scope, depth)?;
+                self.builtin_index_element_type(expression, indexed, scope, match_subjects, depth)?;
                 Expression::Indexed {
                     meaning: PackageReviewContractOperatorMeaning::Builtin,
-                    collection: Box::new(self.scoped_expression(
+                    collection: Box::new(self.scoped_expression_in(
                         indexed.collection,
                         scope,
+                        match_subjects,
                         depth + 1,
                     )?),
-                    index: Box::new(self.scoped_expression(indexed.index, scope, depth + 1)?),
+                    index: Box::new(self.scoped_expression_in(
+                        indexed.index,
+                        scope,
+                        match_subjects,
+                        depth + 1,
+                    )?),
                 }
             }
             ExpressionNode::Unary(unary) => {
@@ -537,7 +630,12 @@ impl PolicySource<'_> {
                 };
                 Expression::Unary {
                     operator,
-                    operand: Box::new(self.scoped_expression(unary.operand, scope, depth + 1)?),
+                    operand: Box::new(self.scoped_expression_in(
+                        unary.operand,
+                        scope,
+                        match_subjects,
+                        depth + 1,
+                    )?),
                 }
             }
             ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::CaseMembership => {
@@ -553,7 +651,12 @@ impl PolicySource<'_> {
                     return Err(unavailable("the nominal declaration of a case test"));
                 }
                 Expression::CaseMembership {
-                    subject: Box::new(self.scoped_expression(binary.left, scope, depth + 1)?),
+                    subject: Box::new(self.scoped_expression_in(
+                        binary.left,
+                        scope,
+                        match_subjects,
+                        depth + 1,
+                    )?),
                     case: self.nominal(case.symbol)?,
                 }
             }
@@ -710,7 +813,7 @@ impl PolicySource<'_> {
                     .receiver
                     .is_valid()
                     .then(|| {
-                        self.scoped_expression(call.receiver, scope, depth + 1)
+                        self.scoped_expression_in(call.receiver, scope, match_subjects, depth + 1)
                             .map(Box::new)
                     })
                     .transpose()?;
@@ -718,7 +821,7 @@ impl PolicySource<'_> {
                     .expression_table
                     .expression_handles(call.arguments)
                     .iter()
-                    .map(|a| self.scoped_expression(*a, scope, depth + 1))
+                    .map(|a| self.scoped_expression_in(*a, scope, match_subjects, depth + 1))
                     .collect::<Result<_, _>>()?;
                 Expression::Call {
                     receiver,
@@ -729,8 +832,12 @@ impl PolicySource<'_> {
                 }
             }
             ExpressionNode::Member(member) => {
-                let receiver =
-                    Box::new(self.scoped_expression(member.receiver, scope, depth + 1)?);
+                let receiver = Box::new(self.scoped_expression_in(
+                    member.receiver,
+                    scope,
+                    match_subjects,
+                    depth + 1,
+                )?);
                 match member.selection {
                     MemberSelection::Field(field) => {
                         let declared = self
@@ -764,9 +871,19 @@ impl PolicySource<'_> {
                 }
             }
             ExpressionNode::Binary(binary) => {
-                let left = Box::new(self.scoped_expression(binary.left, scope, depth + 1)?);
-                let right = Box::new(self.scoped_expression(binary.right, scope, depth + 1)?);
-                self.builtin_operator(expression, scope, depth, [&left, &right])?;
+                let left = Box::new(self.scoped_expression_in(
+                    binary.left,
+                    scope,
+                    match_subjects,
+                    depth + 1,
+                )?);
+                let right = Box::new(self.scoped_expression_in(
+                    binary.right,
+                    scope,
+                    match_subjects,
+                    depth + 1,
+                )?);
+                self.builtin_operator(expression, scope, match_subjects, depth, [&left, &right])?;
                 let operator = match binary.operator {
                     BinaryOperator::Add => Output::Add,
                     BinaryOperator::And => Output::And,
@@ -798,6 +915,185 @@ impl PolicySource<'_> {
                     operator,
                     left,
                     right,
+                }
+            }
+            ExpressionNode::Match(dispatch) => {
+                let table = &self.typed().expression_table;
+                let captures = table.match_captures(*dispatch);
+                if captures.is_empty() {
+                    return Err(unavailable("an empty contract match"));
+                }
+                let mut nested = match_subjects.to_vec();
+                let mut subjects = Vec::with_capacity(captures.len());
+                for &capture in captures {
+                    if !table.contains_value_capture(capture) || nested.contains(&capture) {
+                        return Err(unavailable("a malformed contract match capture"));
+                    }
+                    let completed = table.value_capture(capture);
+                    if completed.definition != expression
+                        || !table.expression_is_valid(completed.subject)
+                    {
+                        return Err(unavailable("a malformed contract match subject"));
+                    }
+                    subjects.push(self.scoped_expression_in(
+                        completed.subject,
+                        scope,
+                        match_subjects,
+                        depth + 1,
+                    )?);
+                    nested.push(capture);
+                }
+                let arms = table
+                    .match_arms(dispatch.arms)
+                    .iter()
+                    .map(|arm| {
+                        let components = table.match_patterns(arm.patterns);
+                        if !components.is_empty() && components.len() != captures.len() {
+                            return Err(unavailable(
+                                "a contract match arm with mismatched patterns",
+                            ));
+                        }
+                        let patterns = if components.is_empty() {
+                            vec![PackageReviewMatchPattern::Wildcard; captures.len()]
+                        } else {
+                            components
+                                .iter()
+                                .map(|component| match component {
+                                    MatchPattern::Wildcard => {
+                                        Ok(PackageReviewMatchPattern::Wildcard)
+                                    }
+                                    MatchPattern::Value(value) => {
+                                        Ok(PackageReviewMatchPattern::Value(
+                                            self.scoped_expression_in(
+                                                *value,
+                                                scope,
+                                                &nested,
+                                                depth + 1,
+                                            )?,
+                                        ))
+                                    }
+                                    MatchPattern::Destructure(pattern) => {
+                                        if !table
+                                            .match_proof_selectors(pattern.proof_selectors)
+                                            .is_empty()
+                                        {
+                                            return Err(unavailable(
+                                                "a contract match pattern with proof selectors",
+                                            ));
+                                        }
+                                        let head = self.match_pattern_head(pattern.head)?;
+                                        let application_type = pattern
+                                            .application_type
+                                            .is_valid()
+                                            .then(|| {
+                                                self.declared_type(
+                                                    scope.owner,
+                                                    pattern.application_type,
+                                                )
+                                            })
+                                            .transpose()?;
+                                        let fields = table
+                                            .match_fields(pattern.fields)
+                                            .iter()
+                                            .map(|field| {
+                                                if !field.field_symbol.is_valid() {
+                                                    return Err(unavailable(
+                                                        "an unresolved contract match field",
+                                                    ));
+                                                }
+                                                let action = match &field.action {
+                                                    MatchFieldAction::Bind(_) => {
+                                                        PackageReviewMatchFieldAction::Bind
+                                                    }
+                                                    MatchFieldAction::Equal(value) => {
+                                                        PackageReviewMatchFieldAction::Equal(
+                                                            self.scoped_expression_in(
+                                                                *value,
+                                                                scope,
+                                                                &nested,
+                                                                depth + 1,
+                                                            )?,
+                                                        )
+                                                    }
+                                                    MatchFieldAction::Waive => {
+                                                        PackageReviewMatchFieldAction::Waive
+                                                    }
+                                                };
+                                                Ok(PackageReviewMatchField {
+                                                    field: self.nominal(field.field_symbol)?,
+                                                    case_component: field.component
+                                                        == language_core::PatternComponent::Case,
+                                                    action,
+                                                })
+                                            })
+                                            .collect::<Result<Vec<_>, _>>()?;
+                                        let guard = pattern
+                                            .guard
+                                            .is_valid()
+                                            .then(|| {
+                                                self.scoped_expression_in(
+                                                    pattern.guard,
+                                                    scope,
+                                                    &nested,
+                                                    depth + 1,
+                                                )
+                                                .map(Box::new)
+                                            })
+                                            .transpose()?;
+                                        Ok(PackageReviewMatchPattern::Destructure {
+                                            head,
+                                            application_type,
+                                            fields,
+                                            has_rest: pattern.has_rest,
+                                            guard,
+                                        })
+                                    }
+                                })
+                                .collect::<Result<Vec<_>, _>>()?
+                        };
+                        let guard = arm
+                            .guard
+                            .is_valid()
+                            .then(|| {
+                                self.scoped_expression_in(arm.guard, scope, &nested, depth + 1)
+                            })
+                            .transpose()?;
+                        let value =
+                            self.scoped_expression_in(arm.value, scope, &nested, depth + 1)?;
+                        Ok(PackageReviewMatchArm {
+                            patterns,
+                            guard,
+                            value,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Expression::Match { subjects, arms }
+            }
+            ExpressionNode::SavedSubject(saved) => {
+                let table = &self.typed().expression_table;
+                if !table.contains_value_capture(saved.capture) {
+                    return Err(unavailable("an invalid saved match subject capture"));
+                }
+                let Some(subject_depth) = match_subjects
+                    .iter()
+                    .rev()
+                    .position(|capture| *capture == saved.capture)
+                else {
+                    return Err(unavailable("a saved match subject outside its match scope"));
+                };
+                let subject_depth = u32::try_from(subject_depth)
+                    .map_err(|_| unavailable("a saved match subject depth"))?;
+                let pattern_head = self.match_pattern_head(saved.pattern_head)?;
+                let case_component = saved.component == language_core::PatternComponent::Case;
+                if case_component && pattern_head.is_none() {
+                    return Err(unavailable(
+                        "a case-component saved match subject without a pattern head",
+                    ));
+                }
+                Expression::SavedSubject {
+                    depth: subject_depth,
+                    case_component,
+                    pattern_head,
                 }
             }
             _ => return Err(unavailable("this contract expression form")),

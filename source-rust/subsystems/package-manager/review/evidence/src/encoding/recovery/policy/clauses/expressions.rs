@@ -12,6 +12,7 @@ use crate::record::{
     PackageReviewContractExpression, PackageReviewContractKind,
     PackageReviewContractOperatorMeaning, PackageReviewContractStaticArgument,
     PackageReviewContractUnaryOperator, PackageReviewFloatLiteral, PackageReviewMatchArm,
+    PackageReviewMatchField, PackageReviewMatchFieldAction, PackageReviewMatchPattern,
     PackageReviewReferenceAccess,
 };
 use symbols::BuiltinFunction;
@@ -133,10 +134,11 @@ pub(in crate::encoding::recovery) fn expression(
                 collection: reader.boxed(expression)?,
             },
             24 => Expression::Match {
-                subject: reader.boxed(expression)?,
+                subjects: reader.sequence(1, expression)?,
                 arms: reader.sequence(2, |reader| {
                     Ok(PackageReviewMatchArm {
-                        pattern: reader.option(expression)?,
+                        patterns: reader.sequence(1, match_pattern)?,
+                        guard: reader.option(expression)?,
                         value: expression(reader)?,
                     })
                 })?,
@@ -156,7 +158,40 @@ pub(in crate::encoding::recovery) fn expression(
                 }),
                 operand: type_identity(reader)?,
             },
+            29 => Expression::SavedSubject {
+                depth: reader.u32()?,
+                case_component: reader.boolean()?,
+                pattern_head: reader.option(nominal)?,
+            },
         }))
+    })
+}
+
+fn match_pattern(reader: &mut Reader<'_>) -> Result<PackageReviewMatchPattern, Error> {
+    reader.nested(|reader| {
+        Ok(super::tag!(reader => {
+            0 => PackageReviewMatchPattern::Wildcard,
+            1 => PackageReviewMatchPattern::Value(expression(reader)?),
+            2 => PackageReviewMatchPattern::Destructure {
+                head: reader.option(nominal)?,
+                application_type: reader.option(type_identity)?,
+                fields: reader.sequence(3, match_field)?,
+                has_rest: reader.boolean()?,
+                guard: reader.option(|reader| reader.boxed(expression))?,
+            },
+        }))
+    })
+}
+
+fn match_field(reader: &mut Reader<'_>) -> Result<PackageReviewMatchField, Error> {
+    Ok(PackageReviewMatchField {
+        field: nominal(reader)?,
+        case_component: reader.boolean()?,
+        action: super::tag!(reader => {
+            0 => PackageReviewMatchFieldAction::Bind,
+            1 => PackageReviewMatchFieldAction::Equal(expression(reader)?),
+            2 => PackageReviewMatchFieldAction::Waive,
+        }),
     })
 }
 
@@ -386,6 +421,94 @@ mod codec_tests {
     fn unknown_or_truncated_builtin_carrier_members_are_rejected() {
         for bytes in [&[25, 1][..], &[25, 255][..], &[25][..]] {
             let mut reader = Reader::new(bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+            assert!(expression(&mut reader).is_err());
+        }
+    }
+
+    #[test]
+    fn match_and_saved_subject_round_trip_and_reject_unknown_tags() {
+        use crate::encoding::encode::encoder::Encoder;
+        use crate::encoding::encode::values::expressions::encode_contract_expression;
+        use crate::record::{
+            PackageReviewNominalIdentity, PackageReviewNominalOwner, PackageReviewTypeIdentity,
+        };
+        use semantic_vocabulary::PackageKeyIdentity;
+
+        let package = PackageKeyIdentity::from_digest([7; 32]).unwrap();
+        let nominal = |path: &str| PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(package),
+            path: path.to_owned(),
+        };
+        let original = PackageReviewContractExpression::Match {
+            subjects: vec![PackageReviewContractExpression::Result],
+            arms: vec![
+                PackageReviewMatchArm {
+                    patterns: vec![PackageReviewMatchPattern::Destructure {
+                        head: Some(nominal("vec.omg::PushOutcome::Pushed")),
+                        application_type: Some(PackageReviewTypeIdentity {
+                            canonical: "named(name(PushOutcome))".to_owned(),
+                        }),
+                        fields: vec![
+                            PackageReviewMatchField {
+                                field: nominal("vec.omg::PushOutcome::Pushed::vec"),
+                                case_component: false,
+                                action: PackageReviewMatchFieldAction::Bind,
+                            },
+                            PackageReviewMatchField {
+                                field: nominal("vec.omg::PushOutcome::Pushed::tag"),
+                                case_component: false,
+                                action: PackageReviewMatchFieldAction::Equal(
+                                    PackageReviewContractExpression::Integer("1".to_owned()),
+                                ),
+                            },
+                            PackageReviewMatchField {
+                                field: nominal("vec.omg::PushOutcome::Pushed::reason"),
+                                case_component: false,
+                                action: PackageReviewMatchFieldAction::Waive,
+                            },
+                        ],
+                        has_rest: false,
+                        guard: Some(Box::new(PackageReviewContractExpression::Boolean(true))),
+                    }],
+                    guard: None,
+                    value: PackageReviewContractExpression::Member {
+                        receiver: Box::new(PackageReviewContractExpression::SavedSubject {
+                            depth: 0,
+                            case_component: false,
+                            pattern_head: Some(nominal("vec.omg::PushOutcome::Pushed")),
+                        }),
+                        member: nominal("vec.omg::PushOutcome::Pushed::vec"),
+                        case_variant: Some(nominal("vec.omg::PushOutcome::Pushed")),
+                    },
+                },
+                PackageReviewMatchArm {
+                    patterns: vec![PackageReviewMatchPattern::Value(
+                        PackageReviewContractExpression::Integer("0".to_owned()),
+                    )],
+                    guard: Some(PackageReviewContractExpression::Boolean(false)),
+                    value: PackageReviewContractExpression::Boolean(true),
+                },
+                PackageReviewMatchArm {
+                    patterns: vec![PackageReviewMatchPattern::Wildcard],
+                    guard: None,
+                    value: PackageReviewContractExpression::Boolean(false),
+                },
+            ],
+        };
+
+        let mut encoder = Encoder::bounded(4096);
+        encode_contract_expression(&mut encoder, &original).unwrap();
+        let mut bytes = encoder.finish().unwrap();
+        let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+        assert_eq!(expression(&mut reader).unwrap(), original);
+        reader.finish().unwrap();
+
+        bytes.pop();
+        let mut reader = Reader::new(&bytes, PackagePolicyRecoveryLimits::default()).unwrap();
+        assert!(expression(&mut reader).is_err());
+
+        for bad in [&[29][..], &[29, 0, 0, 0, 0, 2][..], &[24][..]] {
+            let mut reader = Reader::new(bad, PackagePolicyRecoveryLimits::default()).unwrap();
             assert!(expression(&mut reader).is_err());
         }
     }

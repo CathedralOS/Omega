@@ -15,7 +15,7 @@ mod public_api;
 mod representation;
 mod selected_providers;
 mod terminal_permissions;
-mod values;
+pub(in crate::encoding) mod values;
 #[cfg(test)]
 pub(in crate::encoding) use values::effects::encode_synchronous_invocation;
 
