@@ -130,20 +130,23 @@ impl<'source> Program<'source> {
                     )
                 };
             let scope = match &selected.schema {
-                ProviderSchemaInput::BoundaryTrait(schema) => schema.scope(typed).ok_or_else(|| {
-                    crate::read::unavailable(
-                        context,
-                        "provider choice lost its complete schema application",
-                    )
-                })?,
+                ProviderSchemaInput::BoundaryTrait(schema) => {
+                    schema.scope(typed).ok_or_else(|| {
+                        crate::read::unavailable(
+                            context,
+                            "provider choice lost its complete schema application",
+                        )
+                    })?
+                }
                 ProviderSchemaInput::BoundaryOperator(slot_symbol)
                 | ProviderSchemaInput::BoundaryRequirement(slot_symbol) => {
                     let slot_symbol = *slot_symbol;
                     let is_operator =
                         matches!(&selected.schema, ProviderSchemaInput::BoundaryOperator(_));
                     let projected = if is_operator {
-                        let operator =
-                            typed.operator_definition_by_symbol(slot_symbol).ok_or_else(|| {
+                        let operator = typed
+                            .operator_definition_by_symbol(slot_symbol)
+                            .ok_or_else(|| {
                                 crate::read::unavailable(
                                     context,
                                     "provider choice lost its boundary operator declaration",
@@ -172,11 +175,9 @@ impl<'source> Program<'source> {
                             crate::read::unavailable(context, diagnostic.message)
                         })?
                     };
-                    projected
-                        .validate_correspondence()
-                        .map_err(|diagnostic| {
-                            crate::read::unavailable(context, diagnostic.message)
-                        })?;
+                    projected.validate_correspondence().map_err(|diagnostic| {
+                        crate::read::unavailable(context, diagnostic.message)
+                    })?;
                     let application = projected
                         .declaration
                         .root_application_identity()
@@ -191,9 +192,9 @@ impl<'source> Program<'source> {
                         slot: slot_symbol,
                         provider,
                     };
-                    let realization = supply.realization(typed, slot_symbol).map_err(|reason| {
-                        crate::read::unavailable(context, reason)
-                    })?;
+                    let realization = supply
+                        .realization(typed, slot_symbol)
+                        .map_err(|reason| crate::read::unavailable(context, reason))?;
                     let machine = self.provider(realization.symbol, slot_symbol, slot_symbol)?;
                     if !self
                         .fixed_contracts
