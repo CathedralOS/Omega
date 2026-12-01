@@ -46,7 +46,7 @@ blocks?
         builder.product = BuildProduct::Unselected;
     }}
 }}
-machine register(builder: @mutable BuildPlan, request: DependencyDescription) -> DependencyRegistration {{
+machine register<'storage>(builder: @mutable BuildPlan<'storage>, request: DependencyDescription<'storage>) -> DependencyRegistration {{
     builder.product = BuildProduct::Application {{ name: \"staged\" }};
     Build::dependency(builder, request)
 }}
