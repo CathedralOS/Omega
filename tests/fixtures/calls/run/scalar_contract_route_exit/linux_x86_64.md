@@ -8,17 +8,17 @@ From this directory, publish the selected Build with the bundled library.
 omega --emit-psi /tmp/linux_x86_64.psi --target linux_x86_64 --build-input build.omg --build-input main.omg build.omg
 ```
 
-The compiler built on top of `f049dc0d321bd8c213806d6982325d211cfb9bbc` read 51 source files and published this fixture under semantic format marker 316 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `500a6d029763f9c02dba4a9131ca93ccf8732076c607d668ff97157271a6efba`. `OMEGA_LIBRARY_ROOT` selected `source/library` from `f049dc0d321bd8c213806d6982325d211cfb9bbc`, tree `99cdb24cd1012e2d20c8c1fde043e18950245a0b`.
+The compiler built from `62c96cbbec870a07d107b719a0f1540f27ff3e9b` read 51 source files and published this fixture under semantic format marker 317 and proof-system marker 10. Two independent compilations produced identical bytes. The compiler executable SHA-256 was `67f8c1e8b6dfe0e89482b29ea3acff510d856625c48c5775d6253a367d93ea29`. `OMEGA_LIBRARY_ROOT` selected `source/library` from `62c96cbbec870a07d107b719a0f1540f27ff3e9b`, tree `f8d477e493c6f6ef1c5da65fccdec48c1d0b7af0`.
 
-Format 316 adds proposition tags 28 (`PortWritten`) and 29 (`ModelSpecificWritten`) and appends `assembly_linear_disposals` to `ProgramProofs`.
+Format 317 removes retired target-family metadata (`source_target`, `authored_target`, `family_interface`, and `family_members`) from callable headers and proof-scope machine rows.
 
 | Input or receipt | Digest |
 | --- | --- |
-| Canonical artifact manifest | `475cb22f2d78c868bb661b77e2413647a01470d54a4863382aea2433a1105d9c` |
-| Saved file SHA-256, 219315 bytes | `60e701e234961ea260137a252d0694df8124131dca142669a6ad2add380f4ed3` |
+| Canonical artifact manifest | `7d34bcceddb63ff7b699daee3981e6d1a7c44c1ae11f372f332cade1b89f3b56` |
+| Saved file SHA-256, 218167 bytes | `9f854cc90938865b1dc5d4ec5c6558a598cdbab7102d22511689bdd699f7613a` |
 | main.omg SHA-256 | `073768333496caabb3c28a753482d2888a9a527b0765f7f12941332eba6c8e58` |
 | build.omg SHA-256 | `95e9fe2fa4d640385511dfecef410202674234e1fd9181a02caaea77cc862e54` |
-| `source/library/system/targets/linux_x86_64/entry.omg` SHA-256 | `da744cd48323520484545a412be9d6334b81d3b55806e056dcf920cda444ac2b` |
+| `source/library/system/targets/linux_x86_64/entry.omg` SHA-256 | `6cb0c25835eaa2cbebd60015e10f7c8c2b9e87b95ca691186ffefdc3b90e8993` |
 
 ## Historical wire specimen
 
