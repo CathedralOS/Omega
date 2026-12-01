@@ -486,3 +486,93 @@ pub(super) fn same_closed_type(
     let expected = program.normalized_type_identity(expected);
     actual.is_valid() && expected.is_valid() && actual == expected
 }
+
+/// Equal normalized result-domain sets on the same path and parameter signature
+/// are declaration-site duplicates (domains.md, "Result-domain overloads").
+/// Fixed operator spellings retain operand-directed selection and are checked
+/// by `validate_pending_token_shapes`.
+pub(crate) fn reject_duplicate_result_overloads(program: &TypedTrees) -> Result<(), Diagnostic> {
+    let mut machine_keys = Vec::new();
+    for machine in program.machines().iter() {
+        if !program.symbols.symbol_source_is_selected(machine.symbol)
+            || machine.spelling.is_some()
+            || machine.has_data_owner()
+            || machine.lexical_region_origin.is_some()
+            || program
+                .symbols
+                .get(machine.symbol)
+                .declaration_owner
+                .is_valid()
+        {
+            continue;
+        }
+        let identity = program.machine_callable_identity(machine);
+        if !identity.is_valid() {
+            continue;
+        }
+        let source_id = program
+            .symbols
+            .symbol_source_span(machine.symbol)
+            .map(|span| span.source_id);
+        let module = program.symbols.symbol_module(machine.symbol);
+        let parent = program.symbols.get(machine.symbol).parent;
+        let key = (source_id, module, parent, identity);
+        if machine_keys
+            .iter()
+            .any(|(seen, _): &(_, SymbolHandle)| *seen == key)
+        {
+            let dispatch = program
+                .callable_result_dispatch_text(program.callable_identity_result_dispatch(identity));
+            let diagnostic = Diagnostic::error(format!(
+                "duplicate declaration of `{}` with the same parameter signature and normalized \
+                 result-domain set `{dispatch}`",
+                machine.name,
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::DuplicateCallableOverload);
+            return Err(match program.symbols.symbol_source_span(machine.symbol) {
+                Some(span) => diagnostic.with_source_span(span),
+                None => diagnostic,
+            });
+        }
+        machine_keys.push((key, machine.symbol));
+    }
+
+    for trait_definition in program.traits().iter() {
+        if !program
+            .symbols
+            .symbol_source_is_selected(trait_definition.symbol)
+        {
+            continue;
+        }
+        let mut requirement_keys = Vec::new();
+        for requirement in program.trait_machine_signatures(trait_definition).iter() {
+            if requirement.spelling.is_some() {
+                continue;
+            }
+            let identity =
+                program.trait_requirement_callable_identity(trait_definition, requirement);
+            if !identity.is_valid() {
+                continue;
+            }
+            if requirement_keys.contains(&identity) {
+                let dispatch = program.callable_result_dispatch_text(
+                    program.callable_identity_result_dispatch(identity),
+                );
+                let diagnostic = Diagnostic::error(format!(
+                    "duplicate requirement `{}` in trait `{}` with the same parameter signature \
+                     and normalized result-domain set `{dispatch}`",
+                    requirement.name, trait_definition.name,
+                ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::DuplicateCallableOverload);
+                return Err(
+                    match program.symbols.symbol_source_span(requirement.symbol) {
+                        Some(span) => diagnostic.with_source_span(span),
+                        None => diagnostic,
+                    },
+                );
+            }
+            requirement_keys.push(identity);
+        }
+    }
+    Ok(())
+}

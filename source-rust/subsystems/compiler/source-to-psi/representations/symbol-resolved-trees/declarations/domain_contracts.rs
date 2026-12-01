@@ -4,14 +4,12 @@ use semantic_vocabulary::SemanticDomainId;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum DomainSemanticRole {
-    DenotationDimension,
     ArithmeticPolicy,
 }
 
 impl DomainSemanticRole {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::DenotationDimension => "denotation_dimension",
             Self::ArithmeticPolicy => "arithmetic_policy",
         }
     }
@@ -19,18 +17,16 @@ impl DomainSemanticRole {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, record_storage::Record)]
 pub struct DomainSemanticRoles {
-    pub denotation_dimension: Option<SemanticDomainId>,
     pub arithmetic_policy: Option<SemanticDomainId>,
 }
 
 impl DomainSemanticRoles {
     pub const fn is_empty(self) -> bool {
-        self.denotation_dimension.is_none() && self.arithmetic_policy.is_none()
+        self.arithmetic_policy.is_none()
     }
 
     pub const fn contribution(self, role: DomainSemanticRole) -> Option<SemanticDomainId> {
         match role {
-            DomainSemanticRole::DenotationDimension => self.denotation_dimension,
             DomainSemanticRole::ArithmeticPolicy => self.arithmetic_policy,
         }
     }

@@ -66,8 +66,6 @@ impl TypedTrees {
             .retain_domain_application(domain.symbol, carrier, &domain.arguments)
             .map_err(|error| error.message)?;
         domain.semantic_id = identity;
-        domain.semantic_roles.denotation_dimension =
-            domain.semantic_roles.denotation_dimension.map(|_| identity);
         domain.semantic_roles.arithmetic_policy =
             domain.semantic_roles.arithmetic_policy.map(|_| identity);
         Ok(())

@@ -301,9 +301,7 @@ impl PolicySource<'_> {
             if definition.cleanup_selection.is_some() || !definition.operators.is_empty() {
                 return Err(unavailable("this domain's complete role contract"));
             }
-            if definition.semantic_roles.denotation_dimension.is_some()
-                || definition.semantic_roles.arithmetic_policy.is_some()
-            {
+            if definition.semantic_roles.arithmetic_policy.is_some() {
                 return Err(unavailable("domain semantic roles"));
             }
             let contract = ContractScope {

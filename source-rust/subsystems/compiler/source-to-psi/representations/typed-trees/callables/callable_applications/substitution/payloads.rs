@@ -185,10 +185,6 @@ impl CallableApplication {
                                         domain.symbol, base_type, &domain.arguments,
                                     ).map_err(|_| "copied qualification lost its complete domain application")?;
                                 }
-                                domain.semantic_roles.denotation_dimension = domain
-                                    .semantic_roles
-                                    .denotation_dimension
-                                    .map(|_| domain.semantic_id);
                                 domain.semantic_roles.arithmetic_policy = domain
                                     .semantic_roles
                                     .arithmetic_policy

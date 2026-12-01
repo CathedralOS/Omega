@@ -1243,7 +1243,7 @@ fn imported_domain_operator_keeps_its_exact_home_and_lexical_module() {
     let binding = program.machine_token_bindings().first().unwrap();
     assert_eq!(binding.home_domain, domain.symbol);
     assert!(!program.symbols.symbol_module(binding.symbol).is_valid());
-    assert!(domain.semantic_roles.denotation_dimension.is_none());
+    assert!(domain.semantic_roles.is_empty());
 }
 
 #[test]
@@ -1727,5 +1727,115 @@ machine select<const Chosen: Lookup<Meter>, const Wrong: Lookup<Other>>(collecti
             .symbols
             .name(table.name_path_node(loan.target).unwrap().symbol),
         "collection"
+    );
+}
+
+#[test]
+fn operator_independent_domain_composition_accepts_multiple_owners_and_requires_exact_match() {
+    use crate::source_state::expression::ExpressionNode;
+    let domains = r#"
+        public domain u32::Meters requires self >= 0;
+        public domain u32::Frame requires self >= 0;
+        public machine + u32::Meters::add(left: u32 in Meters, right: u32 in Meters) -> u32 in Meters {
+            ((left as -Meters) + (right as -Meters)) as +Meters
+        }
+        public machine * u32::Frame::scale(left: u32 in Frame, right: u32 in Frame) -> u32 in Frame {
+            ((left as -Frame) * (right as -Frame)) as +Frame
+        }
+        public machine + u32::Frame::add_frame(left: u32 in Frame, right: u32 in Frame) -> u32 in Frame {
+            ((left as -Frame) + (right as -Frame)) as +Frame
+        }
+    "#;
+    let comparison = r#"
+        public machine > u32::Frame::greater(left: u32 in Frame, right: u32) -> bool {
+            (left as -Frame) > right
+        }
+    "#;
+    let store_and_pass = r#"
+        data Reading [copy] {
+            value: u32 in Meters & Frame;
+        }
+        machine forward(input: u32 in Meters & Frame) -> u32 in Meters & Frame {
+            let held: Reading = Reading { value: input };
+            held.value
+        }
+    "#;
+
+    // Storing and passing a value with two operator-owning qualifications works
+    // before and after adding a comparison operator to one of them.
+    for extra in ["", comparison] {
+        let source = format!("{domains}\n{extra}\n{store_and_pass}");
+        let program = typed(&[("units.omg", &source)]);
+        assert!(
+            program.deferred_refusals.is_empty(),
+            "{:?}",
+            program.deferred_refusals
+        );
+    }
+
+    // Without an exact combined `+` declaration, adding `u32 in Meters & Frame`
+    // rejects even though both `Meters` and `Frame` own `+`.
+    let missing_combined = format!(
+        "{domains}\n{comparison}\n\
+         machine combine(left: u32 in Meters & Frame, right: u32 in Meters & Frame) -> u32 in Meters & Frame {{ left + right }}\n"
+    );
+    let error = checked_diagnostic(&[("units.omg", &missing_combined)])
+        .expect_err("missing exact combined operator must reject");
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::OperatorQualifiedBuiltinOperand.into()),
+        "{error:?}"
+    );
+
+    // Adding `>` on `Frame` does not apply to `u32 in Meters & Frame`.
+    let missing_comparison = format!(
+        "{domains}\n{comparison}\n\
+         machine check_gt(left: u32 in Meters & Frame, right: u32) -> bool {{ left > right }}\n"
+    );
+    let error = checked_diagnostic(&[("units.omg", &missing_comparison)])
+        .expect_err("single-domain comparison must not apply to combined qualification");
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::TypingRefusalKind::OperatorQualifiedBuiltinOperand.into()),
+        "{error:?}"
+    );
+
+    // With an exact combined declaration, `left + right` selects that exact machine.
+    let with_combined = format!(
+        "{domains}\n{comparison}\n\
+         public machine + u32::Meters::add_in_frame(left: u32 in Meters & Frame, right: u32 in Meters & Frame) -> u32 in Meters & Frame {{\n\
+             ((left as -Meters -Frame) + (right as -Meters -Frame)) as +Meters +Frame\n\
+         }}\n\
+         machine combine(left: u32 in Meters & Frame, right: u32 in Meters & Frame) -> u32 in Meters & Frame {{ left + right }}\n"
+    );
+    let program = typed(&[("units.omg", &with_combined)]);
+    assert!(
+        program.deferred_refusals.is_empty(),
+        "{:?}",
+        program.deferred_refusals
+    );
+    let expected_target = program
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str().ends_with("add_in_frame"))
+        .expect("combined operator machine")
+        .symbol;
+    let combine = program
+        .machines()
+        .iter()
+        .find(|machine| machine.name.as_str() == "combine")
+        .unwrap()
+        .symbol;
+    let owners = crate::source_state::references::collect_program_operand_owners(&program);
+    let selected_combined = program
+        .expression_table
+        .iter_expressions()
+        .any(|(id, node)| {
+            matches!(node, ExpressionNode::Call(call) if call.target_symbol == expected_target)
+                && owners.expression_owners(id).any(|owner| owner == combine)
+        });
+    assert!(
+        selected_combined,
+        "combined qualification must select the exact combined operator"
     );
 }

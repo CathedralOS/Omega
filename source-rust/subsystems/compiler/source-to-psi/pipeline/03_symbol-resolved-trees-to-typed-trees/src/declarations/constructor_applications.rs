@@ -3,7 +3,7 @@
 //! This forms types and selections; the lowered checker still judges fields,
 //! argument admission, generic eligibility and declaration requirements.
 
-mod call_selection;
+pub(crate) mod call_selection;
 mod inference;
 mod operand_types;
 mod package;

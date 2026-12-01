@@ -1,6 +1,8 @@
 use crate::source_state::TypedTrees;
 use crate::source_state::type_system::type_identity::NormalizedDomainTerm;
-use crate::source_state::type_system::type_identity::constraint_identity::normalized_compiler_domain_identity;
+use crate::source_state::type_system::type_identity::constraint_identity::{
+    normalized_compiler_domain_identity, normalized_declared_domain_identity,
+};
 use crate::source_state::type_system::type_identity::identity_context::TypeIdentityContext;
 use crate::source_state::types::{
     DomainConstraint, DomainConstraintSubject, TypeConstraintNode, TypeReferenceHandle,
@@ -73,74 +75,43 @@ fn collect_declared_result_dispatch_terms(
         .symbol
         .is_valid()
         .then(|| program.domain_definition(constraint.symbol));
-    if let Some(Some(definition)) = definition {
-        if let Some(alias) = definition.alias.as_ref() {
-            if alias_stack.contains(&definition.symbol) {
-                return;
-            }
-            alias_stack.push(definition.symbol);
-            for constituent in &alias.constituents {
-                let Some(constituent_definition) =
-                    program.domain_definition(constituent.domain_symbol)
-                else {
-                    continue;
-                };
-                let identity = if constituent_definition.type_parameters.is_empty() {
-                    constituent_definition.semantic_id
-                } else {
-                    constituent.semantic_domain
-                };
-                let constituent_constraint = constituent_definition.applied_constraint(
-                    constituent_definition.name.clone(),
-                    Vec::new(),
-                    identity,
-                );
-                collect_declared_result_dispatch_terms(
-                    program,
-                    &constituent_constraint,
-                    terms,
-                    alias_stack,
-                );
-            }
-            alias_stack.pop();
-            return;
-        }
-        if definition.predicate_presence.is_present()
-            && definition.semantic_roles.is_empty()
-            && definition.issuance() == crate::source_state::domain::DomainIssuance::Unrestricted
-        {
-            return;
-        }
-        terms.push(NormalizedDomainTerm::Declared(declared_domain_name(
-            program,
-            definition.semantic_id,
-            definition.name.as_str(),
-        )));
-        return;
-    }
-
-    if constraint.predicate_presence.is_present()
-        && constraint.semantic_roles.is_empty()
-        && constraint.establishment_routes.is_empty()
+    if let Some(Some(definition)) = definition
+        && let Some(alias) = definition.alias.as_ref()
     {
+        if alias_stack.contains(&definition.symbol) {
+            return;
+        }
+        alias_stack.push(definition.symbol);
+        for constituent in &alias.constituents {
+            let Some(constituent_definition) = program.domain_definition(constituent.domain_symbol)
+            else {
+                continue;
+            };
+            let identity = if constituent_definition.type_parameters.is_empty() {
+                constituent_definition.semantic_id
+            } else {
+                constituent.semantic_domain
+            };
+            let constituent_constraint = constituent_definition.applied_constraint(
+                constituent_definition.name.clone(),
+                Vec::new(),
+                identity,
+            );
+            collect_declared_result_dispatch_terms(
+                program,
+                &constituent_constraint,
+                terms,
+                alias_stack,
+            );
+        }
+        alias_stack.pop();
         return;
     }
-    terms.push(NormalizedDomainTerm::Declared(declared_domain_name(
-        program,
-        constraint.semantic_id,
-        constraint.name.as_str(),
-    )));
-}
 
-fn declared_domain_name(
-    program: &TypedTrees,
-    semantic_id: semantic_vocabulary::SemanticDomainId,
-    fallback: &str,
-) -> String {
-    semantic_id
-        .is_valid()
-        .then(|| program.semantic_domains.name(semantic_id))
-        .flatten()
-        .unwrap_or(fallback)
-        .to_owned()
+    // Named predicate domains, indexed applications, core policies, routed
+    // domains, access-policy domains, and empty tags all participate in the
+    // normalized result-dispatch key (domains.md, "Result-domain overloads").
+    terms.push(NormalizedDomainTerm::Declared(
+        normalized_declared_domain_identity(program, constraint, &TypeIdentityContext::default()),
+    ));
 }

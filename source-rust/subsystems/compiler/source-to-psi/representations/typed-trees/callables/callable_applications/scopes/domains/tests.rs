@@ -195,7 +195,6 @@ fn applied_domain_constraint_keeps_arguments_identity_and_roles_together() {
                 arguments: vec![operand],
                 semantic_id: original,
                 semantic_roles: source_declarations::DomainSemanticRoles {
-                    denotation_dimension: Some(original),
                     arithmetic_policy: Some(original),
                 },
                 ..Default::default()
@@ -229,7 +228,6 @@ fn applied_domain_constraint_keeps_arguments_identity_and_roles_together() {
     assert_ne!(original, expected);
     assert_eq!(applied.arguments, [carrier]);
     assert_eq!(applied.semantic_id, expected);
-    assert_eq!(applied.semantic_roles.denotation_dimension, Some(expected));
     assert_eq!(applied.semantic_roles.arithmetic_policy, Some(expected));
     let TypeConstraintNode::Domain(source) =
         &program.type_reference_table.constraints(constraints)[0]

@@ -153,10 +153,6 @@ impl DomainDefinition {
             classification: self.classification,
             predicate_presence: self.predicate_presence,
             semantic_roles: source_declarations::DomainSemanticRoles {
-                denotation_dimension: self
-                    .semantic_roles
-                    .denotation_dimension
-                    .map(|_| semantic_id),
                 arithmetic_policy: self.semantic_roles.arithmetic_policy.map(|_| semantic_id),
             },
             establishment_routes: match self.issuance() {
@@ -1184,30 +1180,6 @@ pub fn refinement_parent<'a>(
             .domain_definition(membership.domain_symbol)
             .is_some_and(|declaration| declaration.name.as_str() == parent)
     })
-}
-
-pub fn type_selects_semantic_domain(
-    program: &TypedTrees,
-    type_reference: TypeReferenceHandle,
-    domain_symbol: SymbolHandle,
-) -> bool {
-    match program.type_reference_table.type_reference(type_reference) {
-        crate::source_state::types::TypeReferenceNode::Reference { referee, .. } => {
-            type_selects_semantic_domain(program, *referee, domain_symbol)
-        }
-        crate::source_state::types::TypeReferenceNode::Constrained { constraints, .. } => program
-            .type_reference_table
-            .constraints(*constraints)
-            .iter()
-            .any(|constraint| match constraint {
-                crate::source_state::types::TypeConstraintNode::Domain(domain) => {
-                    domain.symbol == domain_symbol
-                        && domain.semantic_roles.denotation_dimension.is_some()
-                }
-                _ => false,
-            }),
-        _ => false,
-    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, record_storage::Record)]

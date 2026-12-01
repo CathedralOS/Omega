@@ -635,6 +635,9 @@ pub(crate) fn close_typed_cohort(
         lowerer.source_trees,
         &lowerer.typed_trees,
     )?;
+    crate::declarations::constructor_applications::call_selection::reject_duplicate_result_overloads(
+        &lowerer.typed_trees,
+    )?;
     // One operand-owner table serves every pass below: built on the first
     // owner query and kept current by propagating newly attached expression,
     // type, statement, proof-fact and application edges through the shared
