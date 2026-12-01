@@ -422,6 +422,8 @@ fn from_observed_parts(
         match from_observed_parts(part, bindings, observation) {
             Ok(part) if part == deciding => return Ok(deciding),
             Ok(part) if part == unit => {}
+            Ok(Proposition::Conjunction(nested)) if conjunction => kept.extend(nested),
+            Ok(Proposition::Disjunction(nested)) if !conjunction => kept.extend(nested),
             Ok(part) => kept.push(part),
             Err(Unbound::Unproved(detail)) => {
                 unstated = unstated.or(Some(Unbound::Unproved(detail)))
@@ -434,6 +436,8 @@ fn from_observed_parts(
     {
         return Err(unbound);
     }
+    kept.sort();
+    kept.dedup();
     Ok(match kept.len() {
         0 => unit,
         1 => kept.remove(0),

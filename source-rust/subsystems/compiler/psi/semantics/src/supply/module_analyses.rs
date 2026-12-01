@@ -92,6 +92,11 @@ fn push_callees(row: &DescriptorMachine, pending: &mut Vec<MachineId>) {
                 pending.extend(effects_machine);
                 pending.extend(realizations);
             }
+            DescriptorInvocationTarget::Provider {
+                write_effect:
+                    crate::descriptors::descriptor_results::ProviderWriteEffect::CheckedProvider(callee),
+                ..
+            } => pending.push(*callee),
             DescriptorInvocationTarget::Provider { .. } => {}
         }
     }

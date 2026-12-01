@@ -1236,10 +1236,14 @@ impl<'a> Replay<'a> {
     ) -> Option<Vec<DescriptorLocation>> {
         // A store can fill a vacant descriptor home before its contents
         // name any backing. Its declaration still identifies the slot.
+        // Likewise, moving out of a borrowed non-descriptor entry parameter
+        // (`let old = $slot; $slot = new;`) vacates its payload without
+        // changing the borrowed storage coordinate the parameter names.
+        let definition = machine.place_definition(location.root)?;
         if location.path.is_empty()
-            && machine
-                .place_definition(location.root)?
-                .has_independent_storage()
+            && (definition.has_independent_storage()
+                || (matches!(definition, DescriptorDefinition::Parameter { .. })
+                    && !self.is_descriptor(*machine.place_types.get(&location.root)?)))
         {
             return Some(vec![location.clone()]);
         }

@@ -61,10 +61,24 @@ impl MissingTargetSupplies {
 impl From<MissingTargetSupplies> for Vec<Diagnostic> {
     fn from(missing: MissingTargetSupplies) -> Self {
         let target = missing.target.target_name();
+        let module = missing.artifact.view().module();
         missing.requirements.into_iter().map(|(boundary, label)| {
             let message = match label {
                 Some(label) => format!("boundary requirement `{label}` has no provider on target `{target}`: the Build selects none and the target package declares no default"),
-                None => format!("reached boundary {} has no normalized chosen provider or exact native leaf on target `{target}`", boundary.get()),
+                None => match module
+                    .boundary_machine(boundary)
+                    .and_then(|row| module.identities.text(row.identity))
+                    .filter(|identity| !identity.is_empty())
+                {
+                    Some(identity) => format!(
+                        "reached boundary {} (`{identity}`) has no normalized chosen provider or exact native leaf on target `{target}`",
+                        boundary.get()
+                    ),
+                    None => format!(
+                        "reached boundary {} has no normalized chosen provider or exact native leaf on target `{target}`",
+                        boundary.get()
+                    ),
+                },
             };
             Diagnostic::error(message)
         }).collect()

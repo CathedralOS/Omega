@@ -3,6 +3,17 @@
 use super::{DescriptorLocation, DescriptorPosition, PlaceId};
 use terminal_psi::{OperationKind, StructuralAccess, TerminalMachine, TerminalModule};
 
+/// Declared `@mutable` parameter qualification contract that a checked call
+/// restores on normal return for its actual argument location.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct RestoredMutableArgument {
+    pub(crate) root: PlaceId,
+    pub(crate) exact_path: Option<Vec<terminal_psi::StructuralPathSegment>>,
+    pub(crate) fixed_array_prefix: Option<Vec<terminal_psi::StructuralPathSegment>>,
+    pub(crate) qualifications: Vec<semantic_vocabulary::StructuralDomainId>,
+    pub(crate) projected_qualifications: Vec<terminal_psi::StructuralPathQualification>,
+}
+
 /// Scalar-only observations share one set of unexposed inputs. An ordinary
 /// call can also preserve a selected case whose tag the caller never exposes.
 #[derive(Default)]
@@ -17,6 +28,8 @@ pub struct PrivateStorage {
     /// `BorrowMutabilityUpgrade` and `RawMemoryWrite`. Defaults to `false`
     /// (fail-closed) when no contract ceiling was computed.
     pub(crate) no_native_write_reach: bool,
+    pub(crate) call_restorations:
+        std::collections::BTreeMap<DescriptorPosition, Vec<RestoredMutableArgument>>,
 }
 
 impl PrivateStorage {
@@ -169,6 +182,7 @@ pub(super) fn across_closed_observations(
         case_tags: Vec::new(),
         typed_memory: false,
         no_native_write_reach: false,
+        call_restorations: std::collections::BTreeMap::new(),
     }
 }
 

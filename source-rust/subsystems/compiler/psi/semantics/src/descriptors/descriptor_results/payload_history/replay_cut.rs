@@ -128,13 +128,40 @@ pub(super) fn payload_contract_at_cut(
                 };
                 match writes {
                     Some(writes) => {
+                        let restorations = machine.private_storage.call_restorations.get(&current);
+                        let pre_call_contracts = restorations.map(|rows| {
+                            let mut saved: Vec<(PlaceId, PayloadMembershipContract)> = Vec::new();
+                            for row in rows {
+                                if !saved.iter().any(|(root, _)| *root == row.root)
+                                    && let Some(contract) = after.values.get(&row.root)
+                                {
+                                    saved.push((row.root, contract.clone()));
+                                }
+                            }
+                            saved
+                        });
+                        let mut written_paths = Vec::new();
                         for location in writes {
                             if let Some(contract) = after.values.get_mut(&location.root) {
                                 failure = "call payload write has no typed coordinate";
                                 let path =
                                     descriptor_path(types, contract.carrier, &location.path)?;
                                 retire(content_independent, contract, &path, &location.path);
+                                if restorations.is_some() {
+                                    written_paths.push((location.root, path));
+                                }
                             }
+                        }
+                        if let (Some(restorations), Some(pre_call)) =
+                            (restorations, pre_call_contracts)
+                        {
+                            restore_mutable_call_contracts(
+                                domains,
+                                restorations,
+                                &written_paths,
+                                &pre_call,
+                                &mut after.values,
+                            );
                         }
                     }
                     None if machine.private_storage.typed_memory
@@ -683,4 +710,84 @@ pub(super) fn payload_contract_at_cut(
         Some(current)
     })();
     result.ok_or(failure)
+}
+
+fn restore_mutable_call_contracts(
+    domains: &[terminal_psi::StructuralDomainDeclaration],
+    restorations: &[super::super::private_parameters::RestoredMutableArgument],
+    written_paths: &[(PlaceId, Vec<StructuralPathSegment>)],
+    pre_call: &[(PlaceId, PayloadMembershipContract)],
+    values: &mut PayloadContracts,
+) {
+    let all_overlapping_writes_within = |root: PlaceId, prefix: &[StructuralPathSegment]| {
+        written_paths
+            .iter()
+            .filter(|(written_root, path)| {
+                *written_root == root && crate::structural_paths_may_overlap(path, prefix)
+            })
+            .all(|(_, path)| path.starts_with(prefix))
+    };
+    for restored in restorations {
+        let Some(contract) = values.get_mut(&restored.root) else {
+            continue;
+        };
+        let mut changed = false;
+        if let Some(prefix) = &restored.fixed_array_prefix
+            && all_overlapping_writes_within(restored.root, prefix)
+            && let Some((_, before_contract)) =
+                pre_call.iter().find(|(root, _)| *root == restored.root)
+        {
+            for row in &before_contract.projected_qualifications {
+                let Some(after_prefix) = row.path.strip_prefix(prefix.as_slice()) else {
+                    continue;
+                };
+                let Some((StructuralPathSegment::AllElements, suffix)) = after_prefix.split_first()
+                else {
+                    continue;
+                };
+                let (supplied, _) = terminal_psi::StructuralPathQualification::select(
+                    &restored.qualifications,
+                    &restored.projected_qualifications,
+                    suffix,
+                );
+                let satisfied = domains
+                    .iter()
+                    .find(|declaration| declaration.id == row.domain)
+                    .and_then(|declaration| {
+                        declaration.missing_membership_requirements(domains, &supplied)
+                    })
+                    .is_some_and(|missing| missing.is_empty());
+                if satisfied && !contract.projected_qualifications.contains(row) {
+                    contract.projected_qualifications.push(row.clone());
+                    changed = true;
+                }
+            }
+        }
+        if let Some(exact_path) = &restored.exact_path
+            && all_overlapping_writes_within(restored.root, exact_path)
+        {
+            if exact_path.is_empty() {
+                contract
+                    .qualifications
+                    .extend(restored.qualifications.iter().copied());
+                contract
+                    .projected_qualifications
+                    .extend(restored.projected_qualifications.iter().cloned());
+            } else {
+                terminal_psi::StructuralPathQualification::append_under(
+                    &restored.qualifications,
+                    &restored.projected_qualifications,
+                    exact_path,
+                    &mut contract.projected_qualifications,
+                );
+            }
+            changed = true;
+        }
+        if changed {
+            contract.qualifications.sort();
+            contract.qualifications.dedup();
+            contract.projected_qualifications.sort();
+            contract.projected_qualifications.dedup();
+        }
+    }
 }

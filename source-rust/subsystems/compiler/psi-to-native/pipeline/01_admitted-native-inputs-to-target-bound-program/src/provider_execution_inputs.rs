@@ -178,13 +178,49 @@ pub(crate) fn plan_inputs_and_review(
     let mut policies = crate::calling_policy_plans::SelectedPolicies::new(
         &calling, &terminal, profile, authority,
     )?;
-    let provider_schemas = module
+    let mut provider_schemas = module
         .interfaces
         .provider_selections
         .iter()
         .filter(|choice| choice.target == profile.target_name())
         .map(|choice| (choice.schema_declaration, choice.schema_application))
         .collect::<Vec<_>>();
+    // Admitted inbound callbacks and reached installed interrupt handlers can
+    // carry custom `Calling` policies (such as `InterruptEntry`). Include their
+    // declaring schemas and requirements so `SelectedPolicies::plan` evaluates
+    // them alongside outbound provider and native-binding boundaries.
+    for callback in module.interfaces.callback_applications.iter().chain(
+        module
+            .interfaces
+            .installed_interrupt_registrations
+            .iter()
+            .filter(|registration| reached.contains(&registration.installer))
+            .flat_map(|registration| registration.callbacks.iter()),
+    ) {
+        if !callback.entry_admitted {
+            continue;
+        }
+        let Some(boundary) = callback.boundary else {
+            continue;
+        };
+        let abi = module.boundary_calling_abi(boundary).map_err(refuse)?;
+        let requirement = module
+            .identities
+            .text(abi.requirement_identity)
+            .filter(|text| !text.is_empty())
+            .ok_or_else(|| refuse("callback entry lost its requirement identity".into()))?;
+        requirements.push(requirement);
+        for schema in &module.interfaces.service_schemas {
+            if schema.application == abi.declaring_application
+                || module.identities.text(schema.application)
+                    == Some(callback.calling_owner_application.as_str())
+            {
+                provider_schemas.push((schema.declaration, schema.application));
+            }
+        }
+    }
+    requirements.sort_unstable();
+    requirements.dedup();
     let (calling_applications, settled) =
         policies.plan(&native_bindings, &requirements, &provider_schemas, None)?;
     let review = review.map(|requirements| {

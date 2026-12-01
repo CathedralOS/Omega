@@ -2,6 +2,21 @@
 
 use super::*;
 
+fn is_extent_access_view_origin(origin: &DescriptorSourceOrigin) -> bool {
+    match origin {
+        DescriptorSourceOrigin::Provider(provider) => provider.is_access_view,
+        DescriptorSourceOrigin::Backing(
+            DescriptorCallOrigin::Argument { projection, .. }
+            | DescriptorCallOrigin::Invocation { projection, .. }
+            | DescriptorCallOrigin::AccessFormation { projection, .. },
+        )
+        | DescriptorSourceOrigin::IncomingContents { projection, .. } => {
+            projection.is_resident_extent_view()
+        }
+        _ => false,
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RawWriteFrameTarget {
     Storage(DescriptorLocation),
@@ -214,13 +229,7 @@ impl<'a> Replay<'a> {
         else {
             return false;
         };
-        !origins.is_empty()
-            && origins.iter().all(|origin| {
-                matches!(
-                    origin,
-                    DescriptorSourceOrigin::Provider(provider) if provider.is_access_view
-                )
-            })
+        !origins.is_empty() && origins.iter().all(is_extent_access_view_origin)
     }
 
     fn provider_call_has_no_descriptor_writes(
@@ -231,12 +240,69 @@ impl<'a> Replay<'a> {
         write_effect: ProviderWriteEffect,
     ) -> bool {
         match write_effect {
-            ProviderWriteEffect::Opaque => false,
+            ProviderWriteEffect::Opaque | ProviderWriteEffect::CheckedProvider(_) => false,
             ProviderWriteEffect::None => true,
             ProviderWriteEffect::AccessViewWrite => {
                 self.argument_is_access_view_provider(machine, before, call, 0)
             }
         }
+    }
+
+    /// Coarsen a runtime-indexed inline fixed-array element actual (`arr[i]`)
+    /// passed as a mutable call argument to its owning fixed-array slot (`arr`),
+    /// matching direct indexed-write coarsening. Fails closed (`Ok(None)`) if
+    /// any discarded suffix step crosses a reference or view indirection.
+    fn coarsened_fixed_array_actual_slot(
+        &self,
+        machine: &DescriptorMachine,
+        callee: &DescriptorMachine,
+        call: &DescriptorInvocation,
+        parameter: usize,
+        written: &DescriptorLocation,
+    ) -> Result<Option<DescriptorLocation>, &'static str> {
+        let Some(query) = call
+            .argument_contents
+            .get(parameter)
+            .and_then(Option::as_ref)
+        else {
+            return Ok(None);
+        };
+        let Some(root_type) = machine.place_types.get(&query.root) else {
+            return Err("storage write has no declared root type");
+        };
+        if query.validate(self.types, *root_type).is_none() {
+            return Err("storage write query does not follow its declared type");
+        }
+        let prefix = query.observation();
+        if prefix.path.len() >= query.steps.len() {
+            return Ok(None);
+        }
+        let Some(selected) = self
+            .type_index
+            .descriptor_location_type(*root_type, &prefix.path)
+        else {
+            return Err("storage write has no declared collection prefix");
+        };
+        if !self.type_index.find(selected).is_some_and(|declaration| {
+            matches!(declaration.shape, StructuralTypeShape::FixedArray { .. })
+        }) {
+            return Ok(None);
+        }
+        let Some(actual_inline) = self.inline_steps(machine, query) else {
+            return Ok(None);
+        };
+        if actual_inline[prefix.path.len()..].contains(&false) {
+            return Ok(None);
+        }
+        let Some(callee_inline) =
+            self.inline_steps(callee, &DescriptorContentsQuery::from_location(written))
+        else {
+            return Ok(None);
+        };
+        if callee_inline.contains(&false) {
+            return Ok(None);
+        }
+        Ok(Some(prefix))
     }
 
     /// Conservative write ceiling for a callee whose narrow per-field frame is
@@ -339,6 +405,10 @@ impl<'a> Replay<'a> {
                 DescriptorInvocationTarget::Machine(callee) => *callee,
                 DescriptorInvocationTarget::Public {
                     effects_machine: Some(callee),
+                    ..
+                } if is_direct_call => *callee,
+                DescriptorInvocationTarget::Provider {
+                    write_effect: ProviderWriteEffect::CheckedProvider(callee),
                     ..
                 } if is_direct_call => *callee,
                 DescriptorInvocationTarget::Provider {
@@ -451,6 +521,10 @@ impl<'a> Replay<'a> {
                     effects_machine: Some(callee),
                     ..
                 } if is_direct_call => *callee,
+                DescriptorInvocationTarget::Provider {
+                    write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                    ..
+                } if is_direct_call => *callee,
                 DescriptorInvocationTarget::Provider { write_effect, .. } => {
                     if self.provider_call_has_no_descriptor_writes(
                         machine,
@@ -532,13 +606,18 @@ impl<'a> Replay<'a> {
                 let Some((parameter, _, formal_type)) = self.parameter(callee, written.root) else {
                     return Err("published write does not name a callee formal");
                 };
-                let Some(actual) = self.actual_slot_for_formal(
+                let Some(actual) = (match self.actual_slot_for_formal(
                     machine,
                     call,
                     parameter,
                     formal_type,
                     &written.path,
-                ) else {
+                ) {
+                    Some(actual) => Some(actual),
+                    None => self.coarsened_fixed_array_actual_slot(
+                        machine, callee, call, parameter, written,
+                    )?,
+                }) else {
                     return Ok(None);
                 };
                 if let Some(targets) = self.native_write_targets(machine, before, &actual) {
@@ -1088,6 +1167,10 @@ impl<'a> Replay<'a> {
                             ..
                         } if is_direct_call => *callee,
                         DescriptorInvocationTarget::Provider {
+                            write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                            ..
+                        } if is_direct_call => *callee,
+                        DescriptorInvocationTarget::Provider {
                             write_effect:
                                 ProviderWriteEffect::None | ProviderWriteEffect::AccessViewWrite,
                             ..
@@ -1178,6 +1261,10 @@ impl<'a> Replay<'a> {
                         effects_machine: Some(callee),
                         ..
                     } if is_direct_call => *callee,
+                    DescriptorInvocationTarget::Provider {
+                        write_effect: ProviderWriteEffect::CheckedProvider(callee),
+                        ..
+                    } if is_direct_call => *callee,
                     DescriptorInvocationTarget::Provider { write_effect, .. } => {
                         if self.provider_call_has_no_descriptor_writes(
                             machine,
@@ -1264,13 +1351,18 @@ impl<'a> Replay<'a> {
                     else {
                         return Err("published write does not name a callee formal");
                     };
-                    let Some(actual) = self.actual_slot_for_formal(
+                    let Some(actual) = (match self.actual_slot_for_formal(
                         machine,
                         call,
                         parameter,
                         formal_type,
                         &written.path,
-                    ) else {
+                    ) {
+                        Some(actual) => Some(actual),
+                        None => self.coarsened_fixed_array_actual_slot(
+                            machine, callee, call, parameter, written,
+                        )?,
+                    }) else {
                         return Ok(RawDirectWriteFrameDependency::opaque());
                     };
                     if let Some(targets) = self.native_write_targets(machine, before, &actual) {
@@ -1314,5 +1406,53 @@ impl<'a> Replay<'a> {
             fixed: Some((normalized, projections)),
             forwarded,
         })
+    }
+}
+
+#[cfg(test)]
+mod slice12_write_frame_tests {
+    use super::*;
+
+    #[test]
+    fn extent_access_view_origin_distinguishes_external_and_resident_from_plain_ram() {
+        let boundary = semantic_vocabulary::BoundaryMachineId::new(1).unwrap();
+        let place = PlaceId::new(1).unwrap();
+
+        // Positive 1: external extent access view formed by an AccessView provider.
+        let external = DescriptorSourceOrigin::Provider(DescriptorProviderOrigin {
+            boundary,
+            output: DescriptorProviderOutput::Result(Vec::new()),
+            invocations: Vec::new(),
+            projection: Projection::new(&[]),
+            lifetime_dependencies: Vec::new(),
+            is_access_view: true,
+        });
+        assert!(is_extent_access_view_origin(&external));
+
+        // Positive 2: resident extent view projection.
+        let resident_projection = Projection::new(&[]).into_resident_extent_view();
+        let resident = DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+            source: place,
+            projection: resident_projection,
+        });
+        assert!(is_extent_access_view_origin(&resident));
+
+        // Negative twin 1: ordinary provider origin with is_access_view == false.
+        let ordinary_provider = DescriptorSourceOrigin::Provider(DescriptorProviderOrigin {
+            boundary,
+            output: DescriptorProviderOutput::Result(Vec::new()),
+            invocations: Vec::new(),
+            projection: Projection::new(&[]),
+            lifetime_dependencies: Vec::new(),
+            is_access_view: false,
+        });
+        assert!(!is_extent_access_view_origin(&ordinary_provider));
+
+        // Negative twin 2: plain RAM view (resident_extent_view == false).
+        let ram = DescriptorSourceOrigin::Backing(DescriptorCallOrigin::Argument {
+            source: place,
+            projection: Projection::new(&[]),
+        });
+        assert!(!is_extent_access_view_origin(&ram));
     }
 }

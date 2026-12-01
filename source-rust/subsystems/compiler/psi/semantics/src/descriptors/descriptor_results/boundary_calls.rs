@@ -219,6 +219,49 @@ pub fn boundary_call_write_effect(
         }
     }
 
+    let is_pure_run_custody = declaration.declaration.as_ref().is_some_and(|decl| {
+        matches!(
+            decl.execution,
+            terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
+                | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
+        )
+    });
+    if is_pure_run_custody {
+        return ProviderWriteEffect::None;
+    }
+
+    let is_planned_access_lifecycle = declaration
+        .declaration
+        .as_ref()
+        .and_then(|decl| match decl.execution {
+            terminal_psi::CheckedBoundaryExecution::AccessInitialize => {
+                Some(terminal_psi::TerminalAccessLifecycleOperation::Initialize)
+            }
+            terminal_psi::CheckedBoundaryExecution::AccessMoveOut => {
+                Some(terminal_psi::TerminalAccessLifecycleOperation::MoveOut)
+            }
+            terminal_psi::CheckedBoundaryExecution::AccessRelocate => {
+                Some(terminal_psi::TerminalAccessLifecycleOperation::Relocate)
+            }
+            _ => None,
+        })
+        .is_some_and(|op| {
+            module
+                .access
+                .access_lifecycle_plans
+                .iter()
+                .any(|plan| plan.boundary == *boundary && plan.operation == op)
+        })
+        && structural_arguments.iter().all(|argument| {
+            matches!(
+                argument.access,
+                StructuralAccess::Owned | StructuralAccess::SharedBorrow
+            )
+        });
+    if is_planned_access_lifecycle {
+        return ProviderWriteEffect::None;
+    }
+
     let is_plain_provider = declaration.declaration.as_ref().is_some_and(|decl| {
         decl.execution == terminal_psi::CheckedBoundaryExecution::Provider
             && !decl.source.published_may_suspend
@@ -250,15 +293,127 @@ pub fn boundary_call_write_effect(
         && structural_arguments
             .iter()
             .zip(&declaration.structural_parameters)
-            .all(|(argument, parameter)| {
-                argument.access == StructuralAccess::SharedBorrow
-                    && parameter.access == StructuralAccess::SharedBorrow
-            });
+            .all(
+                |(argument, parameter)| match (argument.access, parameter.access) {
+                    (StructuralAccess::SharedBorrow, StructuralAccess::SharedBorrow) => true,
+                    (StructuralAccess::Owned, StructuralAccess::Owned) => machine
+                        .structural_place_type(argument.place)
+                        .and_then(|root| {
+                            crate::runtime_structural_path_tip(types.iter(), root, &argument.path)
+                        })
+                        .is_some_and(|tip| plain_owned_shape(types.iter(), tip.id)),
+                    _ => false,
+                },
+            );
     if inputs_read_only {
         ProviderWriteEffect::None
+    } else if let Some(callee) = selected_checked_provider_body(module, declaration) {
+        ProviderWriteEffect::CheckedProvider(callee)
     } else {
         ProviderWriteEffect::Opaque
     }
+}
+
+/// If `module.interfaces.provider_selections` uniquely binds `declaration`
+/// across all targets in `module` to a single checked Omega provider machine in
+/// `module.machines` (with no competing external provider and exact signature
+/// agreement), return that machine's ID for write-frame inference.
+fn selected_checked_provider_body(
+    module: &TerminalModule,
+    declaration: &BoundaryMachineDeclaration,
+) -> Option<semantic_vocabulary::MachineId> {
+    if !declaration
+        .declaration
+        .as_ref()
+        .is_some_and(|decl| decl.execution == terminal_psi::CheckedBoundaryExecution::Provider)
+    {
+        return None;
+    }
+    if module
+        .interfaces
+        .external_providers
+        .iter()
+        .any(|ext| ext.requirement_identity == declaration.identity)
+    {
+        return None;
+    }
+    let service_id = declaration.owning_service?;
+    let service_identity = module
+        .interfaces
+        .services
+        .iter()
+        .find(|service| service.id == service_id)?
+        .identity;
+    let service_text = module.identities.text(service_identity)?;
+    let mut chosen_provider = None;
+    for choice in &module.interfaces.provider_selections {
+        let Ok(schema) =
+            module.service_schema(choice.schema_declaration, choice.schema_application)
+        else {
+            continue;
+        };
+        let covers_service = module.identities.text(choice.schema_application)
+            == Some(service_text)
+            || schema.surface.receiver_applications.iter().any(|app| {
+                schema.surface.identity_text(app.application) == service_text
+                    || schema.surface.identity_text(app.trait_name) == service_text
+            });
+        if !covers_service {
+            continue;
+        }
+        let key = (choice.provider_identity, choice.provider_declaration);
+        match chosen_provider {
+            None => chosen_provider = Some(key),
+            Some(previous) if previous == key => {}
+            Some(_) => return None,
+        }
+    }
+    let (provider_identity, provider_declaration) = chosen_provider?;
+    let mut candidates = module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .filter(|row| {
+            row.boundary == declaration.id
+                && row.provider_identity == provider_identity
+                && row.provider_declaration.identity() == provider_declaration
+        })
+        .map(|row| row.candidate);
+    let candidate = candidates.next()?;
+    if candidates.any(|other| other != candidate) {
+        return None;
+    }
+    let mut bodies = module.machines.iter().filter(|body| body.id == candidate);
+    let body = bodies.next()?;
+    if bodies.next().is_some()
+        || !declaration.result.matches_machine_result(&body.result)
+        || body.parameters.len() != declaration.scalar_parameters.len()
+        || !body
+            .parameters
+            .iter()
+            .zip(&declaration.scalar_parameters)
+            .all(|(actual, expected)| {
+                actual.scalar_type == *expected
+                    && !matches!(
+                        actual.scalar_type,
+                        ScalarType::Integer(int) if int.is_address()
+                    )
+            })
+        || body.structural_parameters.len() != declaration.structural_parameters.len()
+        || !body
+            .structural_parameters
+            .iter()
+            .zip(&declaration.structural_parameters)
+            .all(|(actual, expected)| {
+                actual.position == expected.position
+                    && actual.structural_type == expected.structural_type
+                    && actual.access == expected.access
+                    && actual.multiplicity == expected.multiplicity
+            })
+    {
+        return None;
+    }
+    Some(candidate)
 }
 
 pub(super) fn checked_park_anchor(

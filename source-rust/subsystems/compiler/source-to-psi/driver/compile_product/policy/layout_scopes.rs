@@ -19,7 +19,7 @@ use typed_trees::source_state::TypedTrees;
 /// (`[CLayout<DarwinTimespec>; 2]`) has a layout only for the target the
 /// binding names.
 pub fn layout_target_scopes(
-    _typed: &TypedTrees,
+    typed: &TypedTrees,
     root_bindings: &[RootBinding],
     provider_selections: &[ProviderSelection],
     chosen_defaults: &[ChosenDefaultLayout],
@@ -70,8 +70,18 @@ pub fn layout_target_scopes(
                 .rsplit_once("::")
                 .expect("root slots were validated above");
             let declared = target_owner(targets, owner).map_err(|error| vec![error])?;
-            if declared.name == profile.name && !entries.contains(&binding.implementation_symbol) {
-                entries.push(binding.implementation_symbol);
+            if declared.name == profile.name {
+                if !entries.contains(&binding.implementation_symbol) {
+                    entries.push(binding.implementation_symbol);
+                }
+                if let Some(schema) =
+                    super::super::entries::entry_contracts::selected_program_entry_schema_symbol(
+                        typed, profile,
+                    )
+                    && !entries.contains(&schema)
+                {
+                    entries.push(schema);
+                }
             }
         }
         for selection in claimed {

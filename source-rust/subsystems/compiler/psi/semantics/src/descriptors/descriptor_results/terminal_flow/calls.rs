@@ -387,6 +387,11 @@ impl FlowAdapter<'_> {
                     }
                 }
             }
+            self.record_mutable_call_restorations(
+                position,
+                structural_arguments,
+                &public.contract().structural_parameters,
+            );
             insert_invocation(&mut self.graph.calls, position, call)
         } else {
             let inputs = match &operation.kind {
@@ -420,12 +425,13 @@ impl FlowAdapter<'_> {
                     scalar_formals.binary_search(&id).is_ok()
                 })
             };
+            let callee_body = terminal_graph_machine(self.machines, callee)?;
             let call = self.graph.direct_invocation(
                 self.tracks_native_addresses,
                 self.machine,
                 position,
                 self.module,
-                terminal_graph_machine(self.machines, callee)?,
+                callee_body,
                 self.slot_kind,
                 semantic_vocabulary::InvocationSite::Operation(operation.id),
                 inputs,
@@ -435,6 +441,11 @@ impl FlowAdapter<'_> {
             if call.arguments.iter().any(Option::is_none) {
                 self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
             }
+            self.record_mutable_call_restorations(
+                position,
+                structural_arguments,
+                &callee_body.structural_parameters,
+            );
             insert_invocation(&mut self.graph.calls, position, call)
         }
     }
@@ -588,23 +599,103 @@ impl FlowAdapter<'_> {
                 // no implementation to call for a second summary.
                 *needs_invocation_summary = false;
             } else if self.slot_kind != DescriptorSlotKind::AccessOrigins {
-                insert_invocation(
-                    &mut self.graph.calls,
-                    position,
-                    provider_invocation_with_write_effect(
-                        operation.id,
-                        &self.module.types.structural_types,
-                        self.slot_kind,
-                        declaration,
-                        structural_arguments,
-                        result,
-                        |place| self.graph.place_types.get(&place).copied(),
-                        write_effect,
-                    )?,
+                let call = provider_invocation_with_write_effect(
+                    operation.id,
+                    &self.module.types.structural_types,
+                    self.slot_kind,
+                    declaration,
+                    structural_arguments,
+                    result,
+                    |place| self.graph.place_types.get(&place).copied(),
+                    write_effect,
                 )?;
+                if matches!(write_effect, ProviderWriteEffect::CheckedProvider(_))
+                    && call.arguments.iter().any(Option::is_none)
+                {
+                    self.mark_opaque_call_occupancy(step, position, structural_arguments)?;
+                }
+                self.record_mutable_call_restorations(
+                    position,
+                    structural_arguments,
+                    &declaration.structural_parameters,
+                );
+                insert_invocation(&mut self.graph.calls, position, call)?;
             }
         }
         Some(())
+    }
+
+    fn record_mutable_call_restorations(
+        &mut self,
+        position: DescriptorPosition,
+        actuals: &[StructuralArgument],
+        formals: &[terminal_psi::StructuralParameterDeclaration],
+    ) {
+        use super::super::private_parameters::RestoredMutableArgument;
+        let types = &self.module.types.structural_types;
+        let mut rows = Vec::new();
+        for (actual, formal) in actuals.iter().zip(formals) {
+            if actual.access != StructuralAccess::MutableBorrow
+                || formal.access != StructuralAccess::MutableBorrow
+                || (formal.qualifications.is_empty() && formal.projected_qualifications.is_empty())
+            {
+                continue;
+            }
+            if actual.path.iter().any(|segment| {
+                matches!(
+                    segment,
+                    StructuralPathSegment::Referent
+                        | StructuralPathSegment::AllElements
+                        | StructuralPathSegment::FixedRange { .. }
+                        | StructuralPathSegment::RepresentationView { .. }
+                )
+            }) {
+                continue;
+            }
+            let Some(&root_type) = self.graph.place_types.get(&actual.place) else {
+                continue;
+            };
+            let has_runtime_index = actual
+                .path
+                .iter()
+                .any(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }));
+            let exact_path = (!has_runtime_index).then(|| actual.path.clone());
+            let fixed_array_prefix = match actual.path.split_last() {
+                Some((
+                    StructuralPathSegment::FixedIndex(_)
+                    | StructuralPathSegment::RuntimeIndex { .. },
+                    prefix,
+                )) if !prefix.iter().any(|segment| {
+                    matches!(segment, StructuralPathSegment::RuntimeIndex { .. })
+                }) =>
+                {
+                    crate::runtime_structural_path_tip(types.iter(), root_type, prefix)
+                        .is_some_and(|tip| {
+                            matches!(tip.shape, StructuralTypeShape::FixedArray { .. })
+                        })
+                        .then(|| prefix.to_vec())
+                }
+                _ => None,
+            };
+            if exact_path.is_none() && fixed_array_prefix.is_none() {
+                continue;
+            }
+            rows.push(RestoredMutableArgument {
+                root: actual.place,
+                exact_path,
+                fixed_array_prefix,
+                qualifications: formal.qualifications.clone(),
+                projected_qualifications: formal.projected_qualifications.clone(),
+            });
+        }
+        if !rows.is_empty() {
+            self.graph
+                .private_storage
+                .call_restorations
+                .entry(position)
+                .or_default()
+                .extend(rows);
+        }
     }
 
     fn mark_opaque_call_occupancy(
