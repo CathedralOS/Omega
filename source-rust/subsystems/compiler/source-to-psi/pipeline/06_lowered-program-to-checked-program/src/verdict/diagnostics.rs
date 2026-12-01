@@ -566,21 +566,21 @@ pub(super) fn site_of(
 /// Machine identities are local to one part, so a roster serves only the
 /// refusals of the elaboration it was taken from.
 #[derive(Clone, Copy)]
-pub(super) struct Roster<'a> {
+pub(crate) struct Roster<'a> {
     pub(super) names: &'a arena::IdTable<MachineId, terminal_check_tables::names::MachineNames>,
     pub(super) sources:
         &'a arena::IdTable<MachineId, terminal_check_tables::program::MachineSources>,
 }
 
 impl<'a> Roster<'a> {
-    pub(super) fn of(elaboration: &'a Elaboration) -> Self {
+    pub(crate) fn of(elaboration: &'a Elaboration) -> Self {
         Self {
             names: &elaboration.names,
             sources: &elaboration.sources,
         }
     }
 
-    pub(super) fn locate(self, mut refused: Refusal) -> Refusal {
+    pub(crate) fn locate(self, mut refused: Refusal) -> Refusal {
         let terminal_check_tables::RefusalSite::Machine(machine, concerns) = refused.site else {
             return refused;
         };

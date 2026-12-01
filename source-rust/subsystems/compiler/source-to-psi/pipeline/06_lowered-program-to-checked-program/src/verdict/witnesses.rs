@@ -82,10 +82,13 @@ impl Unsupported {
     /// The first refusal, with the rest put in `further`, each named and
     /// placed by `roster`.
     pub(super) fn verdict(self, roster: Roster<'_>, further: &mut Vec<Refusal>) -> Option<Refusal> {
-        let mut refused = self
-            .0
-            .into_iter()
-            .map(|(_, refused)| roster.locate(refused));
+        let mut refused = self.0.into_iter().map(|(machine, mut refused)| {
+            if matches!(refused.site, terminal_check_tables::RefusalSite::Program) {
+                refused.site =
+                    terminal_check_tables::RefusalSite::Machine(machine, Construct::Machine);
+            }
+            roster.locate(refused)
+        });
         let first = refused.next()?;
         further.extend(refused);
         Some(first)

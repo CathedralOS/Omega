@@ -660,10 +660,14 @@ impl Program<'_> {
                 // to resolve until a type applies it; it is read as written.
                 if data.type_parameters.is_empty() {
                     self.admitted_declarations.include(data.symbol);
-                    self.record(entry, data.symbol)?;
+                    self.record(entry, data.symbol).map_err(|refusal| {
+                        self.read_failure_at(refusal, data.symbol, "the data declaration")
+                    })?;
                 } else if data.requires_facts.is_empty() {
                     self.admitted_declarations.include(data.symbol);
-                    self.subject_data_template(entry, data)?;
+                    self.subject_data_template(entry, data).map_err(|refusal| {
+                        self.read_failure_at(refusal, data.symbol, "the generic data declaration")
+                    })?;
                 } else {
                     // Its predicate is formed with the declared binders rigid;
                     // closing a caller's application supplies no such proof.
@@ -935,13 +939,11 @@ impl Program<'_> {
         let unserved = |what| refuse_at(entry, Unserved::Type(what));
         if data.generic_instance.is_some()
             || data.supply_mode != language_core::DataSupplyMode::CheckedShape
-            || !data.conformance_bounds.is_empty()
-            || data.cleanup_selection.is_some()
             || data.quotient.is_some()
             || !data.retired_identities.is_empty()
         {
             return Err(unserved(
-                "generic data with bounds, cleanup, a quotient or retired members",
+                "generic data with a quotient, opaque shape or retired members",
             ));
         }
         crate::read::places::lifetime_binders(
@@ -950,9 +952,10 @@ impl Program<'_> {
             self.declared_at(data.symbol),
         )?;
         let parameters = typed.data_type_parameters(data);
+        served_conformance_bounds(typed, parameters, &data.conformance_bounds).map_err(unserved)?;
         for parameter in parameters {
             let served = match parameter.kind {
-                TypeParameterKind::Type => true,
+                TypeParameterKind::Type | TypeParameterKind::Implementation => true,
                 TypeParameterKind::Const { type_reference }
                 | TypeParameterKind::Value { type_reference } => {
                     parameter.bounds == crate::source_state::data::DataProperties::default()
@@ -984,6 +987,15 @@ impl Program<'_> {
         }
         let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, data.symbol);
         let result = (|| -> Checked<()> {
+            if let Some(selection) = data.cleanup_selection {
+                self.template_cleanup_selection(
+                    entry,
+                    data.symbol,
+                    parameters,
+                    &data.conformance_bounds,
+                    selection,
+                )?;
+            }
             for member in typed.data_members(data) {
                 let fields = match member {
                     DataMember::Field(field) => {
@@ -1008,6 +1020,157 @@ impl Program<'_> {
         })();
         self.lifetime_owner = outer_lifetime_owner;
         result
+    }
+
+    /// Validate a generic data declaration's `dropped by` selection against
+    /// the declaration's own static and lifetime binders. Each closed
+    /// application checks and lowers its concrete cleanup machine separately.
+    fn template_cleanup_selection(
+        &mut self,
+        entry: MachineId,
+        declaration: SymbolHandle,
+        parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+        conformance_bounds: &[crate::source_state::machine::GenericConformanceBound],
+        selection: crate::source_state::domain::CleanupSelection,
+    ) -> Checked<()> {
+        use crate::source_state::data::TypeParameterKind;
+        use crate::source_state::trait_definition::AppliedTraitScope;
+        use crate::source_state::type_identity::lifetime_parameter_identity;
+        let typed = self.typed;
+        let unserved = |what| refuse_at(entry, Unserved::Type(what));
+        let table = &typed.expression_table;
+        if !table.static_machine_application_is_valid(selection.application) {
+            return Err(unserved("generic data cleanup selection is absent"));
+        }
+        if !typed
+            .type_reference_table
+            .contains_type_reference(selection.subject)
+        {
+            return Err(unserved("generic data cleanup subject is absent"));
+        }
+        let row = table.static_machine_application(selection.application);
+        let target = self
+            .entered_machine(row.registration_operation)
+            .ok_or_else(|| unserved("generic data cleanup selection has no machine body"))?;
+        let target_machine = typed
+            .machine_by_symbol(target)
+            .ok_or_else(|| unserved("generic data cleanup selection has no machine declaration"))?;
+        for lifetime in table.static_machine_application_lifetimes(selection.application) {
+            if lifetime_parameter_identity(typed, declaration, &lifetime.argument).is_none() {
+                return Err(unserved(
+                    "generic data cleanup selection names an undeclared lifetime",
+                ));
+            }
+        }
+        let target_parameters = typed.machine_callable_parameters(target_machine);
+        let arguments = table.static_machine_application_arguments(selection.application);
+        if arguments.is_empty() && target_parameters.is_empty() {
+            return Ok(());
+        }
+        if arguments.len() != target_parameters.len() {
+            return Err(unserved(
+                "generic data cleanup selection argument count does not match its machine",
+            ));
+        }
+        for (formal, argument) in target_parameters.iter().zip(arguments) {
+            match formal.kind {
+                TypeParameterKind::Type => {
+                    if argument.type_reference.is_valid() {
+                        self.template_type(
+                            entry,
+                            declaration,
+                            parameters,
+                            argument.type_reference,
+                            0,
+                        )?;
+                    } else if argument.symbol.is_valid() {
+                        let is_own_type = parameters.iter().any(|parameter| {
+                            parameter.symbol == argument.symbol
+                                && parameter.kind == TypeParameterKind::Type
+                        });
+                        let is_builtin = typed.symbols.builtin_type_atom(argument.symbol).is_some();
+                        if !is_own_type
+                            && !is_builtin
+                            && self.data_declaration(argument.symbol).is_none()
+                        {
+                            return Err(unserved(
+                                "generic data cleanup type argument is not a valid type in scope",
+                            ));
+                        }
+                    } else {
+                        return Err(unserved(
+                            "generic data cleanup type argument is missing its type reference",
+                        ));
+                    }
+                }
+                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => {
+                    let is_own_const = argument.symbol.is_valid()
+                        && parameters.iter().any(|parameter| {
+                            parameter.symbol == argument.symbol
+                                && parameter.kind.is_const_or_value()
+                        });
+                    if !is_own_const
+                        && argument.const_literal.is_none()
+                        && argument.closed_boolean().is_none()
+                    {
+                        if argument.type_reference.is_valid()
+                            && typed
+                                .static_const_literal_from_type_reference(argument.type_reference)
+                                .is_none()
+                        {
+                            self.template_type(
+                                entry,
+                                declaration,
+                                parameters,
+                                argument.type_reference,
+                                0,
+                            )?;
+                        } else if !argument.type_reference.is_valid() {
+                            return Err(unserved(
+                                "generic data cleanup const argument is not valid in scope",
+                            ));
+                        }
+                    }
+                }
+                TypeParameterKind::Implementation => {
+                    let Some(required_bound) = target_machine
+                        .conformance_bounds
+                        .iter()
+                        .find(|bound| bound.binder == formal.symbol)
+                    else {
+                        return Err(unserved(
+                            "generic data cleanup implementation parameter has no bound",
+                        ));
+                    };
+                    let own_matches = argument.symbol.is_valid()
+                        && conformance_bounds.iter().any(|bound| {
+                            bound.binder == argument.symbol
+                                && bound.trait_symbol == required_bound.trait_symbol
+                        });
+                    let closed_matches = argument.symbol.is_valid()
+                        && typed
+                            .conformance_by_symbol(argument.symbol)
+                            .and_then(|conformance| {
+                                AppliedTraitScope::from_conformance(typed, conformance)
+                            })
+                            .and_then(|scope| {
+                                scope.declaring_scope(typed, required_bound.trait_symbol)
+                            })
+                            .is_some();
+                    if !own_matches && !closed_matches {
+                        return Err(unserved(
+                            "generic data cleanup implementation argument does not satisfy bound",
+                        ));
+                    }
+                }
+                _ => {
+                    return Err(unserved(
+                        "generic data cleanup selection with an unsupported parameter kind",
+                    ));
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Form a scalar index under the static parameters of its declaration.
@@ -1272,6 +1435,57 @@ impl Program<'_> {
                                 }
                             }
                         }
+                        TypeParameterKind::Implementation => {
+                            let Some(required_bound) = applied
+                                .conformance_bounds
+                                .iter()
+                                .find(|bound| bound.binder == formal.symbol)
+                            else {
+                                return Err(unserved());
+                            };
+                            let TypeReferenceNode::Named { symbol, .. } =
+                                typed.type_reference_table.type_reference(*argument)
+                            else {
+                                return Err(unserved());
+                            };
+                            let own_matches = symbol.is_valid()
+                                && parameters.iter().any(|parameter| {
+                                    parameter.symbol == *symbol
+                                        && parameter.kind == TypeParameterKind::Implementation
+                                })
+                                && typed
+                                    .unique_data_definition_by_symbol(declaration)
+                                    .map(|data| data.conformance_bounds.as_slice())
+                                    .or_else(|| {
+                                        typed
+                                            .type_aliases()
+                                            .iter()
+                                            .find(|alias| alias.symbol == declaration)
+                                            .map(|alias| alias.conformance_bounds.as_slice())
+                                    })
+                                    .is_some_and(|bounds| {
+                                        bounds.iter().any(|bound| {
+                                            bound.binder == *symbol
+                                                && bound.trait_symbol == required_bound.trait_symbol
+                                        })
+                                    });
+                            let closed_matches = symbol.is_valid()
+                                && typed
+                                    .conformance_by_symbol(*symbol)
+                                    .and_then(|conformance| {
+                                        crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                                            typed,
+                                            conformance,
+                                        )
+                                    })
+                                    .and_then(|scope| {
+                                        scope.declaring_scope(typed, required_bound.trait_symbol)
+                                    })
+                                    .is_some();
+                            if !own_matches && !closed_matches {
+                                return Err(unserved());
+                            }
+                        }
                         _ => return Err(unserved()),
                     }
                 }
@@ -1312,7 +1526,7 @@ impl Program<'_> {
         let mut inputs = Vec::new();
         for parameter in parameters {
             match parameter.kind {
-                TypeParameterKind::Type => {}
+                TypeParameterKind::Type | TypeParameterKind::Implementation => {}
                 TypeParameterKind::Const { type_reference }
                 | TypeParameterKind::Value { type_reference } => {
                     let value = semantic_vocabulary::ValueId::new(inputs.len() as u64 + 1)
@@ -1353,9 +1567,17 @@ impl Program<'_> {
             .extend(parameters.iter().map(|parameter| parameter.symbol));
         self.source_scope = std::sync::Arc::new(source);
         self.admitted_declarations.include(declared.symbol);
-        self.subject_data_template(diagnostic, declared)?;
+        self.subject_data_template(diagnostic, declared)
+            .map_err(|refusal| {
+                self.read_failure_at(refusal, declared.symbol, "the generic data declaration")
+            })?;
         if !declared.requires_facts.is_empty() {
-            self.record_at(diagnostic, declared.predicate_subject_type)?;
+            let outer_lifetime_owner = std::mem::replace(&mut self.lifetime_owner, declared.symbol);
+            let checked = self.record_at(diagnostic, declared.predicate_subject_type);
+            self.lifetime_owner = outer_lifetime_owner;
+            checked.map_err(|refusal| {
+                self.read_failure_at(refusal, declared.symbol, "the generic data declaration")
+            })?;
         }
         Ok(())
     }
@@ -1380,7 +1602,7 @@ impl Program<'_> {
             })?;
         if parameters.iter().any(|parameter| {
             let supported = match parameter.kind {
-                TypeParameterKind::Type => true,
+                TypeParameterKind::Type | TypeParameterKind::Implementation => true,
                 TypeParameterKind::Const { type_reference } => {
                     parameter.bounds == crate::source_state::data::DataProperties::default()
                         && crate::source_state::canonical_const_carrier_is_supported(
@@ -1393,13 +1615,14 @@ impl Program<'_> {
             !supported
                 || !typed.symbols.symbols().nodes().is_valid(parameter.symbol)
                 || typed.symbols.get(parameter.symbol).parent != alias.symbol
-        }) || !alias.conformance_bounds.is_empty()
-        {
+        }) {
             return Err(refuse_at(
                 diagnostic,
                 Unserved::Declaration("type alias with unsupported binders"),
             ));
         }
+        served_conformance_bounds(typed, parameters, &alias.conformance_bounds)
+            .map_err(|reason| refuse_at(diagnostic, Unserved::Declaration(reason)))?;
         crate::read::places::lifetime_binders(
             diagnostic,
             &alias.lifetime_parameters,
@@ -1762,6 +1985,45 @@ fn judged_where_used(
                         | crate::source_state::data::TypeParameterKind::Const { .. }
                 )
             })
+}
+
+/// Every implementation parameter on a generic data or type-alias declaration
+/// must carry one exact plain trait bound, and every conformance bound on the
+/// header must bind an implementation parameter of that declaration.
+fn served_conformance_bounds(
+    typed: &crate::source_state::TypedTrees,
+    parameters: arena::RootRows<'_, crate::source_state::data::TypeParameter>,
+    conformance_bounds: &[crate::source_state::machine::GenericConformanceBound],
+) -> Result<(), &'static str> {
+    use crate::source_state::data::TypeParameterKind;
+    let mut implementations = 0usize;
+    for parameter in parameters {
+        if parameter.kind != TypeParameterKind::Implementation {
+            continue;
+        }
+        if parameter.bounds != crate::source_state::data::DataProperties::default() {
+            return Err("implementation parameter with a data property bound");
+        }
+        implementations += 1;
+        let mut bounds = conformance_bounds
+            .iter()
+            .filter(|bound| bound.binder == parameter.symbol);
+        let (Some(bound), None) = (bounds.next(), bounds.next()) else {
+            return Err("implementation parameter without one exact bound");
+        };
+        if !bound.arguments.is_empty()
+            || !bound.lifetime_arguments.is_empty()
+            || typed
+                .trait_definition_by_symbol(bound.trait_symbol)
+                .is_none()
+        {
+            return Err("implementation parameter bounded by an applied trait");
+        }
+    }
+    if conformance_bounds.len() != implementations {
+        return Err("declaration with a conformance bound on no implementation parameter");
+    }
+    Ok(())
 }
 
 fn symbols_of<T>(

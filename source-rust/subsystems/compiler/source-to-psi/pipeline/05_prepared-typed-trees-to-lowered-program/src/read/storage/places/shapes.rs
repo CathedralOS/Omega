@@ -86,8 +86,8 @@ pub(super) fn record_shape_for(
     // Lifetime parameters are not generic data: they are erased regions that
     // select no type, field or layout (`lifetime_binders`).
     if !data.type_parameters.is_empty()
-        || data.generic_instance.is_some() && application.is_none()
-        || !data.conformance_bounds.is_empty()
+        || (data.generic_instance.is_some() || !data.conformance_bounds.is_empty())
+            && application.is_none()
     {
         return unserved("generic data");
     }

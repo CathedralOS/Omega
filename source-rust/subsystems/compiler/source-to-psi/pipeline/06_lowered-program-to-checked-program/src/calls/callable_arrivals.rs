@@ -51,7 +51,10 @@ fn check_witness(
         }
     }
     let elaboration = &mut witness.elaboration;
-    let discharged = crate::discharge(elaboration, activity)?;
+    let discharged = match crate::discharge(elaboration, activity) {
+        Ok(discharged) => discharged,
+        Err(refused) => return Err(crate::verdict::Roster::of(elaboration).locate(refused)),
+    };
     let mut unproved = Vec::new();
     for (machine, result) in discharged.machines.iter() {
         if elaboration.requirements.contains(&machine) {
@@ -68,7 +71,7 @@ fn check_witness(
         for (obligation, verdict) in result.verdicts.iter() {
             let Err(refused) = verdict else { continue };
             let RefusalReason::Unproved(cause) = refused.reason else {
-                return Err(refused.clone());
+                return Err(crate::verdict::Roster::of(elaboration).locate(refused.clone()));
             };
             let row = terminal_check_tables::row(
                 &tables.obligations,
@@ -101,18 +104,24 @@ fn check_witness(
             });
         }
         for used in &result.uses {
-            used.verdict.as_ref().map_err(Clone::clone)?;
+            if let Err(refused) = &used.verdict {
+                return Err(crate::verdict::Roster::of(elaboration).locate(refused.clone()));
+            }
         }
         for consumed in &result.windows {
-            consumed.verdict.as_ref().map_err(Clone::clone)?;
+            if let Err(refused) = &consumed.verdict {
+                return Err(crate::verdict::Roster::of(elaboration).locate(refused.clone()));
+            }
         }
         if !result.conflicts.is_empty() {
-            return Err(crate::refusal(
-                RefusalReason::Unsupported,
-                machine,
-                Construct::Machine,
-                "logical call witness needs its complete loan judgment",
-            ));
+            return Err(
+                crate::verdict::Roster::of(elaboration).locate(crate::refusal(
+                    RefusalReason::Unsupported,
+                    machine,
+                    Construct::Machine,
+                    "logical call witness needs its complete loan judgment",
+                )),
+            );
         }
     }
     Ok(unproved)

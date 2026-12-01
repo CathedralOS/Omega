@@ -171,18 +171,15 @@ pub(super) fn checked_source_application(
                 "record application changed its lifetime binders",
             ));
         }
-        if !template.conformance_bounds.is_empty() || !data.conformance_bounds.is_empty() {
+        if template.quotient.is_some() || data.quotient.is_some() {
             return Err(unavailable(
-                "record application whose generic premises are not lowered",
+                "record application with unlowered quotient premises",
             ));
         }
-        if template.cleanup_selection.is_some()
-            || data.cleanup_selection.is_some()
-            || template.quotient.is_some()
-            || data.quotient.is_some()
-        {
-            return Err(unavailable(
-                "record application with unlowered cleanup or quotient premises",
+        if template.cleanup_selection.is_some() != data.cleanup_selection.is_some() {
+            return Err(malformed(
+                machine,
+                "record application changed its cleanup selection",
             ));
         }
         if template.supply_mode != data.supply_mode
@@ -223,6 +220,9 @@ pub(super) fn checked_source_application(
                 || typed.symbols.get(parameter.symbol).kind
                     != match parameter.kind {
                         TypeParameterKind::Machine { .. } => symbols::SymbolKind::MachineParameter,
+                        TypeParameterKind::Implementation => {
+                            symbols::SymbolKind::ConformanceParameter
+                        }
                         _ => symbols::SymbolKind::TypeParameter,
                     }
                 || !typed
@@ -441,6 +441,66 @@ pub(super) fn checked_source_application(
                             ));
                         }
                     }
+                }
+                TypeParameterKind::Implementation => {
+                    let Some(bound) = template
+                        .conformance_bounds
+                        .iter()
+                        .find(|bound| bound.binder == parameter.symbol)
+                    else {
+                        return Err(unavailable(
+                            "record application implementation parameter without a conformance bound",
+                        ));
+                    };
+                    if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
+                        return Err(unavailable(
+                            "record application implementation parameter bounded by an applied trait",
+                        ));
+                    }
+                    let supplied = scope
+                        .supplied_type_reference(typed, *argument)
+                        .map_err(|reason| malformed(machine, reason))?;
+                    let TypeReferenceNode::Named { symbol, .. } = typed
+                        .type_reference_table
+                        .type_reference(supplied.reference)
+                    else {
+                        return Err(unavailable(
+                            "record application implementation argument is not a named conformance",
+                        ));
+                    };
+                    let satisfied = symbol.is_valid()
+                        && (scope.admits_argument(typed, *argument)
+                            || typed
+                                .conformance_by_symbol(*symbol)
+                                .filter(|conformance| {
+                                    conformance.type_parameters.is_empty()
+                                        && conformance.lifetime_parameters.is_empty()
+                                })
+                                .and_then(|conformance| {
+                                    crate::source_state::trait_definition::AppliedTraitScope::from_conformance(
+                                        typed,
+                                        conformance,
+                                    )
+                                })
+                                .and_then(|applied| {
+                                    applied.declaring_scope(typed, bound.trait_symbol)
+                                })
+                                .is_some());
+                    if !satisfied {
+                        return Err(crate::reject(
+                            machine,
+                            crate::SourceOrigin::of(
+                                typed
+                                    .symbols
+                                    .symbol_source_span(parameter.symbol)
+                                    .unwrap_or_default(),
+                            ),
+                            "record implementation argument does not satisfy its trait bound",
+                        ));
+                    }
+                    binders.push(parameter.symbol);
+                    substitutions.push((parameter.symbol, *argument));
+                    continue;
                 }
                 _ => {
                     return Err(unavailable(
@@ -726,6 +786,23 @@ pub(super) fn same_substitutions(
                                         }
                                         _ => None,
                                     }
+                                };
+                            let left = named(&left.scope, left_argument);
+                            left.is_some() && left == named(&right.scope, right_argument)
+                        }
+                        TypeParameterKind::Implementation => {
+                            let named =
+                                |scope: &std::sync::Arc<crate::source_state::SourceTypeScope>,
+                                 argument: &TypeReferenceHandle| {
+                                    let supplied =
+                                        scope.supplied_type_reference(typed, *argument).ok()?;
+                                    let TypeReferenceNode::Named { symbol, .. } = typed
+                                        .type_reference_table
+                                        .type_reference(supplied.reference)
+                                    else {
+                                        return None;
+                                    };
+                                    symbol.is_valid().then_some(*symbol)
                                 };
                             let left = named(&left.scope, left_argument);
                             left.is_some() && left == named(&right.scope, right_argument)
