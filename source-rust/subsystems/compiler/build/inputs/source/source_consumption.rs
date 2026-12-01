@@ -115,6 +115,7 @@ fn canonical_root_role(role: crate::BuildDeclarationKind) -> u8 {
     match role {
         crate::BuildDeclarationKind::Package => 0,
         crate::BuildDeclarationKind::Application => 1,
+        crate::BuildDeclarationKind::SharedLibrary => 2,
         crate::BuildDeclarationKind::Workspace => {
             unreachable!("workspace roots reject before source-consumption commitment")
         }

@@ -407,6 +407,9 @@ impl<'a> ProductStage<'a> {
             Some(BuildDeclaration::Application(application)) => {
                 Some(application.name.as_str().to_owned())
             }
+            Some(BuildDeclaration::SharedLibrary(library)) => {
+                Some(library.name.as_str().to_owned())
+            }
             _ => None,
         };
         Ok(SourceNativeTarget {

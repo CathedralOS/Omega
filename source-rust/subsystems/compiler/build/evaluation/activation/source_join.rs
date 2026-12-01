@@ -249,6 +249,7 @@ pub(crate) fn validate_dependency_sources<'request>(
     let name = match declaration {
         BuildDeclaration::Package(package) => package.name.as_str(),
         BuildDeclaration::Application(application) => application.name.as_str(),
+        BuildDeclaration::SharedLibrary(library) => library.name.as_str(),
         BuildDeclaration::Workspace(_) => {
             return Err("workspace Build has no Product source join".into());
         }

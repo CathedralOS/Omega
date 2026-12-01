@@ -188,6 +188,7 @@ pub enum ExternalBindingVocabulary {
     FunctionFieldBinding,
     ForeignBinding,
     DllImport,
+    ForeignExport,
 }
 
 /// The domains `extent.omg` declares over `Extent`.
@@ -880,6 +881,12 @@ const ROWS: &[CoreVocabularyRow] = &[
         "DllImport",
         BundledFile::CoreExternalBinding,
         CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::DllImport),
+    ),
+    row(
+        "external_binding.omg",
+        "ForeignExport",
+        BundledFile::CoreExternalBinding,
+        CoreVocabulary::ExternalBinding(ExternalBindingVocabulary::ForeignExport),
     ),
 ];
 

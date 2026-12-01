@@ -55,6 +55,7 @@ impl<Requirement> BuildSelectionRequest<Requirement> {
                     | BuildOperation::ProviderExport
                     | BuildOperation::RepresentationSelection
                     | BuildOperation::NativeBinding
+                    | BuildOperation::NativeExport
                     | BuildOperation::ServiceExclusion
                     | BuildOperation::BoundaryAcceptance
                     | BuildOperation::ServiceAudit
@@ -260,6 +261,7 @@ pub enum ExecutedBuildSelection {
     Declaration(ExecutedProductSelection),
     Exclusion(ExecutedEnumExclusion),
     Native(ExecutedNativeBinding),
+    NativeExport(ExecutedNativeExport),
 }
 
 /// Configuration frozen when the Build that registered the group returns.
@@ -330,6 +332,14 @@ pub struct ExecutedNativeBinding {
     pub request: std::sync::Arc<ProductDeclarationRequest>,
     pub target: super::ProductTarget,
     pub locator: semantic_vocabulary::NativeBindingLocator,
+    pub selecting_machine: source_text::SourceSpan,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExecutedNativeExport {
+    pub request: std::sync::Arc<ProductDeclarationRequest>,
+    pub target: super::ProductTarget,
+    pub locator: semantic_vocabulary::ForeignExportCandidate,
     pub selecting_machine: source_text::SourceSpan,
 }
 

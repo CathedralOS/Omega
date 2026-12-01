@@ -231,5 +231,6 @@ const fn declaration_role_tag(role: Option<crate::BuildDeclarationKind>) -> u8 {
         Some(crate::BuildDeclarationKind::Package) => 1,
         Some(crate::BuildDeclarationKind::Application) => 2,
         Some(crate::BuildDeclarationKind::Workspace) => 3,
+        Some(crate::BuildDeclarationKind::SharedLibrary) => 4,
     }
 }

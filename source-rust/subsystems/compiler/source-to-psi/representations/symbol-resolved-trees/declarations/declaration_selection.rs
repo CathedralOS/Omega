@@ -21,7 +21,7 @@ pub mod product_operands;
 pub use product::{
     BuildSelectionRequest, BuildServiceOperation, DescribedProductEntry, DescribedProductProvider,
     DescribedProductSchema, EnumExclusionRequest, ExclusionVocabulary, ExecutedBuildSelection,
-    ExecutedEnumExclusion, ExecutedNativeBinding, ExecutedProductSelection,
+    ExecutedEnumExclusion, ExecutedNativeBinding, ExecutedNativeExport, ExecutedProductSelection,
     ProductDeclarationOperand, ProductDeclarationRequest, ProductEntryBinding,
     ProviderReadinessRequest, RootBindingOperand, RootBindingRequest, RootBindingSelection,
     TestEnginePolicy, TestEngineSelection, TestExpectations, TestFileExpectation,
@@ -153,6 +153,7 @@ impl From<BuildOperation> for AuthoredDeclarationSelectionIntrinsic {
             BuildOperation::ServiceDescription => Self::BuildServiceDescription,
             BuildOperation::EnableUnsafe => Self::BuildEnableUnsafe,
             BuildOperation::NativeBinding => Self::BuildNativeBinding,
+            BuildOperation::NativeExport => Self::BuildNativeExport,
             BuildOperation::ProviderReadiness => Self::BuildProviderReadiness,
             BuildOperation::ProviderSelection => Self::BuildProviderSelection,
             BuildOperation::ProviderExport => Self::BuildProviderExport,
@@ -172,6 +173,7 @@ impl From<BuildOperation> for AuthoredDeclarationSelectionIntrinsic {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, record_storage::Record)]
 pub enum AuthoredDeclarationSelectionIntrinsic {
     BuildNativeBinding,
+    BuildNativeExport,
     BuildProviderReadiness,
     BuildServiceDescription,
     BuildEnableUnsafe,

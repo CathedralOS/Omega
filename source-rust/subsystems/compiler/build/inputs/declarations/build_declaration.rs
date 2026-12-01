@@ -93,6 +93,7 @@ impl std::error::Error for InvalidWorkspaceMemberPath {}
 pub enum BuildDeclaration {
     Package(PackageDeclaration),
     Application(ApplicationDeclaration),
+    SharedLibrary(SharedLibraryDeclaration),
     Workspace(WorkspaceDeclaration),
 }
 
@@ -101,6 +102,7 @@ impl BuildDeclaration {
         match self {
             Self::Package(_) => BuildDeclarationKind::Package,
             Self::Application(_) => BuildDeclarationKind::Application,
+            Self::SharedLibrary(_) => BuildDeclarationKind::SharedLibrary,
             Self::Workspace(_) => BuildDeclarationKind::Workspace,
         }
     }
@@ -110,6 +112,7 @@ impl BuildDeclaration {
 pub enum BuildDeclarationKind {
     Package,
     Application,
+    SharedLibrary,
     Workspace,
 }
 
@@ -119,6 +122,7 @@ impl BuildDeclarationKind {
             Self::Package => 0,
             Self::Application => 1,
             Self::Workspace => 2,
+            Self::SharedLibrary => 3,
         }
     }
 
@@ -126,6 +130,7 @@ impl BuildDeclarationKind {
         match self {
             Self::Package => "package",
             Self::Application => "application",
+            Self::SharedLibrary => "shared_library",
             Self::Workspace => "workspace",
         }
     }
@@ -140,6 +145,11 @@ pub struct PackageDeclaration {
 pub struct ApplicationDeclaration {
     pub name: ProjectName,
     pub artifact_only: bool, // Set when `Build::artifact_only(builder)` appears once in the root build entry.
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedLibraryDeclaration {
+    pub name: ProjectName,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -1,7 +1,7 @@
 //! Interpret the product in the plan lent to the currently executing Build.
 use build_declarations::{
     ApplicationDeclaration, BuildDeclaration, BuildEntryPath, BuildRequest, PackageDeclaration,
-    ProjectName, WorkspaceDeclaration,
+    ProjectName, SharedLibraryDeclaration, WorkspaceDeclaration,
 };
 use build_model::values::BuildTimeValue;
 use package_compilation::build_execution::SelectedBuildMachine;
@@ -55,6 +55,11 @@ pub(super) fn destination(
             Destination::Project(BuildDeclaration::Application(ApplicationDeclaration {
                 name: ProjectName::parse(text(field_value(payload, "name")?)?)?,
                 artifact_only: false,
+            }))
+        }
+        "SharedLibrary" => {
+            Destination::Project(BuildDeclaration::SharedLibrary(SharedLibraryDeclaration {
+                name: ProjectName::parse(text(field_value(payload, "name")?)?)?,
             }))
         }
         "InterpretedBuild" => Destination::Successor(BuildEntryPath::parse(text(field_value(
@@ -210,6 +215,7 @@ pub(super) fn named_identity(
     let name = match declaration {
         BuildDeclaration::Application(application) => &application.name,
         BuildDeclaration::Package(package) => &package.name,
+        BuildDeclaration::SharedLibrary(library) => &library.name,
         BuildDeclaration::Workspace(_) => return None,
     };
     Some((declaration.kind(), name.clone()))

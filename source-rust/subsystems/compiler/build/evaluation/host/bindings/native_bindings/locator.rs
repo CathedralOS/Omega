@@ -1,6 +1,6 @@
 //! Decode an admitted Build locator using the compiler-owned payload schema.
 
-use semantic_vocabulary::{ForeignLocatorCandidate, NativeBindingLocator};
+use semantic_vocabulary::{ForeignExportCandidate, ForeignLocatorCandidate, NativeBindingLocator};
 
 pub(super) trait NativeLocatorValue: Clone {
     fn case(&self) -> Result<NativeLocatorCase<'_, Self>, String>;
@@ -74,6 +74,78 @@ pub(super) fn decode_native_locator<Value: NativeLocatorValue>(
         name => return Err(format!("unknown compiler-owned DllImport case `{name}`")),
     };
     Ok(NativeBindingLocator::Import(locator))
+}
+
+pub(super) fn decode_foreign_export_locator<Value: NativeLocatorValue>(
+    value: Value,
+    widths: [u64; 3],
+) -> Result<ForeignExportCandidate, String> {
+    let case = value.case()?;
+    let decode_section = |field: Value| -> Result<Vec<u8>, String> {
+        let bytes = field.bytes(widths[2], "ForeignExport section")?;
+        if bytes.contains(&0) {
+            return Err("ForeignExport section must not contain NUL bytes".to_owned());
+        }
+        Ok(bytes)
+    };
+    let require_symbol = |field: Value, label: &str| -> Result<Vec<u8>, String> {
+        let bytes = field.bytes(widths[0], label)?;
+        if bytes.is_empty() || bytes.contains(&0) {
+            return Err(format!("{label} must be non-empty and NUL-free"));
+        }
+        Ok(bytes)
+    };
+    match case.name {
+        "PeByName" => {
+            require_unused_width(widths[1], "PeByName VersionLength")?;
+            let [export, section] = exact_fields(case, ["export", "section"])?;
+            Ok(ForeignExportCandidate::PeByName {
+                export: require_symbol(export, "PeByName export")?,
+                section: decode_section(section)?,
+            })
+        }
+        "PeByOrdinal" => {
+            require_unused_width(widths[1], "PeByOrdinal VersionLength")?;
+            let [ordinal, export, section] = exact_fields(case, ["ordinal", "export", "section"])?;
+            let ordinal = u16::try_from(ordinal.integer()?)
+                .map_err(|_| "PeByOrdinal ordinal must fit nonzero u16".to_owned())?;
+            if ordinal == 0 {
+                return Err("PeByOrdinal ordinal must be nonzero".to_owned());
+            }
+            let export = export.bytes(widths[0], "PeByOrdinal export")?;
+            if export.contains(&0) {
+                return Err("PeByOrdinal export must not contain NUL bytes".to_owned());
+            }
+            Ok(ForeignExportCandidate::PeByOrdinal {
+                ordinal,
+                export,
+                section: decode_section(section)?,
+            })
+        }
+        "ElfVersioned" => {
+            let [symbol, version, section] = exact_fields(case, ["symbol", "version", "section"])?;
+            let version = version.bytes(widths[1], "ElfVersioned version")?;
+            if version.contains(&0) {
+                return Err("ElfVersioned version must not contain NUL bytes".to_owned());
+            }
+            Ok(ForeignExportCandidate::ElfVersioned {
+                symbol: require_symbol(symbol, "ElfVersioned symbol")?,
+                version,
+                section: decode_section(section)?,
+            })
+        }
+        "MachOSymbol" => {
+            require_unused_width(widths[1], "MachOSymbol VersionLength")?;
+            let [symbol, section] = exact_fields(case, ["symbol", "section"])?;
+            Ok(ForeignExportCandidate::MachOSymbol {
+                symbol: require_symbol(symbol, "MachOSymbol symbol")?,
+                section: decode_section(section)?,
+            })
+        }
+        name => Err(format!(
+            "unknown compiler-owned ForeignExport case `{name}`"
+        )),
+    }
 }
 
 fn exact_fields<Value: NativeLocatorValue, const N: usize>(

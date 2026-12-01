@@ -468,6 +468,7 @@ fn role(role: crate::declarations::BuildDeclarationKind) -> &'static str {
     match role {
         BuildDeclarationKind::Package => "package",
         BuildDeclarationKind::Application => "application",
+        BuildDeclarationKind::SharedLibrary => "shared_library",
         BuildDeclarationKind::Workspace => "workspace",
     }
 }

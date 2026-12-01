@@ -44,11 +44,13 @@ use normalized_build_settings::EvaluatedBuildSettings;
 use source_compiler::publication::ProducedTerminalProgram;
 use source_compiler::representations::declaration_selection::ExecutedBuildSelection;
 use source_compiler::representations::declaration_selection::ExecutedEnumExclusion;
-use source_compiler::representations::declaration_selection::ExecutedNativeBinding;
 use source_compiler::representations::declaration_selection::ExecutedProductSelection;
 use source_compiler::representations::declaration_selection::NativeBindingFormation;
 use source_compiler::representations::declaration_selection::ProductDeclarationRequest;
 use source_compiler::representations::declaration_selection::ProductEntryBinding;
+use source_compiler::representations::declaration_selection::{
+    ExecutedNativeBinding, ExecutedNativeExport,
+};
 use std::sync::Arc;
 use terminal_interpreter::{
     TerminalExecutionResult, TerminalExecutionStatus, TerminalInstance, TerminalInstantiation,
@@ -163,6 +165,7 @@ pub struct ReturnedBuild {
     pub(crate) product_selections: Vec<ExecutedProductSelection>,
     pub(crate) native_formations: Vec<NativeBindingFormation>,
     pub(crate) native_bindings: Vec<ExecutedNativeBinding>,
+    pub(crate) native_exports: Vec<ExecutedNativeExport>,
     pub(crate) exclusions: Vec<ExecutedEnumExclusion>,
     pub(crate) declared_product_selections: Vec<Arc<ProductDeclarationRequest>>,
     pub(crate) output: crate::host::requests::BuildRequestOutput,
@@ -907,6 +910,7 @@ impl TerminalBuildActivation {
         let mut enabled_unsafe_atoms = std::collections::BTreeSet::new();
         let mut exclusions = Vec::new();
         let mut native_bindings = Vec::new();
+        let mut native_exports = Vec::new();
         for selection in self.host.bindings.take_executed()? {
             match selection {
                 ExecutedBuildSelection::EnableUnsafe(atom) => {
@@ -915,6 +919,7 @@ impl TerminalBuildActivation {
                 ExecutedBuildSelection::Entry(binding) => root_bindings.push(binding),
                 ExecutedBuildSelection::Exclusion(selection) => exclusions.push(selection),
                 ExecutedBuildSelection::Native(selection) => native_bindings.push(selection),
+                ExecutedBuildSelection::NativeExport(selection) => native_exports.push(selection),
                 ExecutedBuildSelection::Declaration(selection) => {
                     product_selections.push(selection)
                 }
@@ -940,6 +945,7 @@ impl TerminalBuildActivation {
             root_bindings,
             product_selections,
             native_bindings,
+            native_exports,
             native_formations: self.host.bindings.native_formations(),
             exclusions,
             enabled_unsafe_atoms,

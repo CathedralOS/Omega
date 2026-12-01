@@ -407,11 +407,20 @@ fn binding(
     let action = protocol_action(selection.operation)?;
     let native = matches!(request, BuildSelectionRequest::Declaration(declaration)
         if declaration.operation == BuildOperation::NativeBinding);
+    let native_export = matches!(request, BuildSelectionRequest::Declaration(declaration)
+        if declaration.operation == BuildOperation::NativeExport);
     if (action == TerminalBuildBindingOperation::BindNative && !native)
         || (native
             && !matches!(
                 action,
                 TerminalBuildBindingOperation::Prepare | TerminalBuildBindingOperation::BindNative
+            ))
+        || (action == TerminalBuildBindingOperation::ExportNative && !native_export)
+        || (native_export
+            && !matches!(
+                action,
+                TerminalBuildBindingOperation::Prepare
+                    | TerminalBuildBindingOperation::ExportNative
             ))
     {
         return Err(refused(
@@ -484,6 +493,11 @@ fn binding(
                 shapes,
             )?))
         }
+        TerminalBuildBindingOperation::ExportNative => {
+            Some(TerminalBuildBindingOperand::NativeLocator(
+                native_export_locator(accepted, site.boundary, module, shapes)?,
+            ))
+        }
         TerminalBuildBindingOperation::SelectProviderOption
         | TerminalBuildBindingOperation::SelectProvider => Some(provider_option(
             accepted,
@@ -532,6 +546,7 @@ fn protocol_action(
         Protocol::PrepareTests => Action::PrepareTests,
         Protocol::Bind | Protocol::BindDescription => Action::Bind,
         Protocol::BindNative => Action::BindNative,
+        Protocol::ExportNative => Action::ExportNative,
         Protocol::Select => Action::Select,
         Protocol::RegisterTestGroup => Action::RegisterTestGroup,
         Protocol::SelectProvider => Action::SelectProvider,
@@ -804,6 +819,37 @@ fn native_locator(
     Ok(TerminalBuildNativeLocator {
         structural_type: record.record,
         kind,
+        shape,
+    })
+}
+
+fn native_export_locator(
+    source: &AcceptedTerminalSource,
+    boundary: BoundaryMachineId,
+    module: &TerminalModule,
+    shapes: &mut NativeLocatorShapes,
+) -> Result<TerminalBuildNativeLocator, Diagnostic> {
+    let record = owned_binding_operand(
+        source,
+        boundary,
+        module,
+        "native export requires one owned structural ForeignExport locator",
+    )?;
+    let typed = source.source().as_ref();
+    let application = record.application.as_ref().ok_or_else(|| {
+        refused(
+            "foreign export locator needs its concrete source type application to establish byte widths",
+        )
+    })?;
+    let widths = crate::source_state::native_locators::export_application_widths(
+        typed,
+        application.reference,
+    )
+    .map_err(|diagnostics| refused(diagnostics::join_messages(&diagnostics)))?;
+    let shape = collect_shape(module, record.record, shapes)?;
+    Ok(TerminalBuildNativeLocator {
+        structural_type: record.record,
+        kind: TerminalBuildNativeLocatorKind::ForeignExport { widths },
         shape,
     })
 }

@@ -345,6 +345,9 @@ pub(crate) fn executed_selection_plan(
             BuildDeclaration::Application(application) => {
                 (&application.name, observed.declaration().kind())
             }
+            BuildDeclaration::SharedLibrary(library) => {
+                (&library.name, observed.declaration().kind())
+            }
             BuildDeclaration::Workspace(_) => {
                 return Err("workspace members cannot recursively declare another catalog".into());
             }

@@ -64,6 +64,7 @@ public data BuildProduct<'storage> {
     case Unselected;
     case Package(name: @'storage [u8]);
     case Application(name: @'storage [u8]);
+    case SharedLibrary(name: @'storage [u8]);
     case Workspace(members: WorkspaceMembers);
     case InterpretedBuild(entry: @'storage [u8]);
 }

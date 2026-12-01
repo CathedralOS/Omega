@@ -264,7 +264,10 @@ mod statement_nodes {
                 )
                 .is_some_and(|operation| {
                     operation.selects_product_declarations()
-                        && operation != BuildOperation::NativeBinding
+                        && !matches!(
+                            operation,
+                            BuildOperation::NativeBinding | BuildOperation::NativeExport
+                        )
                 });
                 let receiver_path = syntax_trees.expression_identifier_path(call.receiver);
                 // A static qualifier may carry type arguments. A runtime projection
