@@ -333,6 +333,12 @@ pub fn discover_samples(
     let mut out = Vec::new();
     let mut stack = vec![search_root.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        // Skip initialized Git submodules (such as `samples/apps/squalr`) so
+        // external application checkouts cannot alter the standard sample
+        // inventory (`samples/README.md`, `samples/apps/README.md`).
+        if dir != repo && dir.join(".git").exists() {
+            continue;
+        }
         let entries = directory_entries(&dir)?;
         let mut subdirs = Vec::new();
         let has_descriptor = has_project_descriptor(&dir);
@@ -2027,5 +2033,33 @@ mod result_file_tests {
         assert_eq!(row(2, "result"), "no-oracle");
         assert_eq!(row(2, "sample"), "samples/c");
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    /// Initialized Git submodules under `samples/` (for example
+    /// `samples/apps/squalr`) own their own verification workflow and must stay
+    /// out of `discover_samples`.
+    #[test]
+    fn discover_samples_skips_git_submodule_directories() {
+        let root = execution::reserve_directory(&std::env::temp_dir()).unwrap();
+        let samples_dir = root.join("samples");
+        let regular = samples_dir.join("cli/demo");
+        let submodule = samples_dir.join("apps/external_app");
+        let submodule_nested = submodule.join("nested_pkg");
+        fs::create_dir_all(&regular).unwrap();
+        fs::create_dir_all(&submodule_nested).unwrap();
+        fs::write(regular.join("build.omg"), "machine build() {}\n").unwrap();
+        fs::write(
+            submodule.join(".git"),
+            "gitdir: ../../../.git/modules/external_app\n",
+        )
+        .unwrap();
+        fs::write(submodule.join("build.omg"), "machine build() {}\n").unwrap();
+        fs::write(submodule_nested.join("build.omg"), "machine build() {}\n").unwrap();
+
+        let discovered = discover_samples(&samples_dir, &root, &[], false).unwrap();
+        let rel_paths: Vec<&str> = discovered.iter().map(|p| p.rel_path.as_str()).collect();
+        assert_eq!(rel_paths, vec!["samples/cli/demo"]);
+
+        fs::remove_dir_all(root).unwrap();
     }
 }

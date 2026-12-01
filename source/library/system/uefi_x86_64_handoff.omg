@@ -5,7 +5,6 @@ use calling.omg as abi;
 use targets/uefi_x86_64/calling.omg as uefi_calling;
 use targets/uefi_x86_64/tables.omg;
 use targets/uefi_x86_64/handoff.omg as legs;
-use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 // EFI_STATUS codes the authored cycle dispatches on (the UEFI error bit is
 // bit 63, so these exceed i64 range by construction).
