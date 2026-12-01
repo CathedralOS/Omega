@@ -1268,7 +1268,7 @@ requires slot < 2 && remaining.values[slot] <= 7
     );
 
     let crashing_measure_callee = indexed_pure_call.replace(
-        "ensures result == 7 - value\ncrashes none {\n    7 - value",
+        "ensures result == 7 - value\n {\n    7 - value",
         "ensures result == 7 - value\ncrashes Trap {\n    crash Trap;",
     );
     let verdicts = judge_all(&crashing_measure_callee);

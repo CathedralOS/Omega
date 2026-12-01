@@ -2014,11 +2014,42 @@ machine test_check_evidence_binder_parity(ts: @mutable |lex|::TokenStream, prog:
     ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4
 }
 
+machine test_check_nested_machine_unification(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState
+) -> bool terminates? {
+    // Positive 1: depth-3 nested machines where `inner` calls its parent's sibling `sib`.
+    let chk_pos_d3: [u8; 188] = "machine outer(x: u64) -> u64 { mid(x) machine mid(y: u64) -> u64 { inner(y) machine inner(z: u64) -> u64 { sib(z) } } machine sib(w: u64) -> u64 { w } } machine main() -> u64 { outer(42) }";
+    let ok_p1: bool = compile_and_check_mono(@chk_pos_d3[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Positive 2: inline `satisfies` implementation calling its own nested helper.
+    let chk_pos_sat: [u8; 162] = "trait Step { machine run() -> u64; } Impl satisfies Step { machine run() -> u64 { helper() machine helper() -> u64 { 7 } } } machine main() -> u64 { Impl::run() }";
+    let ok_p2: bool = compile_and_check_mono(@chk_pos_sat[..], ts, prog, mono, ir, cs) && cs.ok;
+
+    // Negative 1: sibling `sib` cannot reach into `mid`'s private descendant `inner`.
+    let chk_neg_sib: [u8; 189] = "machine outer(x: u64) -> u64 { sib(x) machine mid(y: u64) -> u64 { inner(y) machine inner(z: u64) -> u64 { z } } machine sib(w: u64) -> u64 { inner(w) } } machine main() -> u64 { outer(1) }";
+    let ok_n1: bool = !compile_and_check_mono(@chk_neg_sib[..], ts, prog, mono, ir, cs);
+
+    // Negative 2: qualification `outer::helper()` cannot bypass lexical scope.
+    let chk_neg_qual: [u8; 107] = "machine outer() -> u64 { helper() machine helper() -> u64 { 7 } } machine main() -> u64 { outer::helper() }";
+    let ok_n2: bool = !compile_and_check_mono(@chk_neg_qual[..], ts, prog, mono, ir, cs);
+
+    // Negative 3: nested machine cannot capture enclosing runtime parameter `x`.
+    let chk_neg_cap: [u8; 104] = "machine outer(x: u64) -> u64 { inner() machine inner() -> u64 { x } } machine main() -> u64 { outer(7) }";
+    let ok_n3: bool = !compile_and_check_mono(@chk_neg_cap[..], ts, prog, mono, ir, cs);
+
+    ok_p1 && ok_p2 && ok_n1 && ok_n2 && ok_n3
+}
+
 public machine run_all_diag(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mono: @mutable |mono|::MonoTable, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> u64 terminates? {
     transition {
         !|chk|::lifecycle_example() -> 1,
         !test_check_named_callable_factory(ts, prog, mono, ir, cs) -> 99,
         !test_check_evidence_binder_parity(ts, prog, mono, ir, cs) -> 100,
+        !test_check_nested_machine_unification(ts, prog, mono, ir, cs) -> 101,
         !test_check_pos_const_add(ts, prog, mono, ir, cs) -> 2,
         !test_check_pos_mutable_flow(ts, prog, mono, ir, cs) -> 3,
         !test_check_neg_overflow_and_underflow(ts, prog, mono, ir, cs) -> 4,

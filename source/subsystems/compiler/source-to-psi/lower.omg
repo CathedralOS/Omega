@@ -170,29 +170,24 @@ machine lookup_place(src: @[u8], ir: @|fir|::FlatIR, name_s: u64, name_l: u64) -
 }
 
 machine lookup_machine_decl(src: @[u8], prog: @|arena|::ProgramArena, cur_did: u64, name_s: u64, name_l: u64) -> u64 terminates? {
-    let cur_parent: u64 = match cur_did > 0 && cur_did < 512 { true -> get_parent(prog, cur_did), _ -> 0 };
-    let child: u64 = match cur_did > 0 {
-        true -> |arena|::lookup_decl_scoped(src, prog, cur_did, 0, |arena|::DECL_MACHINE, false, name_s, name_l),
-        _ -> 0
-    };
-    transition child > 0 {
-        true -> child,
-        _ -> check_sib(src, prog, cur_parent, name_s, name_l)
+    walk(src, prog, cur_did, name_s, name_l, 0)
+    machine walk(src: @[u8], prog: @|arena|::ProgramArena, scope: u64, name_s: u64, name_l: u64, steps: u64) -> u64 terminates? {
+        transition {
+            scope == 0 -> |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_MACHINE, false, name_s, name_l),
+            scope < 512 && steps < 32 -> step(src, prog, scope, name_s, name_l, steps),
+            _ -> 0
+        }
     }
-
-    machine get_parent(prog: @|arena|::ProgramArena, did: u64) -> u64
-    requires did < 512 terminates? {
-        prog.decls[did].parent_decl
-    }
-
-    machine check_sib(src: @[u8], prog: @|arena|::ProgramArena, cur_parent: u64, name_s: u64, name_l: u64) -> u64 terminates? {
-        let sib: u64 = match cur_parent > 0 {
-            true -> |arena|::lookup_decl_scoped(src, prog, cur_parent, 0, |arena|::DECL_MACHINE, false, name_s, name_l),
+    machine step(src: @[u8], prog: @|arena|::ProgramArena, scope: u64, name_s: u64, name_l: u64, steps: u64) -> u64
+    requires scope < 512 terminates? {
+        let hit: u64 = match prog.decls[scope].kind == |arena|::DECL_MACHINE {
+            true -> |arena|::lookup_decl_scoped(src, prog, scope, 0, |arena|::DECL_MACHINE, false, name_s, name_l),
             _ -> 0
         };
-        transition sib > 0 {
-            true -> sib,
-            _ -> |arena|::lookup_decl_scoped(src, prog, 0, prog.mods.active_fid, |arena|::DECL_MACHINE, false, name_s, name_l)
+        let par: u64 = prog.decls[scope].parent_decl;
+        transition hit > 0 {
+            true -> hit,
+            _ -> walk(src, prog, par, name_s, name_l, steps + 1)
         }
     }
 }

@@ -219,6 +219,36 @@ machine test_index_evidence_binders_and_refusals(ts: @mutable |lex|::TokenStream
     ok_p1 && ok_p2 && ok_neg
 }
 
+machine test_index_nested_machine_scopes_and_layout(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
+    // Positive 1: depth-3 nested machines (`outer` -> `mid` -> `inner`) plus sibling `sib` retain exact `parent_decl` chain.
+    let pos_d3: [u8; 152] = "machine outer(x: u64) -> u64 { mid(x) machine mid(y: u64) -> u64 { inner(y) machine inner(z: u64) -> u64 { sib(z) } } machine sib(w: u64) -> u64 { w } }";
+    let ok_d3: bool = |index|::scan_file(@pos_d3[..], ts, prog)
+        && prog.ok
+        && prog.decl_count == 4
+        && prog.decls[1].parent_decl == 0
+        && prog.decls[2].parent_decl == 1
+        && prog.decls[3].parent_decl == 2
+        && prog.decls[4].parent_decl == 1;
+
+    // Positive 2: inline `satisfies` implementation with a nested helper.
+    let pos_sat: [u8; 124] = "trait Step { machine run() -> u64; } Impl satisfies Step { machine run() -> u64 { helper() machine helper() -> u64 { 7 } } }";
+    let ok_sat: bool = |index|::scan_file(@pos_sat[..], ts, prog)
+        && prog.ok
+        && prog.decl_count == 5
+        && prog.decls[5].parent_decl == 4;
+
+    // Negative twins: `public` nested machine and statements after trailing nested declarations (depths 1 and 2).
+    let neg_pub: [u8; 72] = "machine outer() -> u64 { helper() public machine helper() -> u64 { 1 } }";
+    let neg_after: [u8; 81] = "machine outer() -> u64 { helper() machine helper() -> u64 { 1 } let x: u64 = 2; }";
+    let neg_after_d2: [u8; 110] = "machine outer() -> u64 { mid() machine mid() -> u64 { inner() machine inner() -> u64 { 1 } let x: u64 = 2; } }";
+    let ok_neg: bool =
+        (!|index|::scan_file(@neg_pub[..], ts, prog) && !prog.ok && prog.err_pos == 34)
+        && (!|index|::scan_file(@neg_after[..], ts, prog) && !prog.ok && prog.err_pos == 64)
+        && (!|index|::scan_file(@neg_after_d2[..], ts, prog) && !prog.ok && prog.err_pos == 91);
+
+    ok_d3 && ok_sat && ok_neg
+}
+
 public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
     |index|::lifecycle_example()
         && test_index_file(ts, prog)
@@ -228,4 +258,5 @@ public machine run_all(ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::
         && test_index_exact_file_imports_and_refusals(ts, prog)
         && test_index_named_callable_aliases_and_inline_refusals(ts, prog)
         && test_index_evidence_binders_and_refusals(ts, prog)
+        && test_index_nested_machine_scopes_and_layout(ts, prog)
 }

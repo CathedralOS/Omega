@@ -1,7 +1,7 @@
 machine verify(ok: bool) reaches none crashes? Trap {
     transition ok { true -> done(), false -> stopped() }
     machine done() {}
-    machine stopped() { crash Trap; }
+    machine stopped() crashes Trap { crash Trap; }
 }
 
 public machine entry(retained: @mutable [u8], other: bool) reaches none crashes? Trap {
