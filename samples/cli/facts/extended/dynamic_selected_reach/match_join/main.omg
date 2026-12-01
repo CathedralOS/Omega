@@ -11,6 +11,8 @@ InlineJournal satisfies Journal {
     machine note(value: u64) -> u64 ensures result == value { value }
 }
 
+data SourceGet = machine(value: u64) -> u64 requires value == 100u64 ensures result >= 100u64 reaches Journal;
+
 trait Source {
     machine get(value: u64) -> u64
     requires value == 100u64
@@ -43,8 +45,8 @@ SteadySource satisfies Source {
     { value + 2u64 }
 }
 
-machine select(choose: bool) -> dyn Source {
-    match choose { true -> QuietSource as dyn Source, _ -> SteadySource as dyn Source }
+machine select(choose: bool) -> SourceGet {
+    match choose { true -> QuietSource::get, _ -> SteadySource::get }
 }
 
 public machine observe(value: u64, choose: bool) -> u64
@@ -52,8 +54,8 @@ requires value == 100u64
 ensures result >= 100u64
 reaches none
 {
-    let selected: dyn Source = select(choose);
-    Source::get(selected, value)
+    let selected: SourceGet = select(choose);
+    selected(value)
 }
 
 machine main() crashes? Trap {

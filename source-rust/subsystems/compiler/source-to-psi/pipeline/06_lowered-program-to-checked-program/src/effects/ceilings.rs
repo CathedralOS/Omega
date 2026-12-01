@@ -628,15 +628,13 @@ impl Calls<'_> {
                 self.foreign("invokes names no callable at this structural parameter path")
             })
     }
-    fn parameter(
+    fn parameter_query(
         &self,
-        elaboration: &terminal_check_tables::program::Elaboration,
         position: u32,
         path: &[InvocationPathSegment],
         site: InvocationSite,
         call: &crate::call_contracts::Invocation<'_>,
-        reached: &mut Contributions,
-    ) -> Checked<()> {
+    ) -> Checked<(CallableContractId, CallableValueQuery)> {
         let position = usize::try_from(position)
             .map_err(|_| self.foreign("invokes parameter coordinate is too large"))?;
         let order = call.contract.parameter_order;
@@ -647,7 +645,7 @@ impl Calls<'_> {
             .iter()
             .filter(|candidate| **candidate == kind)
             .count();
-        let (contract, query) = match kind {
+        Ok(match kind {
             BoundaryParameterKind::Scalar if !path.is_empty() => {
                 return Err(self.foreign("a scalar callable has no field path"));
             }
@@ -734,18 +732,28 @@ impl Calls<'_> {
                     },
                 )
             }
-        };
-        self.invoke_value(elaboration, contract, query, reached)
+        })
     }
 
-    fn tail_parameter(
+    fn parameter(
         &self,
         elaboration: &terminal_check_tables::program::Elaboration,
         position: u32,
         path: &[InvocationPathSegment],
-        call: &crate::call_contracts::TailCall<'_>,
+        site: InvocationSite,
+        call: &crate::call_contracts::Invocation<'_>,
         reached: &mut Contributions,
     ) -> Checked<()> {
+        let (contract, query) = self.parameter_query(position, path, site, call)?;
+        self.invoke_value(elaboration, contract, query, reached)
+    }
+
+    fn tail_parameter_query(
+        &self,
+        position: u32,
+        path: &[InvocationPathSegment],
+        call: &crate::call_contracts::TailCall<'_>,
+    ) -> Checked<(CallableContractId, CallableValueQuery)> {
         let position = usize::try_from(position)
             .map_err(|_| self.foreign("tail invokes coordinate is too large"))?;
         let order = &call.callee.parameter_order;
@@ -756,7 +764,7 @@ impl Calls<'_> {
             .iter()
             .filter(|candidate| **candidate == kind)
             .count();
-        let (contract, query) = match kind {
+        Ok(match kind {
             BoundaryParameterKind::Scalar if !path.is_empty() => {
                 return Err(self.foreign("a scalar callable has no field path"));
             }
@@ -836,7 +844,18 @@ impl Calls<'_> {
                     },
                 )
             }
-        };
+        })
+    }
+
+    fn tail_parameter(
+        &self,
+        elaboration: &terminal_check_tables::program::Elaboration,
+        position: u32,
+        path: &[InvocationPathSegment],
+        call: &crate::call_contracts::TailCall<'_>,
+        reached: &mut Contributions,
+    ) -> Checked<()> {
+        let (contract, query) = self.tail_parameter_query(position, path, call)?;
         self.invoke_value(elaboration, contract, query, reached)
     }
 
@@ -1507,6 +1526,32 @@ fn contribution(
                 "open abstract service reach cannot establish a finite caller ceiling",
             ));
         }
+    } else if required_contract.is_none()
+        && let Callee::Declared(TargetMachineCallable::Machine(callee_id)) = callee
+        && envelope
+            .entries()
+            .is_some_and(|entries| entries.iter().any(|entry| entry.parameter().is_some()))
+        && elaboration
+            .module
+            .machine(callee_id)
+            .is_some_and(|machine| {
+                machine.declared_service_reach.is_none() && !machine.blocks.is_empty()
+            })
+    {
+        // An inferred helper that invokes a callable parameter carries its
+        // parameter's conservative bound in `envelope.reach()`, while the loop
+        // below substitutes the caller's actual callable values for each
+        // parameter entry. Collect only the helper's non-parameter reach here
+        // so known dynamic selections narrow across forwarding helpers
+        // (`wiki/spec/language/effects.md#known-dynamic-selections`).
+        let direct = direct_reach_excluding_parameters(
+            elaboration,
+            context.values,
+            callee_id,
+            caller.id,
+            context.axes,
+        )?;
+        union(&mut reached.reach, direct);
     } else if let Some(reach) = envelope.reach() {
         reached.reach.extend_from_slice(reach);
     } else if ceiling.reach().is_some() {
@@ -1696,4 +1741,215 @@ fn fixed_refinement_reach(
     fixed.sort_unstable();
     fixed.dedup();
     Ok(fixed)
+}
+
+/// Collect the concrete services reached by an inferred helper machine `root`
+/// outside the callable parameters published in its `invokes` entries.
+///
+/// The caller substitutes its actual callable arguments for `root`'s parameter
+/// entries separately, so excluding only those forwarded formal inputs lets
+/// known dynamic selections narrow through private forwarding helpers without
+/// losing any direct service call or locally selected descriptor reach.
+fn direct_reach_excluding_parameters(
+    elaboration: &terminal_check_tables::program::Elaboration,
+    values: Option<&CallableValueProgram<'_>>,
+    root: MachineId,
+    from: MachineId,
+    axes: &[Axis],
+) -> Checked<Vec<ServiceId>> {
+    let module = &elaboration.module;
+    let tables = &elaboration.tables;
+    let mut pending = vec![root];
+    let mut visited = tables.machines.map(|_, _| false);
+    let mut services = Vec::new();
+    while let Some(id) = pending.pop() {
+        let seen = visited
+            .get_mut(id)
+            .ok_or_else(|| fault(from, "helper machine has no checking rows"))?;
+        if std::mem::replace(seen, true) {
+            continue;
+        }
+        let body = crate::terminal_machine(&module.machines, id, from)?;
+        let body_envelope = machine_envelope(elaboration, id)?;
+        let body_entries = body_envelope.entries().unwrap_or_default();
+        if body.declared_service_reach.is_some()
+            || body.blocks.is_empty()
+            || !body_entries.iter().any(|entry| entry.parameter().is_some())
+        {
+            services.extend(body.published_service_ceiling.iter().copied());
+            continue;
+        }
+        let rows = tables
+            .machines
+            .get(id)
+            .ok_or_else(|| fault(from, "helper lost its checking rows"))?;
+        let sites = crate::call_contracts::MachineCalls::new(body, rows)?;
+        let add_resolved = |ctx: &Calls<'_>,
+                            query: CallableValueQuery,
+                            out: &mut Vec<ServiceId>|
+         -> Checked<()> {
+            let possibilities = ctx.resolve(query)?;
+            for descriptor_id in &possibilities.descriptors {
+                let descriptor = module
+                    .execution
+                    .callables
+                    .descriptor(*descriptor_id)
+                    .ok_or_else(|| {
+                        ctx.foreign("invoked value names no exact constructed descriptor")
+                    })?;
+                let target_envelope = machine_envelope(elaboration, descriptor.machine)?;
+                if let Some(reach) = target_envelope.reach() {
+                    out.extend_from_slice(reach);
+                } else {
+                    return Err(ctx.unsupported(
+                        "open abstract service reach cannot establish a finite caller ceiling",
+                    ));
+                }
+            }
+            for ceiling in &possibilities.unresolved_ceilings {
+                out.extend_from_slice(&ctx.contract(*ceiling)?.envelope.service_reach);
+            }
+            for input in &possibilities.inputs {
+                let entry = ctx.formal(input)?;
+                if !body_entries.contains(&entry) {
+                    out.extend_from_slice(&ctx.contract(input.contract)?.envelope.service_reach);
+                }
+            }
+            Ok(())
+        };
+        for operation in body.operations() {
+            services.extend(
+                terminal_semantics::storage::native_borrows::required_services(module, operation)
+                    .map_err(|detail| fault(from, &detail))?,
+            );
+            if let Some(terminal_psi::ExternalReach::InstructionService(Some(service))) =
+                operation.kind.external_reach()
+            {
+                let declaration = module
+                    .service(service)
+                    .ok_or_else(|| fault(from, "helper lost an instruction service"))?;
+                services.push(service);
+                services.extend(declaration.parents.iter().copied());
+            }
+        }
+        for (_, row) in rows.invocations.iter() {
+            let at = match row.site {
+                InvocationSite::Operation(operation) => Construct::Operation(operation),
+                InvocationSite::ExternalCompletion(edge)
+                | InvocationSite::InvokeNoNormal(edge)
+                | InvocationSite::Cleanup { edge, .. } => Construct::Edge(edge),
+            };
+            let call = sites.invocation(module, body, rows, row)?;
+            let ctx = Calls {
+                module,
+                values,
+                caller: body,
+                ceiling: body_envelope,
+                axes,
+                at,
+            };
+            match call.inputs.callee {
+                Callee::Declared(TargetMachineCallable::Boundary(boundary_id)) => {
+                    let boundary = module
+                        .boundary_machine(boundary_id)
+                        .ok_or_else(|| fault(from, "helper lost a boundary declaration"))?;
+                    services.extend_from_slice(&boundary.published_service_ceiling);
+                }
+                Callee::Selected { callable } => {
+                    let contract = call.inputs.contract.ok_or_else(|| {
+                        ctx.foreign("selected invocation lost its exact contract")
+                    })?;
+                    add_resolved(
+                        &ctx,
+                        CallableValueQuery::Scalar {
+                            machine: id,
+                            value: callable,
+                            contract,
+                        },
+                        &mut services,
+                    )?;
+                }
+                Callee::Declared(TargetMachineCallable::Machine(sub_id)) => {
+                    if let Some(required) = call.inputs.required_contract {
+                        let contract =
+                            module
+                                .invocation_machine_contract(sub_id, Some(required))
+                                .ok_or_else(|| fault(from, "helper lost a machine contract"))?;
+                        services.extend_from_slice(&contract.published_service_ceiling);
+                        continue;
+                    }
+                    let sub_body = crate::terminal_machine(&module.machines, sub_id, from)?;
+                    let sub_env = machine_envelope(elaboration, sub_id)?;
+                    let sub_entries = sub_env.entries().unwrap_or_default();
+                    if sub_body.declared_service_reach.is_none()
+                        && !sub_body.blocks.is_empty()
+                        && sub_entries.iter().any(|entry| entry.parameter().is_some())
+                    {
+                        pending.push(sub_id);
+                        for entry in &sub_entries {
+                            let (position, path): (u32, &[InvocationPathSegment]) = match entry {
+                                Entry::Service(_) => continue,
+                                Entry::Parameter(position) => (*position, &[]),
+                                Entry::ProjectedParameter { parameter, path } => {
+                                    (*parameter, path.as_slice())
+                                }
+                            };
+                            let (_, query) =
+                                ctx.parameter_query(position, path, row.site, &call)?;
+                            add_resolved(&ctx, query, &mut services)?;
+                        }
+                    } else {
+                        services.extend_from_slice(&sub_body.published_service_ceiling);
+                    }
+                }
+            }
+        }
+        let tails = crate::call_contracts::TailCallSites::new(body);
+        for formation in &body.call_formations {
+            if let (terminal_psi::CallSite::Edge(edge), Some(sub_id)) =
+                (formation.site, formation.tail_callee)
+            {
+                let sub_body = crate::terminal_machine(&module.machines, sub_id, from)?;
+                let sub_env = machine_envelope(elaboration, sub_id)?;
+                let sub_entries = sub_env.entries().unwrap_or_default();
+                if sub_body.declared_service_reach.is_none()
+                    && !sub_body.blocks.is_empty()
+                    && sub_entries.iter().any(|entry| entry.parameter().is_some())
+                {
+                    let tail = crate::call_contracts::tail_call(
+                        module,
+                        &elaboration.nominal_calls,
+                        &tails,
+                        sub_id,
+                        edge,
+                    )?;
+                    let ctx = Calls {
+                        module,
+                        values,
+                        caller: body,
+                        ceiling: body_envelope,
+                        axes,
+                        at: Construct::Edge(edge),
+                    };
+                    pending.push(sub_id);
+                    for entry in &sub_entries {
+                        let (position, path): (u32, &[InvocationPathSegment]) = match entry {
+                            Entry::Service(_) => continue,
+                            Entry::Parameter(position) => (*position, &[]),
+                            Entry::ProjectedParameter { parameter, path } => {
+                                (*parameter, path.as_slice())
+                            }
+                        };
+                        let (_, query) = ctx.tail_parameter_query(position, path, &tail)?;
+                        add_resolved(&ctx, query, &mut services)?;
+                    }
+                } else {
+                    services.extend_from_slice(&sub_body.published_service_ceiling);
+                }
+            }
+        }
+    }
+    services.sort_unstable();
+    services.dedup();
+    Ok(services)
 }

@@ -11,6 +11,8 @@ InlineJournal satisfies Journal {
     machine note(value: u64) -> u64 ensures result == value { value }
 }
 
+data SourceGet = machine(value: u64) -> u64 requires value == 100u64 ensures result >= 100u64 reaches Journal;
+
 trait Source {
     machine get(value: u64) -> u64
     requires value == 100u64
@@ -41,8 +43,8 @@ requires value == 100u64
 ensures result >= 100u64
 reaches none
 {
-    let selected: dyn Source = JournaledSource as dyn Source;
-    Source::get(selected, value)
+    let selected: SourceGet = JournaledSource::get;
+    selected(value)
 }
 
 machine main() crashes? Trap {

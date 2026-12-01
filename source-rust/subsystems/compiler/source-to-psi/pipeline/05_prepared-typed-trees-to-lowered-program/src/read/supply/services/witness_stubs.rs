@@ -23,6 +23,11 @@ impl Program<'_> {
                 .selections
                 .iter()
                 .any(|selected| selected.implementation == id)
+            || self
+                .callables
+                .descriptors
+                .iter()
+                .any(|(_, selection)| selection.machine == id)
             || self.calling_policy_bodies.contains(&id)
             || self.static_contracts.conformances.iter().any(|question| {
                 matches!(question.implementation, SourceImplementation::Machine(body) if body == id)
