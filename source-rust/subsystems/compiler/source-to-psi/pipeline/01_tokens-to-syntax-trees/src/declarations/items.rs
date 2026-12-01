@@ -35,7 +35,6 @@ pub(crate) fn starts_following_item(syntax_trees: &mut SyntaxTrees, input: Input
         || input.at_keyword(KeywordKind::Use)
         || input.at_keyword(KeywordKind::Let)
         || input.at_keyword(KeywordKind::Capability)
-        || target_machine_prefix(input).is_some()
         || named_implementation_prefix(input).is_some()
     {
         return true;
@@ -115,21 +114,22 @@ pub(crate) fn named_implementation_prefix<'tokens, 'source>(
     None
 }
 
-fn target_machine_prefix<'tokens, 'source>(
-    input: Input<'tokens, 'source>,
-) -> Option<(Identifier, bool, Input<'tokens, 'source>)> {
+fn has_target_machine_prefix(input: Input<'_, '_>) -> bool {
     if !input.at_identifier_then_contextual("machine")
         && !input.at_identifier_then_contextual("boundary")
     {
-        return None;
+        return false;
     }
-    let (target, mut rest) = input.take_identifier().ok()?;
-    let boundary = rest.at_contextual("boundary");
-    if boundary {
-        rest = rest.take_contextual("boundary").ok()?;
+    let Ok((_, mut rest)) = input.take_identifier() else {
+        return false;
+    };
+    if rest.at_contextual("boundary") {
+        let Ok(after) = rest.take_contextual("boundary") else {
+            return false;
+        };
+        rest = after;
     }
     rest.at_keyword(KeywordKind::Machine)
-        .then_some((target, boundary, rest))
 }
 
 pub(crate) fn starts_machine_declaration(input: Input<'_, '_>) -> bool {
@@ -138,7 +138,7 @@ pub(crate) fn starts_machine_declaration(input: Input<'_, '_>) -> bool {
             input.restarted(input.tokens.get(1..).unwrap_or_default()),
         );
     }
-    input.at_keyword(KeywordKind::Machine) || target_machine_prefix(input).is_some()
+    input.at_keyword(KeywordKind::Machine)
 }
 
 pub(crate) fn parse_item<'tokens, 'source>(
@@ -392,20 +392,11 @@ fn parse_declared_item<'tokens, 'source>(
         let (machine, rest) = parse_machine(syntax_trees, input, BodyLanguage::Assembly)?;
         return Ok((Item::Machine(machine), rest));
     }
-    if let Some((target, boundary, input)) = target_machine_prefix(input) {
-        let input = input.take_keyword(KeywordKind::Machine, "machine")?;
-        let (mut machine, rest) = parse_machine(syntax_trees, input, BodyLanguage::Omega)?;
-        machine.boundary = boundary;
-        machine.authored_target = Some(target.clone());
-        machine.target = Some(target);
-        if machine.service_reach_is_installation_bound
-            && (!boundary || !machine.bodyless || !machine.satisfies.is_empty())
-        {
-            return Err(rest.error_here(
-                "`reaches <= Bound` is legal only on a top-level bodyless `boundary machine` requirement, not on a checked body or realization",
-            ));
-        }
-        return Ok((Item::Machine(machine), rest));
+    if has_target_machine_prefix(input) {
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "target-prefixed machine declarations are retired; declare ordinary named implementations and select them per target in `build.omg` with `Build::select_provider`",
+        ));
     }
 
     if let Some((alias, rest)) = named_implementation_prefix(input) {

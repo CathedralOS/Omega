@@ -18,7 +18,6 @@ use lowered_source_publication::Compilation as TerminalSourceCompilation;
 use prepared_source::ConstantRead;
 use semantic_vocabulary::PackageKeyIdentity;
 pub(super) mod imports;
-mod target_helpers;
 use source_text::{SourceId, Span};
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -248,7 +247,6 @@ impl BuildStageSource {
             self.entry.source_id,
         )?;
         request.frontends = preparation.frontends.clone();
-        target_helpers::select_build_helpers(&mut request.syntax.trees, host, &self.build_sources);
         request.selection_authority = authority;
         request.body_demand = crate::driver::resolve_and_type::BodyDemandRequest::BuildDemand {
             entry_machine: entry_span,

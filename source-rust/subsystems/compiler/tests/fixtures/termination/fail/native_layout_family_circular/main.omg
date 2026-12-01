@@ -1,6 +1,18 @@
-linux_x86_64 machine selected_family<T>(value: u64) -> u64 terminates { selected_family::<T>(value) }
-linux_arm64 machine selected_family<T>(value: u64) -> u64 terminates { selected_family::<T>(value) }
-macos_arm64 machine selected_family<T>(value: u64) -> u64 terminates { selected_family::<T>(value) }
-windows_x86_64 machine selected_family<T>(value: u64) -> u64 terminates { selected_family::<T>(value) }
-machine checked_caller(value: u64) -> u64 terminates { selected_family::<u64>(value) }
+boundary trait SelectedFamily {
+    machine run<T>(value: u64) -> u64 reaches none crashes none terminates;
+}
+machine loop_value<T>(value: u64) -> u64 terminates { loop_value::<T>(value) }
+LinuxX86Family satisfies SelectedFamily {
+    machine run<T>(value: u64) -> u64 terminates { loop_value::<T>(value) }
+}
+LinuxArmFamily satisfies SelectedFamily {
+    machine run<T>(value: u64) -> u64 terminates { loop_value::<T>(value) }
+}
+MacosFamily satisfies SelectedFamily {
+    machine run<T>(value: u64) -> u64 terminates { loop_value::<T>(value) }
+}
+WindowsFamily satisfies SelectedFamily {
+    machine run<T>(value: u64) -> u64 terminates { loop_value::<T>(value) }
+}
+machine checked_caller(value: u64) -> u64 reaches SelectedFamily terminates { SelectedFamily::run::<u64>(value) }
 machine main() {}

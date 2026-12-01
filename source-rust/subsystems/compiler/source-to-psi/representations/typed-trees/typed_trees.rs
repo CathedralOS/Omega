@@ -60,7 +60,6 @@ pub struct TypedTrees {
     pub captured_machine_states: arena::RootedArena<CapturedMachineState>,
     pub trait_implementation_applications: arena::RootedArena<TraitImplementationApplication>,
     pub data_implementation_applications: arena::RootedArena<DataImplementationApplication>,
-    pub target_machine_families: Vec<crate::source_state::machine::TargetMachineFamily>,
     /// Requests no pass served, on the declarations that hold them, ordered
     /// by declaration (`deferred_refusals.rs`).
     pub deferred_refusals: arena::RetainedRows<deferred_refusals::DeferredRefusal>,

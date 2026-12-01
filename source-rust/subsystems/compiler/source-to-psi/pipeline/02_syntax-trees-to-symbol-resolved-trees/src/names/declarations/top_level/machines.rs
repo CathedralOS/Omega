@@ -443,7 +443,6 @@ trait_machine_identity_slots: &trait_machine_identity_slots,
                     .template_source
                     .is_source_backed()
                     && template.name.source_span() == origin.template_source.source_span()
-                    && template.target_family_interface == machine.target_family_interface
             });
             match (candidates.next(), candidates.next()) {
                 (Some(template), None) => Some((template.symbol, machine.attached_data_symbol)),

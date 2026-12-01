@@ -1,9 +1,8 @@
 /*
     One traversal over a machine's call sites (statement calls, expression
     calls, transition callees and arguments, signature/contract facts, and `via` expressions)
-    shared by every pass that re-points call targets after symbol assignment: closed-conformance
-    routing and target-sibling binding. Each pass supplies only its decision;
-    the reach over the body is defined once here.
+    shared by passes that re-point call targets after symbol assignment.
+    Each pass supplies only its decision; the reach over the body is defined once here.
 */
 
 use crate::source_resolved::SymbolResolvedTrees;
@@ -17,7 +16,6 @@ use crate::source_resolved::statement::TransitionGuardNode;
 use crate::source_resolved::statement::TransitionTargetHandle;
 use crate::source_resolved::statement::TransitionTargetNode;
 use crate::source_resolved::types::TypeReference;
-use crate::source_symbols::JoinedPath;
 use crate::tables::body_expressions;
 use crate::tables::body_statements;
 use crate::tables::resolved_declarations;
@@ -27,8 +25,6 @@ use symbols::SymbolHandle;
 pub(crate) struct CallSite<'a> {
     /* The target state symbol ordinary resolution assigned, or invalid. */
     pub(crate) target_symbol: SymbolHandle,
-    /* The spelled call target. */
-    pub(crate) target: &'a DiagnosticName,
     /* The member name, independent of the call carrier's qualified spelling. */
     pub(crate) member: &'a DiagnosticName,
     /* The resolved declaration the call is qualified by, or invalid. */
@@ -201,7 +197,6 @@ fn retarget_statement_span(
                     .extend_from_slice(body_statements(program).expression_handles(call.arguments));
                 let site = CallSite {
                     target_symbol: call.target_symbol,
-                    target: &call.target,
                     member: &call.target,
                     receiver_symbol: call.receiver_symbol,
                     requirement_application: arena::Handle::invalid(),
@@ -257,17 +252,12 @@ fn retarget_transition_target(
     let node = body_statements(program).transition_target(target).clone();
     match node {
         TransitionTargetNode::Named {
-            path,
-            arguments,
-            source_span,
-            ..
+            path, arguments, ..
         } => {
             let members = body_statements(program).name_path_members(path.members);
-            let spelling = DiagnosticName::new(members.joined_path(), source_span);
             let replacement = members.last().and_then(|member| {
                 decide(&CallSite {
                     target_symbol: path.symbol,
-                    target: &spelling,
                     member,
                     receiver_symbol: path.receiver_symbol,
                     requirement_application: arena::Handle::invalid(),
@@ -346,7 +336,6 @@ fn retarget_expression(
             };
             let site = CallSite {
                 target_symbol: call.target_symbol,
-                target: &call.target,
                 member: &call.target,
                 receiver_symbol,
                 requirement_application: call.requirement_application,

@@ -407,7 +407,6 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                         crate::selections::body_calls::CallSite {
                             receiver_symbol,
                             target_symbol: call.target_symbol,
-                            target: &call.target,
                             member: &call.target,
                             requirement_application: call.requirement_application,
                             local_receiver: !call.receiver.is_valid(),
@@ -634,18 +633,6 @@ impl<'program, 'selection> Collector<'program, 'selection> {
             "constant dependency machine is ambiguous",
         )?;
         self.contracts(machine.contracts)?;
-        if machine.target_family_interface {
-            self.dependencies.pending_target_observation = true;
-            self.machines.extend(
-                program
-                    .machines
-                    .iter()
-                    .filter(|member| {
-                        member.target_family == symbol && !member.target_family_interface
-                    })
-                    .map(|member| member.symbol),
-            );
-        }
         self.type_parameters(machine.type_parameters)?;
         for equation in resolved_declarations(program)
             .declared_type_equations
@@ -783,7 +770,6 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                                 crate::selections::body_calls::CallSite {
                                     receiver_symbol: call.receiver_symbol,
                                     target_symbol: call.target_symbol,
-                                    target: &call.target,
                                     member: &call.target,
                                     requirement_application: arena::Handle::invalid(),
                                     local_receiver: call.receiver.is_empty(),
@@ -821,7 +807,6 @@ impl<'program, 'selection> Collector<'program, 'selection> {
                                         crate::selections::body_calls::CallSite {
                                             receiver_symbol: target.receiver_symbol,
                                             target_symbol: target.symbol,
-                                            target: name,
                                             member: name,
                                             requirement_application: arena::Handle::invalid(),
                                             local_receiver: path.len() == 1,

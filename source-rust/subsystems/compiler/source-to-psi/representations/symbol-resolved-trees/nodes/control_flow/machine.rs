@@ -33,12 +33,6 @@ pub struct Machine {
     pub is_public: bool,
     pub interface_exposure: crate::declaration_selection::AuthoredDeclarationSelectionExposure,
     pub supply_mode: source_declarations::MachineSupplyMode,
-    pub target: Option<DiagnosticName>,
-    pub authored_target: Option<DiagnosticName>,
-    pub target_family: SymbolHandle,
-    pub target_family_interface: bool,
-    pub target_family_contracts_prepared: bool,
-    pub target_symbol_name: DiagnosticName,
     pub body_is_present: bool,
     pub body_status: MachineBodyStatus,
     pub structural_type_equations_pending: bool,
@@ -68,11 +62,7 @@ impl Machine {
     }
 
     pub fn symbol_spelling(&self) -> &str {
-        if self.target.is_some() {
-            self.target_symbol_name.as_str()
-        } else {
-            self.name.as_str()
-        }
+        self.name.as_str()
     }
 }
 
@@ -202,13 +192,7 @@ pub(crate) fn test_machine(states: HandleSpan<Handle<State>>) -> Machine {
         spelling: None,
         is_public: false,
         supply_mode: Default::default(),
-        target: None,
-        target_symbol_name: Default::default(),
-        authored_target: None,
-        target_family: SymbolHandle::invalid(),
-        target_family_interface: false,
         interface_exposure: Default::default(),
-        target_family_contracts_prepared: false,
         body_is_present: true,
         body_status: crate::source_resolved::machine::MachineBodyStatus::Complete,
         has_structural_type_equations: false,

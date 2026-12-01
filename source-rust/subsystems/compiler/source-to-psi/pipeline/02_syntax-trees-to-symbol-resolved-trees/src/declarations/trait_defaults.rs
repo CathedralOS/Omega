@@ -839,15 +839,12 @@ fn machine_from_signature(
         type_parameters.push_contiguous(handle);
     }
     Machine {
-        target_family_interface: false,
         name: machine_name,
         default_body_trait,
         attached_data: None,
         spelling: None,
         is_public: false,
         bodyless: false,
-        target: None,
-        authored_target: None,
         boundary: false,
         generic_data_template: Default::default(),
         lifetime_parameters: signature.lifetime_parameters.clone(),

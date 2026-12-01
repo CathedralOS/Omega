@@ -133,27 +133,6 @@ impl<'t> Program<'t> {
         // a call, retaining the authored choice and ordered operands. The
         // spelling contributes no receiver or checking evidence: read this
         // complete machine's signature, contracts and body by the same path.
-        // An unselected target family is also a boundary. Report the missing
-        // target decision before the generic boundary-body refusal.
-        if machine.target.is_some()
-            || machine.authored_target.is_some()
-            || machine.target_family_interface
-        {
-            let mut refusal = refuse_at(id, Unserved::Machine("target selection"));
-            refusal.detail.push_str(&format!(
-                "; declaration `{}` ({:?}); target={:?}; authored target={:?}; family interface={}; purpose={:?}; supply={:?}; body={:?}; declared at {:?}",
-                self.typed.symbols.display_path(machine.symbol, "::"),
-                machine.symbol,
-                machine.target.as_ref().map(|target| target.as_str()),
-                machine.authored_target.as_ref().map(|target| target.as_str()),
-                machine.target_family_interface,
-                machine.purpose,
-                machine.supply_mode,
-                machine.body_status,
-                self.declared_at(machine.symbol),
-            ));
-            return Err(refusal);
-        }
         if machine.supply_mode != source_declarations::MachineSupplyMode::CheckedBody {
             return unserved("supply mode other than a checked body");
         }

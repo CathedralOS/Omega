@@ -2,5 +2,7 @@ use main.omg as app;
 
 machine build(builder: @mutable BuildPlan) {
     builder.product = BuildProduct::Application { name: "target_local_precondition_rejected" };
+    Build::select_provider::<|app|::Reader, |app|::LinuxReader>(builder, linux_x86_64);
+    Build::select_provider::<|app|::Reader, |app|::WindowsReader>(builder, windows_x86_64);
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
 }

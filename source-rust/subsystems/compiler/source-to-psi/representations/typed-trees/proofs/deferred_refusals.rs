@@ -95,11 +95,6 @@ pub enum DeferredRequest {
     /// parameters typing does not select: a machine with no state, or a name
     /// several trait requirements share.
     CallParameterSelection,
-    /// A machine with one body per target that binds type or lifetime
-    /// parameters or conformance bounds: holding each body to the shared
-    /// signature means matching the two telescopes binder for binder, and
-    /// typing has no such comparison yet.
-    TargetFamilyGenericSignature,
     /// A membership fact, `value in Domain`, whose domain was written as a
     /// selection resolution left late-bound and typing does not bind yet.
     ContractMembershipSelection,
@@ -200,9 +195,6 @@ impl DeferredRequest {
             }
             Self::CallParameterSelection => {
                 "holding a call without selected call parameter types for argument construction"
-            }
-            Self::TargetFamilyGenericSignature => {
-                "of a generic machine with one body per target, whose bodies typing does not compare with their shared signature yet"
             }
             Self::ContractMembershipSelection => {
                 "holding a membership fact whose domain typing does not select yet"

@@ -1,27 +1,38 @@
-// Deployment tags beyond the bound four: archive_target/reserved_target bodies
-// are checked and retained without supplying execution demand. A target body
-// may satisfy several requirements in one roster, and a same-target caller
-// resolves its own family's body.
+// Unselected named implementations are checked and retained without supplying
+// execution demand, and an unrequested cyclic helper remains checked in the
+// package.
 data Helper { seed: u32; }
 trait Value<T> { machine unrealized(helper: @T) -> u32; }
 boundary trait Unused {
     machine read(helper: @Helper) -> u32 reaches none crashes none;
 }
 
-uefi_x86_64 machine Helper::internal(helper: @Helper) -> u32 { helper.seed }
-uefi_x86_64 machine Helper::caller(helper: @Helper) -> u32 {
-    transition { _ -> (Helper::internal(helper)) }
+machine helper_internal(helper: @Helper) -> u32 { helper.seed }
+machine helper_caller(helper: @Helper) -> u32 {
+    transition { _ -> (helper_internal(helper)) }
 }
 
-archive_target machine Helper::unrealized(helper: @Helper) -> u32
-satisfies Value<Helper>::unrealized, Unused::read {
-    transition { _ -> 19 }
+ArchiveHelper satisfies Value<Helper> {
+    machine unrealized(helper: @Helper) -> u32 {
+        transition { _ -> 19 }
+    }
 }
-reserved_target machine Helper::unrealized(helper: @Helper) -> u32
-satisfies Value<Helper>::unrealized, Unused::read {
-    transition { _ -> 23 }
+ArchiveUnused satisfies Unused {
+    machine read(helper: @Helper) -> u32 {
+        transition { _ -> 19 }
+    }
 }
-archive_target machine Helper::cycle(helper: @Helper) -> u32 {
+ReservedHelper satisfies Value<Helper> {
+    machine unrealized(helper: @Helper) -> u32 {
+        transition { _ -> 23 }
+    }
+}
+ReservedUnused satisfies Unused {
+    machine read(helper: @Helper) -> u32 {
+        transition { _ -> 23 }
+    }
+}
+machine helper_cycle(helper: @Helper) -> u32 {
     transition { _ -> step(helper) }
     machine step(helper: @Helper) -> u32 {
         transition { _ -> step(helper) }
@@ -29,7 +40,7 @@ archive_target machine Helper::cycle(helper: @Helper) -> u32 {
 }
 
 data Main { helper: Helper; hits: i32 in Wrapping; }
-machine Main::main(main: @mutable Main) {
+machine run_main(main: @mutable Main) {
     main.helper = Helper { seed: 7 };
     main.hits = main.hits + 1;
 }
@@ -37,5 +48,5 @@ machine Main::main(main: @mutable Main) {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() {
     let mutable entry_storage: Main;
-    Main::main(@mutable entry_storage);
+    run_main(@mutable entry_storage);
 }

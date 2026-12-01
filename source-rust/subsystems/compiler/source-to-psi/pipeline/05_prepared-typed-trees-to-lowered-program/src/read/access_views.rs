@@ -310,18 +310,8 @@ impl Program<'_> {
         let (_, plan_laid) = self
             .layout_plan(storage.application)
             .ok_or_else(|| unavailable("placed access view needs an evaluated FixedLayout plan"))?;
-        let target_name = self
-            .symbols
-            .get(id)
-            .copied()
-            .and_then(|symbol| typed.machine_by_symbol(symbol))
-            .and_then(|machine| {
-                typed
-                    .machine_authored_target(machine)
-                    .or_else(|| typed.source_target_context(machine))
-            });
         let geometry = plan_laid
-            .geometry_for_target(typed, target_name)
+            .geometry_for_target(typed, None)
             .or_else(|| {
                 let mut all = plan_laid.geometries(typed);
                 let first = all.next()?;

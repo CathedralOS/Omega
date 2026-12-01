@@ -435,14 +435,6 @@ pub(crate) fn declare(
             }
         }
         calls.extend(boundary_calls);
-        if source.target.is_some()
-            || source.authored_target.is_some()
-            || source.target_family_interface
-        {
-            unavailable = Some(
-                "proof scope needs the actual target-family declaration correspondence".into(),
-            );
-        }
         let package = typed.symbols.symbol_package_identity(symbol);
         let custody = crate::publication::selection_questions::declaration_custody(typed, symbol)
             .map_err(|reason| terminal_check_tables::Refusal {
@@ -552,10 +544,7 @@ pub(crate) fn declare(
             declaration: id,
             callable: Ok(saved.callable),
             package,
-            source_target: source
-                .target
-                .as_ref()
-                .map(|target| target.as_str().to_owned()),
+            source_target: None,
             product_eligible: true,
             // The declaration has been read, not accepted yet. The accepted
             // closure marks only its exact discharged body as accepted.

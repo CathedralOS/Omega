@@ -339,12 +339,6 @@ fn project_declarations(
                         .any(|occurrence| !is_excluded(&occurrence)))
         });
     program.excluded_authored_selection_occurrences = excluded.into();
-    program.target_machine_families.retain_mut(|family| {
-        family
-            .members
-            .retain(|member| retained.contains(member.machine));
-        !family.members.is_empty()
-    });
     program
 }
 

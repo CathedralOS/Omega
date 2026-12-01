@@ -534,9 +534,6 @@ fn normalized_schema(
         interface_exposure,
         supply_mode: _,
         purpose,
-        target,
-        authored_target,
-        target_family_interface,
         body_is_present: _,
         body_status: _,
         structural_type_equations_pending,
@@ -566,9 +563,6 @@ fn normalized_schema(
         || attached_domain_symbol.is_valid()
         || attached_data_application.is_valid()
         || generic_data_template.is_valid()
-        || target.is_some()
-        || authored_target.is_some()
-        || *target_family_interface
         || *structural_type_equations_pending
         || *declared_type_equations != arena::HandleSpan::empty()
         || *owned_data != arena::HandleSpan::empty()

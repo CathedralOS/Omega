@@ -258,25 +258,7 @@ pub(crate) mod abi_signatures {
             {
                 continue;
             }
-            let application = if machine.target_family_interface {
-                let members = typed
-                    .target_machine_families
-                    .iter()
-                    .find(|family| family.canonical == machine.symbol)
-                    .map_or(&[][..], |family| family.members.as_slice());
-                let mut applications = members
-                    .iter()
-                    .filter_map(|member| typed.machine_by_symbol(member.machine))
-                    .map(governing_application);
-                match applications.next() {
-                    Some(Some(first))
-                        if applications.all(|other| other.as_ref() == Some(&first)) =>
-                    {
-                        Some(first)
-                    }
-                    _ => None,
-                }
-            } else if matches!(
+            let application = if matches!(
                 machine.supply_mode,
                 source_declarations::MachineSupplyMode::ExternalRealization { .. }
                     | source_declarations::MachineSupplyMode::Boundary

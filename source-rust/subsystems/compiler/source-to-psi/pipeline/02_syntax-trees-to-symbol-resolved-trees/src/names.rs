@@ -26,9 +26,7 @@ pub(crate) use bodies::{
 };
 pub(crate) use clauses::{mathematical, propositions};
 pub(crate) use declarations::targets::machine_entry_symbol;
-pub(crate) use declarations::{
-    domain_attachments, target_machine_families, target_siblings, targets, top_level,
-};
+pub(crate) use declarations::{domain_attachments, targets, top_level};
 pub(crate) use namespaces::file_imports::{NamespaceDeclarations, select_machine_entry};
 pub(crate) use namespaces::lookup::{
     DomainMembership, MembershipSelection, builtin_type_atom_by_symbol_name, constructor_type,

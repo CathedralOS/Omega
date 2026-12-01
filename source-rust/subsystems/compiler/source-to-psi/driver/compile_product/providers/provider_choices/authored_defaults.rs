@@ -18,15 +18,9 @@ pub fn retain_provider_defaults(
     let mut rows: Vec<TargetProviderDefaults> = Vec::new();
     for machine in context.typed.machines().iter().filter(|machine| {
         machine.purpose == crate::source_state::machine::MachinePurpose::ProviderDefaults
-            && !machine.target_family_interface
             && context.contains(machine.symbol)
-            && (context.scope == source_provenance::DependencyScope::Product
-                || machine.target.is_none())
     }) {
-        let target = machine
-            .authored_target
-            .as_ref()
-            .map(|name| name.as_str().to_owned());
+        let target: Option<String> = None;
         let selections = defaults::harvest(context, machine)?;
         match rows.iter_mut().find(|row| row.target == target) {
             Some(row) => {

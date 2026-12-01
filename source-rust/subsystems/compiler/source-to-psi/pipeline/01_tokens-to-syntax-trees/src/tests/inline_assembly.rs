@@ -106,7 +106,6 @@ fn an_assembly_machine_declares_scoped_blocks_and_an_explicit_adjacent_edge() {
         "asm machine answer() -> u32 { mov eax, 42; transition -> finish; asm machine finish requires eax == 42u32 { ret; } }",
     );
     let machine = root_machine_unwrap(&tree);
-    assert!(machine.authored_target.is_none());
     let state = entry_state(&tree, machine);
     let [statement] = tree.items.statements(state.statements) else {
         panic!("one assembly body");

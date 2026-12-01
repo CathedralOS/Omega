@@ -792,15 +792,12 @@ impl SyntaxCopy<'_> {
 
     fn copy_machine_fields(&mut self, other: &SyntaxTrees, machine: &Machine) -> Machine {
         Machine {
-            target_family_interface: machine.target_family_interface,
             name: machine.name.clone(),
             generic_data_template: machine.generic_data_template.clone(),
             default_body_trait: machine.default_body_trait.clone(),
             attached_data: machine.attached_data.clone(),
             spelling: machine.spelling,
             is_public: machine.is_public,
-            target: machine.target.clone(),
-            authored_target: machine.authored_target.clone(),
             boundary: machine.boundary,
             bodyless: machine.bodyless,
             lifetime_parameters: machine.lifetime_parameters.clone(),

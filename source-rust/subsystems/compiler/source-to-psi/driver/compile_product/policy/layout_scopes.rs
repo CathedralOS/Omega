@@ -19,7 +19,7 @@ use typed_trees::source_state::TypedTrees;
 /// (`[CLayout<DarwinTimespec>; 2]`) has a layout only for the target the
 /// binding names.
 pub fn layout_target_scopes(
-    typed: &TypedTrees,
+    _typed: &TypedTrees,
     root_bindings: &[RootBinding],
     provider_selections: &[ProviderSelection],
     chosen_defaults: &[ChosenDefaultLayout],
@@ -59,18 +59,6 @@ pub fn layout_target_scopes(
     for target in checked_targets {
         let profile = target_named(targets, target).map_err(|error| vec![error])?;
         include_profile(&mut profiles, profile);
-    }
-    for machine in typed.machines() {
-        for target in [
-            typed.machine_authored_target(machine),
-            typed.source_target_context(machine),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            let profile = target_named(targets, target).map_err(|error| vec![error])?;
-            include_profile(&mut profiles, profile);
-        }
     }
     let mut scopes = Vec::new();
     for profile in profiles {

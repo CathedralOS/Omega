@@ -27,7 +27,6 @@ pub(crate) mod integer_widths;
 pub(crate) mod machine_equations;
 mod nested_data_types;
 mod static_type_arguments;
-pub(crate) mod target_families;
 pub(crate) mod trait_defaults;
 pub(crate) mod type_equations;
 
@@ -72,7 +71,6 @@ pub(crate) fn prepare(
 ) -> Result<Prepared, Vec<Diagnostic>> {
     prepare_statement_bodies(&mut syntax)?;
     builtin_type_names::validate(&syntax)?;
-    target_families::normalize(&mut syntax, sources.as_deref())?;
     let mut constant_selection = declaration_selection::ConstantSelection::with_shared_base(
         &syntax,
         sources,

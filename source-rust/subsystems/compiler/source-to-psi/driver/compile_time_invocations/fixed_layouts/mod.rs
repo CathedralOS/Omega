@@ -195,16 +195,7 @@ impl<'scope> Layouts<'scope> {
             let reached = written_storage.iter().filter(|(occurrence, _)| {
                 selection.contains(typed.refusal_declaration(occurrence.lexical_owner))
             });
-            let subject = checked_storage.iter().filter(|(occurrence, _)| {
-                let authored = typed
-                    .machine_declaration_for_lexical_scope(occurrence.lexical_owner)
-                    .and_then(|machine| {
-                        typed
-                            .machine_authored_target(machine)
-                            .or_else(|| typed.source_target_context(machine))
-                    });
-                authored.map_or(scope.checks_subject, |target| target == scope.target)
-            });
+            let subject = checked_storage.iter().filter(|_| scope.checks_subject);
             for (occurrence, storage) in reached.chain(subject) {
                 requests.push((
                     scope_index,

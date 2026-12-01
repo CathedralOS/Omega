@@ -9,7 +9,6 @@ use crate::deferred_bodies::DeferredResolvedFrontier;
 use crate::lowering::lowerer::Lowerer;
 use crate::lowering::mathematical::lower_mathematical_definitions;
 use crate::names::domain_attachments::resolve_machine_domain_homes;
-use crate::names::target_siblings::bind_sibling_calls;
 use crate::names::type_predicates::retain_operands;
 use crate::selections::conformance_blocks::route_conformance_requirement_calls;
 use crate::selections::conformance_blocks::route_named_implementation_calls;
@@ -240,7 +239,6 @@ pub(crate) fn finish_resolution(
     finish_resolved_tables(
         lowerer,
         &machines,
-        pure_body,
         headers_rewalked,
         first_signature_contract,
     )?;
@@ -318,7 +316,6 @@ impl SelectedMachines {
 pub(crate) fn finish_resolved_tables(
     lowerer: &mut Lowerer,
     machines: &[SymbolHandle],
-    pure_body: bool,
     headers_rewalked: bool,
     first_signature_contract: usize,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -334,19 +331,6 @@ pub(crate) fn finish_resolved_tables(
         headers_rewalked,
         first_signature_contract,
     );
-    if !pure_body {
-        crate::names::target_machine_families::bind(&mut lowerer.symbol_resolved_trees)?;
-    }
-    bind_sibling_calls(
-        &mut lowerer.symbol_resolved_trees,
-        machines,
-        headers_rewalked,
-    );
     crate::names::recursive_tail_calls::normalize(&mut lowerer.symbol_resolved_trees, machines);
-    if !pure_body {
-        crate::names::target_machine_families::prepare_premises(
-            &mut lowerer.symbol_resolved_trees,
-        )?;
-    }
     Ok(())
 }

@@ -159,29 +159,10 @@ impl<Owner: AsRef<crate::source_state::TypedTrees>> PreparedProviderInventory<Ow
 }
 
 pub fn provider_target_declarations(
-    typed: &crate::source_state::TypedTrees,
-    scope: source_provenance::DependencyScope,
+    _typed: &crate::source_state::TypedTrees,
+    _scope: source_provenance::DependencyScope,
 ) -> Vec<SelectedTargetMachineOrigin> {
-    typed
-        .machines()
-        .iter()
-        .filter(|machine| {
-            typed
-                .symbols
-                .symbol_is_in_dependency_scope(machine.symbol, scope)
-                && (scope == source_provenance::DependencyScope::Product
-                    || machine.target.is_none())
-        })
-        .filter_map(|machine| {
-            machine
-                .authored_target
-                .as_ref()
-                .map(|target| SelectedTargetMachineOrigin {
-                    machine: machine.symbol,
-                    target: target.as_str().to_owned(),
-                })
-        })
-        .collect()
+    Vec::new()
 }
 
 pub fn satisfaction_provider_declaration(
