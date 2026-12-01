@@ -1458,13 +1458,20 @@ impl TypedTrees {
         let lexical_path =
             if parent.is_valid() && self.symbols.get(parent).kind == symbols::SymbolKind::Machine {
                 let owner = self.machine_declaration_for_lexical_scope(parent)?;
+                let owner_identity = self.machine_callable_identity_text(owner)?;
+                let owner_digest = wire::digest_encoder::DomainDigestEncoder::content(
+                    b"omega.nested-machine-owner.v1\0",
+                    owner_identity.as_bytes(),
+                );
+                let owner_tag = format!(
+                    "{}#{}",
+                    owner.name,
+                    wire::digest_encoder::hex(&owner_digest)
+                );
                 compound(
                     CoordinateTag::NestedMachine,
                     [
-                        atom(
-                            CoordinateTag::Owner,
-                            &self.machine_callable_identity_text(owner)?,
-                        ),
+                        atom(CoordinateTag::Owner, &owner_tag),
                         atom(CoordinateTag::Name, machine.name.as_str()),
                     ],
                 )
