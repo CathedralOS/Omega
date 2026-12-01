@@ -915,6 +915,84 @@ impl<'program> Program<'program> {
                 "implementation has no complete exact trait application",
             )
         })?;
+        for parameter in typed.trait_type_parameters(schema) {
+            if parameter.kind != crate::source_state::data::TypeParameterKind::Implementation {
+                continue;
+            }
+            let mut bounds = schema
+                .conformance_bounds
+                .iter()
+                .filter(|bound| bound.binder == parameter.symbol);
+            let (Some(bound), None) = (bounds.next(), bounds.next()) else {
+                return Err(crate::read::unavailable(
+                    context,
+                    "implementation binder has no unique exact bound",
+                ));
+            };
+            if !bound.arguments.is_empty() || !bound.lifetime_arguments.is_empty() {
+                return Err(crate::read::unavailable(
+                    context,
+                    "applied implementation bound needs closed source preparation",
+                ));
+            }
+            let argument = application.parameter_argument(typed, parameter.symbol);
+            if !typed.type_reference_table.contains_type_reference(argument) {
+                return Err(crate::read::unavailable(
+                    context,
+                    "implementation argument is not closed in its source scope",
+                ));
+            }
+            let crate::source_state::types::TypeReferenceNode::Named { symbol, .. } =
+                typed.type_reference_table.type_reference(argument)
+            else {
+                return Err(crate::read::unavailable(
+                    context,
+                    "applied implementation argument needs closed source preparation",
+                ));
+            };
+            let Some(selected_impl) = typed.conformance_by_symbol(*symbol) else {
+                return Err(crate::read::unavailable(
+                    context,
+                    "implementation argument does not name an exact operation record",
+                ));
+            };
+            let conforms = AppliedTraitScope::from_conformance(typed, selected_impl)
+                .and_then(|scope| scope.declaring_scope(typed, bound.trait_symbol))
+                .is_some();
+            if !conforms {
+                let impl_name = typed.symbols.name(selected_impl.symbol);
+                let actual_trait = typed.symbols.name(selected_impl.trait_symbol);
+                let expected_trait = typed.symbols.name(bound.trait_symbol);
+                return Err(crate::reject(
+                    context,
+                    crate::SourceOrigin::of(
+                        typed
+                            .symbols
+                            .symbol_provenance_source_span(declaration.symbol)
+                            .unwrap_or_default(),
+                    ),
+                    format!(
+                        "`{impl_name}` implements `{actual_trait}<>`, which neither is nor inherits `{expected_trait}`"
+                    ),
+                ));
+            }
+            if !selected_impl.arguments.is_empty()
+                || !selected_impl.trait_lifetime_arguments.is_empty()
+                || !selected_impl.lifetime_parameters.is_empty()
+                || !typed.conformance_type_parameters(selected_impl).is_empty()
+            {
+                return Err(crate::read::unavailable(
+                    context,
+                    "generic implementation argument needs closed source preparation",
+                ));
+            }
+            if !self.conformance_declaration(context, selected_impl.symbol)? {
+                return Err(crate::read::unavailable(
+                    context,
+                    "implementation argument lost its implementation declaration",
+                ));
+            }
+        }
         let capture = selected
             .map(|(record, _)| {
                 let mut groups =
