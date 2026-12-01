@@ -704,6 +704,7 @@ mod tests {
             false,
             vec![],
             Ok(vec![]),
+            vec![],
         );
         let published = bare
             .clone()

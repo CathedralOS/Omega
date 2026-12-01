@@ -314,6 +314,7 @@ pub(crate) fn publish(
     }
     let scope = &elaboration.module.scalars.scalar_applications.proof_scope;
     let mut requests = Vec::with_capacity(source.requests.len());
+    let mut calling_relationship_spans = Vec::with_capacity(source.requests.len());
     let mut schemas = Vec::new();
     let mut entries = Vec::with_capacity(source.entries.len());
     let mut identities = std::mem::take(&mut elaboration.module.identities).into_builder();
@@ -394,8 +395,10 @@ pub(crate) fn publish(
                     signatures: Ok(instance.signatures.clone()),
                 });
             }
+            let declaration_id = identities.intern(&request.declaration);
+            calling_relationship_spans.push((declaration_id, request.span));
             requests.push(CallingPolicyRequest {
-                declaration: Ok(identities.intern(&request.declaration)),
+                declaration: Ok(declaration_id),
                 display_name: request.display_name.clone(),
                 instances: Ok(instances),
             });
@@ -487,6 +490,7 @@ pub(crate) fn publish(
     )?;
     elaboration.module.interfaces.calling_abi_signatures = declarations;
     elaboration.module.interfaces.calling_policy_requests = requests;
+    elaboration.calling_relationship_spans = calling_relationship_spans;
     elaboration.module.interfaces.service_schemas = terminal_psi::TerminalServiceSchema::join(
         &elaboration.module.interfaces.service_schemas,
         &schemas,

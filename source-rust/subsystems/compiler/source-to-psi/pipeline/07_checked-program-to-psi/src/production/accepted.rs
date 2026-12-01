@@ -66,6 +66,10 @@ pub struct PreparedTerminalPublication {
     module: checked_program::CheckedPublicationModule,
     selections: crate::source::selection_publication::PreparedSelections,
     provenance: psi_publication_records::TerminalMachineProvenance,
+    calling_locations: Vec<(
+        terminal_psi::TerminalIdentityIndex,
+        psi_publication_records::CallingRelationshipLocation,
+    )>,
     companions: crate::build::companions::BuildCompanions,
     source_records: Vec<crate::source_state::SourceRecordCorrespondence>,
 }
@@ -137,6 +141,7 @@ impl PreparedTerminalPublication {
             build_requests,
             build_filesystem,
             provenance,
+            calling_locations: self.calling_locations,
             source_records: self.source_records,
             source_selections: Some(Arc::new(source_selections)),
         })
@@ -425,11 +430,32 @@ impl AcceptedTerminalSource {
                 || crate::build::companions::produce(self, module.module()),
             )
             .map_err(|diagnostic| vec![diagnostic])?;
+        let mut calling_locations = Vec::new();
+        for &(declaration, span) in &elaboration.calling_relationship_spans {
+            if span == source_text::SourceSpan::default() {
+                continue;
+            }
+            if let Some(file) = self.source().symbols.source_file(span) {
+                let position = source_text::SourcePosition::of(&file.source, span.span.start);
+                let path = file
+                    .logical_filename()
+                    .unwrap_or_else(|_| file.path.to_string_lossy().into_owned());
+                calling_locations.push((
+                    declaration,
+                    psi_publication_records::CallingRelationshipLocation {
+                        path,
+                        line: position.line as u32,
+                        column: position.column as u32,
+                    },
+                ));
+            }
+        }
         Ok(PreparedTerminalPublication {
             kind: self.publication,
             module,
             selections,
             provenance,
+            calling_locations,
             companions,
             source_records: self.correspondence().records.clone(),
         })

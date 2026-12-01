@@ -1013,6 +1013,7 @@ pub(super) fn lower_program_with_parallel<'source>(
             boundary_owners: IdTable::default(),
             names: IdTable::default(),
             domain_sources: qualifications.domain_sources,
+            calling_relationship_spans: Vec::new(),
             machines: IdTable::default(),
             private_inputs: Vec::new(),
             local_results: local_summaries.map_or_else(Vec::new, |local| local.result_contracts),

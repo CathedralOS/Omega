@@ -103,6 +103,13 @@ pub fn plan_published_entry_calling_conventions(
         authority,
     )
     .map_err(refuse)?;
+    let refuse_calling = |reason: String| {
+        crate::calling_policy_plans::refuse_at_calling_declaration(
+            artifact,
+            contract.schema_declaration,
+            reason,
+        )
+    };
     let plans = SelectedProgramEntryCallingPlans::evaluate(
         &crate::calling_policy_plans::CallingProgram {
             artifact: std::sync::Arc::clone(artifact),
@@ -118,7 +125,7 @@ pub fn plan_published_entry_calling_conventions(
             admission,
         },
     )
-    .map_err(refuse)?;
+    .map_err(refuse_calling)?;
     let mut entry = selected.with_calling_plans(plans)?;
     entry.bind_physical_adapter(module, providers)?;
     Ok(entry)

@@ -13,7 +13,7 @@ mod plan_computation;
 mod policy_signature;
 mod selected_application;
 mod selected_policies;
-pub(crate) use selected_policies::SelectedPolicies;
+pub(crate) use selected_policies::{SelectedPolicies, refuse_at_calling_declaration};
 mod terminal_signature;
 mod values;
 

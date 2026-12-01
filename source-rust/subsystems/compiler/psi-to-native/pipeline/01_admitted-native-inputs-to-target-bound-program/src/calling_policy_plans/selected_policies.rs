@@ -15,6 +15,26 @@ fn refuse(reason: String) -> Vec<Diagnostic> {
     vec![Diagnostic::error(reason)]
 }
 
+pub(crate) fn refuse_at_calling_declaration(
+    artifact: &terminal_codec::CanonicalTerminalArtifact,
+    declaration: TerminalIdentityIndex,
+    reason: String,
+) -> Vec<Diagnostic> {
+    let mut diagnostic = Diagnostic::error(reason);
+    if let Some(location) = artifact
+        .publication_metadata()
+        .and_then(|metadata| metadata.calling_relationship_location(declaration))
+    {
+        diagnostic.resolved_location = Some(diagnostics::ResolvedSourceLocation {
+            package: None,
+            path: std::path::PathBuf::from(&location.path),
+            line: location.line,
+            column: location.column,
+        });
+    }
+    vec![diagnostic]
+}
+
 // A request with unavailable ownership is still a selected policy request.
 // Validate that roster before deciding whether a native binding has no policy.
 fn calling_policy_instances(
@@ -113,11 +133,13 @@ impl<'program, 'artifact> SelectedPolicies<'program, 'artifact> {
         }
         let (declaration, instance) = self.requests[index];
         let artifact = &self.calling.artifact;
+        let refuse_policy =
+            |reason: String| refuse_at_calling_declaration(artifact, declaration, reason);
         let requester = artifact
             .calling_declaration_owner(artifact.view().into(), declaration)
-            .map_err(refuse)?;
+            .map_err(refuse_policy)?;
         let providers = psi_provider_selections::admit_provider_installation(artifact.view(), &[])
-            .map_err(|error| refuse(format!("{error:?}")))?;
+            .map_err(|error| refuse_policy(format!("{error:?}")))?;
         let analysis = self
             .analysis
             .get_or_insert_with(|| self.terminal.callable_analysis(Some(&providers)));
@@ -127,16 +149,16 @@ impl<'program, 'artifact> SelectedPolicies<'program, 'artifact> {
             *instance
                 .policy_declaration
                 .as_ref()
-                .map_err(|reason| refuse(reason.clone()))?,
+                .map_err(|reason| refuse_policy(reason.clone()))?,
             providers,
             requester,
             self.authority,
         )
-        .map_err(refuse)?;
+        .map_err(refuse_policy)?;
         let application = self
             .calling
             .evaluate(analysis, instance, self.profile, signature, &[], admission)
-            .map_err(refuse)?;
+            .map_err(refuse_policy)?;
         self.evaluated
             .insert((index, signature), application.clone());
         Ok(application)

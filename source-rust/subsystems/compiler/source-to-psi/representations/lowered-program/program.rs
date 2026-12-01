@@ -255,6 +255,10 @@ pub struct Elaboration {
     pub names: IdTable<MachineId, MachineNames>,
     /// The authored application which each semantic domain lowers.
     pub domain_sources: IdTable<DomainSemanticId, DomainSource>,
+    /// Source span of the `Calling<Policy>` relationship for each published
+    /// calling-policy request declaration.
+    pub calling_relationship_spans:
+        Vec<(terminal_psi::TerminalIdentityIndex, source_text::SourceSpan)>,
     /// The typed-tree machine each `MachineId` elaborates. The first entry
     /// is 1.
     pub machines: IdTable<MachineId, SymbolHandle>,

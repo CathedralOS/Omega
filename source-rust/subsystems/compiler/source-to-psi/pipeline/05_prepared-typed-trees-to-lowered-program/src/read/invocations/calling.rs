@@ -82,6 +82,7 @@ pub(crate) struct SourceProgramEntryContract {
 pub(crate) struct SourceCallingRequest {
     pub(crate) declaration: String,
     pub(crate) display_name: String,
+    pub(crate) span: source_text::SourceSpan,
     pub(crate) instances: Vec<SourceCallingInstance>,
 }
 
@@ -577,6 +578,7 @@ impl Program<'_> {
                 None => prepared.requests.push(SourceCallingRequest {
                     declaration,
                     display_name: request.name.clone(),
+                    span: request.span,
                     instances: vec![new_instance],
                 }),
             }
