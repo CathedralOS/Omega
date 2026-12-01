@@ -355,29 +355,38 @@ impl CheckedPackageDeclarations {
         for choice in &roster.normalization.providers {
             if matches!(&choice.use_as, lowered_source_publication::provider_selections::ProviderUse::Selection { target: selected, .. } if selected == target)
             {
-                let schema = choice.schema.scope(source).ok_or_else(|| {
-                    vec![
-                        Diagnostic::error("checked provider selection lost its source schema")
-                            .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
-                    ]
-                })?;
-                let slot_application = if !schema.declaration.type_parameters.is_empty()
-                    || !schema.declaration.lifetime_parameters.is_empty()
-                {
-                    let identity = schema
-                        .portable_application_identity(source)
-                        .and_then(|identity| source.type_identity_text(identity))
-                        .ok_or_else(|| {
+                let (slot, slot_application) = match &choice.schema {
+                    lowered_source_publication::provider_selections::ProviderSchemaInput::BoundaryTrait(env) => {
+                        let schema = env.scope(source).ok_or_else(|| {
                             vec![
-                                Diagnostic::error(
-                                    "checked provider selection lost its service application identity",
-                                )
-                                .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+                                Diagnostic::error("checked provider selection lost its source schema")
+                                    .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
                             ]
                         })?;
-                    Some(identity)
-                } else {
-                    None
+                        let slot_application = if !schema.declaration.type_parameters.is_empty()
+                            || !schema.declaration.lifetime_parameters.is_empty()
+                        {
+                            let identity = schema
+                                .portable_application_identity(source)
+                                .and_then(|identity| source.type_identity_text(identity))
+                                .ok_or_else(|| {
+                                    vec![
+                                        Diagnostic::error(
+                                            "checked provider selection lost its service application identity",
+                                        )
+                                        .with_refusal_kind(DriverRefusalKind::ProviderSelectionInvalid),
+                                    ]
+                                })?;
+                            Some(identity)
+                        } else {
+                            None
+                        };
+                        (schema.declaration.symbol, slot_application)
+                    }
+                    lowered_source_publication::provider_selections::ProviderSchemaInput::BoundaryOperator(slot)
+                    | lowered_source_publication::provider_selections::ProviderSchemaInput::BoundaryRequirement(slot) => {
+                        (*slot, None)
+                    }
                 };
                 let provider_application =
                     choice
@@ -394,7 +403,7 @@ impl CheckedPackageDeclarations {
                         .transpose()?
                         .flatten();
                 declarations.push(SuppliedProviderDeclaration {
-                    slot: schema.declaration.symbol,
+                    slot,
                     slot_application,
                     provider: choice.provider,
                     provider_application,

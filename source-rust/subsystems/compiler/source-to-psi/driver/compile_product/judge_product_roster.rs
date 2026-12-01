@@ -234,11 +234,16 @@ pub(super) fn prepare_roster(
     roster.selected.extend(declaration_roots);
     for export in &pass.exported_providers {
         let record = crate::compile_product::provider_choices::prepare_export(program, export)?;
-        crate::compile_product::provider_choices::include_calling_application(
-            program,
-            &record.schema,
-            &mut calling_applications,
-        )?;
+        if let lowered_source_publication::provider_selections::ProviderSchemaInput::BoundaryTrait(
+            schema,
+        ) = &record.schema
+        {
+            crate::compile_product::provider_choices::include_calling_application(
+                program,
+                schema,
+                &mut calling_applications,
+            )?;
+        }
         if record.provider_application.is_none() && !roster.selected.contains(&record.provider) {
             roster.selected.push(record.provider);
         }
