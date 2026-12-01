@@ -217,15 +217,32 @@ pub(super) fn serve(
             ));
         }
     }
-    match specialize_application(
+    let allow_runtime_values = !matches!(site, Site::MachineValue(_));
+    match specialize_application_with_mode(
         program,
         callee,
         &parameters,
         applied.application,
         &mut arguments,
         generated,
+        allow_runtime_values,
     )? {
-        Some((machine, state)) => site.enter(program, if names_state { state } else { machine }),
+        Some((machine, state)) => {
+            let runtime_subjects = program
+                .expression_table
+                .static_machine_application_bindings(applied.application)
+                .iter()
+                .filter_map(|binding| match binding.value {
+                    StaticMachineBindingValue::RuntimeValue { subject, .. } => Some(subject),
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            site.enter_with_runtime_arguments(
+                program,
+                if names_state { state } else { machine },
+                &runtime_subjects,
+            );
+        }
         None => {
             if let Some(call) = site.static_fields_mut(program) {
                 *call.arguments = arguments.into_boxed_slice();
@@ -245,6 +262,26 @@ pub(super) fn specialize_application(
     application: StaticMachineApplicationHandle,
     arguments: &mut [StaticMachineArgument],
     generated: &mut GeneratedMachines,
+) -> Served<Option<(SymbolHandle, SymbolHandle)>> {
+    specialize_application_with_mode(
+        program,
+        callee,
+        parameters,
+        application,
+        arguments,
+        generated,
+        false,
+    )
+}
+
+fn specialize_application_with_mode(
+    program: &mut TypedTrees,
+    callee: SymbolHandle,
+    parameters: &[crate::source_state::data::TypeParameter],
+    application: StaticMachineApplicationHandle,
+    arguments: &mut [StaticMachineArgument],
+    generated: &mut GeneratedMachines,
+    allow_runtime_values: bool,
 ) -> Served<Option<(SymbolHandle, SymbolHandle)>> {
     let mut open_callback = false;
     for (parameter, argument) in parameters.iter().zip(arguments.iter_mut()) {
@@ -281,6 +318,18 @@ pub(super) fn specialize_application(
         }
         let operand =
             Operand::read_after(program, parameter, argument, supplying_owner, &operands)?;
+        if !allow_runtime_values
+            && matches!(
+                operand.value,
+                StaticMachineBindingValue::RuntimeValue { .. }
+            )
+        {
+            return Err(Stop::Rejected(format!(
+                "runtime value `{}` cannot be bound to `{}` in a static-only application",
+                program.symbols.name(argument.symbol),
+                program.symbols.name(parameter.symbol),
+            )));
+        }
         operands.push(operand);
     }
     Operand::require_nominal_callbacks(program, parameters, &operands, supplying_owner)?;
@@ -731,8 +780,15 @@ fn enter_generated(
         row.binding_application,
         arguments,
     )?;
+    let runtime_subjects = operands
+        .iter()
+        .filter_map(|operand| match operand.value {
+            StaticMachineBindingValue::RuntimeValue { subject, .. } => Some(subject),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     bind(program, applied.application, &operands)?;
-    site.enter(program, applied.target);
+    site.enter_with_runtime_arguments(program, applied.target, &runtime_subjects);
     Ok(())
 }
 

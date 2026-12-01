@@ -155,6 +155,81 @@ impl Site {
             *call.arguments = Box::new([]);
         }
     }
+
+    /// Enter a specialized machine whose runtime-value generic binders were
+    /// promoted to leading ordinary parameters, prepending each runtime subject
+    /// to the call's argument list.
+    pub(super) fn enter_with_runtime_arguments(
+        self,
+        program: &mut TypedTrees,
+        target: SymbolHandle,
+        runtime_subjects: &[SymbolHandle],
+    ) {
+        if runtime_subjects.is_empty() {
+            self.enter(program, target);
+            return;
+        }
+        let mut prefix = Vec::with_capacity(runtime_subjects.len());
+        for &subject in runtime_subjects {
+            let name =
+                crate::source_state::name::Identifier::generated(program.symbols.name(subject));
+            let mut members = arena::HandleSpan::empty();
+            program
+                .expression_table
+                .push_name_path_member(&mut members, name);
+            let mut member_symbols = arena::HandleSpan::empty();
+            program
+                .expression_table
+                .push_name_path_member_symbol(&mut member_symbols, subject);
+            let expression = program.expression_table.insert(ExpressionNode::Name(
+                crate::source_state::expression::TableNamePath::new(
+                    members,
+                    member_symbols,
+                    subject,
+                    subject,
+                ),
+            ));
+            prefix.push(expression);
+        }
+        match self {
+            Self::Expression(handle) => {
+                let existing = match program.expression_table.expression(handle) {
+                    ExpressionNode::Call(call) => program
+                        .expression_table
+                        .expression_handles(call.arguments)
+                        .to_vec(),
+                    _ => return,
+                };
+                let arguments = program
+                    .expression_table
+                    .insert_expression_handles(prefix.into_iter().chain(existing));
+                if let ExpressionNode::Call(call) = program.expression_table.expression_mut(handle)
+                {
+                    call.target_symbol = target;
+                    call.machine_arguments = Box::new([]);
+                    call.arguments = arguments;
+                }
+            }
+            Self::Statement(handle) => {
+                let existing = match program.statement_table.statement(handle) {
+                    StatementNode::Call(call) => program
+                        .statement_table
+                        .expression_handles(call.arguments)
+                        .to_vec(),
+                    _ => return,
+                };
+                let arguments = program
+                    .statement_table
+                    .insert_expression_handles(prefix.into_iter().chain(existing));
+                if let StatementNode::Call(call) = program.statement_table.statement_mut(handle) {
+                    call.target_symbol = target;
+                    call.machine_arguments = Box::new([]);
+                    call.arguments = arguments;
+                }
+            }
+            Self::MachineValue(_) => self.enter(program, target),
+        }
+    }
 }
 
 pub(super) struct StaticCallFields<'a> {
