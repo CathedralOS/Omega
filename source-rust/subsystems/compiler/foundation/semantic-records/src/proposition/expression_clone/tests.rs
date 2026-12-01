@@ -29,10 +29,11 @@ fn leaf_terms_and_their_parents_clone_to_equal_terms() {
         left: Box::new(value(1)),
         right: Box::new(leaves[1].clone()),
     };
-    let ScalarTerm::ExactIntegerSubtract { left, right, .. } = difference.clone() else {
+    let cloned = difference.clone();
+    let ScalarTerm::ExactIntegerSubtract { left, right, .. } = &cloned else {
         panic!("expected subtraction")
     };
-    assert_eq!((*left, *right), (value(1), leaves[1].clone()));
+    assert_eq!((left.as_ref(), right.as_ref()), (&value(1), &leaves[1]));
 }
 
 #[test]

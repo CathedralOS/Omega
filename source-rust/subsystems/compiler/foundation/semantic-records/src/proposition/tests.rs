@@ -66,17 +66,19 @@ fn predicate_exchange_retains_other_logical_structure() {
 #[test]
 fn predicate_exchange_preserves_symmetric_equality_and_subject_identity() {
     let (zero, _) = predicate_exchange_alternatives();
-    let Proposition::Equal(subject, literal) = zero.clone() else {
+    let Proposition::Equal(subject, literal) = &zero else {
         panic!("equality");
     };
-    let reversed = Proposition::Equal(literal.clone(), subject);
+    let reversed = Proposition::Equal(literal.clone(), subject.clone());
     assert!(zero.same_commutative_predicate(&reversed));
     let integer = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8");
     let foreign_subject = ScalarTerm::value(
         ValueId::new(2).expect("other subject"),
         ScalarType::Integer(integer),
     );
-    assert!(!zero.same_commutative_predicate(&Proposition::Equal(foreign_subject, literal)));
+    assert!(
+        !zero.same_commutative_predicate(&Proposition::Equal(foreign_subject, literal.clone()))
+    );
 }
 
 #[test]

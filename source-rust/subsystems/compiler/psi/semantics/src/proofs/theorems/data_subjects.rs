@@ -593,9 +593,11 @@ mod tests {
             }]
         );
         assert_eq!(flat.requires, [is_one(1)]);
-        let ScalarTerm::IntegerField { path, .. } = payload(1) else {
+        let mut payload_term = payload(1);
+        let ScalarTerm::IntegerField { path, .. } = &mut payload_term else {
             unreachable!()
         };
+        let path = std::mem::take(path);
         assert_eq!(
             flat.ensures,
             [Proposition::Equal(

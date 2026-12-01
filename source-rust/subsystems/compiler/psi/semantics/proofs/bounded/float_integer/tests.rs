@@ -165,11 +165,11 @@ fn boundary_guards_check_the_observed_float_conversion_result() {
     assert_eq!(evaluate(&graph(input, 68, true)), Some(true));
     assert_eq!(evaluate(&graph(input, 69, true)), Some(false));
 
-    let Proposition::FloatIntegerConversion(mut conversion) = graph(input, 0, true) else {
+    let mut clause = graph(input, 0, true);
+    let Proposition::FloatIntegerConversion(conversion) = &mut clause else {
         unreachable!()
     };
     conversion.source = scalar(1, IeeeFloatFormat::Binary64);
-    let clause = Proposition::FloatIntegerConversion(conversion);
     assert_eq!(evaluate(&clause), None);
     assert_eq!(
         closed_guard_with_float_meanings(&clause, &mut ClosedIntegerEvaluator::default(), &|_| {

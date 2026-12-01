@@ -492,6 +492,82 @@ impl<'program, 'target> ExpressionTableLowerer<'program, 'target> {
         if !expression.is_valid() {
             return Ok(typed::expression::ExpressionHandle::invalid());
         }
+        if matches!(
+            self.source.expression(expression),
+            resolved::expression::ExpressionNode::Binary(_)
+                | resolved::expression::ExpressionNode::Unary(_)
+        ) {
+            self.prelower_expression_chain(expression)?;
+        }
+        self.lower_single(expression)
+    }
+
+    fn prelower_expression_chain(
+        &mut self,
+        root: resolved::expression::ExpressionHandle,
+    ) -> Result<(), Diagnostic> {
+        let saved_fact_position = self.fact_position;
+        let mut work = vec![(root, saved_fact_position, false)];
+        let result = (|| {
+            while let Some((expr, fp, expanded)) = work.pop() {
+                if !expr.is_valid()
+                    || self
+                        .lowered_expressions
+                        .iter()
+                        .any(|(source, fact_pos, _)| *source == expr && *fact_pos == fp)
+                {
+                    continue;
+                }
+                if !expanded {
+                    match self.source.expression(expr) {
+                        resolved::expression::ExpressionNode::Binary(binary) => {
+                            let child_fp = if matches!(
+                                binary.operator,
+                                resolved::expression::BinaryOperator::And
+                                    | resolved::expression::BinaryOperator::Or
+                                    | resolved::expression::BinaryOperator::Equal
+                                    | resolved::expression::BinaryOperator::NotEqual
+                            ) {
+                                fp
+                            } else {
+                                false
+                            };
+                            work.push((expr, fp, true));
+                            work.push((binary.right, child_fp, false));
+                            work.push((binary.left, child_fp, false));
+                            continue;
+                        }
+                        resolved::expression::ExpressionNode::Unary(unary) => {
+                            let child_fp = if unary.operator
+                                == resolved::expression::UnaryOperator::LogicalNot
+                            {
+                                fp
+                            } else {
+                                false
+                            };
+                            work.push((expr, fp, true));
+                            work.push((unary.operand, child_fp, false));
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                self.fact_position = fp;
+                self.lower_single(expr)?;
+            }
+            Ok(())
+        })();
+        self.fact_position = saved_fact_position;
+        result
+    }
+
+    fn lower_single(
+        &mut self,
+        expression: resolved::expression::ExpressionHandle,
+    ) -> Result<typed::expression::ExpressionHandle, Diagnostic> {
+        if !expression.is_valid() {
+            return Ok(typed::expression::ExpressionHandle::invalid());
+        }
         if let Some((_, _, lowered)) =
             self.lowered_expressions
                 .iter()

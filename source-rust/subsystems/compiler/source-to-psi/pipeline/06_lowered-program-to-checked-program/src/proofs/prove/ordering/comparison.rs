@@ -722,11 +722,12 @@ impl<'a> Prover<'a> {
         let embedded_nonneg =
             Proposition::IntegerMathLessOrEqual(zero_math.clone(), offset_math.clone());
         let goal = Proposition::LessOrEqual(smaller.clone(), larger.clone());
-        let Some(Proposition::IntegerMathLessOrEqual(smaller_math, larger_math)) =
-            lift_exact_integer_order(&goal)
-        else {
+        let lifted = lift_exact_integer_order(&goal);
+        let Some(Proposition::IntegerMathLessOrEqual(smaller_math, larger_math)) = &lifted else {
             return None;
         };
+        let smaller_math = smaller_math.clone();
+        let larger_math = larger_math.clone();
         let zero_refl = self.reflexive(Proposition::Equal(zero.clone(), zero.clone()))?;
         let math_nonneg = node(
             embedded_nonneg,

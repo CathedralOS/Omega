@@ -167,16 +167,20 @@ pub fn float_integer_failure_condition(
 ) -> Result<crate::Proposition, &'static str> {
     use crate::{IeeeFloatComparisonKind as Kind, Proposition};
     let mut failures = Vec::new();
-    for condition in float_integer_preconditions(source, target)? {
+    for mut condition in float_integer_preconditions(source, target)? {
         let Proposition::ScalarIeeeFloatComparison {
             kind,
             format,
             left,
             right,
-        } = condition
+        } = &mut condition
         else {
             return Err("integer conversion has a noncanonical normal condition");
         };
+        let kind = *kind;
+        let format = *format;
+        let left = std::mem::replace(left, ScalarTerm::Boolean(false));
+        let right = std::mem::replace(right, ScalarTerm::Boolean(false));
         let (kind, left, right) = match kind {
             Kind::Equal => (Kind::NotEqual, left, right),
             Kind::LessThan => (Kind::LessOrEqual, right, left),

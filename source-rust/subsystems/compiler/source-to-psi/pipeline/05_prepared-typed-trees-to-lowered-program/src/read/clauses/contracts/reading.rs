@@ -330,12 +330,12 @@ impl Program<'_> {
         let read = (|| {
             let mut disjuncts = Vec::new();
             for &operand in operands {
-                let clause = self.clause(id, scope, operand)?;
+                let mut clause = self.clause(id, scope, operand)?;
                 // Only a false left operand reaches the next alternative.
                 self.enclosing_requires.push(negated(clause.clone()));
-                match clause {
-                    Proposition::Disjunction(inner) => disjuncts.extend(inner),
-                    other => disjuncts.push(other),
+                match &mut clause {
+                    Proposition::Disjunction(inner) => disjuncts.extend(std::mem::take(inner)),
+                    _ => disjuncts.push(clause),
                 }
             }
             canonical::disjunction(disjuncts, id)
@@ -793,17 +793,19 @@ impl Program<'_> {
                 // taken from the left, as from an earlier `requires` clause.
                 // The left side is read first and never relies on the right.
                 let mut conjuncts = Vec::new();
-                match self.clause(id, scope, binary.left)? {
-                    Proposition::Conjunction(inner) => conjuncts.extend(inner),
-                    other => conjuncts.push(other),
+                let mut left = self.clause(id, scope, binary.left)?;
+                match &mut left {
+                    Proposition::Conjunction(inner) => conjuncts.extend(std::mem::take(inner)),
+                    _ => conjuncts.push(left),
                 }
                 let saved = self.enclosing_requires.len();
                 self.enclosing_requires.extend(conjuncts.iter().cloned());
                 let right = self.clause(id, scope, binary.right);
                 self.enclosing_requires.truncate(saved);
-                match right? {
-                    Proposition::Conjunction(inner) => conjuncts.extend(inner),
-                    other => conjuncts.push(other),
+                let mut right = right?;
+                match &mut right {
+                    Proposition::Conjunction(inner) => conjuncts.extend(std::mem::take(inner)),
+                    _ => conjuncts.push(right),
                 }
                 // A data clause is published with its type, so it takes the
                 // canonical order too. A conjunct that tests the case still

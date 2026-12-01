@@ -4,28 +4,23 @@
     Parsing and native completion used to choose their own workers: parsing
     kept a process-global Rayon pool sized to every logical core, and native
     completion spawned up to four more threads of its own. Neither knew about
-    the other, so an invocation's active workers and 256 MiB stack
-    reservations were bounded only per stage. `ExecutionBudget` is the single
-    owner of those workers. The CLI creates one and runs the invocation inside
-    it; every stage that wants parallelism asks the budget it is already
-    running on, so nested work (a native job that parses) reuses the same
-    workers through Rayon work stealing instead of starting another pool.
+    the other, so an invocation's active workers were bounded only per stage.
+    `ExecutionBudget` is the single owner of those workers. The CLI creates one
+    and runs the invocation inside it; every stage that wants parallelism asks
+    the budget it is already running on, so nested work (a native job that
+    parses) reuses the same workers through Rayon work stealing instead of
+    starting another pool. Workers use ordinary operating-system thread stacks.
 
     Source and native compilation share the invocation's worker budget.
 */
 
 #![forbid(unsafe_code)]
 
-/// Stack size of every budget worker. Recursive syntax, type and proof walks
-/// still need deep stacks until they move onto flat tables
-/// (`PIPELINE-ARCHITECTURE-ENFORCEMENT`).
-pub const WORKER_STACK_SIZE: usize = 256 * 1024 * 1024;
-
 thread_local! {
     static ON_BUDGET_WORKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The invocation's fixed set of large-stack workers.
+/// The invocation's fixed set of compiler workers.
 pub struct ExecutionBudget {
     pool: rayon::ThreadPool,
 }
@@ -45,7 +40,6 @@ impl ExecutionBudget {
     fn build(builder: rayon::ThreadPoolBuilder) -> Result<Self, rayon::ThreadPoolBuildError> {
         builder
             .thread_name(|index| format!("omega-worker-{index}"))
-            .stack_size(WORKER_STACK_SIZE)
             .start_handler(|_| ON_BUDGET_WORKER.set(true))
             .build()
             .map(|pool| Self { pool })
@@ -80,7 +74,7 @@ pub fn current_workers() -> usize {
 ///
 /// On a budget worker this runs inline. Elsewhere it runs on a temporary
 /// single-worker budget, so parallel iterators inside never reach Rayon's
-/// global pool, whose threads have small stacks and ignore the invocation.
+/// global pool, which ignores the invocation's worker bound.
 pub fn within_budget<Output: Send>(operation: impl FnOnce() -> Output + Send) -> Output {
     if on_budget_worker() {
         return operation();
@@ -127,7 +121,7 @@ mod tests {
     }
 
     #[test]
-    fn work_outside_a_budget_runs_on_one_large_stack_worker() {
+    fn work_outside_a_budget_runs_on_one_budget_worker() {
         assert!(!on_budget_worker());
         assert_eq!(current_workers(), 1);
         let (on_worker, workers) = within_budget(|| (on_budget_worker(), current_workers()));

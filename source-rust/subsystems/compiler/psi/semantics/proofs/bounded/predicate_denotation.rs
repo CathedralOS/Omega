@@ -321,7 +321,7 @@ fn normalize(
             premise,
             conclusion,
         } => {
-            let premise = normalize(premise, budget, depth + 1)?;
+            let mut premise = normalize(premise, budget, depth + 1)?;
             let conclusion = normalize(conclusion, budget, depth + 1)?;
             // IEEE comparison kinds include their exact logical complements.
             // Keep that predicate as the canonical leaf, including for NaN;
@@ -332,13 +332,13 @@ fn normalize(
                     format,
                     left,
                     right,
-                } = premise
+                } = &mut premise
             {
                 Ok(Proposition::ScalarIeeeFloatComparison {
                     kind: kind.negated(),
-                    format,
-                    left,
-                    right,
+                    format: *format,
+                    left: std::mem::replace(left, ScalarTerm::Boolean(false)),
+                    right: std::mem::replace(right, ScalarTerm::Boolean(false)),
                 })
             } else {
                 Ok(Proposition::Implication {
@@ -511,14 +511,18 @@ fn equality(left: ScalarTerm, right: ScalarTerm) -> Proposition {
 
 fn connective(children: Vec<Proposition>, conjunction: bool) -> Proposition {
     let mut flattened = Vec::new();
-    for child in children {
-        match child {
+    for mut child in children {
+        match &mut child {
             Proposition::Falsehood if conjunction => return Proposition::Falsehood,
             Proposition::Truth if !conjunction => return Proposition::Truth,
             Proposition::Truth | Proposition::Falsehood => {}
-            Proposition::Conjunction(children) if conjunction => flattened.extend(children),
-            Proposition::Disjunction(children) if !conjunction => flattened.extend(children),
-            other => flattened.push(other),
+            Proposition::Conjunction(children) if conjunction => {
+                flattened.extend(std::mem::take(children));
+            }
+            Proposition::Disjunction(children) if !conjunction => {
+                flattened.extend(std::mem::take(children));
+            }
+            _ => flattened.push(child),
         }
     }
     flattened.sort_unstable();

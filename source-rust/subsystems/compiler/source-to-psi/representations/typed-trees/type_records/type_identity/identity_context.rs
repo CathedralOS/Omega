@@ -1047,229 +1047,265 @@ pub(crate) fn normalize_type_reference(
 /// The identity of a type under `context`. A compound type is composed
 /// from its children's identities, so a type whose structure the program
 /// has already met finds its identity without spelling its text again.
+enum PendingIdentityFrame {
+    Reference {
+        form: TypeForm,
+        region: Option<String>,
+    },
+    FixedArray {
+        length: String,
+    },
+    Slice,
+}
+
 pub(crate) fn normalize_type_identity(
+    program: &TypedTrees,
+    mut type_reference: TypeReferenceHandle,
+    context: &TypeIdentityContext<'_>,
+) -> TypeIdentityId {
+    let mut frames = Vec::new();
+    let mut owned_context: Option<TypeIdentityContext<'_>> = None;
+    let mut id = loop {
+        let active = owned_context.as_ref().unwrap_or(context);
+        if let Some(encountered) = active.encountered_regions {
+            let has_regions = match program.type_reference_table.type_reference(type_reference) {
+                TypeReferenceNode::Reference { .. } => true,
+                TypeReferenceNode::Generic {
+                    base_symbol,
+                    lifetime_arguments,
+                    ..
+                } => {
+                    !lifetime_arguments.is_empty()
+                        || program
+                            .data_definition_by_symbol(*base_symbol)
+                            .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
+                        || program
+                            .trait_definition_by_symbol(*base_symbol)
+                            .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
+                }
+                TypeReferenceNode::Named { symbol, .. } => {
+                    program
+                        .data_definition_by_symbol(*symbol)
+                        .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
+                        || program
+                            .trait_definition_by_symbol(*symbol)
+                            .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
+                }
+                _ => false,
+            };
+            if has_regions {
+                encountered.set(true);
+            }
+        }
+        owned_context = Some(active.enter_type_operand(program, type_reference));
+        let context = owned_context.as_ref().expect("scoped context");
+        if let TypeReferenceNode::Named { symbol, .. } =
+            program.type_reference_table.type_reference(type_reference)
+            && let Some((argument, outer)) = context.applied_argument(*symbol)
+        {
+            break text_identity(
+                program,
+                substitution::index_argument(program, argument, &outer),
+            );
+        }
+        if let TypeReferenceNode::Named { symbol, .. } =
+            program.type_reference_table.type_reference(type_reference)
+            && let Some((
+                _,
+                super::IndexIdentityArgument::TypeReference(reference)
+                | super::IndexIdentityArgument::TypeArgument(reference),
+            )) = context
+                .index_substitutions
+                .iter()
+                .find(|(binder, _)| binder == symbol)
+        {
+            type_reference = *reference;
+            owned_context
+                .as_mut()
+                .expect("scoped context")
+                .index_substitutions = &[];
+            continue;
+        }
+        if let TypeReferenceNode::Named { symbol, .. } =
+            program.type_reference_table.type_reference(type_reference)
+            && let Some(generic_instance) = program
+                .data_definition_by_symbol(*symbol)
+                .and_then(|definition| definition.generic_instance)
+            && generic_instance != type_reference
+        {
+            type_reference = generic_instance;
+            continue;
+        }
+        if let TypeReferenceNode::Named { symbol, .. } =
+            program.type_reference_table.type_reference(type_reference)
+            && let Some((ordinal, (_, replacement))) = context
+                .substitutions
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, (candidate, _))| candidate == symbol)
+            && *replacement != type_reference
+        {
+            let replacement_context = context.replacement_context_at(ordinal);
+            // The actual type's omitted regions are universally arbitrary, but
+            // fixed across every use of this binding, including the result.
+            // They establish no storage or loan; owned named regions retain
+            // their original declaration instead of entering this local scope.
+            let argument_elision = SignatureElision::inputs(0);
+            let replacement_context = if context.require_owned_substitution_regions {
+                let owner = program
+                    .type_reference_table
+                    .operand_lifetime_owner(*replacement);
+                TypeIdentityContext {
+                    application_owner: owner,
+                    application_argument_owner: owner,
+                    application_scopes: &[],
+                    signature_elision: Some(&argument_elision),
+                    signature_argument: Some(ordinal),
+                    ..replacement_context
+                }
+            } else {
+                replacement_context
+            };
+            break normalize_type_identity(program, *replacement, &replacement_context);
+        }
+        match program.type_reference_table.type_reference(type_reference) {
+            TypeReferenceNode::Reference {
+                referee,
+                access,
+                lifetime,
+            } => {
+                // Reserve the outer reference binder before its referent.
+                let region = context
+                    .invalid_application
+                    .filter(|_| !context.declared_carrier && !context.callable_operand_shape)
+                    .filter(|_| {
+                        context.active_callable_signatures.is_empty()
+                            || lifetime.is_some()
+                            || !program
+                                .type_reference_table
+                                .operand_lifetimes(type_reference)
+                                .is_empty()
+                    })
+                    .map(|_| {
+                        lifetime.as_ref().map_or_else(
+                            || {
+                                if let Some(elision) = context.signature_elision {
+                                    if let Some(ordinal) = elision.region() {
+                                        return context
+                                            .encode_elided_signature_region(program, ordinal);
+                                    }
+                                } else if let Some(region) = program
+                                    .type_reference_table
+                                    .operand_lifetimes(type_reference)
+                                    .first()
+                                {
+                                    return context.resolved_lifetime(program, *region);
+                                }
+                                if context.qualification
+                                    == TypeIdentityQualification::PackageQualified
+                                    && let Some(elided) = context.encountered_elided_regions
+                                {
+                                    elided.set(true);
+                                }
+                                bare(RegionForm::Elided)
+                            },
+                            |lifetime| {
+                                context.lifetime_slot(
+                                    program,
+                                    lifetime,
+                                    program
+                                        .type_reference_table
+                                        .operand_lifetimes(type_reference)
+                                        .first()
+                                        .copied(),
+                                )
+                            },
+                        )
+                    });
+                let form = match access {
+                    language_core::ReferenceAccess::Shared => TypeForm::Reference,
+                    language_core::ReferenceAccess::Mutable => TypeForm::MutableReference,
+                    language_core::ReferenceAccess::WriteOnly => TypeForm::WriteOnlyReference,
+                };
+                frames.push(PendingIdentityFrame::Reference { form, region });
+                type_reference = *referee;
+                continue;
+            }
+            TypeReferenceNode::Constrained {
+                base_type,
+                constraints,
+            } => {
+                if context.declared_carrier || context.erase_constraints {
+                    type_reference = *base_type;
+                    continue;
+                }
+                let (base, mut all_constraints) =
+                    normalize_constrained_base(program, *base_type, context);
+                all_constraints.extend(normalized_constraints(program, *constraints, context));
+                all_constraints.sort();
+                all_constraints.dedup();
+                break Composite::new(
+                    TypeForm::Constrained,
+                    std::iter::once(base)
+                        .chain(
+                            all_constraints
+                                .into_iter()
+                                .map(NormalizedConstraint::encode),
+                        )
+                        .map(IdentityPart::Text),
+                )
+                .intern(program);
+            }
+            TypeReferenceNode::FixedArray {
+                element_type,
+                length,
+            } => {
+                let length = normalize_array_length(program, type_reference, length, context);
+                frames.push(PendingIdentityFrame::FixedArray { length });
+                type_reference = *element_type;
+                continue;
+            }
+            TypeReferenceNode::Slice { element_type } => {
+                frames.push(PendingIdentityFrame::Slice);
+                type_reference = *element_type;
+                continue;
+            }
+            _ => break normalize_type_identity_other(program, type_reference, context),
+        }
+    };
+    while let Some(frame) = frames.pop() {
+        id = match frame {
+            PendingIdentityFrame::Reference { form, region } => Composite::new(
+                form,
+                std::iter::once(IdentityPart::Identity(id)).chain(region.map(IdentityPart::Text)),
+            )
+            .intern(program),
+            PendingIdentityFrame::FixedArray { length } => Composite::new(
+                TypeForm::Array,
+                [IdentityPart::Identity(id), IdentityPart::Text(length)],
+            )
+            .intern(program),
+            PendingIdentityFrame::Slice => {
+                Composite::new(TypeForm::Slice, [IdentityPart::Identity(id)]).intern(program)
+            }
+        };
+    }
+    id
+}
+
+fn normalize_type_identity_other(
     program: &TypedTrees,
     type_reference: TypeReferenceHandle,
     context: &TypeIdentityContext<'_>,
 ) -> TypeIdentityId {
-    if let Some(encountered) = context.encountered_regions {
-        let has_regions = match program.type_reference_table.type_reference(type_reference) {
-            TypeReferenceNode::Reference { .. } => true,
-            TypeReferenceNode::Generic {
-                base_symbol,
-                lifetime_arguments,
-                ..
-            } => {
-                !lifetime_arguments.is_empty()
-                    || program
-                        .data_definition_by_symbol(*base_symbol)
-                        .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
-                    || program
-                        .trait_definition_by_symbol(*base_symbol)
-                        .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
-            }
-            TypeReferenceNode::Named { symbol, .. } => {
-                program
-                    .data_definition_by_symbol(*symbol)
-                    .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
-                    || program
-                        .trait_definition_by_symbol(*symbol)
-                        .is_some_and(|declaration| !declaration.lifetime_parameters.is_empty())
-            }
-            _ => false,
-        };
-        if has_regions {
-            encountered.set(true);
-        }
-    }
-    let scoped_context = context.enter_type_operand(program, type_reference);
-    let context = &scoped_context;
-    if let TypeReferenceNode::Named { symbol, .. } =
-        program.type_reference_table.type_reference(type_reference)
-        && let Some((argument, outer)) = context.applied_argument(*symbol)
-    {
-        return text_identity(
-            program,
-            substitution::index_argument(program, argument, &outer),
-        );
-    }
-    if let TypeReferenceNode::Named { symbol, .. } =
-        program.type_reference_table.type_reference(type_reference)
-        && let Some((
-            _,
-            super::IndexIdentityArgument::TypeReference(reference)
-            | super::IndexIdentityArgument::TypeArgument(reference),
-        )) = context
-            .index_substitutions
-            .iter()
-            .find(|(binder, _)| binder == symbol)
-    {
-        return normalize_type_identity(
-            program,
-            *reference,
-            &TypeIdentityContext {
-                index_substitutions: &[],
-                ..*context
-            },
-        );
-    }
-    if let TypeReferenceNode::Named { symbol, .. } =
-        program.type_reference_table.type_reference(type_reference)
-        && let Some(generic_instance) = program
-            .data_definition_by_symbol(*symbol)
-            .and_then(|definition| definition.generic_instance)
-        && generic_instance != type_reference
-    {
-        return normalize_type_identity(program, generic_instance, context);
-    }
-    if let TypeReferenceNode::Named { symbol, .. } =
-        program.type_reference_table.type_reference(type_reference)
-        && let Some((ordinal, (_, replacement))) = context
-            .substitutions
-            .iter()
-            .enumerate()
-            .rev()
-            .find(|(_, (candidate, _))| candidate == symbol)
-        && *replacement != type_reference
-    {
-        let replacement_context = context.replacement_context_at(ordinal);
-        // The actual type's omitted regions are universally arbitrary, but
-        // fixed across every use of this binding, including the result.
-        // They establish no storage or loan; owned named regions retain
-        // their original declaration instead of entering this local scope.
-        let argument_elision = SignatureElision::inputs(0);
-        let replacement_context = if context.require_owned_substitution_regions {
-            let owner = program
-                .type_reference_table
-                .operand_lifetime_owner(*replacement);
-            TypeIdentityContext {
-                application_owner: owner,
-                application_argument_owner: owner,
-                application_scopes: &[],
-                signature_elision: Some(&argument_elision),
-                signature_argument: Some(ordinal),
-                ..replacement_context
-            }
-        } else {
-            replacement_context
-        };
-        return normalize_type_identity(program, *replacement, &replacement_context);
-    }
     match program.type_reference_table.type_reference(type_reference) {
-        TypeReferenceNode::Reference {
-            referee,
-            access,
-            lifetime,
-        } => {
-            // Reserve the outer reference binder before its referent.
-            let region = context
-                .invalid_application
-                .filter(|_| !context.declared_carrier && !context.callable_operand_shape)
-                .filter(|_| {
-                    context.active_callable_signatures.is_empty()
-                        || lifetime.is_some()
-                        || !program
-                            .type_reference_table
-                            .operand_lifetimes(type_reference)
-                            .is_empty()
-                })
-                .map(|_| {
-                    lifetime.as_ref().map_or_else(
-                        || {
-                            if let Some(elision) = context.signature_elision {
-                                if let Some(ordinal) = elision.region() {
-                                    return context
-                                        .encode_elided_signature_region(program, ordinal);
-                                }
-                            } else if let Some(region) = program
-                                .type_reference_table
-                                .operand_lifetimes(type_reference)
-                                .first()
-                            {
-                                return context.resolved_lifetime(program, *region);
-                            }
-                            if context.qualification == TypeIdentityQualification::PackageQualified
-                                && let Some(elided) = context.encountered_elided_regions
-                            {
-                                elided.set(true);
-                            }
-                            bare(RegionForm::Elided)
-                        },
-                        |lifetime| {
-                            context.lifetime_slot(
-                                program,
-                                lifetime,
-                                program
-                                    .type_reference_table
-                                    .operand_lifetimes(type_reference)
-                                    .first()
-                                    .copied(),
-                            )
-                        },
-                    )
-                });
-            Composite::new(
-                match access {
-                    language_core::ReferenceAccess::Shared => TypeForm::Reference,
-                    language_core::ReferenceAccess::Mutable => TypeForm::MutableReference,
-                    language_core::ReferenceAccess::WriteOnly => TypeForm::WriteOnlyReference,
-                },
-                std::iter::once(IdentityPart::Identity(normalize_type_identity(
-                    program, *referee, context,
-                )))
-                .chain(region.map(IdentityPart::Text)),
-            )
-            .intern(program)
+        TypeReferenceNode::Reference { .. }
+        | TypeReferenceNode::Constrained { .. }
+        | TypeReferenceNode::FixedArray { .. }
+        | TypeReferenceNode::Slice { .. } => {
+            unreachable!("handled iteratively by normalize_type_identity")
         }
-        TypeReferenceNode::Constrained {
-            base_type,
-            constraints,
-        } => {
-            if context.declared_carrier || context.erase_constraints {
-                return normalize_type_identity(program, *base_type, context);
-            }
-            let (base, mut all_constraints) =
-                normalize_constrained_base(program, *base_type, context);
-            all_constraints.extend(normalized_constraints(program, *constraints, context));
-            all_constraints.sort();
-            all_constraints.dedup();
-            Composite::new(
-                TypeForm::Constrained,
-                std::iter::once(base)
-                    .chain(
-                        all_constraints
-                            .into_iter()
-                            .map(NormalizedConstraint::encode),
-                    )
-                    .map(IdentityPart::Text),
-            )
-            .intern(program)
-        }
-        TypeReferenceNode::FixedArray {
-            element_type,
-            length,
-        } => Composite::new(
-            TypeForm::Array,
-            [
-                IdentityPart::Identity(normalize_type_identity(program, *element_type, context)),
-                IdentityPart::Text(normalize_array_length(
-                    program,
-                    type_reference,
-                    length,
-                    context,
-                )),
-            ],
-        )
-        .intern(program),
-        TypeReferenceNode::Slice { element_type } => Composite::new(
-            TypeForm::Slice,
-            [IdentityPart::Identity(normalize_type_identity(
-                program,
-                *element_type,
-                context,
-            ))],
-        )
-        .intern(program),
         TypeReferenceNode::Generic {
             base_symbol,
             base_name,

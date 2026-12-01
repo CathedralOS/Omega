@@ -37,172 +37,183 @@ impl Expansion<'_, '_> {
     fn reference(
         &mut self,
         syntax: &mut SyntaxTrees,
-        reference: TypeReferenceHandle,
+        mut reference: TypeReferenceHandle,
         bound: &[String],
     ) -> Result<(), Diagnostic> {
-        if !reference.is_valid() || self.supplied.contains(&reference) {
-            return Ok(());
-        }
-        let node = syntax.type_references.type_reference(reference).clone();
-        if let TypeReferenceNode::ConstructorCarrier(path) = node {
-            let carrier = super::static_type_arguments::constructor_carrier(
-                syntax,
-                self.selection,
-                &self.headers,
-                path,
-            )?;
-            let node = syntax.type_references.type_reference(carrier).clone();
-            syntax
-                .type_references
-                .replace_type_reference(reference, node);
-            return self.reference(syntax, reference, bound);
-        }
-        if self.nested_data
-            && !syntax
-                .type_references
-                .nested_data_application_origin(reference)
-                .is_valid()
-            && let Some(formed) =
-                super::nested_data_types::form(syntax, self.selection, &self.headers, &node)?
-        {
-            let authored = syntax.type_references.insert(node);
-            syntax
-                .type_references
-                .replace_type_reference(reference, formed);
-            syntax
-                .type_references
-                .retain_nested_data_application_origin(reference, authored);
-            return self.reference(syntax, reference, bound);
-        }
-        let (head, lifetimes, mut arguments) = match &node {
-            TypeReferenceNode::Named(name) => (Some(name.clone()), Vec::new(), Vec::new()),
-            TypeReferenceNode::Generic {
-                base_name,
-                lifetime_arguments,
-                arguments,
-            } => (
-                Some(base_name.clone()),
-                lifetime_arguments.clone(),
+        loop {
+            if !reference.is_valid() || self.supplied.contains(&reference) {
+                return Ok(());
+            }
+            let node = syntax.type_references.type_reference(reference).clone();
+            if let TypeReferenceNode::ConstructorCarrier(path) = node {
+                let carrier = super::static_type_arguments::constructor_carrier(
+                    syntax,
+                    self.selection,
+                    &self.headers,
+                    path,
+                )?;
+                let node = syntax.type_references.type_reference(carrier).clone();
                 syntax
                     .type_references
-                    .type_reference_handles(*arguments)
-                    .to_vec(),
-            ),
-            _ => (None, Vec::new(), Vec::new()),
-        };
-        if let Some(head) =
-            head.filter(|head| !bound.iter().any(|name| name == head.as_str(syntax)))
-        {
-            let declaration = self.selection.type_alias_source(syntax, &head);
-            let parameters = self.selection.generic_parameter_roles_in(
-                syntax,
-                &self.headers,
-                &head,
-                &[
-                    SymbolKind::BuiltinType,
-                    SymbolKind::Data,
-                    SymbolKind::TypeAlias,
-                    SymbolKind::Trait,
-                    SymbolKind::Conformance,
-                    SymbolKind::Machine,
-                ],
-            );
-            if let Some(parameters) = parameters {
-                let public = parameters
-                    .iter()
-                    .filter(|&&role| role != GenericParameterRole::PackageWitness);
-                let is_opening = |argument: &TypeReferenceHandle| {
-                    matches!(
-                        syntax.type_references.type_reference(*argument),
-                        TypeReferenceNode::SomeOpening(_)
-                    )
-                };
-                if arguments.iter().any(is_opening) {
-                    super::declaration_selection::package_opening_positions(
-                        syntax,
-                        &head,
-                        &parameters,
-                        &arguments,
-                    )?;
-                    arguments.retain(|argument| !is_opening(argument));
-                } else if parameters.contains(&GenericParameterRole::PackageWitness) {
-                    let expected = public.clone().count();
-                    if arguments.len() != expected {
-                        return Err(Diagnostic::error(format!(
-                            "public argument count for package `{}` is {expected}, received {} (each value chooses its own `some` witnesses)",
-                            head.as_str(syntax), arguments.len()
-                        ))
-                        .with_refusal_kind(
-                            diagnostics::ResolutionRefusalKind::PackageArgumentCountMismatch,
-                        )
-                        .with_source_span(head.source_span()));
-                    }
-                }
-                for (argument, role) in arguments.iter().zip(public) {
-                    if *role == GenericParameterRole::Type
-                        || matches!(
-                            syntax.type_references.type_reference(*argument),
-                            TypeReferenceNode::ConstExpression(_)
-                        )
-                    {
-                        self.reference(syntax, *argument, bound)?;
-                    }
-                }
+                    .replace_type_reference(reference, node);
+                continue;
             }
-            if let Some(declaration) = declaration {
-                return self.application(
+            if self.nested_data
+                && !syntax
+                    .type_references
+                    .nested_data_application_origin(reference)
+                    .is_valid()
+                && let Some(formed) =
+                    super::nested_data_types::form(syntax, self.selection, &self.headers, &node)?
+            {
+                let authored = syntax.type_references.insert(node);
+                syntax
+                    .type_references
+                    .replace_type_reference(reference, formed);
+                syntax
+                    .type_references
+                    .retain_nested_data_application_origin(reference, authored);
+                continue;
+            }
+            let (head, lifetimes, mut arguments) = match &node {
+                TypeReferenceNode::Named(name) => (Some(name.clone()), Vec::new(), Vec::new()),
+                TypeReferenceNode::Generic {
+                    base_name,
+                    lifetime_arguments,
+                    arguments,
+                } => (
+                    Some(base_name.clone()),
+                    lifetime_arguments.clone(),
+                    syntax
+                        .type_references
+                        .type_reference_handles(*arguments)
+                        .to_vec(),
+                ),
+                _ => (None, Vec::new(), Vec::new()),
+            };
+            if let Some(head) =
+                head.filter(|head| !bound.iter().any(|name| name == head.as_str(syntax)))
+            {
+                let declaration = self.selection.type_alias_source(syntax, &head);
+                let parameters = self.selection.generic_parameter_roles_in(
                     syntax,
-                    reference,
+                    &self.headers,
                     &head,
-                    declaration,
-                    &lifetimes,
-                    &arguments,
-                    bound,
+                    &[
+                        SymbolKind::BuiltinType,
+                        SymbolKind::Data,
+                        SymbolKind::TypeAlias,
+                        SymbolKind::Trait,
+                        SymbolKind::Conformance,
+                        SymbolKind::Machine,
+                    ],
                 );
-            }
-        }
-        match node {
-            TypeReferenceNode::ConstExpression(expression) => {
-                self.expression_static_operands(syntax, expression, bound)?
-            }
-            TypeReferenceNode::StaticSelection(mut selection) => {
-                self.static_arguments(syntax, std::slice::from_mut(&mut selection), bound)?;
-                syntax.type_references.replace_type_reference(
-                    reference,
-                    TypeReferenceNode::StaticSelection(selection),
-                );
-            }
-            TypeReferenceNode::Reference { referee, .. } => {
-                self.reference(syntax, referee, bound)?
-            }
-            TypeReferenceNode::Constrained {
-                base_type,
-                constraints,
-            } => {
-                self.reference(syntax, base_type, bound)?;
-                let constraints = syntax.type_references.constraints(constraints).to_vec();
-                for constraint in constraints {
-                    if let syntax_trees::types::TypeConstraintNode::Domain(domain) = constraint {
-                        let arguments = syntax
-                            .type_references
-                            .type_reference_handles(domain.arguments)
-                            .to_vec();
-                        self.domain_arguments(syntax, base_type, &domain.name, &arguments, bound)?;
+                if let Some(parameters) = parameters {
+                    let public = parameters
+                        .iter()
+                        .filter(|&&role| role != GenericParameterRole::PackageWitness);
+                    let is_opening = |argument: &TypeReferenceHandle| {
+                        matches!(
+                            syntax.type_references.type_reference(*argument),
+                            TypeReferenceNode::SomeOpening(_)
+                        )
+                    };
+                    if arguments.iter().any(is_opening) {
+                        super::declaration_selection::package_opening_positions(
+                            syntax,
+                            &head,
+                            &parameters,
+                            &arguments,
+                        )?;
+                        arguments.retain(|argument| !is_opening(argument));
+                    } else if parameters.contains(&GenericParameterRole::PackageWitness) {
+                        let expected = public.clone().count();
+                        if arguments.len() != expected {
+                            return Err(Diagnostic::error(format!(
+                                "public argument count for package `{}` is {expected}, received {} (each value chooses its own `some` witnesses)",
+                                head.as_str(syntax), arguments.len()
+                            ))
+                            .with_refusal_kind(
+                                diagnostics::ResolutionRefusalKind::PackageArgumentCountMismatch,
+                            )
+                            .with_source_span(head.source_span()));
+                        }
+                    }
+                    for (argument, role) in arguments.iter().zip(public) {
+                        if *role == GenericParameterRole::Type
+                            || matches!(
+                                syntax.type_references.type_reference(*argument),
+                                TypeReferenceNode::ConstExpression(_)
+                            )
+                        {
+                            self.reference(syntax, *argument, bound)?;
+                        }
                     }
                 }
+                if let Some(declaration) = declaration {
+                    return self.application(
+                        syntax,
+                        reference,
+                        &head,
+                        declaration,
+                        &lifetimes,
+                        &arguments,
+                        bound,
+                    );
+                }
             }
-            TypeReferenceNode::FixedArray { element_type, .. }
-            | TypeReferenceNode::Slice { element_type } => {
-                self.reference(syntax, element_type, bound)?
+            match node {
+                TypeReferenceNode::ConstExpression(expression) => {
+                    self.expression_static_operands(syntax, expression, bound)?
+                }
+                TypeReferenceNode::StaticSelection(mut selection) => {
+                    self.static_arguments(syntax, std::slice::from_mut(&mut selection), bound)?;
+                    syntax.type_references.replace_type_reference(
+                        reference,
+                        TypeReferenceNode::StaticSelection(selection),
+                    );
+                }
+                TypeReferenceNode::Reference { referee, .. } => {
+                    reference = referee;
+                    continue;
+                }
+                TypeReferenceNode::Constrained {
+                    base_type,
+                    constraints,
+                } => {
+                    self.reference(syntax, base_type, bound)?;
+                    let constraints = syntax.type_references.constraints(constraints).to_vec();
+                    for constraint in constraints {
+                        if let syntax_trees::types::TypeConstraintNode::Domain(domain) = constraint
+                        {
+                            let arguments = syntax
+                                .type_references
+                                .type_reference_handles(domain.arguments)
+                                .to_vec();
+                            self.domain_arguments(
+                                syntax,
+                                base_type,
+                                &domain.name,
+                                &arguments,
+                                bound,
+                            )?;
+                        }
+                    }
+                }
+                TypeReferenceNode::FixedArray { element_type, .. }
+                | TypeReferenceNode::Slice { element_type } => {
+                    reference = element_type;
+                    continue;
+                }
+                TypeReferenceNode::Callable { signature } => {
+                    let signature = syntax.items.state_signature(signature).clone();
+                    self.signature(syntax, &signature, bound)?;
+                    only_proof_binders(syntax, signature.type_parameters)?;
+                }
+                _ => {}
             }
-            TypeReferenceNode::Callable { signature } => {
-                let signature = syntax.items.state_signature(signature).clone();
-                self.signature(syntax, &signature, bound)?;
-                only_proof_binders(syntax, signature.type_parameters)?;
-            }
-            _ => {}
+            return Ok(());
         }
-        Ok(())
     }
 
     fn domain_arguments(

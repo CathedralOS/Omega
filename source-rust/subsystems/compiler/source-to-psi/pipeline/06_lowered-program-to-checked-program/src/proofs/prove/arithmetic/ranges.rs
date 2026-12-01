@@ -555,11 +555,12 @@ impl Prover<'_> {
         let lower = IntegerMathTerm::embed(lower.as_ref().clone())?;
         let one = IntegerMathTerm::literal(semantic_vocabulary::IntegerValue::Unsigned(1));
         let finite_order = Proposition::LessThan(zero.clone(), difference.clone());
-        let Proposition::IntegerMathLessThan(zero_math, difference_math) =
-            proof_admission::lift_exact_integer_order(&finite_order)?
-        else {
+        let lifted = proof_admission::lift_exact_integer_order(&finite_order)?;
+        let Proposition::IntegerMathLessThan(zero_math, difference_math) = &lifted else {
             return None;
         };
+        let zero_math = zero_math.clone();
+        let difference_math = difference_math.clone();
         let successor = IntegerMathTerm::Add(Box::new(lower.clone()), Box::new(one.clone()));
         let discrete = node(
             Proposition::IntegerMathLessOrEqual(

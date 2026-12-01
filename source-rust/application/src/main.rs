@@ -20,16 +20,14 @@ call and exits the process directly; it never returns here.
 
 /*
 
-Why the whole command runs on the invocation's execution budget
-(`run_with_large_stack`):
+Why compiling commands run on the invocation's execution budget
+(`run_on_execution_budget`):
 
-Deep recursive AST, type, and proof traversals in the compiler can blow the
-operating system's default main-thread stack (1 MB on Windows, 8 MB on Linux
-and macOS), and parsing and native completion both want parallel workers.
-We create one `worker_budget::ExecutionBudget` here: a fixed set of
-256 MB-stack workers shared by every parallel stage of this invocation. The
-command runs on one of those workers, so `run_on_compile_thread` checks inside
-package readiness and compilation run inline, and source parsing and native
+Parsing, lowered-form checking, and native completion all want parallel
+workers. We create one `worker_budget::ExecutionBudget` here: a fixed set of
+ordinary-stack workers shared by every parallel stage of this invocation. The
+command runs on one of those workers, so nested checks inside package
+readiness and compilation run inline, and source parsing, checking, and native
 completion fan out onto the same workers instead of starting pools of their
 own.
 
@@ -82,12 +80,12 @@ fn main() -> ExitCode {
             options,
             accept_all,
         } => commands::packages::run(PackageCommand::DiscardReview, options, accept_all, output),
-        command => return run_with_large_stack(command, output),
+        command => return run_on_execution_budget(command, output),
     }
     ExitCode::SUCCESS
 }
 
-fn run_with_large_stack(
+fn run_on_execution_budget(
     invocation: Invocation,
     output: diagnostic_output::DiagnosticOutput,
 ) -> ExitCode {

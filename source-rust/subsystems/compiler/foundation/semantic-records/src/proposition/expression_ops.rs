@@ -39,6 +39,58 @@ impl Drop for IntegerMathTerm {
     }
 }
 
+impl Drop for ScalarTerm {
+    fn drop(&mut self) {
+        fn take_children(node: &mut ScalarTerm, pending: &mut Vec<ScalarTerm>) {
+            match node {
+                ScalarTerm::Application { .. }
+                | ScalarTerm::IeeeFloatLiteral(_)
+                | ScalarTerm::Value { .. }
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::IntegerField { .. }
+                | ScalarTerm::IeeeFloatField { .. }
+                | ScalarTerm::ViewExtent { .. }
+                | ScalarTerm::Boolean(_)
+                | ScalarTerm::Integer { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::WideInteger { .. } => {}
+                ScalarTerm::DeclarationApplication { arguments, .. } => {
+                    pending.extend(std::mem::take(arguments));
+                }
+                ScalarTerm::StructuralRead { path, .. } => {
+                    for segment in std::mem::take(path) {
+                        if let ScalarReadProjection::Index(mut index) = segment {
+                            pending.push(std::mem::replace(
+                                index.as_mut(),
+                                ScalarTerm::Boolean(false),
+                            ));
+                        }
+                    }
+                }
+                crate::scalar_term_unary_operand!(operand) => {
+                    pending.push(std::mem::replace(
+                        operand.as_mut(),
+                        ScalarTerm::Boolean(false),
+                    ));
+                }
+                crate::scalar_term_binary_operands!(left, right) => {
+                    pending.push(std::mem::replace(left.as_mut(), ScalarTerm::Boolean(false)));
+                    pending.push(std::mem::replace(
+                        right.as_mut(),
+                        ScalarTerm::Boolean(false),
+                    ));
+                }
+            }
+        }
+
+        let mut pending = Vec::new();
+        take_children(self, &mut pending);
+        while let Some(mut node) = pending.pop() {
+            take_children(&mut node, &mut pending);
+        }
+    }
+}
+
 const fn integer_math_rank(term: &IntegerMathTerm) -> u8 {
     match term {
         IntegerMathTerm::IntegerLiteral(_) => 0,

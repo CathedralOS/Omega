@@ -226,13 +226,21 @@ pub(crate) fn connective(parts: Vec<Proposition>, conjunction: bool) -> Proposit
     };
     let mut flat = Vec::with_capacity(parts.len());
     let mut pending = parts;
-    while let Some(part) = pending.pop() {
-        match part {
-            Proposition::Conjunction(nested) if conjunction => pending.extend(nested),
-            Proposition::Disjunction(nested) if !conjunction => pending.extend(nested),
-            other if other == zero => return zero,
-            other if other == unit => {}
-            other => flat.push(other),
+    while let Some(mut part) = pending.pop() {
+        if part == zero {
+            return zero;
+        }
+        if part == unit {
+            continue;
+        }
+        match &mut part {
+            Proposition::Conjunction(nested) if conjunction => {
+                pending.extend(std::mem::take(nested));
+            }
+            Proposition::Disjunction(nested) if !conjunction => {
+                pending.extend(std::mem::take(nested));
+            }
+            _ => flat.push(part),
         }
     }
     flat.sort_unstable();
@@ -256,9 +264,10 @@ pub(crate) fn connective(parts: Vec<Proposition>, conjunction: bool) -> Proposit
 /// State what every arrival proves before the alternatives. The prover can
 /// then use a common fact without splitting on how control reached the block.
 pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
-    let arms = match connective(arrivals, false) {
-        Proposition::Disjunction(arms) if arms.len() >= 2 => arms,
-        predicate => return predicate,
+    let mut joined = connective(arrivals, false);
+    let arms = match &mut joined {
+        Proposition::Disjunction(arms) if arms.len() >= 2 => std::mem::take(arms),
+        _ => return joined,
     };
     fn conjuncts<'a>(predicate: &'a Proposition, leaves: &mut Vec<&'a Proposition>) {
         match predicate {
@@ -271,14 +280,22 @@ pub(crate) fn joined_predicate(arrivals: Vec<Proposition>) -> Proposition {
         }
     }
 
-    fn residual(predicate: Proposition, common: &[Proposition]) -> Proposition {
-        match predicate {
+    fn residual(mut predicate: Proposition, common: &[Proposition]) -> Proposition {
+        match &mut predicate {
             Proposition::Conjunction(parts) => connective(
-                parts.into_iter().map(|p| residual(p, common)).collect(),
+                std::mem::take(parts)
+                    .into_iter()
+                    .map(|p| residual(p, common))
+                    .collect(),
                 true,
             ),
-            leaf if common.binary_search(&leaf).is_ok() => Proposition::Truth,
-            leaf => leaf,
+            _ => {
+                if common.binary_search(&predicate).is_ok() {
+                    Proposition::Truth
+                } else {
+                    predicate
+                }
+            }
         }
     }
 

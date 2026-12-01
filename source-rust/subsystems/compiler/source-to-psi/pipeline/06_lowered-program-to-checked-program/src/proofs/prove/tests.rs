@@ -1849,9 +1849,11 @@ fn case_search_does_not_materialize_exhausted_or_active_cuts() {
     assert!(failed.active_cuts.is_empty());
     assert_eq!(failed.activity.disjunction_materializations, 0);
 
-    let Proposition::Disjunction(parts) = cut else {
+    let mut cut = cut;
+    let Proposition::Disjunction(parts) = &mut cut else {
         unreachable!("the test premise is a disjunction");
     };
+    let parts = std::mem::take(parts);
     let mut values = values.clone();
     let flag = values.push(ValueRow {
         scalar_type: ScalarType::Boolean,
@@ -1923,8 +1925,11 @@ fn remaining_capacity_bounds_the_exact_sum_and_its_use() {
     let sum = ScalarTerm::exact_integer_add(integer, position.clone(), count.clone()).unwrap();
     let sum_fits = Proposition::IntegerMathLessOrEqual(
         lift_exact_integer_order(&Proposition::LessOrEqual(sum.clone(), sum.clone()))
-            .and_then(|goal| match goal {
-                Proposition::IntegerMathLessOrEqual(term, _) => Some(term),
+            .and_then(|mut goal| match &mut goal {
+                Proposition::IntegerMathLessOrEqual(term, _) => Some(std::mem::replace(
+                    term,
+                    IntegerMathTerm::literal(semantic_vocabulary::IntegerValue::Unsigned(0)),
+                )),
                 _ => None,
             })
             .unwrap(),

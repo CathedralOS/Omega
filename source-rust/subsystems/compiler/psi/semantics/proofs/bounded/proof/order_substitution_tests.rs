@@ -66,14 +66,18 @@ fn substitution_cannot_change_order_strictness_in_either_direction() {
     for strict in [false, true] {
         for mathematical in [false, true] {
             let (context, axioms, mut proof) = fixture(strict, mathematical, false);
-            proof.conclusion = match proof.conclusion {
-                Proposition::LessThan(left, right) => Proposition::LessOrEqual(left, right),
-                Proposition::LessOrEqual(left, right) => Proposition::LessThan(left, right),
+            proof.conclusion = match &proof.conclusion {
+                Proposition::LessThan(left, right) => {
+                    Proposition::LessOrEqual(left.clone(), right.clone())
+                }
+                Proposition::LessOrEqual(left, right) => {
+                    Proposition::LessThan(left.clone(), right.clone())
+                }
                 Proposition::IntegerMathLessThan(left, right) => {
-                    Proposition::IntegerMathLessOrEqual(left, right)
+                    Proposition::IntegerMathLessOrEqual(left.clone(), right.clone())
                 }
                 Proposition::IntegerMathLessOrEqual(left, right) => {
-                    Proposition::IntegerMathLessThan(left, right)
+                    Proposition::IntegerMathLessThan(left.clone(), right.clone())
                 }
                 _ => unreachable!(),
             };

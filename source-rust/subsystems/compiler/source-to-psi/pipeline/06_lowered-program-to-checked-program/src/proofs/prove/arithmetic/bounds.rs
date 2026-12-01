@@ -6,16 +6,16 @@ impl<'a> Prover<'a> {
         term: &ScalarTerm,
         direction: Direction,
     ) -> Result<Bound, Unproven> {
-        let Some(Proposition::IntegerMathLessOrEqual(expression, _)) =
-            lift_exact_integer_order(&Proposition::LessOrEqual(term.clone(), term.clone()))
-        else {
+        let lifted =
+            lift_exact_integer_order(&Proposition::LessOrEqual(term.clone(), term.clone()));
+        let Some(Proposition::IntegerMathLessOrEqual(expression, _)) = &lifted else {
             return Err("comparison term outside the scalar subset");
         };
-        let relation = self.arithmetic_image(&expression, direction)?;
+        let relation = self.arithmetic_image(expression, direction)?;
         let equality = self
             .reflexive(Proposition::IntegerMathEqual(
                 expression.clone(),
-                expression,
+                expression.clone(),
             ))
             .ok_or("the kernel refuses the expression identity")?;
         Self::carrier_bound_from_image(term, relation, equality, direction)

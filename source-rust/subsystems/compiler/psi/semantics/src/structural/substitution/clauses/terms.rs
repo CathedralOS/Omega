@@ -38,55 +38,54 @@ pub(super) fn bound_term<Error: From<&'static str>>(
                         .pop()
                         .ok_or(Error::from("clause computation lost a resolved operand"))?;
                 }
-                match term {
+                match &term {
                     ScalarTerm::StructuralRead {
                         root,
                         path,
                         scalar_type,
-                    } => bindings.structural_read(root, &path, scalar_type)?,
-                    other @ ScalarTerm::DeclarationApplication { .. } => other,
-                    other => bindings.computed(other)?,
+                    } => bindings.structural_read(*root, path, *scalar_type)?,
+                    ScalarTerm::DeclarationApplication { .. } => term,
+                    _ => bindings.computed(term)?,
                 }
             }
-            Pending::Visit(term) => match term {
-                ScalarTerm::Value { id, scalar_type } => bindings.value(id, scalar_type)?,
+            Pending::Visit(term) => match &term {
+                ScalarTerm::Value { id, scalar_type } => bindings.value(*id, *scalar_type)?,
                 ScalarTerm::IntegerField {
                     version,
                     root,
                     path,
                     scalar_type,
-                } => bindings.field(version, root, &path, ScalarType::Integer(scalar_type))?,
+                } => bindings.field(*version, *root, path, ScalarType::Integer(*scalar_type))?,
                 ScalarTerm::BooleanField {
                     version,
                     root,
                     path,
-                } => bindings.field(version, root, &path, ScalarType::Boolean)?,
+                } => bindings.field(*version, *root, path, ScalarType::Boolean)?,
                 ScalarTerm::IeeeFloatField {
                     version,
                     root,
                     path,
                     format,
-                } => bindings.field(version, root, &path, ScalarType::IeeeFloat(format))?,
+                } => bindings.field(*version, *root, path, ScalarType::IeeeFloat(*format))?,
                 ScalarTerm::ViewExtent {
                     root,
                     path,
                     scalar_type,
-                } => bindings.extent(root, &path, scalar_type)?,
+                } => bindings.extent(*root, path, *scalar_type)?,
                 ScalarTerm::ByteSequencePredicate {
                     predicate,
                     root,
                     path,
-                } => bindings.byte_predicate(predicate, root, &path)?,
-                ScalarTerm::DeclarationApplication { ref arguments, .. }
-                    if arguments.is_empty() =>
-                {
+                } => bindings.byte_predicate(*predicate, *root, path)?,
+                ScalarTerm::DeclarationApplication { arguments, .. } if arguments.is_empty() => {
                     term
                 }
                 ScalarTerm::Application { .. }
                 | semantic_vocabulary::scalar_integer_literal!()
                 | ScalarTerm::Boolean(_)
                 | ScalarTerm::IeeeFloatLiteral(_) => term,
-                mut term => {
+                _ => {
+                    let mut term = term;
                     let first = pending.len();
                     let storage = matches!(term, ScalarTerm::StructuralRead { .. });
                     let operands = term.operands_mut();

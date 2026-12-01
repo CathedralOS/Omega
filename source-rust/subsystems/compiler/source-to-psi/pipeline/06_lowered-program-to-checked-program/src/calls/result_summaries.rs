@@ -626,14 +626,14 @@ fn is_float_meaning_summary(proposition: &Proposition) -> bool {
 /// a whole operand, and float-meaning identities (including piecewise float
 /// branches guarded by IEEE comparisons). Bindings have already excluded local
 /// values.
-fn normal_facts(description: Proposition, result: Option<ValueId>) -> Vec<Proposition> {
+fn normal_facts(mut description: Proposition, result: Option<ValueId>) -> Vec<Proposition> {
     let whole = |term: &ScalarTerm| {
         matches!(term, ScalarTerm::Value { .. })
             || !term.any_value_id(|value| Some(value) == result)
     };
-    let parts = match description {
-        Proposition::Conjunction(parts) => parts,
-        other => vec![other],
+    let parts = match &mut description {
+        Proposition::Conjunction(parts) => std::mem::take(parts),
+        _ => vec![description],
     };
     parts
         .into_iter()
@@ -1370,12 +1370,12 @@ fn summarize<'module>(
             }
         }
     }
-    let Ok(summary) = entry_inputs::canonical(joins::connective(parts, true), id) else {
+    let Ok(mut summary) = entry_inputs::canonical(joins::connective(parts, true), id) else {
         return Ok(None);
     };
-    let parts = match summary {
-        Proposition::Conjunction(parts) => parts,
-        other => vec![other],
+    let parts = match &mut summary {
+        Proposition::Conjunction(parts) => std::mem::take(parts),
+        _ => vec![summary],
     };
     let summary = entry_inputs::canonical(
         joins::connective(with_formation_conditions(parts), true),

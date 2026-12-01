@@ -79,10 +79,10 @@ pub fn clauses(
 
 pub fn conjunction(conjuncts: Vec<Proposition>) -> Result<Proposition, String> {
     let mut flat = Vec::with_capacity(conjuncts.len());
-    for conjunct in conjuncts {
-        match conjunct {
-            Proposition::Conjunction(inner) => flat.extend(inner),
-            other => flat.push(other),
+    for mut conjunct in conjuncts {
+        match &mut conjunct {
+            Proposition::Conjunction(inner) => flat.extend(std::mem::take(inner)),
+            _ => flat.push(conjunct),
         }
     }
     let mut ordered = clauses(flat, RepeatedClauses::Merge)?;
@@ -280,20 +280,27 @@ pub fn substitute_formals(
 /// Substitution can reverse equality order or make conjuncts identical, at
 /// any depth. Restore the artifact's canonical form without changing the
 /// clause's meaning; source lowering and call restatement share this one form.
-pub fn canonical_clause(proposition: Proposition) -> Result<Proposition, String> {
-    match proposition {
-        Proposition::Equal(left, right) => equal(left, right),
-        Proposition::IntegerMathEqual(left, right) if left > right => {
-            Ok(Proposition::IntegerMathEqual(right, left))
+pub fn canonical_clause(mut proposition: Proposition) -> Result<Proposition, String> {
+    match &mut proposition {
+        Proposition::Equal(left, right) => {
+            let left = std::mem::replace(left, ScalarTerm::Boolean(false));
+            let right = std::mem::replace(right, ScalarTerm::Boolean(false));
+            equal(left, right)
+        }
+        Proposition::IntegerMathEqual(left, right) => {
+            if *left > *right {
+                std::mem::swap(left, right);
+            }
+            Ok(proposition)
         }
         Proposition::Conjunction(parts) => conjunction(
-            parts
+            std::mem::take(parts)
                 .into_iter()
                 .map(canonical_clause)
                 .collect::<Result<Vec<_>, _>>()?,
         ),
         Proposition::Disjunction(parts) => disjunction(
-            parts
+            std::mem::take(parts)
                 .into_iter()
                 .map(canonical_clause)
                 .collect::<Result<Vec<_>, _>>()?,
@@ -301,11 +308,15 @@ pub fn canonical_clause(proposition: Proposition) -> Result<Proposition, String>
         Proposition::Implication {
             premise,
             conclusion,
-        } => Ok(Proposition::Implication {
-            premise: Box::new(canonical_clause(*premise)?),
-            conclusion: Box::new(canonical_clause(*conclusion)?),
-        }),
-        other => Ok(other),
+        } => {
+            let premise = std::mem::replace(premise.as_mut(), Proposition::Truth);
+            let conclusion = std::mem::replace(conclusion.as_mut(), Proposition::Truth);
+            Ok(Proposition::Implication {
+                premise: Box::new(canonical_clause(premise)?),
+                conclusion: Box::new(canonical_clause(conclusion)?),
+            })
+        }
+        _ => Ok(proposition),
     }
 }
 

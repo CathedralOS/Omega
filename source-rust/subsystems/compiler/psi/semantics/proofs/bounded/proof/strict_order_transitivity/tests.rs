@@ -73,10 +73,12 @@ fn nonstrict_chains_and_endpoint_or_domain_drift_reject() {
                 "left" => proof.conclusion = premises[1].clone(),
                 "right" => proof.conclusion = premises[0].clone(),
                 "conclusion kind" => {
-                    proof.conclusion = match proof.conclusion {
-                        Proposition::LessThan(left, right) => Proposition::LessOrEqual(left, right),
+                    proof.conclusion = match &proof.conclusion {
+                        Proposition::LessThan(left, right) => {
+                            Proposition::LessOrEqual(left.clone(), right.clone())
+                        }
                         Proposition::IntegerMathLessThan(left, right) => {
-                            Proposition::IntegerMathLessOrEqual(left, right)
+                            Proposition::IntegerMathLessOrEqual(left.clone(), right.clone())
                         }
                         _ => unreachable!(),
                     };

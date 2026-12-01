@@ -1366,7 +1366,7 @@ pub fn scalar_operation_origin(
     if let Some((ty, literal)) = scalar_operation_literal(operation, value) {
         return Some(ScalarConstantOrigin::Literal(ty, literal));
     }
-    let equation = if let Some(meaning) =
+    let mut equation = if let Some(meaning) =
         crate::proof_bearing_scalar_leaf_semantics(operation, types).ok()?
     {
         meaning.result_equation().clone()
@@ -1378,11 +1378,15 @@ pub fn scalar_operation_origin(
             .result_equation()
             .clone()
     };
-    let semantic_vocabulary::Proposition::Equal(left, right) = equation else {
+    let semantic_vocabulary::Proposition::Equal(left, right) = &mut equation else {
         return None;
     };
-    (left == semantic_vocabulary::ScalarTerm::value(value, result.scalar_type))
-        .then_some(ScalarConstantOrigin::Computed(right))
+    (*left == semantic_vocabulary::ScalarTerm::value(value, result.scalar_type)).then(|| {
+        ScalarConstantOrigin::Computed(std::mem::replace(
+            right,
+            semantic_vocabulary::ScalarTerm::Boolean(false),
+        ))
+    })
 }
 
 /// Read a literal from the exact operation that owns this value. The

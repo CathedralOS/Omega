@@ -12,7 +12,7 @@ use terminal_psi::{OperationKind, Terminator};
 
 use crate::{joins, refusal, terminal_machine};
 
-pub(crate) fn canonical(proposition: Proposition, id: MachineId) -> Checked<Proposition> {
+pub(crate) fn canonical(mut proposition: Proposition, id: MachineId) -> Checked<Proposition> {
     let encode_error = |_| {
         refusal(
             RefusalReason::ForeignIdentity,
@@ -21,39 +21,38 @@ pub(crate) fn canonical(proposition: Proposition, id: MachineId) -> Checked<Prop
             "an inferred input predicate is not encodable",
         )
     };
-    Ok(match proposition {
-        Proposition::Equal(mut left, mut right) => {
-            if terminal_codec::canonical_scalar_term_order_key(&left).map_err(encode_error)?
-                > terminal_codec::canonical_scalar_term_order_key(&right).map_err(encode_error)?
+    Ok(match &mut proposition {
+        Proposition::Equal(left, right) => {
+            if terminal_codec::canonical_scalar_term_order_key(left).map_err(encode_error)?
+                > terminal_codec::canonical_scalar_term_order_key(right).map_err(encode_error)?
             {
-                std::mem::swap(&mut left, &mut right);
+                std::mem::swap(left, right);
             }
-            Proposition::Equal(left, right)
+            proposition
         }
-        Proposition::Conjunction(parts) => canonical_parts(parts, true, id)?,
-        Proposition::Disjunction(parts) => canonical_parts(parts, false, id)?,
+        Proposition::Conjunction(parts) => canonical_parts(std::mem::take(parts), true, id)?,
+        Proposition::Disjunction(parts) => canonical_parts(std::mem::take(parts), false, id)?,
         // Renaming a caller's formals can reverse an equality inside a
         // logical premise or conclusion, just as it can at the top level.
         Proposition::Implication {
             premise,
             conclusion,
-        } => Proposition::Implication {
-            premise: Box::new(canonical(*premise, id)?),
-            conclusion: Box::new(canonical(*conclusion, id)?),
-        },
-        Proposition::IsMere(inner) => Proposition::IsMere(Box::new(canonical(*inner, id)?)),
-        Proposition::Boxed(inner) => Proposition::Boxed(Box::new(canonical(*inner, id)?)),
-        Proposition::Squash(inner) => Proposition::Squash(Box::new(canonical(*inner, id)?)),
-        Proposition::Universal {
-            carrier,
-            binder,
-            body,
-        } => Proposition::Universal {
-            carrier,
-            binder,
-            body: Box::new(canonical(*body, id)?),
-        },
-        other => other,
+        } => {
+            let p = std::mem::replace(premise.as_mut(), Proposition::Truth);
+            let c = std::mem::replace(conclusion.as_mut(), Proposition::Truth);
+            **premise = canonical(p, id)?;
+            **conclusion = canonical(c, id)?;
+            proposition
+        }
+        Proposition::IsMere(inner)
+        | Proposition::Boxed(inner)
+        | Proposition::Squash(inner)
+        | Proposition::Universal { body: inner, .. } => {
+            let body = std::mem::replace(inner.as_mut(), Proposition::Truth);
+            **inner = canonical(body, id)?;
+            proposition
+        }
+        _ => proposition,
     })
 }
 
@@ -68,30 +67,30 @@ fn canonical_parts(
     } else {
         (Proposition::Falsehood, Proposition::Truth)
     };
-    while let Some(part) = parts.pop() {
+    while let Some(mut part) = parts.pop() {
         // An inferred caller condition can itself join several arrivals.
         // Flatten the same connective before ordering: Terminal's canonical
         // contract encoding refuses nested conjunctions and disjunctions.
-        let part = match part {
+        let mut part = match &mut part {
             Proposition::Conjunction(nested) if conjunction => {
-                parts.extend(nested);
+                parts.extend(std::mem::take(nested));
                 continue;
             }
             Proposition::Disjunction(nested) if !conjunction => {
-                parts.extend(nested);
+                parts.extend(std::mem::take(nested));
                 continue;
             }
-            other => canonical(other, id)?,
+            _ => canonical(part, id)?,
         };
         // Normalizing the other connective can collapse a singleton and
         // reveal this connective too; it has the same associative meaning.
-        match part {
+        match &mut part {
             Proposition::Conjunction(nested) if conjunction => {
-                parts.extend(nested);
+                parts.extend(std::mem::take(nested));
                 continue;
             }
             Proposition::Disjunction(nested) if !conjunction => {
-                parts.extend(nested);
+                parts.extend(std::mem::take(nested));
                 continue;
             }
             _ => {}
@@ -204,21 +203,22 @@ pub(super) fn formed(
     // Projecting a branch condition can leave all outcomes of a comparison
     // in a helper's inferred input. Omit these universal conditions before
     // assigning them to callers. Written requirements keep their own checks.
-    let predicate = match predicate {
-        Proposition::Disjunction(ref parts) if integer_cases::exhaustive(parts) => {
+    let mut predicate = predicate;
+    let predicate = match &mut predicate {
+        Proposition::Disjunction(parts) if integer_cases::exhaustive(parts) => {
             return Ok(None);
         }
-        Proposition::Conjunction(mut parts) => {
+        Proposition::Conjunction(parts) => {
             parts.retain(|part| {
                 !matches!(part, Proposition::Disjunction(arms) if integer_cases::exhaustive(arms))
             });
             match parts.len() {
                 0 => return Ok(None),
                 1 => parts.pop().expect("one inferred conjunct"),
-                _ => Proposition::Conjunction(parts),
+                _ => predicate,
             }
         }
-        other => other,
+        _ => predicate,
     };
     if predicate == Proposition::Truth {
         return Ok(None);

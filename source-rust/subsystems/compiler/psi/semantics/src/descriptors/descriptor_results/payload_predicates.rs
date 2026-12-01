@@ -431,7 +431,13 @@ impl<'machine> TerminalScalarExpressions<'machine> {
                     .map(|semantics| semantics.result_equation().clone()),
             );
         Ok(match equation {
-            Some(Proposition::Equal(_, right)) => Some(right),
+            Some(mut eq) => {
+                if let Proposition::Equal(_, right) = &mut eq {
+                    Some(std::mem::replace(right, ScalarTerm::Boolean(false)))
+                } else {
+                    None
+                }
+            }
             _ => None,
         })
     }
@@ -460,8 +466,10 @@ impl<'machine> TerminalScalarExpressions<'machine> {
                                 .map(|semantics| semantics.result_equation().clone())
                         })
                 })
-                .and_then(|equation| match equation {
-                    Proposition::Equal(_, right) => Some(right),
+                .and_then(|mut equation| match &mut equation {
+                    Proposition::Equal(_, right) => {
+                        Some(std::mem::replace(right, ScalarTerm::Boolean(false)))
+                    }
                     _ => None,
                 });
             Some((scalar_type, denotation))

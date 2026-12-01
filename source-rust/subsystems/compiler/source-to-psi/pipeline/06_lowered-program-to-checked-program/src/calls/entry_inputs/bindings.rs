@@ -173,14 +173,14 @@ pub(crate) fn describe(
     // A restated fact can itself be a conjunction. Terminal's canonical
     // encoding refuses one nested in another, so join its operands here.
     let mut flat = Vec::with_capacity(parts.len());
-    while let Some(part) = parts.pop() {
-        match part {
-            Proposition::Conjunction(nested) => parts.extend(nested),
+    while let Some(mut part) = parts.pop() {
+        match &mut part {
+            Proposition::Conjunction(nested) => parts.extend(std::mem::take(nested)),
             // Restating a fact under the other name of the same value can
             // produce `x == x`; it says nothing.
             Proposition::Equal(left, right) if left == right => {}
             Proposition::IntegerMathEqual(left, right) if left == right => {}
-            other => flat.push(other),
+            _ => flat.push(part),
         }
     }
     joins::connective(flat, true)

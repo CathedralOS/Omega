@@ -839,10 +839,14 @@ impl<'source> Known<'source> {
             let Proposition::Equal(
                 left @ ScalarTerm::Value { id: left_id, .. },
                 right @ ScalarTerm::Value { id: right_id, .. },
-            ) = result.facts[index].proposition().clone()
+            ) = result.facts[index].proposition()
             else {
                 continue;
             };
+            let left = left.clone();
+            let right = right.clone();
+            let left_id = *left_id;
+            let right_id = *right_id;
             if defined.get(right_id) == Some(&None)
                 && !would_create_cycle(&result.facts, &result.equations, &defined, right_id, &left)
             {
@@ -1095,7 +1099,13 @@ impl<'source> Known<'source> {
                 .iter()
                 .map(|&index| self.facts[self.equations[index]].proposition()),
         ) {
-            Ok(Proposition::Equal(definition, _)) => definition,
+            Ok(mut substituted) => {
+                if let Proposition::Equal(definition, _) = &mut substituted {
+                    std::mem::replace(definition, ScalarTerm::Boolean(false))
+                } else {
+                    actual
+                }
+            }
             _ => actual,
         }
     }
@@ -1127,8 +1137,11 @@ impl<'source> Known<'source> {
                 .iter()
                 .map(|&index| self.facts[self.equations[index]].proposition()),
         ) {
-            Ok(Proposition::Equal(left, right)) => left == right,
-            Ok(Proposition::Truth) => true,
+            Ok(ref prop) => match prop {
+                Proposition::Equal(left, right) => left == right,
+                Proposition::Truth => true,
+                _ => false,
+            },
             _ => false,
         }
     }

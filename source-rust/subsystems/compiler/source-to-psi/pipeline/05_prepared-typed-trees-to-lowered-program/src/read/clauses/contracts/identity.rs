@@ -508,10 +508,20 @@ impl Program<'_> {
         self.applied_propositions.pop();
         // The relation is one Identity, or one equality of two scalars,
         // which is their Identity at the scalar's type.
-        let related = match read? {
-            Proposition::DeclarationIdentity(related) => related,
+        let mut read = read?;
+        let related = match &mut read {
+            Proposition::DeclarationIdentity(related) => std::mem::replace(
+                related,
+                semantic_vocabulary::ClauseIdentity {
+                    values: Vec::new(),
+                    left: 0,
+                    right: 0,
+                },
+            ),
             Proposition::Equal(left, right) if left.scalar_type() == right.scalar_type() => {
                 let carrier = semantic_vocabulary::ClauseCarrier::Scalar(left.scalar_type());
+                let left = std::mem::replace(left, ScalarTerm::Boolean(false));
+                let right = std::mem::replace(right, ScalarTerm::Boolean(false));
                 semantic_vocabulary::ClauseIdentity {
                     values: vec![
                         semantic_vocabulary::ClauseValue {

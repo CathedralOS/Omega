@@ -426,11 +426,11 @@ fn integer_math_operand(
     IntegerMathTerm::embed(term.clone()).ok_or_else(|| mismatch(term.scalar_type()))
 }
 
-fn append_conjunct(proposition: Proposition, conjuncts: &mut Vec<Proposition>) {
-    match proposition {
+fn append_conjunct(mut proposition: Proposition, conjuncts: &mut Vec<Proposition>) {
+    match &mut proposition {
         Proposition::Truth => {}
-        Proposition::Conjunction(parts) => conjuncts.extend(parts),
-        proposition => conjuncts.push(proposition),
+        Proposition::Conjunction(parts) => conjuncts.extend(std::mem::take(parts)),
+        _ => conjuncts.push(proposition),
     }
 }
 

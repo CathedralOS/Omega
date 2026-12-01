@@ -1159,9 +1159,17 @@ impl Prover<'_> {
                     }
                     _ => return None,
                 };
-                match denoted(self.context, mathematical)? {
+                let mut denoted_prop = denoted(self.context, mathematical)?;
+                match &mut denoted_prop {
                     Proposition::IntegerMathEqual(left, right) if left != right => {
-                        Some(Equation { left, right, fact })
+                        let zero = IntegerMathTerm::literal(
+                            semantic_vocabulary::IntegerValue::Unsigned(0),
+                        );
+                        Some(Equation {
+                            left: std::mem::replace(left, zero.clone()),
+                            right: std::mem::replace(right, zero),
+                            fact,
+                        })
                     }
                     _ => None,
                 }

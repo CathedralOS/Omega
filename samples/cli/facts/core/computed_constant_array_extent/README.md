@@ -121,7 +121,3 @@ positive `i8` static calls. Their controls refuse an unproved call and a `u8`
 result supplied to an `i8` binder even when the numeric value fits both.
 Independent replay consumes the produced landing; it never guesses a carrier
 from the receiving binder.
-
-Owning parent `PIPELINE-ARCHITECTURE-ENFORCEMENT` remains open. This repair does
-not close checked dependency staging, source cohort counters, remaining
-architecture debt, platform-default stacks, or shared Product representations.
