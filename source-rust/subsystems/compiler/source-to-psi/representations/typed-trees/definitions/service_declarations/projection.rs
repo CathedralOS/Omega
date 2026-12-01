@@ -1189,7 +1189,7 @@ fn synchronous_invocations<'program>(
     invocation_entries(
         program,
         crate::source_state::invocations::declared_signature_invocations(program, signature)?,
-        program.state_signature_parameters(signature).len(),
+        program.state_signature_parameters(signature),
         Some(receiver),
     )
     .ok_or_else(|| "an invoked target has no exact service or parameter identity".into())
@@ -1203,7 +1203,7 @@ fn machine_synchronous_invocations(
     invocation_entries(
         program,
         crate::source_state::invocations::declared_machine_invocations(program, machine).ok()?,
-        program.state_parameters(entry).len(),
+        program.state_parameters(entry),
         None,
     )
 }
@@ -1211,30 +1211,50 @@ fn machine_synchronous_invocations(
 fn invocation_entries<'program>(
     program: &'program crate::source_state::TypedTrees,
     targets: Vec<InvocationTarget>,
-    parameter_count: usize,
+    parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
     receiver: Option<&AppliedTraitScope<'program>>,
 ) -> Option<Vec<ServiceSynchronousInvocation>> {
-    let mut entries = targets
-        .into_iter()
-        .map(|target| match target {
-            InvocationTarget::Parameter(position) => ((position as usize) < parameter_count)
-                .then_some(ServiceSynchronousInvocation::Parameter(position)),
-            InvocationTarget::AppliedService(id) => program
-                .service_effect_scope(id, receiver)
-                .ok()
-                .and_then(|scope| service_surface_name(program, &scope))
-                .map(ServiceSynchronousInvocation::Service),
-            InvocationTarget::Service(symbol) => program
-                .traits()
-                .iter()
-                .find(|definition| definition.symbol == symbol)
-                .map(|definition| {
-                    ServiceSynchronousInvocation::Service(
-                        program.trait_declaration_path(definition),
-                    )
-                }),
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let relevant: Vec<_> = parameters
+        .iter()
+        .filter(|formal| formal.relevance == language_core::BindingRelevance::Relevant)
+        .collect();
+    let mut entries = Vec::with_capacity(targets.len());
+    for target in targets {
+        match target {
+            InvocationTarget::Parameter(position) => {
+                let formal = relevant.get(position as usize)?;
+                if let Some(fields) =
+                    program.finite_family_record_fields_of_type(formal.type_reference)
+                {
+                    for field in fields {
+                        entries.push(ServiceSynchronousInvocation::ProjectedParameter {
+                            parameter: position,
+                            path: vec![semantic_vocabulary::InvocationPathSegment::Field(
+                                field.as_str().to_owned(),
+                            )],
+                        });
+                    }
+                } else {
+                    entries.push(ServiceSynchronousInvocation::Parameter(position));
+                }
+            }
+            InvocationTarget::AppliedService(id) => {
+                let scope = program.service_effect_scope(id, receiver).ok()?;
+                entries.push(ServiceSynchronousInvocation::Service(service_surface_name(
+                    program, &scope,
+                )?));
+            }
+            InvocationTarget::Service(symbol) => {
+                let definition = program
+                    .traits()
+                    .iter()
+                    .find(|definition| definition.symbol == symbol)?;
+                entries.push(ServiceSynchronousInvocation::Service(
+                    program.trait_declaration_path(definition),
+                ));
+            }
+        }
+    }
     entries.sort_unstable();
     entries.dedup();
     Some(entries)

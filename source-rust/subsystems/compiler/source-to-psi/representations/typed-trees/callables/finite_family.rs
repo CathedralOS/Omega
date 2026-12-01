@@ -316,6 +316,17 @@ impl TypedTrees {
         symbol_pairs: Vec<(SymbolHandle, SymbolHandle)>,
     ) -> Result<crate::source_state::signature::StateSignature, &'static str> {
         let declared = self.runtime_callable_contracts.get(contract).clone();
+        let type_pairs: Vec<(SymbolHandle, TypeReferenceHandle)> = symbol_pairs
+            .iter()
+            .skip(1)
+            .map(|&(from, to)| {
+                let name = Identifier::generated(self.symbols.name(to));
+                let reference = self
+                    .type_reference_table
+                    .insert(TypeReferenceNode::Named { symbol: to, name });
+                (from, reference)
+            })
+            .collect();
         let mut application =
             crate::callables::callable_applications::CallableApplication::for_type_parameters(
                 declared.signature.symbol,
@@ -323,6 +334,7 @@ impl TypedTrees {
                 None,
             );
         application.extend_symbol_remapping(symbol_pairs);
+        application.extend_type_remapping(type_pairs);
         let mut applied = application.signature(self, &declared.signature)?;
         applied.type_parameters = arena::HandleSpan::empty();
         Ok(applied)

@@ -684,17 +684,32 @@ impl Frontier<'_, '_> {
         path: &mut Vec<StructuralPathSegment>,
         members: &mut Vec<Member>,
     ) -> Checked<bool> {
-        if source.len() != canonical.len() {
-            return Err("reference frontier changed its field roster");
-        }
         let mut known = true;
-        for (source, canonical) in source.iter().zip(canonical) {
-            if canonical.relevance.is_erased() {
-                continue;
+        if source.len() == canonical.len() {
+            for (source, canonical) in source.iter().zip(canonical) {
+                if canonical.relevance.is_erased() {
+                    continue;
+                }
+                path.push(StructuralPathSegment::Field(canonical.identity));
+                known &= self.value(source.value_type, substitution, path, members)?;
+                path.pop();
             }
-            path.push(StructuralPathSegment::Field(canonical.identity));
-            known &= self.value(source.value_type, substitution, path, members)?;
-            path.pop();
+        } else {
+            let relevant: Vec<_> = canonical
+                .iter()
+                .filter(|field| !field.relevance.is_erased())
+                .collect();
+            if source.len() != relevant.len() {
+                return Err("reference frontier changed its field roster");
+            }
+            for (source, canonical) in source.iter().zip(relevant) {
+                if source.id != canonical.id {
+                    return Err("reference frontier changed its field roster");
+                }
+                path.push(StructuralPathSegment::Field(canonical.identity));
+                known &= self.value(source.value_type, substitution, path, members)?;
+                path.pop();
+            }
         }
         Ok(known)
     }

@@ -451,8 +451,21 @@ impl TypedTrees {
         symbols: crate::source_state::SymbolRebinding<'_>,
         substitutions: &[(SymbolHandle, types::TypeReferenceHandle)],
     ) -> Result<(), &'static str> {
+        let source_binders = substitutions
+            .iter()
+            .filter(|(symbol, _)| {
+                symbol.is_valid() && self.symbols.symbols().nodes().is_valid(*symbol)
+            })
+            .map(|&(symbol, _)| {
+                (
+                    crate::source_state::name::Identifier::generated(self.symbols.name(symbol)),
+                    symbol,
+                )
+            })
+            .collect();
         let mut application = CallableApplication {
             types: substitutions.to_vec(),
+            source_binders,
             ..CallableApplication::default()
         };
         for &(source, target) in symbols.iter() {

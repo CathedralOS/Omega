@@ -405,7 +405,7 @@ pub(super) fn lower_all(program: &mut TypedTrees) -> Served<()> {
                 .insert(ExpressionNode::MachineValue(MachineValue {
                     type_reference: row_type,
                     selected: row_selected,
-                    application: row.application,
+                    application: Default::default(),
                     conformance: value.conformance,
                     requirement: value.requirement,
                     requirement_binding: value.requirement_binding.clone(),
