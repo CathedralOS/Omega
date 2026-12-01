@@ -32,9 +32,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 - **OWNED-ACTIVATIONS.** Expose activation execution custody with typed replies ([design](wiki/drafts/designs/owned_activations.md)), after the record model.
   - `Split` storage plan (tracked under `ACTIVATION-STORAGE-PLANS`) and selected `TaskRuntime` boundary provider integration with explicit runtime authority.
 
-- **TOP-LEVEL-BOUNDARY-REQUIREMENTS.** Qualify [machine-supplied boundary operations](wiki/spec/language/machines.md#supply) through the Windows GUI provider.
-  - Run the [window demo](samples/gui/window_demo/README.md) on Windows under native and Psi execution. Both executions must draw 60 frames, release the window, print `PASS: 60 frames blitted (exit 0)` and exit successfully.
-
 - **OPERATOR-MACHINE-SUPPLY.** Run declared operations/premises; implement [identity](wiki/drafts/designs/index_identity.md) and [integer arithmetic](wiki/drafts/designs/computational_and_mathematical_integers.md).
   - Separate fixed identity from budgeted algebra proofs; carry generic evidence through specialization.
   - Implement [operator-independent domain composition and exact result keys](wiki/spec/language/domains.md#domain-composition-and-operators), including its selection and artifact acceptance controls.

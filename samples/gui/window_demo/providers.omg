@@ -104,8 +104,8 @@ public WindowsGuiProvider satisfies |app|::Gui {
         }
         machine copy(device: u64, dest_width: u32, dest_height: u32, source_width: u32, source_height: u32, pixels: [i32; 4096], info: [i32; 11]) -> u32
         requires dest_width <= 2147483647u32 && dest_height <= 2147483647u32 && source_width <= 2147483647u32 && source_height <= 2147483647u32 {
-            let copied: i32 = |windows_gui_host|::WindowsGuiHost::stretch_dibits(device, 0, 0, dest_width as i32, dest_height as i32,
-                0, 0, source_width as i32, source_height as i32, @pixels[0], @info[0], 0, 0x00CC0020);
+            let copied: i32 = |windows_gui_host|::WindowsGuiHost::stretch_dibits_4096(device, 0, 0, dest_width as i32, dest_height as i32,
+                0, 0, source_width as i32, source_height as i32, @pixels, @info, 0, 0x00CC0020);
             transition copied > 0 { true -> result(copied), _ -> (0) }
         }
         machine result(copied: i32) -> u32 requires copied > 0 { copied as u32 }

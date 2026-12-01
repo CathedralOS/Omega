@@ -91,6 +91,14 @@ public boundary trait WindowsGuiHost {
             |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
             |authority|::FilesystemNamespaceMutation
 ;
+    machine stretch_dibits_4096(device: u64, destination_x: i32, destination_y: i32,
+        destination_width: i32, destination_height: i32, source_x: i32, source_y: i32,
+        source_width: i32, source_height: i32, pixels: @[i32; 4096], info: @[i32; 11],
+        usage: u32, raster_operation: u32) -> i32 reaches
+            |presentation|::SurfacePresentation + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite +
+            |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration +
+            |authority|::FilesystemNamespaceMutation
+;
     // Asynchronous virtual-key state. One means the key was down at call time;
     // the raw pressed-since-last-call latch of GetAsyncKeyState is discarded.
     machine key_state(virtual_key: u32) -> u64 reaches |presentation|::GlobalInputObservation

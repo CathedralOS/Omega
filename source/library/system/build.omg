@@ -1074,6 +1074,14 @@ machine configure_windows_gui(builder: @mutable BuildPlan) {
         |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
             library: "gdi32.dll", export: "StretchDIBits"
         } });
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::stretch_dibits_4096>(builder, windows_x86_64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "gdi32.dll", export: "StretchDIBits"
+        } });
+    Build::bind_native::<|windows_gui_impl|::WindowsGuiIo::stretch_dibits_4096>(builder, windows_arm64,
+        |native|::ForeignBinding::DllImport { import: |native|::DllImport::PeByName {
+            library: "gdi32.dll", export: "StretchDIBits"
+        } });
 }
 
 machine configure_macos_gui(builder: @mutable BuildPlan) {
