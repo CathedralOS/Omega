@@ -20,6 +20,7 @@ pub(crate) struct PeSections {
     pub(crate) has_data: bool,
     pub(crate) has_reloc: bool,
     pub(crate) has_bss: bool,
+    pub(crate) has_omglob: bool,
     pub(crate) section_count: usize,
     pub(crate) headers_size: usize,
     pub(crate) text_raw_size: usize,
@@ -34,6 +35,7 @@ pub(crate) struct PeSections {
     pub(crate) data_rva: u32,
     pub(crate) reloc_rva: u32,
     pub(crate) bss_rva: u32,
+    pub(crate) omglob_rva: u32,
     pub(crate) size_of_image: u32,
     pub(crate) reloc: BaseRelocations,
 }
@@ -70,14 +72,17 @@ pub(crate) fn rdata_rva_after_text(image: &FinalImage) -> Result<u32, Diagnostic
 pub(crate) fn plan_pe_sections(
     image: &FinalImage,
     rdata_virtual_size: usize,
+    extra_reloc_rvas: &[u32],
+    has_omglob: bool,
 ) -> Result<PeSections, Diagnostic> {
     let text_virtual_size = image.memory.text.len();
     let rdata_rva = rdata_rva_after_text(image)?;
     let data_rva = next_section_rva(rdata_rva, rdata_virtual_size, ".rdata")?;
-    let reloc = build_base_relocations(image, TEXT_RVA, data_rva);
+    let reloc = build_base_relocations(image, TEXT_RVA, data_rva, extra_reloc_rvas);
     let has_reloc = !reloc.bytes.is_empty();
     let reloc_rva = next_section_rva(data_rva, image.memory.data.len(), ".data")?;
     let bss_rva = next_section_rva(reloc_rva, reloc.bytes.len(), ".reloc")?;
+    let omglob_rva = next_section_rva(bss_rva, image.memory.bss_size, ".bss")?;
     let has_data = !image.memory.data.is_empty();
     let has_bss = image.memory.bss_size > 0;
     let has_rdata = rdata_virtual_size > 0;
@@ -85,7 +90,8 @@ pub(crate) fn plan_pe_sections(
         + usize::from(has_rdata)
         + usize::from(has_data)
         + usize::from(has_reloc)
-        + usize::from(has_bss);
+        + usize::from(has_bss)
+        + usize::from(has_omglob);
     let headers_size = align_to(
         DOS_HEADER_SIZE
             + 4
@@ -102,7 +108,11 @@ pub(crate) fn plan_pe_sections(
     let rdata_raw = text_raw + text_raw_size;
     let data_raw = rdata_raw + rdata_raw_size;
     let reloc_raw = data_raw + data_raw_size;
-    let size_of_image = next_section_rva(bss_rva, image.memory.bss_size, ".bss")?;
+    let size_of_image = if has_omglob {
+        next_section_rva(omglob_rva, 4096, ".omglob")?
+    } else {
+        omglob_rva
+    };
 
     Ok(PeSections {
         text_virtual_size,
@@ -111,6 +121,7 @@ pub(crate) fn plan_pe_sections(
         has_data,
         has_reloc,
         has_bss,
+        has_omglob,
         section_count,
         headers_size,
         text_raw_size,
@@ -125,6 +136,7 @@ pub(crate) fn plan_pe_sections(
         data_rva,
         reloc_rva,
         bss_rva,
+        omglob_rva,
         size_of_image,
         reloc,
     })

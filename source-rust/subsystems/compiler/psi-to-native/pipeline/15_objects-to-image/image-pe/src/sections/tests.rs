@@ -19,7 +19,7 @@ fn plans_pe_sections_with_data_and_bss() {
         0,
     );
 
-    let sections = plan_pe_sections(&image, 9).unwrap();
+    let sections = plan_pe_sections(&image, 9, &[], false).unwrap();
 
     assert_eq!(sections.section_count, 4);
     assert_eq!(sections.text_raw_size, FILE_ALIGNMENT);
