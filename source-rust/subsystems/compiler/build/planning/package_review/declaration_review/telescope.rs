@@ -187,7 +187,8 @@ impl PolicySource<'_> {
             || !nested.invokes.is_empty()
             || !nested.native_callback_parameters.is_empty()
             || !nested_reach.is_empty()
-            || !nested.declares_no_crash_route
+            || !nested.contract_axes.is_closed()
+            || !nested.contract_axes.declares_no_crash_route()
             || nested_authored_crashes
         {
             return Err(unavailable(

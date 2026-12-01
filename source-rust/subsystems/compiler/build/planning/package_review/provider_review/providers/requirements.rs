@@ -321,12 +321,12 @@ impl PolicySource<'_> {
         unretained!(signature.is_default, signature.is_default);
         unretained!(signature.native_callback_parameters);
         unretained!(
-            signature.declares_no_crash_route,
-            signature.declares_no_crash_route == authored_routes
+            signature.contract_axes,
+            signature.contract_axes.declares_no_crash_route() == authored_routes
         );
         unretained!(
             boundary.crash_routes,
-            signature.declares_no_crash_route != boundary.crash_routes.is_empty()
+            signature.contract_axes.declares_no_crash_route() != boundary.crash_routes.is_empty()
         );
         unretained!(
             boundary.role,

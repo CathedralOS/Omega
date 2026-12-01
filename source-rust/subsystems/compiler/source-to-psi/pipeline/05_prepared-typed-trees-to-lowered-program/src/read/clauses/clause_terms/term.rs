@@ -1835,7 +1835,7 @@ impl Program<'_> {
                         && ((runs
                         && (!matches!(envelope.service_reach, crate::callables::static_contracts::SourceServiceCeiling::Closed(ref row) if row.is_empty())
                             || !envelope.invocations.is_empty()
-                            || !signature.declares_no_crash_route))
+                            || !signature.contract_axes.declares_no_crash_route()))
                         || !matches!(envelope.termination, terminal_psi::TerminalCallableTermination::Terminates { ref premises } if premises.is_empty())
                         || envelope.suspends
                         || envelope.blocks)

@@ -116,4 +116,5 @@ coordinate_free!(
     language_core::CastForm,
     numeric_literals::EvaluatedConstant,
     language_core::Multiplicity,
+    language_core::CallableContractAxes,
 );

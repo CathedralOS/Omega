@@ -140,5 +140,6 @@ plain!(
     language_core::ReferenceAccess,
     language_core::DomainClassification,
     language_core::Multiplicity,
+    language_core::CallableContractAxes,
     numerics::arithmetic::ArithmeticDomain
 );

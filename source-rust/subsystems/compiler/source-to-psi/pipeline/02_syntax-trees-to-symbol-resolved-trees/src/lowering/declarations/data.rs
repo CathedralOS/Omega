@@ -291,7 +291,7 @@ fn lower_parameter_contract(
             admitted_same_stack_bytes: contract.admitted_same_stack_bytes,
             contracts: contract.contracts,
             terminates_guarantee: contract.terminates_guarantee,
-            declares_no_crash_route: contract.declares_no_crash_route,
+            contract_axes: contract.contract_axes,
         },
     )
 }

@@ -468,7 +468,12 @@ mod tests {
                 service_reach_row: reach,
                 suspends: authored_reach && symbol == schema,
                 blocks: authored_reach && symbol == schema,
-                declares_no_crash_route: true,
+                contract_axes: language_core::CallableContractAxes::from_clauses(
+                    authored_reach,
+                    true,
+                    false,
+                )
+                .unwrap(),
                 ..Default::default()
             }]);
             typed.push_trait_definition(TraitDefinition {

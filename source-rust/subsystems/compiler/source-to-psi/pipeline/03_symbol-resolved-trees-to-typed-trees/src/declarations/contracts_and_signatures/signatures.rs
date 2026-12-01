@@ -53,7 +53,7 @@ pub(crate) mod callable_signature {
             } else {
                 source_declarations::TerminationGuarantee::NoGuarantee
             },
-            declares_no_crash_route: signature.declares_no_crash_route,
+            contract_axes: signature.contract_axes,
         };
 
         typed_signature.type_parameters =

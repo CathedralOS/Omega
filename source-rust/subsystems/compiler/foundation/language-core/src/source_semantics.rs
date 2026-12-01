@@ -5,6 +5,8 @@ modes, domain classifications, and the canonical `self` receiver keyword,
 rendered place roots, and reserved `result` binder spelling.
 */
 
+pub mod callable_contract;
+
 pub mod contract_result;
 
 pub mod place_root;

@@ -344,7 +344,7 @@ pub(crate) mod fixture {
                             return_type: self.u64_type,
                             contracts: callback_contracts,
                             service_reach_row,
-                            declares_no_crash_route: true,
+                            contract_axes: language_core::CallableContractAxes::CLOSED_NONE,
                             ..Default::default()
                         },
                         lexical_owner,

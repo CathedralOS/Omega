@@ -265,7 +265,7 @@ pub(crate) fn lower_state_signature_node(
             admitted_same_stack_bytes: signature.admitted_same_stack_bytes,
             contracts: signature.contracts,
             terminates_guarantee: signature.terminates_guarantee,
-            declares_no_crash_route: signature.declares_no_crash_route,
+            contract_axes: signature.contract_axes,
         },
     )
 }
@@ -296,7 +296,7 @@ pub(crate) struct StateSignatureParts<'a> {
     pub(crate) admitted_same_stack_bytes: u64,
     pub(crate) contracts: HandleSpan<CapabilityContract>,
     pub(crate) terminates_guarantee: bool,
-    pub(crate) declares_no_crash_route: bool,
+    pub(crate) contract_axes: language_core::CallableContractAxes,
 }
 
 pub(crate) fn lower_state_signature_parts(
@@ -337,7 +337,7 @@ fn lower_state_signature_contents(
         admitted_same_stack_bytes,
         contracts,
         terminates_guarantee,
-        declares_no_crash_route,
+        contract_axes,
     } = inputs;
     let type_parameters =
         crate::lowering::data::lower_type_parameters(lowerer, syntax_trees, type_parameters)?;
@@ -386,7 +386,7 @@ fn lower_state_signature_contents(
                 admitted_same_stack_bytes,
                 contracts,
                 terminates_guarantee,
-                declares_no_crash_route,
+                contract_axes,
             },
         },
         service_reach_keyword_source_spans: service_reach_keyword_source_spans.to_vec(),

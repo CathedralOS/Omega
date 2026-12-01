@@ -814,4 +814,28 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn reaches_wildcard_is_rejected_outside_refinements() {
+        for (label, text) in [
+            (
+                "callable alias",
+                "data Op = machine() reaches _ crashes none;",
+            ),
+            (
+                "boundary requirement",
+                "boundary trait Host { machine op() reaches _ crashes none; }",
+            ),
+            (
+                "ordinary trait requirement",
+                "trait Op { machine run() reaches _ crashes none; }",
+            ),
+            ("checked machine", "machine run() reaches _ {}"),
+        ] {
+            assert!(
+                resolve(crate::tests::source_request(text)).is_err(),
+                "{label} must reject `reaches _`"
+            );
+        }
+    }
 }

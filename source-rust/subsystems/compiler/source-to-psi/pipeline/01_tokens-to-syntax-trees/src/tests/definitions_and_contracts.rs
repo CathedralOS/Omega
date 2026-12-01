@@ -835,7 +835,11 @@ fn callable_alias_owns_its_complete_contract() {
     let contract = parsed.items.state_signature(*signature);
     assert_eq!(parsed.items.state_parameters(contract.parameters).len(), 1);
     assert!(contract.return_type.is_valid());
-    assert!(contract.suspends && contract.blocks && contract.declares_no_crash_route);
+    assert!(
+        contract.suspends
+            && contract.blocks
+            && contract.contract_axes == language_core::CallableContractAxes::CLOSED_NONE
+    );
     assert_eq!(contract.service_reach_keyword_source_spans.len(), 1);
     assert_eq!(
         parsed.items.capability_contracts(contract.contracts).len(),

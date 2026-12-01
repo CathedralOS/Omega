@@ -39,12 +39,7 @@ pub(super) fn satisfies_binder(
 ) -> Served<()> {
     // Reflection asks for a complete judgment here. Ordinary specialization
     // compares invocation ceilings in the closed callback conformance.
-    if !binder.invokes.is_empty()
-        || program
-            .authored_service_reach_rows_for(binder.symbol)
-            .next()
-            .is_some()
-    {
+    if !binder.invokes.is_empty() || binder.contract_axes.reaches.is_closed() {
         return Err(unserved(
             "a callback binder needs a refinement proof for its full interface",
         ));
@@ -107,15 +102,14 @@ pub(super) fn satisfies_binder(
     // Only authored routes are known here. A private callback's inferred
     // routes exist after lowering, so Terminal Psi closure compares them with
     // the binder's `crashes none` (`ClosedReachMachineBinding`).
-    if contracts.iter().any(|contract| contract.is_crashes()) && binder.declares_no_crash_route {
+    if contracts.iter().any(|contract| contract.is_crashes())
+        && binder.contract_axes.declares_no_crash_route()
+    {
         return Err(refuse(
             "it may crash, and the binder declares `crashes none`",
         ));
     }
-    if binder_contracts
-        .iter()
-        .any(|contract| contract.is_crashes())
-    {
+    if binder.contract_axes.has_crash_routes() {
         return Err(unserved(
             "a callback binder with explicit crash routes needs a refinement proof",
         ));

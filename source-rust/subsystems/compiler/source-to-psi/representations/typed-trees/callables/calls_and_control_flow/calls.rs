@@ -110,10 +110,9 @@ pub mod signature {
         pub admitted_same_stack_bytes: u64,
         pub contracts: HandleSpan<SignatureContract>,
         pub termination_guarantee: source_declarations::TerminationGuarantee,
-        /// The requirement wrote `crashes none`. It publishes no contract
-        /// row, so this is what tells it from an omitted clause, which
-        /// defers to the selected member's routes (generics.md).
-        pub declares_no_crash_route: bool,
+        /// Unified per-axis openness for `reaches` and `crashes`
+        /// (`wiki/spec/language/effects.md#open-callable-contracts`).
+        pub contract_axes: language_core::CallableContractAxes,
     }
 
     impl Default for StateSignature {
@@ -139,7 +138,7 @@ pub mod signature {
                 admitted_same_stack_bytes: 0,
                 contracts: HandleSpan::empty(),
                 termination_guarantee: source_declarations::TerminationGuarantee::NoGuarantee,
-                declares_no_crash_route: false,
+                contract_axes: language_core::CallableContractAxes::OPEN,
             }
         }
     }
