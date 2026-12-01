@@ -462,7 +462,8 @@ pub(super) fn select_closed_call(
             return Err(Diagnostic::error(
                 "the complete argument types select more than one declared machine",
             )
-            .with_source_span(call.source_span));
+            .with_source_span(call.source_span)
+            .with_refusal_kind(diagnostics::TypingRefusalKind::CallOverloadAmbiguous));
         }
         selected = Some(candidate);
     }

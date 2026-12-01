@@ -12,7 +12,9 @@ fn enclosing_copies_preserve_only_the_same_still_related_members() {
             Pair { left: p.first.left, right: nested.right }
         }
     "#;
-    let check = |text: &str| crate::qualified_operator_home_tests::checked(&[("main.omg", text)]);
+    let check = |text: &str| {
+        crate::qualified_operator_home_tests::checked_diagnostic(&[("main.omg", text)])
+    };
     let p = check(source).expect("an independent sibling write leaves the copy intact");
     let [a, b] = p.package_projections.as_slice() else {
         panic!("two member reads")
@@ -27,10 +29,13 @@ fn enclosing_copies_preserve_only_the_same_still_related_members() {
         source.replace("= p;", "= q;"),
         source.replace("copied.second =", "copied.first ="),
     ] {
-        assert!(
-            check(&crossed)
-                .unwrap_err()
-                .contains("conflicting generic arguments")
+        let error = check(&crossed).unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::ConflictingGenericArguments
+            )),
+            "{error:?}"
         );
     }
     let branches = source.replace(
@@ -39,10 +44,13 @@ fn enclosing_copies_preserve_only_the_same_still_related_members() {
     );
     check(&branches).expect("both arms copy from the same input");
     let crossed = branches.replace("false -> { copied = p;", "false -> { copied = q;");
-    assert!(
-        check(&crossed)
-            .unwrap_err()
-            .contains("conflicting generic arguments")
+    let error = check(&crossed).unwrap_err();
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::ConflictingGenericArguments
+        )),
+        "{error:?}"
     );
 }
 
@@ -58,21 +66,29 @@ fn aggregate_construction_copies_each_input_before_replacing_the_destination() {
             Pair { left: p.left, right: box_.values[1].right }
         }
     "#;
-    let check = |text: &str| crate::qualified_operator_home_tests::checked(&[("main.omg", text)]);
+    let check = |text: &str| {
+        crate::qualified_operator_home_tests::checked_diagnostic(&[("main.omg", text)])
+    };
     check(source).expect("the second slot contains the original first reader");
     let crossed = source.replace("box_.values[1].right", "box_.values[0].right");
-    assert!(
-        check(&crossed)
-            .unwrap_err()
-            .contains("conflicting generic arguments")
+    let error = check(&crossed).unwrap_err();
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::ConflictingGenericArguments
+        )),
+        "{error:?}"
     );
     let changed_earlier_input = source.replace(
         "box_ = Envelope { values: [box_.values[1], box_.values[0]] };",
         "box_ = Envelope { values: [box_.values[1], match true { true -> { box_.values[1] = p; box_.values[0] }, false -> { box_.values[1] = p; q } }] };",
     ).replace("box_.values[1].right", "box_.values[0].right");
-    assert!(
-        check(&changed_earlier_input)
-            .unwrap_err()
-            .contains("conflicting generic arguments")
+    let error = check(&changed_earlier_input).unwrap_err();
+    assert_eq!(
+        error.refusal_kind,
+        Some(diagnostics::RefusalKind::Typing(
+            diagnostics::TypingRefusalKind::ConflictingGenericArguments
+        )),
+        "{error:?}"
     );
 }

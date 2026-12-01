@@ -63,14 +63,16 @@ fn prepare_selections(
         else {
             return Err(Diagnostic::error(
                 "core equality implementation lost its exact operand application",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
         };
         let application = *application;
         let identity = program.package_qualified_type_identity(application);
         if !identity.is_valid() {
             return Err(Diagnostic::error(
                 "core equality application lost its complete type identity",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
         }
         let mut rows = conformance.rows.iter().filter(|row| {
             !evidence
@@ -80,14 +82,18 @@ fn prepare_selections(
         let (Some(row), None) = (rows.next(), rows.next()) else {
             return Err(Diagnostic::error(
                 "core equality implementation lost its unique equals row",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
         };
         let requirement = program
             .trait_definition_by_symbol(row.declaring_trait)
             .and_then(|declaration| {
                 program.trait_machine_signature_by_symbol(declaration, row.requirement)
             })
-            .ok_or_else(|| Diagnostic::error("the comparison row lost its declared signature"))?;
+            .ok_or_else(|| {
+                Diagnostic::error("the comparison row lost its declared signature")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
+            })?;
         let parameters = program.state_signature_parameters(requirement);
         if parameters.len() != 2
             || parameters.iter().any(|formal| {
@@ -102,9 +108,10 @@ fn prepare_selections(
                 )
             })
         {
-            return Err(Diagnostic::error(
-                "core equality must borrow exactly two operands shared",
-            ));
+            return Err(
+                Diagnostic::error("core equality must borrow exactly two operands shared")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid),
+            );
         }
 
         let selection = Selection {
@@ -200,7 +207,8 @@ pub(crate) fn prepare_in_cohort(
                 preparation.program.symbols.display_path(conformance, "::"),
                 preparation.program.display_type_reference(application),
             ))
-            .with_source_span(site));
+            .with_source_span(site)
+            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
         }
         if evidence {
             preparation.compose_field_laws(application, conformance, site, &mut composed_laws)?;
@@ -242,15 +250,19 @@ pub(crate) fn prepare_in_cohort(
                 .flatten()
                 .any(|identity| !identity.is_valid())
             {
-                return Err(Diagnostic::error(
-                    "equality operand lost its complete type identity",
-                ));
+                return Err(
+                    Diagnostic::error("equality operand lost its complete type identity")
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::EqualitySynthesisInvalid,
+                        ),
+                );
             }
             if operand_identities.is_some_and(|previous| previous != identities) {
                 return Err(Diagnostic::error(
                     "equality occurrence has conflicting operand contexts",
                 )
-                .with_source_span(preparation.program.expression_table.source_span(handle)));
+                .with_source_span(preparation.program.expression_table.source_span(handle))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
             }
             operands = Some(pair);
             operand_identities = Some(identities);
@@ -264,7 +276,8 @@ pub(crate) fn prepare_in_cohort(
             if own_synthesis.is_some_and(|previous| previous != own) {
                 return Err(Diagnostic::error(
                     "equality occurrence has conflicting synthesis owners",
-                ));
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
             }
             own_synthesis = Some(own);
             if site.span.start == site.span.end {
@@ -307,7 +320,8 @@ pub(crate) fn prepare_in_cohort(
             else {
                 return Err(Diagnostic::error(
                     "synthesized comparison lost its exact borrowed operand",
-                ));
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
             };
             if preparation
                 .program
@@ -316,7 +330,8 @@ pub(crate) fn prepare_in_cohort(
             {
                 return Err(Diagnostic::error(
                     "synthesized comparison borrowed a different data application",
-                ));
+                )
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
             }
             Ok(*referee)
         };
@@ -335,7 +350,9 @@ pub(crate) fn prepare_in_cohort(
                 .program
                 .package_qualified_type_identity(right_type)
         {
-            return Err(Diagnostic::error("cannot compare values with `==`/`!=`: the operands are different data types (equality requires both operands to be the same type)").with_source_span(preparation.program.expression_table.source_span(handle)));
+            return Err(Diagnostic::error("cannot compare values with `==`/`!=`: the operands are different data types (equality requires both operands to be the same type)")
+                .with_source_span(preparation.program.expression_table.source_span(handle))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualityOperandTypeMismatch));
         }
         if preparation.is_implicit(left_type) {
             continue;
@@ -393,6 +410,7 @@ fn complete_expanded_equality(
             .ok_or_else(|| {
                 Diagnostic::error("expanded equality lost its source selection")
                     .with_source_span(span)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
             })?;
         if selection.kind() != Kind::Operator || selection.source_span() != span {
             continue;
@@ -411,13 +429,15 @@ fn complete_expanded_equality(
                             "expanded equality cannot retain its meaning: {error:?}"
                         ))
                         .with_source_span(span)
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
                     })?;
             }
             _ => {
                 return Err(Diagnostic::error(
                     "expanded equality conflicts with its source selection",
                 )
-                .with_source_span(span));
+                .with_source_span(span)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
             }
         }
     }
@@ -486,18 +506,21 @@ impl Preparation<'_> {
                 return Err(Diagnostic::error(format!(
                     "type `{}` is not Equatable here: its Equatable implementation is private to another package or not imported by this file",
                     self.program.display_type_reference(reference)
-                )));
+                ))
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualityNotImplemented));
             }
             return Err(Diagnostic::error(format!(
                 "type `{}` is not Equatable: structural equality requires an exact named core Equatable implementation",
                 self.program.display_type_reference(reference)
-            )));
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualityNotImplemented));
         };
         if visible.next().is_some() {
             return Err(Diagnostic::error(format!(
                 "type `{}` has multiple Equatable implementations; the operator selects at most one",
                 self.program.display_type_reference(reference)
-            )));
+            ))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualityAmbiguous));
         }
         Ok(&entry.selection)
     }
@@ -575,10 +598,12 @@ impl Preparation<'_> {
         if visiting.contains(&identity) {
             return Err(Diagnostic::error(
                 "recursive Equatable implementations cannot synthesize terminating structural equality",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
         }
         let data = self.data(application).ok_or_else(|| {
             Diagnostic::error("structural equality needs its complete closed data application")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
         })?;
         self.require_ordinary_equality(application)?;
         let owner = data.name.as_str();
@@ -613,10 +638,16 @@ impl Preparation<'_> {
             let selected = self
                 .selection(field.type_reference, site)
                 .map_err(|error| {
+                    let kind = error
+                        .refusal_kind
+                        .unwrap_or(diagnostics::RefusalKind::Typing(
+                            diagnostics::TypingRefusalKind::EqualityNotImplemented,
+                        ));
                     Diagnostic::error(format!(
                         "field `{}` of `{owner}` is not Equatable: {}",
                         field.name, error.message
                     ))
+                    .with_refusal_kind(kind)
                 })?;
             if selected.synthesized {
                 let site = self.declaration_site(selected.conformance);
@@ -649,7 +680,10 @@ impl Preparation<'_> {
         let laws = self
             .program
             .conformance_by_symbol(conformance)
-            .ok_or_else(|| Diagnostic::error("structural equality law lost its conformance"))?
+            .ok_or_else(|| {
+                Diagnostic::error("structural equality law lost its conformance")
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
+            })?
             .rows
             .iter()
             .filter(|row| {
@@ -663,21 +697,30 @@ impl Preparation<'_> {
             let machine = self
                 .program
                 .machine_by_symbol(law.realization_machine)
-                .ok_or_else(|| Diagnostic::error("structural equality law lost its realization"))?;
+                .ok_or_else(|| {
+                    Diagnostic::error("structural equality law lost its realization")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
+                })?;
             let state = (0..machine.states.count())
                 .map(|position| machine.states.handle_at(position))
                 .find(|state| {
                     self.program.machine_states.get(*state).symbol == law.realization_state
                 })
-                .ok_or_else(|| Diagnostic::error("structural equality law lost its state"))?;
+                .ok_or_else(|| {
+                    Diagnostic::error("structural equality law lost its state")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
+                })?;
             let declaration = self.program.machine_states.get(state);
             let formals = self.program.state_parameters(declaration);
             let mut formals = formals.iter();
             let (Some(left), Some(right), None) = (formals.next(), formals.next(), formals.next())
             else {
-                return Err(Diagnostic::error(
-                    "structural equality law needs two operands",
-                ));
+                return Err(
+                    Diagnostic::error("structural equality law needs two operands")
+                        .with_refusal_kind(
+                            diagnostics::TypingRefusalKind::EqualitySynthesisInvalid,
+                        ),
+                );
             };
             let mut paths = Vec::new();
             self.collect_field_laws(application, site, &law, &mut Vec::new(), &mut paths)?;
@@ -719,6 +762,7 @@ impl Preparation<'_> {
     ) -> Result<(), Diagnostic> {
         let data = self.data(application).ok_or_else(|| {
             Diagnostic::error("structural equality law lost its data declaration")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
         })?;
         for member in self.program.data_members(data) {
             let DataMember::Field(field) = member else {
@@ -805,9 +849,10 @@ impl Preparation<'_> {
             // package does, not as this comparison's package would.
             site = self.declaration_site(selected.conformance);
         }
-        let data = self
-            .data(application)
-            .ok_or_else(|| Diagnostic::error("equality lost its closed application"))?;
+        let data = self.data(application).ok_or_else(|| {
+            Diagnostic::error("equality lost its closed application")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
+        })?;
         let name = data.name.clone();
         let symbol = data.symbol;
         let members = self.program.data_members(data).to_vec();
@@ -821,7 +866,8 @@ impl Preparation<'_> {
         if !fields.is_empty() && fields.iter().all(|field| field.relevance.is_erased()) {
             return Err(Diagnostic::error(
                 "structural equality cannot compare a record whose every field is erased",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid));
         }
         let mut comparisons = self.fields(&fields, None, left, right, site)?;
         let variants = members
@@ -862,7 +908,8 @@ impl Preparation<'_> {
         {
             return Err(Diagnostic::error(
                 "quotient equality needs a named lifted operation with its checked equivalence decision law; an ordinary Equatable row cannot bind the operator",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::QuotientEqualityRequiresLiftedLaw));
         }
         Ok(())
     }
@@ -920,6 +967,7 @@ impl Preparation<'_> {
                         "structural equality literal omits field `{}`",
                         field.name
                     ))
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::EqualitySynthesisInvalid)
                 });
         }
         Ok(self.insert(ExpressionNode::Member(TableMemberExpression {
@@ -1168,10 +1216,11 @@ mod tests {
         let mut owners = crate::expressions::operand_owners::CohortOperandOwners::deferred();
         let error = super::prepare_in_cohort(&mut program, &cohort, &mut owners).unwrap_err();
         assert!(!owners.is_built());
-        assert!(
-            error
-                .message
-                .contains("field `inner` of `Outer` is not Equatable"),
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::EqualityNotImplemented
+            )),
             "{error:?}"
         );
     }
@@ -1186,14 +1235,18 @@ mod tests {
         let different = format!(
             "{source} data Other [copy] {{ case First; }} machine different(kind: @Kind) -> bool {{ kind == Other::First }}"
         );
-        let error = crate::qualified_operator_home_tests::checked_with_equality(&[(
+        let error = crate::qualified_operator_home_tests::checked_with_equality_diagnostic(&[(
             "main.omg", &different,
         )])
         .unwrap_err();
-        assert!(
-            error.contains("operands are different data types"),
-            "{error}"
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::EqualityOperandTypeMismatch
+            )),
+            "{error:?}"
         );
+        assert!(error.source_span.is_some(), "{error:?}");
     }
 
     #[test]
@@ -1238,8 +1291,11 @@ mod tests {
                 [false; 2],
             )
             .unwrap_err();
-        assert!(
-            error.message.contains("checked equivalence decision law"),
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::QuotientEqualityRequiresLiftedLaw
+            )),
             "{error:?}"
         );
     }
@@ -1253,7 +1309,7 @@ mod tests {
     fn compare_points_across_packages(
         comparison: &str,
         rival: Option<&str>,
-    ) -> Result<crate::source_state::TypedTrees, String> {
+    ) -> Result<crate::source_state::TypedTrees, diagnostics::Diagnostic> {
         let geo = format!(
             "use {{omega}}/language/core/equality.omg; public data Point [copy] {{ x: i32; }} {comparison} satisfies |equality|::Equatable<Point> {{ machine equals(left: @Point, right: @Point) -> bool {{ left.x == right.x }} }}"
         );
@@ -1264,7 +1320,10 @@ mod tests {
             units.push((33, "rival.omg", rival));
             dependencies.push((33, "dep", 31));
         }
-        crate::qualified_operator_home_tests::packages_with_equality(&units, &dependencies)
+        crate::qualified_operator_home_tests::packages_with_equality_diagnostic(
+            &units,
+            &dependencies,
+        )
     }
 
     fn selected_comparison(program: &crate::source_state::TypedTrees) -> Option<&str> {
@@ -1297,7 +1356,13 @@ mod tests {
     #[test]
     fn equality_refuses_another_packages_private_comparison() {
         let error = compare_points_across_packages("PointEq", None).unwrap_err();
-        assert!(error.contains("is not Equatable here"), "{error}");
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::EqualityNotImplemented
+            )),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -1356,13 +1421,16 @@ mod tests {
         let ambiguous = format!(
             "{source} machine ambiguous(left: Coin, right: Coin) -> bool {{ left == right }}"
         );
-        let error = crate::qualified_operator_home_tests::checked_with_equality(&[(
+        let error = crate::qualified_operator_home_tests::checked_with_equality_diagnostic(&[(
             "main.omg", &ambiguous,
         )])
         .unwrap_err();
-        assert!(
-            error.contains("multiple Equatable implementations"),
-            "{error}"
+        assert_eq!(
+            error.refusal_kind,
+            Some(diagnostics::RefusalKind::Typing(
+                diagnostics::TypingRefusalKind::EqualityAmbiguous
+            )),
+            "{error:?}"
         );
     }
 

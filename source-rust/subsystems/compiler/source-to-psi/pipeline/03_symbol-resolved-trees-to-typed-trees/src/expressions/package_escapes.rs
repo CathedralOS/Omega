@@ -53,7 +53,8 @@ pub(crate) fn check_cohort(
                     else {
                         return Err(Diagnostic::error(
                             "a package opening lost the identity of its abstract type",
-                        ));
+                        )
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::PackageOpeningInvalid));
                     };
                     if !witnesses
                         .iter()
@@ -86,7 +87,8 @@ pub(crate) fn check_cohort(
                             .symbols
                             .symbol_provenance_source_span(witness)
                             .unwrap_or_default(),
-                    ));
+                    )
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::PackageWitnessEscape));
                 }
                 scope.statements(state.statement_nodes)?;
                 if state.return_type.is_valid()
@@ -97,6 +99,7 @@ pub(crate) fn check_cohort(
                     && scope.carries(*value)?
                 {
                     return Err(scope.refusal(
+                        diagnostics::TypingRefusalKind::PackageWitnessEscape,
                         "the returned value exposes a witness outside its package opening",
                         *value,
                     ));
@@ -189,7 +192,11 @@ impl Scope<'_> {
             return Ok(self.mentions(
                 binding
                     .signature(program)
-                    .map_err(Diagnostic::error)?
+                    .map_err(|reason| {
+                        Diagnostic::error(reason).with_refusal_kind(
+                            diagnostics::TypingRefusalKind::PackageOpeningInvalid,
+                        )
+                    })?
                     .return_type,
             ));
         }
@@ -255,9 +262,15 @@ impl Scope<'_> {
         }
     }
 
-    fn refusal(&self, message: &'static str, value: ExpressionHandle) -> Diagnostic {
+    fn refusal(
+        &self,
+        kind: diagnostics::TypingRefusalKind,
+        message: &'static str,
+        value: ExpressionHandle,
+    ) -> Diagnostic {
         Diagnostic::error(message)
             .with_source_span(self.program.expression_table.source_span(value))
+            .with_refusal_kind(kind)
     }
 
     fn statements(
@@ -271,6 +284,7 @@ impl Scope<'_> {
                 self.blocks(root)?;
                 if role == StatementRootRole::TransitionValue && self.carries(root)? {
                     return Err(self.refusal(
+                        diagnostics::TypingRefusalKind::PackageWitnessEscape,
                         "the returned value exposes a witness outside its package opening",
                         root,
                     ));
@@ -282,6 +296,7 @@ impl Scope<'_> {
                 {
                     if !local.type_is_inferred && !self.mentions(local.type_reference) {
                         return Err(self.refusal(
+                            diagnostics::TypingRefusalKind::PackageWitnessEscape,
                             "the local type cannot erase the witness of its initializer",
                             local.initial_value,
                         ));
@@ -294,10 +309,15 @@ impl Scope<'_> {
                     let destination =
                         (source || projected.is_some()) && self.carries(assignment.target)?;
                     if source && !destination {
-                        return Err(self.refusal("the assignment would store an opened package witness outside its receiving type", assignment.value));
+                        return Err(self.refusal(
+                            diagnostics::TypingRefusalKind::PackageWitnessEscape,
+                            "the assignment would store an opened package witness outside its receiving type",
+                            assignment.value,
+                        ));
                     }
                     if destination && projected.is_some() && !self.preserves(assignment.value)? {
                         return Err(self.refusal(
+                            diagnostics::TypingRefusalKind::PackageDependentFieldMismatch,
                             "a dependent field update must preserve the package's current witness",
                             assignment.value,
                         ));
@@ -334,6 +354,7 @@ impl Scope<'_> {
                 .is_some_and(|s| self.bindings.get(s).is_some_and(|binding| binding.stale))
         {
             return Err(self.refusal(
+                diagnostics::TypingRefusalKind::PackageOpeningInvalidated,
                 "replacing the whole package invalidates a live dependent projection",
                 expression,
             ));
@@ -369,6 +390,7 @@ impl Scope<'_> {
                 && self.carries(block.tail)?
             {
                 return Err(self.refusal(
+                    diagnostics::TypingRefusalKind::PackageWitnessEscape,
                     "the block result exposes a witness of a local package opening",
                     block.tail,
                 ));
@@ -389,8 +411,9 @@ impl Scope<'_> {
 
 #[cfg(test)]
 mod tests {
-    use crate::qualified_operator_home_tests::checked;
+    use crate::qualified_operator_home_tests::{checked, checked_diagnostic};
     use crate::source_state::expression::ExpressionNode;
+    use diagnostics::{RefusalKind, TypingRefusalKind};
 
     const PAIR: &str = "data Pair<'a, some S> { first: @'a S; second: @'a S; tag: u8; }";
 
@@ -432,11 +455,15 @@ mod tests {
             .collect();
         assert_eq!(versions.len(), 3);
         let wrong = source.replace("p.second;", "let stale: @T = held;");
-        let error = checked(&[("main.omg", &wrong)]).unwrap_err();
-        assert!(
-            error.contains("invalidates a live dependent projection"),
-            "{error}"
+        let error = checked_diagnostic(&[("main.omg", &wrong)]).unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::PackageOpeningInvalidated
+            )),
+            "{error:?}"
         );
+        assert!(error.source_span.is_some(), "{error:?}");
     }
 
     #[test]
@@ -452,12 +479,15 @@ mod tests {
                     p.first = {value};
                 }}"
             );
-            let error = checked(&[("main.omg", &source)]).unwrap_err();
-            assert!(
-                error.contains("must preserve the package's current witness")
-                    || error.contains("assignment would store an opened package witness"),
-                "{error}"
+            let error = checked_diagnostic(&[("main.omg", &source)]).unwrap_err();
+            assert_eq!(
+                error.refusal_kind,
+                Some(RefusalKind::Typing(
+                    TypingRefusalKind::PackageDependentFieldMismatch
+                )),
+                "{value}: {error:?}"
             );
+            assert!(error.source_span.is_some(), "{value}: {error:?}");
         }
     }
 
@@ -475,10 +505,13 @@ mod tests {
         );
         checked(&[("main.omg", &source)]).unwrap();
         let wrong = source.replace("};", "}; let stale: @T = held;");
-        let error = checked(&[("main.omg", &wrong)]).unwrap_err();
-        assert!(
-            error.contains("invalidates a live dependent projection"),
-            "{error}"
+        let error = checked_diagnostic(&[("main.omg", &wrong)]).unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::PackageOpeningInvalidated
+            )),
+            "{error:?}"
         );
     }
 
@@ -493,32 +526,31 @@ mod tests {
                 let stale: @T = held;
             }}"
         );
-        let error = checked(&[("main.omg", &source)]).unwrap_err();
-        assert!(
-            error.contains("invalidates a live dependent projection"),
-            "{error}"
+        let error = checked_diagnostic(&[("main.omg", &source)]).unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::PackageOpeningInvalidated
+            )),
+            "{error:?}"
         );
     }
 
     #[test]
     fn a_hidden_reference_cannot_be_returned_or_stored_as_an_unrelated_type() {
-        for (body, expected) in [
-            (
-                "machine leak(p: @Pair<some T>) -> @T { p.first }",
-                "declared result exposes a witness",
-            ),
-            (
-                "machine leak(p: @Pair) -> @u8 { p.first }",
-                "returned value exposes a witness",
-            ),
-            (
-                "data Slot<'a> { saved: @'a u8; } machine leak(p: @Pair, out: @mutable Slot) { out.saved = p.first; }",
-                "assignment would store an opened package witness",
-            ),
+        for body in [
+            "machine leak(p: @Pair<some T>) -> @T { p.first }",
+            "machine leak(p: @Pair) -> @u8 { p.first }",
+            "data Slot<'a> { saved: @'a u8; } machine leak(p: @Pair, out: @mutable Slot) { out.saved = p.first; }",
         ] {
             let source = format!("{PAIR} {body}");
-            let error = checked(&[("main.omg", &source)]).unwrap_err();
-            assert!(error.contains(expected), "{body}: {error}");
+            let error = checked_diagnostic(&[("main.omg", &source)]).unwrap_err();
+            assert_eq!(
+                error.refusal_kind,
+                Some(RefusalKind::Typing(TypingRefusalKind::PackageWitnessEscape)),
+                "{body}: {error:?}"
+            );
+            assert!(error.source_span.is_some(), "{body}: {error:?}");
         }
     }
 
@@ -533,8 +565,12 @@ mod tests {
                 }};
             }}"
         );
-        let error = checked(&[("main.omg", &source)]).unwrap_err();
-        assert!(error.contains("block result exposes a witness"), "{error}");
+        let error = checked_diagnostic(&[("main.omg", &source)]).unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(TypingRefusalKind::PackageWitnessEscape)),
+            "{error:?}"
+        );
     }
 
     #[test]
@@ -542,10 +578,11 @@ mod tests {
         let source = "data Peek<S> = machine() -> @S reaches none crashes none;
             data Source<some S> { peek: Peek<S>; }
             machine leak(p: @Source) -> @u8 { (p.peek)() }";
-        let error = checked(&[("main.omg", source)]).unwrap_err();
-        assert!(
-            error.contains("returned value exposes a witness"),
-            "{error}"
+        let error = checked_diagnostic(&[("main.omg", source)]).unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(TypingRefusalKind::PackageWitnessEscape)),
+            "{error:?}"
         );
     }
 

@@ -100,14 +100,20 @@ pub(crate) fn checked_diagnostic(
 pub(crate) fn checked_with_equality(
     units: &[(&str, &str)],
 ) -> Result<crate::source_state::TypedTrees, String> {
-    let units: Vec<_> = units.iter().map(|&(path, text)| (31, path, text)).collect();
-    packages_with_equality(&units, &[])
+    checked_with_equality_diagnostic(units).map_err(|error| error.message)
 }
 
-pub(crate) fn packages_with_equality(
+pub(crate) fn checked_with_equality_diagnostic(
+    units: &[(&str, &str)],
+) -> Result<crate::source_state::TypedTrees, diagnostics::Diagnostic> {
+    let units: Vec<_> = units.iter().map(|&(path, text)| (31, path, text)).collect();
+    packages_with_equality_diagnostic(&units, &[])
+}
+
+pub(crate) fn packages_with_equality_diagnostic(
     units: &[(u8, &str, &str)],
     dependencies: &[(u8, &str, u8)],
-) -> Result<crate::source_state::TypedTrees, String> {
+) -> Result<crate::source_state::TypedTrees, diagnostics::Diagnostic> {
     // Core equality's evidence traits state their laws with foundation's
     // `Identity`, so the bundled pair arrives together.
     let mut sources = vec![
@@ -129,7 +135,7 @@ pub(crate) fn packages_with_equality(
         ),
     ];
     sources.extend_from_slice(units);
-    packages(&sources, dependencies)
+    packages_diagnostic(&sources, dependencies)
 }
 
 pub(crate) fn packages(

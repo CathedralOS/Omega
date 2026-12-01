@@ -75,7 +75,8 @@ pub(crate) fn select_expression<'a>(
         return Err(Diagnostic::error(
             "an atomic cell operation takes only its value and ordering operands",
         )
-        .with_source_span(call.target.source_span()));
+        .with_source_span(call.target.source_span())
+        .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOperationInvalid));
     }
     select(
         operation,
@@ -104,7 +105,8 @@ fn select<'a>(
             return Ok(order);
         }
         Err(Diagnostic::error("atomic ordering must be one of `NoOrdering`, `Receive`, `Publish`, `ReceivePublish`, or `GlobalOrder`")
-            .with_source_span(expressions.source_span(handle)))
+            .with_source_span(expressions.source_span(handle))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOrderingInvalid))
     };
     let (operand_count, plan) = match (operation, arguments) {
         (Operation::Load, &[argument]) => {
@@ -114,7 +116,8 @@ fn select<'a>(
                     "atomic load cannot use `{}` ordering; use `NoOrdering`, `Receive`, or `GlobalOrder`",
                     value.name()
                 ))
-                .with_source_span(span));
+                .with_source_span(span)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOrderingInvalid));
             }
             (0, AtomicOrderingPlan::Load(value))
         }
@@ -125,7 +128,8 @@ fn select<'a>(
                     "atomic store cannot use `{}` ordering; use `NoOrdering`, `Publish`, or `GlobalOrder`",
                     value.name()
                 ))
-                .with_source_span(span));
+                .with_source_span(span)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOrderingInvalid));
             }
             (1, AtomicOrderingPlan::Store(value))
         }
@@ -145,7 +149,9 @@ fn select<'a>(
                 return Err(Diagnostic::error(format!(
                     "atomic {} failure ordering `{}` is invalid for success ordering `{}`; failure cannot publish or be stronger than success",
                     target.as_str(), failure.name(), success.name(),
-                )).with_source_span(span));
+                ))
+                .with_source_span(span)
+                .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOrderingInvalid));
             }
             let plan = match identity.attempt() {
                 AtomicCompareExchangeAttemptAxis::SingleAttempt => {
@@ -162,7 +168,8 @@ fn select<'a>(
                 "incorrect argument count for atomic `{}`",
                 target.as_str()
             ))
-            .with_source_span(span));
+            .with_source_span(span)
+            .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOperationInvalid));
         }
     };
     Ok(AtomicCall {
@@ -188,7 +195,10 @@ impl AtomicCall<'_> {
             let row = typed
                 .authored_declaration_selections()
                 .get(occurrence)
-                .ok_or_else(|| Diagnostic::error("atomic call lost its authored selection"))?;
+                .ok_or_else(|| {
+                    Diagnostic::error("atomic call lost its authored selection")
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOperationInvalid)
+                })?;
             if row.kind() != Kind::Call || row.source_span() != self.span {
                 continue;
             }
@@ -206,13 +216,17 @@ impl AtomicCall<'_> {
                                 "atomic call selection could not be completed: {error:?}"
                             ))
                             .with_source_span(self.span)
+                            .with_refusal_kind(
+                                diagnostics::TypingRefusalKind::AtomicOperationInvalid,
+                            )
                         })?;
                 }
                 _ => {
                     return Err(Diagnostic::error(
                         "atomic cell operation conflicts with its selected declaration",
                     )
-                    .with_source_span(self.span));
+                    .with_source_span(self.span)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOperationInvalid));
                 }
             }
             typed
@@ -234,7 +248,10 @@ impl AtomicCall<'_> {
                 let [expected, replacement] = operands.as_slice() else {
                     return Err(
                         Diagnostic::error("an atomic exchange requires two operands")
-                            .with_source_span(self.span),
+                            .with_source_span(self.span)
+                            .with_refusal_kind(
+                                diagnostics::TypingRefusalKind::AtomicOperationInvalid,
+                            ),
                     );
                 };
                 (
@@ -244,12 +261,14 @@ impl AtomicCall<'_> {
             }
             Operation::Store => {
                 return Err(Diagnostic::error("atomic store does not return a value")
-                    .with_source_span(self.span));
+                    .with_source_span(self.span)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOperationInvalid));
             }
             _ => {
                 return Err(
                     Diagnostic::error("bind the observed result of the atomic update")
-                        .with_source_span(self.span),
+                        .with_source_span(self.span)
+                        .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOperationInvalid),
                 );
             }
         };
@@ -346,7 +365,8 @@ pub(crate) fn store(
         return Err(Diagnostic::error(
             "atomic store takes only value and ordering operands and returns no result",
         )
-        .with_source_span(call.target.source_span()));
+        .with_source_span(call.target.source_span())
+        .with_refusal_kind(diagnostics::TypingRefusalKind::AtomicOperationInvalid));
     }
     let operation = select(
         Operation::Store,

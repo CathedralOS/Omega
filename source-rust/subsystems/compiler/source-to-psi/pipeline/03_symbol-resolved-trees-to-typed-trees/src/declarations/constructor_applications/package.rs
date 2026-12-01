@@ -16,7 +16,10 @@ pub(super) fn construct(
     };
     let data = program
         .unique_data_definition_by_symbol(literal.type_symbol)
-        .ok_or_else(|| Diagnostic::error("package constructor lost its data declaration"))?;
+        .ok_or_else(|| {
+            Diagnostic::error("package constructor lost its data declaration")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::PackageConstructionInvalid)
+        })?;
     let declaration = data.symbol;
     let hidden = program
         .data_type_parameters
@@ -33,7 +36,8 @@ pub(super) fn construct(
         else {
             return Err(Diagnostic::error(
                 "package construction requires its public type arguments",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::PackageConstructionInvalid));
         };
         let args = program
             .type_reference_table
@@ -41,7 +45,8 @@ pub(super) fn construct(
         if args.len() != public.len() {
             return Err(Diagnostic::error(
                 "package construction has the wrong public type arguments",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::PackageConstructionInvalid));
         }
         substitutions.extend(
             public
@@ -58,15 +63,18 @@ pub(super) fn construct(
     let mut inferred = vec![None; hidden.len()];
     let mut field_types = Vec::with_capacity(fields.len());
     for field in fields {
-        let declared = exact_declared_field(program, field.field_symbol)
-            .ok_or_else(|| Diagnostic::error("package constructor field has no declaration"))?;
+        let declared = exact_declared_field(program, field.field_symbol).ok_or_else(|| {
+            Diagnostic::error("package constructor field has no declaration")
+                .with_refusal_kind(diagnostics::TypingRefusalKind::PackageConstructionInvalid)
+        })?;
         let parent = program.symbols.get(declared.symbol).parent;
         if parent != declaration
             && !(case == Some(parent) && program.symbols.get(parent).parent == declaration)
         {
             return Err(Diagnostic::error(
                 "package initializer belongs to a different declaration",
-            ));
+            )
+            .with_refusal_kind(diagnostics::TypingRefusalKind::PackageConstructionInvalid));
         }
         let ty = declared.type_reference;
         let span = program.expression_table.source_span(field.value);
@@ -96,13 +104,15 @@ pub(super) fn construct(
                 binder.name
             ))
             .with_source_span(program.expression_table.source_span(expression))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::PackageWitnessUndetermined)
         })?;
         if program.package_witness_is_unsized(actual) {
             return Err(Diagnostic::error(format!(
                 "package witness for hidden type `{}` must be sized",
                 binder.name
             ))
-            .with_source_span(program.expression_table.source_span(expression)));
+            .with_source_span(program.expression_table.source_span(expression))
+            .with_refusal_kind(diagnostics::TypingRefusalKind::PackageWitnessUnsized));
         }
         substitutions.push((binder.symbol, actual));
         witnesses.push(actual);
@@ -110,7 +120,10 @@ pub(super) fn construct(
     for field in &mut field_types {
         field.ty = program
             .substitute_type_parameters(field.ty, declaration, &substitutions)
-            .map_err(Diagnostic::error)?;
+            .map_err(|reason| {
+                Diagnostic::error(reason)
+                    .with_refusal_kind(diagnostics::TypingRefusalKind::PackageConstructionInvalid)
+            })?;
     }
     let ExpressionNode::StructLiteral(literal) =
         program.expression_table.expression_mut(expression)
@@ -167,7 +180,8 @@ fn callable_operands(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::qualified_operator_home_tests::checked;
+    use crate::qualified_operator_home_tests::{checked, checked_diagnostic};
+    use diagnostics::{RefusalKind, TypingRefusalKind};
 
     #[test]
     fn projected_callbacks_can_supply_a_new_packages_only_witness() {
@@ -191,8 +205,15 @@ mod tests {
         assert_eq!(package.witnesses, vec![opening.witnesses[0].1]);
 
         let crossed = source.replace("right: p.right", "right: q.right");
-        let error = checked(&[("main.omg", &crossed)]).unwrap_err();
-        assert!(error.contains("conflicting generic arguments"), "{error}");
+        let error = checked_diagnostic(&[("main.omg", &crossed)]).unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::ConflictingGenericArguments
+            )),
+            "{error:?}"
+        );
+        assert!(error.source_span.is_some(), "{error:?}");
     }
 
     #[test]
@@ -239,11 +260,15 @@ mod tests {
             )
         };
         for ty in ["[u8]", "[[u8]; 2]", "Inline<[u8]>"] {
-            let error = checked(&[("main.omg", &with_argument(ty))]).unwrap_err();
-            assert!(
-                error.contains("package witness for hidden type `S` must be sized"),
-                "{ty}: {error}"
+            let error = checked_diagnostic(&[("main.omg", &with_argument(ty))]).unwrap_err();
+            assert_eq!(
+                error.refusal_kind,
+                Some(RefusalKind::Typing(
+                    TypingRefusalKind::PackageWitnessUnsized
+                )),
+                "{ty}: {error:?}"
             );
+            assert!(error.source_span.is_some(), "{ty}: {error:?}");
         }
         for ty in ["[u8; 2]", "@[u8]", "Indirect<[u8]>", "Inline<@[u8]>"] {
             checked(&[("main.omg", &with_argument(ty))])
@@ -258,10 +283,13 @@ mod tests {
         let recursive = "data Node<'a> { next: Node<'a>; }
             data Package<'a, some S> { state: @'a S; }
             machine pack<'a>(input: @'a Node<'a>) { let value: Package = Package { state: input }; }";
-        let error = checked(&[("main.omg", recursive)]).unwrap_err();
-        assert!(
-            error.contains("package witness for hidden type `S` must be sized"),
-            "{error}"
+        let error = checked_diagnostic(&[("main.omg", recursive)]).unwrap_err();
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::PackageWitnessUnsized
+            )),
+            "{error:?}"
         );
         let linked = recursive.replace("next: Node", "next: @'a Node");
         checked(&[("main.omg", &linked)]).unwrap();
@@ -294,16 +322,19 @@ mod tests {
             .unwrap();
         assert_eq!(package.witnesses.len(), 1);
         let wrong = source.replace("read: file }", "read: socket }");
-        let refusal = checked(&[("main.omg", &wrong)]).unwrap_err();
-        assert!(
-            refusal.contains("conflicting generic arguments"),
-            "{refusal}"
+        let refusal = checked_diagnostic(&[("main.omg", &wrong)]).unwrap_err();
+        assert_eq!(
+            refusal.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::ConflictingGenericArguments
+            )),
+            "{refusal:?}"
         );
     }
 
     #[test]
     fn fields_of_one_package_must_determine_the_same_witness() {
-        let error = checked(&[(
+        let error = checked_diagnostic(&[(
             "main.omg",
             r#"
             data Pair<'a, some S> { first: @'a S; second: @'a S; }
@@ -311,6 +342,12 @@ mod tests {
         "#,
         )])
         .unwrap_err();
-        assert!(error.contains("conflicting generic arguments"), "{error}");
+        assert_eq!(
+            error.refusal_kind,
+            Some(RefusalKind::Typing(
+                TypingRefusalKind::ConflictingGenericArguments
+            )),
+            "{error:?}"
+        );
     }
 }
