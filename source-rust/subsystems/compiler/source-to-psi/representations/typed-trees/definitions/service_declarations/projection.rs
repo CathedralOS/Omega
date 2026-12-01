@@ -1223,7 +1223,8 @@ fn invocation_entries<'program>(
         match target {
             InvocationTarget::Parameter(position) => {
                 let formal = relevant.get(position as usize)?;
-                if let Some(fields) = program.finite_family_record_fields_of_type(formal.type_reference)
+                if let Some(fields) =
+                    program.finite_family_record_fields_of_type(formal.type_reference)
                 {
                     for field in fields {
                         entries.push(ServiceSynchronousInvocation::ProjectedParameter {
