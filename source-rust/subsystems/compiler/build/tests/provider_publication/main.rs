@@ -9,6 +9,7 @@ mod fixed_image;
 #[path = "../../../../../../tests/support/fixture_repository.rs"]
 mod fixture_repository;
 mod function_table;
+mod linux_arguments;
 mod owned_psi;
 mod provider_grants;
 
