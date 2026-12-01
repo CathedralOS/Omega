@@ -3,9 +3,7 @@
 // The scan stops when that supplied output fills; it does not allocate results.
 data Matches<'output> { values: @'output mutable [i32]; count: u64; }
 
-trait Visitor<Output> {
-    machine emit(output: @mutable Output, value: i32) -> bool;
-}
+data EmitMatch = machine(output: @mutable Matches, value: i32) -> bool reaches none;
 
 machine append<'storage>(output: @mutable Matches<'storage>, value: i32) -> bool {
     transition output.count < output.values.length {
@@ -20,39 +18,38 @@ machine append<'storage>(output: @mutable Matches<'storage>, value: i32) -> bool
     }
 }
 
-Exact<'storage> satisfies Visitor<Matches<'storage>> {
-    machine emit(output: @mutable Matches<'storage>, value: i32) -> bool {
-        append(output, value)
-    }
+machine emit_exact<'storage>(output: @mutable Matches<'storage>, value: i32) -> bool {
+    append(output, value)
 }
 
-Tagged<'storage> satisfies Visitor<Matches<'storage>> {
-    machine emit(output: @mutable Matches<'storage>, value: i32) -> bool {
-        append(output, value ^ 1)
-    }
+machine emit_tagged<'storage>(output: @mutable Matches<'storage>, value: i32) -> bool {
+    append(output, value ^ 1)
 }
 
-machine scan<'storage>(visitor: dyn Visitor<Matches<'storage>>, input: @[i32], output: @mutable Matches<'storage>) -> u64 {
-    transition { _ -> next(visitor, input, output, 0) }
-    machine next(visitor: dyn Visitor<Matches<'storage>>, input: @[i32], output: @mutable Matches<'storage>, position: u64) -> u64
-    requires position <= input.length {
-        transition position < input.length {
-            true -> inspect(visitor, input, output, position),
+machine scan<'storage>(visitor: EmitMatch, input: @[i32], output: @mutable Matches<'storage>) -> u64 {
+    transition { _ -> next(visitor, input, output, 0, input.length) }
+    machine next(visitor: EmitMatch, input: @[i32], output: @mutable Matches<'storage>, position: u64, remaining: u64) -> u64
+    requires position <= input.length && remaining == input.length - position
+    terminates by remaining {
+        transition position < input.length && remaining > 0 {
+            true -> inspect(visitor, input, output, position, remaining),
             false -> output.count
         }
     }
-    machine inspect(visitor: dyn Visitor<Matches<'storage>>, input: @[i32], output: @mutable Matches<'storage>, position: u64) -> u64
-    requires position < input.length {
+    machine inspect(visitor: EmitMatch, input: @[i32], output: @mutable Matches<'storage>, position: u64, remaining: u64) -> u64
+    requires position < input.length && remaining > 0 && remaining == input.length - position
+    terminates by remaining {
         transition input[position] > 0 {
-            true -> emit(visitor, input, output, position),
-            false -> next(visitor, input, output, position + 1)
+            true -> emit(visitor, input, output, position, remaining),
+            false -> next(visitor, input, output, position + 1, remaining - 1)
         }
     }
-    machine emit(visitor: dyn Visitor<Matches<'storage>>, input: @[i32], output: @mutable Matches<'storage>, position: u64) -> u64
-    requires position < input.length {
-        let accepted: bool = Visitor::emit(visitor, output, input[position]);
+    machine emit(visitor: EmitMatch, input: @[i32], output: @mutable Matches<'storage>, position: u64, remaining: u64) -> u64
+    requires position < input.length && remaining > 0 && remaining == input.length - position
+    terminates by remaining {
+        let accepted: bool = visitor(output, input[position]);
         transition accepted {
-            true -> next(visitor, input, output, position + 1),
+            true -> next(visitor, input, output, position + 1, remaining - 1),
             false -> output.count
         }
     }
@@ -63,14 +60,14 @@ machine main() crashes? Trap {
     let mutable exact: [i32; 3] = [-1, -1, -1];
     let mutable tagged: [i32; 3] = [-1, -1, -1];
     let mutable short: [i32; 1] = [-1];
-    let mutable selected: dyn Visitor<Matches> = Exact as dyn Visitor<Matches>;
+    let mutable selected: EmitMatch = emit_exact;
     let mutable exact_output: Matches = Matches { values: @mutable exact[..], count: 0 };
-    let count: u64 = scan(selected, @input, @mutable exact_output);
-    selected = Tagged as dyn Visitor<Matches>;
+    let count: u64 = scan(selected, @input[..], @mutable exact_output);
+    selected = emit_tagged;
     let mutable tagged_output: Matches = Matches { values: @mutable tagged[..], count: 0 };
-    let tagged_count: u64 = scan(selected, @input, @mutable tagged_output);
+    let tagged_count: u64 = scan(selected, @input[..], @mutable tagged_output);
     let mutable short_output: Matches = Matches { values: @mutable short[..], count: 0 };
-    let short_count: u64 = scan(selected, @input, @mutable short_output);
+    let short_count: u64 = scan(selected, @input[..], @mutable short_output);
     let empty_count: u64 = scan(selected, input[..0], @mutable short_output);
     transition count == 2 && exact[0] == 7 && exact[1] == 9 && exact[2] == -1
         && tagged_count == 2 && tagged[0] == 6 && tagged[1] == 8 && tagged[2] == -1
@@ -79,5 +76,5 @@ machine main() crashes? Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

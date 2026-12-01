@@ -300,7 +300,53 @@ impl Frontier<'_, '_> {
                 ));
             }
             let mut stored = Vec::new();
-            if !self.value(*parameter, &[], &mut Vec::new(), &mut stored)? {
+            let direct_borrowed_slice = signature
+                .borrowed(position)
+                .filter(|borrowed| borrowed.referent == BorrowedReferent::Slice)
+                .and_then(|borrowed| match *parameter {
+                    ValueType::Record(record, _, regions) => {
+                        let source = self.program.data_type(self.machine, record).ok()?;
+                        match source.shape {
+                            StorageShape::ElementView {
+                                element,
+                                access: None,
+                                ..
+                            } => Some((borrowed.access, element, regions)),
+                            _ => None,
+                        }
+                    }
+                    _ => None,
+                });
+            if let Some((access, element, regions)) = direct_borrowed_slice {
+                let tuple = self
+                    .program
+                    .region_tuple(regions)
+                    .iter()
+                    .map(|region| self.region(*region, &[]))
+                    .collect::<Checked<Option<Vec<_>>>>()?;
+                let Some(tuple) = tuple else {
+                    return Ok(None);
+                };
+                let Some((region, elements)) = tuple.split_first() else {
+                    return Err("borrowed sequence has no declared outer region");
+                };
+                let access = match access {
+                    language_core::ReferenceAccess::Shared => StructuralAccess::SharedBorrow,
+                    language_core::ReferenceAccess::Mutable => StructuralAccess::MutableBorrow,
+                    language_core::ReferenceAccess::WriteOnly => StructuralAccess::WriteOnlyBorrow,
+                };
+                inputs.push((
+                    *region,
+                    BoundaryLifetimeDependency::Referent {
+                        argument_index: lane,
+                        access,
+                    },
+                ));
+                let mut path = vec![StructuralPathSegment::AllElements];
+                if !self.record(element, elements, &[], &mut path, &mut stored)? {
+                    return Ok(None);
+                }
+            } else if !self.value(*parameter, &[], &mut Vec::new(), &mut stored)? {
                 return Ok(None);
             }
             inputs.extend(stored.into_iter().map(|(region, path, access)| {

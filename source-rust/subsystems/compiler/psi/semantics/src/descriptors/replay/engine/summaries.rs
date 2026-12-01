@@ -877,16 +877,31 @@ impl<'a> Replay<'a> {
             };
             for slot in slots {
                 let mut origins = BTreeSet::new();
+                let mut lost = false;
                 for exit in &machine.normal_exits {
                     if let Some(state) = completed.get(exit) {
-                        origins.extend(self.read_slot(
+                        match self.read_slot(
                             machine,
                             state,
                             &slot,
                             &DescriptorReadDepth::at(machine, state, None),
                             false,
-                        )?);
+                        ) {
+                            Some(found) => origins.extend(found),
+                            None => lost = true,
+                        }
                     }
+                }
+                if lost {
+                    unobserved.push(UnobservedWrite {
+                        parameter,
+                        steps: slot
+                            .path
+                            .into_iter()
+                            .map(DescriptorContentsStep::Address)
+                            .collect(),
+                    });
+                    continue;
                 }
                 if origins.is_empty() {
                     continue;

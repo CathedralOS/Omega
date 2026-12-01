@@ -546,6 +546,16 @@ impl<'a> DefaultRequirements<'a> {
         {
             return Ok(false);
         }
+        if projection.is_within_region_enclosing_storage() {
+            let row = self.declaration(*root_type)?;
+            let has_defaults = self.type_has_defaults(*root_type)?
+                || matches!(
+                    row.shape,
+                    StructuralTypeShape::ElementView { element, .. }
+                        if self.type_has_defaults(element)?
+                );
+            return Ok(!has_defaults);
+        }
         let Some((mut path, window_depth)) = projection.captured_window_carrier_path() else {
             return Ok(false);
         };

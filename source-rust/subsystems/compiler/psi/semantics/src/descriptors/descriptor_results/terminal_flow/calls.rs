@@ -41,35 +41,63 @@ impl FlowAdapter<'_> {
         result: Option<&terminal_psi::StructuralOperationResult>,
         step: &mut DescriptorFlowStep,
     ) -> Option<()> {
+        let contract_id = contract;
         let contract = crate::references::callable_reference_result(
             &self.module.types.structural_types,
-            self.module.execution.callables.contract(contract)?,
+            self.module.execution.callables.contract(contract_id)?,
         )
         .inspect_err(|detail| *self.failure_detail = Some(*detail))
         .ok()?;
+        let mut realizations = Vec::new();
+        let mut closed = true;
+        for descriptor in &self.module.execution.callables.descriptors {
+            if descriptor.contract != contract_id {
+                continue;
+            }
+            if descriptor.machine == self.machine.id
+                || self
+                    .module
+                    .machine(descriptor.machine)
+                    .is_none_or(|body| body.blocks.is_empty())
+            {
+                closed = false;
+                break;
+            }
+            if !realizations.contains(&descriptor.machine) {
+                realizations.push(descriptor.machine);
+            }
+        }
+        if !closed {
+            realizations.clear();
+        }
         // A public callable supplies result origins and access ceilings.
-        // Its unknown body supplies no stored-content summary. Invalidate
-        // only writable argument paths, retaining unrelated storage.
+        // When the module provides a closed finite roster of realized
+        // descriptors for this contract, replay joins their summaries instead
+        // of retiring every writable argument slot.
         let call = public_invocation(
             operation.id,
             &self.module.types.structural_types,
             self.slot_kind,
             &contract,
-            Vec::new(),
+            realizations.clone(),
             structural_arguments,
             result,
             &self.graph.place_types,
         )?;
-        for actual in structural_arguments
-            .iter()
-            .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
-        {
-            step.definitions.extend(writable_descriptor_slots(
-                &self.module.types.structural_types,
-                &self.graph.place_types,
-                actual,
-                self.slot_kind,
-            )?);
+        let complete_contents = call.argument_contents.iter().all(Option::is_some);
+        let has_stored_effects = complete_contents && !realizations.is_empty();
+        if !has_stored_effects {
+            for actual in structural_arguments
+                .iter()
+                .filter(|actual| actual.access != StructuralAccess::SharedBorrow)
+            {
+                step.definitions.extend(writable_descriptor_slots(
+                    &self.module.types.structural_types,
+                    &self.graph.place_types,
+                    actual,
+                    self.slot_kind,
+                )?);
+            }
         }
         if matches!(
             call.target,
@@ -77,7 +105,8 @@ impl FlowAdapter<'_> {
                 invalidates_contents: true,
                 ..
             }
-        ) {
+        ) && !has_stored_effects
+        {
             self.graph.unresolved_contents_writes.insert(position);
             step.may_escape = true;
         }
