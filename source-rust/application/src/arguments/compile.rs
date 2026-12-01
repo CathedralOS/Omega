@@ -324,6 +324,7 @@ pub(super) fn parse_arguments(
     if trusted_artifact.is_some() && !saved {
         return Err("--trusted-artifact applies to a saved .psi program".into());
     }
+    let (programs, network) = grants.finish()?;
     if saved
         && (emit_psi.is_some()
             || check_only
@@ -337,7 +338,9 @@ pub(super) fn parse_arguments(
             || !stage_validators.is_empty()
             || !optimization_rollback.is_empty()
             || bootstrap_assumptions.is_some()
-            || delivery_assumptions.is_some())
+            || delivery_assumptions.is_some()
+            || programs.allow
+            || network.is_granted())
     {
         return Err(
             "saved Psi compilation accepts --trusted-artifact, --max-psi-input-bytes, --target and --build-dir".into(),
@@ -354,7 +357,6 @@ pub(super) fn parse_arguments(
                 .into(),
         );
     }
-    let (programs, network) = grants.finish()?;
     Ok(Some(CompileArguments {
         staged_build: false,
         programs,
@@ -432,5 +434,33 @@ mod tests {
         let parsed = parse_arguments(&mut valid).unwrap().unwrap();
         assert!(parsed.check_only);
         assert!(parsed.floor_only);
+    }
+
+    #[test]
+    fn saved_psi_compilation_rejects_build_grants() {
+        let manifest = "a".repeat(64);
+        for invocation in [
+            vec![
+                "--trusted-artifact",
+                manifest.as_str(),
+                "--allow",
+                "Network",
+                "product.psi",
+            ],
+            vec![
+                "--trusted-artifact",
+                manifest.as_str(),
+                "--allow",
+                "ProgramLaunch",
+                "product.psi",
+            ],
+        ] {
+            let mut arguments = Arguments::new(invocation.iter().map(OsString::from));
+            let error = parse_arguments(&mut arguments).err().unwrap();
+            assert!(
+                error.contains("saved Psi compilation accepts"),
+                "{invocation:?}: {error}"
+            );
+        }
     }
 }
