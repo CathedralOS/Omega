@@ -43,7 +43,8 @@ requires width == 16 || width == 32
 {
     let mutable limit: u32 = 16;
     let saved: u32 = limit;
-    let item: Indexed<saved> = selected::<width>(input(@mutable limit, observations), limit, observations);
+    let first: u32 = input(@mutable limit, observations);
+    let item: Indexed<saved> = selected::<width>(first, limit, observations);
     item
 }
 machine check(item: Indexed<16>) crashes? Trap {

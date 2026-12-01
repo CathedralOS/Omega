@@ -28,7 +28,7 @@ ReadField satisfies FieldReader {
     requires Width == 16 || Width == 32
     ensures result >= 100
     {
-        let observed: u64 = input.owned.value;
+        let observed: u64 = input.owned.value as -StoredValue;
         |drop|::drop(input.owned);
         observed
     }
