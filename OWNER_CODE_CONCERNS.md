@@ -75,3 +75,10 @@ framework or a list of unimplemented features.
 
 ## Entries
 
+### Env-var DLL mode and CLAP struct synthesis bypass Build and `FinalImage`
+- Category: Knowledge crossing a boundary
+- Where: `source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-pe/src/lib.rs:101-171`, `source-rust/subsystems/compiler/psi-to-native/pipeline/15_objects-to-image/image-pe/src/lib.rs:198-302`, `source-rust/subsystems/compiler/psi-to-native/driver/image/mod.rs:30-47`
+- Saw: `emit_pe_executable` reads `OMEGA_WINDOWS_DLL*` env vars to enter `PeImageKind::PluginDll`, reads machine source names from a process-global `PLUGIN_MACHINE_NAMES` `OnceLock<Mutex<HashMap>>` populated by the driver, allocates a hardcoded 4 KiB `.omglob` section exported as `__omega_globals`, and synthesizes a hardcoded `.rdata` `clap_entry` struct when `OMEGA_WINDOWS_DLL=clap`.
+- Cost: Violates the representation-to-representation pipeline, duplicates shared-component PE emission, only works on Windows PE, and bakes a single plugin format (CLAP) into stage 15 instead of using Build-declared foreign exports and relocatable static data (`wiki/drafts/designs/foreign_shared_library_exports.md`).
+- Reported: 2026-12-01, Antigravity, while reviewing `#7724` and drafting the generic foreign shared-library export design.
+
