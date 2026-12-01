@@ -61,7 +61,7 @@ impl TypedTrees {
         let mut type_arguments = Vec::new();
         let mut const_arguments = Vec::new();
         for (parameter, argument) in parameters.iter().zip(&arguments) {
-            let operand = Operand::read(self, parameter, argument, owner)?;
+            let operand = Operand::read_after(self, parameter, argument, owner, &operands)?;
             if operand.is_open(self) {
                 return Err(unserved("selected provider still has an open argument"));
             }
@@ -91,6 +91,11 @@ impl TypedTrees {
                         ),
                         Value::Boolean(value) => CanonicalConstValue::boolean(*value).identity(),
                         Value::Aggregate { value, .. } => value.identity(),
+                        Value::SourceExpression { .. } => {
+                            return Err(unserved(
+                                "selected provider source expression has no canonical constant identity",
+                            ));
+                        }
                     };
                     const_arguments.push(ClosedConformanceConstArgument::Evaluated {
                         parameter_carrier: *type_reference,

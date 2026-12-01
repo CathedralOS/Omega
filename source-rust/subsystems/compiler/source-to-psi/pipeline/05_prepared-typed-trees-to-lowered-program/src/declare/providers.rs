@@ -794,6 +794,9 @@ pub(super) fn const_argument(
         return typed.canonical_static_record_target_value(target, sources);
     }
     if typed.primitive_type_reference(type_reference).is_none() {
+        if let Some(value) = callable_info_const_argument(typed, type_reference, reference)? {
+            return Ok(value);
+        }
         let operand = typed.static_operand_from_type_reference(reference)?;
         return typed.canonical_aggregate_argument(type_reference, &operand);
     }
@@ -812,4 +815,134 @@ pub(super) fn const_argument(
     // landed scalar type and value checked against that binder above.
     value.type_name = carrier;
     Ok(value)
+}
+
+fn is_callable_info_carrier(
+    typed: &TypedTrees,
+    reference: crate::source_state::types::TypeReferenceHandle,
+) -> Option<SymbolHandle> {
+    use crate::source_state::types::TypeReferenceNode;
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+    if !typed
+        .type_reference_table
+        .contains_type_reference(reference)
+    {
+        return None;
+    }
+    let symbol = match typed.type_reference_table.type_reference(reference) {
+        TypeReferenceNode::Named { symbol, .. }
+        | TypeReferenceNode::Generic {
+            base_symbol: symbol,
+            ..
+        } => *symbol,
+        _ => return None,
+    };
+    (typed.core_vocabulary(symbol)
+        == Some(CoreVocabulary::Reflection(
+            ReflectionDeclaration::CallableInfo,
+        )))
+    .then_some(symbol)
+}
+
+fn decode_callable_info_expr(
+    typed: &TypedTrees,
+    expression: crate::source_state::expression::ExpressionHandle,
+) -> Result<application_identity::const_value::DecodedCanonicalConstValue, &'static str> {
+    use crate::source_state::expression::ExpressionNode;
+    use crate::source_state::references::StaticArgumentCall;
+    use language_core::core_vocabulary::{CoreVocabulary, ReflectionDeclaration};
+
+    let ExpressionNode::Call(call) = typed.expression_table.expression(expression) else {
+        return Err("a callable description argument lost its reflection query");
+    };
+    let query = typed
+        .machine_by_symbol(call.target_symbol)
+        .or_else(|| typed.machine_holding_state(call.target_symbol));
+    if !query.is_some_and(|query| {
+        typed.core_vocabulary(query.symbol)
+            == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))
+    }) {
+        return Err("a callable description argument lost its reflection query");
+    }
+    let [operand] = typed.expression_table.expression_handles(call.arguments) else {
+        return Err("a callable description argument lost its declaration operand");
+    };
+    let selected = typed.declaration_operand_from_expression(*operand)?;
+    let owner = StaticArgumentCall::Expression(expression, call).lexical_owner(typed);
+    let (requirement, identities) =
+        crate::source_state::reflection::construction::callable_description_identity(
+            typed, &selected, owner,
+        )
+        .map_err(|_| "callable description lost its declaration identity")?;
+    let declaration = String::from_utf8(identities[0].clone())
+        .map_err(|_| "callable description declaration identity is not UTF-8")?;
+    let callable = String::from_utf8(identities[1].clone())
+        .map_err(|_| "callable description callable identity is not UTF-8")?;
+    let mut revision = String::with_capacity(identities[2].len() * 2);
+    for &byte in &identities[2] {
+        use std::fmt::Write as _;
+        let _ = write!(&mut revision, "{byte:02x}");
+    }
+    Ok(
+        application_identity::const_value::DecodedCanonicalConstValue::StaticCallable {
+            declaration,
+            application: Some(format!("{callable}@{revision}")),
+            requirement: requirement.then_some(callable),
+        },
+    )
+}
+
+fn callable_info_const_argument(
+    typed: &TypedTrees,
+    parameter_carrier: crate::source_state::types::TypeReferenceHandle,
+    reference: crate::source_state::types::TypeReferenceHandle,
+) -> Result<Option<application_identity::const_value::CanonicalConstValue>, &'static str> {
+    use crate::source_state::expression::ExpressionNode;
+    use crate::source_state::types::TypeReferenceNode;
+    use application_identity::const_value::{CanonicalConstValue, DecodedCanonicalConstValue};
+
+    let TypeReferenceNode::ConstExpression(expression) =
+        *typed.type_reference_table.type_reference(reference)
+    else {
+        return Ok(None);
+    };
+    if let Some(symbol) = is_callable_info_carrier(typed, parameter_carrier) {
+        let carrier = typed
+            .normalized_nominal_type_identity(symbol)
+            .and_then(|id| typed.type_identity_text(id))
+            .filter(|text| !text.is_empty())
+            .ok_or("callable info carrier has no canonical identity")?;
+        let decoded = decode_callable_info_expr(typed, expression)?;
+        let value = CanonicalConstValue::from_decoded_in_type(carrier, &decoded, "")
+            .ok_or("callable description has no canonical encoding")?;
+        return Ok(Some(value));
+    }
+    if let TypeReferenceNode::FixedArray { element_type, .. } =
+        typed.type_reference_table.type_reference(parameter_carrier)
+        && let Some(symbol) = is_callable_info_carrier(typed, *element_type)
+    {
+        let element_carrier = typed
+            .normalized_nominal_type_identity(symbol)
+            .and_then(|id| typed.type_identity_text(id))
+            .filter(|text| !text.is_empty())
+            .ok_or("callable info carrier has no canonical identity")?;
+        let ExpressionNode::ArrayLiteral(elements) = typed.expression_table.expression(expression)
+        else {
+            return Err("callable description array argument lost its array literal");
+        };
+        let handles = typed.expression_table.expression_handles(*elements);
+        let mut values = Vec::with_capacity(handles.len());
+        for &element in handles {
+            values.push(decode_callable_info_expr(typed, element)?);
+        }
+        let array_type = format!("[{element_carrier}; {}]", values.len());
+        let decoded = DecodedCanonicalConstValue::Array {
+            type_name: array_type.clone(),
+            values,
+        };
+        let value = CanonicalConstValue::from_decoded_in_type(array_type, &decoded, "")
+            .ok_or("callable description array has no canonical encoding")?;
+        return Ok(Some(value));
+    }
+    Ok(None)
 }

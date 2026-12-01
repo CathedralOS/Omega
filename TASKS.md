@@ -132,8 +132,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **DOMAIN-ACCESS-AUTHORITY.** (covers **DOMAIN-CARRIER-FORMATION**, **NOMINAL-FIELD-FLOW**, **DOMAIN-ISSUER-ROUTES**) Complete [carrier membership](wiki/spec/language/domains.md#carrier-exact-membership) for record, generic and indexed carriers (lowering already refuses `x in D` when a scalar `x` has another carrier than `D`), `[u8; N] in D`, [domain `access Policy`](wiki/spec/resources/access.md), and [repair facts](wiki/drafts/designs/invariant_repair_facts.md).
   - Carry exact memberships and selected conformance evidence through record/case casts, qualified foreign inputs and results, and host-issued values. Exercise establishment through the selected requirement.
-  - Close access policies applied at static arguments such as `IssuedBy<...>`. Settle domain changes on call results, matches, annotated locals and references at their owning expression.
-
   - Enforce the evaluated whole-subject reader and writer rules and prove repairs after partial writes to qualified locals and formals.
   - Complete zero initialization of locals with fields whose domains require establishment, including checked issuer evidence for each constructed field.
 

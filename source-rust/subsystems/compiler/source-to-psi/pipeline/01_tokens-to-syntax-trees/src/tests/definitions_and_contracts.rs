@@ -289,6 +289,21 @@ fn parses_an_access_policy_applied_at_static_arguments() {
     assert!(policy.application.is_some());
 }
 
+#[test]
+fn parses_issued_by_any_access_policy_with_array_literal_argument() {
+    for source in [
+        "domain Handle::Open access |layout|::IssuedByAny<2, [|reflect|::callable(open_file), |reflect|::callable(open_dir)]>;",
+        "domain Sealed::Closed access |layout|::IssuedByAny<0, []>;",
+    ] {
+        let parsed = crate::tests::parse_source(source);
+        let domain = crate::tests::root_domain(&parsed, "domain");
+        let policy = domain.access_policy.as_ref().expect("the access policy");
+        let application = policy.application.as_ref().expect("static arguments");
+        assert_eq!(application.arguments.len(), 2);
+        assert!(application.arguments[1].type_reference.is_valid());
+    }
+}
+
 /// The retired `established by` list and a policy are two statements of
 /// one thing, the issuance; a domain writes one.
 #[test]

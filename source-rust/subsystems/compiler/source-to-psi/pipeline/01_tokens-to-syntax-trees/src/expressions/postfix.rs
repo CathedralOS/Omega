@@ -556,10 +556,18 @@ fn try_parse_static_argument<'tokens, 'source>(
 ) -> Result<Option<(StaticMachineArgument, Input<'tokens, 'source>)>, ParseError> {
     let authored = input;
     let argument_checkpoint = syntax_trees.append_checkpoint();
-    if input.at_punctuation(PunctuationKind::LeftBracket)
-        || input.at_punctuation(PunctuationKind::At)
-    {
+    if input.at_punctuation(PunctuationKind::At) {
         return parse_static_type_argument(syntax_trees, input).map(Some);
+    }
+    if input.at_punctuation(PunctuationKind::LeftBracket) {
+        if let Ok((argument, rest)) = parse_static_type_argument(syntax_trees, input)
+            && (rest.at_punctuation(PunctuationKind::Comma)
+                || rest.at_punctuation(PunctuationKind::Greater))
+        {
+            return Ok(Some((argument, rest)));
+        }
+        syntax_trees.rewind_appended(argument_checkpoint);
+        return try_parse_static_value_argument(syntax_trees, authored);
     }
     let Some((argument, rest)) =
         parse_name_selection(syntax_trees, input, SelectionPosition::Argument)?

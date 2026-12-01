@@ -507,6 +507,7 @@ pub(crate) fn declare(
             typed,
             program,
             sources,
+            &elaboration.undeclared,
             &mut elaboration.module,
             &mut identities,
         )?;

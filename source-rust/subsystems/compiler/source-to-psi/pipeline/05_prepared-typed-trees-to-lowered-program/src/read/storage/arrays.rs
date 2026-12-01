@@ -1149,6 +1149,56 @@ impl Program<'_> {
         Ok(ValueType::Record(id, Qualification::NONE, regions))
     }
 
+    /// An unborrowed sequence `[E]` sharing the exact `ElementView` storage
+    /// row of a slice literal or `Issuance::Only` route list, for a compile-time
+    /// reflection array binder `[|reflect|::CallableInfo; N]`.
+    pub(in crate::read) fn unborrowed_element_sequence_type(
+        &mut self,
+        machine: MachineId,
+        array_reference: TypeReferenceHandle,
+        element_reference: TypeReferenceHandle,
+    ) -> Checked<ValueType> {
+        let value = self.value_type(machine, element_reference)?;
+        let (element, qualification) =
+            self.collection_element_storage(machine, element_reference, value)?;
+        let regions = value.regions();
+        let shape = StorageShape::ElementView {
+            element,
+            qualification,
+            access: None,
+        };
+        if let Some(&(_, _, _, id)) =
+            self.element_view_records
+                .iter()
+                .find(|&&(known_el, known_q, known_acc, _)| {
+                    known_el == element && known_q == qualification && known_acc.is_none()
+                })
+        {
+            return Ok(ValueType::Record(id, Qualification::NONE, regions));
+        }
+        let constant_input_owner = self.storage_constant_input_owner(machine, &shape)?;
+        let multiplicity = self.data_type(machine, element)?.multiplicity;
+        let identity = crate::read::places::storage_identity_for_inputs(
+            format!("[{}]", self.data_type(machine, element)?.identity),
+            constant_input_owner,
+        );
+        let record_type = RecordType {
+            multiplicity,
+            cleanup: None,
+            identity,
+            shape,
+            requires: Vec::new(),
+            authored_layout: false,
+            erased: Vec::new(),
+        };
+        let application = self.storage_source_application(array_reference);
+        let mut source = physical_source_application(application);
+        source.constant_input_owner = constant_input_owner;
+        source.region_owner = self.lifetime_owner;
+        let id = self.push_record_row(record_type, source);
+        Ok(ValueType::Record(id, Qualification::NONE, regions))
+    }
+
     pub(in crate::read) fn array_type(
         &mut self,
         machine: MachineId,
