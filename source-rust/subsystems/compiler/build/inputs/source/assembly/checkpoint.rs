@@ -100,6 +100,7 @@ impl ProductSourceSelection<'_> {
         crate::source::source_imports::seed_entry_contracts(
             storage,
             imports,
+            packages,
             self.entries.bindings,
             implicit_main || self.entries.has_registered_tests,
         )?;

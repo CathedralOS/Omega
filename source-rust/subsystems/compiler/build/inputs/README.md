@@ -53,14 +53,16 @@ An authored `use` never falls back to a filename; direct source inputs the
 compiler issues are tracked separately.
 
 [Entry-contract seeds](source/source_imports/entry_contract_seed.rs) load each
-bound target profile's exact file from the installed target contract package into
-Product scope. Declaration queries and products with no entry use their own
-source closures. An implicit main keeps every profile available until its
-deployments are chosen. A reconciled package mounted at the installation keeps its
-identity after its complete captured tree matches the installation. Other
-builds retain a closed toolchain capture across Product joins. The installed
-source, its checked schema and its content commitment identify the entry
-through publication and native planning.
+bound target profile's exact file into Product scope. Declaration queries and
+products with no entry use their own source closures. An implicit main keeps
+every profile available until its deployments are chosen. When a resolved
+package in the package graph supplies the target's exact contract closure,
+seeding uses that package directly under its resolved owner regardless of
+package name or directory path. Otherwise, seeding mounts the compiler's own
+embedded target-contract closure in memory under a disjoint toolchain root
+without requiring an installed `system` directory on disk. The source, its
+checked schema and its content commitment identify the entry through
+publication and native planning.
 
 [Build prelude preparation](source/source_imports/build_prelude.rs) selects
 the toolchain Build source and its scoped aliases. An authored Build in the

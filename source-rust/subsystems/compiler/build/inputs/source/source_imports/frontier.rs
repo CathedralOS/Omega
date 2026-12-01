@@ -599,6 +599,42 @@ impl SourceStorage {
                 root.display()
             ))]
         };
+        if let Some(existing) = self.check_installed_root_slot(root, kind, &refuse)? {
+            return Ok(existing);
+        }
+        let canonical = self.capture_installed_tree(root)?;
+        self.register_installed_sources(canonical.clone(), kind);
+        Ok(canonical)
+    }
+
+    pub(super) fn admit_captured_installed_root(
+        &mut self,
+        root: &Path,
+        tree: std::sync::Arc<source_acquisition::capture::CapturedSourceTree>,
+        kind: InstalledSourceKind,
+    ) -> Result<PathBuf, Vec<Diagnostic>> {
+        let refuse = |error| {
+            vec![Diagnostic::error(format!(
+                "cannot capture installed source root {}: {error}",
+                root.display()
+            ))]
+        };
+        if let Some(existing) = self.check_installed_root_slot(root, kind, &refuse)? {
+            return Ok(existing);
+        }
+        self.filesystem
+            .mount_exact_capture(root.to_owned(), tree)
+            .map_err(|error| refuse(error.to_string()))?;
+        self.register_installed_sources(root.to_owned(), kind);
+        Ok(root.to_owned())
+    }
+
+    fn check_installed_root_slot(
+        &self,
+        root: &Path,
+        kind: InstalledSourceKind,
+        refuse: &dyn Fn(String) -> Vec<Diagnostic>,
+    ) -> Result<Option<PathBuf>, Vec<Diagnostic>> {
         let overlaps = |package: &Path| root.starts_with(package) || package.starts_with(root);
         if (!self.default_package_root.as_os_str().is_empty()
             && overlaps(&self.default_package_root))
@@ -613,16 +649,14 @@ impl SourceStorage {
         }
         if let Some((existing, registered)) = self.installed_roots.source_for(root) {
             return if root == existing && kind == registered {
-                Ok(root.to_owned())
+                Ok(Some(root.to_owned()))
             } else {
                 Err(refuse(
                     "installed source root overlaps another issuer".to_owned(),
                 ))
             };
         }
-        let canonical = self.capture_installed_tree(root)?;
-        self.register_installed_sources(canonical.clone(), kind);
-        Ok(canonical)
+        Ok(None)
     }
 
     pub(super) fn capture_installed_tree(

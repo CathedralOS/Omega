@@ -1,18 +1,175 @@
-//! Admit the package installed for the target profiles before enqueuing their entry files.
+//! Select each target's physical entry contract from either a resolved package
+//! whose captured closure matches the target descriptor or the compiler's own
+//! embedded target-contract closure (without requiring an installed `system`
+//! directory on disk).
 use super::{ImportQueue, SourceStorage};
 use diagnostics::Diagnostic;
+use source_acquisition::capture::{CapturedSourceNode, CapturedSourceTree};
 use source_compiler::representations::declaration_selection::ProductEntryBinding;
-use std::path::{Path, PathBuf};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use target::ProgramEntryPhysicalContractPackage as ContractPackage;
 
-pub(super) const ENTRY_PACKAGE: &str = "system";
+const ALL_CONTRACT_PACKAGES: [ContractPackage; 7] = [
+    ContractPackage::UefiX64,
+    ContractPackage::MacosArm64,
+    ContractPackage::MacosX64,
+    ContractPackage::LinuxX86_64,
+    ContractPackage::LinuxArm64,
+    ContractPackage::WindowsX64,
+    ContractPackage::WindowsArm64,
+];
 
-pub(crate) fn entry_contract_root() -> Result<PathBuf, Vec<Diagnostic>> {
-    Ok(super::bundled_omega_root()?.join(ENTRY_PACKAGE))
+macro_rules! embedded_contract_file {
+    ($path:literal) => {
+        (
+            $path,
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../../../source/library/system/",
+                $path
+            )) as &'static [u8],
+        )
+    };
+}
+
+const CALLING_SOURCE: (&str, &[u8]) = embedded_contract_file!("calling.omg");
+const ENTRY_SHAPES_SOURCE: (&str, &[u8]) = embedded_contract_file!("entry_shapes.omg");
+
+const LINUX_X86_64_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/linux_x86_64/entry.omg"),
+];
+const LINUX_ARM64_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/linux_arm64/entry.omg"),
+];
+const MACOS_ARM64_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/macos_arm64/entry.omg"),
+];
+const MACOS_X86_64_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/macos_x86_64/entry.omg"),
+];
+const WINDOWS_X86_64_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/windows_x86_64/entry.omg"),
+];
+const WINDOWS_ARM64_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    ENTRY_SHAPES_SOURCE,
+    embedded_contract_file!("targets/windows_arm64/entry.omg"),
+];
+const UEFI_X86_64_CLOSURE: &[(&str, &[u8])] = &[
+    CALLING_SOURCE,
+    embedded_contract_file!("targets/windows_x86_64/calling.omg"),
+    embedded_contract_file!("targets/uefi_x86_64/calling.omg"),
+    embedded_contract_file!("targets/uefi_x86_64/tables.omg"),
+    embedded_contract_file!("uefi_x86_64_handoff.omg"),
+    embedded_contract_file!("targets/uefi_x86_64/handoff.omg"),
+    embedded_contract_file!("uefi_x86_64_entry.omg"),
+];
+
+pub(super) const fn contract_closure_sources(
+    contract: ContractPackage,
+) -> &'static [(&'static str, &'static [u8])] {
+    match contract {
+        ContractPackage::LinuxX86_64 => LINUX_X86_64_CLOSURE,
+        ContractPackage::LinuxArm64 => LINUX_ARM64_CLOSURE,
+        ContractPackage::MacosArm64 => MACOS_ARM64_CLOSURE,
+        ContractPackage::MacosX64 => MACOS_X86_64_CLOSURE,
+        ContractPackage::WindowsX64 => WINDOWS_X86_64_CLOSURE,
+        ContractPackage::WindowsArm64 => WINDOWS_ARM64_CLOSURE,
+        ContractPackage::UefiX64 => UEFI_X86_64_CLOSURE,
+    }
+}
+
+/// Virtual root under the verified toolchain library for compiler-supplied
+/// target physical entry contracts when no resolved package supplies them.
+/// It is disjoint from `core/` and from any ordinary package directory.
+pub(crate) fn target_contract_root() -> Result<PathBuf, Vec<Diagnostic>> {
+    Ok(super::bundled_omega_root()?.join(".target-entry-contracts"))
+}
+
+fn insert_captured_file(
+    entries: &mut BTreeMap<PathBuf, CapturedSourceNode>,
+    relative: &str,
+    bytes: &[u8],
+) {
+    let path = PathBuf::from(relative);
+    let mut ancestor = path.parent();
+    while let Some(dir) = ancestor {
+        if dir.as_os_str().is_empty() {
+            break;
+        }
+        entries
+            .entry(dir.to_path_buf())
+            .or_insert(CapturedSourceNode::Directory);
+        ancestor = dir.parent();
+    }
+    entries.insert(
+        path,
+        CapturedSourceNode::File {
+            bytes: Arc::from(bytes),
+            executable: false,
+        },
+    );
+}
+
+fn embedded_target_contract_tree() -> Result<Arc<CapturedSourceTree>, Vec<Diagnostic>> {
+    let mut entries = BTreeMap::new();
+    for contract in ALL_CONTRACT_PACKAGES {
+        for &(relative, bytes) in contract_closure_sources(contract) {
+            insert_captured_file(&mut entries, relative, bytes);
+        }
+    }
+    CapturedSourceTree::new(entries)
+        .map(Arc::new)
+        .map_err(|error| {
+            vec![Diagnostic::error(format!(
+                "cannot construct embedded target entry contract tree: {error}"
+            ))]
+        })
+}
+
+/// Find the unique resolved package whose captured sources supply the exact
+/// physical entry contract closure for `contract`. Selection checks exact file
+/// contents rather than package name or distribution directory path.
+pub(super) fn package_entry_contract_supplier(
+    inputs: &crate::PackageCompilationInputs,
+    contract: ContractPackage,
+) -> Result<Option<(semantic_vocabulary::PackageKeyIdentity, PathBuf)>, Vec<Diagnostic>> {
+    let closure = contract_closure_sources(contract);
+    let filesystem = inputs.source_filesystem();
+    let mut matches = inputs.packages().filter(|(_, root)| {
+        closure.iter().all(|&(relative, expected)| {
+            filesystem
+                .read_to_string(&root.join(relative))
+                .is_ok_and(|actual| actual.as_bytes() == expected)
+        })
+    });
+    match (matches.next(), matches.next()) {
+        (None, None) => Ok(None),
+        (Some((identity, root)), None) => Ok(Some((identity, root.to_owned()))),
+        (Some(_), Some(_)) => Err(vec![Diagnostic::error(format!(
+            "multiple resolved packages supply the {} physical entry contract",
+            contract.contract_name()
+        ))]),
+        (None, Some(_)) => unreachable!("an iterator cannot yield a second item without a first"),
+    }
 }
 
 pub(crate) fn seed_entry_contracts(
     storage: &mut SourceStorage,
     imports: &mut ImportQueue,
+    packages: Option<&crate::PackageCompilationInputs>,
     bindings: &[ProductEntryBinding],
     has_target_selected_entry: bool,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -33,101 +190,183 @@ pub(crate) fn seed_entry_contracts(
     if contracts.is_empty() {
         return Ok(());
     }
-    let root = register_contract_root(storage, &entry_contract_root()?)?;
+    let mut toolchain_contracts = Vec::new();
     for contract in contracts {
-        imports.seed(
-            root.join(contract.package_relative_source()),
-            source_provenance::DependencyScope::Product,
-        );
+        let package_root = match packages {
+            Some(inputs) => {
+                package_entry_contract_supplier(inputs, contract)?.map(|(_, root)| root)
+            }
+            None => None,
+        };
+        if let Some(root) = package_root {
+            imports.seed(
+                root.join(contract.package_relative_source()),
+                source_provenance::DependencyScope::Product,
+            );
+        } else {
+            toolchain_contracts.push(contract);
+        }
+    }
+    if !toolchain_contracts.is_empty() {
+        let root = storage.admit_captured_installed_root(
+            &target_contract_root()?,
+            embedded_target_contract_tree()?,
+            super::frontier::InstalledSourceKind::EntryContract,
+        )?;
+        for contract in toolchain_contracts {
+            imports.seed(
+                root.join(contract.package_relative_source()),
+                source_provenance::DependencyScope::Product,
+            );
+        }
     }
     Ok(())
-}
-
-fn register_contract_root(
-    storage: &mut SourceStorage,
-    root: &Path,
-) -> Result<PathBuf, Vec<Diagnostic>> {
-    // A local dependency may already own the installation itself. Keep its reconciled
-    // identity and check that its immutable source capture agrees with the installation.
-    let package_owned = (storage.default_package_root() == root
-        && storage.default_package_identity().is_some())
-        || storage
-            .package_roots
-            .iter()
-            .any(|package| package.root == root && package.identity.is_some());
-    if package_owned {
-        return storage.capture_installed_tree(root);
-    }
-    storage.admit_installed_root(root, super::frontier::InstalledSourceKind::EntryContract)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{BuildDeclarationKind, PackageCompilationInputs, PackageSourceBinding};
 
-    fn temporary_package() -> PathBuf {
-        let nonce = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let root = std::env::temp_dir().join(format!(
-            "omega-entry-contract-{}-{nonce}",
-            std::process::id()
-        ));
-        std::fs::create_dir(&root).unwrap();
-        root
+    fn captured_closure(
+        contract: ContractPackage,
+        extra: &[(&str, &str)],
+    ) -> Arc<CapturedSourceTree> {
+        let mut entries = BTreeMap::new();
+        for &(relative, bytes) in contract_closure_sources(contract) {
+            insert_captured_file(&mut entries, relative, bytes);
+        }
+        for &(relative, text) in extra {
+            insert_captured_file(&mut entries, relative, text.as_bytes());
+        }
+        Arc::new(CapturedSourceTree::new(entries).unwrap())
     }
 
     #[test]
-    fn package_owned_installation_must_retain_the_entire_designated_tree() {
-        let root = temporary_package();
-        let entry = root.join("entry.omg");
-        std::fs::write(&entry, "public data Arrival {}").unwrap();
-        let helper = root.join("helper.omg");
-        std::fs::write(&helper, "public data Original {}").unwrap();
-        let mut storage = SourceStorage::default();
-        storage.register_package_root(
-            &root,
-            Some(semantic_vocabulary::PackageKeyIdentity::from_digest([1; 32]).unwrap()),
-            [],
-        );
-        assert_eq!(register_contract_root(&mut storage, &root).unwrap(), root);
-        assert!(!storage.is_installed_source(&entry));
-        std::fs::write(&helper, "public data Changed {}").unwrap();
-        assert!(register_contract_root(&mut storage, &root).is_err());
-        assert_eq!(
-            storage.filesystem.read_to_string(&helper).unwrap().as_ref(),
-            "public data Original {}"
-        );
-        std::fs::remove_dir_all(root).unwrap();
+    fn embedded_contract_closures_match_target_entry_digests() {
+        for contract in ALL_CONTRACT_PACKAGES {
+            let relative = contract.package_relative_source();
+            let (_, bytes) = contract_closure_sources(contract)
+                .iter()
+                .copied()
+                .find(|(path, _)| *path == relative)
+                .unwrap();
+            let digest = source_provenance::entry_contract_digest(
+                contract.manifest_identity(),
+                relative,
+                bytes,
+            );
+            assert_eq!(
+                digest,
+                *target::entry_contract::exact_physical_contract_package_source_digest(contract)
+                    .as_bytes()
+            );
+        }
     }
 
     #[test]
-    fn repeated_entry_seeding_reuses_the_first_captured_namespace() {
-        let root = temporary_package();
-        let source = root.join("entry.omg");
-        std::fs::write(&source, "public data Original {}").unwrap();
+    fn alternate_compatible_package_supplies_entry_contract_regardless_of_name_or_path() {
+        let alt_root = PathBuf::from("/workspace/vendor/custom-os-rev2");
+        let alt_id = semantic_vocabulary::PackageKeyIdentity::from_digest([41; 32]).unwrap();
+        let inputs = PackageCompilationInputs::new(
+            alt_id,
+            BuildDeclarationKind::Package,
+            vec![
+                PackageSourceBinding::new(alt_id, "custom_os", alt_root.clone())
+                    .with_captured_source(captured_closure(
+                        ContractPackage::LinuxX86_64,
+                        &[("console.omg", "public data CustomConsole {}")],
+                    ))
+                    .unwrap(),
+            ],
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            package_entry_contract_supplier(&inputs, ContractPackage::LinuxX86_64).unwrap(),
+            Some((alt_id, alt_root))
+        );
+        assert_eq!(
+            package_entry_contract_supplier(&inputs, ContractPackage::MacosArm64).unwrap(),
+            None
+        );
+    }
+
+    #[test]
+    fn modified_or_impostor_contract_closure_is_not_selected_and_competing_suppliers_refuse() {
+        let impostor_root = PathBuf::from("/workspace/impostor/system");
+        let impostor_id = semantic_vocabulary::PackageKeyIdentity::from_digest([42; 32]).unwrap();
+        let impostor = PackageCompilationInputs::new(
+            impostor_id,
+            BuildDeclarationKind::Package,
+            vec![
+                PackageSourceBinding::new(impostor_id, "system", impostor_root)
+                    .with_captured_source(captured_closure(
+                        ContractPackage::LinuxX86_64,
+                        &[("entry_shapes.omg", "// tampered helper")],
+                    ))
+                    .unwrap(),
+            ],
+            Vec::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            package_entry_contract_supplier(&impostor, ContractPackage::LinuxX86_64).unwrap(),
+            None,
+            "a package named `system` with a tampered contract closure must not be selected"
+        );
+
+        let first_id = semantic_vocabulary::PackageKeyIdentity::from_digest([43; 32]).unwrap();
+        let second_id = semantic_vocabulary::PackageKeyIdentity::from_digest([44; 32]).unwrap();
+        let competing = PackageCompilationInputs::new(
+            first_id,
+            BuildDeclarationKind::Package,
+            vec![
+                PackageSourceBinding::new(first_id, "os_a", PathBuf::from("/workspace/os-a"))
+                    .with_captured_source(captured_closure(ContractPackage::LinuxX86_64, &[]))
+                    .unwrap(),
+                PackageSourceBinding::new(second_id, "os_b", PathBuf::from("/workspace/os-b"))
+                    .with_captured_source(captured_closure(ContractPackage::LinuxX86_64, &[]))
+                    .unwrap(),
+            ],
+            vec![crate::PackageDependencyBinding::new(
+                first_id, "os_b", second_id,
+            )],
+        )
+        .unwrap();
+        assert!(
+            package_entry_contract_supplier(&competing, ContractPackage::LinuxX86_64).is_err(),
+            "two resolved packages supplying the same physical entry contract must refuse"
+        );
+    }
+
+    #[test]
+    fn repeated_embedded_entry_seeding_reuses_the_first_captured_namespace() {
+        let root = PathBuf::from("/virtual/omega/.target-entry-contracts");
+        let tree = embedded_target_contract_tree().unwrap();
         let mut storage = SourceStorage::default();
-        let seed = |storage: &mut SourceStorage| register_contract_root(storage, &root);
-        let admitted = seed(&mut storage).unwrap().join("entry.omg");
-        std::fs::write(&source, "public data Changed {}").unwrap();
-        std::fs::write(root.join("late.omg"), "public data Late {}").unwrap();
-        assert_eq!(seed(&mut storage).unwrap().join("entry.omg"), admitted);
-        assert_eq!(
+        let first = storage
+            .admit_captured_installed_root(
+                &root,
+                Arc::clone(&tree),
+                super::super::frontier::InstalledSourceKind::EntryContract,
+            )
+            .unwrap();
+        let second = storage
+            .admit_captured_installed_root(
+                &root,
+                tree,
+                super::super::frontier::InstalledSourceKind::EntryContract,
+            )
+            .unwrap();
+        assert_eq!(first, root);
+        assert_eq!(second, root);
+        assert!(storage.is_installed_source(&root.join("targets/linux_x86_64/entry.omg")));
+        assert!(
             storage
                 .filesystem
-                .read_to_string(&admitted)
-                .unwrap()
-                .as_ref(),
-            "public data Original {}"
+                .read_to_string(&root.join("targets/linux_x86_64/entry.omg"))
+                .is_ok()
         );
-        assert_eq!(
-            storage
-                .filesystem
-                .captured_files(admitted.parent().unwrap())
-                .unwrap(),
-            vec![admitted]
-        );
-        std::fs::remove_dir_all(root).unwrap();
     }
 }
