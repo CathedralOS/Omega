@@ -19,7 +19,7 @@ pub(crate) use crate::descriptors::descriptor_lifetimes;
 pub(crate) use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
 pub use boundary_calls::{
     BoundaryCompletionResult, boundary_call_preserves_descriptor_storage,
-    boundary_completion_preserves_descriptor_storage,
+    boundary_call_write_effect, boundary_completion_preserves_descriptor_storage,
 };
 pub(crate) use semantic_vocabulary::Proposition;
 pub(crate) use semantic_vocabulary::PropositionContext;
@@ -85,7 +85,9 @@ mod private_parameters;
 pub use private_parameters::PrivateStorage;
 pub(crate) mod provider_invocation;
 pub use provider_invocation::provider_invocation;
-pub(crate) use provider_invocation::provider_outputs_cover_writable_slots;
+pub(crate) use provider_invocation::{
+    provider_invocation_with_write_effect, provider_outputs_cover_writable_slots,
+};
 mod definitions;
 pub(crate) mod terminal_flow;
 pub use invocation::{
@@ -233,6 +235,11 @@ pub struct DescriptorProviderOrigin<Dependency> {
     pub invocations: Vec<DescriptorInvocationSite>,
     pub projection: Projection,
     pub lifetime_dependencies: Vec<DescriptorLifetimeDebt<Dependency>>,
+    /// True when `boundary` has `CheckedBoundaryExecution::AccessView`
+    /// (`view_from_profile`, `view_mut_from_profile`, `view_resident_mut`),
+    /// so writes through its view address external/resident storage rather
+    /// than ordinary Omega descriptor storage.
+    pub is_access_view: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -861,6 +868,21 @@ pub struct DescriptorInvocation {
     pub result: Option<DescriptorLocation>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderWriteEffect {
+    /// General opaque boundary call: may write any reachable storage.
+    Opaque,
+    /// Writes no caller storage (e.g. a read-only boundary without native
+    /// write reach, or `CheckedBoundaryExecution::AccessView` borrowing only
+    /// `toolchain::Extent` descriptors).
+    None,
+    /// Generated `AccessView` field write accessor on structural argument `0`.
+    /// Writes external/resident storage (no Omega descriptor storage) when
+    /// every origin of argument `0` is an `AccessView` provider; otherwise
+    /// stays opaque (e.g. RAM access views).
+    AccessViewWrite,
+}
+
 pub enum DescriptorInvocationTarget {
     Machine(MachineId),
     /// Preparing this owner snapshots the sources of the worker's eventual
@@ -874,6 +896,7 @@ pub enum DescriptorInvocationTarget {
         results: Vec<DescriptorResultSlot>,
         effects: Vec<DescriptorStoredEffect>,
         invalidates_contents: bool,
+        write_effect: ProviderWriteEffect,
     },
     Public {
         effects_machine: Option<MachineId>,

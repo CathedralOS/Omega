@@ -361,6 +361,34 @@ impl<'a> Storage<'a> {
                     Err(unbound) => return Err(unbound.refusal(self.machine, concerns)),
                 }
             }
+            if !owner
+                .segments
+                .iter()
+                .any(|segment| matches!(segment, Segment::Case(_)))
+            {
+                for predicate in self.declared_domain_predicates(&owner, data, concerns)? {
+                    let mut held = Held {
+                        point: Some(ProgramPoint::AfterOperation(operation.id)),
+                        storage: self,
+                        references,
+                        tables,
+                        place: &owner,
+                        block,
+                        up_to,
+                        concerns,
+                    };
+                    let mut adapted = super::super::establishment::SubjectBindings {
+                        subject: predicate.subject,
+                        inner: &mut held,
+                    };
+                    match crate::substitute(&predicate.proposition, &mut adapted) {
+                        Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                        Ok(premise) => premises.push(premise),
+                        Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                        Err(crate::Unbound::Refused(refused)) => return Err(refused),
+                    }
+                }
+            }
         }
         Ok(premises)
     }
@@ -497,6 +525,23 @@ impl<'a> Storage<'a> {
                     // A name with no entry value, or a form this binding
                     // does not serve, leaves the clause unstated: no
                     // premise, and nothing assumed in its place.
+                    Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
+                    Err(crate::Unbound::Refused(refused)) => return Err(refused),
+                }
+            }
+            for predicate in self.declared_domain_predicates(&owner, data, concerns)? {
+                let mut entry = EntryOwner {
+                    storage: self,
+                    tables,
+                    place: &owner,
+                };
+                let mut adapted = super::super::establishment::SubjectBindings {
+                    subject: predicate.subject,
+                    inner: &mut entry,
+                };
+                match crate::substitute(&predicate.proposition, &mut adapted) {
+                    Ok(Proposition::Truth | Proposition::Falsehood) => {}
+                    Ok(premise) => premises.push((block, premise)),
                     Err(crate::Unbound::Unproved(_) | crate::Unbound::Unsupported(_)) => {}
                     Err(crate::Unbound::Refused(refused)) => return Err(refused),
                 }

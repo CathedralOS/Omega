@@ -86,15 +86,21 @@ impl<'a> Storage<'a> {
             if !in_referent {
                 return Ok(true);
             }
-            if whole_record && !matches!(segment, Segment::Field(_)) {
-                return Ok(false);
-            }
             let Shape::Typed(owner) = shape else {
                 return Ok(false);
             };
             let declaration = self.declaration(*owner, concerns)?;
-            Ok(declaration.quotient_carrier.is_none()
-                && matches!(declaration.shape, StructuralTypeShape::Record { .. }))
+            if declaration.quotient_carrier.is_some() {
+                return Ok(false);
+            }
+            match (&declaration.shape, segment) {
+                (StructuralTypeShape::Record { .. }, Segment::Field(_)) => Ok(true),
+                (
+                    StructuralTypeShape::FixedArray { .. },
+                    Segment::FixedIndex(_) | Segment::RuntimeIndex { .. },
+                ) => Ok(true),
+                _ => Ok(false),
+            }
         })?;
         match shape {
             Some(Shape::Scalar(scalar)) => Ok(provider_value_scalar(scalar)),
@@ -127,9 +133,12 @@ impl<'a> Storage<'a> {
                 && cell.bounds().is_none()
                 && provider_value_scalar(cell.scalar_type()));
         }
-        let StructuralTypeShape::Record { fields, .. } = &declaration.shape else {
+        if !matches!(
+            declaration.shape,
+            StructuralTypeShape::Record { .. } | StructuralTypeShape::FixedArray { .. }
+        ) {
             return Ok(false);
-        };
+        }
         // Lending plain affine data never copies its owner. A linear claim
         // or executable cleanup still needs the ordinary storage account.
         if !whole_record
@@ -149,16 +158,26 @@ impl<'a> Storage<'a> {
         }
         // An inline cycle has no finite set of scalar fields.
         known[slot] = Some(false);
-        for field in fields {
-            if field.relevance.is_erased() {
-                return Ok(false);
+        match &declaration.shape {
+            StructuralTypeShape::Record { fields, .. } => {
+                for field in fields {
+                    if field.relevance.is_erased() {
+                        return Ok(false);
+                    }
+                    match field.field_type {
+                        StructuralFieldType::Scalar(scalar) if provider_value_scalar(scalar) => {}
+                        StructuralFieldType::Structural(nested)
+                            if self.provider_value_type(nested, concerns, true, known)? => {}
+                        _ => return Ok(false),
+                    }
+                }
             }
-            match field.field_type {
-                StructuralFieldType::Scalar(scalar) if provider_value_scalar(scalar) => {}
-                StructuralFieldType::Structural(nested)
-                    if self.provider_value_type(nested, concerns, true, known)? => {}
-                _ => return Ok(false),
+            StructuralTypeShape::FixedArray { element, .. } => {
+                if !self.provider_value_type(*element, concerns, true, known)? {
+                    return Ok(false);
+                }
             }
+            _ => return Ok(false),
         }
         known[slot] = Some(true);
         Ok(true)
@@ -253,15 +272,23 @@ impl<'a> Storage<'a> {
                     declaration.quotient_carrier.is_none()
                         && match declaration.shape {
                             StructuralTypeShape::PrimitiveScalar(scalar) => {
-                                terminal_semantics::reference_storage_byte_width(scalar).is_some()
+                                provider_value_scalar(scalar)
+                                    || terminal_semantics::reference_storage_byte_width(scalar)
+                                        .is_some()
                             }
                             StructuralTypeShape::AtomicCell(cell) => {
                                 cell.is_supported()
                                     && cell.bounds().is_none()
-                                    && terminal_semantics::reference_storage_byte_width(
-                                        cell.scalar_type(),
-                                    )
-                                    .is_some()
+                                    && (provider_value_scalar(cell.scalar_type())
+                                        || terminal_semantics::reference_storage_byte_width(
+                                            cell.scalar_type(),
+                                        )
+                                        .is_some())
+                            }
+                            StructuralTypeShape::FixedArray { .. }
+                                if matches!(budget.initialization, Initialization::WholeArray) =>
+                            {
+                                self.provider_value_type(referent, concerns, true, &mut Vec::new())?
                             }
                             _ => false,
                         }
@@ -269,9 +296,20 @@ impl<'a> Storage<'a> {
                 loans::ExternalReferent::Provider => {
                     original.segments[..crossing]
                         .iter()
-                        .chain(tail)
                         .all(|step| matches!(step, Segment::Field(_)))
-                        && self.provider_scalar_contents(original, concerns, false)?
+                        && tail.iter().all(|step| {
+                            matches!(
+                                step,
+                                Segment::Field(_)
+                                    | Segment::FixedIndex(_)
+                                    | Segment::RuntimeIndex { .. }
+                            )
+                        })
+                        && self.provider_scalar_contents(
+                            original,
+                            concerns,
+                            matches!(budget.initialization, Initialization::WholeArray),
+                        )?
                 }
             };
             if established {

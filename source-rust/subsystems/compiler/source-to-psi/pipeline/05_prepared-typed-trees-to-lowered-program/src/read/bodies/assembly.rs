@@ -64,10 +64,23 @@ impl Program<'_> {
             }
         };
         let typed = self.typed;
-        let mut providers = typed
-            .traits()
-            .into_iter()
-            .filter(|t| typed.core_vocabulary(t.symbol) == Some(vocabulary));
+        let machine_symbol = self.machine_symbol(id)?;
+        let machine_scope = typed
+            .symbols
+            .symbol_provenance_source_span(machine_symbol)
+            .or_else(|| typed.symbols.symbol_source_span(machine_symbol))
+            .and_then(|span| typed.symbols.source_file(span))
+            .map(|file| file.dependency_scope);
+        let mut providers = typed.traits().into_iter().filter(|t| {
+            typed.core_vocabulary(t.symbol) == Some(vocabulary)
+                && machine_scope.is_none_or(|scope| {
+                    typed
+                        .symbols
+                        .symbol_source_span(t.symbol)
+                        .and_then(|span| typed.symbols.source_file(span))
+                        .is_some_and(|file| file.dependency_scope == scope)
+                })
+        });
         let owner = providers.next().ok_or_else(|| {
             unsupported(match vocabulary {
                 CoreVocabulary::PortIoService => {

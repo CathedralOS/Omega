@@ -669,22 +669,24 @@ pub(crate) fn assess_target_supply(
             .ok_or("reached boundary has no genuine checked declaration")?;
         // The interpreter runs checked worker operations itself. Native admission
         // binds them to the selected worker and verifies its target stack transfer.
+        // Static interrupt operations are compiler builtins settled by provider admission.
         if matches!(
             declaration.execution,
             terminal_psi::CheckedBoundaryExecution::OwnedActivation(_)
                 | terminal_psi::CheckedBoundaryExecution::EmptyRunRelease
                 | terminal_psi::CheckedBoundaryExecution::RunPartition(_)
-        ) || (matches!(
-            declaration.execution,
-            terminal_psi::CheckedBoundaryExecution::AccessInitialize
-                | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
-                | terminal_psi::CheckedBoundaryExecution::AccessRelocate
-                | terminal_psi::CheckedBoundaryExecution::AccessView
-        ) && module
-            .access
-            .access_lifecycle_plans
-            .iter()
-            .any(|plan| plan.boundary == *boundary))
+        ) || declaration.execution.static_interrupt_operation().is_some()
+            || (matches!(
+                declaration.execution,
+                terminal_psi::CheckedBoundaryExecution::AccessInitialize
+                    | terminal_psi::CheckedBoundaryExecution::AccessMoveOut
+                    | terminal_psi::CheckedBoundaryExecution::AccessRelocate
+                    | terminal_psi::CheckedBoundaryExecution::AccessView
+            ) && module
+                .access
+                .access_lifecycle_plans
+                .iter()
+                .any(|plan| plan.boundary == *boundary))
         {
             continue;
         }

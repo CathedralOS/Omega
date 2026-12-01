@@ -317,6 +317,35 @@ pub(super) fn judged_elsewhere(module: &TerminalModule, id: StructuralDomainId) 
     })
 }
 
+/// Reports whether every `Case` step in `path` selects that sum's
+/// zero-initialized first case.
+pub(super) fn zero_active_path(
+    types: &[StructuralTypeDeclaration],
+    root: StructuralTypeId,
+    path: &[StructuralPathSegment],
+) -> Result<bool, &'static str> {
+    for (index, step) in path.iter().enumerate() {
+        let StructuralPathSegment::Case(case_id) = step else {
+            continue;
+        };
+        let carrier = crate::qualification_path_carrier(types.iter(), root, &path[..index])
+            .ok_or("a zero-initialized path names an absent carrier")?;
+        let declaration = types
+            .iter()
+            .find(|row| row.id == carrier)
+            .ok_or("a zero-initialized path names an absent carrier")?;
+        match &declaration.shape {
+            StructuralTypeShape::Sum { cases } | StructuralTypeShape::Mixed { cases, .. } => {
+                if !cases.first().is_some_and(|first| first.id == *case_id) {
+                    return Ok(false);
+                }
+            }
+            _ => return Err("a zero-initialized path names a case on a non-sum carrier"),
+        }
+    }
+    Ok(true)
+}
+
 /// A domain a field of zero-provisioned storage may hold: no issuer
 /// restriction and no prerequisite. Its predicates, if any, are clauses of the
 /// owning type, which the proof kernel owes at the provisioning operation

@@ -358,6 +358,9 @@ pub fn boundary_result_slots(
             if inventory.binary_search(&descriptor).is_err() {
                 continue;
             }
+            let is_access_view = boundary.declaration.as_ref().is_some_and(|decl| {
+                decl.execution == terminal_psi::CheckedBoundaryExecution::AccessView
+            });
             slots.push(DescriptorResultSlot {
                 path: descriptor.path,
                 origins: vec![DescriptorStoredOrigin::Provider(DescriptorProviderOrigin {
@@ -366,6 +369,7 @@ pub fn boundary_result_slots(
                     invocations: Vec::new(),
                     projection: crate::borrowed_storage::Projection::new(&[]),
                     lifetime_dependencies: dependencies.clone(),
+                    is_access_view,
                 })],
             });
         }
