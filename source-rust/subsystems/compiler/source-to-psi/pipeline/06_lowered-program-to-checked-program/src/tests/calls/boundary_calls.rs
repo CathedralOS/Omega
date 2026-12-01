@@ -5145,3 +5145,69 @@ Provider satisfies Reading {
         "exchanged field domains accepted"
     );
 }
+
+#[test]
+fn generic_callback_boundary_requirement_matches_its_calling_abi() {
+    let program = typed(
+        r#"
+machine identity(value: u64) -> u64 requires value <= 64 ensures result <= 64 && result >= value { value }
+boundary trait CallbackApply {
+    machine apply<machine Selected>(value: u64) -> u64
+        requires machine Selected(input: u64) -> u64
+            reaches none requires input <= 64 ensures result <= 64 && result >= input crashes none;
+        reaches none requires value <= 64 ensures result <= 64 crashes none;
+}
+machine entry() -> u64 reaches CallbackApply invokes CallbackApply crashes none {
+    CallbackApply::apply::<identity>(42)
+}
+"#,
+    );
+    let prepared = crate::preparation::prepare_typed_trees(program, &[], &[]).unwrap();
+    let trees = prepared.trees();
+    let elaboration = read_applied_boundary(trees).unwrap();
+    let module = &elaboration.module;
+    assert_eq!(module.interfaces.boundary_machines.len(), 1);
+    let boundary = &module.interfaces.boundary_machines[0];
+    let declaration = boundary.declaration.as_ref().unwrap();
+    let abi = module.calling_abi_identity(boundary.id).unwrap();
+    assert!(
+        declaration
+            .matches_calling_abi(&module.identities, &abi)
+            .unwrap(),
+        "semantic={:?}\ntemplate_sem={:?}\ntemplate_nom={:?}\ncallable={:?}\nmethod_args={:?}\nabi={abi:?}",
+        module
+            .identities
+            .text(declaration.source.semantic_declaration),
+        declaration
+            .source
+            .specialization
+            .as_ref()
+            .and_then(|s| module.identities.text(s.template_semantic_declaration)),
+        declaration
+            .source
+            .specialization
+            .as_ref()
+            .and_then(|s| module.identities.text(s.template.identity())),
+        module.identities.text(declaration.source.callable),
+        declaration
+            .method_arguments
+            .iter()
+            .map(|arg| match arg {
+                terminal_psi::ClosedReachArgument::Machine { identity, .. } => {
+                    module.identities.text(*identity)
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>(),
+    );
+    let mut wrong_machine = abi.clone();
+    wrong_machine.operands[0].identity = wrong_machine.operands[0]
+        .identity
+        .replace("source.omg::identity", "source.omg::other");
+    assert!(
+        !declaration
+            .matches_calling_abi(&module.identities, &wrong_machine)
+            .unwrap(),
+        "a different callback machine identity must not match the calling ABI"
+    );
+}

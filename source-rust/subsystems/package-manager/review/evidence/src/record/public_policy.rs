@@ -90,19 +90,19 @@ pub enum PackagePolicyMachineParameterContract {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PackagePolicyMachineParameterSignature {
-    pub(crate) lifetime_parameter_count: usize,
-    pub(crate) type_parameters: Vec<PackagePolicyTypeParameter>,
-    pub(crate) conformance_bounds: Vec<crate::record::PackageReviewConformanceBound>,
-    pub(crate) parameters: Vec<PackageReviewSignatureParameter>,
-    pub(crate) return_type: Option<PackageReviewTypeIdentity>,
-    pub(crate) contracts: Vec<PackageReviewCallableContract>,
-    pub(crate) published_crash: Vec<PackagePolicyCrashRoute>,
-    pub(crate) service_reach: Vec<PackageReviewServiceIdentity>,
-    pub(crate) service_reach_is_installation_bound: bool,
-    pub(crate) synchronous_invocations: Vec<PackageReviewSynchronousInvocation>,
-    pub(crate) suspends: bool,
-    pub(crate) blocks: bool,
-    pub(crate) termination: PackagePolicyTermination,
+    pub lifetime_parameter_count: usize,
+    pub type_parameters: Vec<PackagePolicyTypeParameter>,
+    pub conformance_bounds: Vec<crate::record::PackageReviewConformanceBound>,
+    pub parameters: Vec<PackageReviewSignatureParameter>,
+    pub return_type: Option<PackageReviewTypeIdentity>,
+    pub contracts: Vec<PackageReviewCallableContract>,
+    pub published_crash: Vec<PackagePolicyCrashRoute>,
+    pub service_reach: Vec<PackageReviewServiceIdentity>,
+    pub service_reach_is_installation_bound: bool,
+    pub synchronous_invocations: Vec<PackageReviewSynchronousInvocation>,
+    pub suspends: bool,
+    pub blocks: bool,
+    pub termination: PackagePolicyTermination,
 }
 
 impl PackagePolicyTypeParameter {

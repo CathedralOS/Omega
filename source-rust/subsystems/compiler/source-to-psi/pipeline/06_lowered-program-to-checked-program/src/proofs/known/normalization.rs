@@ -64,7 +64,8 @@ impl<'parent> BranchPreparation<'parent> {
         if index < self.prepared.assumption_count {
             return (index < parent.assumption_count).then_some(index);
         }
-        Some(parent.assumption_count + (index - self.prepared.assumption_count))
+        let old = parent.assumption_count + (index - self.prepared.assumption_count);
+        (old < parent.rows.len()).then_some(old)
     }
 
     pub(super) fn inherit_declared_proofs(&self, facts: &mut [Fact<'_>]) {
@@ -73,9 +74,10 @@ impl<'parent> BranchPreparation<'parent> {
         };
         for (index, fact) in facts.iter_mut().enumerate() {
             if let Some(old) = self.parent_declaration(index, prepared)
-                && parent[old].proposition() == fact.proposition()
+                && let Some(parent_fact) = parent.get(old)
+                && parent_fact.proposition() == fact.proposition()
             {
-                fact.share_cache_with(&parent[old]);
+                fact.share_cache_with(parent_fact);
             }
         }
     }
