@@ -108,7 +108,10 @@ impl<'a> AuthorityGraph<'a> {
         let mut boundaries = BTreeSet::new();
         let mut checked_operations = BTreeMap::new();
         while let Some(root) = pending.pop() {
-            let reached = self.calls.from_root(root)?;
+            // Any concrete callback passed to an unresolved callable formal is
+            // already pushed to `pending` when its caller's `SelectMachine` or
+            // registrar site is visited below.
+            let (reached, _) = self.calls.from_root_with_callback_invocations(root)?;
             for boundary in reached.boundaries {
                 if !boundaries.insert(boundary) {
                     continue;
