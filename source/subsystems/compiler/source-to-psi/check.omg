@@ -8751,6 +8751,7 @@ machine dispatch_check_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, in
         173 -> true,                                               // OP_SIGNAL_WAIT (M25 deadlock pass)
         174 -> true,                                               // OP_SYNC_CALLBACK (M25 deadlock pass)
         175 -> true,                                               // OP_IRQ_LOCK_USE (M25 deadlock pass)
+        176 -> check_m25_lock_try(ins, cs),                        // OP_LOCK_TRY (M25 non-waiting try_lock)
         _  -> reject(cs, CHK_BAD_IR, idx, ins.src_tok)
     }
 }
@@ -10031,21 +10032,55 @@ machine dl_bit16(id: u64) -> u16 terminates? {
     }
 }
 
-machine dl_add_lock_edges(g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16) terminates? {
-    walk(g, held, new_bit, 1);
-    machine walk(g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, u: u64) terminates? {
+machine check_m25_lock_try(ins: |fir|::Inst, cs: @mutable CheckState) -> bool terminates? {
+    transition ins.dst > 0 && ins.dst < 512 {
+        true -> seed_try_bool(ins.dst, cs),
+        _ -> true
+    }
+    machine seed_try_bool(dst: u64, cs: @mutable CheckState) -> bool
+    requires dst < 512 terminates? {
+        set_val_bounds(dst, SmInt { neg: 0, mag: 0 }, SmInt { neg: 0, mag: 1 }, cs)
+    }
+}
+
+// Strict dynamic lock rank check (`wiki/spec/language/concurrency.md` L242-246):
+// Returns true ONLY when Pass 3 has proved strict `a < b` (never weakens for <= or unranked).
+machine dl_prove_rank_lt(ir: @|fir|::FlatIR, cs: @CheckState, a: u64, b: u64) -> bool terminates? {
+    transition a > 0 && a < 512 && b > 0 && b < 512 {
+        true -> check_lt(ir, cs, a, b),
+        _ -> false
+    }
+    machine check_lt(ir: @|fir|::FlatIR, cs: @CheckState, a: u64, b: u64) -> bool
+    requires a < 512, b < 512 terminates? {
+        let rel_ok: bool = cs.rel_count > 0 && has_rel_lt(ir, cs, a, b);
+        let iv_ok: bool = cs.val_known[a] != 0 && cs.val_known[b] != 0
+            && sm_lt(SmInt { neg: cs.val_hi_neg[a], mag: cs.val_hi[a] }, SmInt { neg: cs.val_lo_neg[b], mag: cs.val_lo[b] });
+        rel_ok || iv_ok
+    }
+}
+
+machine dl_add_lock_edges(ir: @|fir|::FlatIR, cs: @CheckState, g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, cur_rank: u64) terminates? {
+    walk(ir, cs, g, held, new_bit, cur_rank, 1);
+    machine walk(ir: @|fir|::FlatIR, cs: @CheckState, g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, cur_rank: u64, u: u64) terminates? {
         transition u >= 1 && u <= 15 {
-            true -> step(g, held, new_bit, u),
+            true -> step(ir, cs, g, held, new_bit, cur_rank, u),
             _ -> {}
         }
     }
-    machine step(g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, u: u64)
+    machine step(ir: @|fir|::FlatIR, cs: @CheckState, g: @mutable |arena|::DeadlockGraph, held: u16, new_bit: u16, cur_rank: u64, u: u64)
     requires u >= 1, u <= 15 terminates? {
         match (held & dl_bit16(u)) != 0 {
-            true -> { g.edge_adj[u] = g.edge_adj[u] | new_bit; },
+            true -> {
+                let prev_r: u64 = g.held_rank[u] as u64;
+                let rank_ok: bool = cur_rank > 0 && prev_r > 0 && dl_prove_rank_lt(ir, cs, prev_r, cur_rank);
+                match rank_ok {
+                    true -> {},
+                    _ -> { g.edge_adj[u] = g.edge_adj[u] | new_bit; }
+                };
+            },
             _ -> {}
         };
-        transition { _ -> walk(g, held, new_bit, u + 1) }
+        transition { _ -> walk(ir, cs, g, held, new_bit, cur_rank, u + 1) }
     }
 }
 
@@ -10076,48 +10111,64 @@ requires blk < 32 terminates? {
     let ok_rng: bool = b.first_inst <= 512 && b.inst_count <= 512 && b.first_inst + b.inst_count <= 512;
     let init_held: u16 = g.blk_in_held[blk];
     transition ok_rng {
-        true -> walk_i(ir, g, blk, b.first_inst, b.first_inst + b.inst_count, init_held, cs),
+        true -> walk_i(ir, g, blk, b.first_inst, b.first_inst + b.inst_count, init_held, 0, 0, 0, 0, cs),
         _ -> DlScanRes { ok: true, changed: false }
     }
 
-    machine walk_i(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine walk_i(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32 terminates? {
         transition idx < end_i && idx < 512 {
-            true -> step_i(ir, g, blk, idx, end_i, held, cs),
+            true -> step_i(ir, g, blk, idx, end_i, held, try_val, try_bit, try_lid, try_rank, cs),
             _ -> finish_blk(g, blk, held, false)
         }
     }
 
-    machine step_i(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine step_i(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32, idx < 512 terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         transition ins.op {
-            170 -> do_acquire(ir, g, blk, idx, end_i, ins, held, cs),
-            171 -> do_release(ir, g, blk, idx, end_i, ins, held, cs),
-            172 -> do_sig_complete(ir, g, blk, idx, end_i, ins, held, cs),
-            173 -> do_sig_wait(ir, g, blk, idx, end_i, ins, held, cs),
-            174 -> do_callback(ir, g, blk, idx, end_i, ins, held, cs),
-            175 -> do_irq_use(ir, g, blk, idx, end_i, ins, held, cs),
-            11  -> finish_br(g, blk, ins.arg1, ins.imm, held),
+            170 -> do_acquire(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
+            171 -> do_release(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
+            172 -> do_sig_complete(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
+            173 -> do_sig_wait(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
+            174 -> do_callback(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
+            175 -> do_irq_use(ir, g, blk, idx, end_i, ins, held, try_val, try_bit, try_lid, try_rank, cs),
+            176 -> do_try_lock(ir, g, blk, idx, end_i, ins, held, cs),
+            11  -> finish_br(g, blk, ins.arg0, ins.arg1, ins.imm, held, try_val, try_bit, try_lid, try_rank),
             12  -> finish_jmp(g, blk, ins.arg0, held),
-            _   -> walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+            _   -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
         }
     }
 
-    machine do_acquire(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine do_acquire(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32, idx < 512 terminates? {
         let lid: u64 = ins.arg0;
         let bit: u16 = dl_bit16(lid);
+        let cur_rank: u64 = (ins.imm >> 8) & 511;
+        let same_held: bool = (held & bit) != 0;
+        let same_rank_ok: bool = same_held && lid >= 1 && lid <= 15 && cur_rank > 0
+            && check_same_rank(ir, cs, g, lid, cur_rank);
         transition {
             bit == 0 -> fail_dl(g, cs, CHK_BAD_IR, idx, ins.src_tok),
-            (held & bit) != 0 -> fail_dl(g, cs, CHK_DEADLOCK_SELF_LOOP, idx, ins.src_tok),
-            _ -> commit_acq(ir, g, blk, idx, end_i, lid, bit, ins.arg1, held, cs)
+            same_held && !same_rank_ok -> fail_dl(g, cs, CHK_DEADLOCK_SELF_LOOP, idx, ins.src_tok),
+            _ -> commit_acq(ir, g, blk, idx, end_i, lid, bit, ins.arg1, cur_rank, held, try_val, try_bit, try_lid, try_rank, cs)
         }
     }
 
-    machine commit_acq(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, lid: u64, bit: u16, irq_masked: u64, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine check_same_rank(ir: @|fir|::FlatIR, cs: @CheckState, g: @|arena|::DeadlockGraph, lid: u64, cur_rank: u64) -> bool
+    requires lid >= 1, lid <= 15 terminates? {
+        let prev_r: u64 = g.held_rank[lid] as u64;
+        prev_r > 0 && dl_prove_rank_lt(ir, cs, prev_r, cur_rank)
+    }
+
+    machine commit_acq(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, lid: u64, bit: u16, irq_masked: u64, cur_rank: u64, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32, idx < 512 terminates? {
-        dl_add_lock_edges(g, held, bit);
+        // Add wait-for edges from other held locks (excluding self when same-class rank-ordered).
+        dl_add_lock_edges(ir, cs, g, held & (~bit), bit, cur_rank);
+        match lid >= 1 && lid <= 15 {
+            true -> set_held_rank(g, lid, cur_rank),
+            _ -> {}
+        };
         match lid > (g.lock_count as u64) && lid <= 15 {
             true -> { g.lock_count = lid as u8; },
             _ -> {}
@@ -10126,24 +10177,69 @@ requires blk < 32 terminates? {
             true -> { g.thread_unmasked_mask = g.thread_unmasked_mask | bit; },
             _ -> {}
         };
-        walk_i(ir, g, blk, idx + 1, end_i, held | bit, cs)
+        walk_i(ir, g, blk, idx + 1, end_i, held | bit, try_val, try_bit, try_lid, try_rank, cs)
     }
 
-    machine do_release(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine set_held_rank(g: @mutable |arena|::DeadlockGraph, lid: u64, cur_rank: u64)
+    requires lid >= 1, lid <= 15 terminates? {
+        g.held_rank[lid] = match cur_rank < 512 { true -> cur_rank as u16, _ -> 0 };
+    }
+
+    // Non-waiting `try_lock` (`wiki/spec/language/concurrency.md` L240):
+    // Never adds wait-for edges; updates held-lock state ONLY on the success branch!
+    machine do_try_lock(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32, idx < 512 terminates? {
-        let bit: u16 = dl_bit16(ins.arg0);
-        let next_held: u16 = held & (~bit);
-        walk_i(ir, g, blk, idx + 1, end_i, next_held, cs)
+        let lid: u64 = ins.arg0;
+        let bit: u16 = dl_bit16(lid);
+        let cur_rank: u64 = (ins.imm >> 8) & 511;
+        transition bit == 0 {
+            true -> fail_dl(g, cs, CHK_BAD_IR, idx, ins.src_tok),
+            _ -> commit_try(ir, g, blk, idx, end_i, ins.dst, lid, bit, ins.arg1, cur_rank, held, cs)
+        }
     }
 
-    machine do_sig_complete(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine commit_try(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, dst: u64, lid: u64, bit: u16, irq_masked: u64, cur_rank: u64, held: u16, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 terminates? {
+        match lid > (g.lock_count as u64) && lid <= 15 {
+            true -> { g.lock_count = lid as u8; },
+            _ -> {}
+        };
+        match irq_masked == 0 {
+            true -> { g.thread_unmasked_mask = g.thread_unmasked_mask | bit; },
+            _ -> {}
+        };
+        transition dst > 0 {
+            true -> walk_i(ir, g, blk, idx + 1, end_i, held, dst, bit, lid, cur_rank, cs),
+            _ -> {
+                match lid >= 1 && lid <= 15 {
+                    true -> set_held_rank(g, lid, cur_rank),
+                    _ -> {}
+                };
+                walk_i(ir, g, blk, idx + 1, end_i, held | bit, 0, 0, 0, 0, cs)
+            }
+        }
+    }
+
+    machine do_release(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
+    requires blk < 32, idx < 512 terminates? {
+        let lid: u64 = ins.arg0;
+        let bit: u16 = dl_bit16(lid);
+        let next_held: u16 = held & (~bit);
+        match lid >= 1 && lid <= 15 {
+            true -> set_held_rank(g, lid, 0),
+            _ -> {}
+        };
+        walk_i(ir, g, blk, idx + 1, end_i, next_held, try_val, try_bit, try_lid, try_rank, cs)
+    }
+
+    machine do_sig_complete(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32, idx < 512 terminates? {
         let sid: u64 = ins.arg0;
         let sbit: u16 = dl_bit16(sid);
         transition {
             sbit == 0 -> fail_dl(g, cs, CHK_BAD_IR, idx, ins.src_tok),
             ins.arg1 != 0 -> fail_sig_reset(g, sbit, cs, idx, ins.src_tok),
-            _ -> commit_sig(ir, g, blk, idx, end_i, sid, sbit, held, cs)
+            _ -> commit_sig(ir, g, blk, idx, end_i, sid, sbit, held, try_val, try_bit, try_lid, try_rank, cs)
         }
     }
 
@@ -10152,45 +10248,51 @@ requires blk < 32 terminates? {
         fail_dl(g, cs, CHK_DEADLOCK_SIGNAL_RESET, idx, pos)
     }
 
-    machine commit_sig(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, sid: u64, sbit: u16, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine commit_sig(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, sid: u64, sbit: u16, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32, idx < 512 terminates? {
         g.sig_completed_mask = g.sig_completed_mask | sbit;
         match sid > (g.sig_count as u64) && sid <= 15 {
             true -> { g.sig_count = sid as u8; },
             _ -> {}
         };
-        walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+        walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
     }
 
-    machine do_sig_wait(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine do_sig_wait(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32, idx < 512 terminates? {
         transition held != 0 {
             true -> fail_dl(g, cs, CHK_DEADLOCK_HELD_WAIT, idx, ins.src_tok),
-            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
         }
     }
 
-    machine do_callback(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine do_callback(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32, idx < 512 terminates? {
         transition held != 0 {
             true -> fail_dl(g, cs, CHK_DEADLOCK_CALLBACK_UNPROVED, idx, ins.src_tok),
-            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+            _ -> walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
         }
     }
 
-    machine do_irq_use(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, cs: @mutable CheckState) -> DlScanRes
+    machine do_irq_use(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, idx: u64, end_i: u64, ins: |fir|::Inst, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64, cs: @mutable CheckState) -> DlScanRes
     requires blk < 32, idx < 512 terminates? {
         let bit: u16 = dl_bit16(ins.arg0);
         match ins.arg1 != 0 {
             true -> { g.irq_lock_mask = g.irq_lock_mask | bit; },
             _ -> { g.thread_unmasked_mask = g.thread_unmasked_mask | bit; }
         };
-        walk_i(ir, g, blk, idx + 1, end_i, held, cs)
+        walk_i(ir, g, blk, idx + 1, end_i, held, try_val, try_bit, try_lid, try_rank, cs)
     }
 
-    machine finish_br(g: @mutable |arena|::DeadlockGraph, blk: u64, t_blk: u64, f_blk: u64, held: u16) -> DlScanRes
+    machine finish_br(g: @mutable |arena|::DeadlockGraph, blk: u64, cond: u64, t_blk: u64, f_blk: u64, held: u16, try_val: u64, try_bit: u16, try_lid: u64, try_rank: u64) -> DlScanRes
     requires blk < 32 terminates? {
-        let c1: bool = dl_prop_succ(g, t_blk, held);
+        let is_try_br: bool = try_val > 0 && cond == try_val;
+        let t_held: u16 = match is_try_br { true -> held | try_bit, _ -> held };
+        match is_try_br && try_lid >= 1 && try_lid <= 15 && (held & try_bit) == 0 {
+            true -> set_held_rank(g, try_lid, try_rank),
+            _ -> {}
+        };
+        let c1: bool = dl_prop_succ(g, t_blk, t_held);
         let c2: bool = dl_prop_succ(g, f_blk, held);
         finish_blk(g, blk, held, c1 || c2)
     }
@@ -10313,7 +10415,15 @@ public machine check_deadlock_soundness(prog: @mutable |arena|::ProgramArena, ir
         g.blk_in_held[i] = 0;
         g.blk_out_held[i] = 0;
         g.blk_visited[i] = 0;
+        match i < 16 {
+            true -> clear_rk(g, i),
+            _ -> {}
+        };
         transition { _ -> clear_cfg(g, i + 1) }
+    }
+    machine clear_rk(g: @mutable |arena|::DeadlockGraph, i: u64)
+    requires i < 16 terminates? {
+        g.held_rank[i] = 0;
     }
     machine fp_round(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, round: u64, cs: @mutable CheckState) -> bool terminates? {
         transition round < 32 {
