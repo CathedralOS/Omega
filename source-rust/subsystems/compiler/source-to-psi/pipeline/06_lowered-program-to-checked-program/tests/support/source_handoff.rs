@@ -98,7 +98,7 @@ impl Program {
     /// refused them, with what message, at what text.
     pub fn try_of(files: &[(&str, &str)]) -> Result<Self, EarlierRefusal> {
         const INDEXING: &str =
-            include_str!("../../../../../../../source/library/core/indexing/indexing.omg");
+            include_str!("../../../../../../../../source/library/core/indexing/indexing.omg");
         if files
             .iter()
             .any(|(path, _)| *path == "core/indexing/indexing.omg")
