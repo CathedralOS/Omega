@@ -5,7 +5,7 @@ data Main { value: |complex|::Complex<f64>; other: |complex|::Complex<f64>; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     main.value = |complex|::Complex { real: 3.0, imaginary: 4.0 };
     main.other = |complex|::Complex { real: -2.0, imaginary: 0.5 };
-    |complex|::ComplexF64::add(@mutable main.value, @main.value, @main.other);
+    |complex|::add_f64(@mutable main.value, @main.value, @main.other);
     |process_exit|::ProcessExit::exit_process(0);
 }
 

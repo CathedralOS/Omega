@@ -16,12 +16,12 @@ data Main {
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     main.voltage = |complex|::Complex { real: 3.0, imaginary: 4.0 };
     main.current = |complex|::Complex { real: -2.0, imaginary: 0.5 };
-    |complex|::ComplexF64::conjugate(@mutable main.conjugated, @main.current);
-    |complex|::ComplexF64::multiply(@mutable main.power, @main.voltage, @main.conjugated);
-    |complex|::ComplexF64::add(@mutable main.sum, @main.voltage, @main.current);
-    let norm: f64 = |complex|::ComplexF64::norm_squared(@main.voltage);
+    |complex|::conjugate_f64(@mutable main.conjugated, @main.current);
+    |complex|::multiply_f64(@mutable main.power, @main.voltage, @main.conjugated);
+    |complex|::add_f64(@mutable main.sum, @main.voltage, @main.current);
+    let norm: f64 = |complex|::norm_squared_f64(@main.voltage);
     main.real_only = |complex|::Complex { real: 7.0, imaginary: 0.0 };
-    let real_norm: f64 = |complex|::ComplexF64::norm_squared(@main.real_only);
+    let real_norm: f64 = |complex|::norm_squared_f64(@main.real_only);
     transition main.power.real == -4.0 && main.power.imaginary == -9.5
         && main.sum.real == 1.0 && main.sum.imaginary == 4.5
         && main.voltage.real == 3.0 && main.voltage.imaginary == 4.0
@@ -33,9 +33,9 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit {
     }
     machine large(main: @mutable Main) {
         main.large = |complex|::Complex { real: 3.0e200, imaginary: 4.0e200 };
-        let direct: f64 = |complex|::ComplexF64::norm_squared(@main.large);
+        let direct: f64 = |complex|::norm_squared_f64(@main.large);
         let direct_finite: bool = |float_operations|::F64::is_finite(direct);
-        let outcome: |complex|::ComplexMagnitude<f64> = |complex|::ComplexF64::try_magnitude(@main.large);
+        let outcome: |complex|::ComplexMagnitude<f64> = |complex|::try_magnitude_f64(@main.large);
         transition direct_finite { false -> magnitude(main, outcome), _ -> bad(main) }
     }
     machine magnitude(main: @mutable Main, outcome: |complex|::ComplexMagnitude<f64>) {

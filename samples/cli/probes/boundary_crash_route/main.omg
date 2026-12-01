@@ -17,14 +17,11 @@
 // provider.
 public domain i32::Compared;
 
-boundary machine == Comparison::equal(left: i32 in Compared, right: i32 in Compared) -> bool
+boundary machine == equal_requirement(left: i32 in Compared, right: i32 in Compared) -> bool
 crashes? Trap !(right >= 0);
 
-data Comparison { }
-data ComparisonProvider { }
-
 machine equal(left: i32 in Compared, right: i32 in Compared) -> bool
-    satisfies Comparison::equal
+    satisfies equal_requirement
 {
     transition left < right {
         true -> false,

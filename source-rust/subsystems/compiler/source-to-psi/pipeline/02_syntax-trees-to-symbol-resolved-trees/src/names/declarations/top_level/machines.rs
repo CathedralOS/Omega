@@ -37,6 +37,30 @@ pub(in crate::names) fn assign_machine_symbols(
             .as_ref()
             .map(|attached| top_level_symbol_for_source(symbols, SymbolKind::Data, attached))
             .unwrap_or_else(SymbolHandle::invalid);
+        // Under `no-data-code-attachment` (machines.md, "Static declarations and
+        // explicit state"), a data declaration cannot own a machine. Sealed core
+        // bodyless compiler primitives (e.g. `Activation::try_claim`,
+        // `Nat::Descending`, `X86StaticInterruptScope::run`) and package
+        // `::provider_defaults` policy declarations are the only retained
+        // exceptions.
+        if machine.attached_data_symbol.is_valid()
+            && symbols.symbol_source_is_selected(machine.symbol)
+        {
+            let toolchain_bodyless = !machine.body_is_present
+                && symbols
+                    .source_file(machine.name.source_span())
+                    .is_some_and(|file| file.origin == source_admission::SourceOrigin::Toolchain);
+            let provider_defaults = machine.name.as_str().ends_with("::provider_defaults");
+            if !toolchain_bodyless && !provider_defaults {
+                diagnostics.push(
+                    Diagnostic::error(
+                        "a data declaration cannot own a machine; declare an ordinary static machine",
+                    )
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::DataOwnedMachine)
+                    .with_source_span(machine.name.source_span()),
+                );
+            }
+        }
     });
     let attached_machines = crate::names::scopes::attached_machines(program);
     let binder_roles = crate::names::scopes::BinderRoles::of(program, symbols);

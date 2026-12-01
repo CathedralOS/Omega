@@ -5,7 +5,7 @@ use diagnostics::{RefusalKind, TypingRefusalKind};
 
 #[test]
 fn only_the_bundled_installer_requires_interrupt_registration_operands() {
-    let edited = "public data X86StaticInterruptScope {} public machine X86StaticInterruptScope::run() -> bool { true }";
+    let edited = "public machine X86StaticInterruptScope::run() -> bool { true }";
     let call = "use {omega}/language/core/static_interrupt.omg; machine main() -> bool { |static_interrupt|::X86StaticInterruptScope::run() }";
     let ordinary = packages(
         &[(0, "static_interrupt.omg", edited), (31, "main.omg", call)],

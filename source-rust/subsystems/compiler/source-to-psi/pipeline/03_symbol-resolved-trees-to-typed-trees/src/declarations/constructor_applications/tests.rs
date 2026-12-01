@@ -1,4 +1,3 @@
-use super::call_selection::select_call;
 use super::*;
 use crate::qualified_operator_home_tests::checked;
 use crate::source_selections::AuthoredDeclarationSelectionOccurrenceId;
@@ -984,19 +983,13 @@ fn result_domain_families_use_the_complete_receiving_set_and_cast_input() {
 }
 
 #[test]
-fn file_qualified_calls_preserve_ordinary_and_data_ownership() {
-    let mut program = checked(&[
+fn file_qualified_calls_select_ordinary_machines_and_refuse_data_ownership() {
+    let program = checked(&[
         (
             "operations.omg",
             r#"
                 public machine pick(value: u32) -> u32 { value }
                 public machine pick(value: u32) -> u32 in Saturating { value }
-                public data Owned {}
-                public machine Owned::pick(value: u32) -> u32 { value }
-                public machine Owned::pick(value: u32) -> u32 in Saturating { value }
-                machine data_call(value: u32) {
-                    let selected: u32 in Saturating = Owned::pick(value);
-                }
             "#,
         ),
         (
@@ -1006,13 +999,10 @@ fn file_qualified_calls_preserve_ordinary_and_data_ownership() {
                 machine namespace_call(value: u32) {
                     let selected: u32 in Saturating = |ops|::pick(value);
                 }
-                machine foreign_data_call(value: u32) {
-                    let selected: u32 in Saturating = |ops|::Owned::pick(value);
-                }
             "#,
         ),
     ])
-    .expect("retain real declaration forms before their body judgments");
+    .expect("ordinary module-qualified machines resolve and type");
     let (target, _) = owned_call(&program, "namespace_call");
     let selected = program
         .machine_by_own_or_state_symbol(target)
@@ -1025,67 +1015,20 @@ fn file_qualified_calls_preserve_ordinary_and_data_ownership() {
             .identity(),
         "arithmetic:Saturating"
     );
+
+    let error = checked(&[(
+        "owned.omg",
+        r#"
+            public data Owned {}
+            public machine Owned::pick(value: u32) -> u32 { value }
+        "#,
+    )])
+    .expect_err("data-owned machines are refused at symbol resolution");
     assert!(
-        program
-            .machines()
-            .iter()
-            .any(|machine| machine.has_data_owner()),
-        "control has real data attachment"
-    );
-    assert!(
-        !owned_call(&program, "foreign_data_call").0.is_valid(),
-        "file qualification cannot expose a retired data-attached machine",
-    );
-    let (data_target, _) = owned_call(&program, "data_call");
-    let data_owned = program.machine_by_own_or_state_symbol(data_target).unwrap();
-    assert!(
-        data_owned.has_data_owner(),
-        "the retained choice still has data ownership and stage05 rejects it"
-    );
-    let expected = program.machine_states(data_owned)[0].return_type;
-    let expression = program
-        .expression_table
-        .expression_entries()
-        .find_map(|(value, node)| {
-            matches!(node, ExpressionNode::Call(call) if call.target_symbol == data_target)
-                .then_some(value)
-        })
-        .unwrap();
-    let mut input = CallInput::expression(&program, expression, Some(expected)).unwrap();
-    assert_eq!(
-        input.binding.unwrap().selected,
-        data_target,
-        "preserve source02's actual choice"
-    );
-    let caller = program
-        .machines()
-        .iter()
-        .find(|machine| machine.name.as_str() == "data_call")
-        .unwrap()
-        .symbol;
-    assert!(
-        !input.ordinary,
-        "a data receiver is not an ordinary module call"
-    );
-    let original = (input.target, input.binding);
-    select_call(
-        &crate::source_resolved::SymbolResolvedTrees::default(),
-        &mut program,
-        &mut input,
-        caller,
-        &mut Vec::new(),
-    )
-    .unwrap();
-    assert_eq!(
-        (input.target, input.binding),
-        original,
-        "retain its actual source choice without granting a new one"
-    );
-    assert!(
-        program
-            .machine_by_own_or_state_symbol(input.target)
-            .unwrap()
-            .has_data_owner()
+        error.contains(
+            "a data declaration cannot own a machine; declare an ordinary static machine"
+        ),
+        "unexpected error: {error}"
     );
 }
 

@@ -534,3 +534,46 @@ fn a_file_import_can_name_a_domain_but_only_its_package_can_publish_the_projecti
         "{errors:?}"
     );
 }
+
+#[test]
+fn data_owned_machine_is_refused_while_static_machine_and_domain_projection_resolve() {
+    let positive = r#"
+        data Counter { value: u64; }
+        machine reset(counter: @mutable Counter) { counter.value = 0u64; }
+    "#;
+    assert!(
+        diagnostics(positive).is_empty(),
+        "ordinary static machine over data resolves cleanly"
+    );
+
+    for (label, source) in [
+        (
+            "concrete data owner",
+            r#"
+                data Counter { value: u64; }
+                machine Counter::reset(counter: @mutable Counter) { counter.value = 0u64; }
+            "#,
+        ),
+        (
+            "generic data owner",
+            r#"
+                data Box<T> { value: T; }
+                machine Box::get<T>(boxed: @Box<T>) -> T { boxed.value }
+            "#,
+        ),
+    ] {
+        let errors = diagnostics(source);
+        assert!(
+            errors.iter().any(|error| {
+                error.refusal_kind
+                    == Some(RefusalKind::Resolution(
+                        ResolutionRefusalKind::DataOwnedMachine,
+                    ))
+                    && error.message
+                        == "a data declaration cannot own a machine; declare an ordinary static machine"
+                    && error.source_span.is_some()
+            }),
+            "{label}: {errors:?}"
+        );
+    }
+}

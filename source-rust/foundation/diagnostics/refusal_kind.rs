@@ -228,6 +228,8 @@ pub enum ResolutionRefusalKind {
     MissingOperatorDomainHome,
     /// A core `Content` projection did not name an owned domain or duplicated an exact qualification's projection.
     InvalidContentProjection,
+    /// A machine declaration named a data declaration as its owner (`machine Data::operation`), which is retired under `no-data-code-attachment`.
+    DataOwnedMachine,
     /// A compiler arithmetic domain policy was indexed or applied to a recast.
     InvalidArithmeticDomain,
     /// A trait `machine` requirement argument did not identify a callable declaration.
@@ -336,6 +338,7 @@ impl ResolutionRefusalKind {
             }
             Self::MissingOperatorDomainHome => "resolution:missing_operator_domain_home",
             Self::InvalidContentProjection => "resolution:invalid_content_projection",
+            Self::DataOwnedMachine => "resolution:data_owned_machine",
             Self::InvalidArithmeticDomain => "resolution:invalid_arithmetic_domain",
             Self::NonCallableRequirementArgument => "resolution:non_callable_requirement_argument",
             Self::UnsolvedStructuralEquationSelection => {
