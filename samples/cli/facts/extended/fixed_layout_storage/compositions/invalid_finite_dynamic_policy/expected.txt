@@ -1,0 +1,1 @@
+layout size and alignment do not describe aligned fixed storage
