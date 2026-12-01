@@ -111,11 +111,15 @@ impl Storage<'_> {
             }
             | StructuralTypeShape::Sum { .. } => {
                 for field in declaration.shape.fields() {
+                    if field.relevance.is_erased() {
+                        continue;
+                    }
                     match field.field_type {
-                        StructuralFieldType::Scalar(_) if !field.relevance.is_erased() => {}
+                        StructuralFieldType::Scalar(_)
+                        | StructuralFieldType::Atomic(_)
+                        | StructuralFieldType::AtomicBoundedInteger(_) => {}
                         StructuralFieldType::Structural(nested)
-                            if !field.relevance.is_erased()
-                                && self.inline_array_element(nested, concerns, known)? => {}
+                            if self.inline_array_element(nested, concerns, known)? => {}
                         _ => return Ok(false),
                     }
                 }
@@ -184,6 +188,11 @@ impl Storage<'_> {
                 }
             }
             StructuralTypeShape::Record { fields, .. } => {
+                if self.inline_array_element(structural_type, concerns, &mut Vec::new())?
+                    && established_array(state, at)
+                {
+                    return Ok(());
+                }
                 self.field_leaves(fields, at, concerns, state, established_array, visit)?;
             }
             // A sum is established when something was stored into it whole,
@@ -191,6 +200,11 @@ impl Storage<'_> {
             // discriminator, and the payload leaves of every case lie under
             // it. A sum with no payload has only that one leaf.
             StructuralTypeShape::Sum { cases } => {
+                if self.inline_array_element(structural_type, concerns, &mut Vec::new())?
+                    && established_array(state, at)
+                {
+                    return Ok(());
+                }
                 visit(state, at);
                 for case in cases {
                     at.segments.push(Segment::Case(case.id));

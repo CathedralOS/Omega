@@ -278,11 +278,44 @@ impl Backing {
         }
     }
 
+    pub(in crate::storage::places) fn supports_whole_storage_walk(&self) -> bool {
+        !self.regions.is_empty() && self.regions.iter().all(|region| !region.native_storage)
+    }
+
+    pub(in crate::storage::places) fn region_roots(&self) -> impl Iterator<Item = PlaceId> + '_ {
+        self.regions.iter().map(|region| region.place.root)
+    }
+
     /// Every possible destination must cover every possible selected place.
     /// A captured runtime selector in a family needs a separate correlation
     /// proof; matching selector IDs alone cannot supply that proof.
     pub(in crate::storage::places) fn definitely_contains(&self, selected: &Self) -> bool {
         self.contains_regions(selected, CaptureComparison::Independent)
+    }
+
+    /// Every possible destination in `self` is an exact, index-free prefix of
+    /// every possible region in `selected`. A whole-storage write (`Zeroed`,
+    /// `Established`, or whole `Moved`) to `self` therefore covers every
+    /// element of `selected`, even when `selected` names a dynamic index or
+    /// window beneath `self`.
+    pub(in crate::storage::places) fn covers_whole_storage(&self, selected: &Self) -> bool {
+        if self.definitely_contains(selected) {
+            return true;
+        }
+        !self.regions.is_empty()
+            && !selected.regions.is_empty()
+            && self.regions.iter().all(|parent| {
+                parent.place_is_exact
+                    && !parent.native_storage
+                    && parent.place.segments.iter().all(|segment| {
+                        !matches!(segment, Segment::RuntimeIndex { .. } | Segment::Referent)
+                    })
+                    && selected.regions.iter().all(|child| {
+                        !child.native_storage
+                            && child.place.root == parent.place.root
+                            && child.place.segments.starts_with(&parent.place.segments)
+                    })
+            })
     }
 
     fn contains_regions(&self, selected: &Self, comparison: CaptureComparison) -> bool {
@@ -361,6 +394,104 @@ impl Backing {
 
     pub(in crate::storage::places) fn contains_reborrow(&self, child: &Self) -> bool {
         self.contains_regions(child, CaptureComparison::CheckedReborrow)
+            || self.contains_expanded_indexed_reborrow(child)
+            || (self.regions.len() > 1 && child.projections_from(std::iter::once(self)))
+    }
+
+    /// A callee returning an element of a fixed-size array expands to the
+    /// complete element family `a[0..N]`, while a windowed view reborrowed
+    /// from that element records the enclosing array `a`. Accept each child
+    /// region that is either directly contained in `self` or is a non-empty
+    /// fixed array whose every element `0..N` is an exact region of `self`.
+    pub(in crate::storage::places) fn covers_complete_fixed_array_reborrow<E>(
+        &self,
+        child: &Self,
+        mut fixed_array_length: impl FnMut(&Lineage) -> Result<Option<u64>, E>,
+    ) -> Result<bool, E> {
+        if self.regions.is_empty() || child.regions.is_empty() {
+            return Ok(false);
+        }
+        for region in &child.regions {
+            if self.regions.iter().any(|parent| {
+                Self::region_contains(parent, region, CaptureComparison::CheckedReborrow)
+            }) {
+                continue;
+            }
+            if region
+                .place
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+            {
+                return Ok(false);
+            }
+            let Some(length) = fixed_array_length(&region.place)? else {
+                return Ok(false);
+            };
+            let Ok(count) = usize::try_from(length) else {
+                return Ok(false);
+            };
+            if count == 0 || self.regions.len() < count {
+                return Ok(false);
+            }
+            let prefix_len = region.place.segments.len();
+            let mut covered = vec![false; count];
+            for parent in &self.regions {
+                if parent.place_is_exact
+                    && parent.native_storage == region.native_storage
+                    && parent.place.root == region.place.root
+                    && parent.place.segments.len() == prefix_len + 1
+                    && parent.place.segments[..prefix_len] == region.place.segments[..]
+                    && let Segment::FixedIndex(index) = parent.place.segments[prefix_len]
+                    && let Ok(slot) = usize::try_from(index)
+                    && let Some(seen) = covered.get_mut(slot)
+                {
+                    *seen = true;
+                }
+            }
+            if !covered.into_iter().all(|seen| seen) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Descriptor analysis widens a dynamically-indexed fixed-array element
+    /// (`arr[idx]`) into its finite family of fixed-index cells (`arr[0..N]`)
+    /// across callees and reborrows. When descriptor flow already proved that
+    /// `child` reborrows `self`, accept each cell that matches `self` everywhere
+    /// except replacing `RuntimeIndex` with `FixedIndex`.
+    fn contains_expanded_indexed_reborrow(&self, child: &Self) -> bool {
+        let [parent] = self.regions.as_slice() else {
+            return false;
+        };
+        if !parent.place_is_exact
+            || child.regions.is_empty()
+            || !parent
+                .place
+                .segments
+                .iter()
+                .any(|step| matches!(step, Segment::RuntimeIndex { .. }))
+        {
+            return false;
+        }
+        child.regions.iter().all(|region| {
+            region.native_storage == parent.native_storage
+                && region.place.root == parent.place.root
+                && region.place.segments.len() >= parent.place.segments.len()
+                && parent
+                    .place
+                    .segments
+                    .iter()
+                    .zip(&region.place.segments)
+                    .all(|(p_seg, c_seg)| {
+                        p_seg == c_seg
+                            || matches!(
+                                (p_seg, c_seg),
+                                (Segment::RuntimeIndex { .. }, Segment::FixedIndex(_))
+                            )
+                    })
+        })
     }
 
     pub(in crate::storage::places) fn is_access_formation_of(
@@ -1475,5 +1606,111 @@ mod address_comparison_tests {
         let other_root = place(root(4), vec![field(1)]);
         assert!(!overlap(&other_root, &left));
         assert!(!overlap(&left, &other_root));
+    }
+
+    #[test]
+    fn whole_storage_and_indexed_reborrow_relations_preserve_soundness_boundaries() {
+        let root = |id| PlaceId::new(id).unwrap();
+        let field = |id| Segment::Field(semantic_vocabulary::StructuralFieldId::new(id).unwrap());
+        let runtime = |id| Segment::RuntimeIndex {
+            selector: ValueId::new(id).unwrap(),
+        };
+        let place = |root, segments| Lineage { root, segments };
+        let exact = |p: Lineage| CapturedRegion {
+            place: p,
+            place_is_exact: true,
+            native_storage: false,
+            origin: None,
+            index_can_change_on_reentry: false,
+        };
+        let family = |regions: Vec<CapturedRegion>| {
+            let subject = regions[0].place.clone();
+            Backing::captured(&subject, regions, None).unwrap()
+        };
+
+        // `covers_whole_storage` accepts dynamic/windowed children beneath an exact index-free prefix,
+        // and rejects runtime-indexed or non-exact parents and unrelated roots.
+        let array = Backing::direct(place(root(1), vec![field(3)]));
+        let dynamic_elem = Backing::direct(place(root(1), vec![field(3), runtime(1)]));
+        let other_root = Backing::direct(place(root(2), vec![field(3), runtime(1)]));
+        assert!(array.covers_whole_storage(&dynamic_elem));
+        assert!(!dynamic_elem.covers_whole_storage(&array));
+        assert!(!array.covers_whole_storage(&other_root));
+
+        // `contains_reborrow` accepts `RuntimeIndex -> FixedIndex(0..N)` expansion and
+        // rejects mismatches in root or field.
+        let runtime_elem = Backing::direct(place(root(1), vec![field(3), runtime(1)]));
+        let expanded = family(vec![
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(0), field(9)],
+            )),
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(1), field(9)],
+            )),
+        ]);
+        let wrong_field = family(vec![exact(place(
+            root(1),
+            vec![field(4), Segment::FixedIndex(0)],
+        ))]);
+        assert!(runtime_elem.contains_reborrow(&expanded));
+        assert!(!runtime_elem.contains_reborrow(&wrong_field));
+
+        // `covers_complete_fixed_array_reborrow` accepts an enclosing fixed array only when
+        // every index 0..N is covered as an exact element region of the parent.
+        let complete = family(vec![
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(0)])),
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(1)])),
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(2)])),
+        ]);
+        let partial = family(vec![
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(0)])),
+            exact(place(root(1), vec![field(3), Segment::FixedIndex(1)])),
+        ]);
+        let subfield_only = family(vec![
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(0), field(9)],
+            )),
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(1), field(9)],
+            )),
+            exact(place(
+                root(1),
+                vec![field(3), Segment::FixedIndex(2), field(9)],
+            )),
+        ]);
+        let len_of = |p: &Lineage| -> Result<Option<u64>, ()> {
+            Ok((p.segments == [field(3)]).then_some(3))
+        };
+        assert!(
+            complete
+                .covers_complete_fixed_array_reborrow(&array, len_of)
+                .unwrap()
+        );
+        assert!(
+            !partial
+                .covers_complete_fixed_array_reborrow(&array, len_of)
+                .unwrap()
+        );
+        assert!(
+            !subfield_only
+                .covers_complete_fixed_array_reborrow(&array, len_of)
+                .unwrap()
+        );
+        let wrong_array = Backing::direct(place(root(1), vec![field(4)]));
+        assert!(
+            !complete
+                .covers_complete_fixed_array_reborrow(&wrong_array, len_of)
+                .unwrap()
+        );
+        let other_root_array = Backing::direct(place(root(2), vec![field(3)]));
+        assert!(
+            !complete
+                .covers_complete_fixed_array_reborrow(&other_root_array, len_of)
+                .unwrap()
+        );
     }
 }

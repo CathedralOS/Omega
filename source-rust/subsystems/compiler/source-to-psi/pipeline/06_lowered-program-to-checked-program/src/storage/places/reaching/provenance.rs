@@ -37,6 +37,7 @@ impl<'a> Storage<'a> {
             selected_payload_case: None,
             use_case_edges: true,
             remaining: self.boundaries.reaching_budget,
+            partial_write_depth: 0,
             crossed_entries: vec![false; self.graph.block_count()],
             selector_entries: Vec::new(),
             used: None,
