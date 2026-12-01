@@ -29,7 +29,7 @@ machine main() crashes? Trap {
     let observed: u32 = consume($borrow);
     transition observed == 19u32 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#;
     let body = format!("{ISSUED_TOKEN}{main}");
@@ -87,7 +87,7 @@ machine main() crashes? Trap {{
     let borrow: @mutable Envelope = |native|::upgrade_mutability::<Envelope>(@packet);
     transition consume(($borrow).token) == 19u32 {{ true -> done(), false -> bad() }}
     machine done() {{}}
-    machine bad() crashes Trap {{ crash Trap; }}
+    machine bad() crashes? Trap {{ crash Trap; }}
 }}"#
     );
     let program = Program::new(&body, &[UPGRADE]);
@@ -106,7 +106,7 @@ machine main() crashes? Trap {
     change(writable);
     transition consume(original) == 23u32 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#;
     let source = format!("{ISSUED_TOKEN}{main}");
@@ -161,7 +161,7 @@ machine main() crashes? Trap {
         |native|::upgrade_mutability::<[Token in Token::Issued]>(view);
     transition inspect(writable) == 19u32 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#;
     let program = Program::new(&format!("{ISSUED_TOKEN}{main}"), &[UPGRADE]);

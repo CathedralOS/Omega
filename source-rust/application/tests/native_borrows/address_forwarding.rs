@@ -21,12 +21,12 @@ machine expose<'a>(incoming: address, flag: bool) -> @'a u8 {{
     let address: address = {formation};
     |native|::borrow_at::<u8>(address)
 }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let owned: u8 = 17u8;
     let value: @u8 = expose(address_of(@owned), false);
     transition $value == 17u8 {{ true -> done(), _ -> wrong() }}
     machine done() {{}}
-    machine wrong() {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}"#
         ),
         &[READ],
@@ -63,11 +63,11 @@ machine read<'a>(input: @'a u8) -> u8 {{
     let inner: @'a u8 = $outer;
     $inner
 }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let owned: u8 = 19u8;
     transition read(@owned) == 19u8 {{ true -> done(), _ -> wrong() }}
     machine done() {{}}
-    machine wrong() {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}"#
         ),
         &[READ],
@@ -85,11 +85,11 @@ machine choose<'a>(incoming: @'a Pair) -> @'a u8 {
     let local: Pair = Pair { left: 3u8, right: 4u8 };
     |native|::borrow_at::<u8>(again(ARG))
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let caller: Pair = Pair { left: 13u8, right: 17u8 };
     let result: @u8 = choose(@caller);
     transition $result == 17u8 && caller.left == 13u8 { true -> {}, _ -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let refused = Program::new(&body.replace("ARG", "@local"), &[READ]).check();
     let diagnostic = report(&refused);
@@ -140,13 +140,13 @@ machine relay(ignored: address, selected: address) -> u8 { read(selected) }
 machine optional(needed: bool, location: address) -> u8 {
     transition needed { true -> read(location), false -> 31u8 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let live: u8 = 31u8;
     let past: address = local_address();
     let left: u8 = relay(ARGUMENTS);
     let right: u8 = optional(false, past);
     transition left == 31u8 && right == 31u8 { true -> {}, _ -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let refused = Program::new(
         &source.replace("ARGUMENTS", "address_of(@live), past"),
@@ -179,11 +179,11 @@ machine locate(input: @[u8; 2], i: u64) -> address requires i < 2u64 {
     let produced: [u8; 2] = make_bytes();
     LOCATION
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let caller: [u8; 2] = [19u8, 37u8];
     let cell: @u8 = |native|::borrow_at::<u8>(locate(@caller, 1u64));
     transition $cell == 37u8 { true -> {}, false -> bad() }
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }"#;
     for location in [
         "address_of(@owned[1u64])",

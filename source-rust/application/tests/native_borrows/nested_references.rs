@@ -11,11 +11,11 @@ machine inspect<'a>(input: @'a u8) -> u8 {{
     let inner: @'a u8 = $nested;
     $inner
 }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let value: u8 = 19u8;
     transition inspect(@value) == 19u8 {{ true -> done(), _ -> wrong() }}
     machine done() {{}}
-    machine wrong() {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}"#
     );
     Program::new(&source, grants)
@@ -59,7 +59,7 @@ machine inspect<'a>(left: @'a u8, right: @'a u8) -> u8 {{
     {action}
     $stored
 }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let first: u8 = 19u8;
     let second: u8 = 31u8;
     let result: u8 = inspect(@first, @second);
@@ -67,7 +67,7 @@ machine main() crashes Trap {{
         true -> done(), _ -> wrong()
     }}
     machine done() {{}}
-    machine wrong() {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}"#
     );
     Program::new(&code, grants)
@@ -114,13 +114,13 @@ machine inspect<'a>(source: @'a u8) -> u8 {
     let slot: @'a u8 = source;
     load(address_of(@slot))
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u8 = 19u8;
     let second: u8 = 31u8;
     transition inspect(@first) == 19u8 && inspect(@second) == 31u8 {
         true -> {}, false -> wrong()
     }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let program = Program::new(source, &[READ]);
     program.assert_native_returns();
@@ -203,11 +203,11 @@ machine inspect<'a>(source: @'a u8, replacement: @'a u8) -> bool {
     let loaded: u8 = load(address_of(@slot), replacement);
     loaded == 31u8 && $slot == 31u8 && $source == 19u8 && $replacement == 31u8
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: u8 = 19u8;
     let b: u8 = 31u8;
     transition inspect(@a, @b) { true -> {}, false -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     Program::new(source, &[READ, super::WRITE]).assert_native_returns();
     let denied = source.replace("    $restored\n", "    $restored = 7u8;\n    $restored\n");
@@ -226,13 +226,13 @@ machine leave<'a>(arg: @'a u8) -> @'a @'a u8 {
     let stored: @'a u8 = arg;
     |native|::borrow_at::<@'a u8>(address_of(@stored))
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u8 = 19u8;
     let outer: @@u8 = leave(@value);
     let inner: @u8 = $outer;
     transition $inner == 19u8 { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let output = Program::new(code, &[READ]).check();
     assert!(!output.status.success());
@@ -250,13 +250,13 @@ fn borrowing_a_fresh_reference_keeps_both_layers_until_the_last_use() {
             &format!(
                 r#"
 machine share<'a>(source: @'a u8) -> @'a u8 {{ source }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let owned: u8 = 37u8;
     let outer: @@u8 = {formation};
     let inner: @u8 = $outer;
     transition $inner == 37u8 {{ true -> done(), _ -> wrong() }}
     machine done() {{}}
-    machine wrong() {{ crash Trap; }}
+    machine wrong() crashes? Trap {{ crash Trap; }}
 }}"#
             ),
             &[],
@@ -271,13 +271,13 @@ fn a_reference_to_a_temporary_descriptor_cannot_escape() {
     let program = Program::new(
         r#"
 machine escape<'a>(source: @'a u8) -> @'a @'a u8 { @@$source }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let owned: u8 = 37u8;
     let outer: @@u8 = escape(@owned);
     let inner: @u8 = $outer;
     transition $inner == 37u8 { true -> done(), _ -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#,
         &[],
     );
@@ -295,10 +295,10 @@ fn an_explicit_borrow_keeps_its_layer_at_a_named_call() {
 data Pair { value: u8 }
 machine read(pair: @Pair) -> u8 { pair.value }
 machine relay(pair: @Pair) -> u8 { read(ARGUMENT) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let owned: Pair = Pair { value: 43u8 };
     transition relay(@owned) == 43u8 { true -> {}, _ -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let refused = Program::new(&BODY.replace("ARGUMENT", "@pair"), &[]).check();
     let diagnostic = super::report(&refused);
@@ -328,10 +328,10 @@ machine inspect<'a>(source: @'a u8) -> u8 {
     let view: @@'a u8 = FORMATION;
     relay(view)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u8 = 53u8;
     transition inspect(@value) == 53u8 { true -> {}, false -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let ordinary = Program::new(&body.replace("FORMATION", "@slot"), &[]);
     ordinary.assert_psi_returns();
@@ -364,11 +364,11 @@ machine main() crashes Trap {
 fn a_nested_reference_argument_keeps_each_written_layer() {
     let body = r#"
 machine read(value: @@u8) -> u8 { $$value }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let owned: u8 = 53u8;
     let slot: @u8 = @owned;
     transition read(ARGUMENT) == 53u8 { true -> {}, _ -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     let refused = Program::new(&body.replace("ARGUMENT", "@@slot"), &[]).check();
     let message = super::report(&refused);
@@ -391,10 +391,10 @@ data Pair { value: u8 }
 data Holder<'a> { pair: @'a Pair }
 machine read(pair: @Pair) -> u8 { pair.value }
 DECLARATION
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let owned: Pair = Pair { value: 39u8 };
     transition RESULT == 39u8 { true -> {}, false -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }"#;
     for (declaration, result) in [
         (

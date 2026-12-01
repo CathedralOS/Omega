@@ -29,5 +29,5 @@ crashes? Trap
     set_error(ThreadError::slot(), initial);
     let restored: i32 = read_error(ThreadError::slot());
     transition observed == 174i32 && changed == 93i32 && restored == initial { true -> {}, false -> wrong() }
-    machine wrong() { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
