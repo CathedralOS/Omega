@@ -164,7 +164,7 @@ public machine const_signed_bits(ins: |fir|::Inst) -> u64 terminates? {
     let z: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
     let m: u64 in |numeric_policy|::Wrapping = ins.imm as + |numeric_policy|::Wrapping;
     match ins.arg0 != 0 {
-        true -> (z - m) as -Wrapping,
+        true -> (z - m) as - |numeric_policy|::Wrapping,
         _ -> ins.imm
     }
 }

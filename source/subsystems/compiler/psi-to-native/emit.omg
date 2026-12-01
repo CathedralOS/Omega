@@ -183,9 +183,9 @@ machine push_u64_le(out: @mutable OutputBuffer, v: u64) -> bool terminates? {
 // Caller ensures `positive_offset <= 65536`.
 machine neg_disp32(positive_offset: u32) -> u32
 requires positive_offset <= 65536 terminates? {
-    let base: u32 in |numeric_policy|::Wrapping = 0u32 as +Wrapping;
-    let off: u32 in |numeric_policy|::Wrapping = positive_offset as +Wrapping;
-    (base - off) as -Wrapping
+    let base: u32 in |numeric_policy|::Wrapping = 0u32 as + |numeric_policy|::Wrapping;
+    let off: u32 in |numeric_policy|::Wrapping = positive_offset as + |numeric_policy|::Wrapping;
+    (base - off) as - |numeric_policy|::Wrapping
 }
 
 // Emit `<rex> <op> <modrm> <disp32>` at `[rbp - byte_off]`.
@@ -657,9 +657,9 @@ machine emit_const(out: @mutable OutputBuffer, vb: u64, dst_v: u64, neg_flag: u6
     }
     machine do_emit(out: @mutable OutputBuffer, dst_off: u64, neg_flag: u64, imm: u64) -> bool
     requires dst_off > 0, dst_off <= 32768, out.len <= 65519 terminates? {
-        let z: u64 in |numeric_policy|::Wrapping = 0u64 as +Wrapping;
-        let m: u64 in |numeric_policy|::Wrapping = imm as +Wrapping;
-        let bits: u64 = match neg_flag != 0 { true -> (z - m) as -Wrapping, _ -> imm };
+        let z: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
+        let m: u64 in |numeric_policy|::Wrapping = imm as + |numeric_policy|::Wrapping;
+        let bits: u64 = match neg_flag != 0 { true -> (z - m) as - |numeric_policy|::Wrapping, _ -> imm };
         let d: u64 = 4294967296 - dst_off;
         let pos: u64 = out.len;
         // 48 B8 <imm64>  movabs rax, bits; 48 89 85 <off> mov [rbp - dst_off], rax
@@ -1863,11 +1863,9 @@ machine emit_param_spills(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, abi:
         _ -> false
     }
     machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, pid: u64, abi: u8, reg_k: u64, stk_k: u64, out: @mutable OutputBuffer) -> bool terminates? {
-        transition pid <= ir.place_count && pid < 128 {
-            true -> match ir.places[pid].kind == |fir|::PLACE_PARAM {
-                true -> match reg_k <= 64 && stk_k <= 64 { true -> step(prog, ir, pid, abi, reg_k, stk_k, out), _ -> false },
-                _ -> true
-            },
+        transition {
+            pid <= ir.place_count && pid < 128 && ir.places[pid].kind == |fir|::PLACE_PARAM && reg_k <= 64 && stk_k <= 64 -> step(prog, ir, pid, abi, reg_k, stk_k, out),
+            pid <= ir.place_count && pid < 128 && ir.places[pid].kind == |fir|::PLACE_PARAM -> false,
             _ -> true
         }
     }
@@ -2010,8 +2008,9 @@ machine emit_call(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins
     }
     machine walk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vb: u64, ins: |fir|::Inst, abi: u8, call_sret_off: u64, ret_sz: u64, use_sret: bool, first_a: u64, k: u64, argc: u64, reg_k: u64, stk_k: u64, out: @mutable OutputBuffer) -> bool
     requires vb <= 8192, first_a <= 128, argc <= 128, first_a + argc <= 128 terminates? {
-        transition k < argc && first_a + k < 128 {
-            true -> match reg_k <= 64 && stk_k <= 64 { true -> step(prog, ir, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, k, first_a + k, argc, reg_k, stk_k, out), _ -> false },
+        transition {
+            k < argc && first_a + k < 128 && reg_k <= 64 && stk_k <= 64 -> step(prog, ir, vb, ins, abi, call_sret_off, ret_sz, use_sret, first_a, k, first_a + k, argc, reg_k, stk_k, out),
+            k < argc && first_a + k < 128 -> false,
             _ -> do_call(vb, ins, abi, call_sret_off, ret_sz, use_sret, out)
         }
     }
@@ -2248,9 +2247,9 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
     }
     machine emit_call_rel(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, tgt_rva: u64, cur_len: u64) -> bool
     requires vb <= 8192, ins.dst <= 512, tgt_rva <= 70000, cur_len <= 65180 terminates? {
-        let next_rva: u32 in |numeric_policy|::Wrapping = ((4437 + cur_len) as u32) as +Wrapping;
-        let tgt: u32 in |numeric_policy|::Wrapping = (tgt_rva as u32) as +Wrapping;
-        let rel: u32 = (tgt - next_rva) as -Wrapping;
+        let next_rva: u32 in |numeric_policy|::Wrapping = ((4437 + cur_len) as u32) as + |numeric_policy|::Wrapping;
+        let tgt: u32 in |numeric_policy|::Wrapping = (tgt_rva as u32) as + |numeric_policy|::Wrapping;
+        let rel: u32 = (tgt - next_rva) as - |numeric_policy|::Wrapping;
         let ok_c: bool = push_u8(out, 232) && push_u32_le(out, rel);
         let ok_s: bool = match ins.dst > 0 && ins.type_id != |fir|::TY_UNIT {
             true -> emit_rbp_byte(out, 137, val_off(vb, ins.dst)),
@@ -2262,9 +2261,9 @@ machine emit_io_call(out: @mutable OutputBuffer, vb: u64, ins: |fir|::Inst, abi:
 
 machine write_rel32_at(out: @mutable OutputBuffer, pos: u64, target_off: u64) -> bool
 requires pos <= 65532, target_off <= 65536 terminates? {
-    let tgt: u32 in |numeric_policy|::Wrapping = (target_off as u32) as +Wrapping;
-    let next_pc: u32 in |numeric_policy|::Wrapping = ((pos + 4) as u32) as +Wrapping;
-    let rel: u32 = (tgt - next_pc) as -Wrapping;
+    let tgt: u32 in |numeric_policy|::Wrapping = (target_off as u32) as + |numeric_policy|::Wrapping;
+    let next_pc: u32 in |numeric_policy|::Wrapping = ((pos + 4) as u32) as + |numeric_policy|::Wrapping;
+    let rel: u32 = (tgt - next_pc) as - |numeric_policy|::Wrapping;
     out.bytes[pos]     = (rel & 255) as u8;
     out.bytes[pos + 1] = ((rel >> 8) & 255) as u8;
     out.bytes[pos + 2] = ((rel >> 16) & 255) as u8;
@@ -3269,9 +3268,9 @@ machine emit_const_plan(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, v
         _ -> do_c(plan, out, vb, dst_v, neg_flag, imm)
     }
     machine do_c(plan: @|ra|::RegAllocPlan, out: @mutable OutputBuffer, vb: u64, dst_v: u64, neg_flag: u64, imm: u64) -> bool terminates? {
-        let z: u64 in |numeric_policy|::Wrapping = 0u64 as +Wrapping;
-        let m: u64 in |numeric_policy|::Wrapping = imm as +Wrapping;
-        let bits: u64 = match neg_flag != 0 { true -> (z - m) as -Wrapping, _ -> imm };
+        let z: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
+        let m: u64 in |numeric_policy|::Wrapping = imm as + |numeric_policy|::Wrapping;
+        let bits: u64 = match neg_flag != 0 { true -> (z - m) as - |numeric_policy|::Wrapping, _ -> imm };
         let dr: u8 = |ra|::get_val_reg(plan, dst_v);
         transition dr != |ra|::REG_NONE {
             true -> x64_mov_reg_imm64(out, dr, bits),
@@ -4448,9 +4447,9 @@ machine emit_bits_insert(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64
     machine do_bi(ir: @|fir|::FlatIR, out: @mutable OutputBuffer, vb: u64, dst_p: u64, val_v: u64, lsb: u64, w: u64) -> bool
     requires vb <= 8192, dst_p < 128, val_v <= 512, w > 0, w <= 63, lsb <= 63 terminates? {
         let mask: u64 = (1u64 << w) - 1u64;
-        let wm: u64 in |numeric_policy|::Wrapping = mask as +Wrapping;
+        let wm: u64 in |numeric_policy|::Wrapping = mask as + |numeric_policy|::Wrapping;
         let sh: u64 in |numeric_policy|::Wrapping = wm << lsb;
-        let clr_mask: u64 = ~(sh as -Wrapping);
+        let clr_mask: u64 = ~(sh as - |numeric_policy|::Wrapping);
         let poff: u64 = place_off(ir, dst_p);
         emit_rbp_reg_byte(out, 139, 149, poff)                                      // mov rdx, [dst_p]
             && push_u8(out, 72) && push_u8(out, 185) && push_u64_le(out, clr_mask)  // mov rcx, ~shifted_mask

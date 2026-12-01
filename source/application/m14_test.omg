@@ -78,9 +78,9 @@ machine hash_psi_buf(buf: @|psi|::PsiBuffer) -> u64 terminates? {
     }
     machine step(buf: @|psi|::PsiBuffer, i: u64, h: u64) -> u64
     requires i < 65536 terminates? {
-        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as +Wrapping;
-        let x: u64 in |numeric_policy|::Wrapping = (h ^ (buf.bytes[i] as u64)) as +Wrapping;
-        transition { _ -> walk(buf, i + 1, (x * p) as -Wrapping) }
+        let p: u64 in |numeric_policy|::Wrapping = 1099511628211u64 as + |numeric_policy|::Wrapping;
+        let x: u64 in |numeric_policy|::Wrapping = (h ^ (buf.bytes[i] as u64)) as + |numeric_policy|::Wrapping;
+        transition { _ -> walk(buf, i + 1, (x * p) as - |numeric_policy|::Wrapping) }
     }
 }
 

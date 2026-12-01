@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-11-30)
 
@@ -473,7 +474,7 @@ public machine emit_pe64_arm64_linked(
         match tgt_r >= site_r && tgt_r <= 16777216 {
             true -> ((tgt_r - site_r) >> 2) as u32,
             _ -> match site_r > tgt_r && site_r <= 16777216 {
-                true -> ((0u32 as +Wrapping) - ((((site_r - tgt_r) >> 2) as u32) as +Wrapping)) as -Wrapping,
+                true -> ((0u32 as + |numeric_policy|::Wrapping) - ((((site_r - tgt_r) >> 2) as u32) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping,
                 _ -> 0
             }
         }

@@ -131,9 +131,9 @@ machine copy_str(img: @mutable MachO64Arm64Image, dst_pos: u64, src: @[u8]) term
 machine rotr32(x: u32, n: u8) -> u32
 requires n >= 1, n < 32 terminates? {
     let r: u32 = x >> n;
-    let xw: u32 in |numeric_policy|::Wrapping = x as +Wrapping;
+    let xw: u32 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
     let lw: u32 in |numeric_policy|::Wrapping = xw << (32 - n);
-    r | (lw as -Wrapping)
+    r | (lw as - |numeric_policy|::Wrapping)
 }
 
 machine sha256_k(i: u64) -> u32 terminates? {
@@ -175,8 +175,8 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
         let wm2: u32  = st.w[i - 2];
         let s0: u32 = rotr32(wm15, 7) ^ rotr32(wm15, 18) ^ (wm15 >> 3);
         let s1: u32 = rotr32(wm2, 17) ^ rotr32(wm2, 19) ^ (wm2 >> 10);
-        let sum: u32 in |numeric_policy|::Wrapping = (st.w[i - 16] as +Wrapping) + (s0 as +Wrapping) + (st.w[i - 7] as +Wrapping) + (s1 as +Wrapping);
-        st.w[i] = sum as -Wrapping;
+        let sum: u32 in |numeric_policy|::Wrapping = (st.w[i - 16] as + |numeric_policy|::Wrapping) + (s0 as + |numeric_policy|::Wrapping) + (st.w[i - 7] as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping);
+        st.w[i] = sum as - |numeric_policy|::Wrapping;
         transition { _ -> expand_w(st, i + 1) }
     }
     machine rounds(st: @mutable Sha256State, i: u64, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
@@ -189,23 +189,23 @@ machine sha256_compress(st: @mutable Sha256State) terminates? {
     requires i < 64 terminates? {
         let s1: u32 = rotr32(e, 6) ^ rotr32(e, 11) ^ rotr32(e, 25);
         let ch: u32 = (e & f) ^ ((~e) & g);
-        let t1: u32 in |numeric_policy|::Wrapping = (hh as +Wrapping) + (s1 as +Wrapping) + (ch as +Wrapping) + (sha256_k(i) as +Wrapping) + (st.w[i] as +Wrapping);
+        let t1: u32 in |numeric_policy|::Wrapping = (hh as + |numeric_policy|::Wrapping) + (s1 as + |numeric_policy|::Wrapping) + (ch as + |numeric_policy|::Wrapping) + (sha256_k(i) as + |numeric_policy|::Wrapping) + (st.w[i] as + |numeric_policy|::Wrapping);
         let s0: u32 = rotr32(a, 2) ^ rotr32(a, 13) ^ rotr32(a, 22);
         let maj: u32 = (a & b) ^ (a & c) ^ (b & c);
-        let t2: u32 in |numeric_policy|::Wrapping = (s0 as +Wrapping) + (maj as +Wrapping);
-        let nd: u32 in |numeric_policy|::Wrapping = (d as +Wrapping) + t1;
+        let t2: u32 in |numeric_policy|::Wrapping = (s0 as + |numeric_policy|::Wrapping) + (maj as + |numeric_policy|::Wrapping);
+        let nd: u32 in |numeric_policy|::Wrapping = (d as + |numeric_policy|::Wrapping) + t1;
         let na: u32 in |numeric_policy|::Wrapping = t1 + t2;
-        transition { _ -> rounds(st, i + 1, na as -Wrapping, a, b, c, nd as -Wrapping, e, f, g) }
+        transition { _ -> rounds(st, i + 1, na as - |numeric_policy|::Wrapping, a, b, c, nd as - |numeric_policy|::Wrapping, e, f, g) }
     }
     machine finish(st: @mutable Sha256State, a: u32, b: u32, c: u32, d: u32, e: u32, f: u32, g: u32, hh: u32) terminates? {
-        st.h[0] = ((st.h[0] as +Wrapping) + (a as +Wrapping)) as -Wrapping;
-        st.h[1] = ((st.h[1] as +Wrapping) + (b as +Wrapping)) as -Wrapping;
-        st.h[2] = ((st.h[2] as +Wrapping) + (c as +Wrapping)) as -Wrapping;
-        st.h[3] = ((st.h[3] as +Wrapping) + (d as +Wrapping)) as -Wrapping;
-        st.h[4] = ((st.h[4] as +Wrapping) + (e as +Wrapping)) as -Wrapping;
-        st.h[5] = ((st.h[5] as +Wrapping) + (f as +Wrapping)) as -Wrapping;
-        st.h[6] = ((st.h[6] as +Wrapping) + (g as +Wrapping)) as -Wrapping;
-        st.h[7] = ((st.h[7] as +Wrapping) + (hh as +Wrapping)) as -Wrapping;
+        st.h[0] = ((st.h[0] as + |numeric_policy|::Wrapping) + (a as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[1] = ((st.h[1] as + |numeric_policy|::Wrapping) + (b as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[2] = ((st.h[2] as + |numeric_policy|::Wrapping) + (c as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[3] = ((st.h[3] as + |numeric_policy|::Wrapping) + (d as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[4] = ((st.h[4] as + |numeric_policy|::Wrapping) + (e as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[5] = ((st.h[5] as + |numeric_policy|::Wrapping) + (f as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[6] = ((st.h[6] as + |numeric_policy|::Wrapping) + (g as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
+        st.h[7] = ((st.h[7] as + |numeric_policy|::Wrapping) + (hh as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     }
 }
 
@@ -1133,8 +1133,8 @@ public machine lookup_macho_export_trie(buf: @[u8], trie_off: u64, trie_len: u64
     machine rd_u(buf: @[u8], base: u64, lim: u64, pos: u64, shift: u8, acc: u64, mc: @mutable MachOCursor) -> u64
     requires lim <= 65536, base <= 1000000000, pos < lim, shift <= 56 terminates? {
         let byte: u8 = trie_u8(buf, base + pos);
-        let sh: u64 in |numeric_policy|::Wrapping = (((byte & 127) as u64) as +Wrapping) << shift;
-        let val: u64 = acc | (sh as -Wrapping);
+        let sh: u64 in |numeric_policy|::Wrapping = (((byte & 127) as u64) as + |numeric_policy|::Wrapping) << shift;
+        let val: u64 = acc | (sh as - |numeric_policy|::Wrapping);
         transition (byte & 128) == 0 {
             true -> done_u(val, pos + 1, mc),
             _ -> step_u(buf, base, lim, pos + 1, shift + 7, val, mc)

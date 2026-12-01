@@ -822,13 +822,13 @@ reaches |authority|::FilesystemNamespaceMutation
 // Raw POSIX providers return negative errno on every supported target.
 // Preserve that code; each target maps its own errno catalog to portable kinds.
 machine posix_filesystem_native_error_code_i32(filesystem: @mutable PosixFilesystem, result: i32) -> i32 {
-    let code: i32 in |numeric_policy|::Wrapping = (0 as i32 +Wrapping) - (result as i32 +Wrapping);
-    filesystem.err_code = code as -Wrapping;
+    let code: i32 in |numeric_policy|::Wrapping = (0 as i32 + |numeric_policy|::Wrapping) - (result as i32 + |numeric_policy|::Wrapping);
+    filesystem.err_code = code as - |numeric_policy|::Wrapping;
     filesystem.err_code
 }
 machine posix_filesystem_native_error_code_i64(filesystem: @mutable PosixFilesystem, result: i64) -> i32 {
-    let code: i64 in |numeric_policy|::Wrapping = (0 as i64 +Wrapping) - (result as i64 +Wrapping);
-    filesystem.err_code = |numeric|::narrow_i64_to_i32_wrapping(code as -Wrapping);
+    let code: i64 in |numeric_policy|::Wrapping = (0 as i64 + |numeric_policy|::Wrapping) - (result as i64 + |numeric_policy|::Wrapping);
+    filesystem.err_code = |numeric|::narrow_i64_to_i32_wrapping(code as - |numeric_policy|::Wrapping);
     filesystem.err_code
 }
 

@@ -3525,7 +3525,8 @@ requires callee_id < 512 terminates? {
     requires cid < 512 terminates? {
         let cnt: u64 = cs.nested_call_count as u64;
         transition {
-            k < cnt && k < 8 -> match (cs.nested_call_did[k] as u64) == cid { true -> k, _ -> find_or_alloc(cid, cs, k + 1) },
+            k < cnt && k < 8 && (cs.nested_call_did[k] as u64) == cid -> k,
+            k < cnt && k < 8 -> find_or_alloc(cid, cs, k + 1),
             cnt < 8 -> alloc_slot(cid, cnt, cs),
             _ -> 8
         }
@@ -3591,11 +3592,9 @@ requires did < 512, p_idx < 4, slot < 128 terminates? {
     machine find(did: u64, p_idx: u64, slot: u64, k: u64, cs: @mutable CheckState)
     requires p_idx < 4, slot < 128 terminates? {
         let cnt: u64 = cs.nested_call_count as u64;
-        transition k < cnt && k < 8 {
-            true -> match (cs.nested_call_did[k] as u64) == did {
-                true -> tighten(k * 4 + p_idx, slot, cs),
-                _ -> find(did, p_idx, slot, k + 1, cs)
-            },
+        transition {
+            k < cnt && k < 8 && (cs.nested_call_did[k] as u64) == did -> tighten(k * 4 + p_idx, slot, cs),
+            k < cnt && k < 8 -> find(did, p_idx, slot, k + 1, cs),
             _ -> {}
         }
     }
@@ -4790,8 +4789,9 @@ machine check_get_tag_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @
         }
     }
     machine find_single_bit(tm: u64, b: u64) -> u64 terminates? {
-        transition b < 64 {
-            true -> match (tm & (1u64 << b)) != 0 { true -> b, _ -> find_single_bit(tm, b + 1) },
+        transition {
+            b < 64 && (tm & (1u64 << b)) != 0 -> b,
+            b < 64 -> find_single_bit(tm, b + 1),
             _ -> 0
         }
     }
@@ -6976,8 +6976,9 @@ machine check_simd_shuffle_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR
     }
     machine check_lanes(packed: u64, n: u64, lim: u64, i: u64) -> bool
     requires n <= 8 terminates? {
-        transition i < n && i < 8 {
-            true -> match ((packed >> (i * 8)) & 255) < lim { true -> check_lanes(packed, n, lim, i + 1), _ -> false },
+        transition {
+            i < n && i < 8 && ((packed >> (i * 8)) & 255) < lim -> check_lanes(packed, n, lim, i + 1),
+            i < n && i < 8 -> false,
             _ -> true
         }
     }
@@ -10322,9 +10323,10 @@ public machine check_deadlock_soundness(prog: @mutable |arena|::ProgramArena, ir
     }
     machine walk_blks(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, any_chg: bool, round: u64, cs: @mutable CheckState) -> bool
     requires round < 32 terminates? {
-        transition blk <= ir.block_count && blk < 32 {
-            true -> step_blk(ir, g, blk, any_chg, round, cs),
-            _ -> match any_chg { true -> fp_round(ir, g, round + 1, cs), _ -> true }
+        transition {
+            blk <= ir.block_count && blk < 32 -> step_blk(ir, g, blk, any_chg, round, cs),
+            any_chg -> fp_round(ir, g, round + 1, cs),
+            _ -> true
         }
     }
     machine step_blk(ir: @|fir|::FlatIR, g: @mutable |arena|::DeadlockGraph, blk: u64, any_chg: bool, round: u64, cs: @mutable CheckState) -> bool

@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 /*
 Mechanism (Notes Last Updated: 2026-12-01)
 
@@ -971,9 +972,9 @@ machine fnv1a_hash(s: @[u8]) -> u64 terminates? {
     }
     machine step(s: @[u8], i: u64, h: u64) -> u64
     requires i < s.length terminates? {
-        let x: u64 in Wrapping = (h ^ (s[i] as u64)) as +Wrapping;
-        let m: u64 in Wrapping = x * (1099511628211u64 as +Wrapping);
-        transition { _ -> walk(s, i + 1, m as u64) }
+        let x: u64 in |numeric_policy|::Wrapping = (h ^ (s[i] as u64)) as + |numeric_policy|::Wrapping;
+        let m: u64 in |numeric_policy|::Wrapping = x * (1099511628211u64 as + |numeric_policy|::Wrapping);
+        transition { _ -> walk(s, i + 1, m as - |numeric_policy|::Wrapping) }
     }
 }
 

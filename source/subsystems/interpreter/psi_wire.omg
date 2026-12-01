@@ -1892,20 +1892,20 @@ data U128 [copy] { hi: u64; lo: u64; }
 data Norm53 [copy] { m: u64; e: i64; }
 
 machine shl_w(x: u64, k: u64) -> u64 terminates? {
-    let xw: u64 in |numeric_policy|::Wrapping = x as +Wrapping;
-    transition k < 64 { true -> ((xw << k) as -Wrapping), _ -> 0 }
+    let xw: u64 in |numeric_policy|::Wrapping = x as + |numeric_policy|::Wrapping;
+    transition k < 64 { true -> ((xw << k) as - |numeric_policy|::Wrapping), _ -> 0 }
 }
 
 machine add_w(a: u64, b: u64) -> u64 terminates? {
-    let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
-    let bw: u64 in |numeric_policy|::Wrapping = b as +Wrapping;
-    (aw + bw) as -Wrapping
+    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    (aw + bw) as - |numeric_policy|::Wrapping
 }
 
 machine sub_w(a: u64, b: u64) -> u64 terminates? {
-    let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
-    let bw: u64 in |numeric_policy|::Wrapping = b as +Wrapping;
-    (aw - bw) as -Wrapping
+    let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+    let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+    (aw - bw) as - |numeric_policy|::Wrapping
 }
 
 machine mul_u64_full(a: u64, b: u64) -> U128 terminates? {
@@ -2269,8 +2269,8 @@ public machine ieee_f64_cmp(a: u64, b: u64, cmp_op: u64) -> u64 terminates? {
 
 public machine ieee_int_to_f64(v: u64, is_signed: bool) -> u64 terminates? {
     let neg: bool = is_signed && (v & 9223372036854775808u64) != 0;
-    let mag_w: u64 in |numeric_policy|::Wrapping = match neg { true -> (0u64 as +Wrapping) - (v as +Wrapping), _ -> (v as +Wrapping) };
-    let mag: u64 = mag_w as -Wrapping;
+    let mag_w: u64 in |numeric_policy|::Wrapping = match neg { true -> (0u64 as + |numeric_policy|::Wrapping) - (v as + |numeric_policy|::Wrapping), _ -> (v as + |numeric_policy|::Wrapping) };
+    let mag: u64 = mag_w as - |numeric_policy|::Wrapping;
     let sign: u64 = match neg { true -> 1, _ -> 0 };
     transition mag == 0 {
         true -> 0u64,
@@ -2307,11 +2307,11 @@ public machine ieee_f64_to_int(a: u64, dst_ty: u16, pol: u64) -> F2IRes terminat
     requires e < 64 terminates? {
         let sig: u64 = 4503599627370496u64 | frac;
         let mag: u64 = match e >= 52 { true -> shl_w(sig, e - 52), _ -> sig >> (52 - e) };
-        let neg_twos: u64 in |numeric_policy|::Wrapping = (0u64 as +Wrapping) - (mag as +Wrapping);
+        let neg_twos: u64 in |numeric_policy|::Wrapping = (0u64 as + |numeric_policy|::Wrapping) - (mag as + |numeric_policy|::Wrapping);
         transition {
             sign == 1 && !is_sig -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: 0 }, _ -> F2IRes { ok: false, val: 0 } },
             sign == 1 && mag > min_s_mag -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: min_s_bits }, _ -> F2IRes { ok: false, val: 0 } },
-            sign == 1 -> F2IRes { ok: true, val: neg_twos as -Wrapping },
+            sign == 1 -> F2IRes { ok: true, val: neg_twos as - |numeric_policy|::Wrapping },
             is_sig && mag > max_s -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: max_s }, _ -> F2IRes { ok: false, val: 0 } },
             !is_sig && mag > max_u -> match pol == |fir|::ARITH_SAT { true -> F2IRes { ok: true, val: max_u }, _ -> F2IRes { ok: false, val: 0 } },
             _ -> F2IRes { ok: true, val: mag }
@@ -2622,14 +2622,14 @@ requires f < 16, oidx < 2048 terminates? {
             walk(llo, lhi, rlo, rhi, u.lo, u.hi, n, eb, ety, sub, i + 1)
         }
         machine eval_lane_bin(lv: u64, rv: u64, eb: u64, ety: u16, sub: u64) -> u64 terminates? {
-            let lw: u64 in |numeric_policy|::Wrapping = lv as +Wrapping;
-            let rw: u64 in |numeric_policy|::Wrapping = rv as +Wrapping;
+            let lw: u64 in |numeric_policy|::Wrapping = lv as + |numeric_policy|::Wrapping;
+            let rw: u64 in |numeric_policy|::Wrapping = rv as + |numeric_policy|::Wrapping;
             let ls16: i64 = match (lv & 32768) != 0 { true -> ((lv & 65535) as i64) - 65536, _ -> (lv & 65535) as i64 };
             let rs16: i64 = match (rv & 32768) != 0 { true -> ((rv & 65535) as i64) - 65536, _ -> (rv & 65535) as i64 };
             let _e: u64 = eb;
             transition sub {
-                0 -> (lw + rw) as -Wrapping,
-                1 -> (lw - rw) as -Wrapping,
+                0 -> (lw + rw) as - |numeric_policy|::Wrapping,
+                1 -> (lw - rw) as - |numeric_policy|::Wrapping,
                 2 -> match ls16 < rs16 { true -> lv, _ -> rv },
                 3 -> match ls16 > rs16 { true -> 65535u64, _ -> 0u64 },
                 6 -> match ety == |fir|::TY_F32 { true -> ieee_f64_to_f32(ieee_f64_add(ieee_f32_to_f64(lv), ieee_f32_to_f64(rv))), _ -> ieee_f64_add(lv, rv) },
@@ -2667,7 +2667,7 @@ requires f < 16, oidx < 2048 terminates? {
             let abs_v: u64 = match s16 < 0 && s16 > -32768 { true -> ((0 - s16) as u64) & 65535u64, _ -> v16 };
             let nar_v: u64 = match s16 < 0 { true -> 0u64, _ -> match s16 > 255 { true -> 255u64, _ -> (s16 as u64) } };
             let wid_v: u64 = get_lane_128(slo, shi, i, 8);
-            let acc_w: u64 in |numeric_policy|::Wrapping = (olo as +Wrapping) + (v16 as +Wrapping);
+            let acc_w: u64 in |numeric_policy|::Wrapping = (olo as + |numeric_policy|::Wrapping) + (v16 as + |numeric_policy|::Wrapping);
             let u0: U128 = set_lane_128(olo, ohi, i, 16, sar_v);
             let u1: U128 = set_lane_128(olo, ohi, i, 16, wid_v);
             let u2: U128 = set_lane_128(olo, ohi, i, 8, nar_v);
@@ -2677,7 +2677,7 @@ requires f < 16, oidx < 2048 terminates? {
                 1 -> walk_u(slo, shi, u1.lo, u1.hi, n, sub, param, i + 1),
                 2 -> walk_u(slo, shi, u2.lo, u2.hi, n, sub, param, i + 1),
                 3 -> walk_u(slo, shi, u3.lo, u3.hi, n, sub, param, i + 1),
-                4 -> walk_u(slo, shi, acc_w as -Wrapping, 0, n, sub, param, i + 1),
+                4 -> walk_u(slo, shi, acc_w as - |numeric_policy|::Wrapping, 0, n, sub, param, i + 1),
                 _ -> U128 { hi: ohi, lo: olo }
             }
         }
@@ -2731,26 +2731,26 @@ requires f < 16, oidx < 2048 terminates? {
     }
     machine do_add_wrap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
     requires f < 16 terminates? {
-        let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
-        let bw: u64 in |numeric_policy|::Wrapping = b as +Wrapping;
-        set_val(st, f, dst, mask_carrier(rty, (aw + bw) as -Wrapping));
+        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+        set_val(st, f, dst, mask_carrier(rty, (aw + bw) as - |numeric_policy|::Wrapping));
         true
     }
     machine do_sub_wrap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
     requires f < 16 terminates? {
-        let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
-        let bw: u64 in |numeric_policy|::Wrapping = b as +Wrapping;
-        set_val(st, f, dst, mask_carrier(rty, (aw - bw) as -Wrapping));
+        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+        set_val(st, f, dst, mask_carrier(rty, (aw - bw) as - |numeric_policy|::Wrapping));
         true
     }
     machine do_add_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, mode: u64) -> bool
     requires f < 16 terminates? {
         let max_v: u64 = mask_carrier(rty, 18446744073709551615);
         let ok: bool = a <= max_v && b <= max_v - a;
-        let aw: u64 in Wrapping = a as +Wrapping;
-        let bw: u64 in Wrapping = b as +Wrapping;
+        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
         transition {
-            mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, mask_carrier(rty, (aw + bw) as u64)),
+            mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, mask_carrier(rty, (aw + bw) as - |numeric_policy|::Wrapping)),
             mode == |fir|::ARITH_SAT -> do_set(st, f, dst, match ok { true -> a + b, _ -> max_v }),
             ok -> do_set(st, f, dst, a + b),
             _ -> false
@@ -2758,10 +2758,10 @@ requires f < 16, oidx < 2048 terminates? {
     }
     machine do_sub_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, mode: u64) -> bool
     requires f < 16 terminates? {
-        let aw: u64 in Wrapping = a as +Wrapping;
-        let bw: u64 in Wrapping = b as +Wrapping;
+        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
         transition {
-            mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, mask_carrier(rty, (aw - bw) as u64)),
+            mode == |fir|::ARITH_WRAP -> do_set(st, f, dst, mask_carrier(rty, (aw - bw) as - |numeric_policy|::Wrapping)),
             mode == |fir|::ARITH_SAT -> do_set(st, f, dst, match b <= a { true -> mask_carrier(rty, a - b), _ -> 0 }),
             b <= a -> do_set(st, f, dst, mask_carrier(rty, a - b)),
             _ -> false
@@ -2769,9 +2769,9 @@ requires f < 16, oidx < 2048 terminates? {
     }
     machine do_mul_trap(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64, mode: u64) -> bool
     requires f < 16 terminates? {
-        let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
-        let bw: u64 in |numeric_policy|::Wrapping = b as +Wrapping;
-        let prod: u64 = (aw * bw) as -Wrapping;
+        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
+        let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
+        let prod: u64 = (aw * bw) as - |numeric_policy|::Wrapping;
         let max_v: u64 = mask_carrier(rty, 18446744073709551615);
         let no_ovf: bool = a == 0 || b <= (max_v / a);
         transition {
@@ -2811,9 +2811,9 @@ requires f < 16, oidx < 2048 terminates? {
     }
     machine do_shl_w(st: @mutable PsiExecState, f: u64, dst: u64, rty: u16, a: u64, b: u64) -> bool
     requires f < 16, b < 64 terminates? {
-        let aw: u64 in |numeric_policy|::Wrapping = a as +Wrapping;
+        let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
         let sw: u64 in |numeric_policy|::Wrapping = aw << (b as u8);
-        do_set(st, f, dst, mask_carrier(rty, sw as -Wrapping))
+        do_set(st, f, dst, mask_carrier(rty, sw as - |numeric_policy|::Wrapping))
     }
 }
 
@@ -3697,9 +3697,9 @@ public machine link_psi_packages_into_output(
         out_bytes: @mutable [u8]
     ) -> u8
     requires k < fixup_local_pos.length, patch_pos <= 1073741824, out_bytes.length >= 4, patch_pos <= out_bytes.length - 4 terminates? {
-        let next_pc: u64 in |numeric_policy|::Wrapping = (patch_pos as +Wrapping) + (4u64 as +Wrapping);
-        let tgt_w: u64 in |numeric_policy|::Wrapping = tgt_off as +Wrapping;
-        let rel: u32 = (((tgt_w - next_pc) as -Wrapping) & 4294967295) as u32;
+        let next_pc: u64 in |numeric_policy|::Wrapping = (patch_pos as + |numeric_policy|::Wrapping) + (4u64 as + |numeric_policy|::Wrapping);
+        let tgt_w: u64 in |numeric_policy|::Wrapping = tgt_off as + |numeric_policy|::Wrapping;
+        let rel: u32 = (((tgt_w - next_pc) as - |numeric_policy|::Wrapping) & 4294967295) as u32;
         out_bytes[patch_pos]     = (rel & 255) as u8;
         out_bytes[patch_pos + 1] = ((rel >> 8) & 255) as u8;
         out_bytes[patch_pos + 2] = ((rel >> 16) & 255) as u8;
