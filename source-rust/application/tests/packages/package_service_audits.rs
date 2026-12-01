@@ -368,7 +368,7 @@ machine main() crashes? Trap {
     let value: u8 = 17u8;
     transition read(address_of(@value)) == 17u8 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#,
             ),

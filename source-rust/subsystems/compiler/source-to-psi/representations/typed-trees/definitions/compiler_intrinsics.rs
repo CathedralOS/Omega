@@ -119,11 +119,12 @@ fn native_borrow_header(program: &TypedTrees, machine: &Machine, operation: Nati
     .and_then(|rows| rows.as_array()) else {
         return false;
     };
-    if machine.termination_plan.interface
-        != source_declarations::TerminationInterface::Published(
-            source_declarations::TerminationGuarantee::NoGuarantee,
-        )
-        || !machine.lifetime_parameters.is_empty()
+    if !matches!(
+        &machine.termination_plan.interface,
+        source_declarations::TerminationInterface::Published(
+            source_declarations::TerminationGuarantee::Terminates { premises }
+        ) if premises.is_empty()
+    ) || !machine.lifetime_parameters.is_empty()
         || machine.contracts != arena::HandleSpan::empty()
         || entry.contracts != arena::HandleSpan::empty()
         || parameter.kind != TypeParameterKind::Type
