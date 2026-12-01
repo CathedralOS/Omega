@@ -166,6 +166,7 @@ impl Program<'_> {
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
+        expression: crate::source_state::expression::ExpressionHandle,
         call: &TableCallExpression,
     ) -> Checked<UnfoldedCall> {
         let unserved = |what| Err(refuse_at(id, Unserved::Contract(what)));
@@ -186,6 +187,16 @@ impl Program<'_> {
         {
             return unserved("recursive call in a clause");
         }
+        let has_crash_route = typed
+            .machine_contracts(declaration)
+            .iter()
+            .chain(typed.state_contracts(state).iter())
+            .any(|contract| {
+                matches!(
+                    contract.kind,
+                    crate::source_state::signature::SignatureContractKind::Crashes { .. }
+                )
+            });
         let has_service_reach = crate::publication::reach::authored_source_ceiling(
             typed,
             id,
@@ -193,12 +204,17 @@ impl Program<'_> {
             declaration.service_reach_row,
         )?
         .is_some_and(|services| !services.is_empty());
-        if !declaration.body_is_present
-            || declaration.suspends
-            || declaration.blocks
-            || has_service_reach
-            || static_count != declaration.type_parameters.len()
-        {
+        if declaration.suspends || declaration.blocks || has_service_reach || has_crash_route {
+            return Err(crate::reject(
+                id,
+                crate::SourceOrigin::of(typed.expression_table.source_span(expression)),
+                format!(
+                    "call `{}` has no observation-free, reach-free, crash-free value denotation",
+                    typed.symbols.display_path(machine, "::")
+                ),
+            ));
+        }
+        if !declaration.body_is_present || static_count != declaration.type_parameters.len() {
             return unserved(
                 "called machine in a clause has an unbound input or operational effect",
             );
@@ -237,9 +253,8 @@ impl Program<'_> {
         self.source_scope = saved_source_scope;
         self.scope = saved_scope;
         let (formals, result) = signature_types?;
-        let Some(result) = result.filter(|result| result.qualification() == Qualification::NONE)
-        else {
-            return unserved("called machine in a clause has no unqualified result");
+        let Some(result) = result else {
+            return unserved("called machine in a clause has no result value");
         };
         let mut qualifications: Vec<(usize, Qualification)> = Vec::new();
         let mut callee_slots: Vec<crate::read::Slot> = Vec::new();
@@ -972,11 +987,27 @@ impl Program<'_> {
         {
             return unserved("recursive call in a clause");
         }
-        if !declaration.body_is_present
-            || declaration.suspends
-            || declaration.blocks
-            || !declaration.type_parameters.is_empty()
-        {
+        let has_crash_route = typed
+            .machine_contracts(declaration)
+            .iter()
+            .chain(typed.state_contracts(state).iter())
+            .any(|contract| {
+                matches!(
+                    contract.kind,
+                    crate::source_state::signature::SignatureContractKind::Crashes { .. }
+                )
+            });
+        if declaration.suspends || declaration.blocks || has_crash_route {
+            return Err(crate::reject(
+                id,
+                self.declared_at(machine),
+                format!(
+                    "call `{}` has no observation-free, reach-free, crash-free value denotation",
+                    typed.symbols.display_path(machine, "::")
+                ),
+            ));
+        }
+        if !declaration.body_is_present || !declaration.type_parameters.is_empty() {
             return unserved("called machine in a clause is not a closed, contract-free body");
         }
         let result = result(self, declaration, state)?;

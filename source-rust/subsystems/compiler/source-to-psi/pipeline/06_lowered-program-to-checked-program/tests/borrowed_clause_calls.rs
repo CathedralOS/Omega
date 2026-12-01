@@ -471,3 +471,44 @@ fn a_predicate_call_preserves_its_formals_exact_scalar_domain() {
         "{refused:?}"
     );
 }
+
+#[test]
+fn ordinary_denotational_call_requires_normal_return_twin() {
+    let fixture = include_str!(
+        "../../../../tests/fixtures/proofs/fail/ordinary_denotational_call_requires_normal_return/main.omg"
+    );
+    let refused = Program::try_of(&[("product/main.omg", fixture)])
+        .err()
+        .expect("a crashing machine has no value denotation in a clause");
+    assert_eq!(refused.stage, "lowering", "{refused:?}");
+    assert!(
+        refused.message.starts_with("Violation:")
+            && refused
+                .message
+                .contains("has no observation-free, reach-free, crash-free value denotation"),
+        "{refused:?}"
+    );
+    assert_eq!(refused.at, "partial(value)", "{refused:?}");
+
+    let positive = fixture.replace("crashes Trap {\n", "{\n").replace(
+        "    let discarded: u8 in Trapping = (255u8 as u8 +Trapping) + (1u8 as u8 +Trapping);\n",
+        "",
+    );
+    accepted(&positive);
+
+    let suspending = "machine pauses(value: f32) -> u8 suspends { 0u8 }
+machine caller(value: f32) -> u8 requires pauses(value) == pauses(value) { 0u8 }
+";
+    let refused = Program::try_of(&[("product/main.omg", suspending)])
+        .err()
+        .expect("a suspending machine has no value denotation in a clause");
+    assert_eq!(refused.stage, "lowering", "{refused:?}");
+    assert!(
+        refused.message.starts_with("Violation:")
+            && refused
+                .message
+                .contains("has no observation-free, reach-free, crash-free value denotation"),
+        "{refused:?}"
+    );
+    assert_eq!(refused.at, "pauses(value)", "{refused:?}");
+}

@@ -616,13 +616,6 @@ impl Program<'_> {
         let mut added = DomainSet::EMPTY;
         let mut tests = Vec::new();
         loop {
-            if matches!(context, CastContext::Clause) && entry.kind == CastEntryKind::Add {
-                // A clause cannot assume its own assertion to establish a domain.
-                return Err(refuse_at(
-                    id,
-                    Unserved::Contract("domain establishment in a clause term"),
-                ));
-            }
             let named = self.entry_domains(id, &site)?;
             let before = self.entry_input(id, &site, entry, after, named)?;
             self.domain_entry_change(id, before, after, &site, entry, named)?;
@@ -630,6 +623,19 @@ impl Program<'_> {
             let output = after.qualification().domains;
             match entry.kind {
                 CastEntryKind::Add => {
+                    // A clause cannot assume its own assertion to establish a
+                    // predicate domain or attach Trapping arithmetic. Pure
+                    // total policy tags (`+Saturating`, `+Wrapping`) carry no
+                    // proof obligation.
+                    if matches!(context, CastContext::Clause)
+                        && (!output.is_subset_of(&input)
+                            || after.qualification().policy == Some(crate::body::Policy::Trapping))
+                    {
+                        return Err(refuse_at(
+                            id,
+                            Unserved::Contract("domain establishment in a clause term"),
+                        ));
+                    }
                     for gained in output.members().filter(|domain| !input.contains(*domain)) {
                         added = added
                             .with(gained)
