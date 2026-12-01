@@ -78,7 +78,7 @@ machine scalar_plan(signature: |calling|::BoundarySignature, allow_vectors: bool
 
 machine main() reaches LocalEntry crashes? Trap {
     transition { _ -> observe(LocalEntry::value()) }
-    machine observe(value: u64) {
+    machine observe(value: u64) crashes? Trap {
         transition value == 42 { true -> done(), _ -> bad() }
     }
     machine done() {}

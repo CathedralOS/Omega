@@ -27,6 +27,7 @@ Chosen satisfies Carrier<u64, Seven, i32> { }
 machine main() crashes? Trap {
     transition { _ -> consume(Chosen::floor()) }
     machine consume(value: u64)
+    crashes? Trap
     requires value >= 7
     {
         let difference: u64 = value - 7;
