@@ -1,7 +1,5 @@
 # Nested machine invocation
 
-Owner: `NESTED-MACHINE-UNIFICATION` in [TASKS.md](../../../../../TASKS.md).
-
 Fact: a nested machine returns its explicitly supplied value under the enclosing
 static type. The call must retain the exact enclosing type binder without
 capturing the parent's runtime argument or inheriting its entry facts.

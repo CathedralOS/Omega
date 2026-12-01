@@ -179,7 +179,7 @@ machine lookup_machine_decl(src: @[u8], prog: @|arena|::ProgramArena, cur_did: u
         }
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, scope: u64, name_s: u64, name_l: u64, steps: u64) -> u64
-    requires scope < 512 terminates? {
+    requires scope < 512, steps < 32 terminates? {
         let hit: u64 = match prog.decls[scope].kind == |arena|::DECL_MACHINE {
             true -> |arena|::lookup_decl_scoped(src, prog, scope, 0, |arena|::DECL_MACHINE, false, name_s, name_l),
             _ -> 0
@@ -686,7 +686,8 @@ machine lookup_callee_param_arg(src: @[u8], prog: @|arena|::ProgramArena, ir: @|
     }
 }
 
-machine emit_val_inst_local(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64 terminates? {
+machine emit_val_inst_local(op: u8, ty: u16, a0: u64, a1: u64, imm: u64, pos: u64, ir: @mutable |fir|::FlatIR) -> u64
+requires true terminates? {
     transition ir.inst_count < 511 && ir.val_count < 511 {
         true -> do_emit(op, ty, a0, a1, imm, pos, ir),
         _ -> 0

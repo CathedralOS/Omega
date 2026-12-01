@@ -1,7 +1,5 @@
 # Joint lexicographic ranks
 
-Owner: [NESTED-MACHINE-UNIFICATION](../../../../../TASKS.md).
-
 Fact: joint private arrivals retain a lexicographic rank while lower components
 reset after a strict higher-component decrease. Every place uses the same bound
 and operation: `Progress { outer: 1, inner: 2, canary: 641 }` visits four inner

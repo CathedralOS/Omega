@@ -1,6 +1,6 @@
 # Borrowed result field domains
 
-Owning task: `NESTED-MACHINE-UNIFICATION`, complete normal-return contracts through borrowed results. [Invocation contracts](../../../../../wiki/spec/language/state_contracts.md) require each normal completion to supply its complete result contract; [byte views](../../../../../wiki/spec/terminal-psi/byte_views.md) distinguish a returned descriptor from its backing footprint.
+[Invocation contracts](../../../../../wiki/spec/language/state_contracts.md) require each normal completion to supply its complete result contract; [byte views](../../../../../wiki/spec/terminal-psi/byte_views.md) distinguish a returned descriptor from its backing footprint.
 
 Borrowed results retain their checked field domains and selected element, so inspection reads that element.
 

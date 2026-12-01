@@ -3378,55 +3378,60 @@ requires name_idx < 4093 terminates? {
     }
 }
 
-// Scan nested `machine ... { ... }` declarations recursively inside an outer machine body.
+// Scan nested `machine ... { ... }` declarations recursively inside an outer machine body
+// using an explicit 16-frame stack (pure tail recursion).
 // Rejects `public` inside nested scopes and executable statements after trailing nested declarations.
 machine scan_nested_machines(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, end_i: u64, parent_did: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-    scan_nested_machines_depth(src, ts, start_i, end_i, parent_did, 0, prog)
-}
-
-machine scan_nested_machines_depth(src: @[u8], ts: @|lex|::TokenStream, start_i: u64, end_i: u64, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-    walk(src, ts, start_i, end_i, 0, false, parent_did, nest_depth, prog)
-    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, seen_nested: bool, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool terminates? {
-        transition i < end_i && i < 4093 {
-            true -> step(src, ts, i, end_i, depth, seen_nested, parent_did, nest_depth, prog),
+    let mutable stk_i: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mutable stk_end: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    let mutable stk_parent: [u64; 16] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    walk(src, ts, start_i, end_i, 0, false, parent_did, 0, @mutable stk_i, @mutable stk_end, @mutable stk_parent, prog)
+    machine walk(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, seen_nested: bool, parent_did: u64, sp: u64, stk_i: @mutable [u64; 16], stk_end: @mutable [u64; 16], stk_parent: @mutable [u64; 16], prog: @mutable |arena|::ProgramArena) -> bool
+    requires sp <= 16 terminates? {
+        transition {
+            i < end_i && i < 4093 -> step(src, ts, i, end_i, depth, seen_nested, parent_did, sp, stk_i, stk_end, stk_parent, prog),
+            sp > 0 -> pop_frame(src, ts, sp - 1, stk_i, stk_end, stk_parent, prog),
             _ -> true
         }
     }
-    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, seen_nested: bool, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool
-    requires i < 4093 terminates? {
+    machine pop_frame(src: @[u8], ts: @|lex|::TokenStream, p: u64, stk_i: @mutable [u64; 16], stk_end: @mutable [u64; 16], stk_parent: @mutable [u64; 16], prog: @mutable |arena|::ProgramArena) -> bool
+    requires p < 16 terminates? {
+        let ri: u64 = stk_i[p];
+        let re: u64 = stk_end[p];
+        let rp: u64 = stk_parent[p];
+        walk(src, ts, ri, re, 1, true, rp, p, stk_i, stk_end, stk_parent, prog)
+    }
+    machine step(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, depth: u64, seen_nested: bool, parent_did: u64, sp: u64, stk_i: @mutable [u64; 16], stk_end: @mutable [u64; 16], stk_parent: @mutable [u64; 16], prog: @mutable |arena|::ProgramArena) -> bool
+    requires i < 4093, sp <= 16 terminates? {
         let k: u16 = ts.tokens[i].kind;
         let nk: u16 = tok_kind(ts, i + 1);
         let is_inline_call: bool = k == |lex|::TOK_MACHINE && (nk == |lex|::TOK_LPAREN || nk == |lex|::TOK_LT);
         transition {
             is_inline_call -> |arena|::fail_program_kind(prog, |arena|::CHK_CALLABLE_INLINE_TYPE, tok_start(ts, i)),
             depth == 1 && k == |lex|::TOK_PUBLIC -> |arena|::fail_program(prog, tok_start(ts, i)),
-            depth == 1 && k == |lex|::TOK_MACHINE -> scan_one(src, ts, i, end_i, parent_did, nest_depth, prog),
+            depth == 1 && k == |lex|::TOK_MACHINE -> scan_one(src, ts, i, end_i, parent_did, sp, stk_i, stk_end, stk_parent, prog),
             depth == 1 && seen_nested && k != |lex|::TOK_RBRACE -> |arena|::fail_program(prog, tok_start(ts, i)),
-            k == |lex|::TOK_LBRACE && depth < 64 -> walk(src, ts, i + 1, end_i, depth + 1, seen_nested, parent_did, nest_depth, prog),
-            k == |lex|::TOK_RBRACE && depth > 0  -> walk(src, ts, i + 1, end_i, depth - 1, seen_nested, parent_did, nest_depth, prog),
-            _ -> walk(src, ts, i + 1, end_i, depth, seen_nested, parent_did, nest_depth, prog)
+            k == |lex|::TOK_LBRACE && depth < 64 -> walk(src, ts, i + 1, end_i, depth + 1, seen_nested, parent_did, sp, stk_i, stk_end, stk_parent, prog),
+            k == |lex|::TOK_RBRACE && depth > 0  -> walk(src, ts, i + 1, end_i, depth - 1, seen_nested, parent_did, sp, stk_i, stk_end, stk_parent, prog),
+            _ -> walk(src, ts, i + 1, end_i, depth, seen_nested, parent_did, sp, stk_i, stk_end, stk_parent, prog)
         }
     }
-    machine scan_one(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool
-    requires i < 4093 terminates? {
+    machine scan_one(src: @[u8], ts: @|lex|::TokenStream, i: u64, end_i: u64, parent_did: u64, sp: u64, stk_i: @mutable [u64; 16], stk_end: @mutable [u64; 16], stk_parent: @mutable [u64; 16], prog: @mutable |arena|::ProgramArena) -> bool
+    requires i < 4093, sp <= 16 terminates? {
         let next_i: u64 = scan_machine(src, ts, i, 0, prog);
         let new_did: u64 = prog.decl_count;
-        transition next_i > i && new_did > 0 && new_did < 512 {
-            true -> tag_parent(src, ts, i, next_i, end_i, new_did, parent_did, nest_depth, prog),
+        transition next_i > i && new_did > 0 && new_did < 512 && sp < 16 {
+            true -> tag_parent(src, ts, i, next_i, end_i, new_did, parent_did, sp, stk_i, stk_end, stk_parent, prog),
             _ -> false
         }
     }
-    machine tag_parent(src: @[u8], ts: @|lex|::TokenStream, m_start: u64, next_i: u64, end_i: u64, new_did: u64, parent_did: u64, nest_depth: u64, prog: @mutable |arena|::ProgramArena) -> bool
-    requires new_did < 512 terminates? {
+    machine tag_parent(src: @[u8], ts: @|lex|::TokenStream, m_start: u64, next_i: u64, end_i: u64, new_did: u64, parent_did: u64, sp: u64, stk_i: @mutable [u64; 16], stk_end: @mutable [u64; 16], stk_parent: @mutable [u64; 16], prog: @mutable |arena|::ProgramArena) -> bool
+    requires new_did < 512, sp < 16 terminates? {
         prog.decls[new_did].parent_decl = parent_did;
-        let sub_ok: bool = match nest_depth < 16 {
-            true -> scan_nested_machines_depth(src, ts, m_start, next_i, new_did, nest_depth + 1, prog),
-            _ -> false
-        };
-        transition sub_ok {
-            true -> walk(src, ts, next_i, end_i, 1, true, parent_did, nest_depth, prog),
-            _ -> false
-        }
+        stk_i[sp] = next_i;
+        stk_end[sp] = end_i;
+        stk_parent[sp] = parent_did;
+        walk(src, ts, m_start, next_i, 0, false, new_did, sp + 1, stk_i, stk_end, stk_parent, prog)
     }
 }
 
@@ -7123,7 +7128,7 @@ machine resolve_call_target_unqual(src: @[u8], prog: @|arena|::ProgramArena, cal
         }
     }
     machine step(src: @[u8], prog: @|arena|::ProgramArena, scope: u64, ns: u64, nl: u64, steps: u64) -> u64
-    requires scope < 512 terminates? {
+    requires scope < 512, steps < 32 terminates? {
         let hit: u64 = match prog.decls[scope].kind == |arena|::DECL_MACHINE {
             true -> |arena|::lookup_decl_scoped(src, prog, scope, 0, |arena|::DECL_MACHINE, false, ns, nl),
             _ -> 0

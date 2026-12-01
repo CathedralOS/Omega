@@ -267,17 +267,29 @@ impl<'a> CallObservations<'_, 'a> {
     /// crosses the same way, named by the read `items[0]` a call states for
     /// that cell, so a caller's guard `items[0] == 7` reaches a private
     /// helper that receives `@items`. This is inference only: every arrival
-    /// still proves the resulting condition. Case payloads, elements of an
-    /// input that is not a shared loan and elements of arrays whose length
-    /// is not a literal are not walked, and at most a fixed number of leaves
-    /// cross per arrival.
+    /// still proves the resulting condition. Case payloads and elements of
+    /// arrays whose length is not a literal are not walked, and at most a
+    /// fixed number of leaves cross per arrival.
     pub(crate) fn field_crossings(&mut self) -> Vec<(ScalarTerm, ScalarTerm)> {
+        self.field_crossings_with_seeds().0
+    }
+
+    /// Like [`Self::field_crossings`], plus the caller `ValueId`s currently
+    /// held by observed fixed-array elements of non-shared readable inputs.
+    /// Non-shared fixed-array elements have no `entry_read` crossing name, so
+    /// they do not appear in the crossing list, yet `bind_recorded` still
+    /// projects facts about them to entry `Field` terms. Seeding their
+    /// `ValueId`s ensures `known_at_indexed` retains those caller facts.
+    pub(crate) fn field_crossings_with_seeds(
+        &mut self,
+    ) -> (Vec<(ScalarTerm, ScalarTerm)>, Vec<ValueId>) {
         enum Read {
             Scalar(ScalarType),
             Extent,
         }
         const MAXIMUM_FIELD_CROSSINGS: usize = 256;
         let mut crossings = Vec::new();
+        let mut extra_seeds = Vec::new();
         let mut observed_indices: Option<Vec<(StructuralTypeId, u64)>> = None;
         let types = self.storage.types;
         let formals = self.callee_formals;
@@ -295,8 +307,8 @@ impl<'a> CallObservations<'_, 'a> {
                 continue;
             };
             let shared = self.shared_input_origin(&actual, declaration);
-            let mut pending = vec![(declaration.structural_type, Vec::new())];
-            while let Some((structural_type, path)) = pending.pop() {
+            let mut pending = vec![(declaration.structural_type, Vec::new(), false)];
+            while let Some((structural_type, path, seed_only)) = pending.pop() {
                 // Each scalar leaf directly below this storage, with its path.
                 let mut leaves = Vec::new();
                 match terminal_psi::find_structural_type(types, structural_type)
@@ -314,30 +326,35 @@ impl<'a> CallObservations<'_, 'a> {
                                     leaves.push((field_path, Read::Extent))
                                 }
                                 StructuralFieldType::Structural(nested) => {
-                                    pending.push((nested, field_path));
+                                    pending.push((nested, field_path, seed_only));
                                 }
                                 _ => {}
                             }
                         }
                     }
-                    // An element's name is the read a call or entry clause
-                    // states for that cell, which exists only for a shared
-                    // input (`Storage::entry_read`). Elements of other
-                    // inputs would only add names nothing can match.
-                    Some(StructuralTypeShape::FixedArray { element, length })
-                        if declaration.access == StructuralAccess::SharedBorrow =>
-                    {
+                    // An element's crossing name is the read a call or entry
+                    // clause states for that cell, which exists only for a
+                    // shared input (`Storage::entry_read`). For non-shared
+                    // readable inputs, walk only observed indices to seed
+                    // `known_at_indexed` without adding unmatchable crossing
+                    // names.
+                    Some(StructuralTypeShape::FixedArray { element, length }) => {
                         let Some(length) = length.literal() else {
                             continue;
                         };
+                        let array_seed_only =
+                            seed_only || declaration.access != StructuralAccess::SharedBorrow;
                         let scalar = leaf_type(*element);
+                        let remaining = MAXIMUM_FIELD_CROSSINGS
+                            .saturating_sub(crossings.len() + extra_seeds.len());
                         let end = if scalar.is_some() {
-                            length.min((MAXIMUM_FIELD_CROSSINGS - crossings.len()) as u64)
+                            length.min(remaining as u64)
                         } else {
                             length
                         };
-                        let positions: Vec<u64> = match shared
-                            .as_ref()
+                        let positions: Vec<u64> = match (!array_seed_only)
+                            .then_some(shared.as_ref())
+                            .flatten()
                             .and_then(|origin| self.named_shared_indices(origin, &path))
                         {
                             Some(named) => named.take_while(|index| *index < end).collect(),
@@ -383,8 +400,31 @@ impl<'a> CallObservations<'_, 'a> {
                                 Some(scalar_type) => {
                                     leaves.push((element_path, Read::Scalar(scalar_type)))
                                 }
-                                None => pending.push((*element, element_path)),
+                                None => pending.push((*element, element_path, array_seed_only)),
                             }
+                        }
+                        if array_seed_only {
+                            for (leaf_path, read) in leaves {
+                                if extra_seeds.len() + crossings.len() >= MAXIMUM_FIELD_CROSSINGS {
+                                    return (crossings, extra_seeds);
+                                }
+                                let Read::Scalar(ty) = read else {
+                                    continue;
+                                };
+                                let Ok(leaf) = self.storage.actual_projection(
+                                    &actual,
+                                    declaration.structural_type,
+                                    &leaf_path,
+                                    self.concerns,
+                                ) else {
+                                    continue;
+                                };
+                                if let Some(ScalarTerm::Value { id, .. }) = self.contents(leaf, ty)
+                                {
+                                    extra_seeds.push(id);
+                                }
+                            }
+                            continue;
                         }
                     }
                     Some(shape)
@@ -396,8 +436,8 @@ impl<'a> CallObservations<'_, 'a> {
                     _ => continue,
                 }
                 for (leaf_path, read) in leaves {
-                    if crossings.len() == MAXIMUM_FIELD_CROSSINGS {
-                        return crossings;
+                    if crossings.len() + extra_seeds.len() >= MAXIMUM_FIELD_CROSSINGS {
+                        return (crossings, extra_seeds);
                     }
                     let Ok(leaf) = self.storage.actual_projection(
                         &actual,
@@ -407,6 +447,14 @@ impl<'a> CallObservations<'_, 'a> {
                     ) else {
                         continue;
                     };
+                    if seed_only {
+                        if let Read::Scalar(ty) = read
+                            && let Some(ScalarTerm::Value { id, .. }) = self.contents(leaf, ty)
+                        {
+                            extra_seeds.push(id);
+                        }
+                        continue;
+                    }
                     let (name, held) = match read {
                         Read::Scalar(ty) => (
                             crossing_name(declaration.place, leaf_path, ty),
@@ -438,7 +486,7 @@ impl<'a> CallObservations<'_, 'a> {
                 }
             }
         }
-        crossings
+        (crossings, extra_seeds)
     }
 
     pub(crate) fn formal_observation(
