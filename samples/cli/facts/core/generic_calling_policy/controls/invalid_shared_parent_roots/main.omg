@@ -68,7 +68,7 @@ machine scalar_plan(signature: |calling|::BoundarySignature, allow_vectors: bool
         |calling|::BoundaryPlanResult::Accepted { plan: plan }
     }
     machine reject() -> |calling|::BoundaryPlanResult {
-        |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "one scalar result" as +Utf8 } }
+        |calling|::BoundaryPlanResult::Rejected { reason: |calling|::CallingPolicyRejection { reason: "one scalar result" as + |calling|::Utf8 } }
     }
 }
 
@@ -85,5 +85,5 @@ machine main() reaches LocalEntry crashes? Trap {
     let value: u64 = ParentEntry::value();
     transition value == 42 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
