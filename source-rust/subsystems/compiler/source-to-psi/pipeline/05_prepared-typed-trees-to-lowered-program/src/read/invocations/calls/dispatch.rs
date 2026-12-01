@@ -120,11 +120,7 @@ impl<'t> Program<'t> {
                     index < max_imm
                 })
                 .ok_or_else(|| {
-                    crate::reject(
-                        id,
-                        source,
-                        "packed operation immediate out of range",
-                    )
+                    crate::reject(id, source, "packed operation immediate out of range")
                 })?;
             indices.push(index);
         }
@@ -261,21 +257,15 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::PackI32x4PairToI16x8Saturating,
                 )
             }
-            PackedIntegerPrimitive::Rgb24ToRgba16 => {
-                crate::body::PackedIntegerOperation::Unary(
-                    PackedIntegerUnaryOperation::Rgb24ToRgba16,
-                )
-            }
-            PackedIntegerPrimitive::RgbaToRgb24_16 => {
-                crate::body::PackedIntegerOperation::Unary(
-                    PackedIntegerUnaryOperation::RgbaToRgb24_16,
-                )
-            }
-            PackedIntegerPrimitive::ConcatU8x8 => {
-                crate::body::PackedIntegerOperation::Binary(
-                    PackedIntegerBinaryOperation::ConcatU8x8,
-                )
-            }
+            PackedIntegerPrimitive::Rgb24ToRgba16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::Rgb24ToRgba16,
+            ),
+            PackedIntegerPrimitive::RgbaToRgb24_16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::RgbaToRgb24_16,
+            ),
+            PackedIntegerPrimitive::ConcatU8x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::ConcatU8x8,
+            ),
             PackedIntegerPrimitive::InterleaveRgBToRgba32 => {
                 crate::body::PackedIntegerOperation::Binary(
                     PackedIntegerBinaryOperation::InterleaveRgBToRgba32,
@@ -296,16 +286,12 @@ impl<'t> Program<'t> {
                     PackedIntegerBinaryOperation::Yuv420Bt601Chroma32,
                 )
             }
-            PackedIntegerPrimitive::Rgb24ToRgba64 => {
-                crate::body::PackedIntegerOperation::Unary(
-                    PackedIntegerUnaryOperation::Rgb24ToRgba64,
-                )
-            }
-            PackedIntegerPrimitive::RgbaToRgb24_64 => {
-                crate::body::PackedIntegerOperation::Unary(
-                    PackedIntegerUnaryOperation::RgbaToRgb24_64,
-                )
-            }
+            PackedIntegerPrimitive::Rgb24ToRgba64 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::Rgb24ToRgba64,
+            ),
+            PackedIntegerPrimitive::RgbaToRgb24_64 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::RgbaToRgb24_64,
+            ),
             PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::WidenDupU8x4ToI16x8,
@@ -319,7 +305,9 @@ impl<'t> Program<'t> {
                     ));
                 };
                 crate::body::PackedIntegerOperation::Unary(
-                    PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { count: *count },
+                    PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 {
+                        count: *count,
+                    },
                 )
             }
             PackedIntegerPrimitive::WidenLowI16x8ToI32x4 => {

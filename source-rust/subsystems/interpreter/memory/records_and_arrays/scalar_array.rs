@@ -756,8 +756,12 @@ impl TerminalExecution<'_> {
                 PackedArrayRole::Result,
             )
             .ok_or(malformed())?;
-            let l_arr = self.packed_input_i64_lanes::<4>(left, |ty| (ty == result.structural_type).then_some(result_int))?;
-            let r_arr = self.packed_input_i64_lanes::<4>(right, |ty| (ty == result.structural_type).then_some(result_int))?;
+            let l_arr = self.packed_input_i64_lanes::<4>(left, |ty| {
+                (ty == result.structural_type).then_some(result_int)
+            })?;
+            let r_arr = self.packed_input_i64_lanes::<4>(right, |ty| {
+                (ty == result.structural_type).then_some(result_int)
+            })?;
             let elements = (0..4).map(|i| {
                 let lv = l_arr[i] as i32;
                 let rv = r_arr[i] as i32;
@@ -935,9 +939,12 @@ impl TerminalExecution<'_> {
                     role,
                 )
             };
-            let result_int = check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
-            let lhs = self.packed_input_i64_lanes::<8>(left, |ty| check(ty, PackedArrayRole::Input))?;
-            let rhs = self.packed_input_i64_lanes::<8>(right, |ty| check(ty, PackedArrayRole::Input))?;
+            let result_int =
+                check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
+            let lhs =
+                self.packed_input_i64_lanes::<8>(left, |ty| check(ty, PackedArrayRole::Input))?;
+            let rhs =
+                self.packed_input_i64_lanes::<8>(right, |ty| check(ty, PackedArrayRole::Input))?;
             let mut out = [0u64; 16];
             for i in 0..8 {
                 out[i] = (lhs[i] as i16).clamp(0, 255) as u64;
@@ -1053,13 +1060,21 @@ impl TerminalExecution<'_> {
             let check = |ty, role| {
                 terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
             };
-            let result_int = check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
-            let in_arr = self.packed_input_i64_lanes::<8>(source, |ty| check(ty, PackedArrayRole::Input))?;
-            let base = if matches!(op, PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4) { 4 } else { 0 };
+            let result_int =
+                check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
+            let in_arr =
+                self.packed_input_i64_lanes::<8>(source, |ty| check(ty, PackedArrayRole::Input))?;
+            let base = if matches!(op, PackedIntegerUnaryOperation::WidenHighI16x8ToI32x4) {
+                4
+            } else {
+                0
+            };
             let elements = (0..4).map(|i| {
                 Ok(TerminalScalarValue::Integer {
                     scalar_type: result_int,
-                    value: semantic_vocabulary::IntegerValue::Signed(i128::from(in_arr[base + i] as i16 as i32)),
+                    value: semantic_vocabulary::IntegerValue::Signed(i128::from(
+                        in_arr[base + i] as i16 as i32,
+                    )),
                 })
             });
             let snapshot = TerminalScalarArrayValue::collect(
@@ -1083,8 +1098,10 @@ impl TerminalExecution<'_> {
             let check = |ty, role| {
                 terminal_semantics::packed_integer_unary_array_type(types.values(), ty, *op, role)
             };
-            let result_int = check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
-            let in_arr = self.packed_input_i64_lanes::<4>(source, |ty| check(ty, PackedArrayRole::Input))?;
+            let result_int =
+                check(result.structural_type, PackedArrayRole::Result).ok_or(malformed())?;
+            let in_arr =
+                self.packed_input_i64_lanes::<4>(source, |ty| check(ty, PackedArrayRole::Input))?;
             let out_vals: [i128; 4] = match *op {
                 PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { count: c @ 0..=31 } => {
                     std::array::from_fn(|i| i128::from((in_arr[i] as i32) >> c))
@@ -1092,9 +1109,13 @@ impl TerminalExecution<'_> {
                 PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { count: 0 } => {
                     std::array::from_fn(|i| i128::from(in_arr[i] as i32))
                 }
-                PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { count: c @ 1..=31 } => {
+                PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 {
+                    count: c @ 1..=31,
+                } => {
                     let round = 1i64 << (c - 1);
-                    std::array::from_fn(|i| i128::from(((i64::from(in_arr[i] as i32) + round) >> c) as i32))
+                    std::array::from_fn(|i| {
+                        i128::from(((i64::from(in_arr[i] as i32) + round) >> c) as i32)
+                    })
                 }
                 PackedIntegerUnaryOperation::ShiftRightArithmeticI32x4 { .. }
                 | PackedIntegerUnaryOperation::RoundingShiftRightArithmeticI32x4 { .. } => {
@@ -1104,7 +1125,12 @@ impl TerminalExecution<'_> {
                     std::array::from_fn(|i| i128::from(in_arr[i] as i16 as i32))
                 }
                 PackedIntegerUnaryOperation::NarrowI32x4ToI16x4Saturating => {
-                    std::array::from_fn(|i| i128::from((in_arr[i] as i32).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16))
+                    std::array::from_fn(|i| {
+                        i128::from(
+                            (in_arr[i] as i32).clamp(i32::from(i16::MIN), i32::from(i16::MAX))
+                                as i16,
+                        )
+                    })
                 }
                 _ => unreachable!(),
             };
@@ -1284,9 +1310,9 @@ fn packed_binary_lanes(
         CmpGtI16x8 => std::array::from_fn(|i| if left[i] > right[i] { -1 } else { 0 }),
         BitAndI16x8 => std::array::from_fn(|i| left[i] & right[i]),
         BitAndNotI16x8 => std::array::from_fn(|i| (!left[i]) & right[i]),
-        AbsDiffI16x8 => {
-            std::array::from_fn(|i| (i32::from(left[i]) - i32::from(right[i])).unsigned_abs() as u16 as i16)
-        }
+        AbsDiffI16x8 => std::array::from_fn(|i| {
+            (i32::from(left[i]) - i32::from(right[i])).unsigned_abs() as u16 as i16
+        }),
         WrappingMulI16x8 => std::array::from_fn(|i| left[i].wrapping_mul(right[i])),
         WrappingAddU8x16
         | WrappingAddU32x4

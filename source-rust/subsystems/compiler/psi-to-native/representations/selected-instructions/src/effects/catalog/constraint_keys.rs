@@ -327,11 +327,11 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedRgb24ToRgba16 => return self.rows.packed_rgb24_to_rgba16,
             MachineSemanticKind::PackedRgbaToRgb24_16 => return self.rows.packed_rgba_to_rgb24_16,
             MachineSemanticKind::PackedConcatU8x8 => return self.rows.packed_concat_u8x8,
-            MachineSemanticKind::PackedInterleaveRgBToRgba32 => {
+            MachineSemanticKind::PackedInterleaveRgBToRgba32
+            | MachineSemanticKind::PackedYuv420Bt601Chroma32 => {
                 return self.rows.packed_interleave_rg_b_to_rgba32;
             }
-            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba
-            | MachineSemanticKind::PackedYuv420Bt601Chroma32 => {
+            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => {
                 return self.rows.packed_yuv420_bt601_row16_to_rgba;
             }
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {

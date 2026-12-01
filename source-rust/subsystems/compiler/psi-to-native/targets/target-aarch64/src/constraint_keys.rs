@@ -142,9 +142,7 @@ pub fn aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Selected
             packed_rgb24_to_rgba16: Some(crate::AARCH64_PACKED_RGB24_TO_RGBA16),
             packed_rgba_to_rgb24_16: Some(crate::AARCH64_PACKED_RGBA_TO_RGB24_16),
             packed_concat_u8x8: Some(crate::AARCH64_PACKED_CONCAT_U8X8),
-            packed_interleave_rg_b_to_rgba32: Some(
-                crate::AARCH64_PACKED_INTERLEAVE_RG_B_TO_RGBA32,
-            ),
+            packed_interleave_rg_b_to_rgba32: Some(crate::AARCH64_PACKED_INTERLEAVE_RG_B_TO_RGBA32),
             packed_yuv420_bt601_row16_to_rgba: Some(
                 crate::AARCH64_PACKED_YUV420_BT601_ROW16_TO_RGBA,
             ),

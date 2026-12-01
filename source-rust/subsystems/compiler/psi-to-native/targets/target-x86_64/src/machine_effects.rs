@@ -654,7 +654,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedFmaF32x4Reg | Semantic::PackedMulAddI32x4Reg => {
             crate::encoder_resolved(5, Some(10))
         }
-        | Semantic::PackedAbsDiffI16x8Reg
+        Semantic::PackedAbsDiffI16x8Reg
         | Semantic::PackedBitSelectI16x8Reg
         | Semantic::PackedMulI16x8Reg
         | Semantic::PackedTblU8x16Reg

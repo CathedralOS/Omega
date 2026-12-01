@@ -104,7 +104,7 @@ pub(crate) fn unrostered_reach(instruction: &SelectedInstruction) -> UnrosteredR
         | PackedSubF32x4Reg
         | PackedMulF32x4Reg
         | PackedFmaF32x4Reg => UnrosteredReach::Private,
-        | PackedAbsDiffI16x8Reg
+        PackedAbsDiffI16x8Reg
         | PackedBitSelectI16x8Reg
         | PackedMulI16x8Reg
         | PackedTblU8x16Reg

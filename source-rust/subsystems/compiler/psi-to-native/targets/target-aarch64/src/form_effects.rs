@@ -13,7 +13,7 @@ pub const fn address_word_count(amount: u64) -> u64 {
 }
 pub const MAX_ADDRESS_BYTES: u16 = (address_word_count(u32::MAX as u64) * 4) as u16;
 pub const MAX_FPCR_SEQUENCE_BYTES: u16 =
-    ((address_word_count(u32::MAX as u64 & !4095) + 2) * 4) as u16;
+    ((address_word_count(u32::MAX as u64 & !4095) + 5) * 4) as u16;
 pub mod atomic;
 pub mod atomic_fence;
 pub mod crash;

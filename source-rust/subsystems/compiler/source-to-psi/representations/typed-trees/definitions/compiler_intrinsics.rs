@@ -763,40 +763,41 @@ fn packed_integer_header(
     else {
         return false;
     };
-    let (input, input_lanes): (_, usize) = match primitive {
-        PackedIntegerPrimitive::WrappingAddU8x16
-        | PackedIntegerPrimitive::UdotU8x16ToU32x4
-        | PackedIntegerPrimitive::BitXorU64x2
-        | PackedIntegerPrimitive::ClmulStepU64x2
-        | PackedIntegerPrimitive::ShuffleBytesU8x16
-        | PackedIntegerPrimitive::BitOrU8x16
-        | PackedIntegerPrimitive::InterleaveRgBToRgba32 => (u8_atom, 16),
-        PackedIntegerPrimitive::ConcatU8x8 => (u8_atom, 8),
-        PackedIntegerPrimitive::Rgb24ToRgba16 => (u8_atom, 48),
-        PackedIntegerPrimitive::RgbaToRgb24_16
-        | PackedIntegerPrimitive::Yuv420Bt601Chroma32 => (u8_atom, 64),
-        PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba => (u8_atom, 256),
-        PackedIntegerPrimitive::Rgb24ToRgba64 => (u8_atom, 49152),
-        PackedIntegerPrimitive::RgbaToRgb24_64 => (u8_atom, 65536),
-        PackedIntegerPrimitive::WrappingAddU32x4 => (u32_atom, 4),
-        PackedIntegerPrimitive::AddF32x4
-        | PackedIntegerPrimitive::SubF32x4
-        | PackedIntegerPrimitive::MulF32x4
-        | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
-        PackedIntegerPrimitive::WrappingAddI32x4
-        | PackedIntegerPrimitive::WrappingMulI32x4
-        | PackedIntegerPrimitive::WrappingSubI32x4
-        | PackedIntegerPrimitive::PackI32x4PairToI16x8Saturating
-        | PackedIntegerPrimitive::ShiftRightI32x4
-        | PackedIntegerPrimitive::RoundingShiftRightI32x4
-        | PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => (i32_atom, 4),
-        PackedIntegerPrimitive::WidenU8x8ToI16x8 => (u8_atom, 8),
-        PackedIntegerPrimitive::WidenU8x4ToI16x8
-        | PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => (u8_atom, 4),
-        PackedIntegerPrimitive::LoadI16x4ZeroExtend
-        | PackedIntegerPrimitive::WidenI16x4ToI32x4 => (i16_atom, 4),
-        _ => (i16_atom, 8),
-    };
+    let (input, input_lanes): (_, usize) =
+        match primitive {
+            PackedIntegerPrimitive::WrappingAddU8x16
+            | PackedIntegerPrimitive::UdotU8x16ToU32x4
+            | PackedIntegerPrimitive::BitXorU64x2
+            | PackedIntegerPrimitive::ClmulStepU64x2
+            | PackedIntegerPrimitive::ShuffleBytesU8x16
+            | PackedIntegerPrimitive::BitOrU8x16
+            | PackedIntegerPrimitive::InterleaveRgBToRgba32 => (u8_atom, 16),
+            PackedIntegerPrimitive::ConcatU8x8 => (u8_atom, 8),
+            PackedIntegerPrimitive::Rgb24ToRgba16 => (u8_atom, 48),
+            PackedIntegerPrimitive::RgbaToRgb24_16
+            | PackedIntegerPrimitive::Yuv420Bt601Chroma32 => (u8_atom, 64),
+            PackedIntegerPrimitive::Yuv420Bt601Row16ToRgba => (u8_atom, 256),
+            PackedIntegerPrimitive::Rgb24ToRgba64 => (u8_atom, 49152),
+            PackedIntegerPrimitive::RgbaToRgb24_64 => (u8_atom, 65536),
+            PackedIntegerPrimitive::WrappingAddU32x4 => (u32_atom, 4),
+            PackedIntegerPrimitive::AddF32x4
+            | PackedIntegerPrimitive::SubF32x4
+            | PackedIntegerPrimitive::MulF32x4
+            | PackedIntegerPrimitive::FmaF32x4 => (f32_atom, 4),
+            PackedIntegerPrimitive::WrappingAddI32x4
+            | PackedIntegerPrimitive::WrappingMulI32x4
+            | PackedIntegerPrimitive::WrappingSubI32x4
+            | PackedIntegerPrimitive::PackI32x4PairToI16x8Saturating
+            | PackedIntegerPrimitive::ShiftRightI32x4
+            | PackedIntegerPrimitive::RoundingShiftRightI32x4
+            | PackedIntegerPrimitive::NarrowI32x4ToI16x4Saturating => (i32_atom, 4),
+            PackedIntegerPrimitive::WidenU8x8ToI16x8 => (u8_atom, 8),
+            PackedIntegerPrimitive::WidenU8x4ToI16x8
+            | PackedIntegerPrimitive::WidenDupU8x4ToI16x8 => (u8_atom, 4),
+            PackedIntegerPrimitive::LoadI16x4ZeroExtend
+            | PackedIntegerPrimitive::WidenI16x4ToI32x4 => (i16_atom, 4),
+            _ => (i16_atom, 8),
+        };
     let (result, result_lanes): (_, usize) = match primitive {
         PackedIntegerPrimitive::WrappingAddU8x16
         | PackedIntegerPrimitive::BitXorU64x2

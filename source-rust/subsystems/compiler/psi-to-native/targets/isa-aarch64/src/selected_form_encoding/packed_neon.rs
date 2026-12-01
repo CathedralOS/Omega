@@ -684,44 +684,57 @@ fn encode(
                 .try_into()
                 .map_err(|_| Error::OperandCountMismatch)?;
             let words = [
-                0x1400_0011,                           // b +68 (over 64B inline mask table)
-                0xff02_0100,                           // m0: [0,1,2,255, 3,4,5,255, 6,7,8,255, 9,10,11,255]
+                0x1400_0011, // b +68 (over 64B inline mask table)
+                0xff02_0100, // m0: [0,1,2,255, 3,4,5,255, 6,7,8,255, 9,10,11,255]
                 0xff05_0403,
                 0xff08_0706,
                 0xff0b_0a09,
-                0xff0e_0d0c,                           // m1: [12..23]
+                0xff0e_0d0c, // m1: [12..23]
                 0xff11_100f,
                 0xff14_1312,
                 0xff17_1615,
-                0xff0a_0908,                           // m2: [8..19]
+                0xff0a_0908, // m2: [8..19]
                 0xff0d_0c0b,
                 0xff10_0f0e,
                 0xff13_1211,
-                0xff06_0504,                           // m3: [4..15]
+                0xff06_0504, // m3: [4..15]
                 0xff09_0807,
                 0xff0c_0b0a,
                 0xff0f_0e0d,
                 0x10ff_fe0e,                           // adr x14, #-64 (m0)
                 0xaa00_03f0 | (u32::from(r[0]) << 16), // mov x16, r0
                 0xaa00_03f1 | (u32::from(r[1]) << 16), // mov x17, r1
-                0xd280_800f,                           // movz x15, #1024 (1024 * 16 = 16384 px)
+                0xd280_400f,                           // movz x15, #512 (512 * 32 = 16384 px)
                 0xad40_45d0,                           // ldp q16, q17, [x14]
                 0xad41_4dd2,                           // ldp q18, q19, [x14, #32]
                 0x4f07_67f4,                           // movi.4s v20, #0xff, lsl #24
-                0xacc1_8600,                           // ldp q0, q1, [x16], #48
-                0x3cdf_0202,                           // ldur q2, [x16, #-16]
+                0xad40_0600,                           // ldp q0, q1, [x16]
+                0xad41_0e02,                           // ldp q2, q3, [x16, #32]
+                0xad42_1604,                           // ldp q4, q5, [x16, #64]
+                0x4e10_0015,                           // tbl.16b v21, {v0}, v16
+                0x4e11_2016,                           // tbl.16b v22, {v0, v1}, v17
+                0x4e12_2037,                           // tbl.16b v23, {v1, v2}, v18
+                0x4e13_0058,                           // tbl.16b v24, {v2}, v19
+                0x4eb4_1eb5,                           // orr.16b v21, v21, v20
+                0x4eb4_1ed6,                           // orr.16b v22, v22, v20
+                0x4eb4_1ef7,                           // orr.16b v23, v23, v20
+                0x4eb4_1f18,                           // orr.16b v24, v24, v20
+                0x4e10_0079,                           // tbl.16b v25, {v3}, v16
+                0x4e11_207a,                           // tbl.16b v26, {v3, v4}, v17
+                0x4e12_209b,                           // tbl.16b v27, {v4, v5}, v18
+                0x4e13_00bc,                           // tbl.16b v28, {v5}, v19
+                0x4eb4_1f39,                           // orr.16b v25, v25, v20
+                0x4eb4_1f5a,                           // orr.16b v26, v26, v20
+                0x4eb4_1f7b,                           // orr.16b v27, v27, v20
+                0x4eb4_1f9c,                           // orr.16b v28, v28, v20
+                0xad00_5a35,                           // stp q21, q22, [x17]
+                0xad01_6237,                           // stp q23, q24, [x17, #32]
+                0xad02_6a39,                           // stp q25, q26, [x17, #64]
+                0xad03_723b,                           // stp q27, q28, [x17, #96]
+                0x9101_8210,                           // add x16, x16, #96
+                0x9102_0231,                           // add x17, x17, #128
                 0xf100_05ef,                           // subs x15, x15, #1
-                0x4e10_0004,                           // tbl.16b v4, {v0}, v16
-                0x4e11_2005,                           // tbl.16b v5, {v0, v1}, v17
-                0x4eb4_1c84,                           // orr.16b v4, v4, v20
-                0x4e12_2026,                           // tbl.16b v6, {v1, v2}, v18
-                0x4eb4_1ca5,                           // orr.16b v5, v5, v20
-                0x4e13_0047,                           // tbl.16b v7, {v2}, v19
-                0x4eb4_1cc6,                           // orr.16b v6, v6, v20
-                0xac82_1624,                           // stp q4, q5, [x17], #64
-                0x4eb4_1ce7,                           // orr.16b v7, v7, v20
-                0xad3f_1e26,                           // stp q6, q7, [x17, #-32]
-                0x54ff_fe61,                           // b.ne #-52
+                0x54ff_fcc1,                           // b.ne #-104
             ];
             Ok(make_encoded(
                 &words,
@@ -729,8 +742,9 @@ fn encode(
                 vec![0, 1],
                 Vec::new(),
                 &[
-                    "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q4", "q5", "q6", "q7",
-                    "q16", "q17", "q18", "q19", "q20",
+                    "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q3", "q4", "q5", "q16",
+                    "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26", "q27",
+                    "q28",
                 ],
                 MemEff::PackedUnary16To16BytesV1 {
                     source_pointer_operand: 0,
@@ -745,16 +759,16 @@ fn encode(
                 .try_into()
                 .map_err(|_| Error::OperandCountMismatch)?;
             let words = [
-                0x1400_000d,                           // b +52 (over 48B inline mask table)
-                0x0402_0100,                           // m0
+                0x1400_000d, // b +52 (over 48B inline mask table)
+                0x0402_0100, // m0
                 0x0908_0605,
                 0x0e0d_0c0a,
                 0x1412_1110,
-                0x0908_0605,                           // m1
+                0x0908_0605, // m1
                 0x0e0d_0c0a,
                 0x1412_1110,
                 0x1918_1615,
-                0x0e0d_0c0a,                           // m2
+                0x0e0d_0c0a, // m2
                 0x1412_1110,
                 0x1918_1615,
                 0x1e1d_1c1a,
@@ -799,7 +813,11 @@ fn encode(
             ))
         }
         Kind::PackedNarrowPairI16x8ToU8x16Saturating => {
-            check_alt(physical, alternative, Fam::PackedNarrowPairI16x8ToU8x16Saturating)?;
+            check_alt(
+                physical,
+                alternative,
+                Fam::PackedNarrowPairI16x8ToU8x16Saturating,
+            )?;
             let r: [u8; 3] = resolve_registers(physical, operands)?
                 .try_into()
                 .map_err(|_| Error::OperandCountMismatch)?;
@@ -848,7 +866,11 @@ fn encode(
             if count >= 32 {
                 return Err(Error::EncodedFormMismatch);
             }
-            check_alt(physical, alternative, Fam::PackedRoundingShiftRightArithmeticI32x4)?;
+            check_alt(
+                physical,
+                alternative,
+                Fam::PackedRoundingShiftRightArithmeticI32x4,
+            )?;
             let r: [u8; 2] = resolve_registers(physical, operands)?
                 .try_into()
                 .map_err(|_| Error::OperandCountMismatch)?;

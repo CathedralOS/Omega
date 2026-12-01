@@ -242,7 +242,7 @@ pub(crate) fn emit(
                     builder
                         .constraints
                         .keys
-                        .packed_yuv420_bt601_row16_to_rgba
+                        .packed_interleave_rg_b_to_rgba32
                         .ok_or_else(invalid)?,
                 ),
             };
@@ -252,7 +252,12 @@ pub(crate) fn emit(
                 PackedIntegerBinaryOperation::Yuv420Bt601Chroma32 => (64, 64),
                 _ => (16, 16),
             };
-            (result, vec![(left, left_bytes), (right, right_bytes)], kind, key)
+            (
+                result,
+                vec![(left, left_bytes), (right, right_bytes)],
+                kind,
+                key,
+            )
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary {
             result,

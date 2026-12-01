@@ -746,15 +746,9 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedRgb24ToRgba16 => Self::PackedRgb24ToRgba16,
             MachineSemanticKind::PackedRgbaToRgb24_16 => Self::PackedRgbaToRgb24_16,
             MachineSemanticKind::PackedConcatU8x8 => Self::PackedConcatU8x8,
-            MachineSemanticKind::PackedInterleaveRgBToRgba32 => {
-                Self::PackedInterleaveRgBToRgba32
-            }
-            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => {
-                Self::PackedYuv420Bt601Row16ToRgba
-            }
-            MachineSemanticKind::PackedYuv420Bt601Chroma32 => {
-                Self::PackedYuv420Bt601Chroma32
-            }
+            MachineSemanticKind::PackedInterleaveRgBToRgba32 => Self::PackedInterleaveRgBToRgba32,
+            MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => Self::PackedYuv420Bt601Row16ToRgba,
+            MachineSemanticKind::PackedYuv420Bt601Chroma32 => Self::PackedYuv420Bt601Chroma32,
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
                 Self::PackedNarrowPairI16x8ToU8x16Saturating
             }
@@ -795,9 +789,7 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedNarrowPairI16x8ToU8x16SaturatingReg => {
                 Self::PackedNarrowPairI16x8ToU8x16SaturatingReg
             }
-            MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg => {
-                Self::PackedWidenDupU8x4ToI16x8Reg
-            }
+            MachineSemanticKind::PackedWidenDupU8x4ToI16x8Reg => Self::PackedWidenDupU8x4ToI16x8Reg,
             MachineSemanticKind::PackedRoundingShiftRightArithmeticI32x4Reg => {
                 Self::PackedRoundingShiftRightArithmeticI32x4Reg
             }

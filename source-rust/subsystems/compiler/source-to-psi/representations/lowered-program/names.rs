@@ -99,7 +99,10 @@ pub struct ClauseText {
 
 impl From<Vec<Piece>> for ClauseText {
     fn from(pieces: Vec<Piece>) -> Self {
-        Self { pieces, source: None }
+        Self {
+            pieces,
+            source: None,
+        }
     }
 }
 

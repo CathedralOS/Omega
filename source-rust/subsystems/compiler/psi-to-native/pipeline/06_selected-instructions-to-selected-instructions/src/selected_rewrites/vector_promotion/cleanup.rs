@@ -276,7 +276,7 @@ pub(super) fn fold_scalar_immediates(
                                     row,
                                     &[base, dst],
                                 );
-                            } else if c >= 1 && c <= 0x7fff_ffff && (c & (c + 1)) == 0 {
+                            } else if (1..=0x7fff_ffff).contains(&c) && (c & (c + 1)) == 0 {
                                 let width = (c + 1).trailing_zeros() as u8;
                                 rewrite(
                                     inst,
@@ -898,8 +898,10 @@ pub(super) fn fold_boolean_branches(
     let use_counts = collect_vreg_use_counts(function);
 
     for block in &mut function.blocks {
-        while matches!(block.terminator, SelectedTerminator::ConditionalBranch { .. })
-            && block.instructions.len() >= 3
+        while matches!(
+            block.terminator,
+            SelectedTerminator::ConditionalBranch { .. }
+        ) && block.instructions.len() >= 3
         {
             let n = block.instructions.len();
             let cmp_ok = is_scalar_compare(&block.instructions[n - 3].kind);
@@ -1746,8 +1748,10 @@ pub(super) fn fuse_neon_reg_ops(
     let mut fused_transfers: Vec<(usize, usize, usize)> = Vec::new();
 
     for (b_idx, block) in function.blocks.iter_mut().enumerate() {
-        let mut mul_defs: HashMap<VirtualRegisterId, (usize, VirtualRegisterId, VirtualRegisterId)> =
-            HashMap::new();
+        let mut mul_defs: HashMap<
+            VirtualRegisterId,
+            (usize, VirtualRegisterId, VirtualRegisterId),
+        > = HashMap::new();
         let mut srshr_defs: HashMap<VirtualRegisterId, (usize, u8, VirtualRegisterId)> =
             HashMap::new();
 
@@ -1806,23 +1810,19 @@ pub(super) fn fuse_neon_reg_ops(
                         let left = inst.operands[0].virtual_register;
                         let right = inst.operands[1].virtual_register;
                         let dst = inst.operands[2].virtual_register;
-                        if left != right {
-                            if let (
-                                Some(&(l_idx, l_count, l_src)),
-                                Some(&(r_idx, r_count, r_src)),
-                            ) = (srshr_defs.get(&left), srshr_defs.get(&right))
-                            {
-                                if l_count == r_count {
-                                    inst.kind =
-                                        SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
-                                            count: l_count,
-                                        };
-                                    inst.constraint = key;
-                                    inst.operands = make_operands(row, &[l_src, r_src, dst]);
-                                    fused_transfers.push((b_idx, l_idx, i_idx));
-                                    fused_transfers.push((b_idx, r_idx, i_idx));
-                                }
-                            }
+                        if left != right
+                            && let (Some(&(l_idx, l_count, l_src)), Some(&(r_idx, r_count, r_src))) =
+                                (srshr_defs.get(&left), srshr_defs.get(&right))
+                            && l_count == r_count
+                        {
+                            inst.kind =
+                                SelectedInstructionKind::PackedRoundingShiftRightNarrowI32x4PairToI16x8Reg {
+                                    count: l_count,
+                                };
+                            inst.constraint = key;
+                            inst.operands = make_operands(row, &[l_src, r_src, dst]);
+                            fused_transfers.push((b_idx, l_idx, i_idx));
+                            fused_transfers.push((b_idx, r_idx, i_idx));
                         }
                     }
                 }

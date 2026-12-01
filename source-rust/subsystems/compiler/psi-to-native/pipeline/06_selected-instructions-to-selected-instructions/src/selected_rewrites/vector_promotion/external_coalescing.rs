@@ -251,18 +251,20 @@ pub(super) fn coalesce_packed_dest_copies(
 
         // Branch A: large arrays (`> inline threshold`) copy out via `[MaterializeI64(n_bytes)] + CopyBytes`.
         let n_bytes = (n_words as u64) * 8;
-        let bulk_copy_idx = if i + 1 < insts.len()
-            && insts[i + 1].kind == SelectedInstructionKind::CopyBytes
-        {
-            Some(i + 1)
-        } else if i + 2 < insts.len()
-            && matches!(insts[i + 1].kind, SelectedInstructionKind::MaterializeI64 { .. })
-            && insts[i + 2].kind == SelectedInstructionKind::CopyBytes
-        {
-            Some(i + 2)
-        } else {
-            None
-        };
+        let bulk_copy_idx =
+            if i + 1 < insts.len() && insts[i + 1].kind == SelectedInstructionKind::CopyBytes {
+                Some(i + 1)
+            } else if i + 2 < insts.len()
+                && matches!(
+                    insts[i + 1].kind,
+                    SelectedInstructionKind::MaterializeI64 { .. }
+                )
+                && insts[i + 2].kind == SelectedInstructionKind::CopyBytes
+            {
+                Some(i + 2)
+            } else {
+                None
+            };
         if let Some(copy_idx) = bulk_copy_idx
             && insts[copy_idx].operands.len() >= 3
         {
@@ -320,8 +322,7 @@ pub(super) fn coalesce_packed_dest_copies(
                     });
                 let term = terminator_instruction(&all_blocks[block_idx].terminator);
                 let term_uses_tmp = term.operands.iter().any(|op| {
-                    op.virtual_register == tmp_reg
-                        || scratch_regs.contains(&op.virtual_register)
+                    op.virtual_register == tmp_reg || scratch_regs.contains(&op.virtual_register)
                 });
                 let mut edge_uses_tmp = false;
                 for succ in terminator_successors(&all_blocks[block_idx].terminator) {
@@ -382,8 +383,8 @@ pub(super) fn coalesce_packed_dest_copies(
                 break;
             }
             let load_base = load_inst.operands[0].virtual_register;
-            let load_same_slot = load_base == tmp_reg
-                || local_addr0.get(&load_base).copied() == Some(slot);
+            let load_same_slot =
+                load_base == tmp_reg || local_addr0.get(&load_base).copied() == Some(slot);
             if !load_same_slot {
                 matched = false;
                 break;
@@ -463,9 +464,10 @@ pub(super) fn coalesce_packed_dest_copies(
             continue;
         }
         let term = terminator_instruction(&all_blocks[block_idx].terminator);
-        let term_uses_tmp = term.operands.iter().any(|op| {
-            op.virtual_register == tmp_reg || val_regs.contains(&op.virtual_register)
-        });
+        let term_uses_tmp = term
+            .operands
+            .iter()
+            .any(|op| op.virtual_register == tmp_reg || val_regs.contains(&op.virtual_register));
         let mut edge_uses_tmp = false;
         for succ in terminator_successors(&all_blocks[block_idx].terminator) {
             successor_registers(succ, |_, reg| {
@@ -486,7 +488,10 @@ pub(super) fn coalesce_packed_dest_copies(
             removed[idx] = true;
             let old_id = insts[idx].id;
             if k % 2 == 1 {
-                mem_remap.entry(old_id).or_default().push((false, packed_id));
+                mem_remap
+                    .entry(old_id)
+                    .or_default()
+                    .push((false, packed_id));
             } else {
                 mem_delete.insert(old_id);
             }
@@ -655,7 +660,7 @@ pub(super) fn register_op_purity(kind: &SelectedInstructionKind) -> Option<bool>
         | SelectedInstructionKind::PackedSubF32x4Reg
         | SelectedInstructionKind::PackedMulF32x4Reg
         | SelectedInstructionKind::PackedFmaF32x4Reg => Some(false),
-        | SelectedInstructionKind::PackedAbsDiffI16x8Reg
+        SelectedInstructionKind::PackedAbsDiffI16x8Reg
         | SelectedInstructionKind::PackedBitSelectI16x8Reg
         | SelectedInstructionKind::PackedMulI16x8Reg
         | SelectedInstructionKind::PackedTblU8x16Reg

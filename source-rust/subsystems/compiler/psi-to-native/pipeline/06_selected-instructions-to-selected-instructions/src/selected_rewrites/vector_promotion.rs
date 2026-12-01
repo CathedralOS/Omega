@@ -476,10 +476,7 @@ fn merge_linear_jump_blocks(function: &mut SelectedFunction) {
             if !ok {
                 continue;
             }
-            if target_params
-                .iter()
-                .any(|p| !param_to_arg.contains_key(p))
-            {
+            if target_params.iter().any(|p| !param_to_arg.contains_key(p)) {
                 continue;
             }
             if param_to_arg.values().any(|a| param_to_arg.contains_key(a)) {

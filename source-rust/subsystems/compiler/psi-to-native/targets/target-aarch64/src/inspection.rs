@@ -183,8 +183,14 @@ pub fn selected_table_call_effects(
 /// A frame slot beyond the scaled immediate uses canonical page steps.
 pub fn floating_control_slots(save: &[u8], restore: &[u8]) -> Option<(u32, u32)> {
     let (mrs, save_access) = save.split_first_chunk::<4>()?;
-    let (restore_access, msr) = restore.split_last_chunk::<4>()?;
-    if u32::from_le_bytes(*mrs) != 0xd53b_4409 || u32::from_le_bytes(*msr) != 0xd51b_4409 {
+    let (restore_access, restore_tail) = restore.split_last_chunk::<16>()?;
+    let (tail_words, _) = restore_tail.as_chunks::<4>();
+    if u32::from_le_bytes(*mrs) != 0xd53b_4409
+        || u32::from_le_bytes(tail_words[0]) != 0xd53b_4410
+        || u32::from_le_bytes(tail_words[1]) != 0xca09_0210
+        || u32::from_le_bytes(tail_words[2]) != 0xb400_0050
+        || u32::from_le_bytes(tail_words[3]) != 0xd51b_4409
+    {
         return None;
     }
     Some((

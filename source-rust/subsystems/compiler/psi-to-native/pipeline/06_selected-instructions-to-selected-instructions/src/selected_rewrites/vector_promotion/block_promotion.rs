@@ -517,7 +517,8 @@ impl<'a> BlockCtx<'a> {
                     } else if matches!(
                         inst.kind,
                         SelectedInstructionKind::PackedInterleaveRgBToRgba32
-                    ) && let Some(reg_key) = self.packed_keys.interleave_rg_b_to_rgba32_reg
+                    ) && let Some(reg_key) =
+                        self.packed_keys.interleave_rg_b_to_rgba32_reg
                         && inst.operands.len() == 3
                         && !matches!(
                             self.resolve_ptr(inst.operands[2].virtual_register),

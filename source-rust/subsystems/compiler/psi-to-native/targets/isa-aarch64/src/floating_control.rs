@@ -15,6 +15,14 @@ use crate::immediate_offset::{ADD_IMMEDIATE, append_page_steps};
 const SCRATCH_REGISTER: u32 = 9;
 pub(crate) const SAVE_ADDRESS_REGISTER: u8 = 16;
 const MRS_FPCR_X9: u32 = 0xd53b_4400 | SCRATCH_REGISTER;
+const MRS_FPCR_X16: u32 = 0xd53b_4400 | (SAVE_ADDRESS_REGISTER as u32);
+// eor x16, x16, x9 (no NZCV flags touched)
+const EOR_X16_X16_X9: u32 = 0xca00_0000
+    | (SCRATCH_REGISTER << 16)
+    | ((SAVE_ADDRESS_REGISTER as u32) << 5)
+    | (SAVE_ADDRESS_REGISTER as u32);
+// cbz x16, #8 (skip the following msr fpcr, x9 when FPCR is already unchanged)
+const CBZ_X16_SKIP_MSR: u32 = 0xb400_0040 | (SAVE_ADDRESS_REGISTER as u32);
 const MSR_FPCR_X9: u32 = 0xd51b_4400 | SCRATCH_REGISTER;
 const STR_X9: u32 = 0xf900_0000 | SCRATCH_REGISTER;
 const LDR_X9: u32 = 0xf940_0000 | SCRATCH_REGISTER;
@@ -27,6 +35,9 @@ pub fn encode_save_fpcr_to_sp_displacement(byte_offset: u32) -> Result<Vec<u8>, 
 
 pub fn encode_restore_fpcr_from_sp_displacement(byte_offset: u32) -> Result<Vec<u8>, Diagnostic> {
     let mut words = stack_access(LDR_X9, SCRATCH_REGISTER as u8, byte_offset)?;
+    words.push(MRS_FPCR_X16);
+    words.push(EOR_X16_X16_X9);
+    words.push(CBZ_X16_SKIP_MSR);
     words.push(MSR_FPCR_X9);
     Ok(words.into_iter().flat_map(u32::to_le_bytes).collect())
 }
@@ -65,7 +76,10 @@ mod tests {
         );
         assert_eq!(
             encode_restore_fpcr_from_sp_displacement(24).unwrap(),
-            [0xe9, 0x0f, 0x40, 0xf9, 0x09, 0x44, 0x1b, 0xd5]
+            [
+                0xe9, 0x0f, 0x40, 0xf9, 0x10, 0x44, 0x3b, 0xd5, 0x10, 0x02, 0x09, 0xca, 0x50, 0x00,
+                0x00, 0xb4, 0x09, 0x44, 0x1b, 0xd5
+            ]
         );
     }
 
@@ -88,7 +102,14 @@ mod tests {
         );
         assert_eq!(
             words(encode_restore_fpcr_from_sp_displacement(65_544).unwrap()),
-            [0x9140_43e9, 0xf940_0529, 0xd51b_4409]
+            [
+                0x9140_43e9,
+                0xf940_0529,
+                0xd53b_4410,
+                0xca09_0210,
+                0xb400_0050,
+                0xd51b_4409
+            ]
         );
         assert_eq!(
             encode_restore_fpcr_from_sp_displacement(u32::MAX - 7)

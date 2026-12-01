@@ -857,7 +857,7 @@ fn encoded_effects(
         | S::PackedSubF32x4Reg
         | S::PackedMulF32x4Reg => plain(vec![0, 1], vec![2]),
         S::PackedFmaF32x4Reg | S::PackedMulAddI32x4Reg => plain(vec![0, 1, 2], vec![3]),
-        | S::PackedAbsDiffI16x8Reg
+        S::PackedAbsDiffI16x8Reg
         | S::PackedMulI16x8Reg
         | S::PackedTblU8x16Reg
         | S::PackedBitOrU8x16Reg
@@ -903,7 +903,7 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
-        S::PackedYuv420Bt601Row16ToRgba | S::PackedYuv420Bt601Chroma32 => {
+        S::PackedYuv420Bt601Row16ToRgba => {
             let mut effects = memory(
                 vec![0, 1, 2],
                 vec![],
@@ -923,6 +923,23 @@ fn encoded_effects(
             }
             clobbers.sort_unstable();
             clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
+            effects
+        }
+        S::PackedYuv420Bt601Chroma32 => {
+            let mut effects = memory(
+                vec![0, 1, 2],
+                vec![],
+                MachineEncodedMemoryEffect::PackedBinary16BytesV1 {
+                    left_pointer_operand: 0,
+                    right_pointer_operand: 1,
+                    destination_pointer_operand: 2,
+                },
+            );
+            let mut clobbers = units("q0")?;
+            clobbers.extend(units("q1")?);
+            clobbers.extend(units("q2")?);
+            clobbers.extend(units("q3")?);
             effects.implicit_unit_clobbers = clobbers;
             effects
         }
@@ -953,8 +970,8 @@ fn encoded_effects(
             );
             let mut clobbers = Vec::new();
             for name in [
-                "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q4", "q5", "q6", "q7",
-                "q16", "q17", "q18", "q19", "q20",
+                "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q3", "q4", "q5", "q16",
+                "q17", "q18", "q19", "q20", "q21", "q22", "q23", "q24", "q25", "q26", "q27", "q28",
             ] {
                 clobbers.extend(units(name)?);
             }
@@ -974,8 +991,8 @@ fn encoded_effects(
             );
             let mut clobbers = Vec::new();
             for name in [
-                "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q3", "q4", "q5", "q6",
-                "q7", "q16", "q17", "q18", "q20", "q21", "q22", "q23", "q24", "q25",
+                "x14", "x15", "x16", "x17", "nzcv", "q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7",
+                "q16", "q17", "q18", "q20", "q21", "q22", "q23", "q24", "q25",
             ] {
                 clobbers.extend(units(name)?);
             }
@@ -1020,9 +1037,7 @@ fn encoded_effects(
             effects.implicit_unit_clobbers = units("q0")?;
             effects
         }
-        S::PackedWidenU8x8ToI16x8
-        | S::PackedLoadI16x4ZeroExtend
-        | S::PackedWidenI16x4ToI32x4 => {
+        S::PackedWidenU8x8ToI16x8 | S::PackedLoadI16x4ZeroExtend | S::PackedWidenI16x4ToI32x4 => {
             let mut effects = memory(
                 vec![0, 1],
                 vec![],
@@ -1157,7 +1172,7 @@ fn size(semantic: MachineSemanticKind) -> MachineSizeKnowledge {
         | MachineSemanticKind::PackedNarrowPairI16x8ToU8x16Saturating => {
             MachineSizeKnowledge::ExactBytes(20)
         }
-        MachineSemanticKind::PackedRgb24ToRgba64 => MachineSizeKnowledge::ExactBytes(152),
+        MachineSemanticKind::PackedRgb24ToRgba64 => MachineSizeKnowledge::ExactBytes(204),
         MachineSemanticKind::PackedRgbaToRgb24_64 => MachineSizeKnowledge::ExactBytes(144),
         MachineSemanticKind::PackedYuv420Bt601Row16ToRgba => MachineSizeKnowledge::ExactBytes(268),
         MachineSemanticKind::PackedYuv420Bt601Chroma32 => MachineSizeKnowledge::ExactBytes(32),
