@@ -34,7 +34,7 @@ invokes |console|::Console
     {
         let digit: i32 in |numeric_policy|::Wrapping = integer / divisor;
         let remaining: i32 in |numeric_policy|::Wrapping = integer % divisor;
-        |console|::Console::write_byte((digit + 48) as i32);
+        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> digits(remaining, divisor / 10) }
     }
     machine done() { }

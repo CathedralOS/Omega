@@ -16,7 +16,7 @@ public machine reconcile(model: @|model|::Chronology, result: @mutable |model|::
         }
     }
     machine decode(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping) {
-        let times: Candidate = Candidate { ticks: [(code / 100) as i32, (code / 10 % 10) as i32, (code % 10) as i32] };
+        let times: Candidate = Candidate { ticks: [(code / 100) as - |numeric_policy|::Wrapping, (code / 10 % 10) as - |numeric_policy|::Wrapping, (code % 10) as - |numeric_policy|::Wrapping] };
         transition { _ -> interval(model, result, code, @times, 0) }
     }
     machine interval(model: @|model|::Chronology, result: @mutable |model|::Reconciliation, code: i32 in |numeric_policy|::Wrapping,

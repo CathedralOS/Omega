@@ -134,7 +134,7 @@ crashes? Trap
     machine negative(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping) -> bool
     requires position >= 0 && position < 54
     {
-        protocol.fields[position] = (0 - protocol.accumulator) as i32;
+        protocol.fields[position] = (0 - protocol.accumulator) as - |numeric_policy|::Wrapping;
         transition { _ -> reset(protocol, final) }
     }
     machine positive(protocol: @mutable Protocol, final: bool, position: i32 in |numeric_policy|::Wrapping) -> bool
@@ -192,7 +192,7 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
         remainder: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping)
     requires divisor >= 1
     {
-        |console|::Console::write_byte((digit + 48) as i32);
+        |console|::Console::write_byte((digit + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> next(protocol, remainder, divisor, true) }
     }
     machine next(protocol: @mutable Protocol, value: i32 in |numeric_policy|::Wrapping,

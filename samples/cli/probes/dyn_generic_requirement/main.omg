@@ -31,7 +31,7 @@ data Main {
 }
 
 machine main(main: @mutable Main) {
-    main.hits = 0 as +Wrapping;
+    main.hits = 0 as + |numeric_policy|::Wrapping;
     main.item.value = 7;
     let half_code: ShapeCode<Item> = Primary::code::<16>;
     let full_code: ShapeCode<Item> = Primary::code::<32>;
@@ -41,8 +41,8 @@ machine main(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1 as +Wrapping; }
-    machine fail(main: @mutable Main) { main.hits = -1 as +Wrapping; }
+    machine pass(main: @mutable Main) { main.hits = 1 as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = -1 as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

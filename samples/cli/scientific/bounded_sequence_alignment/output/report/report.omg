@@ -9,7 +9,7 @@ use {omega}/language/core/numeric_policy/numeric_policy.omg;
 // The printed traces are the prefix whose length is the wrapping column count.
 machine trace_window<'row>(bytes: @'row [u8; 32], count: i32 in |numeric_policy|::Wrapping) -> @'row [u8]
 requires count >= 0 && count <= 32
-ensures result.length == count as u64
+ensures result.length == count as - |numeric_policy|::Wrapping as u64
 {
     @bytes[0..count]
 }

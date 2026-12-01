@@ -82,7 +82,7 @@ invokes |console|::Console
     }
     machine emit(value: i32 in |numeric_policy|::Saturating, divisor: i32 in |numeric_policy|::Saturating, character: i32 in |numeric_policy|::Saturating)
     requires divisor > 0 {
-        |console|::Console::write_byte((character + 48) as i32);
+        |console|::Console::write_byte((character + 48) as - |numeric_policy|::Saturating);
         transition { _ -> next(value % divisor, divisor, true) }
     }
     machine next(value: i32 in |numeric_policy|::Saturating, divisor: i32 in |numeric_policy|::Saturating, started: bool) {

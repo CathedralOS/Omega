@@ -29,7 +29,7 @@ machine fletcher(
 ) -> i32 {
     transition s.length > 0 {
         true -> fletcher(s[1..], (sum1 + s[0]) % 255, (sum2 + ((sum1 + s[0]) % 255)) % 255),
-        false -> ((sum2) as i32)
+        false -> (sum2 as - |numeric_policy|::Wrapping)
     }
 }
 
@@ -48,7 +48,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.adder.bytes[5] = 6 as + |numeric_policy|::Wrapping;
 
     let s: @[i32 in |numeric_policy|::Wrapping] = @main.adder.bytes[..];
-    let checksum: i32 = fletcher(s, 0, 0);
+    let checksum: i32 = fletcher(s, 0 as + |numeric_policy|::Wrapping, 0 as + |numeric_policy|::Wrapping);
     |console|::Console::write_line("result: the checksum high byte sum2, 56 for this data (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);

@@ -28,7 +28,7 @@ invokes |console|::Console
     requires count < 10
     {
         let mutable completed: Decimal = decimal;
-        completed.digits[count] = (value % 10 + 48) as i32;
+        completed.digits[count] = (value % 10 + 48) as - |numeric_policy|::Wrapping as i32;
         let remaining: i64 in |numeric_policy|::Wrapping = value / 10;
         transition remaining == 0 {
             true -> emit(completed, count + 1),

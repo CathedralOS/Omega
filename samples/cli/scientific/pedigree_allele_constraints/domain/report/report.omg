@@ -21,7 +21,7 @@ invokes |console|::Console
         }
     }
     machine emit_digit(value: i32 in |numeric_policy|::Wrapping, divisor: i32 in |numeric_policy|::Wrapping) {
-        |console|::Console::write_byte((48 + value / divisor) as i32);
+        |console|::Console::write_byte((48 + value / divisor) as - |numeric_policy|::Wrapping);
         transition divisor > 1 {
             true -> digit(value % divisor, divisor / 10),
             _ -> done()

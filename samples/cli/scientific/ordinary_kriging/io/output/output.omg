@@ -31,7 +31,7 @@ machine integer(value: i64 in |numeric_policy|::Wrapping) reaches |process_autho
         transition character != 0 || started || place == 1 { true -> write(value, place, character), false -> advance(value, place, false) }
     }
     machine write(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, character: i64 in |numeric_policy|::Wrapping) requires place > 0 {
-        |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((character + 48) as i64)); transition { _ -> advance(value, place, true) }
+        |console|::Console::write_byte(|numeric_conversion|::narrow_i64_to_i32_saturating((character + 48) as - |numeric_policy|::Wrapping)); transition { _ -> advance(value, place, true) }
     }
     machine advance(value: i64 in |numeric_policy|::Wrapping, place: i64 in |numeric_policy|::Wrapping, started: bool) requires place > 0 {
         transition place >= 10 { true -> digit(value % place, place / 10, started), false -> done() }

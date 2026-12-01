@@ -20,8 +20,6 @@ with touch points in [semantic roles and operators](../../spec/language/domains.
 [policy domains](../../spec/language/numeric_values.md#policy-domains),
 [operator declarations](../../spec/language/expressions.md#operator-declarations)
 and [contract-based repair](../../spec/language/dependent_values.md#contract-based-repair).
-Track implementation under `NAMED-DOMAIN-CASTS` in [TASKS.md](../../../TASKS.md).
-Delete this record when the implementation and acceptance are complete.
 
 ## Why
 

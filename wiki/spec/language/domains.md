@@ -560,8 +560,7 @@ tested value's declared type nor operator selection; a cast adds the domain.
 <a id="exact-coercion-and-erasure"></a>
 ## Domain casts
 
-Named decision: `named-domain-casts`, settled 2026-11-09. Compiler, library and
-source migration are tracked by `NAMED-DOMAIN-CASTS`. The
+Named decision: `named-domain-casts`, settled 2026-11-09. The
 [design record](../../drafts/designs/named_domain_casts.md) lists the questions
 left open.
 

@@ -29,9 +29,9 @@ machine read_x() -> i32 in |numeric_policy|::Trapping {
 machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let mutable point: Point;
-    point.x = 7;
-    point.y = 12;
-    let observed: i32 = read_x() as i32;
+    point.x = 7 as + |numeric_policy|::Trapping;
+    point.y = 12 as + |numeric_policy|::Trapping;
+    let observed: i32 = read_x() as - |numeric_policy|::Trapping;
     transition point.x == 7 && point.y == 12 && observed == 0 {
         true -> pass(main),
         _ -> fail(main)

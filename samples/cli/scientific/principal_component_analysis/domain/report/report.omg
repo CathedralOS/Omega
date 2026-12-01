@@ -18,7 +18,7 @@ invokes |console|::Console reaches |process_authority|::StandardOutput {
   |console|::Console::write("e");
   transition exponent < 0 { true -> negative_exponent(exponent), false -> positive_exponent(exponent) }
  }
- machine negative_exponent(exponent: i32 in |numeric_policy|::Wrapping) { |console|::Console::write("-"); unsigned(|numeric_conversion|::narrow_i32_to_u64_saturating((0 - exponent) as i32) as u64 + |numeric_policy|::Wrapping, 100, false); }
+ machine negative_exponent(exponent: i32 in |numeric_policy|::Wrapping) { |console|::Console::write("-"); unsigned(|numeric_conversion|::narrow_i32_to_u64_saturating((0 - exponent) as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping, 100, false); }
  machine positive_exponent(exponent: i32 in |numeric_policy|::Wrapping) { unsigned(|numeric_conversion|::narrow_i32_to_u64_saturating(exponent as - |numeric_policy|::Wrapping) as u64 + |numeric_policy|::Wrapping, 100, false); }
 }
 machine unsigned(value: u64 in |numeric_policy|::Wrapping, divisor: u64 in |numeric_policy|::Wrapping, decimal: bool)

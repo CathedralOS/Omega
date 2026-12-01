@@ -27,7 +27,7 @@ machine digits(value: i32) reaches |process_authority|::StandardOutput invokes |
     |console|::Console::write_byte(((magnitude / 1000) % 10 + 48) as i32);
     |console|::Console::write_byte(((magnitude / 100) % 10 + 48) as i32);
     |console|::Console::write_byte(((magnitude / 10) % 10 + 48) as i32);
-    |console|::Console::write_byte((magnitude % 10 + 48) as i32);
+    |console|::Console::write_byte((magnitude % 10 + 48) as - |numeric_policy|::Wrapping);
 }
 
 public machine micro(value: f64) reaches |process_authority|::StandardOutput invokes |console|::Console crashes? Trap {

@@ -40,7 +40,7 @@ machine cover(job: @mutable |model|::Job, layer: i32 in |numeric_policy|::Wrappi
     }
     machine write(job: @mutable |model|::Job, index: i32 in |numeric_policy|::Wrapping) -> bool {
         let previous: i32 in |numeric_policy|::Wrapping = job.covered[index] as i32 + |numeric_policy|::Wrapping;
-        job.covered[index] = (previous + 1) as i32;
+        job.covered[index] = (previous + 1) as - |numeric_policy|::Wrapping;
         true
     }
 }

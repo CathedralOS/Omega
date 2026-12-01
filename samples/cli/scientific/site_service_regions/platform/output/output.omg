@@ -40,7 +40,7 @@ invokes |console|::Console
     machine write_stored(value: i64 in |numeric_policy|::Saturating, output: @mutable Digits, digit: i64 in |numeric_policy|::Saturating, index: u64)
     requires index < 20 && digit >= 0 && digit <= 9
     {
-        output.bytes[index] = (digit + 48) as i32;
+        output.bytes[index] = (digit + 48) as - |numeric_policy|::Saturating as i32;
         output.count = index + 1;
         transition value / 10 == 0 {
             true -> emit_digits(output, output.count),

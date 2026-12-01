@@ -99,7 +99,7 @@ machine symbol(byte: u8) -> i32 in |numeric_policy|::Wrapping {
         byte == 95 -> 5, _ -> 6 }
 }
 machine digit(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
-    |console|::Console::write_byte((value + 48) as i32);
+    |console|::Console::write_byte((value + 48) as - |numeric_policy|::Wrapping);
 }
 machine syndromes(main: @mutable Main, frame: @|field|::Frame) reaches |process_authority|::StandardOutput {
     |console|::Console::write(" S "); digit(main, |field|::syndrome_first(frame)); digit(main, |field|::syndrome_second(frame));

@@ -31,7 +31,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     let mutable search: MazeSearch;
     let distance: i32 = distance(@mutable search);
     transition distance == 16 {
-        true -> blocks? render(main, @search, 0),
+        true -> blocks? render(main, @search, 0 as + |numeric_policy|::Wrapping),
         _ -> blocks? bad(main)
     }
 
@@ -81,9 +81,9 @@ machine distance(search: @mutable MazeSearch) -> i32 {
     search.column_offsets = [0, 0, 0 - 1, 1];
     search.distances[0] = 0;
     search.queue[0] = 0;
-    search.head = 0;
-    search.tail = 1;
-    search.count = 1;
+    search.head = 0 as + |numeric_policy|::Wrapping;
+    search.tail = 1 as + |numeric_policy|::Wrapping;
+    search.count = 1 as + |numeric_policy|::Wrapping;
     transition { _ -> dequeue(search) }
 
     machine dequeue(search: @mutable MazeSearch) -> i32 {
@@ -99,10 +99,10 @@ machine distance(search: @mutable MazeSearch) -> i32 {
         }
     }
     machine read_cell(search: @mutable MazeSearch) -> i32 {
-        let cell: i32 in |numeric_policy|::Wrapping = search.queue[search.head] as i32 + |numeric_policy|::Wrapping;
+        let cell: i32 in |numeric_policy|::Wrapping = search.queue[search.head as - |numeric_policy|::Wrapping] as + |numeric_policy|::Wrapping;
         search.head = search.head + 1;
         search.count = search.count - 1;
-        transition { _ -> direction(search, cell, 0) }
+        transition { _ -> direction(search, cell, 0 as + |numeric_policy|::Wrapping) }
     }
     machine direction(search: @mutable MazeSearch, cell: i32 in |numeric_policy|::Wrapping,
                     direction_index: i32 in |numeric_policy|::Wrapping) -> i32 {
@@ -113,8 +113,8 @@ machine distance(search: @mutable MazeSearch) -> i32 {
     }
     machine neighbour(search: @mutable MazeSearch, cell: i32 in |numeric_policy|::Wrapping,
                     direction_index: i32 in |numeric_policy|::Wrapping) -> i32 {
-        let row_offset: i32 in |numeric_policy|::Wrapping = search.row_offsets[direction_index] as i32 + |numeric_policy|::Wrapping;
-        let column_offset: i32 in |numeric_policy|::Wrapping = search.column_offsets[direction_index] as i32 + |numeric_policy|::Wrapping;
+        let row_offset: i32 in |numeric_policy|::Wrapping = search.row_offsets[direction_index as - |numeric_policy|::Wrapping] as + |numeric_policy|::Wrapping;
+        let column_offset: i32 in |numeric_policy|::Wrapping = search.column_offsets[direction_index as - |numeric_policy|::Wrapping] as + |numeric_policy|::Wrapping;
         let row: i32 in |numeric_policy|::Wrapping = cell / 5 + row_offset;
         let column: i32 in |numeric_policy|::Wrapping = cell % 5 + column_offset;
         transition row >= 0 && row < 5 && column >= 0 && column < 5 {
@@ -131,7 +131,7 @@ machine distance(search: @mutable MazeSearch) -> i32 {
     }
     machine wall(search: @mutable MazeSearch, cell: i32 in |numeric_policy|::Wrapping,
                direction_index: i32 in |numeric_policy|::Wrapping, neighbour_index: i32 in |numeric_policy|::Wrapping) -> i32 {
-        let blocked: i32 = search.walls[neighbour_index];
+        let blocked: i32 = search.walls[neighbour_index as - |numeric_policy|::Wrapping];
         transition blocked == 0 {
             true -> visited(search, cell, direction_index, neighbour_index),
             _ -> direction(search, cell, direction_index + 1)
@@ -139,7 +139,7 @@ machine distance(search: @mutable MazeSearch) -> i32 {
     }
     machine visited(search: @mutable MazeSearch, cell: i32 in |numeric_policy|::Wrapping,
                   direction_index: i32 in |numeric_policy|::Wrapping, neighbour_index: i32 in |numeric_policy|::Wrapping) -> i32 {
-        let distance: i32 = search.distances[neighbour_index];
+        let distance: i32 = search.distances[neighbour_index as - |numeric_policy|::Wrapping];
         transition distance < 0 {
             true -> check_visit(search, cell, direction_index, neighbour_index),
             _ -> direction(search, cell, direction_index + 1)
@@ -155,9 +155,9 @@ machine distance(search: @mutable MazeSearch) -> i32 {
     }
     machine visit(search: @mutable MazeSearch, cell: i32 in |numeric_policy|::Wrapping,
                 direction_index: i32 in |numeric_policy|::Wrapping, neighbour_index: i32 in |numeric_policy|::Wrapping) -> i32 {
-        let distance: i32 in |numeric_policy|::Wrapping = search.distances[cell] as i32 + |numeric_policy|::Wrapping;
-        search.distances[neighbour_index] = (distance + 1) as i32;
-        search.queue[search.tail] = neighbour_index as - |numeric_policy|::Wrapping;
+        let distance: i32 in |numeric_policy|::Wrapping = search.distances[cell as - |numeric_policy|::Wrapping] as + |numeric_policy|::Wrapping;
+        search.distances[neighbour_index as - |numeric_policy|::Wrapping] = (distance + 1) as - |numeric_policy|::Wrapping;
+        search.queue[search.tail as - |numeric_policy|::Wrapping] = neighbour_index as - |numeric_policy|::Wrapping;
         search.tail = search.tail + 1;
         search.count = search.count + 1;
         transition { _ -> direction(search, cell, direction_index + 1) }
@@ -167,7 +167,7 @@ machine distance(search: @mutable MazeSearch) -> i32 {
 machine render_row(search: @MazeSearch, line: @mutable [u8; 16] in Ascii,
                    row: i32 in |numeric_policy|::Wrapping) -> bool
 {
-    transition { _ -> column(search, line, row, 0) }
+    transition { _ -> column(search, line, row, 0 as + |numeric_policy|::Wrapping) }
 
     machine column(search: @MazeSearch, line: @mutable [u8; 16] in Ascii,
                  row: i32 in |numeric_policy|::Wrapping, column_index: i32 in |numeric_policy|::Wrapping) -> bool {
@@ -182,7 +182,7 @@ machine render_row(search: @MazeSearch, line: @mutable [u8; 16] in Ascii,
         let first: i32 in |numeric_policy|::Wrapping = column_index * 3;
         let second: i32 in |numeric_policy|::Wrapping = first + 1;
         transition cell_index >= 0 && cell_index < 25
-            && first >= 0 && first < line.length && second >= 0 && second < line.length {
+            && first >= 0 && (first as - |numeric_policy|::Wrapping) < line.length && second >= 0 && (second as - |numeric_policy|::Wrapping) < line.length {
             true -> read(search, line, row, column_index, cell_index, first, second),
             _ -> false
         }
@@ -191,7 +191,7 @@ machine render_row(search: @MazeSearch, line: @mutable [u8; 16] in Ascii,
                row: i32 in |numeric_policy|::Wrapping, column_index: i32 in |numeric_policy|::Wrapping,
                cell_index: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping,
                second: i32 in |numeric_policy|::Wrapping) -> bool {
-        let blocked: i32 = search.walls[cell_index];
+        let blocked: i32 = search.walls[cell_index as - |numeric_policy|::Wrapping];
         transition blocked == 1 {
             true -> wall(search, line, row, column_index, first, second),
             _ -> number(search, line, row, column_index, cell_index, first, second)
@@ -200,18 +200,18 @@ machine render_row(search: @MazeSearch, line: @mutable [u8; 16] in Ascii,
     machine wall(search: @MazeSearch, line: @mutable [u8; 16] in Ascii,
                row: i32 in |numeric_policy|::Wrapping, column_index: i32 in |numeric_policy|::Wrapping,
                first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping) -> bool {
-        line[first] = 35;
-        line[second] = 35;
+        line[first as - |numeric_policy|::Wrapping] = 35;
+        line[second as - |numeric_policy|::Wrapping] = 35;
         transition { _ -> column(search, line, row, column_index + 1) }
     }
     machine number(search: @MazeSearch, line: @mutable [u8; 16] in Ascii,
                  row: i32 in |numeric_policy|::Wrapping, column_index: i32 in |numeric_policy|::Wrapping,
                  cell_index: i32 in |numeric_policy|::Wrapping, first: i32 in |numeric_policy|::Wrapping,
                  second: i32 in |numeric_policy|::Wrapping) -> bool {
-        let distance: i32 in |numeric_policy|::Wrapping = search.distances[cell_index] as i32 + |numeric_policy|::Wrapping;
+        let distance: i32 in |numeric_policy|::Wrapping = search.distances[cell_index as - |numeric_policy|::Wrapping] as + |numeric_policy|::Wrapping;
         let tens: i32 in |numeric_policy|::Wrapping = distance / 10;
         let ones: i32 in |numeric_policy|::Wrapping = distance % 10;
-        let ones_byte: u8 = |numeric_conversion|::narrow_i32_to_u8_trapping((ones + 48) as i32);
+        let ones_byte: u8 = |numeric_conversion|::narrow_i32_to_u8_trapping((ones + 48) as - |numeric_policy|::Wrapping);
         transition tens > 0 {
             true -> tens_digit(search, line, row, column_index, first, second, tens, ones_byte),
             _ -> digits(search, line, row, column_index, first, second, 32, ones_byte)
@@ -221,7 +221,7 @@ machine render_row(search: @MazeSearch, line: @mutable [u8; 16] in Ascii,
                      row: i32 in |numeric_policy|::Wrapping, column_index: i32 in |numeric_policy|::Wrapping,
                      first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping,
                      tens: i32 in |numeric_policy|::Wrapping, ones_byte: u8) -> bool {
-        let tens_byte: u8 = |numeric_conversion|::narrow_i32_to_u8_trapping((tens + 48) as i32);
+        let tens_byte: u8 = |numeric_conversion|::narrow_i32_to_u8_trapping((tens + 48) as - |numeric_policy|::Wrapping);
         transition { _ -> digits(search, line, row, column_index, first, second, tens_byte, ones_byte) }
     }
     // Establish ASCII before either store so each write preserves the line's ASCII domain.
@@ -238,8 +238,8 @@ machine render_row(search: @MazeSearch, line: @mutable [u8; 16] in Ascii,
                        row: i32 in |numeric_policy|::Wrapping, column_index: i32 in |numeric_policy|::Wrapping,
                        first: i32 in |numeric_policy|::Wrapping, second: i32 in |numeric_policy|::Wrapping,
                        tens_byte: u8, ones_byte: u8) -> bool {
-        line[first] = tens_byte;
-        line[second] = ones_byte;
+        line[first as - |numeric_policy|::Wrapping] = tens_byte;
+        line[second as - |numeric_policy|::Wrapping] = ones_byte;
         transition { _ -> column(search, line, row, column_index + 1) }
     }
 }

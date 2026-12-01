@@ -25,7 +25,7 @@ data Main {
 }
 
 machine main(main: @mutable Main) {
-    main.hits = 0;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let one: |first|::Envelope<u64> = |first|::Envelope { value: 7 };
     let two: |second|::Envelope<u64> = |second|::Envelope { other: 9 };
     let flag: |first|::Envelope<bool> = |first|::Envelope { value: true };
@@ -34,8 +34,8 @@ machine main(main: @mutable Main) {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
-    machine fail(main: @mutable Main) { main.hits = -1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
+    machine fail(main: @mutable Main) { main.hits = (-1i32) as + |numeric_policy|::Wrapping; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.

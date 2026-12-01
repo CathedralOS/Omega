@@ -82,8 +82,8 @@ machine render(main: @mutable Main) reaches |process_authority|::StandardOutput 
     main.buffer[42] = 0;
     main.buffer[43] = 0;
 
-    main.i = 0;
-    main.phase = 0;
+    main.i = 0 as + |numeric_policy|::Wrapping;
+    main.phase = 0 as + |numeric_policy|::Wrapping;
     transition { _ -> blocks? fill(main) }
 
     machine fill(main: @mutable Main) blocks? {
@@ -93,7 +93,7 @@ machine render(main: @mutable Main) reaches |process_authority|::StandardOutput 
         main.phase = main.phase + 115343;
         main.top = main.phase / 65536;
         main.index = main.top % 32;
-        main.byte = match main.index {
+        main.byte = match main.index as - |numeric_policy|::Wrapping {
             0 -> 128,
             1 -> 148,
             2 -> 167,
@@ -127,7 +127,7 @@ machine render(main: @mutable Main) reaches |process_authority|::StandardOutput 
             30 -> 89,
             _ -> 108
         };
-        main.buffer[main.i + 44] = main.byte;
+        main.buffer[(main.i + 44) as - |numeric_policy|::Wrapping] = main.byte;
         main.i = main.i + 1;
         transition { _ -> blocks? fill(main) }
     }

@@ -58,7 +58,7 @@ invokes |console|::Console
 machine real(reader: @mutable |input|::Reader, value: f64) reaches |process_authority|::StandardOutput {
     let scaled: i64 in |numeric_policy|::Saturating = |float_operations|::I64::from_f64(value * 1000000000000.0 + 0.5);
     let amount: i64 in |numeric_policy|::Wrapping = scaled as - |numeric_policy|::Saturating + |numeric_policy|::Wrapping;
-    integer(reader, (amount / 1000000000000) as i64);
+    integer(reader, (amount / 1000000000000) as - |numeric_policy|::Wrapping);
     |console|::Console::write_byte(46);
     transition { _ -> fraction(reader, amount % 1000000000000, 100000000000) }
     machine fraction(reader: @mutable |input|::Reader, amount: i64 in |numeric_policy|::Wrapping, divisor: i64 in |numeric_policy|::Wrapping) {
@@ -74,7 +74,7 @@ machine real(reader: @mutable |input|::Reader, value: f64) reaches |process_auth
 public machine report(reader: @mutable |input|::Reader, group: i32 in |numeric_policy|::Wrapping, table: @|model|::Table) reaches |process_authority|::StandardOutput
 invokes |console|::Console
 {
-    |console|::Console::write("TABLE "); integer(reader, group as i64); |console|::Console::write_line("");
+    |console|::Console::write("TABLE "); integer(reader, group as - |numeric_policy|::Wrapping as i64); |console|::Console::write_line("");
     transition { _ -> row(reader, table, 0) }
     machine row(reader: @mutable |input|::Reader, table: @|model|::Table, index: i32 in |numeric_policy|::Wrapping) {
         transition index >= 0 && index < 32 && index < table.count {

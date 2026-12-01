@@ -270,7 +270,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write("event="); |report|::number(main.event);
         |console|::Console::write(" marginal_ppm="); |report|::number(main.marginal as - |numeric_policy|::Wrapping);
         |console|::Console::write(" repaired_ppm="); |report|::number(main.repaired as - |numeric_policy|::Wrapping);
-        |console|::Console::write(" reduction_ppm="); |report|::number((main.failure - main.repaired) as i32);
+        |console|::Console::write(" reduction_ppm="); |report|::number((main.failure - main.repaired) as - |numeric_policy|::Wrapping);
         |console|::Console::write(" forced_ppm="); |report|::number(main.forced as - |numeric_policy|::Wrapping);
         |console|::Console::write_line("");
         // Refresh the Exact cursor bound after service calls, directly on the

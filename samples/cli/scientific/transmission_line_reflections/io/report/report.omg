@@ -22,7 +22,7 @@ invokes |console|::Console
     requires divisor >= 1
     {
         let digit: i64 in |numeric_policy|::Saturating = (value / divisor) % 10;
-        |console|::Console::write_byte((digit as i32) + 48);
+        |console|::Console::write_byte((digit as - |numeric_policy|::Saturating as i32) + 48);
         transition divisor >= 10 {
             true -> digits(value, divisor / 10),
             false -> done()

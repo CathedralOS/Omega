@@ -50,7 +50,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         let start: f64 = main.protocol.fields[0] as f64;
         let stop: f64 = main.protocol.fields[1] as f64;
         let count: i32 in |numeric_policy|::Wrapping = main.protocol.fields[2] as i32 + |numeric_policy|::Wrapping;
-        let intervals: i32 = (count - 1) as i32;
+        let intervals: i32 = (count - 1) as - |numeric_policy|::Wrapping;
         let divisor: f64 = intervals as f64;
         main.source_start = start / 1000.0;
         let span: f64 = (stop - start) / 1000.0;

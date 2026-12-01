@@ -104,7 +104,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         |console|::Console::write_line("result: (3 + 4) * 5 = 35 at the bottom of the stack (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
         _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
-        |process_exit|::ProcessExit::exit_process(main.stack[0] as i32);
+        |process_exit|::ProcessExit::exit_process(main.stack[0] as - |numeric_policy|::Wrapping);
     }
     machine bad(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: a stack-pointer bounds guard tripped (exit 71)");

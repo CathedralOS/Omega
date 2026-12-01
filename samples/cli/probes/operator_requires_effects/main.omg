@@ -50,15 +50,15 @@ machine compare(value: i32 in Counted) -> bool {
 data Main { hits: i32 in |numeric_policy|::Wrapping; }
 
 machine main(main: @mutable Main) crashes? Trap {
-    main.hits = 0;
+    main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let flag: bool = compare(5);
     transition flag {
         true -> pass(main),
         _ -> fail(main)
     }
-    machine pass(main: @mutable Main) { main.hits = 1; }
+    machine pass(main: @mutable Main) { main.hits = (1i32) as + |numeric_policy|::Wrapping; }
     machine fail(main: @mutable Main) {
-        main.hits = -1;
+        main.hits = (-1i32) as + |numeric_policy|::Wrapping;
         crash Trap;
     }
 }

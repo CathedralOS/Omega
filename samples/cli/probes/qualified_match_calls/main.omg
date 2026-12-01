@@ -33,7 +33,7 @@ machine choose_plain(select_left: bool, left: i64, right: i64) -> i64 {
     relay(match select_left {
         true -> mark(left),
         false -> mark(right)
-    }) as i64
+    }) as -Coordinate<7>
 }
 
 data Main {
@@ -44,7 +44,7 @@ machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     let tagged: i64 in Coordinate<7> = choose(true, 40, 41);
     let plain: i64 = choose_plain(false, 40, 41);
-    transition tagged as i64 == 40 && plain == 41 {
+    transition (tagged as -Coordinate<7>) == 40 && plain == 41 {
         true -> pass(main),
         _ -> fail(main)
     }

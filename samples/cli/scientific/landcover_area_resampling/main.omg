@@ -14,9 +14,9 @@ data Main {
 }
 // Bounded decimal reporting uses byte output, preserving exact integer values.
 machine number(main: @mutable Main, value: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
-    |console|::Console::write_byte((value / 100 % 10 + 48) as i32);
-    |console|::Console::write_byte((value / 10 % 10 + 48) as i32);
-    |console|::Console::write_byte((value % 10 + 48) as i32);
+    |console|::Console::write_byte((value / 100 % 10 + 48) as - |numeric_policy|::Wrapping);
+    |console|::Console::write_byte((value / 10 % 10 + 48) as - |numeric_policy|::Wrapping);
+    |console|::Console::write_byte((value % 10 + 48) as - |numeric_policy|::Wrapping);
 }
 machine fraction(main: @mutable Main, numerator: i32 in |numeric_policy|::Wrapping, denominator: i32 in |numeric_policy|::Wrapping) reaches |process_authority|::StandardOutput {
     number(main, numerator); |console|::Console::write("/"); number(main, denominator); |console|::Console::write(" ");

@@ -43,7 +43,7 @@ machine exercise(main: @mutable Main) {
     main.hits = (0i32) as + |numeric_policy|::Wrapping;
     walk(3);
     let logged: i32 in Logged = walk(3);
-    transition (logged as i32) == 3 {
+    transition (logged as -Logged) == 3 {
         true -> pass(main),
         _ -> fail(main)
     }

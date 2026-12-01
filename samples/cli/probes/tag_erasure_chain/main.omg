@@ -27,7 +27,7 @@ machine choose(select_left: bool, left: i64, right: i64) -> i64 {
     relay(match select_left {
         true -> mark(left),
         false -> mark(right)
-    }) as i64
+    }) as -Coordinate<7>
 }
 
 data Main { hits: i32 in |numeric_policy|::Wrapping; }

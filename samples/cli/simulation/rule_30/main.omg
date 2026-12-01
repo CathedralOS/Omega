@@ -43,7 +43,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         transition main.i >= 0 && main.i < 31 { true -> blocks? render_cell(main), _ -> blocks? emit(main) }
     }
     machine render_cell(main: @mutable Main) blocks? {
-        main.b = (main.cells >> main.i) as u64;
+        main.b = (main.cells >> main.i) as - |numeric_policy|::Wrapping;
         transition main.b % 2 == 1 { true -> blocks? mark(main), _ -> blocks? blank(main) }
     }
     // Refine the standing owner bound to leave headroom for the increment.

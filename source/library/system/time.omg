@@ -354,8 +354,8 @@ public machine duration_divide(duration: @Duration, divisor: u32) -> DurationRes
     // is raised to 1 and the real zero case routes to the Overflow arm,
     // ignoring the harmlessly-computed values.
     let divisor_is_zero: bool = divisor == 0;
-    let safe_divisor_floor: u32 in |numeric_policy|::Saturating = ((divisor as +Saturating) - 1) + 1;
-    let safe_divisor_narrow: u32 = safe_divisor_floor as -Saturating;
+    let safe_divisor_floor: u32 in |numeric_policy|::Saturating = ((divisor as + |numeric_policy|::Saturating) - 1) + 1;
+    let safe_divisor_narrow: u32 = safe_divisor_floor as - |numeric_policy|::Saturating;
     let safe_divisor: u64 = |numeric|::widen_u32_to_u64(safe_divisor_narrow);
     let seconds_quotient: u64 = duration.seconds / safe_divisor;
     let seconds_remainder: u64 = duration.seconds % safe_divisor;
@@ -935,8 +935,8 @@ reaches
     let remainder: u64 = ticks % frequency;
     // A remainder this large means an absurd frequency; the product saturates
     // instead of wrapping, so the reading degrades without faulting.
-    let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as +Saturating) * 1000000000;
-    let scaled: u64 = scaled_saturated as -Saturating;
+    let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as + |numeric_policy|::Saturating) * 1000000000;
+    let scaled: u64 = scaled_saturated as - |numeric_policy|::Saturating;
     let subnanos_wide: u64 = scaled / frequency;
     // The remainder's initializer fact survives narrowing and establishes
     // Instant's normalization predicate; the quotient is already < 10^9.
@@ -960,8 +960,8 @@ reaches
     let offset: u64 = |time_host|::TimeHost::wall_clock_epoch_offset_seconds();
     let platform_seconds: u64 = raw / units;
     let remainder: u64 = raw % units;
-    let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as +Saturating) * 1000000000;
-    let scaled: u64 = scaled_saturated as -Saturating;
+    let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as + |numeric_policy|::Saturating) * 1000000000;
+    let scaled: u64 = scaled_saturated as - |numeric_policy|::Saturating;
     let subnanos_wide: u64 = scaled / units;
     let subsecond: u32 = (subnanos_wide % 1000000000) as u32;
     let is_after_epoch: bool = platform_seconds >= offset;
@@ -1001,8 +1001,8 @@ reaches
     let frequency: u64 = nonzero_clock_frequency(|time_host|::TimeHost::monotonic_ticks_per_second());
     let now_seconds: u64 = ticks / frequency;
     let remainder: u64 = ticks % frequency;
-    let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as +Saturating) * 1000000000;
-    let scaled: u64 = scaled_saturated as -Saturating;
+    let scaled_saturated: u64 in |numeric_policy|::Saturating = (remainder as + |numeric_policy|::Saturating) * 1000000000;
+    let scaled: u64 = scaled_saturated as - |numeric_policy|::Saturating;
     let subnanos_wide: u64 = scaled / frequency;
     let now_subsecond_wide: u64 =
         subnanos_wide % 1000000000;
@@ -1057,11 +1057,11 @@ reaches
 blocks?
 terminates?
 {
-    let seconds_scaled: u64 in |numeric_policy|::Saturating = (duration.seconds as +Saturating) * 1000;
+    let seconds_scaled: u64 in |numeric_policy|::Saturating = (duration.seconds as + |numeric_policy|::Saturating) * 1000;
     let subsecond_milliseconds: u32 = duration.subsecond_nanoseconds / 1000000;
     let total: u64 in |numeric_policy|::Saturating =
-        seconds_scaled + (|numeric|::widen_u32_to_u64(subsecond_milliseconds) as +Saturating);
-    let milliseconds: u32 = |numeric|::narrow_u64_to_u32_saturating(total as -Saturating);
+        seconds_scaled + (|numeric|::widen_u32_to_u64(subsecond_milliseconds) as + |numeric_policy|::Saturating);
+    let milliseconds: u32 = |numeric|::narrow_u64_to_u32_saturating(total as - |numeric_policy|::Saturating);
     blocks? |time_host|::TimeHost::sleep(milliseconds);
     milliseconds
 }

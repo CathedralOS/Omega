@@ -24,9 +24,9 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         |console|::Console::write_line("ERROR input"); |process_exit|::ProcessExit::exit_process(10);
     }
     machine configure(application: @mutable Application, metabolites: i64 in |numeric_policy|::Wrapping, reactions: i64 in |numeric_policy|::Wrapping, biomass: i64 in |numeric_policy|::Wrapping) blocks? {
-        application.solver.metabolites = |numeric_conversion|::narrow_i64_to_i32_wrapping((metabolites / 1000000000) as i64) as i32 + |numeric_policy|::Wrapping;
-        application.solver.reactions = |numeric_conversion|::narrow_i64_to_i32_wrapping((reactions / 1000000000) as i64) as i32 + |numeric_policy|::Wrapping;
-        application.solver.biomass = |numeric_conversion|::narrow_i64_to_i32_wrapping((biomass / 1000000000) as i64) as i32 + |numeric_policy|::Wrapping;
+        application.solver.metabolites = |numeric_conversion|::narrow_i64_to_i32_wrapping((metabolites / 1000000000) as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
+        application.solver.reactions = |numeric_conversion|::narrow_i64_to_i32_wrapping((reactions / 1000000000) as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
+        application.solver.biomass = |numeric_conversion|::narrow_i64_to_i32_wrapping((biomass / 1000000000) as - |numeric_policy|::Wrapping) as i32 + |numeric_policy|::Wrapping;
         transition { _ -> blocks? matrix_row(application, 0, 0) }
     }
     machine matrix_row(application: @mutable Application, row: i32 in |numeric_policy|::Wrapping, column: i32 in |numeric_policy|::Wrapping) blocks? {

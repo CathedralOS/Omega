@@ -50,6 +50,7 @@ use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use emit.omg as emit;
 use unwind_debug.omg as ud;
+use {omega}/language/core/numeric_policy/numeric_policy.omg;
 
 public const PE64_IMAGE_SIZE: u64 = 66560;
 
