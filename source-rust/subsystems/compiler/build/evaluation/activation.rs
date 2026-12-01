@@ -506,26 +506,6 @@ impl TerminalBuildHost {
         let artifact = self.produced.view();
         let program = TerminalProgram::retain(self.produced.retain_code())
             .map_err(|error| error.to_string())?;
-        let request_calls = self
-            .produced
-            .build_requests()
-            .calls_for(artifact)
-            .ok_or("Build requests lost their artifact custody")?;
-        let binding_calls = self
-            .produced
-            .build_bindings()
-            .calls_for(artifact)
-            .ok_or("Build bindings lost their artifact custody")?;
-        let query_calls = self
-            .produced
-            .build_bindings()
-            .queries_for(artifact)
-            .ok_or("Build queries lost their artifact custody")?;
-        let filesystem_calls = self
-            .produced
-            .build_filesystem()
-            .calls_for(artifact)
-            .ok_or("Build filesystem calls lost their artifact custody")?;
         let output = self.output.binding();
         let proof_override =
             default_proof_policy_override(&program, self.original.structural_type)?;
@@ -545,10 +525,7 @@ impl TerminalBuildHost {
                 ..Default::default()
             })
             .map_err(describe)?;
-        for boundary in instance.unbound_imports().collect::<Vec<_>>() {
-            if self.providers.awaited.binary_search(&boundary).is_ok() {
-                continue;
-            }
+        for &(boundary, binding) in &self.providers.host_bindings {
             let declaration = artifact
                 .module()
                 .interfaces
@@ -556,43 +533,34 @@ impl TerminalBuildHost {
                 .iter()
                 .find(|declaration| declaration.id == boundary)
                 .ok_or("Build import has no Terminal declaration")?;
-            if let Some(call) = request_calls
-                .iter()
-                .find(|call| call.site.boundary == boundary)
-            {
-                if call.action.configures_test_group() {
-                    instance.bind_import(boundary, self.bindings.adapter(declaration.into()))
-                } else {
+            match binding {
+                crate::admission::provider_execution::BuildHostBinding::Request => {
                     instance.bind_import(boundary, self.requests.adapter(declaration.into()))
                 }
-                .map_err(describe)?;
-            } else if binding_calls
-                .iter()
-                .any(|call| call.site.boundary == boundary)
-                || query_calls
-                    .iter()
-                    .any(|call| call.site.boundary == boundary)
-            {
-                instance
-                    .bind_import(boundary, self.bindings.adapter(declaration.into()))
-                    .map_err(describe)?;
-            } else if filesystem_calls
-                .iter()
-                .any(|call| call.site.boundary == boundary)
-            {
-                instance
-                    .bind_import(boundary, self.filesystem.adapter(declaration.into()))
-                    .map_err(describe)?;
-            } else {
-                let operation = artifact
-                    .module()
-                    .identities
-                    .text(declaration.identity)
-                    .ok_or("Build import has no callable identity")?;
-                return Err(format!(
-                    "Build import `{operation}` has no admitted host operation or installed provider"
-                ));
+                crate::admission::provider_execution::BuildHostBinding::Binding => {
+                    instance.bind_import(boundary, self.bindings.adapter(declaration.into()))
+                }
+                crate::admission::provider_execution::BuildHostBinding::Filesystem => {
+                    instance.bind_import(boundary, self.filesystem.adapter(declaration.into()))
+                }
             }
+            .map_err(describe)?;
+        }
+        for boundary in instance.unbound_imports() {
+            if self.providers.awaited.binary_search(&boundary).is_ok() {
+                continue;
+            }
+            let operation = artifact
+                .module()
+                .interfaces
+                .boundary_machines
+                .iter()
+                .find(|declaration| declaration.id == boundary)
+                .and_then(|declaration| artifact.module().identities.text(declaration.identity))
+                .ok_or("Build import has no callable identity")?;
+            return Err(format!(
+                "Build import `{operation}` has no admitted host operation or installed provider"
+            ));
         }
 
         Ok(instance)

@@ -84,8 +84,17 @@ impl AdmittedDatagram {
     }
 }
 
+/// Exact host adapter selected for one admitted Build boundary import before entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BuildHostBinding {
+    Request,
+    Binding,
+    Filesystem,
+}
+
 pub(crate) struct BuildProviderInstallation {
     pub(crate) imports: Vec<semantic_vocabulary::BoundaryMachineId>,
+    pub(crate) host_bindings: Vec<(semantic_vocabulary::BoundaryMachineId, BuildHostBinding)>,
     pub(crate) diagnostic_output_bytes: Option<u64>,
     pub(crate) network: Vec<AdmittedDatagram>,
     pub(crate) supplies: terminal_interpreter::TerminalRuntimeSupplies,
@@ -247,23 +256,46 @@ impl BuildProviderScope {
                 .any(|provider| provider.boundary == boundary)
                 || awaited.binary_search(&boundary).is_ok()
         };
-        let mut host_imports = requests
-            .iter()
-            .filter(|call| {
-                datagram_access(call.action).is_none()
-                    || !uses_selected_provider(call.site.boundary)
-            })
-            .map(|call| call.site.boundary)
-            .chain(bindings.iter().map(|call| call.site.boundary))
-            .chain(queries.iter().map(|call| call.site.boundary))
-            .chain(filesystem.iter().filter_map(|call| {
-                let boundary = call.site.boundary;
-                let optional = crate::host::filesystem::installed_operation(call.action);
-                (!optional || !uses_selected_provider(boundary)).then_some(boundary)
-            }))
-            .collect::<Vec<_>>();
-        host_imports.sort_unstable();
-        host_imports.dedup();
+        let mut candidate_bindings = std::collections::BTreeMap::new();
+        let mut record_host_binding =
+            |boundary: semantic_vocabulary::BoundaryMachineId, kind: BuildHostBinding| {
+                if let Some(existing) = candidate_bindings.insert(boundary, kind)
+                    && existing != kind
+                {
+                    let name = module
+                        .boundary_machine(boundary)
+                        .and_then(|declaration| module.identities.text(declaration.identity))
+                        .unwrap_or("<unknown boundary>");
+                    return Err(failure(format!(
+                        "Build import `{name}` matched conflicting host bindings before entry"
+                    )));
+                }
+                Ok(())
+            };
+        for call in requests.iter().filter(|call| {
+            datagram_access(call.action).is_none() || !uses_selected_provider(call.site.boundary)
+        }) {
+            let kind = if call.action.configures_test_group() {
+                BuildHostBinding::Binding
+            } else {
+                BuildHostBinding::Request
+            };
+            record_host_binding(call.site.boundary, kind)?;
+        }
+        for call in bindings.iter() {
+            record_host_binding(call.site.boundary, BuildHostBinding::Binding)?;
+        }
+        for call in queries.iter() {
+            record_host_binding(call.site.boundary, BuildHostBinding::Binding)?;
+        }
+        for call in filesystem.iter() {
+            let boundary = call.site.boundary;
+            let optional = crate::host::filesystem::installed_operation(call.action);
+            if !optional || !uses_selected_provider(boundary) {
+                record_host_binding(boundary, BuildHostBinding::Filesystem)?;
+            }
+        }
+        let host_imports: Vec<_> = candidate_bindings.keys().copied().collect();
 
         let (target_machines, target_layouts) =
             if module.layouts.target_layout_applications.is_empty()
@@ -402,8 +434,20 @@ impl BuildProviderScope {
         if !errors.is_empty() {
             return Err(errors);
         }
+        let host_bindings = demand
+            .imports
+            .iter()
+            .filter(|slot| awaited.binary_search(slot).is_err())
+            .map(|slot| {
+                let kind = candidate_bindings.get(slot).copied().ok_or_else(|| {
+                    failure("admitted Build import lost its exact host binding before entry")
+                })?;
+                Ok((*slot, kind))
+            })
+            .collect::<Result<Vec<_>, Vec<Diagnostic>>>()?;
         Ok(BuildProviderInstallation {
             imports: demand.imports,
+            host_bindings,
             network: live_calls,
             supplies,
             awaited,

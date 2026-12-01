@@ -749,47 +749,47 @@ fn successor_runtime_directories_are_narrowed_and_end_at_the_next_build() {
     let imports =
         "use {system}/filesystem.omg as files;\nuse {system}/filesystem_host.omg as paths;\n";
     let helpers = r#"
-machine failed() { crash Trap; }
+machine failed() crashes? Trap { crash Trap; }
 machine passed() {}
-machine expect(value: bool) { transition value { true -> passed(), false -> failed() } }
-machine expect_byte(result: |files|::IoResult, actual: u8, expected: u8) {
+machine expect(value: bool) crashes? Trap { transition value { true -> passed(), false -> failed() } }
+machine expect_byte(result: |files|::IoResult, actual: u8, expected: u8) crashes? Trap {
     transition result { |files|::IoResult::Ok { count } -> expect(count == 1u64 && actual == expected), _ -> failed() }
 }
-machine expect_denied(kind: |files|::ErrorKind) {
+machine expect_denied(kind: |files|::ErrorKind) crashes? Trap {
     transition kind { |files|::ErrorKind::PermissionDenied -> passed(), _ -> failed() }
 }
-machine expect_write_denied(result: |files|::UnitResult) {
+machine expect_write_denied(result: |files|::UnitResult) crashes? Trap {
     transition result { |files|::UnitResult::Error { kind } -> expect_denied(kind), _ -> failed() }
 }
-machine expect_write(result: |files|::UnitResult) {
+machine expect_write(result: |files|::UnitResult) crashes? Trap {
     transition result { |files|::UnitResult::Ok -> passed(), _ -> failed() }
 }
-machine expect_missing(result: |files|::IoResult) {
+machine expect_missing(result: |files|::IoResult) crashes? Trap {
     transition result { |files|::IoResult::Error { kind } -> expect_missing_kind(kind), _ -> failed() }
 }
-machine expect_missing_kind(kind: |files|::ErrorKind) {
+machine expect_missing_kind(kind: |files|::ErrorKind) crashes? Trap {
     transition kind { |files|::ErrorKind::NotFound -> passed(), _ -> failed() }
 }
 "#;
     let checks = r#"
     let mutable byte: [u8; 1] = [0u8];
-    let read: |files|::IoResult = block |files|::Filesystem::read_all("/sdk/input" as + |paths|::Path, @mutable byte[..], 1u64);
+    let read: |files|::IoResult = blocks? |files|::Filesystem::read_all("/sdk/input" as + |paths|::Path, @mutable byte[..], 1u64);
     expect_byte(read, byte[0], 82u8);
-    let sibling: |files|::IoResult = block |files|::Filesystem::read_all("/sdk/secret" as + |paths|::Path, @mutable byte[..], 1u64);
+    let sibling: |files|::IoResult = blocks? |files|::Filesystem::read_all("/sdk/secret" as + |paths|::Path, @mutable byte[..], 1u64);
     expect_missing(sibling);
-    let refused: |files|::UnitResult = block |files|::Filesystem::write_all("/sdk/input" as + |paths|::Path, "X");
+    let refused: |files|::UnitResult = blocks? |files|::Filesystem::write_all("/sdk/input" as + |paths|::Path, "X");
     expect_write_denied(refused);
-    let written: |files|::UnitResult = block |files|::Filesystem::write_all("/out/test" as + |paths|::Path, "W");
+    let written: |files|::UnitResult = blocks? |files|::Filesystem::write_all("/out/test" as + |paths|::Path, "W");
     expect_write(written);
-    let copied: |files|::IoResult = block |files|::Filesystem::read_all("/out/test" as + |paths|::Path, @mutable byte[..], 1u64);
+    let copied: |files|::IoResult = blocks? |files|::Filesystem::read_all("/out/test" as + |paths|::Path, @mutable byte[..], 1u64);
     expect_byte(copied, byte[0], 87u8);
-    let scratch: |files|::UnitResult = block |files|::Filesystem::write_all("stage2_scratch.txt" as + |paths|::Path, "S");
+    let scratch: |files|::UnitResult = blocks? |files|::Filesystem::write_all("stage2_scratch.txt" as + |paths|::Path, "S");
     expect_write(scratch);
 "#;
     let next_template = preparing
         .replace(
             "machine build(plan: @mutable BuildPlan) {",
-            "machine build(plan: @mutable BuildPlan) blocks crashes Trap {",
+            "machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {",
         )
         .replace(
             "    plan.product",
@@ -817,33 +817,33 @@ machine check_out(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let missing: |files|::IoResult = blocks? |files|::Filesystem::read_all("/out/test" as + |paths|::Path, @mutable bytes[..], 1u64);
     transition missing { |files|::IoResult::Error { kind } -> blocks? check_out_denied(plan, kind), _ -> failed() }
 }
-machine check_out_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks crashes Trap {
-    transition kind { |files|::ErrorKind::PermissionDenied -> block check_prior_scratch(plan), _ -> failed() }
+machine check_out_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap {
+    transition kind { |files|::ErrorKind::PermissionDenied -> blocks? check_prior_scratch(plan), _ -> failed() }
 }
-machine check_prior_scratch(plan: @mutable BuildPlan) blocks crashes Trap {
+machine check_prior_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let mutable bytes: [u8; 1] = [0u8];
-    let prior: |files|::IoResult = block |files|::Filesystem::read_all("stage2_scratch.txt" as + |paths|::Path, @mutable bytes[..], 1u64);
-    transition prior { |files|::IoResult::Error { kind } -> block check_prior_missing(plan, kind), _ -> failed() }
+    let prior: |files|::IoResult = blocks? |files|::Filesystem::read_all("stage2_scratch.txt" as + |paths|::Path, @mutable bytes[..], 1u64);
+    transition prior { |files|::IoResult::Error { kind } -> blocks? check_prior_missing(plan, kind), _ -> failed() }
 }
-machine check_prior_missing(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks crashes Trap {
-    transition kind { |files|::ErrorKind::NotFound -> block check_fresh_scratch(plan), _ -> failed() }
+machine check_prior_missing(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap {
+    transition kind { |files|::ErrorKind::NotFound -> blocks? check_fresh_scratch(plan), _ -> failed() }
 }
-machine check_fresh_scratch(plan: @mutable BuildPlan) blocks crashes Trap {
-    let written: |files|::UnitResult = block |files|::Filesystem::write_all("stage3_scratch.txt" as + |paths|::Path, "F");
-    transition written { |files|::UnitResult::Ok -> block read_fresh_scratch(plan), _ -> failed() }
+machine check_fresh_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap {
+    let written: |files|::UnitResult = blocks? |files|::Filesystem::write_all("stage3_scratch.txt" as + |paths|::Path, "F");
+    transition written { |files|::UnitResult::Ok -> blocks? read_fresh_scratch(plan), _ -> failed() }
 }
-machine read_fresh_scratch(plan: @mutable BuildPlan) blocks crashes Trap {
+machine read_fresh_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let mutable bytes: [u8; 1] = [0u8];
-    let read: |files|::IoResult = block |files|::Filesystem::read_all("stage3_scratch.txt" as + |paths|::Path, @mutable bytes[..], 1u64);
+    let read: |files|::IoResult = blocks? |files|::Filesystem::read_all("stage3_scratch.txt" as + |paths|::Path, @mutable bytes[..], 1u64);
     transition read { |files|::IoResult::Ok { count } -> check_fresh_byte(plan, count, bytes[0]), _ -> failed() }
 }
-machine check_fresh_byte(plan: @mutable BuildPlan, count: u64, byte: u8) crashes Trap {
+machine check_fresh_byte(plan: @mutable BuildPlan, count: u64, byte: u8) crashes? Trap {
     transition count == 1u64 && byte == 70u8 {
         true -> { plan.product = BuildProduct::Package { name: "checked_directories" }; },
         false -> failed()
     }
 }
-machine failed() crashes Trap { crash Trap; }"#)).unwrap();
+machine failed() crashes? Trap { crash Trap; }"#)).unwrap();
     let check = || {
         Command::new(env!("CARGO_BIN_EXE_omega"))
             .args([
@@ -944,21 +944,21 @@ machine build(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let read: |files|::IoResult = blocks? |files|::Filesystem::read_all("/team/private/key" as + |paths|::Path, @mutable byte[..], 1u64);
     transition read { |files|::IoResult::Ok { count } -> blocks? check_value(plan, count, byte[0]), _ -> failed() }
 }
-machine check_value(plan: @mutable BuildPlan, count: u64, value: u8) blocks? {
+machine check_value(plan: @mutable BuildPlan, count: u64, value: u8) blocks? crashes? Trap {
     transition count == 1u64 && value == 82u8 { true -> blocks? try_shadow(plan), false -> failed() }
 }
-machine try_shadow(plan: @mutable BuildPlan) blocks? {
+machine try_shadow(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let result: |files|::UnitResult = blocks? |files|::Filesystem::write_all("/team/private/key" as + |paths|::Path, "X");
     transition result { |files|::UnitResult::Error { kind } -> blocks? check_denied(plan, kind), _ -> failed() }
 }
-machine check_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? {
+machine check_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks? crashes? Trap {
     transition kind { |files|::ErrorKind::PermissionDenied -> blocks? try_writable(plan), _ -> failed() }
 }
-machine try_writable(plan: @mutable BuildPlan) blocks? {
+machine try_writable(plan: @mutable BuildPlan) blocks? crashes? Trap {
     let result: |files|::UnitResult = blocks? |files|::Filesystem::write_all("/team/result" as + |paths|::Path, "W");
     transition result { |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "forwarded" }; }, _ -> failed() }
 }
-machine failed() { crash Trap; }
+machine failed() crashes? Trap { crash Trap; }
 "#).unwrap();
     let check = || {
         Command::new(env!("CARGO_BIN_EXE_omega"))
@@ -992,4 +992,347 @@ machine failed() { crash Trap; }
             String::from_utf8_lossy(&result.stderr)
         );
     }
+}
+
+#[test]
+fn concurrent_children_read_same_path_from_different_views() {
+    use package_compilation::BuildSnapshotRequest;
+    use package_manager::project::{ProjectInput, RootBuildInputs, open_products};
+    use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMappings};
+    use std::sync::Barrier;
+    use target::TargetProfile;
+
+    let Some(host) = TargetProfile::host_if_supported() else {
+        return;
+    };
+    let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| support::repository_root().join("source/library"));
+    package_compilation::toolchain_library::configure(&library).unwrap();
+
+    let sandbox = TemporaryDirectory::create("concurrent-child-views", false).unwrap();
+    let root = sandbox.path();
+    let dir_a = root.join("dir_a");
+    let dir_b = root.join("dir_b");
+    let child = root.join("child");
+    let parent = root.join("parent");
+    fs::create_dir_all(&dir_a).unwrap();
+    fs::create_dir_all(&dir_b).unwrap();
+    fs::create_dir_all(&child).unwrap();
+    fs::create_dir_all(&parent).unwrap();
+    fs::write(dir_a.join("tag.txt"), b"A").unwrap();
+    fs::write(dir_b.join("tag.txt"), b"B").unwrap();
+
+    prepare_stock_filesystem(&child, &library.join("system"));
+    let child_stage1 = fs::read_to_string(child.join("build.omg")).unwrap();
+    fs::write(
+        child.join("build.omg"),
+        child_stage1.replace(
+            "    plan.product",
+            "    plan.directories = Build::forward_readonly(plan.directories, \"/view\", \"/view\");\n    plan.product",
+        ),
+    )
+    .unwrap();
+    fs::write(
+        child.join("configure.omg"),
+        r#"use {system}/filesystem.omg as files;
+use {system}/filesystem_host.omg as paths;
+machine build(plan: @mutable BuildPlan) blocks? {
+    let mutable byte: [u8; 1] = [0u8];
+    let loaded: |files|::IoResult = blocks? |files|::Filesystem::read_all(
+        "/view/tag.txt" as + |paths|::Path, @mutable byte[..], 1u64);
+    transition loaded {
+        |files|::IoResult::Ok { count } -> choose(plan, count, byte[0]),
+        |files|::IoResult::Error { kind } -> refused(plan, kind)
+    }
+    machine choose(plan: @mutable BuildPlan, count: u64, value: u8) {
+        transition count == 1u64 && value == 65u8 {
+            true -> view_a(plan),
+            false -> check_b(plan, count, value)
+        }
+    }
+    machine check_b(plan: @mutable BuildPlan, count: u64, value: u8) {
+        transition count == 1u64 && value == 66u8 {
+            true -> view_b(plan),
+            false -> unexpected(plan)
+        }
+    }
+    machine refused(plan: @mutable BuildPlan, kind: |files|::ErrorKind) {
+        transition kind {
+            |files|::ErrorKind::PermissionDenied -> denied(plan),
+            _ -> unexpected(plan)
+        }
+    }
+    machine view_a(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "view_a" }; }
+    machine view_b(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "view_b" }; }
+    machine denied(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "denied" }; }
+    machine unexpected(plan: @mutable BuildPlan) {
+        plan.product = BuildProduct::InterpretedBuild { entry: "unexpected-view-byte.omg" };
+    }
+}"#,
+    )
+    .unwrap();
+    fs::write(
+        parent.join("build.omg"),
+        r#"use {omega}/build/dependency.omg;
+machine build(plan: @mutable BuildPlan) {
+    let opts: DependencyOptions = |dependency|::remap_directory(plan, DependencyOptions {}, "/input", "/view");
+    _ = Build::dependency(plan, Source::Path { location: "../child" }, opts);
+    plan.product = BuildProduct::Package { name: "parent" };
+}"#,
+    )
+    .unwrap();
+
+    let run_parent = |grant_dir: &std::path::Path, out_dir: &std::path::Path| -> String {
+        let mut dirs = DirectoryMappings::default();
+        dirs.grant(grant_dir, "/input", DirectoryAccess::ReadOnly)
+            .unwrap();
+        let products = open_products(
+            ProjectInput::Staged(&parent.join("build.omg")),
+            &[host],
+            true,
+            false,
+            out_dir,
+            RootBuildInputs {
+                snapshot: Some(BuildSnapshotRequest::for_activation(false).with_directories(dirs)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        let inputs = products.select(host).unwrap().package_inputs().unwrap();
+        let names: Vec<_> = inputs
+            .dependency_build_handoffs()
+            .map(|row| inputs.package_name(row.package()).unwrap().to_owned())
+            .collect();
+        assert_eq!(names.len(), 1, "expected one child handoff, got {names:?}");
+        names.into_iter().next().unwrap()
+    };
+
+    for round in 0..3 {
+        let barrier = Barrier::new(2);
+        let out_a = root.join(format!("out-a-{round}"));
+        let out_b = root.join(format!("out-b-{round}"));
+        let (seen_a, seen_b) = std::thread::scope(|scope| {
+            let left = scope.spawn(|| {
+                barrier.wait();
+                run_parent(&dir_a, &out_a)
+            });
+            let right = scope.spawn(|| {
+                barrier.wait();
+                run_parent(&dir_b, &out_b)
+            });
+            (left.join().unwrap(), right.join().unwrap())
+        });
+        assert_eq!(
+            seen_a, "view_a",
+            "round {round}: child A must observe only dir_a"
+        );
+        assert_eq!(
+            seen_b, "view_b",
+            "round {round}: child B must observe only dir_b"
+        );
+    }
+
+    // Negative control: running child directly without a /view grant cannot forward /view.
+    let ungranted = open_products(
+        ProjectInput::Staged(&child.join("build.omg")),
+        &[host],
+        true,
+        false,
+        &root.join("out-ungranted"),
+        RootBuildInputs {
+            snapshot: Some(BuildSnapshotRequest::for_activation(false)),
+            ..Default::default()
+        },
+    )
+    .err()
+    .expect("ungranted child must not see either concurrent view");
+    let ungranted_report = ungranted
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        ungranted_report.contains("cannot forward directory"),
+        "{ungranted_report}"
+    );
+}
+
+#[test]
+fn missing_host_binding_rejects_before_first_observable_write() {
+    use build_declarations::{BuildDependencySource, ProjectName};
+    use package_compilation::BuildSnapshotRequest;
+    use package_manager::project::{
+        BuildLibraryRequest, DiagnosticSinkGrant, ProjectInput, RootBuildInputs, open_products,
+    };
+    use platform_custody::directory_mappings::{DirectoryAccess, DirectoryMappings};
+    use semantic_vocabulary::dependency_reach::DependencyReach;
+    use target::TargetProfile;
+
+    let Some(host) = TargetProfile::host_if_supported() else {
+        return;
+    };
+    let library = std::env::var_os("OMEGA_LIBRARY_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| support::repository_root().join("source/library"));
+    package_compilation::toolchain_library::configure(&library).unwrap();
+
+    let system = BuildLibraryRequest {
+        alias: ProjectName::parse("system").unwrap(),
+        source: BuildDependencySource::Path(library.join("system").to_str().unwrap().to_owned()),
+        max_reach: DependencyReach::from_checked_services(
+            [
+                "FilesystemContentRead",
+                "FilesystemContentWrite",
+                "FilesystemMetadataMutation",
+                "FilesystemNamespaceMutation",
+            ]
+            .map(|name| {
+                format!(
+                    r"trait-application(declaration(nominal\(toolchain-owner\,path\({name}\)\)),arguments(),lifetimes())"
+                )
+            }),
+        ),
+    };
+
+    let sandbox = TemporaryDirectory::create("missing-binding-before-write", false).unwrap();
+    let root = sandbox.path();
+    let pkg = root.join("pkg");
+    let unbound_lib = root.join("unbound_lib");
+    let out_dir = root.join("host_out");
+    fs::create_dir_all(&pkg).unwrap();
+    fs::create_dir_all(&unbound_lib).unwrap();
+    fs::create_dir_all(&out_dir).unwrap();
+    fs::write(
+        unbound_lib.join("build.omg"),
+        r#"machine build(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "unbound_lib" }; }"#,
+    )
+    .unwrap();
+    fs::write(
+        unbound_lib.join("api.omg"),
+        r#"public boundary trait Unbound {
+    machine ping() reaches none;
+}"#,
+    )
+    .unwrap();
+    let unbound_lib_req = BuildLibraryRequest {
+        alias: ProjectName::parse("unbound").unwrap(),
+        source: BuildDependencySource::Path(unbound_lib.to_str().unwrap().to_owned()),
+        max_reach: Default::default(),
+    };
+    let libraries = [system, unbound_lib_req];
+    let probe = out_dir.join("probe.txt");
+
+    let run = |source: &str, diagnostic_sink: DiagnosticSinkGrant, session_name: &str| {
+        fs::write(pkg.join("build.omg"), source).unwrap();
+        let mut dirs = DirectoryMappings::default();
+        dirs.grant(&out_dir, "/out", DirectoryAccess::ReadWrite)
+            .unwrap();
+        open_products(
+            ProjectInput::WithBuildLibraries {
+                file: &pkg.join("build.omg"),
+                libraries: &libraries,
+            },
+            &[host],
+            true,
+            false,
+            &root.join(session_name),
+            RootBuildInputs {
+                snapshot: Some(BuildSnapshotRequest::for_activation(true).with_directories(dirs)),
+                diagnostic_sink,
+                ..Default::default()
+            },
+        )
+    };
+
+    // Case 1: SandboxOutput::write after an observable write.
+    let sandbox_source = r#"use {system}/filesystem.omg as files;
+use {system}/filesystem_host.omg as paths;
+use {omega}/language/core/sandbox/streams.omg as sandbox;
+machine build(plan: @mutable BuildPlan) blocks? {
+    _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
+    |sandbox|::SandboxOutput::write("hello");
+    plan.product = BuildProduct::Package { name: "probe" };
+}"#;
+    let withheld = run(
+        sandbox_source,
+        DiagnosticSinkGrant::Withheld,
+        "out-withheld",
+    )
+    .err()
+    .expect("withheld diagnostic sink must reject before entry");
+    let withheld_report = withheld
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        withheld_report.contains("before entry")
+            && withheld_report.contains("StandardOutput diagnostic sink"),
+        "{withheld_report}"
+    );
+    assert!(
+        !probe.exists(),
+        "missing SandboxOutput host binding must reject before the first observable write"
+    );
+
+    // Positive twin: supplying the diagnostic sink enters and performs the write.
+    run(sandbox_source, DiagnosticSinkGrant::Bounded(64), "out-ok")
+        .expect("installed SandboxOutput host binding must succeed");
+    assert_eq!(fs::read(&probe).unwrap(), b"W");
+    fs::remove_file(&probe).unwrap();
+
+    // Case 2: Unmapped boundary trait after an observable write.
+    let unbound_source = r#"use {system}/filesystem.omg as files;
+use {system}/filesystem_host.omg as paths;
+use {unbound}/api.omg as api;
+machine build(plan: @mutable BuildPlan) blocks? {
+    _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
+    |api|::Unbound::ping();
+    plan.product = BuildProduct::Package { name: "probe" };
+}"#;
+    let unbound = run(unbound_source, DiagnosticSinkGrant::Default, "out-unbound")
+        .err()
+        .expect("unmapped boundary trait must reject before entry");
+    let unbound_report = unbound
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        unbound_report
+            .contains("before entry; no interpreter provider or host binding was supplied"),
+        "{unbound_report}"
+    );
+    assert!(
+        !probe.exists(),
+        "missing provider/host binding must reject before the first observable write"
+    );
+
+    // Case 3: omega::build ProgramLaunch binding without a ProgramLaunch grant.
+    let program_source = r#"use {system}/filesystem.omg as files;
+use {system}/filesystem_host.omg as paths;
+use {omega}/build/program.omg as program;
+machine build(plan: @mutable BuildPlan) blocks? {
+    _ = blocks? |files|::Filesystem::write_all("/out/probe.txt" as + |paths|::Path, "W");
+    let args: [@[u8]; 0] = [];
+    _ = blocks? |program|::launch_program("/bin/tool", @args[..]);
+    plan.product = BuildProduct::Package { name: "probe" };
+}"#;
+    let program_err = run(program_source, DiagnosticSinkGrant::Default, "out-program")
+        .err()
+        .expect("missing ProgramLaunch ceiling must reject before entry");
+    let program_report = program_err
+        .iter()
+        .map(|d| d.message.as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        program_report.contains("lacks the ProgramLaunch ceiling"),
+        "{program_report}"
+    );
+    assert!(
+        !probe.exists(),
+        "missing ProgramLaunch host binding must reject before the first observable write"
+    );
 }
