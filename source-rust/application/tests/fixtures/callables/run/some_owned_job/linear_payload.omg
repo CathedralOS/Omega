@@ -37,5 +37,5 @@ machine main() crashes? Trap {
     let answer: bool = storage == 17 && provider == 173;
     transition answer { true -> good(), false -> bad() }
     machine good() {}
-    machine bad() { crash Trap; }
+    machine bad() crashes Trap { crash Trap; }
 }
