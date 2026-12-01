@@ -2,8 +2,16 @@
 
 The hosted construction application (`source/application/construction/`) reads a
 closed set of Omega sources from stdin, validates package ownership, dependency
-edges, exact package-relative paths, and authored Build source selections before
-any effects.
+edges, exact package-relative paths, authored Build source selections, and
+`alpha_bootstrap` Console/ProcessExit provider admission before any effects,
+then compiles the entry unit into a deterministic executable Alpha bytecode
+tape written to stdout.
+
+`build.omg` binds `entry_start` to all five hosted targets (`linux_x86_64`,
+`linux_arm64`, `macos_arm64`, `windows_x86_64`, `windows_arm64`) as well as
+`alpha_bootstrap::ProgramEntry`, and connects the bundled `system` package with
+`StandardInput`, `StandardOutput`, and `ProcessExit` (selecting `AlphaConsole`
+and `NativeProcessExit` on `alpha_bootstrap`).
 
 The [public request application](../ocreq) handles the sealed OCREQ V1 wire
 contract.
@@ -48,22 +56,31 @@ and one selection per requester before any output or compilation effects:
   nested `sub/build.omg`, a fallback when a local `build.omg` exists, or a
   fallback from a non-core or non-unique core package — exits `253` with zero
   stdout bytes.
-- A valid Build inventory exits `246` with zero stdout bytes pending Build
-  execution and lowering.
-- A packet whose `buffer_length` exceeds the 64 KiB staging capacity exits `252`
-  with zero stdout bytes.
+- An entry using `ProcessExit`, `StandardInput`, or `StandardOutput` without
+  the corresponding `alpha_bootstrap::ProgramEntry` binding, service grant, and
+  `AlphaConsole`/`NativeProcessExit` provider selection exits `247` with zero
+  stdout bytes.
+- A valid closed source set compiles the entry unit to a deterministic Alpha
+  bytecode tape written to stdout and exits `0`.
+- A packet whose `buffer_length` exceeds the 128 KiB staging capacity exits
+  `252` with zero stdout bytes.
 
 ## Construct the actual compiler
 
 The current limits are 64 packages, 256 direct dependencies, 512 Product units,
-512 Build files, a 64 KiB shared byte buffer, and 256 bytes per package name or
-alias.
+512 Build files, a 128 KiB shared byte buffer, a 256 KiB Alpha tape buffer, and
+256 bytes per package name or alias.
 
-Run the positive and negative native/Psi conformance suite on a built binary:
+Build the native construction binary and run both the authored-Build native/Psi
+conformance suite and the `alpha_bootstrap` provider + Gen1 → Gen2 → Gen3
+self-rebuild and repeat-output suite:
 
 ```sh
 ./target/debug/omega --build-dir target/construction-bin source/application/construction/build.omg < /dev/null
 python3 source/application/construction/tests/authored_build_sources.py \
+  --omega ./target/debug/omega \
+  --binary target/construction-bin/omega-program
+python3 source/application/construction/tests/alpha_self_rebuild.py \
   --omega ./target/debug/omega \
   --binary target/construction-bin/omega-program
 ```

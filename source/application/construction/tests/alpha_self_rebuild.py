@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Verify alpha_bootstrap Console/ProcessExit provider admission, Alpha tape
+execution, Gen1 -> Gen2 -> Gen3 self-rebuild, and bit-for-bit repeat-output
+identity for the Omega construction application."""
+from __future__ import annotations
+
+import argparse
+import csv
+import hashlib
+import runpy
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import authored_build_sources as abs_mod  # noqa: E402
+
+sys.path.insert(0, str(ROOT / "tests/bootstrap"))
+import compiled  # noqa: E402
+
+alpha_observe = runpy.run_path(
+    str(ROOT / "tests/bootstrap/interpreted/alpha/reference/alpha_ref.py")
+)["observe"]
+
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def run_alpha_native(tape: bytes, stdin: bytes = b"") -> tuple[int, bytes]:
+    with tempfile.TemporaryDirectory(prefix="omega-alpha-run-") as td:
+        td_path = Path(td)
+        tape_path = td_path / "prog.tape"
+        exe_path = td_path / "prog"
+        tape_path.write_bytes(tape)
+        compiled.stamp(tape_path, exe_path)
+        proc = subprocess.run([str(exe_path)], input=stdin, capture_output=True)
+        assert proc.stderr == b"", f"Alpha seed wrote stderr: {proc.stderr!r}"
+        return proc.returncode, proc.stdout
+
+
+def verify_alpha_providers_native_and_psi(
+    omega: Path, binary: Path, project_build: Path
+) -> None:
+    good_build = b"""
+use main.omg as app;
+use {omega}/build/dependency.omg;
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+
+machine build(builder: @mutable BuildPlan) {
+    Build::bind(builder, alpha_bootstrap::ProgramEntry, |app|::entry_start);
+    let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
+    let streams: [BoundaryServiceReference; 3] = [
+        Build::service::<|process_authority|::StandardInput>(builder),
+        Build::service::<|process_authority|::StandardOutput>(builder),
+        Build::service::<|process_exit|::ProcessExit>(builder)
+    ];
+    _ = |dependency|::add(builder, system, @streams[..]);
+}
+"""
+    io_src = b"""
+use {omega}/language/core/process_authority.omg;
+use {omega}/language/core/process_exit.omg;
+use {system}/console.omg;
+
+machine entry_start()
+reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
+blocks?
+{
+    let b: |console|::ByteRead = blocks? |console|::Console::read_byte();
+    transition b {
+        |console|::ByteRead::Byte { value } -> write_and_exit(value),
+        _ -> |process_exit|::ProcessExit::exit_process(99)
+    }
+}
+
+machine write_and_exit(v: i32)
+reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput
+{
+    |console|::Console::write_byte(v);
+    |process_exit|::ProcessExit::exit_process(7);
+}
+"""
+    cases: dict[str, tuple[bytes, int]] = {
+        "alpha_io_connected": (
+            abs_mod.encode_packet(
+                [("app", 0)],
+                [],
+                [(0, "main.omg", io_src)],
+                0,
+                "entry_start",
+                build_sources=[(0, "build.omg", good_build)],
+                build_entries=[(0, 0)],
+            ),
+            0,
+        ),
+        "reject_missing_alpha_entry": (
+            abs_mod.encode_packet(
+                [("app", 0)],
+                [],
+                [(0, "main.omg", io_src)],
+                0,
+                "entry_start",
+                build_sources=[
+                    (0, "build.omg", good_build.replace(b"alpha_bootstrap::ProgramEntry", b"linux_x86_64::ProgramEntry"))
+                ],
+                build_entries=[(0, 0)],
+            ),
+            247,
+        ),
+        "reject_missing_exit_service": (
+            abs_mod.encode_packet(
+                [("app", 0)],
+                [],
+                [(0, "main.omg", io_src)],
+                0,
+                "entry_start",
+                build_sources=[(0, "build.omg", good_build.replace(b"ProcessExit", b"OtherService"))],
+                build_entries=[(0, 0)],
+            ),
+            247,
+        ),
+        "reject_missing_stdin_service": (
+            abs_mod.encode_packet(
+                [("app", 0)],
+                [],
+                [(0, "main.omg", io_src)],
+                0,
+                "entry_start",
+                build_sources=[(0, "build.omg", good_build.replace(b"StandardInput", b"OtherService"))],
+                build_entries=[(0, 0)],
+            ),
+            247,
+        ),
+        "reject_missing_stdout_service": (
+            abs_mod.encode_packet(
+                [("app", 0)],
+                [],
+                [(0, "main.omg", io_src)],
+                0,
+                "entry_start",
+                build_sources=[(0, "build.omg", good_build.replace(b"StandardOutput", b"OtherService"))],
+                build_entries=[(0, 0)],
+            ),
+            247,
+        ),
+        "reject_missing_system_provider": (
+            abs_mod.encode_packet(
+                [("app", 0)],
+                [],
+                [(0, "main.omg", io_src)],
+                0,
+                "entry_start",
+                build_sources=[(0, "build.omg", good_build.replace(b'"system"', b'"other"'))],
+                build_entries=[(0, 0)],
+            ),
+            247,
+        ),
+    }
+    expected = {name: status for name, (_, status) in cases.items()}
+
+    with tempfile.TemporaryDirectory(prefix="omega-alpha-providers-") as td:
+        td_path = Path(td)
+        inputs_dir = td_path / "inputs"
+        outputs_dir = td_path / "psi-outputs"
+        inputs_dir.mkdir()
+        for name, (packet, _) in cases.items():
+            (inputs_dir / f"{name}.stdin").write_bytes(packet)
+
+        psi_stdout, psi_stderr = abs_mod.run_psi_batch(
+            omega, project_build, inputs_dir, outputs_dir, expected
+        )
+
+        for name, (packet, status) in cases.items():
+            native = subprocess.run([str(binary)], input=packet, capture_output=True)
+            assert native.returncode == status, (
+                f"{name}: expected exit {status}, got {native.returncode}"
+            )
+            assert native.stdout == psi_stdout[name], f"{name}: native/Psi stdout mismatch"
+            assert native.stderr == psi_stderr[name], f"{name}: native/Psi stderr mismatch"
+            if status == 0:
+                tape = native.stdout
+                # Execute emitted Alpha tape on both alpha_ref.py and native Alpha seed.
+                for stdin_bytes, exp_code, exp_out in [(b"Z", 7, b"Z"), (b"", 99, b"")]:
+                    ref_code, ref_out = alpha_observe(tape, stdin_bytes)
+                    assert (ref_code & 0xFF) == exp_code and ref_out == exp_out
+                    nat_code, nat_out = run_alpha_native(tape, stdin_bytes)
+                    assert nat_code == exp_code and nat_out == exp_out
+
+    print(
+        f"PASS: all {len(cases)} alpha_bootstrap provider/domain cases matched across native, Psi, alpha_ref, and host Alpha seed"
+    )
+
+
+def verify_self_rebuild_and_repeat_outputs(binary: Path) -> None:
+    construction_dir = ROOT / "source/application/construction"
+    src = (construction_dir / "alpha_compiler.omg").read_bytes()
+    build_src = (construction_dir / "build.omg").read_bytes()
+    packet = abs_mod.encode_packet(
+        packages=[("omega_construction", 0)],
+        edges=[],
+        units=[(0, "alpha_compiler.omg", src)],
+        entry_unit=0,
+        entry_name="alpha_entry",
+        build_sources=[(0, "build.omg", build_src)],
+        build_entries=[(0, 0)],
+    )
+
+    # Generation 1: hosted native construction binary compiles alpha_compiler.omg -> gen1.tape
+    r1 = subprocess.run([str(binary)], input=packet, capture_output=True)
+    assert r1.returncode == 0 and len(r1.stdout) > 0 and r1.stderr == b"", (
+        f"Gen1 failed: exit={r1.returncode}, out={len(r1.stdout)}B"
+    )
+    gen1_tape = r1.stdout
+    r1_repeat = subprocess.run([str(binary)], input=packet, capture_output=True)
+    assert r1_repeat.returncode == 0 and r1_repeat.stdout == gen1_tape, (
+        "Gen1 repeat output differed on identical input"
+    )
+
+    with tempfile.TemporaryDirectory(prefix="omega-self-rebuild-") as td:
+        td_path = Path(td)
+        gen1_path = td_path / "gen1.tape"
+        gen1_exe = td_path / "gen1"
+        gen1_path.write_bytes(gen1_tape)
+        compiled.stamp(gen1_path, gen1_exe)
+
+        # Generation 2: gen1 Alpha compiler rebuilds alpha_compiler.omg -> gen2.tape
+        r2 = subprocess.run([str(gen1_exe)], input=packet, capture_output=True)
+        assert r2.returncode == 0 and len(r2.stdout) > 0 and r2.stderr == b"", (
+            f"Gen2 failed: exit={r2.returncode}, out={len(r2.stdout)}B"
+        )
+        gen2_tape = r2.stdout
+        r2_repeat = subprocess.run([str(gen1_exe)], input=packet, capture_output=True)
+        assert r2_repeat.returncode == 0 and r2_repeat.stdout == gen2_tape, (
+            "Gen2 repeat output differed on identical input"
+        )
+
+        # Generation 3: gen2 Alpha compiler rebuilds alpha_compiler.omg -> gen3.tape
+        gen2_path = td_path / "gen2.tape"
+        gen2_exe = td_path / "gen2"
+        gen2_path.write_bytes(gen2_tape)
+        compiled.stamp(gen2_path, gen2_exe)
+        r3 = subprocess.run([str(gen2_exe)], input=packet, capture_output=True)
+        assert r3.returncode == 0 and r3.stderr == b"", f"Gen3 failed: exit={r3.returncode}"
+        gen3_tape = r3.stdout
+
+        assert gen1_tape == gen2_tape == gen3_tape, (
+            f"Self-rebuild mismatch: gen1={len(gen1_tape)}B, gen2={len(gen2_tape)}B, gen3={len(gen3_tape)}B"
+        )
+
+        # Exercise gen2 Alpha compiler on fresh positive and negative Omega programs.
+        for val, expr in [(42, b"42"), (43, b"17 + 26")]:
+            prog_pkt = abs_mod.encode_packet(
+                [("app", 0)], [], [(0, "main.omg", b"machine main() -> u8 { " + expr + b" }\n")], 0, "main"
+            )
+            comp = subprocess.run([str(gen2_exe)], input=prog_pkt, capture_output=True)
+            assert comp.returncode == 0 and len(comp.stdout) > 0
+            ref_code, ref_out = alpha_observe(comp.stdout, b"")
+            assert (ref_code & 0xFF) == val and ref_out == b""
+            nat_code, nat_out = run_alpha_native(comp.stdout, b"")
+            assert nat_code == val and nat_out == b""
+
+        bad_type_pkt = abs_mod.encode_packet(
+            [("app", 0)], [], [(0, "main.omg", b"machine main() -> u8 { true }\n")], 0, "main"
+        )
+        bad_res = subprocess.run([str(gen2_exe)], input=bad_type_pkt, capture_output=True)
+        assert bad_res.returncode == 249 and bad_res.stdout == b""
+
+        trailing_pkt = bad_type_pkt + b"\x00"
+        trail_res = subprocess.run([str(gen2_exe)], input=trailing_pkt, capture_output=True)
+        assert trail_res.returncode == 253 and trail_res.stdout == b""
+
+    print(
+        f"PASS: Gen1 == Gen2 == Gen3 self-rebuild fixed point verified "
+        f"({len(gen1_tape)} bytes, sha256={sha256_hex(gen1_tape)}) with bit-for-bit repeat identity"
+    )
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--omega", type=Path, required=True, help="path to omega compiler binary")
+    parser.add_argument("--binary", type=Path, required=True, help="path to built native construction binary")
+    parser.add_argument(
+        "--project-build",
+        type=Path,
+        default=Path(__file__).resolve().parents[1] / "build.omg",
+        help="path to construction build.omg",
+    )
+    args = parser.parse_args()
+
+    verify_alpha_providers_native_and_psi(
+        args.omega.resolve(), args.binary.resolve(), args.project_build.resolve()
+    )
+    verify_self_rebuild_and_repeat_outputs(args.binary.resolve())
+
+
+if __name__ == "__main__":
+    main()
