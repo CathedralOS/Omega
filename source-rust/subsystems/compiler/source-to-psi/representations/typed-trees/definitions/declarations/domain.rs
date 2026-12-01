@@ -330,7 +330,29 @@ pub fn indexed_domain_instance_name_with_substitutions(
                 substituted_type_identity_text(program, *argument, substitutions)?
             )),
             crate::source_state::data::TypeParameterKind::Const { type_reference } => {
-                let expected = const_index_type_name(program, type_reference)?;
+                let resolved_type = {
+                    let base = program
+                        .type_reference_table
+                        .unconstrained_type_reference(type_reference);
+                    match program.type_reference_table.type_reference(base) {
+                        crate::source_state::types::TypeReferenceNode::Named { symbol, .. } => {
+                            parameters
+                                .iter()
+                                .zip(arguments)
+                                .find(|(param, _)| {
+                                    param.symbol == *symbol
+                                        && matches!(
+                                            param.kind,
+                                            crate::source_state::data::TypeParameterKind::Type
+                                        )
+                                })
+                                .map(|(_, actual)| *actual)
+                                .unwrap_or(type_reference)
+                        }
+                        _ => type_reference,
+                    }
+                };
+                let expected = const_index_type_name(program, resolved_type)?;
                 identities.push(closed_domain_argument_identity(
                     program,
                     *argument,

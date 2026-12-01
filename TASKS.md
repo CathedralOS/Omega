@@ -97,8 +97,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
 
 - **EARLY-TERMINAL-JOBS.** (covers **TERMINAL-LAYOUT-WIRE-EVALUATION**, **TERMINAL-BUILD-SEED**) Run demanded constants, layout and access policies through [ordinary checked evaluation](wiki/spec/language/evaluation.md), using the selected target, source authority and actual inputs. Start at the [source invocation driver](source-rust/subsystems/compiler/source-to-psi/driver/compile_time_invocations.rs).
 
-  - Complete const arguments on machine and type applications when the parameter is domain-qualified or depends on another parameter, and on machine applications that read a constant initialized by a call. [Argument evaluation](source-rust/subsystems/compiler/source-to-psi/driver/compile_time_invocations/constants/arguments.rs)
-  - Carry checked generic layout-policy results, target facts and reflected field geometry through plan-laid storage. Exercise a C layout and a constant domain fact end to end. [Layout evaluator](source-rust/subsystems/compiler/source-to-psi/driver/compile_time_invocations/fixed_layouts)
   - Replace syntax-based predicate approximation in [static argument canonicalization](source-rust/subsystems/compiler/source-to-psi/pipeline/02_syntax-trees-to-symbol-resolved-trees/src/declarations/generic_data/const_evaluation/values.rs) with evidence for the selected operator, substitutions and receiving domain. Preserve literal decoding and primitive normalization.
 
 ## Immediate product closure

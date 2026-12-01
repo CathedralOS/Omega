@@ -348,7 +348,27 @@ pub(super) fn checked_source_application(
                         continue;
                     }
                     let erased_index = is_erased_value_index(typed, template, parameter);
-                    let carrier = match typed.type_reference_table.type_reference(type_reference) {
+                    let resolved_type = {
+                        let base = typed
+                            .type_reference_table
+                            .unconstrained_type_reference(type_reference);
+                        match typed.type_reference_table.type_reference(base) {
+                            TypeReferenceNode::Named { symbol, .. } => parameters
+                                .iter()
+                                .zip(arguments)
+                                .find(|(param, _)| {
+                                    param.symbol == *symbol
+                                        && matches!(param.kind, TypeParameterKind::Type)
+                                })
+                                .map(|(_, actual)| *actual)
+                                .unwrap_or(type_reference),
+                            _ => type_reference,
+                        }
+                    };
+                    let resolved_base = typed
+                        .type_reference_table
+                        .unconstrained_type_reference(resolved_type);
+                    let carrier = match typed.type_reference_table.type_reference(resolved_base) {
                         TypeReferenceNode::Named { symbol, .. } => {
                             match typed.symbols.builtin_type_atom(*symbol) {
                                 Some(symbols::BuiltinTypeAtom::Integer(carrier)) => Some(carrier),
@@ -360,7 +380,7 @@ pub(super) fn checked_source_application(
                     if carrier.is_some() {
                         let expected =
                             typed
-                                .primitive_type_reference(type_reference)
+                                .primitive_type_reference(resolved_type)
                                 .ok_or_else(|| {
                                     unavailable("record const argument has no integer carrier")
                                 })?;
@@ -378,7 +398,7 @@ pub(super) fn checked_source_application(
                     } else {
                         if !crate::source_state::canonical_const_carrier_is_supported(
                             typed,
-                            type_reference,
+                            resolved_type,
                         ) {
                             return Err(unavailable(
                                 "record const argument with an unsupported canonical carrier",
@@ -407,7 +427,7 @@ pub(super) fn checked_source_application(
                                 )
                             },
                         );
-                        let boolean = matches!(typed.type_reference_table.type_reference(type_reference),
+                        let boolean = matches!(typed.type_reference_table.type_reference(resolved_base),
                             TypeReferenceNode::Named { symbol, .. } if typed.symbols.builtin_type_atom(*symbol) == Some(symbols::BuiltinTypeAtom::Bool));
                         let matches_carrier = if boolean {
                             value.type_name == "bool" && matches!(value.decode_encoding(), Some(application_identity::const_value::DecodedCanonicalConstValue::Boolean(_)))

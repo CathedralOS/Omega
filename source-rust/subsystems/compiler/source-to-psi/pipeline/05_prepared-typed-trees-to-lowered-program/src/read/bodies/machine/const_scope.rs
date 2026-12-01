@@ -266,6 +266,22 @@ impl<'t> Program<'t> {
             self.elision = elision;
         }
         let value_type = value_type?;
+        let is_header_type_parameter = {
+            let base = self
+                .typed
+                .type_reference_table
+                .unconstrained_type_reference(type_reference);
+            matches!(
+                self.typed.type_reference_table.type_reference(base),
+                TypeReferenceNode::Named { symbol, .. }
+                    if self
+                        .typed
+                        .data_type_parameter_by_symbol(*symbol)
+                        .is_some_and(|param| {
+                            matches!(param.kind, crate::source_state::data::TypeParameterKind::Type)
+                        })
+            )
+        };
         if !matches!(
             value_type.scalar(),
             Some(
@@ -276,6 +292,7 @@ impl<'t> Program<'t> {
             self.typed,
             type_reference,
         ) && !is_callable_info
+            && !is_header_type_parameter
         {
             return Err(refuse_at(
                 id,

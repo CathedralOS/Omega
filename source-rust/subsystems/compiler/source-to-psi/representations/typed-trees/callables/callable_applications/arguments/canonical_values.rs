@@ -7,6 +7,30 @@ impl crate::source_state::TypedTrees {
         primitive: crate::source_state::types::PrimitiveType,
         argument: &crate::source_state::expression::StaticMachineArgument,
     ) -> Result<crate::source_state::expression::ExpressionNode, &'static str> {
+        self.prepare_callable_scalar_argument_in(primitive, None, argument)
+    }
+
+    /// Like [`Self::prepare_callable_scalar_argument`], preserving the exact
+    /// declared carrier (including any domain qualifications) so a named
+    /// constant must match that carrier and a bare literal cannot silently
+    /// enter a domain without checked evaluation.
+    pub fn prepare_callable_scalar_argument_for_carrier(
+        &self,
+        carrier: crate::source_state::types::TypeReferenceHandle,
+        argument: &crate::source_state::expression::StaticMachineArgument,
+    ) -> Result<crate::source_state::expression::ExpressionNode, &'static str> {
+        let primitive = self
+            .primitive_type_reference(carrier)
+            .ok_or("a static scalar binder has no primitive carrier")?;
+        self.prepare_callable_scalar_argument_in(primitive, Some(carrier), argument)
+    }
+
+    fn prepare_callable_scalar_argument_in(
+        &self,
+        primitive: crate::source_state::types::PrimitiveType,
+        expected_carrier: Option<crate::source_state::types::TypeReferenceHandle>,
+        argument: &crate::source_state::expression::StaticMachineArgument,
+    ) -> Result<crate::source_state::expression::ExpressionNode, &'static str> {
         use crate::source_state::expression::ExpressionNode;
         use crate::source_state::types::PrimitiveType;
         use application_identity::const_value::CanonicalConstValue;
@@ -15,6 +39,13 @@ impl crate::source_state::TypedTrees {
 
         if argument.application.is_some() || argument.evidence_projection.is_some() {
             return Err("a static scalar requires a closed value operand");
+        }
+        let has_declared_domains = expected_carrier.is_some_and(|carrier| {
+            self.constant_domain_qualifications(carrier)
+                .is_some_and(|domains| !domains.is_empty())
+        });
+        if has_declared_domains && argument.const_literal.is_some() {
+            return Err("a literal cannot enter a domain-qualified const parameter without a cast");
         }
         if let Some(literal) = &argument.const_literal
             && (argument.symbol.is_valid()
@@ -26,6 +57,18 @@ impl crate::source_state::TypedTrees {
                         != Some(literal)))
         {
             return Err("a scalar literal cannot also select another operand");
+        }
+        if has_declared_domains
+            && !argument.symbol.is_valid()
+            && argument.type_reference.is_valid()
+            && let crate::source_state::types::TypeReferenceNode::ConstExpression(expr) =
+                self.type_reference_node(argument.type_reference)
+            && !self
+                .expression_table
+                .materialization_source(*expr)
+                .is_valid()
+        {
+            return Err("a literal cannot enter a domain-qualified const parameter without a cast");
         }
         let literal = argument.const_literal.clone().or_else(|| {
             argument
@@ -52,21 +95,29 @@ impl crate::source_state::TypedTrees {
             return Ok(ExpressionNode::Integer(literal.with_landing(landing)));
         }
         if primitive == PrimitiveType::Bool
+            && !has_declared_domains
             && let Some(value) = argument.closed_boolean()
         {
             return Ok(ExpressionNode::Boolean(value));
         }
         let canonical = if argument.symbol.is_valid() {
-            if self
-                .const_declaration_by_symbol(argument.symbol)
-                .is_some_and(|declaration| {
-                    !matches!(
-                        self.type_reference_node(declaration.declared_type),
-                        crate::source_state::types::TypeReferenceNode::Named { .. }
-                    ) || self.primitive_type_reference(declaration.declared_type) != Some(primitive)
-                })
-            {
-                return Err("a named constant does not have its binder's carrier");
+            if let Some(declaration) = self.const_declaration_by_symbol(argument.symbol) {
+                let carrier_matches = match expected_carrier {
+                    Some(carrier) => {
+                        self.normalized_type_identity(declaration.declared_type)
+                            == self.normalized_type_identity(carrier)
+                    }
+                    None => {
+                        matches!(
+                            self.type_reference_node(declaration.declared_type),
+                            crate::source_state::types::TypeReferenceNode::Named { .. }
+                        ) && self.primitive_type_reference(declaration.declared_type)
+                            == Some(primitive)
+                    }
+                };
+                if !carrier_matches {
+                    return Err("a named constant does not have its binder's carrier");
+                }
             }
             crate::source_state::canonical_const_declaration_value(self, argument.symbol)
         } else if argument.type_reference.is_valid() {
