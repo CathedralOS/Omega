@@ -4,7 +4,7 @@ use {omega}/language/core/layout.omg;
 // This remains a checking probe; it has no process-exit oracle.
 SignedByte satisfies |layout|::FixedLayout<PortableByte> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,

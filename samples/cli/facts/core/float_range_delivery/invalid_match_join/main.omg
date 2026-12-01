@@ -8,7 +8,7 @@ machine probe(left: Reading, right: Reading, choice: bool) -> f64 {
     let value: f64 = match choice { true -> left.value, false -> right.value };
     admit(value)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let reading: Reading = Reading { value: 0.25 };
     let observed: f64 = probe(reading, Reading { value: 0.125 }, true);
     let other: f64 = probe(reading, Reading { value: 0.125 }, false);

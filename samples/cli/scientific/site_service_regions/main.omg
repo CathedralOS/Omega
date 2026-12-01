@@ -13,54 +13,54 @@ data Main { reader: |input|::Reader; partition: |model|::Partition; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     main.reader.valid = true;
     main.partition.valid = true;
-    block |input|::read_integer(@mutable main.reader);
+    blocks? |input|::read_integer(@mutable main.reader);
     transition main.reader.valid && main.reader.value >= 3.0 && main.reader.value <= 12.0 {
-        true -> block count(main),
+        true -> blocks? count(main),
         false -> invalid()
     }
-    machine count(main: @mutable Main) {
+    machine count(main: @mutable Main) blocks? {
         main.partition.boundary.count = |float_operations|::U64::from_f64(main.reader.value) as u64;
-        transition { _ -> block boundary(main, 0) }
+        transition { _ -> blocks? boundary(main, 0) }
     }
-    machine boundary(main: @mutable Main, index: u64) {
+    machine boundary(main: @mutable Main, index: u64) blocks? {
         transition index < main.partition.boundary.count && index < 32 {
-            true -> block coordinate(main, index),
-            false -> block site_count(main)
+            true -> blocks? coordinate(main, index),
+            false -> blocks? site_count(main)
         }
     }
-    machine coordinate(main: @mutable Main, index: u64) {
-        block |input|::read_integer(@mutable main.reader);
+    machine coordinate(main: @mutable Main, index: u64) blocks? {
+        blocks? |input|::read_integer(@mutable main.reader);
         main.partition.boundary.x[index] = main.reader.value;
-        block |input|::read_integer(@mutable main.reader);
+        blocks? |input|::read_integer(@mutable main.reader);
         main.partition.boundary.y[index] = main.reader.value;
-        transition main.reader.valid { true -> block boundary(main, index + 1), false -> invalid() }
+        transition main.reader.valid { true -> blocks? boundary(main, index + 1), false -> invalid() }
     }
-    machine site_count(main: @mutable Main) {
-        block |input|::read_integer(@mutable main.reader);
+    machine site_count(main: @mutable Main) blocks? {
+        blocks? |input|::read_integer(@mutable main.reader);
         transition main.reader.valid && main.reader.value >= 1.0 && main.reader.value <= 8.0 {
-            true -> block sites(main),
+            true -> blocks? sites(main),
             false -> invalid()
         }
     }
-    machine sites(main: @mutable Main) {
+    machine sites(main: @mutable Main) blocks? {
         main.partition.site_count = |float_operations|::U64::from_f64(main.reader.value) as u64;
-        transition { _ -> block site(main, 0) }
+        transition { _ -> blocks? site(main, 0) }
     }
-    machine site(main: @mutable Main, index: u64) {
+    machine site(main: @mutable Main, index: u64) blocks? {
         transition index < main.partition.site_count && index < 8 {
-            true -> block location(main, index),
-            false -> block validate(main)
+            true -> blocks? location(main, index),
+            false -> blocks? validate(main)
         }
     }
-    machine location(main: @mutable Main, index: u64) {
-        block |input|::read_integer(@mutable main.reader);
+    machine location(main: @mutable Main, index: u64) blocks? {
+        blocks? |input|::read_integer(@mutable main.reader);
         main.partition.site_x[index] = main.reader.value;
-        block |input|::read_integer(@mutable main.reader);
+        blocks? |input|::read_integer(@mutable main.reader);
         main.partition.site_y[index] = main.reader.value;
-        transition main.reader.valid { true -> block site(main, index + 1), false -> invalid() }
+        transition main.reader.valid { true -> blocks? site(main, index + 1), false -> invalid() }
     }
-    machine validate(main: @mutable Main) {
-        block |input|::end_input(@mutable main.reader);
+    machine validate(main: @mutable Main) blocks? {
+        blocks? |input|::end_input(@mutable main.reader);
         let boundary_ok: bool = |geometry|::boundary_valid(@main.partition.boundary);
         let sites_ok: bool = |geometry|::sites_valid(@main.partition);
         transition main.reader.valid && boundary_ok && sites_ok {
@@ -84,5 +84,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

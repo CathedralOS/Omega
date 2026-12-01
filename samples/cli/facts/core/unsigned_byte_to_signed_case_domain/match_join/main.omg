@@ -20,7 +20,7 @@ public machine consume(parcel: ByteParcel) -> i32 {
 public machine choose(selected: bool, byte: u8) -> ByteParcel {
     match selected { true -> make(byte), false -> ByteParcel::Empty }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: i32 = consume(choose(true, 128u8));
     let second: i32 = consume(choose(true, 255u8));
     transition first == 127 && second == 0 && consume(choose(false, 128u8)) == -1 {
@@ -28,5 +28,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

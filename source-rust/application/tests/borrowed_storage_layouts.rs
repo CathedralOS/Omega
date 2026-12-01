@@ -59,7 +59,7 @@ machine build(builder: @mutable BuildPlan) {
     .replace("TARGET", TargetProfile::host().target_name());
     let source = "data Cell [copy] { prefix: u32; word: u32; suffix: u32; }
 public boundary trait ReadCell {
-    machine word(cell: @Cell) -> u32 reaches none crashes none;
+    machine word(cell: @Cell) -> u32 reaches none;
 }
 Reader satisfies ReadCell {
     machine word(cell: @Cell) -> u32 { cell.word }

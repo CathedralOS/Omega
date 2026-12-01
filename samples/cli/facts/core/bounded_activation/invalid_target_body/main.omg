@@ -14,11 +14,11 @@ machine write_read(bytes: @mutable [u8]) -> u8 {
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -26,7 +26,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -35,12 +35,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedTargetExercise {
     machine target_exercise() -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86TargetExercise satisfies SelectedTargetExercise {
     machine target_exercise() -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         transition |activation|::Activation::try_claim::<8>(3) {
@@ -73,7 +73,7 @@ X86TargetExercise satisfies SelectedTargetExercise {
 
 ArmTargetExercise satisfies SelectedTargetExercise {
     machine target_exercise() -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         transition |activation|::Activation::try_claim::<8>(3) {
@@ -104,7 +104,7 @@ ArmTargetExercise satisfies SelectedTargetExercise {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition SelectedTargetExercise::target_exercise() {
         true -> done(),
         false -> bad()
@@ -112,11 +112,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

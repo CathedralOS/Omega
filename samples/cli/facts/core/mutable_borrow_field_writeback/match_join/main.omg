@@ -18,7 +18,7 @@ machine choose(flag: bool) -> Counter {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let c: Counter = choose(true);
     let diff: u64 = 80u64 - c.used;
     transition diff == 30u64 && c.limit == 80u64 {

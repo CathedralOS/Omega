@@ -1,19 +1,19 @@
 boundary trait HostProcessId {
-    machine get() -> i32 reaches none crashes none;
+    machine get() -> i32 reaches none;
 }
 
 boundary trait HostFile {
-    machine resize(fd: i32, length: i64) -> i32 reaches none crashes none;
+    machine resize(fd: i32, length: i64) -> i32 reaches none;
 }
 
 trait Tests {
-    machine host() reaches none crashes Trap;
+    machine host() reaches none crashes? Trap;
 }
 
 machine test_calls_host()
 satisfies Tests::host
 reaches none
-crashes Trap
+crashes? Trap
 {
     let process: i32 = HostProcessId::get();
     transition process > 0 {
@@ -21,7 +21,7 @@ crashes Trap
         false -> failed()
     }
     machine done() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 
 machine main() {}
@@ -31,7 +31,7 @@ machine main() {}
 machine test_needs_file_write()
 satisfies Tests::host
 reaches none
-crashes Trap
+crashes? Trap
 {
     let result: i32 = HostFile::resize(-1i32, 0i64);
     transition result < 0 {
@@ -39,5 +39,5 @@ crashes Trap
         false -> failed()
     }
     machine done() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }

@@ -8,7 +8,7 @@ ensures result.ready == seed.ready { Token { ready: seed.ready, value: 7 } }
 machine read(token: @Token) -> u64 { token.value }
 machine forward() -> Seed ensures result.ready == false { Seed { ready: false } }
 machine across() -> u64 { let seed: Seed = forward(); read(@make_token(@seed)) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let answer: u64 = across();
     transition answer == 7 { true -> done(), false -> bad() }
     machine done() {}

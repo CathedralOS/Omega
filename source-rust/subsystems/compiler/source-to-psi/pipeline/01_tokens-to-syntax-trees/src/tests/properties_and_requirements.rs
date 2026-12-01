@@ -229,8 +229,7 @@ fn parses_plain_and_boundary_traits() {
         boundary trait Console {
             machine write_line(text: String)
             reaches
-                Console
-            crashes none;
+                Console;
         }
         "#;
 
@@ -568,13 +567,13 @@ fn parses_guarded_crash_buckets_on_machines_and_requirements() {
     let machine = crate::tests::root_machine(&parsed, "machine item");
     let contracts = parsed.items.capability_contracts(machine.contracts);
     assert_eq!(contracts.len(), 2);
-    let CapabilityContractKind::Crashes { cause } = &contracts[0].kind else {
+    let CapabilityContractKind::Crashes { cause, .. } = &contracts[0].kind else {
         panic!("first contract should be a crash bucket");
     };
     assert_eq!(*cause, CrashCause::Trap);
     assert_eq!(parsed.items.proof_facts(contracts[0].facts).len(), 2);
 
-    let CapabilityContractKind::Crashes { cause } = &contracts[1].kind else {
+    let CapabilityContractKind::Crashes { cause, .. } = &contracts[1].kind else {
         panic!("second contract should be a crash bucket");
     };
     assert_eq!(*cause, CrashCause::Abort);
@@ -587,7 +586,7 @@ fn parses_guarded_crash_buckets_on_machines_and_requirements() {
     let [contract] = parsed.items.capability_contracts(signature.contracts) else {
         panic!("requirement should carry one crash bucket");
     };
-    let CapabilityContractKind::Crashes { cause } = &contract.kind else {
+    let CapabilityContractKind::Crashes { cause, .. } = &contract.kind else {
         panic!("requirement contract should be a crash bucket");
     };
     assert_eq!(*cause, CrashCause::Abort);
@@ -606,7 +605,7 @@ fn parses_guarded_crash_bucket_on_operator_contract() {
     let [contract] = parsed.items.capability_contracts(operator.contracts) else {
         panic!("operator should carry one crash bucket");
     };
-    let CapabilityContractKind::Crashes { cause } = &contract.kind else {
+    let CapabilityContractKind::Crashes { cause, .. } = &contract.kind else {
         panic!("operator contract should be a crash bucket");
     };
     assert_eq!(*cause, CrashCause::Trap);
@@ -832,8 +831,7 @@ fn parses_installation_bound_reach_on_bodyless_boundary_requirement() {
     let source = r#"
         boundary trait InterruptCompletion {
             machine complete(acknowledgement: u64)
-            reaches <= MachineControl + PortIo
-            crashes none;
+            reaches <= MachineControl + PortIo;
         }
     "#;
     let parsed = crate::tests::parse_source(source);
@@ -876,7 +874,7 @@ fn rejects_top_level_installation_bound_reach_outside_fresh_boundary_requirement
 fn rejects_installation_bound_reach_outside_bodyless_boundary_requirement() {
     for source in [
         "trait Completion { machine complete() reaches <= MachineControl; }",
-        "boundary trait Completion { machine complete() reaches <= MachineControl crashes none {} }",
+        "boundary trait Completion { machine complete() reaches <= MachineControl {} }",
         "machine run<machine Op>() requires machine Op() reaches <= MachineControl; {}",
     ] {
         let error = crate::tests::parse_error(source);
@@ -1155,7 +1153,7 @@ fn parses_unguarded_crash_bucket_on_a_bodyless_machine_head() {
     let [contract] = parsed.items.capability_contracts(equal.contracts) else {
         panic!("the bodyless head carries one crash bucket");
     };
-    let CapabilityContractKind::Crashes { cause } = &contract.kind else {
+    let CapabilityContractKind::Crashes { cause, .. } = &contract.kind else {
         panic!("crash bucket");
     };
     assert_eq!(*cause, CrashCause::Trap);

@@ -14,7 +14,7 @@ machine produce_geometry() -> u64 {
     s + a + extra
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let geometry: u64 = produce_geometry();
     let diff: u64 = geometry - 100u64;
     transition diff == 0 {

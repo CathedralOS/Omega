@@ -9,17 +9,17 @@ machine release_keeper<'storage>(keeper: @mutable Keeper<'storage>) requires kee
     keeper.output.invocations = keeper.output.invocations + 1;
 }
 machine observe(keeper: @Keeper) {}
-machine check(output: @Counter) crashes Trap {
+machine check(output: @Counter) crashes? Trap {
     transition output.value == 7 && output.invocations == 1 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -27,7 +27,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -36,12 +36,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedConsume {
     machine consume(keeper: Keeper)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires keeper.code == 7;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires keeper.code == 7;
 }
 
 X86Consume satisfies SelectedConsume {
     machine consume(keeper: Keeper)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires keeper.code == 7
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires keeper.code == 7
     {
         SelectedBodyCheck::require_tag(17u64);
 
@@ -50,7 +50,7 @@ X86Consume satisfies SelectedConsume {
 
 ArmConsume satisfies SelectedConsume {
     machine consume(keeper: Keeper)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires keeper.code == 7
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires keeper.code == 7
     {
         SelectedBodyCheck::require_tag(29u64);
 
@@ -58,16 +58,16 @@ ArmConsume satisfies SelectedConsume {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable output: Counter = Counter { value: 0, invocations: 0 };
     SelectedConsume::consume(Keeper { output: @mutable output, code: 6 });
     check(@output);
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

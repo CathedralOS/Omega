@@ -4,7 +4,7 @@
 data Input<'input> { tag: u8; bytes: @'input [u8]; tail: u8; }
 boundary trait Reader {
     machine read_third<'input>(packet: Input<'input>) -> u8 reaches none
-    requires packet.bytes.length >= 4 crashes none;
+    requires packet.bytes.length >= 4;
 }
 X86Reader satisfies Reader {
     machine read_third<'input>(packet: Input<'input>) -> u8
@@ -28,7 +28,7 @@ ArmReader satisfies Reader {
         machine zero() -> u8 { 0 }
     }
 }
-machine main() reaches Reader crashes Trap {
+machine main() reaches Reader crashes? Trap {
     let mutable packet: [u8; 4];
     packet[0] = 11;
     packet[2] = 29;
@@ -39,5 +39,5 @@ machine main() reaches Reader crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

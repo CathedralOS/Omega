@@ -13,8 +13,8 @@ use syntax_trees_to_symbol_resolved_trees as resolution;
 const PRELUDE: &str = r#"
 public data Build { marker: u64; }
 public boundary trait BuildBindingOperations {
-    machine prepare(builder: @Build) -> u64 reaches none crashes none;
-    machine bind_native<Locator>(activation: u64, target: u64, locator: Locator) reaches none crashes none;
+    machine prepare(builder: @Build) -> u64 reaches none;
+    machine bind_native<Locator>(activation: u64, target: u64, locator: Locator) reaches none;
 }
 public machine build_selection_receiver<'activation>(builder: @'activation mutable Build) -> @'activation mutable Build { builder }
 public data BuildTarget [copy] { case LinuxX86_64; }
@@ -23,8 +23,7 @@ public machine build_selection_target(target: BuildTarget) -> u64 {
     match target { BuildTarget::LinuxX86_64 -> 1u64 }
 }
 "#;
-const REQUIREMENT: &str =
-    "public boundary trait Raw { machine read() -> u64 reaches none crashes none; }";
+const REQUIREMENT: &str = "public boundary trait Raw { machine read() -> u64 reaches none; }";
 
 fn package(byte: u8) -> PackageKeyIdentity {
     PackageKeyIdentity::from_digest([byte; 32]).unwrap()
@@ -222,7 +221,8 @@ fn assert_refusal(
 
 #[test]
 fn closed_native_requirements_rejoin_the_same_complete_argument() {
-    const GENERIC: &str = "public boundary trait Raw { machine read<const Limit: u64>() -> u64 reaches none crashes none; }";
+    const GENERIC: &str =
+        "public boundary trait Raw { machine read<const Limit: u64>() -> u64 reaches none; }";
     let make = |path| {
         typed_requirement_at(
             GENERIC,
@@ -446,7 +446,7 @@ fn captured_toolchain_binding_does_not_authorize_other_ownerless_sources() {
     // private, user-authored, contract-only or temporally hidden source visible.
     for (text, origin, stratum) in [
         (
-            "boundary trait Raw { machine read() -> u64 reaches none crashes none; }",
+            "boundary trait Raw { machine read() -> u64 reaches none; }",
             SourceOrigin::Toolchain,
             SourceResolutionStratum::Base,
         ),
@@ -574,7 +574,7 @@ fn closed_native_array_storage_uses_the_checked_constant_extents() {
     use crate::source_state::types::{FixedArrayLength, TypeReferenceNode};
 
     let mut typed = typed_requirement_at(
-        "public boundary trait Raw { machine read<const Units: u64, const Bytes: u64>(source: @[u16; Units], output: @mutable [u8; Bytes]) -> u64 reaches none crashes none; }",
+        "public boundary trait Raw { machine read<const Units: u64, const Bytes: u64>(source: @[u16; Units], output: @mutable [u8; Bytes]) -> u64 reaches none; }",
         "Raw::read<4,8>",
         SourceOrigin::User,
         Some(package(7)),
@@ -652,25 +652,25 @@ fn closed_callback_registrar_requirements_capture_rejoin_and_reject_substitution
     let make = |path: &str| {
         typed_requirement_at(
             "public boundary trait TimerCallback {
-                machine call(tick: u32) -> u32 reaches none crashes none;
+                machine call(tick: u32) -> u32 reaches none;
             }
             public boundary trait WrongCallback {
-                machine call(tick: u32) -> u32 reaches none crashes none;
+                machine call(tick: u32) -> u32 reaches none;
             }
             public TimerHandler satisfies TimerCallback {
-                machine call(tick: u32) -> u32 reaches none crashes none { tick + 1 }
+                machine call(tick: u32) -> u32 reaches none { tick + 1 }
             }
             public OtherHandler satisfies TimerCallback {
-                machine call(tick: u32) -> u32 reaches none crashes none { tick + 2 }
+                machine call(tick: u32) -> u32 reaches none { tick + 2 }
             }
             public WrongHandler satisfies WrongCallback {
-                machine call(tick: u32) -> u32 reaches none crashes none { tick + 3 }
+                machine call(tick: u32) -> u32 reaches none { tick + 3 }
             }
             public boundary trait Registrar {
                 machine register<const Selected: TimerCallback::call>(
                     native callback handler from Selected,
                     seed: u32
-                ) -> u32 reaches none crashes none;
+                ) -> u32 reaches none;
             }",
             path,
             SourceOrigin::User,

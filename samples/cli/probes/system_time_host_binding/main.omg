@@ -12,7 +12,7 @@ machine entry_start() reaches |process_exit|::ProcessExit + |time_host|::TimeHos
     let mutable entry: Main;
     let start: |time|::Instant = |time|::instant_now();
     let pause: |time|::Duration = |time|::Duration { seconds: 0, subsecond_nanoseconds: 50000000 };
-    let slept: u32 = block |time|::sleep_for(pause);
+    let slept: u32 = blocks? |time|::sleep_for(pause);
     let elapsed: |time|::Duration = |time|::elapsed_since(start);
     let long_enough: bool = elapsed.seconds > 0 || elapsed.subsecond_nanoseconds >= 50000000;
     transition slept == 50 && long_enough {

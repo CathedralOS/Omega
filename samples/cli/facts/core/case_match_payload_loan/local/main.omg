@@ -19,7 +19,7 @@ machine exercise() -> bool {
     };
     written && backing.value == 41 && sibling.value == 19
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition exercise() { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

@@ -15,7 +15,7 @@ requires count <= items.length
     read_at::<index>(items)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: [u8; 4] = [9, 8, 7, 6];
     transition indexed(@bytes[..], 4, true) == 8 { true -> done(), _ -> bad() }
     machine done() {}

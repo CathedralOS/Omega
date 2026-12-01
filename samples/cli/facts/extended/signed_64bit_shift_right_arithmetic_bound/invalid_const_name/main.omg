@@ -15,7 +15,7 @@ machine verify_shifted(shifted: i64) -> i64
 
 const VAL: i64 = 296;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let shifted: i64 = compute_shift(VAL);
     let check: i64 = verify_shifted(shifted);
     transition check == 0 {

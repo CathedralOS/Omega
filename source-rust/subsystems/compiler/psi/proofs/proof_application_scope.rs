@@ -1,8 +1,6 @@
 use crate::{CheckedMachineDeclaration, TerminalIdentityIndex};
 use arena::Arena;
-use proof_applications::{
-    ProofApplicationPlan, ProofApplications, ProofCallGraph,
-};
+use proof_applications::{ProofApplicationPlan, ProofApplications, ProofCallGraph};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub struct ProofDeclarationId(pub u32);
@@ -59,9 +57,7 @@ impl Default for ProofCallableHeader {
             supplies_checked_body: false,
             type_parameter_count: 0,
             compiler_evaluation: Err("checked compiler-evaluation facts are absent".into()),
-            synchronous_invocations: Err(
-                "checked synchronous invocation facts are absent".into()
-            ),
+            synchronous_invocations: Err("checked synchronous invocation facts are absent".into()),
         }
     }
 }

@@ -16,6 +16,9 @@ use terminal_psi::CrashRouteBucket;
 pub struct OperationalCeilings {
     pub suspension: Option<bool>,
     pub blocking: Option<bool>,
+    pub must_suspend: bool,
+    pub must_block: bool,
+    pub must_crash: bool,
 }
 
 impl OperationalCeilings {

@@ -27,7 +27,7 @@ public boundary trait UefiPhysicalEntry {
     ) -> EfiStatus
         reaches |boot|::UefiBootServices
         invokes |storage|::ProgramStorageEntry
-        crashes Trap crashes Abort;
+        crashes? Trap crashes? Abort;
 }
 
 UefiX86_64CallingPolicy satisfies |abi|::CallingPolicy {

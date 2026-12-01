@@ -4,7 +4,7 @@ trait Sum<Value> {
     requires 0 <= left && left <= 50
     requires 0 <= right && right <= 50
     ensures result == left + right
-    blocks;
+    blocks?;
 }
 
 machine add(left: i32, right: i32) -> i32
@@ -20,37 +20,37 @@ Selected satisfies Sum<i32> {
     requires 0 <= left && left <= 50
     requires 0 <= right && right <= 50
     ensures result == left + right
-    blocks
+    blocks?
     {
         add(left, right)
     }
 }
 
 machine apply<Operations satisfies Sum<i32>>(left: i32, right: i32) -> i32
-blocks
+blocks?
 requires 0 <= left && left <= 50
 requires 0 <= right && right <= 50
 ensures result == left + right
 {
-    block Operations::combine(left, right)
+    blocks? Operations::combine(left, right)
 }
 
 // Place: local. Both bounded parameters are copied into locals before combine calls add.
 // Expected exit: 0
 machine probe(a: i32, b: i32) -> i32
-blocks
+blocks?
 requires 0 <= a && a <= 50
 requires 0 <= b
 ensures (result as i64) == (a as i64) + (b as i64)
 {
     let left: i32 = a;
     let right: i32 = b;
-    block apply::<Selected>(left, right)
+    blocks? apply::<Selected>(left, right)
 }
 
-machine main() blocks crashes Trap {
-    let wide: i32 = block probe(20, 22);
-    let narrow: i32 = block probe(10, 12);
+machine main() blocks? crashes? Trap {
+    let wide: i32 = blocks? probe(20, 22);
+    let narrow: i32 = blocks? probe(10, 12);
     transition wide == 42 && narrow == 22 { true -> done(), _ -> bad() }
 
     machine done() {}

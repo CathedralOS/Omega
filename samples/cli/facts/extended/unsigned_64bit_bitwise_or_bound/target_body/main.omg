@@ -11,11 +11,11 @@ requires combined >= 40 && combined <= 63
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -23,7 +23,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -32,12 +32,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedBitwiseOrTarget {
     machine bitwise_or_target(base: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires base >= 16 && base <= 31;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires base >= 16 && base <= 31;
 }
 
 X86BitwiseOrTarget satisfies SelectedBitwiseOrTarget {
     machine bitwise_or_target(base: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires base >= 16 && base <= 31
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires base >= 16 && base <= 31
     {
         SelectedBodyCheck::require_tag(17u64);
         let combined: u64 = base | 32u64;
@@ -47,7 +47,7 @@ X86BitwiseOrTarget satisfies SelectedBitwiseOrTarget {
 
 ArmBitwiseOrTarget satisfies SelectedBitwiseOrTarget {
     machine bitwise_or_target(base: u64) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires base >= 16 && base <= 31
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires base >= 16 && base <= 31
     {
         SelectedBodyCheck::require_tag(29u64);
         let combined: u64 = base | 32u64;
@@ -59,7 +59,7 @@ machine probe() -> u64 {
     SelectedBitwiseOrTarget::bitwise_or_target(20u64)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 23 {
         true -> done(),
         _ -> bad()
@@ -67,11 +67,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

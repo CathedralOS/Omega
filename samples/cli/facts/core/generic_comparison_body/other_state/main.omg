@@ -16,7 +16,7 @@ requires direct == false
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: u64 = 1u64;
     let right: u64 = 1u64;
     transition { _ -> check(left, right) }

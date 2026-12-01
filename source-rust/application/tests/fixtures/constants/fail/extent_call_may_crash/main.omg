@@ -2,12 +2,12 @@
 // computes. `last` requires four bytes, so the program is valid only while
 // `measure` returns 4.
 const WIDTH: u64 = measure();
-machine measure() -> u64 crashes none { 4u64 }
-machine width() -> u64 crashes Trap { crash Trap; }
+machine measure() -> u64 { 4u64 }
+machine width() -> u64 crashes? Trap { crash Trap; }
 
 machine last(values: @[u8; 4]) -> u8 { values[3u64] }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable values: [u8; width()];
     values[0u64] = 7u8;
     values[1u64] = 8u8;
@@ -18,5 +18,5 @@ machine main() crashes Trap {
         true -> done(), false -> failed()
     }
     machine done() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }

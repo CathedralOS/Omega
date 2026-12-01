@@ -77,7 +77,7 @@ machine changed_bytes_are_ascii() -> bool {
         }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let changed_ascii: bool = changed_bytes_are_ascii();
     let bounded: Bounded in Small & NamedSmall = Bounded { amount: 73 };
     let counter: CounterResult = counter_result();

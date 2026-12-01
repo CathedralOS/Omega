@@ -6,8 +6,8 @@
 // the dependency index prefers the owning plan's row before allowing a foreign
 // row only when the entire selected closure has a single publisher.
 
-use diagnostics::Diagnostic;
 use build_providers::selections::InstallationReachResolution;
+use diagnostics::Diagnostic;
 use terminal_psi::{TerminalIdentityTable, TerminalIdentityTableBuilder};
 
 pub struct InstallationReachRow {

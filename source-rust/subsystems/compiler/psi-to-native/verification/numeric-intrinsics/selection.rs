@@ -1,5 +1,7 @@
-use provider_correspondence::external_providers::{matches_external_selection, selected_sealed_native_provider};
 use build_providers::plans::ProviderPlan;
+use provider_correspondence::external_providers::{
+    matches_external_selection, selected_sealed_native_provider,
+};
 use std::collections::BTreeSet;
 
 // A selected external realization needs its exact declaring owner only where
@@ -13,7 +15,8 @@ pub fn validate_external_provider_owners(
     selected: &build_providers::selections::SelectedProviderPlanFacts,
 ) -> Result<(), String> {
     let mut retained = module
-        .interfaces.boundary_machines
+        .interfaces
+        .boundary_machines
         .iter()
         .map(|boundary| {
             module

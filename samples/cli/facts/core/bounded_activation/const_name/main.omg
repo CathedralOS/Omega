@@ -19,7 +19,7 @@ machine write_read(bytes: @mutable [u8]) -> u8 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition |activation|::Activation::try_claim::<BOUND>(COMMITTED) {
         |activation|::ActivationClaimAttempt::Established { claim } -> established(claim),
         |activation|::ActivationClaimAttempt::Rejected -> bad()

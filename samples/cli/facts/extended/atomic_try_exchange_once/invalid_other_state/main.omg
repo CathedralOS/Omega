@@ -17,7 +17,7 @@ machine probe(cells: @Cells, expected: u32, want_success: bool) -> bool {
         }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cells: Cells;
     transition probe(@cells, 10, true) && probe(@cells, 9, false) { true -> done(), _ -> bad() }
     machine done() {}

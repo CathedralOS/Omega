@@ -9,7 +9,7 @@ public data Protocol {
 }
 // EOF is the record boundary; every byte, token and digit has a hard bound.
 public machine read(protocol: @mutable Protocol) -> bool
-reaches |process_authority|::StandardInput blocks crashes Trap {
+reaches |process_authority|::StandardInput blocks? crashes? Trap {
  protocol.position = 0; protocol.length = 0; protocol.accumulator = 0.0;
  protocol.scale = 1.0; protocol.decimal = false; protocol.digits = 0; protocol.started = false;
  transition { _ -> scan(protocol) }
@@ -17,7 +17,7 @@ reaches |process_authority|::StandardInput blocks crashes Trap {
   transition protocol.length < 1024 { true -> observe(protocol), false -> rejected() }
  }
  machine observe(protocol: @mutable Protocol) -> bool {
-  let observed: |console|::ByteRead = block |console|::Console::read_byte();
+  let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
   protocol.length = protocol.length + 1;
   transition observed { |console|::ByteRead::Error -> rejected(), |console|::ByteRead::Eof -> commit(protocol, true), |console|::ByteRead::Byte { value } -> character(protocol, value) }
  }

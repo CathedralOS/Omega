@@ -1,10 +1,10 @@
 //! Runtime plans with their published component products and receipts.
-use target_provider_admission::TerminalTargetProviderProposal;
 use psi_entry_memory::CheckedPrivateEntryRamRecipe;
+use psi_scalar_applications::AdmittedScalarApplications;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use std::sync::Arc;
 use target::NormalizedImportLocator;
-use psi_scalar_applications::AdmittedScalarApplications;
+use target_provider_admission::TerminalTargetProviderProposal;
 use terminal_psi::TerminalPsiIdentity;
 
 pub use published_runtime_input::runtime_provisions::TerminalRuntimeHostProvision;

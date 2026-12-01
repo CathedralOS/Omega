@@ -58,11 +58,11 @@ pub(crate) fn open_cohort(
             names: &names,
             facts: LiveOpenings {
                 names: program
-                .state_parameters(state)
-                .iter()
-                .filter(|formal| !names.for_binding(formal.symbol).is_empty())
-                .map(|formal| formal.symbol)
-                .collect(),
+                    .state_parameters(state)
+                    .iter()
+                    .filter(|formal| !names.for_binding(formal.symbol).is_empty())
+                    .map(|formal| formal.symbol)
+                    .collect(),
                 ..LiveOpenings::default()
             },
             copies: copies::CopyHistory::default(),
@@ -733,7 +733,7 @@ mod tests {
         let resolved = crate::resolve_fixture(
             r#"
             data Owner<T> { receipt: @T; }
-            data Finish<T> = machine(owner: Owner<T>) -> u8 reaches none crashes none;
+            data Finish<T> = machine(owner: Owner<T>) -> u8 reaches none;
             data Job<some S> [linear] { owner: Owner<S>; finish: Finish<S>; }
             machine settle(job: Job) -> u8 {
                 let { owner, finish } = move job;
@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn a_value_copy_has_its_own_storage_opening_and_keeps_the_original_witness() {
         let source = r#"
-            data Read<S> = machine(state: @S) -> u8 reaches none crashes none;
+            data Read<S> = machine(state: @S) -> u8 reaches none;
             data Pair<some S> [copy] { left: Read<S>; right: Read<S>; }
             machine repack(p: Pair, q: Pair) -> Pair {
                 let copied: Pair = p;
@@ -846,7 +846,7 @@ mod tests {
     fn paired_projections_open_one_abstract_type_per_subject() {
         let resolved = crate::resolve_fixture(
             r#"
-data Read<S> = machine(state: @mutable S) -> u8 reaches none crashes none;
+data Read<S> = machine(state: @mutable S) -> u8 reaches none;
 data Reader<'a, some S> { state: @'a mutable S; read: Read<S>; }
 machine read_two(left: @mutable Reader, right: @mutable Reader) -> u8 {
     let first: u8 = (left.read)(left.state);
@@ -898,7 +898,7 @@ machine read_two(left: @mutable Reader, right: @mutable Reader) -> u8 {
     fn crossed_actual_and_callable_formal_retain_distinct_types_before_erasure() {
         let resolved = crate::resolve_fixture(
             r#"
-data Read<S> = machine(state: @mutable S) -> u8 reaches none crashes none;
+data Read<S> = machine(state: @mutable S) -> u8 reaches none;
 data Reader<'a, some S> { state: @'a mutable S; read: Read<S>; }
 machine crossed(left: @mutable Reader, right: @mutable Reader) -> u8 {
     (left.read)(right.state)
@@ -938,7 +938,7 @@ machine crossed(left: @mutable Reader, right: @mutable Reader) -> u8 {
     #[test]
     fn named_formal_and_local_openings_are_their_annotated_subjects_abstract_types() {
         let source = r#"
-data Read<S> = machine(state: @mutable S) -> u8 reaches none crashes none;
+data Read<S> = machine(state: @mutable S) -> u8 reaches none;
 data Reader<'a, some S> { state: @'a mutable S; read: Read<S>; }
 machine use_openings(left: @mutable Reader<some A>, right: @mutable Reader) -> u8 {
     let stored: Read<A> = left.read;
@@ -949,9 +949,14 @@ machine use_openings(left: @mutable Reader<some A>, right: @mutable Reader) -> u
 "#;
         let early = source.replace("let stored: Read<A>", "let stored: Read<B>");
         let early = crate::try_resolve_fixture(&early).and_then(|trees| {
-            crate::lower_symbol_resolved_trees(&trees).map(|_| ()).map_err(|error| vec![error])
+            crate::lower_symbol_resolved_trees(&trees)
+                .map(|_| ())
+                .map_err(|error| vec![error])
         });
-        assert!(early.is_err(), "the later local cannot supply a callable's type operand");
+        assert!(
+            early.is_err(),
+            "the later local cannot supply a callable's type operand"
+        );
         let p = crate::lower_symbol_resolved_trees(&crate::resolve_fixture(source)).unwrap();
         let mut actual = Vec::new();
         for (_, opening) in p.package_openings.iter() {
@@ -984,7 +989,7 @@ machine use_openings(left: @mutable Reader<some A>, right: @mutable Reader) -> u
         let program = crate::qualified_operator_home_tests::checked(&[(
             "main.omg",
             r#"
-data Read<S> = machine(state: @mutable S, output: @mutable [u8]) -> u8 reaches none crashes none;
+data Read<S> = machine(state: @mutable S, output: @mutable [u8]) -> u8 reaches none;
 data Reader<'a, some S> { state: @'a mutable S; read: Read<S>; }
 machine repeated(reader: @mutable Reader<some S>, output: @mutable [u8]) -> u8 {
     let read: Read<S> = reader.read;
@@ -1010,9 +1015,9 @@ machine repeated(reader: @mutable Reader<some S>, output: @mutable [u8]) -> u8 {
     #[test]
     fn lending_the_whole_reader_to_a_callback_expires_its_opening() {
         let source = r#"
-data Read<S> = machine(state: @mutable S) -> u8 reaches none crashes none;
+data Read<S> = machine(state: @mutable S) -> u8 reaches none;
 data Reader<'a, some S> { state: @'a mutable S; read: Read<S>; }
-data Replace = machine(holder: @mutable Reader, next: Reader) reaches none crashes none;
+data Replace = machine(holder: @mutable Reader, next: Reader) reaches none;
 machine observe(reader: @mutable Reader<some S>, next: Reader, replace: Replace) {
     reader.read;
     (replace)(reader, next);

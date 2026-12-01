@@ -23,7 +23,7 @@ at a different tag. The same public result bound applies to every tag.
 use super::project;
 
 const PACKAGE: &str = "public boundary trait Reading<const Tag: u64> {
-    machine total() -> u64 reaches none crashes none ensures result >= 1000u64;
+    machine total() -> u64 reaches none ensures result >= 1000u64;
 }
 FirstReading<T, const Tag: u64> satisfies Reading<Tag> {
     machine total() -> u64 ensures result >= 1000u64 { match Tag { 17u64 -> 1100u64, _ -> 1129u64 } }
@@ -51,7 +51,7 @@ machine configure<const Tag: u64>(builder: @mutable BuildPlan) {{
     );
     let main = format!(
         "use {{reading}}/main.omg as provider;
-machine main() reaches |provider|::Reading<{tag}u64> crashes none {{
+machine main() reaches |provider|::Reading<{tag}u64> {{
     let result: u64 = |provider|::Reading::<{tag}u64>::total();
 }}
 "
@@ -185,7 +185,7 @@ machine build(builder: @mutable BuildPlan) {
             ("main.omg", ""),
             (
                 "slot.omg",
-                "public boundary trait Reading { machine total() -> u64 reaches none crashes none; }",
+                "public boundary trait Reading { machine total() -> u64 reaches none; }",
             ),
             (
                 "provider.omg",
@@ -217,13 +217,13 @@ machine build(builder: @mutable BuildPlan) {
             r#"public data Tag {}
 public domain Tag::Left;
 public domain Tag::Right;
-public boundary trait Reading<T> { machine value() -> u32 reaches none crashes none; }
+public boundary trait Reading<T> { machine value() -> u32 reaches none; }
 First satisfies Reading<Tag in Tag::Left> { machine value() -> u32 { 29u32 } }
 Second satisfies Reading<Tag in Tag::Right> { machine value() -> u32 { 37u32 } }
 public machine right() -> u32 { Reading::<Tag in Tag::Right>::value() }"#,
         )],
         r#"use {reading}/main.omg as provider;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition |provider|::right() == 37u32 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

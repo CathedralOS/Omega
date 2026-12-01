@@ -16,7 +16,7 @@ requires observed == current && observed == 7.0
 boundary trait FloatObservation {
     machine observe(item: @Ends) -> f64
     requires item.kept == 7.0
-    reaches none crashes none;
+    reaches none;
 }
 SelectedFloatObservation satisfies FloatObservation {
     machine observe(item: @Ends) -> f64
@@ -28,7 +28,7 @@ SelectedFloatObservation satisfies FloatObservation {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let item: Ends = Ends { kept: 7.0, other: 1.0 };
     transition FloatObservation::observe(@item) == 7.0 { true -> done(), _ -> bad() }
     machine done() {}

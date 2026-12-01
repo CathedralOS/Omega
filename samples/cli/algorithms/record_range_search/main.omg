@@ -27,7 +27,7 @@ machine bound(records: @[Record], key: u64, after_equal: bool) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let records: [Record; 6] = [
         Record { key: 0, address: 100 },
         Record { key: 7, address: 200 },

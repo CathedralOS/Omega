@@ -145,6 +145,9 @@ impl<'t> Program<'t> {
         signature.operational = crate::body::OperationalCeilings {
             suspension: Some(machine.suspends),
             blocking: Some(machine.blocks),
+            must_suspend: machine.suspend_modality.is_guaranteed(),
+            must_block: machine.block_modality.is_guaranteed(),
+            must_crash: signature.operational.must_crash,
         };
         Ok(signature)
     }
@@ -356,6 +359,9 @@ impl<'t> Program<'t> {
             signature.operational = crate::body::OperationalCeilings {
                 suspension: Some(machine.suspends),
                 blocking: Some(machine.blocks),
+                must_suspend: machine.suspend_modality.is_guaranteed(),
+                must_block: machine.block_modality.is_guaranteed(),
+                must_crash: signature.operational.must_crash,
             };
             let inputs = primitive.inputs();
             let all_record_params = signature.parameters.len() == inputs + rigid.len()
@@ -489,6 +495,9 @@ impl<'t> Program<'t> {
             operational: crate::body::OperationalCeilings {
                 suspension: Some(false),
                 blocking: Some(false),
+                must_suspend: false,
+                must_block: false,
+                must_crash: false,
             },
             parameters,
             erased: Vec::new(),

@@ -25,7 +25,7 @@ machine evaluate(flag: bool) -> u64 {
     diff
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = evaluate(true);
     transition diff == 42 {
         true -> done(),

@@ -29,7 +29,7 @@ machine eval(packet: Packet) -> u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition eval(BOUNDED) == 40u64 && eval(EMPTY) == 0u64 {
         true -> done(),
         _ -> bad()

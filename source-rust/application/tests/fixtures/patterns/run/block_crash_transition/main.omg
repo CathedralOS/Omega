@@ -7,7 +7,7 @@ machine read(counter: @Counter) -> u32
 ensures result == counter.value
 { counter.value }
 public machine match_guarded_crash(code: u32) -> u32
-crashes Trap code == 0
+crashes? Trap code == 0
 {
     let seen: u32 = match code {
         0 -> { let made: Counter = Counter { value: 3 }; crash Trap; },
@@ -16,7 +16,7 @@ crashes Trap code == 0
     seen
 }
 public machine transition_guarded_crash(code: u32) -> u32
-crashes Trap code == 0
+crashes? Trap code == 0
 {
     transition code {
         0 -> { let made: Counter = Counter { value: 3 }; crash Trap; },
@@ -65,7 +65,7 @@ machine destructure_transition(shape: Shape) -> u32 {
     }
 }
 public machine all_diverge(code: u32) -> u32
-crashes Trap code == 0
+crashes? Trap code == 0
 {
     let seen: u32 = match code {
         0 -> { crash Trap; },
@@ -78,7 +78,7 @@ crashes Trap code == 0
     };
     seen
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition match_guarded_crash(1) == 7
         && transition_guarded_crash(1) == 9
         && match_early_transition(0, 0) == 41

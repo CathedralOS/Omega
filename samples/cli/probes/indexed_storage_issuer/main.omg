@@ -22,7 +22,7 @@ machine Factory::issue<P>(factory: @Factory<P>, value: u64) -> Ticket in Issued<
     Ticket { value: value }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Ticket in Issued<First> = forward::<First>(issue::<First>(73));
     let envelope: Envelope = Envelope { ticket: first };
     let second: Ticket = Ticket::issue_ensured::<Second>(19);

@@ -22,7 +22,7 @@ machine entry() crashes Trap {{
     {restore}
     transition width(s) == 4 {{ true -> ok(), false -> bad() }}
     machine ok() {{ }}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}
 "#
     )

@@ -15,7 +15,7 @@ requires observed == items[0] && observed == 7
     agree(observed, items[0])
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable marker: u64 = 0;
     let mutable items: [u64; 2] = [7, 1];
     let saved: u64 = capture::<@u64>(@items[0], @mutable marker, 11);

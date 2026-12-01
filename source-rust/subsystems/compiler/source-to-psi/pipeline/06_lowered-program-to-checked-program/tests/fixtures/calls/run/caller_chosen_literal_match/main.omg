@@ -1,5 +1,5 @@
 // Both literal branches return their image-backed bytes through one view join.
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: @[u8] = made(true);
     let second: @[u8] = made(false);
     transition first == "a" && second == "bb" {

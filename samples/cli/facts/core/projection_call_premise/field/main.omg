@@ -18,7 +18,7 @@ requires direct == true
 
 data Holder [copy] { mark: Mark; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder = Holder { mark: Mark { kept: true } };
     let direct: bool = project(holder.mark);
     transition hold(direct) {

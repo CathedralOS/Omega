@@ -24,7 +24,7 @@ requires steps > 0u64
         transition prior_step == 0u64 { true -> remaining, _ -> 0u64 }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable storage: [u8; 4] = [11u8, 13u8, 17u8, 19u8];
     let mutable short: [u8; 2] = [23u8, 29u8];
     let mutable next: u64 = 31u64;
@@ -38,5 +38,5 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

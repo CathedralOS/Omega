@@ -44,7 +44,7 @@ fn missing_positive(text: &str) {
 #[test]
 fn source_identity_uses_its_own_const_input_and_an_ordinary_kernel_proof() {
     let form = generic(
-        "machine entry<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 ensures result == value crashes none { value }",
+        "machine entry<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 ensures result == value { value }",
     );
     let parameter = match form.module.machines[0].parameters[0].scalar_type {
         ScalarType::Integer(integer) => match integer.width() {
@@ -63,7 +63,7 @@ fn source_identity_uses_its_own_const_input_and_an_ordinary_kernel_proof() {
 fn an_input_in_the_carrier_does_not_prove_its_width_positive() {
     for requirement in ["", "requires N == 0u64"] {
         missing_positive(&format!(
-            "machine entry<const N: u64>(value: u<N>) -> u<N> {requirement} ensures result == value crashes none {{ value }}"
+            "machine entry<const N: u64>(value: u<N>) -> u<N> {requirement} ensures result == value {{ value }}"
         ));
     }
 }
@@ -71,11 +71,11 @@ fn an_input_in_the_carrier_does_not_prove_its_width_positive() {
 #[test]
 fn unread_borrowed_widths_have_the_same_formation_obligation() {
     positive(generic(
-        "machine entry<const N: u64>(value: @u<N>) requires N > 0u64 crashes none {}",
+        "machine entry<const N: u64>(value: @u<N>) requires N > 0u64 {}",
     ));
     for requirement in ["", "requires N == 0u64"] {
         missing_positive(&format!(
-            "machine entry<const N: u64>(value: @u<N>) {requirement} crashes none {{}}"
+            "machine entry<const N: u64>(value: @u<N>) {requirement} {{}}"
         ));
     }
 }
@@ -84,11 +84,11 @@ fn unread_borrowed_widths_have_the_same_formation_obligation() {
 fn an_empty_array_still_requires_a_well_formed_element_carrier() {
     for (parameter, body) in [("value: [u<N>; 0]", ""), ("", "let value: [u<N>; 0];")] {
         positive(generic(&format!(
-            "machine entry<const N: u64>({parameter}) requires N > 0u64 crashes none {{{body}}}"
+            "machine entry<const N: u64>({parameter}) requires N > 0u64 {{{body}}}"
         )));
         for requirement in ["", "requires N == 0u64"] {
             missing_positive(&format!(
-                "machine entry<const N: u64>({parameter}) {requirement} crashes none {{{body}}}"
+                "machine entry<const N: u64>({parameter}) {requirement} {{{body}}}"
             ));
         }
     }
@@ -97,7 +97,7 @@ fn an_empty_array_still_requires_a_well_formed_element_carrier() {
 #[test]
 fn borrowed_erased_and_affine_predecessors_do_not_renumber_the_width() {
     let form = generic(
-        "data Token {} machine entry<const N: u64>(marker: @u32, prior [erased]: u32, token: Token, value: u<N>) -> u<N> requires N > 0u64 ensures result == value crashes none { value }",
+        "data Token {} machine entry<const N: u64>(marker: @u32, prior [erased]: u32, token: Token, value: u<N>) -> u<N> requires N > 0u64 ensures result == value { value }",
     );
     assert_eq!(
         form.module.machines[0].erased_scalar_formals[0].id,
@@ -120,7 +120,7 @@ fn a_runtime_binder_does_not_become_static_from_a_positive_requirement() {
 #[test]
 fn a_positive_width_does_not_authorize_the_wrong_body_guarantee() {
     let mut form = generic(
-        "machine entry<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 ensures result != value crashes none { value }",
+        "machine entry<const N: u64>(value: u<N>) -> u<N> requires N > 0u64 ensures result != value { value }",
     );
     let discharged = discharge(&mut form, &mut crate::ProofSearchActivity::default()).unwrap();
     assert!(
@@ -137,7 +137,7 @@ fn a_positive_width_does_not_authorize_the_wrong_body_guarantee() {
 
 #[test]
 fn an_ordinary_const_value_is_not_an_integer_width_use() {
-    let mut form = generic("machine entry<const N: u64>(value: u32) -> u32 crashes none { value }");
+    let mut form = generic("machine entry<const N: u64>(value: u32) -> u32 { value }");
     assert!(
         form.tables
             .machines
@@ -164,7 +164,7 @@ fn an_ordinary_const_value_is_not_an_integer_width_use() {
 #[test]
 fn a_bounded_successor_fits_every_width() {
     let verdict = judge(Ok(generic(
-        "machine entry<const N: u64>(value: u<N>, limit: u<N>) -> u<N> requires N > 0u64 && value < limit crashes none { value + 1 }",
+        "machine entry<const N: u64>(value: u<N>, limit: u<N>) -> u<N> requires N > 0u64 && value < limit { value + 1 }",
     )))
     .expect("source has a valid reconstruction");
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
@@ -187,7 +187,7 @@ fn unproved_range(text: &str) {
 #[test]
 fn an_unbounded_successor_fits_no_width() {
     unproved_range(
-        "machine entry<const N: u64>(value: u<N>, limit: u<N>) -> u<N> requires N > 0u64 crashes none { value + 1 }",
+        "machine entry<const N: u64>(value: u<N>, limit: u<N>) -> u<N> requires N > 0u64 { value + 1 }",
     );
 }
 
@@ -198,13 +198,13 @@ fn an_unbounded_successor_fits_no_width() {
 #[test]
 fn one_inhabits_every_unsigned_width_and_not_every_signed_one() {
     let verdict = judge(Ok(generic(
-        "machine entry<const N: u64>() -> u<N> requires N > 0u64 crashes none { 1 }",
+        "machine entry<const N: u64>() -> u<N> requires N > 0u64 { 1 }",
     )))
     .expect("source has a valid reconstruction");
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");
-    unproved_range("machine entry<const N: u64>() -> i<N> requires N > 0u64 crashes none { 1 }");
+    unproved_range("machine entry<const N: u64>() -> i<N> requires N > 0u64 { 1 }");
     let verdict = judge(Ok(generic(
-        "machine entry<const N: u64>() -> i<N> requires N > 1u64 crashes none { 1 }",
+        "machine entry<const N: u64>() -> i<N> requires N > 1u64 { 1 }",
     )))
     .expect("source has a valid reconstruction");
     assert!(matches!(verdict, RouteVerdict::Accepted(_)), "{verdict:?}");

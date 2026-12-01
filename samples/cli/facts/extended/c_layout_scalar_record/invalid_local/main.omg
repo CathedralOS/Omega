@@ -4,12 +4,12 @@ use {omega}/language/core/c_layout.omg;
 use {omega}/language/core/layout.omg;
 data Record [copy] { first: u8; second: u64; last: u16; }
 OtherPolicy satisfies |layout|::FixedLayout<Record> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         |c_layout|::CAbiPolicy::<Record>::plan(schema, target)
     }
 }
 machine explicit(value: |c_layout|::CLayout<Record>) -> |layout|::LayoutStorage<Record, |c_layout|::CAbiPolicy<Record>> { value }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable record: |c_layout|::CLayout<Record>;
     record.first = 17u8;
     record.second = 42u64;

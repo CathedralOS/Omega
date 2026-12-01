@@ -40,6 +40,188 @@ fn published(machine: &TerminalMachine) -> [bool; 2] {
     [machine.published_may_suspend, machine.published_may_block]
 }
 
+fn inferred_flag_hint(machine: &TerminalMachine, axis: usize) -> bool {
+    published(machine)[axis]
+}
+
+fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
+    let Some(entry_idx) = machine
+        .blocks
+        .iter()
+        .position(|block| block.id == machine.entry)
+    else {
+        return false;
+    };
+    let mut reachable = vec![false; machine.blocks.len()];
+    let mut stack = vec![entry_idx];
+    reachable[entry_idx] = true;
+    while let Some(idx) = stack.pop() {
+        let block = &machine.blocks[idx];
+        match &block.terminator {
+            Terminator::Return { .. }
+            | Terminator::ReturnUnit { .. }
+            | Terminator::ReturnStructural { .. } => return true,
+            Terminator::Jump { target, .. } => {
+                if let Some(next) = machine.blocks.iter().position(|b| b.id == *target)
+                    && !reachable[next]
+                {
+                    reachable[next] = true;
+                    stack.push(next);
+                }
+            }
+            Terminator::Conditional {
+                when_true,
+                when_false,
+                ..
+            } => {
+                for target in [when_true.target, when_false.target] {
+                    if let Some(next) = machine.blocks.iter().position(|b| b.id == target)
+                        && !reachable[next]
+                    {
+                        reachable[next] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+            Terminator::StructuralCase { cases, .. } => {
+                for case in cases {
+                    if let Some(next) = machine.blocks.iter().position(|b| b.id == case.target)
+                        && !reachable[next]
+                    {
+                        reachable[next] = true;
+                        stack.push(next);
+                    }
+                }
+            }
+            Terminator::Crash { .. }
+            | Terminator::EliminateEmpty { .. }
+            | Terminator::InvokeNoNormal { .. }
+            | Terminator::ExternalCompletion { .. } => {}
+        }
+    }
+    false
+}
+
+fn compute_machine_must(
+    machine: &TerminalMachine,
+    calls: &[Call],
+    call_must: impl Fn(&Call) -> [bool; 2],
+) -> [bool; 2] {
+    let block_count = machine.blocks.len();
+    let Some(entry_idx) = machine
+        .blocks
+        .iter()
+        .position(|block| block.id == machine.entry)
+    else {
+        return [false, false];
+    };
+    let call_by_site = |site: CallSite| -> [bool; 2] {
+        calls
+            .binary_search_by_key(&site, |call| call.site)
+            .ok()
+            .map_or([false, false], |idx| call_must(&calls[idx]))
+    };
+    let mut reachable = vec![false; block_count];
+    reachable[entry_idx] = true;
+    let mut in_must = vec![[true, true]; block_count];
+    in_must[entry_idx] = [false, false];
+
+    let block_index = |id| machine.blocks.iter().position(|block| block.id == id);
+
+    loop {
+        let mut changed = false;
+        for (idx, block) in machine.blocks.iter().enumerate() {
+            if !reachable[idx] {
+                continue;
+            }
+            let mut cur = in_must[idx];
+            for operation in &block.operations {
+                let m = call_by_site(CallSite::Operation(operation.id));
+                cur[0] |= m[0];
+                cur[1] |= m[1];
+            }
+            if let Some(edge) = match &block.terminator {
+                Terminator::Jump { edge, .. } => Some(*edge),
+                Terminator::InvokeNoNormal { edge, .. } => Some(*edge),
+                _ => None,
+            } {
+                let m = call_by_site(CallSite::Edge(edge));
+                cur[0] |= m[0];
+                cur[1] |= m[1];
+            }
+            let mut visit_successor = |target| {
+                if let Some(target_idx) = block_index(target) {
+                    if !reachable[target_idx] {
+                        reachable[target_idx] = true;
+                        in_must[target_idx] = cur;
+                        changed = true;
+                    } else {
+                        let next = [
+                            in_must[target_idx][0] & cur[0],
+                            in_must[target_idx][1] & cur[1],
+                        ];
+                        if in_must[target_idx] != next {
+                            in_must[target_idx] = next;
+                            changed = true;
+                        }
+                    }
+                }
+            };
+            match &block.terminator {
+                Terminator::Jump { target, .. } => visit_successor(*target),
+                Terminator::Conditional {
+                    when_true,
+                    when_false,
+                    ..
+                } => {
+                    visit_successor(when_true.target);
+                    visit_successor(when_false.target);
+                }
+                Terminator::StructuralCase { cases, .. } => {
+                    for case in cases {
+                        visit_successor(case.target);
+                    }
+                }
+                Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+                | Terminator::Crash { .. }
+                | Terminator::EliminateEmpty { .. }
+                | Terminator::InvokeNoNormal { .. }
+                | Terminator::ExternalCompletion { .. } => {}
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let mut saw_return = false;
+    let mut ret_must = [true, true];
+    for (idx, block) in machine.blocks.iter().enumerate() {
+        if !reachable[idx] {
+            continue;
+        }
+        if matches!(
+            block.terminator,
+            Terminator::Return { .. }
+                | Terminator::ReturnUnit { .. }
+                | Terminator::ReturnStructural { .. }
+        ) {
+            let mut cur = in_must[idx];
+            for operation in &block.operations {
+                let m = call_by_site(CallSite::Operation(operation.id));
+                cur[0] |= m[0];
+                cur[1] |= m[1];
+            }
+            saw_return = true;
+            ret_must[0] &= cur[0];
+            ret_must[1] &= cur[1];
+        }
+    }
+    if saw_return { ret_must } else { [false, false] }
+}
+
 fn declared(machine: &TerminalMachine) -> [Option<bool>; 2] {
     terminal_semantics::calls::operational_dependencies::fixed_ceilings(
         &machine.contract,
@@ -252,6 +434,42 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
             break;
         }
     }
+    // Greatest fixed point for must-suspend / must-block on every normal return path.
+    let mut must_summaries: Vec<[bool; 2]> = machines
+        .iter()
+        .map(|(machine, _)| {
+            [
+                machine.contract.declared_must_suspend || inferred_flag_hint(machine, 0),
+                machine.contract.declared_must_block || inferred_flag_hint(machine, 1),
+            ]
+        })
+        .collect();
+    let call_must_flags = |call: &Call, must_summaries: &[[bool; 2]]| -> [bool; 2] {
+        match call.callee {
+            Callee::Declared(TargetMachineCallable::Machine(id)) => {
+                index(id).map_or([false, false], |position| must_summaries[position])
+            }
+            Callee::Declared(TargetMachineCallable::Boundary(_)) | Callee::Selected { .. } => {
+                [false, false]
+            }
+        }
+    };
+    loop {
+        let mut changed = false;
+        for (position, (machine, calls)) in machines.iter().enumerate() {
+            let derived = compute_machine_must(machine, calls, |call| {
+                call_must_flags(call, &must_summaries)
+            });
+            if must_summaries[position] != derived {
+                must_summaries[position] = derived;
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
     let mut suspension = None;
     let mut crossings = Vec::new();
     for (position, (machine, calls)) in machines.iter().enumerate() {
@@ -260,6 +478,30 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                 machine.id,
                 Construct::Machine,
                 "published operational contract differs from its declared or inferred envelope",
+            ));
+        }
+        if machine.contract.declared_must_suspend && !must_summaries[position][0] {
+            return Err(refusal(
+                RefusalReason::Violation,
+                machine.id,
+                Construct::Machine,
+                "machine declares guaranteed `suspends` without suspending on every normal path",
+            ));
+        }
+        if machine.contract.declared_must_block && !must_summaries[position][1] {
+            return Err(refusal(
+                RefusalReason::Violation,
+                machine.id,
+                Construct::Machine,
+                "machine declares guaranteed `blocks` without blocking on every normal path",
+            ));
+        }
+        if machine.contract.declared_must_crash && has_reachable_normal_return(machine) {
+            return Err(refusal(
+                RefusalReason::Violation,
+                machine.id,
+                Construct::Machine,
+                "machine declares guaranteed `crashes` without eliminating every normal return path",
             ));
         }
         if machine.declaration.as_ref().is_some_and(|declaration| {
@@ -291,6 +533,7 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                 refusal(RefusalReason::Violation, machine.id, site, detail).with_source_span(span)
             };
             let flags = envelope(call, &inferred, machine.id, site)?;
+            let must_flags = call_must_flags(call, &must_summaries);
             let ack = call.acknowledgement;
             if ack.origin == CallOrigin::Authored
                 && ack.acknowledges_suspend
@@ -300,7 +543,21 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                     "a suspend-marked call is nested outside a legal suspension position",
                 ));
             }
+            let ack_modalities = [
+                ack.effective_suspend_modality(),
+                ack.effective_block_modality(),
+            ];
             for axis in 0..2 {
+                if ack.origin == CallOrigin::Authored
+                    && ack_modalities[axis].is_guaranteed()
+                    && !must_flags[axis]
+                {
+                    return Err(violation(if axis == 0 {
+                        "bare `suspends` acknowledgement requires a guaranteed-suspending callee; omit it or write `suspends?`"
+                    } else {
+                        "bare `blocks` acknowledgement requires a guaranteed-blocking callee; omit it or write `blocks?`"
+                    }));
+                }
                 if !flags[axis] {
                     continue;
                 }
@@ -311,11 +568,11 @@ pub(crate) fn judge(elaboration: &Elaboration) -> Checked<()> {
                         "call may block but its caller's blocks ceiling is false"
                     }));
                 }
-                if ![ack.acknowledges_suspend, ack.acknowledges_block][axis] {
+                if !ack_modalities[axis].is_possible() {
                     return Err(violation(if axis == 0 {
-                        "call may suspend and requires a suspend acknowledgement"
+                        "call may suspend and requires a `suspends?` or `suspends` acknowledgement"
                     } else {
-                        "call may block and requires a block acknowledgement"
+                        "call may block and requires a `blocks?` or `blocks` acknowledgement"
                     }));
                 }
             }

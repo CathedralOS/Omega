@@ -4,7 +4,7 @@ machine take(flag: @mutable bool) -> bool {
     old
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable flag: bool = false;
     let first: i8 = take(@mutable flag) as i8;
     let second: u64 in Wrapping = (take(@mutable flag) as u64) as +Wrapping;

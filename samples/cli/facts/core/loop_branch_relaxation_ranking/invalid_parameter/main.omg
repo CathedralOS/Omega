@@ -93,7 +93,7 @@ ensures result == 0
     total - 100
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: u64 = loop_calc(10, 99);
     let diff: u64 = evaluate(res);
     transition diff == 0 {

@@ -2,7 +2,7 @@
 use {omega}/language/core/layout.omg;
 data Payload [copy] { first: u64; value: u64; }
 Policy<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -11,7 +11,7 @@ Policy<const Marker: u64> satisfies |layout|::FixedLayout<Payload> {
     }
 }
 boundary trait ReadValue {
-    machine read<const Value: u64>() -> u64 reaches none crashes none;
+    machine read<const Value: u64>() -> u64 reaches none;
 }
 DefaultRead satisfies ReadValue {
     machine read<const Value: u64>() -> u64 {
@@ -21,7 +21,7 @@ DefaultRead satisfies ReadValue {
         storage.value
     }
 }
-machine main() reaches ReadValue crashes Trap {
+machine main() reaches ReadValue crashes? Trap {
     let first: u64 = ReadValue::read::<7u64>();
     transition first == 7u64 { true -> done(), _ -> bad() }
     machine done() {}

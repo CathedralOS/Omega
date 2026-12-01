@@ -20,7 +20,7 @@ requires value >= 0 && value <= 16
     mapping[value as u64]
 }
 
-machine verify(tallies: @Tallies, reversed: bool) crashes Trap {
+machine verify(tallies: @Tallies, reversed: bool) crashes? Trap {
     let first: i32 = lookup(observe(tallies, 0));
     let second: i32 = lookup(observe(tallies, 1));
     let third: i32 = lookup(observe(tallies, 2));
@@ -34,11 +34,11 @@ machine verify(tallies: @Tallies, reversed: bool) crashes Trap {
     machine bad() { crash Trap; }
 }
 
-boundary trait TalliesProvider { machine produce() -> Tallies reaches none crashes none; }
+boundary trait TalliesProvider { machine produce() -> Tallies reaches none; }
 HostedTallies satisfies TalliesProvider {
     machine produce() -> Tallies { Tallies { values: [0, 15, 16, 8] } }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let tallies: Tallies = TalliesProvider::produce();
     verify(@tallies, false);
 }

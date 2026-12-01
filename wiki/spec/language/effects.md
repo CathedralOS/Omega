@@ -7,26 +7,39 @@ in [values](../resources/authority.md); implementation trust is recorded by
 
 ## Declarations
 
+Named decision: `question-mark-operational-modality`, settled 2026-11-30.
+Every boolean operational axis uses a uniform 3-state modality across all
+declarations (private bodies, exports, traits, generics, and foreign bindings):
+**omission** is the safe default, **`?`** relaxes it to *might*, and the **bare
+keyword** asserts *guaranteed / must*.
+
 | Clause | Meaning |
 | --- | --- |
 | `reaches A + B` | Bounds service reach by the named boundary services and their boundary parents. |
 | `reaches none` | Explicitly bounds service reach by the empty set. |
 | `invokes handler` | May synchronously enter that callback or inbound entry before returning. |
-| `suspends` | May park the current activation. |
-| `blocks` | May occupy its worker while waiting. |
-| `crashes Cause` with route guards | May leave without a successor or cleanup under a covered guard. |
-| `crashes none` | Promises no crash route of any cause. |
+| `suspends?` | May park the current activation (`{ no, yes }`). |
+| `suspends` | Guaranteed to park the current activation on every normal path (`{ yes }`). |
+| `blocks?` | May occupy its worker while waiting (`{ no, yes }`). |
+| `blocks` | Guaranteed to occupy its worker while waiting on every normal path (`{ yes }`). |
+| `crashes? Cause` with route guards | May leave without a successor or cleanup under a covered guard. |
+| `crashes Cause` with route guards | Guaranteed to leave via `Cause` with no normal return. |
+| `terminates?` | May fail to terminate (opts out of the uniform termination default). |
+
+Omission uniformly means never suspends, never blocks, never crashes, and
+terminates. `crashes none` and bare `terminates` are retired.
 
 Boundary traits supply identities that may be named in `reaches`; declaring or
 calling one does not implicitly add its identity. A boundary call contributes
 its requirement's explicit reach ceiling, with boundary-parent closure. Every
-boundary-trait machine requirement must declare that ceiling, using `reaches none`
-when it permits no services, and must likewise write `crashes` under
-[open callable contracts](#open-callable-contracts). A memberless service-identity trait has no operation
-requiring an annotation. Ordinary traits are not service
-identities. A wake operation may reach a scheduler without suspending.
-Mutation through ordinary borrows adds no service identity;
-its access and write frame follow [structural access](../terminal-psi/structural_access.md).
+boundary-trait machine requirement must declare that reach ceiling, using
+`reaches none` when it permits no services; omitting `crashes?`, `suspends?`,
+`blocks?`, and `terminates?` on a boundary requirement publishes the uniform
+safe defaults (never crashes, never suspends, never blocks, terminates). A
+memberless service-identity trait has no operation requiring an annotation.
+Ordinary traits are not service identities. A wake operation may reach a
+scheduler without suspending. Mutation through ordinary borrows adds no service
+identity; its access and write frame follow [structural access](../terminal-psi/structural_access.md).
 
 Named decision: `optional-reach-ceilings`, ratified 2026-10-22. A checked body
 may omit `reaches`, including when it directly calls a boundary operation. Its
@@ -62,9 +75,9 @@ the diagnostic says so and lists the identities to name: here,
 
 All machine clauses have no clause-ending semicolon. A following clause or body
 delimits the current clause. A bodyless declaration still has its final
-declaration semicolon: `machine call() reaches none suspends blocks;` ends one
+declaration semicolon: `machine call() reaches none suspends? blocks?;` ends one
 complete declaration with three clauses. A checked body writes
-`reaches none suspends blocks` followed directly by `{ ... }`. Termination is
+`reaches none suspends? blocks?` followed directly by `{ ... }`. Termination is
 not an exception. Nested callable requirements use the same [header delimiters](state_contracts.md#machine-header-delimiters);
 do not insert semicolons between their clauses.
 
@@ -111,14 +124,14 @@ contracts retain those symbolic arguments; application substitutes them.
 
 ```omega
 boundary trait Sensor<const Id: u64> {
-    machine read() -> u64 reaches Sensor<Id> crashes none;
+    machine read() -> u64 reaches Sensor<Id>;
 }
 
-machine read_sensor<const Id: u64>() -> u64 reaches Sensor<Id> crashes none {
+machine read_sensor<const Id: u64>() -> u64 reaches Sensor<Id> {
     Sensor::<Id>::read()
 }
 
-machine read_17() -> u64 reaches Sensor<17u64> crashes none {
+machine read_17() -> u64 reaches Sensor<17u64> {
     Sensor::<29u64>::read()    // Rejected: contributes Sensor<29u64>.
 }
 ```
@@ -212,8 +225,8 @@ selection against an explicitly closed destination is ordinary
 [contract refinement](machines.md#substitution).
 
 ```omega
-data ClearCounter = machine(counter: @mutable Counter) reaches none crashes none terminates;
-data CounterValue = machine(counter: @Counter) -> u64 reaches none crashes none terminates;
+data ClearCounter = machine(counter: @mutable Counter) reaches none;
+data CounterValue = machine(counter: @Counter) -> u64 reaches none;
 
 data CounterOps {
     clear: ClearCounter;
@@ -222,8 +235,8 @@ data CounterOps {
 ```
 
 A checked machine definition is not a callable contract and keeps the rules
-below: its body infers reach, a private body may infer the other axes, and a
-public body with no `crashes` clause promises none. Implementation is tracked
+below: its body infers reach, while `suspends`, `blocks`, `crashes`, and
+`terminates` use the uniform safe default everywhere. Implementation is tracked
 by `OPEN-CALLABLE-CONTRACTS`; see the
 [design record](../../drafts/designs/open_callable_contracts.md).
 
@@ -252,8 +265,7 @@ in an operation's row, including the containing trait itself:
 ```omega
 boundary trait MotorControl {
     machine set_speed(speed: u32)
-        reaches MotorControl
-        crashes none;
+        reaches MotorControl;
 }
 ```
 
@@ -266,20 +278,15 @@ the same rules, regardless of whether
 marks them critical. Audit registration changes presentation and acceptance,
 not reach, inheritance, authority or attenuation.
 
-Suspension, blocking, and crashes retain their independent rules. On published
-surfaces omitted `suspends` means never parks and omitted `blocks` means never
-blocks a worker. On a public checked body omitted `crashes` means no crash
-route, exactly as `crashes none`. Private checked bodies may omit any of the
-three to request inference. On a bodyless non-boundary requirement omitted
-`crashes` defers to the selected implementation, and `crashes none` admits only
-crash-free selections. A boundary requirement and a runtime callable type must
-write the clause under [open callable contracts](#open-callable-contracts). Suspension and blocking are authored on published surfaces because
-their call-site markers are checked against a known bound. Crashes are authored
-there because a trap needs no additional authority and no marker, so inference
-would let a helper edit widen a public contract to a domain-ending outcome
-without any author touching that surface; a public machine that can crash
-states its causes and guards, and callers permit or disprove them. Service
-reach remains inferred on public bodies: a body cannot reach beyond the
+Suspension, blocking, crashes, and termination retain their independent rules
+with one uniform safe default everywhere: omitted means never suspends, never
+blocks, never crashes, and terminates. `?` relaxes an axis to *might*
+(`suspends?`, `blocks?`, `crashes? Cause`, `terminates?`), and bare `suspends`,
+`blocks`, or `crashes Cause` asserts *guaranteed / must*. A boundary requirement
+and a runtime callable type must still write `reaches` under
+[open callable contracts](#open-callable-contracts), and take the uniform safe
+defaults for any omitted operational axis. Service reach remains inferred on
+checked bodies: a body cannot reach beyond the
 authority it holds, admission policy and
 [build-level behavior exclusions](../build/behavior_exclusions.md#two-independent-checks)
 govern service use, and an authored `reaches` ceiling stays available for a
@@ -408,9 +415,16 @@ published reach        = authored ceiling, when a clause is present
 published reach        = derived body reach, otherwise
 provider reach         subset-of requirement reach ceiling, when one is declared
 
-body/callee/provider may_suspend implies corresponding ceiling permits suspension
-body/callee/provider may_block   implies corresponding ceiling permits blocking
+body/callee/provider suspend_modality  subset-of corresponding ceiling suspend_modality
+body/callee/provider block_modality    subset-of corresponding ceiling block_modality
 ```
+
+Under the 3-state set lattice (`Never = { no }`, `Must = { yes }`, `May = { no, yes }`),
+both `Never` (omitted) and `Must` (bare) satisfy `May` (`?`), while `Never` only
+admits `Never` and `Must` only admits `Must`. For a checked body, `May` holds
+when any reachable call may suspend/block; `Must` holds when every path from
+entry to a normal return traverses at least one guaranteed (`Must`) suspending
+or blocking operation.
 
 Reach derivation computes conservative fixed points over recursive checked-call
 components. Known private helpers are included transitively. Imported checked
@@ -548,30 +562,27 @@ target and the current consumer set contribute nothing.
 | Axis | Term | Omitted on a checked body | Omitted on a non-boundary requirement | Application receives |
 | --- | --- | --- | --- | --- |
 | `reaches` | union of fixed services and binder rows | infer | defer to the selection | fixed services plus the selected published rows |
-| `suspends`, `blocks` | OR of the fixed contribution and binder flags | private infers; public means never | never | fixed contribution OR the selected published flags |
-| `crashes` | per cause, union of fixed and binder routes, then path-fact disproof | private infers; public means none | defer to the selection | fixed routes plus the selected published routes, disproved routes removed |
-| `terminates` | own progress AND binder promises | no guarantee | no promise | the guarantee once every binder premise is discharged by a selected published promise |
+| `suspends`, `blocks` | may-OR and must-AND of fixed contribution and binder modalities | never | never | specialized `Never` / `May` / `Must` modality from fixed contribution and selected published modalities |
+| `crashes` | per cause, union of fixed and binder routes, then path-fact disproof (plus must-crash when no normal return exists) | never | never | fixed routes plus selected published routes, disproved routes removed |
+| `terminates` | own progress AND binder termination guarantees | terminates | terminates | terminates once every `terminates?` binder dependency is discharged by a terminating selection |
 | result relations | proof-only relation per binder, composed along value flow | authored claim or none | the requirement's guarantee bounds it | the selected published relation under the authored claim |
 | write frame | union of fixed paths and binder frames applied to their argument places | infer | defer to the selection | fixed paths plus the selected published frame |
 
-One rule produces that table. Omission derives the answer wherever derivation
-cannot widen a public surface without an author's hand. Suspension and
-blocking have call-site acknowledgement markers that are checked against a
-known bound, so a published surface and a requirement author them. A crash
-needs no additional authority and no marker, so a published surface authors
-it too, while a requirement defers. Termination is a positive promise, and a
-promise that silently disappears on a body edit is worse than an effect that
-appears, so it stays authored. Reach infers on a body and defers on a
-requirement: a body cannot reach beyond the authority it holds, and an
-authored ceiling remains available for a narrower promise. An explicit empty value, `reaches none`, `crashes none`,
-`suspends false` or `blocks false`, promises the empty value and rejects any
-body or selection that violates it. A
+One uniform rule governs all four operational axes (`suspends`, `blocks`,
+`crashes`, `terminates`): omission always means the safe default (never
+suspends, never blocks, never crashes, terminates) across private bodies,
+public exports, requirements, generics, and foreign bindings. `?` relaxes an
+axis to *might* (`suspends?`, `blocks?`, `crashes? Cause`, `terminates?`), and
+bare `suspends`, `blocks`, or `crashes Cause` asserts *guaranteed / must*.
+Reach infers on a body and defers on a requirement: a body cannot reach beyond
+the authority it holds, and an authored ceiling (`reaches none` or `reaches A`)
+remains available for a narrower promise. A
 [write frame](dependent_values.md#mutation-frames) infers on a body and defers
 on a requirement for the reason reach does, and has no authored form.
-Boundary requirements and runtime callable
-types have no body to infer from and no static selection to defer to, so they
-write `reaches` and `crashes` and take the published-surface defaults for the
-other axes; their write frame is the signature's ceiling.
+Boundary requirements and runtime callable types have no body to infer from and
+no static selection to defer to, so they write `reaches` and take the uniform
+safe defaults for all other omitted axes; their write frame is the signature's
+ceiling.
 
 The axes exchange facts without sharing an algebra. A disproved crash route may
 use the facts a preceding callback's requirement establishes; a binder termination premise
@@ -673,30 +684,35 @@ summary from checked calls; there is no authored effect variable or new marker.
 Inferred [callable parameter types](generics.md#inferred-callable-parameter-types)
 retain the same exact origins and substitutions.
 
-A public generic declares `suspends` and/or `blocks` whenever its body under
-the callback requirements' upper bounds needs them. Those clauses authorize
-possibilities; the published dependency summary determines which are possible
-for each application. An omitted public clause still forbids that behavior
-for every admitted selection. Private checked bodies may infer their ceilings.
+A generic declares `suspends?` and/or `blocks?` whenever its body under the
+callback requirements' upper bounds may need them (or bare `suspends`/`blocks`
+when every normal path is guaranteed to suspend/block). Those clauses authorize
+possibilities; the published dependency summary determines the specialized
+`Never` / `May` / `Must` modality for each application. An omitted clause
+forbids that behavior for every admitted selection.
 
 Each application substitutes its selected callbacks' available published
-contracts into the summary before caller admission. A callback that cannot
-park contributes false to suspension. An independent potentially suspending
-call contributes true regardless of that callback. Blocking follows the same
-rule independently. Unknown/opaque selections use their requirement ceilings;
-a callback's observed behavior, private body or predicted optimizer target
-cannot supply a narrower contract. A fixed published ceiling without an
-applicable checked dependency remains conservative.
+contracts into the summary before caller admission. A `Never` callback
+contributes `Never` (`{ no }`); a `Must` callback contributes `Must`
+(`{ yes }`); a `May` callback contributes `May` (`{ no, yes }`). An independent
+potentially suspending call contributes `May` (or `Must` when on every normal
+path) regardless of that callback. Blocking follows the same rule
+independently. Unknown/opaque selections use their requirement ceilings; a
+callback's observed behavior, private body or predicted optimizer target cannot
+supply a narrower contract. A fixed published ceiling without an applicable
+checked dependency remains conservative.
 
-Check the generic body once against the complete callback requirements:
-its authored `suspend`/`block` markers acknowledge their upper bounds and its
-suspending calls occupy the permitted syntactic positions. This also applies
-to forwarding calls with unresolved static selections. Do not re-reject those
-markers as redundant after substitution removes a possibility. At a caller
-with known selections, markers must include the specialized envelope; extra
-acknowledgements remain permitted.
-The template acknowledgement and the instantiated operational envelope are
-retained separately through checking and lowering.
+Check the generic body once against the complete callback requirements: its
+authored `suspends`/`suspends?` and `blocks`/`blocks?` markers acknowledge
+their upper bounds and its suspending calls occupy the permitted syntactic
+positions. Because both `Never` and `Must` are subsets of `May` (`?`), a single
+generic body written with `suspends?` serves sync (`Never`), conditional
+(`May`), and guaranteed-suspending (`Must`) callbacks without duplication. Do
+not re-reject those `?` markers as redundant after specialization narrows the
+call to `Never` or `Must`. At a caller with known selections, markers must cover
+the specialized envelope under the 3-state lattice. The template
+acknowledgement and the instantiated operational envelope are retained
+separately through checking and lowering.
 
 Ordinary ownership, access, invariant-window and
 outcome checks still apply at the call, including when a selected callback cannot
@@ -704,20 +720,29 @@ suspend. A narrower originating callback contract can state that guarantee
 directly.
 
 ```omega
-public data SuspendingTransform = machine(value: u32) -> u32 suspends;
+public data SuspendingTransform = machine(value: u32) -> u32 suspends?;
 
 public machine apply<const F: SuspendingTransform>(value: u32) -> u32
-suspends
+    suspends?
 {
-    suspend F(value)
+    suspends? F(value)
 }
 
 public machine local(value: u32) -> u32 {
     value
 }
 
-public machine example() -> u32 {
+public machine always_yield(value: u32) -> u32 suspends {
+    suspends yield_now();
+    value
+}
+
+public machine example_sync() -> u32 {
     apply::<local>(42)
+}
+
+public machine example_async() -> u32 suspends {
+    suspends apply::<always_yield>(42)
 }
 ```
 
@@ -725,11 +750,14 @@ This example uses an authored structural callable contract. A nominal slot
 additionally requires the selected machine's exact satisfaction edge; inferred
 wrapper requirements do not create one.
 
-The body of `apply` acknowledges possible suspension. Its summary is
-`suspend(F)`; `example` substitutes the published non-suspending `local` and
-needs no suspension marker. A selected callback whose published
-contract permits suspension requires `suspend apply::<Callback>(42)` and a
-caller context admitting suspension, even if a particular execution never parks.
+The body of `apply` acknowledges possible suspension with `suspends?`. Its
+summary depends on `F`: `example_sync` substitutes the published non-suspending
+`local` (`Never`) and needs no suspension marker; `example_async` substitutes
+`always_yield` (`Must`) and may write either `suspends apply::<always_yield>(42)`
+or `suspends? apply::<always_yield>(42)`. A selected callback whose published
+contract is `suspends?` (`May`) requires `suspends? apply::<Callback>(42)` and
+a caller context admitting `suspends?`, even if a particular execution never
+parks.
 
 Operational dependency summaries compose through wrapper calls, including
 recursive components with an anchored contract, and belong to interface
@@ -769,19 +797,16 @@ forgets. It does not list the services a provider calls to do its work.
 public boundary trait Registrar {
     machine execute<const Callback: Handler::read>() -> u64
         reaches none
-        crashes none
         invokes Handler;                  // may run Callback before returning
 
     machine register<const Callback: Handler::read>()
-        reaches none
-        crashes none;                     // keeps it; enters nothing
+        reaches none;                     // keeps it; enters nothing
 }
 
 public boundary trait Filesystem {
     machine read(file: File, buffer: @mutable [u8], count: u64) -> IoResult
-        blocks
-        reaches FilesystemContentRead
-        crashes none;                     // host calls are the provider's business
+        blocks?
+        reaches FilesystemContentRead;    // host calls are the provider's business
 }
 ```
 
@@ -895,20 +920,32 @@ handoff breaks an edge; an extra synchronous wrapper does not. See
 
 ```omega
 ordinary_call();
-suspend may_park();
-block may_wait();
-suspend block may_do_either();
+suspends? may_park();
+suspends must_park();
+blocks? may_wait();
+blocks must_wait();
+suspends? blocks? may_do_either();
 ```
 
-The marker set must include the statically known call envelope: `suspend`
-when suspension is possible and `block` when blocking is possible. In a generic
-body, use the abstract envelope under its callback requirements; at a closed
-application, use the specialized published dependency summary. Missing or partial
-acknowledgements reject. Redundant acknowledgements are permitted without a
-warning, including after specialization or a checked refinement removes an
-operational possibility. Observing a non-waiting run cannot narrow the envelope.
-The two axes are independent: `block` cannot replace a required `suspend` or
-conversely. Combined order is `suspend block`; duplicate or reversed markers reject.
+Call-site markers use the same plural spelling and 3-state lattice as machine
+headers (`Never = { no }`, `Must = { yes }`, `May = { no, yes }`). Singular
+`suspend` and `block` call-site markers are retired.
+
+* **Omitted** (`f()`) requires the callee's specialized envelope to be `Never`.
+* **`suspends?` / `blocks?`** (`May`) covers `Never`, `May`, and `Must`
+  (conservative acknowledgement: `{ no } ⊆ { no, yes }` and `{ yes } ⊆ { no, yes }`).
+* **Bare `suspends` / `blocks`** (`Must`) asserts that the call is guaranteed
+  to suspend/block and requires the callee's specialized envelope to be `Must`;
+  using bare `suspends` or `blocks` on a `Never` or `May` callee rejects.
+
+In a generic body, use the abstract envelope under its callback requirements;
+at a closed application, use the specialized published dependency summary.
+Missing or partial acknowledgements reject. Conservative `?` acknowledgements
+are permitted without a warning, including after specialization narrows a
+callee to `Never` or `Must`. Observing a non-waiting run cannot narrow the
+envelope. The two axes are independent: `blocks` / `blocks?` cannot replace a
+required `suspends` / `suspends?` or conversely. Combined order is
+`suspends[?] blocks[?]`; duplicate or reversed markers reject.
 
 Named decision: `conservative-call-acknowledgements`, ratified 2026-11-06.
 Authored markers and the checked envelope remain separate through checking and
@@ -974,12 +1011,16 @@ when the body reassigns their working bindings. A derived crash-site condition
 instead reflects the actual operation and current body facts; coverage must
 prove its relationship to the published input-based guard.
 
-Each `crashes` clause names one cause (`Trap` or `Abort`); its route guards are
-alternatives, and an empty route list means `true`. Guards are total proof
-expressions. Trapping runtime arithmetic cannot execute inside a guard to create
-a route. Fixed machine integers/addresses use proof-integer embedding; floats
-use `FloatMeaning`. The body operation creates the crash site under its
-compiler-defined denotation.
+Each `crashes?` or `crashes` clause names one cause (`Trap` or `Abort`); its
+route guards are alternatives, and an empty route list means `true`.
+`crashes? Cause` permits crashing via `Cause` while still allowing normal
+return; bare `crashes Cause` asserts that every admitted path crashes via
+`Cause` with no normal return (such as `trap()` or `abort()`). Omission
+uniformly means no crash routes (`crashes none` is retired). Guards are total
+proof expressions. Trapping runtime arithmetic cannot execute inside a guard
+to create a route. Fixed machine integers/addresses use proof-integer
+embedding; floats use `FloatMeaning`. The body operation creates the crash site
+under its compiler-defined denotation.
 
 For each derived site guard `D`, the same-cause published guards `C_i` must satisfy
 `D implies OR_i(C_i)`. Across calls, substitute actuals, conjoin current path
@@ -991,12 +1032,13 @@ A checked generic calling a static callback composes crash routes per cause
 under [static binder contract dependencies](#static-binder-contract-dependencies):
 the body's fixed routes together with each binder's routes, mapped through the
 call site's actuals. Applications substitute the selected callbacks' published
-routes and then apply the disproof above. A requirement that omits `crashes`
-admits any selection and contributes that selection's published routes; a
-requirement stating `crashes none` admits only crash-free selections. A public
-wrapper that admits crashing selections states `crashes Trap` or `crashes
-Abort` as its ceiling; the composed term still decides which applications
-carry a route. A private wrapper's omitted clause publishes the composed term.
+routes and then apply the disproof above. A requirement that omits `crashes?`
+admits only crash-free selections; a requirement stating `crashes? Trap` or
+`crashes? Abort` admits selections within that ceiling and contributes the
+selected callback's published routes. A wrapper that admits crashing selections
+states `crashes? Trap` or `crashes? Abort` (or bare `crashes Cause` when no
+normal return exists); the composed term still decides which applications carry
+a route.
 
 Only a body inside the same fingerprinted verification unit may supply a local
 body summary; otherwise use the published ceiling. Reuse of published judgments

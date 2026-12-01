@@ -14,8 +14,8 @@ machine walk(remaining: u64) -> u64 {
         transition { _ -> next(remaining, consumed) }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let result: u64 = walk(3);
     transition result == 6 { true -> {}, false -> wrong() }
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

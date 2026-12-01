@@ -14,7 +14,7 @@ public data Input {
     conductance: [f64; 8];
 }
 
-public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks crashes Trap {
+public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::StandardInput invokes |console|::Console blocks? crashes? Trap {
     transition { _ -> read(raw, 0, false, 0) }
     machine read(raw: @mutable Raw, accumulator: u32 in Saturating, active: bool, bytes: u32) -> bool {
         transition bytes < 256 {
@@ -22,8 +22,8 @@ public machine parse(raw: @mutable Raw) -> bool reaches |process_authority|::Sta
             false -> bad()
         }
     }
-    machine receive(raw: @mutable Raw, accumulator: u32 in Saturating, active: bool, bytes: u32) -> bool {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine receive(raw: @mutable Raw, accumulator: u32 in Saturating, active: bool, bytes: u32) -> bool blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(),
             |console|::ByteRead::Byte { value } -> classify(raw, accumulator, active, bytes, value),

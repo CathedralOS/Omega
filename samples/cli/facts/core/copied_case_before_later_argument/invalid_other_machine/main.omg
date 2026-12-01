@@ -27,7 +27,7 @@ requires chosen in Slot::Present
     apply(chosen)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let chosen: Slot = Slot::Absent {};
     let observed: u64 = forward(chosen);
     transition observed == 7 {

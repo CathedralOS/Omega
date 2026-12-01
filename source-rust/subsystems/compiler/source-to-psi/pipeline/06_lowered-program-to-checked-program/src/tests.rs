@@ -2101,7 +2101,7 @@ fn run_places(machines: Vec<Shaped>) -> (crate::lowering::Elaboration, Discharge
     (elaboration, result)
 }
 
-/// Every field read of machine 1, in block and operation order, as the
+/// Every field read of machine 1, in blocks? and operation order, as the
 /// operation and its result value.
 fn field_reads(elaboration: &crate::lowering::Elaboration) -> Vec<(OperationId, ValueId)> {
     elaboration.module.machines[0]
@@ -2113,7 +2113,7 @@ fn field_reads(elaboration: &crate::lowering::Elaboration) -> Vec<(OperationId, 
         .collect()
 }
 
-/// The result of each integer constant of machine 1, in block and operation
+/// The result of each integer constant of machine 1, in blocks? and operation
 /// order.
 fn constants(elaboration: &crate::lowering::Elaboration) -> Vec<ValueId> {
     elaboration.module.machines[0]
@@ -2382,7 +2382,7 @@ fn projected(tables: &MachineTables, root: PlaceId, fields: &[u64]) -> ExactPlac
 fn different_values_on_different_arrivals_give_no_equation() {
     // f(a: bool, b: bool) -> u32 {
     //     let p = Point { x: 1, y: 2 };
-    //     let c = a && !b;       // the `!b` block is one of two ways to the join
+    //     let c = a && !b;       // the `!b` blocks? is one of two ways to the join
     //     p.x
     // }
     // As lowered, the one write to `p.x` dominates the read. The source
@@ -2577,7 +2577,7 @@ fn and(left: Expression, right: Expression) -> Expression {
     strict(Strict::BitwiseAnd, left, right)
 }
 
-/// Machine 1's verdict on each use of storage, in block and operation order.
+/// Machine 1's verdict on each use of storage, in blocks? and operation order.
 fn uses(result: &Discharge) -> Vec<Result<(), RefusalReason>> {
     result
         .machines
@@ -2635,7 +2635,7 @@ fn field_store(root: PlaceId, field: u64, value: ValueId) -> OperationKind {
     }
 }
 
-/// The one operation of the block that holds nothing but an integer
+/// The one operation of the blocks? that holds nothing but an integer
 /// constant: the arm `guard -> <literal>` of the programs below.
 fn arm_constant(elaboration: &crate::lowering::Elaboration) -> (OperationId, ValueId) {
     let mut arms = elaboration.module.machines[0]
@@ -3090,7 +3090,7 @@ fn a_record_local_without_an_initializer_holds_the_zero_value() {
 fn a_store_on_one_way_to_a_join_does_not_establish_the_read_after_it() {
     // f(a: bool, b: bool) -> u32 {
     //     let mutable g: Gated;      // `Gated requires 1 <= v`: zero is not a value
-    //     let c = a && !b;       // the `!b` block is one of two ways to the join
+    //     let c = a && !b;       // the `!b` blocks? is one of two ways to the join
     //     g.v
     // }
     // A gated local is the storage a declaration leaves unestablished; a

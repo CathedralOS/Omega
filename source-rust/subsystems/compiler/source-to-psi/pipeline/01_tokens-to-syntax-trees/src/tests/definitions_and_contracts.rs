@@ -802,11 +802,11 @@ fn rejects_self_as_ordinary_declaration_name() {
 #[test]
 fn callable_alias_owns_its_complete_contract() {
     let source = r#"
-        data Callback<T> = machine(value: T) -> u32 reaches none suspends blocks crashes none
+        data Callback<T> = machine(value: T) -> u32 reaches none suspends blocks
             requires value > 0u32, value <= 100u32
             ensures result >= value;
         machine retain<const Transform: Callback<u32>>(value: u32) -> u32
-            suspends blocks { suspend block Transform(value) }
+            suspends blocks { suspends blocks Transform(value) }
     "#;
     let parsed = crate::tests::parse_source(source);
     let Some(Item::TypeAlias(alias)) = parsed.root_items().next() else {
@@ -820,7 +820,15 @@ fn callable_alias_owns_its_complete_contract() {
     let contract = parsed.items.state_signature(*signature);
     assert_eq!(parsed.items.state_parameters(contract.parameters).len(), 1);
     assert!(contract.return_type.is_valid());
-    assert!(contract.suspends && contract.blocks && contract.declares_no_crash_route);
+    assert!(contract.suspends && contract.blocks);
+    assert_eq!(
+        contract.suspend_modality,
+        language_core::OperationalModality::Must
+    );
+    assert_eq!(
+        contract.block_modality,
+        language_core::OperationalModality::Must
+    );
     assert_eq!(contract.service_reach_keyword_source_spans.len(), 1);
     assert_eq!(
         parsed.items.capability_contracts(contract.contracts).len(),
@@ -916,7 +924,7 @@ fn rejects_retired_target_prefixed_machine_declarations() {
         linux_x86_64 machine helper() -> u64 { 1 }
         "#,
         r#"
-        boundary trait ProcessExit { machine exit_process(code: i32) -> Never reaches ProcessExit crashes none terminates; }
+        boundary trait ProcessExit { machine exit_process(code: i32) -> Never reaches ProcessExit; }
         linux_x86_64 boundary machine terminate_process(code: i32) -> Never
             satisfies ProcessExit::exit_process;
         "#,
@@ -1829,34 +1837,30 @@ fn declaration_lookahead_rewinds_private_rows_and_preserves_source_custody() {
     }
 }
 
-/// A boundary requirement has no body to infer crash routes from, so the
-/// parser refuses one that writes neither `crashes none` nor a route. A
-/// route on a nested binder contract does not stand in for the
-/// requirement's own ceiling.
+/// Under question-mark operational modality, omitting `crashes` / `crashes?`
+/// uniformly promises no crash routes on boundary requirements and ordinary
+/// declarations alike, while `crashes none` is retired.
 #[test]
-fn boundary_requirement_must_write_its_crash_ceiling() {
+fn boundary_requirement_crash_routes_follow_question_mark_modality() {
     let parses = |source: &str| {
         let tokens = Lexer::new(source).tokenize().expect("valid tokens");
         parse_syntax_trees(&tokens)
     };
-    for written in ["crashes none", "crashes Trap", "crashes Trap crashes Abort"] {
+    for written in [
+        "",
+        "crashes? Trap",
+        "crashes Trap",
+        "crashes? Trap crashes Abort",
+    ] {
         let source =
             format!("boundary trait Mark {{ machine read() -> u64 reaches none {written}; }}");
         assert!(parses(&source).is_ok(), "{written}");
     }
-    let omitted = parses("boundary trait Mark { machine read() -> u64 reaches none; }")
-        .expect_err("a boundary requirement cannot infer its crash ceiling");
-    crate::tests::expect_error(&omitted, "Mark::read` must declare its crash ceiling");
-
-    let nested = parses(
-        "boundary trait Mark {
-                machine relay<machine Step>() -> u64
-                requires machine Step() -> u64 reaches none crashes Trap;
-                reaches none;
-            }",
-    )
-    .expect_err("a nested binder route does not annotate the requirement");
-    crate::tests::expect_error(&nested, "Mark::relay` must declare its crash ceiling");
+    let retired =
+        parses("boundary trait Mark { machine read() -> u64 reaches none crashes none; }")
+            .expect_err("`crashes none` is retired");
+    assert_eq!(retired.kind, diagnostics::ParseRefusalKind::RetiredSyntax);
+    crate::tests::expect_error(&retired, "`crashes none` is retired");
 
     // An ordinary trait's requirement keeps its omitted clause.
     assert!(parses("trait Plain { machine read() -> u64; }").is_ok());
@@ -1865,7 +1869,7 @@ fn boundary_requirement_must_write_its_crash_ceiling() {
 #[test]
 fn boundary_requirement_publishes_explicit_empty_reach_without_repeating_it_on_realizers() {
     let source = r#"
-        public boundary trait Mark { machine read() -> u64 reaches none crashes none; }
+        public boundary trait Mark { machine read() -> u64 reaches none; }
         MarkerMark satisfies Mark { machine read() -> u64 { 7 } }
         machine main() { let value: u64 = Mark::read(); }
     "#;
@@ -1882,10 +1886,7 @@ fn boundary_requirement_publishes_explicit_empty_reach_without_repeating_it_on_r
     assert!(signature.service_reaches.is_empty());
     assert_eq!(signature.service_reach_keyword_source_spans.len(), 1);
 
-    let missing = source.replace(
-        "read() -> u64 reaches none crashes none;",
-        "read() -> u64 crashes none;",
-    );
+    let missing = source.replace("read() -> u64 reaches none;", "read() -> u64;");
     let tokens = Lexer::new(&missing).tokenize().expect("valid tokens");
     let error =
         parse_syntax_trees(&tokens).expect_err("a boundary requirement cannot infer its ceiling");
@@ -1911,11 +1912,10 @@ fn boundary_requirement_publishes_explicit_empty_reach_without_repeating_it_on_r
 #[test]
 fn explicit_empty_rows_spell_none() {
     // `reaches none` is the empty service row with its keyword span
-    // retained; `crashes none` publishes no crash contract. Both read
-    // without the rule.
+    // retained; omitting `crashes` uniformly promises no crash routes.
     let source = r#"
-            public boundary trait Mark { machine read() -> u64 reaches none crashes none; }
-            public machine quiet() -> u64 reaches none crashes none { 7 }
+            public boundary trait Mark { machine read() -> u64 reaches none; }
+            public machine quiet() -> u64 reaches none { 7 }
         "#;
     let parsed = crate::tests::parse_source(source);
     let requirement = parsed
@@ -1949,38 +1949,226 @@ fn explicit_empty_rows_spell_none() {
             .capability_contracts(quiet.contracts)
             .is_empty()
     );
-    // With no contract row, the authored promise is kept as its own
-    // fact, so a later stage can tell it from an omitted clause.
-    assert!(quiet.declares_no_crash_route);
-    let omitted = crate::tests::parse_source("machine quiet() -> u64 { 7 }");
-    let omitted_quiet = omitted
-        .root_items()
-        .find_map(|item| match item {
-            Item::Machine(machine) => Some(machine),
-            _ => None,
-        })
-        .expect("quiet machine");
-    assert!(!omitted_quiet.declares_no_crash_route);
 
     for (rejected, message) in [
         (
             "reaches none Mark;",
             "`reaches none` admits no service members",
         ),
-        (
-            "reaches none crashes none crashes Trap;",
-            "cannot follow `crashes none`",
-        ),
-        (
-            "reaches none crashes Trap crashes none;",
-            "cannot share a header with a `crashes Cause` route",
-        ),
-        ("reaches none crashes none true;", "admits no route guards"),
+        ("reaches none crashes none;", "`crashes none` is retired"),
     ] {
         let source = format!("public boundary trait Mark {{ machine read() -> u64 {rejected} }}");
         let tokens = Lexer::new(&source).tokenize().expect("valid tokens");
         let error = parse_syntax_trees(&tokens).expect_err(rejected);
         crate::tests::expect_error(&error, message);
+    }
+}
+
+#[test]
+fn question_mark_modality_parses_terminates_opt_out_and_rejects_retired_forms() {
+    let omitted = crate::tests::parse_source("machine finish() -> u64 { 1 }");
+    assert!(crate::tests::root_machine_unwrap(&omitted).terminates_guarantee);
+
+    let opted_out = crate::tests::parse_source("machine loop_forever() terminates? {}");
+    assert!(!crate::tests::root_machine_unwrap(&opted_out).terminates_guarantee);
+
+    let sig_parsed = crate::tests::parse_source(
+        "data Total = machine() -> u64; data Partial = machine() -> u64 terminates?;",
+    );
+    let mut aliases = sig_parsed.root_items().filter_map(|item| match item {
+        Item::TypeAlias(alias) => Some(alias),
+        _ => None,
+    });
+    let total_sig = match sig_parsed
+        .type_references
+        .type_reference(aliases.next().expect("Total").expansion)
+    {
+        TypeReferenceNode::Callable { signature } => sig_parsed.items.state_signature(*signature),
+        _ => panic!("callable alias"),
+    };
+    let partial_sig = match sig_parsed
+        .type_references
+        .type_reference(aliases.next().expect("Partial").expansion)
+    {
+        TypeReferenceNode::Callable { signature } => sig_parsed.items.state_signature(*signature),
+        _ => panic!("callable alias"),
+    };
+    assert!(total_sig.terminates_guarantee);
+    assert!(!partial_sig.terminates_guarantee);
+
+    for (rejected, expected_kind, expected_msg) in [
+        (
+            "machine bare() -> u64 terminates { 1 }",
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "bare `terminates` is retired",
+        ),
+        (
+            "trait T { machine bare() -> u64 terminates; }",
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "bare `terminates` is retired",
+        ),
+        (
+            "data Bare = machine() -> u64 terminates;",
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "bare `terminates` is retired",
+        ),
+        (
+            "machine conflict(n: u64) terminates? terminates by n {}",
+            diagnostics::ParseRefusalKind::InvalidClause,
+            "cannot be combined with `terminates?`",
+        ),
+        (
+            "machine conflict(n: u64) terminates by n terminates? {}",
+            diagnostics::ParseRefusalKind::InvalidClause,
+            "cannot be combined with a `terminates by` ranking witness",
+        ),
+    ] {
+        let error = crate::tests::parse_error(rejected);
+        assert_eq!(error.kind, expected_kind, "{rejected}: {error:?}");
+        crate::tests::expect_error(&error, expected_msg);
+    }
+}
+
+#[test]
+fn question_mark_modality_distinguishes_never_may_and_must_for_suspends_and_blocks() {
+    use language_core::OperationalModality;
+
+    for (clause, expected_suspend, expected_block) in [
+        ("", OperationalModality::Never, OperationalModality::Never),
+        (
+            "suspends?",
+            OperationalModality::May,
+            OperationalModality::Never,
+        ),
+        (
+            "suspends",
+            OperationalModality::Must,
+            OperationalModality::Never,
+        ),
+        (
+            "blocks?",
+            OperationalModality::Never,
+            OperationalModality::May,
+        ),
+        (
+            "blocks",
+            OperationalModality::Never,
+            OperationalModality::Must,
+        ),
+        (
+            "suspends? blocks?",
+            OperationalModality::May,
+            OperationalModality::May,
+        ),
+        (
+            "suspends blocks?",
+            OperationalModality::Must,
+            OperationalModality::May,
+        ),
+        (
+            "suspends? blocks",
+            OperationalModality::May,
+            OperationalModality::Must,
+        ),
+        (
+            "suspends blocks",
+            OperationalModality::Must,
+            OperationalModality::Must,
+        ),
+    ] {
+        let machine_src = format!("machine run() {clause} {{}}");
+        let parsed = crate::tests::parse_source(&machine_src);
+        let machine = crate::tests::root_machine_unwrap(&parsed);
+        assert_eq!(machine.suspend_modality, expected_suspend, "{machine_src}");
+        assert_eq!(machine.block_modality, expected_block, "{machine_src}");
+        assert_eq!(machine.suspends, expected_suspend.is_possible());
+        assert_eq!(machine.blocks, expected_block.is_possible());
+
+        let sig_src = format!("data Fn = machine() {clause};");
+        let parsed = crate::tests::parse_source(&sig_src);
+        let Some(Item::TypeAlias(alias)) = parsed.root_items().next() else {
+            panic!("alias");
+        };
+        let TypeReferenceNode::Callable { signature } =
+            parsed.type_references.type_reference(alias.expansion)
+        else {
+            panic!("callable");
+        };
+        let sig = parsed.items.state_signature(*signature);
+        assert_eq!(sig.suspend_modality, expected_suspend, "{sig_src}");
+        assert_eq!(sig.block_modality, expected_block, "{sig_src}");
+        assert_eq!(sig.suspends, expected_suspend.is_possible());
+        assert_eq!(sig.blocks, expected_block.is_possible());
+
+        let trait_src = format!("trait T {{ machine run() {clause}; }}");
+        let parsed = crate::tests::parse_source(&trait_src);
+        let trait_def = crate::tests::root_trait(&parsed, "trait");
+        let sig = parsed
+            .items
+            .state_signature(parsed.items.state_signatures(trait_def.machines)[0]);
+        assert_eq!(sig.suspend_modality, expected_suspend, "{trait_src}");
+        assert_eq!(sig.block_modality, expected_block, "{trait_src}");
+    }
+}
+
+#[test]
+fn question_mark_modality_parses_crashes_may_vs_must_and_rejects_crashes_none() {
+    use language_core::OperationalModality;
+    use syntax_trees::item::CapabilityContractKind;
+
+    for (clause, expected_modality) in [
+        ("crashes? Trap", OperationalModality::May),
+        ("crashes Trap", OperationalModality::Must),
+    ] {
+        let machine_src = format!("machine run() {clause} {{}}");
+        let parsed = crate::tests::parse_source(&machine_src);
+        let machine = crate::tests::root_machine_unwrap(&parsed);
+        let contracts = parsed.items.capability_contracts(machine.contracts);
+        assert_eq!(contracts.len(), 1, "{machine_src}");
+        assert_eq!(
+            contracts[0].kind,
+            CapabilityContractKind::Crashes {
+                cause: syntax_trees::item::CrashCause::Trap,
+                modality: expected_modality,
+            },
+            "{machine_src}",
+        );
+
+        let sig_src = format!("data Fn = machine() {clause};");
+        let parsed = crate::tests::parse_source(&sig_src);
+        let Some(Item::TypeAlias(alias)) = parsed.root_items().next() else {
+            panic!("alias");
+        };
+        let TypeReferenceNode::Callable { signature } =
+            parsed.type_references.type_reference(alias.expansion)
+        else {
+            panic!("callable");
+        };
+        let sig = parsed.items.state_signature(*signature);
+        let contracts = parsed.items.capability_contracts(sig.contracts);
+        assert_eq!(contracts.len(), 1, "{sig_src}");
+        assert_eq!(
+            contracts[0].kind,
+            CapabilityContractKind::Crashes {
+                cause: syntax_trees::item::CrashCause::Trap,
+                modality: expected_modality,
+            },
+            "{sig_src}",
+        );
+    }
+
+    for rejected in [
+        "machine run() crashes none {}",
+        "data Fn = machine() crashes none;",
+        "boundary trait Mark { machine read() -> u64 reaches none crashes none; }",
+    ] {
+        let error = crate::tests::parse_error(rejected);
+        assert_eq!(
+            error.kind,
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "{rejected}: {error:?}",
+        );
+        crate::tests::expect_error(&error, "`crashes none` is retired");
     }
 }
 

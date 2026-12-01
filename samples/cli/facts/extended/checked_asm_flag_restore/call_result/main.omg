@@ -11,7 +11,7 @@ machine capture() -> u64 ensures (result & 64u64) == 64u64 {
     saved
 }
 
-machine main() reaches MachineControl crashes Trap {
+machine main() reaches MachineControl crashes? Trap {
     let saved: u64 = capture();
     asm clobbers r10, r15 {
         popfq saved;

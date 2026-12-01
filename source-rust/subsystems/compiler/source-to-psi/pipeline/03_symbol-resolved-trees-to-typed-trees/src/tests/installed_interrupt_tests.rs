@@ -44,7 +44,7 @@ fn a_requirement_keeps_its_declaration_in_a_machine_slot_and_its_contract_in_a_t
     use crate::source_state::types::TypeReferenceNode;
 
     let source = "
-        boundary trait Timer { machine tick() reaches none crashes none; }
+        boundary trait Timer { machine tick() reaches none; }
         trait Slot<machine Requirement> {}
         TimerSlot satisfies Slot<Timer::tick> {}
         machine receive(callback: Timer::tick) {}
@@ -92,7 +92,7 @@ fn a_record_and_a_bound_read_the_requirement_declared_by_their_trait() {
     use crate::source_state::types::TypeReferenceNode;
 
     let source = "
-        boundary trait Timer { machine tick() reaches none crashes none; }
+        boundary trait Timer { machine tick() reaches none; }
         trait Slot<machine Requirement> {}
         TimerSlot satisfies Slot<Timer::tick> {}
         machine record<const C: Slot<Timer::tick>>() {}

@@ -23,7 +23,7 @@ machine eval(outcome: Outcome) -> u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let ready: Outcome = Outcome::Ready { value: 32 };
     let empty: Outcome = Outcome::Empty {};
     let joined_ready: Outcome = choose(true, ready, empty);

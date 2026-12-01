@@ -21,7 +21,7 @@ data XorCarrier {
     xored: u64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let raw: u64 = 59;
     let carrier: XorCarrier = XorCarrier { xored: compute_xor(raw) };
     let check: i32 = verify_xored(carrier.xored);

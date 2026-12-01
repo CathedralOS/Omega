@@ -14,7 +14,7 @@ requires value == 17
     value
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let chosen: i64 = 17;
     let spare: i64 = 5;
     transition true {

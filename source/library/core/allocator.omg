@@ -118,8 +118,7 @@ public trait ImplicitReclaimer<Backing, Rights> {
         allocation: Allocation<'lifetime, Backing, Rights, ImplicitReclaim>
     )
     reaches none
-    crashes none
-    terminates;
+;
 }
 
 // Selected allocation service boundary. Reaching this service requests fresh
@@ -133,17 +132,17 @@ public boundary trait Allocator<Backing, Rights, Reclamation> {
     ensures
         result.extent.length == size,
         result.align == align
-    crashes Trap crashes Abort;
+    crashes? Trap crashes? Abort;
 
     machine try_allocate<'lifetime>(size: u64, align: u64)
         -> AllocationOutcome<Allocation<'lifetime, Backing, Rights, Reclamation>>
     reaches Allocator<Backing, Rights, Reclamation>
     requires align > 0
-    crashes Trap crashes Abort;
+    crashes? Trap crashes? Abort;
 
     machine deallocate<'lifetime>(
         allocation: Allocation<'lifetime, Backing, Rights, Reclamation>
     )
     reaches Allocator<Backing, Rights, Reclamation>
-    crashes Trap crashes Abort;
+    crashes? Trap crashes? Abort;
 }

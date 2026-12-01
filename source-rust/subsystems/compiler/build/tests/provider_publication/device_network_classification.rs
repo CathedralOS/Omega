@@ -12,17 +12,17 @@ const PROTOCOL_STACK_MAIN: &str = r#"use {omega}/language/core/assembly.omg as a
 use {omega}/language/core/network_authority.omg as net;
 
 public boundary trait PacketLink {
-    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo crashes none;
+    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo;
 }
 
 public RecordedLink satisfies PacketLink {
-    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo crashes none {
+    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo {
         let recorded: u8 = byte;
     }
 }
 
 public DeviceNicLink satisfies PacketLink {
-    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo crashes none {
+    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo {
         asm {
             out 0x0300u16, byte;
         }
@@ -30,14 +30,14 @@ public DeviceNicLink satisfies PacketLink {
 }
 
 public DeviceDoorbellLink satisfies PacketLink {
-    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo crashes none {
+    machine send_frame(byte: u8) reaches |net|::NetworkSend + |assembly|::PortIo {
         asm clobbers r10, r11, r15, rax, rdx {
             out 0x0300u16, 0x01u8
         }
     }
 }
 
-machine main() reaches |net|::NetworkSend + |assembly|::PortIo crashes none {
+machine main() reaches |net|::NetworkSend + |assembly|::PortIo {
     PacketLink::send_frame(0x41u8);
 }
 "#;

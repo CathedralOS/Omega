@@ -8,8 +8,8 @@ use terminal_interpreter::{TerminalEffectWait, TerminalScalarValue};
 const PRELUDE: &str = r#"
 public data Build { marker: u64; }
 public boundary trait BuildBindingOperations {
-    machine prepare(builder: @Build) -> u64 reaches none crashes none;
-    machine bind(activation: u64) reaches none crashes none;
+    machine prepare(builder: @Build) -> u64 reaches none;
+    machine bind(activation: u64) reaches none;
 }
 public machine build_selection_receiver<'activation>(builder: @'activation mutable Build) -> @'activation mutable Build {
     builder

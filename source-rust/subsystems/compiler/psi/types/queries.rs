@@ -18,7 +18,8 @@ impl Psi {
                 StructuralTypeShape::ByteSequence(_) | StructuralTypeShape::ElementView { .. }
             ));
         }
-        self.types.structural_referents
+        self.types
+            .structural_referents
             .iter()
             .find(|row| row.id == referent)
             .map(|row| row.foreign_descriptor)

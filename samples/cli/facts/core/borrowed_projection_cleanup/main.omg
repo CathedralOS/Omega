@@ -13,7 +13,7 @@ machine capture<'borrow, 'view>(receipt: @'borrow CapturedReceipt<'view>) -> Cap
 machine read_captured(receipt: @CapturedReceipt) -> u64 {
     transition receipt.counter[0] == 0 { true -> (receipt.code), false -> (0) }
 }
-machine verify_captured(code: u64, counter: @[u64; 1]) crashes Trap {
+machine verify_captured(code: u64, counter: @[u64; 1]) crashes? Trap {
     transition code == 7 && counter[0] == 1 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
@@ -41,7 +41,7 @@ machine issue_next(counter: @mutable u64) -> Receipt {
     Receipt { code: $counter }
 }
 machine inspect(receipt: @Receipt) -> u64 { receipt.code }
-machine observe(receipt: @Receipt, expected: u64) crashes Trap {
+machine observe(receipt: @Receipt, expected: u64) crashes? Trap {
     transition receipt.code == expected {
         true -> done(),
         false -> bad()
@@ -50,7 +50,7 @@ machine observe(receipt: @Receipt, expected: u64) crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable direct_drops: [u64; 1] = [0];
     let direct_code: u64 = capture(@CapturedReceipt { code: 7, counter: @mutable direct_drops }).receipt.code;
     verify_captured(direct_code, @direct_drops);

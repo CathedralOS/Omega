@@ -1,9 +1,7 @@
 use super::private_inputs::InvocationPrivateInputs;
 use semantic_vocabulary::{InvocationSite, MachineId, ObligationId, Proposition};
 
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub struct TerminalIdentityIndex(pub u32);
 
 impl Default for TerminalIdentityIndex {
@@ -31,9 +29,7 @@ pub struct TerminalIdentityTable {
 }
 
 #[derive(Default)]
-struct TerminalIdentityPositionsMemo(
-    std::sync::OnceLock<std::collections::HashMap<String, u32>>,
-);
+struct TerminalIdentityPositionsMemo(std::sync::OnceLock<std::collections::HashMap<String, u32>>);
 
 impl Clone for TerminalIdentityPositionsMemo {
     fn clone(&self) -> Self {
@@ -326,9 +322,7 @@ impl record_storage::Record for TerminalIdentityTable {
         output: &mut record_storage::RecordWriter,
     ) -> Result<(), record_storage::RecordError> {
         if self.invocation.is_some() || !self.invocation_local.is_empty() {
-            return Err(
-                output.error("invocation-local identity cannot leave its retained owner")
-            );
+            return Err(output.error("invocation-local identity cannot leave its retained owner"));
         }
         self.entries.write(output)
     }
@@ -342,9 +336,7 @@ impl record_storage::Record for TerminalIdentityTable {
         let mut builder = TerminalIdentityTableBuilder::default();
         for (ordinal, entry) in entries.iter().enumerate().skip(1) {
             if builder.intern(entry).0 as usize != ordinal {
-                return Err(
-                    input.error("identity table repeats an entry or has an empty identity")
-                );
+                return Err(input.error("identity table repeats an entry or has an empty identity"));
             }
         }
         Ok(builder.build())

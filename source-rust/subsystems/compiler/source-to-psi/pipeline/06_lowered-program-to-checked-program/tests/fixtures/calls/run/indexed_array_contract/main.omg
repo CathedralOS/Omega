@@ -28,7 +28,7 @@ machine repair(buffer: @mutable PathBuffer) {
     buffer.units[4095] = 0;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable buffer: PathBuffer;
     buffer.before = 17;
     buffer.units[0] = 19;
@@ -46,5 +46,5 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

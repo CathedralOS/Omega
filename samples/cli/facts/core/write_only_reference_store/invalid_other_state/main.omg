@@ -12,7 +12,7 @@ machine transport(held: @mutable Held, incoming: @Cell) {
         slot.target = slot.target;
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: Cell = Cell { value: 11 };
     let right: Cell = Cell { value: 85 };
     let mutable held: Held = Held { target: @left, stamp: 17 };

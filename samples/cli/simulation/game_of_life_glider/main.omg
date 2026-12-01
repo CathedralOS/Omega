@@ -30,69 +30,69 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("game_of_life_glider: a glider crossing a 24x12 field, animated in place");
-    transition { _ -> block clear_grid(main, 0) }
+    transition { _ -> blocks? clear_grid(main, 0) }
 
-    machine clear_grid(main: @mutable Main, cell_index: i32) {
+    machine clear_grid(main: @mutable Main, cell_index: i32) blocks? {
         transition cell_index >= 0 && cell_index < 364 {
-            true -> block clear_cell(main, cell_index),
-            _ -> block seed(main)
+            true -> blocks? clear_cell(main, cell_index),
+            _ -> blocks? seed(main)
         }
     }
-    machine clear_cell(main: @mutable Main, cell_index: i32) {
+    machine clear_cell(main: @mutable Main, cell_index: i32) blocks? {
         main.grid[cell_index] = 0;
-        transition { _ -> block clear_grid(main, cell_index + 1) }
+        transition { _ -> blocks? clear_grid(main, cell_index + 1) }
     }
-    machine seed(main: @mutable Main) {
+    machine seed(main: @mutable Main) blocks? {
         // Glider at padded rows 1..3, columns 1..3.
         main.grid[28] = 1;
         main.grid[55] = 1;
         main.grid[79] = 1;
         main.grid[80] = 1;
         main.grid[81] = 1;
-        transition { _ -> block generation_loop(main, 0) }
+        transition { _ -> blocks? generation_loop(main, 0) }
     }
-    machine generation_loop(main: @mutable Main, generation: i32) {
+    machine generation_loop(main: @mutable Main, generation: i32) blocks? {
         transition generation >= 0 && generation < 40 {
-            true -> block render(main, generation),
-            _ -> block finish(main)
+            true -> blocks? render(main, generation),
+            _ -> blocks? finish(main)
         }
     }
-    machine render(main: @mutable Main, generation: i32) {
+    machine render(main: @mutable Main, generation: i32) blocks? {
         let rendered: bool = main_render(main);
         transition rendered {
-            true -> block advance(main, generation),
-            _ -> block bad(main)
+            true -> blocks? advance(main, generation),
+            _ -> blocks? bad(main)
         }
     }
-    machine advance(main: @mutable Main, generation: i32) {
-        block |clock|::Clock::sleep(90);
+    machine advance(main: @mutable Main, generation: i32) blocks? {
+        blocks? |clock|::Clock::sleep(90);
         let advanced: bool = advance_generation(@mutable main.grid);
         transition advanced {
-            true -> block next_generation(main, generation),
-            _ -> block bad(main)
+            true -> blocks? next_generation(main, generation),
+            _ -> blocks? bad(main)
         }
     }
-    machine next_generation(main: @mutable Main, generation: i32) {
+    machine next_generation(main: @mutable Main, generation: i32) blocks? {
         transition generation >= 0 && generation < 40 {
-            true -> block increment_generation(main, generation),
-            _ -> block finish(main)
+            true -> blocks? increment_generation(main, generation),
+            _ -> blocks? finish(main)
         }
     }
-    machine increment_generation(main: @mutable Main, generation: i32) {
-        transition { _ -> block generation_loop(main, generation + 1) }
+    machine increment_generation(main: @mutable Main, generation: i32) blocks? {
+        transition { _ -> blocks? generation_loop(main, generation + 1) }
     }
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: 40 generations rendered (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) {
+    machine bad(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: internal bounds check failed (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
         let mutable pause: [u8; 256];
-        _ = block |console|::Console::read_line(@mutable pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable pause[..]);
         |process_exit|::ProcessExit::exit_process(1);
     }
 }
@@ -288,5 +288,5 @@ machine main_render(main: @mutable Main) -> bool reaches |process_exit|::Process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

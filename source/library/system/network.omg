@@ -108,74 +108,74 @@ public data ResolveOutcome [copy] {
 // `NetworkInitiateContact` and `NetworkSend`; closing a handle reaches `none`.
 public boundary trait NetworkService {
     machine resolve_name(host: @[u8], port: u16, family: AddressFamily) -> ResolveOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkResolveName
-    crashes none;
+;
 
     machine connect_flow(peer: EndpointAddress) -> FlowOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkInitiateContact
-    crashes none;
+;
 
     machine bind_listener(local: EndpointAddress, backlog: u32) -> ListenerOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkServe
-    crashes none;
+;
 
     machine accept_flow(listener: @ListenerSocket) -> FlowOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkServe
-    crashes none;
+;
 
     machine send_flow(flow: @ConnectedFlow, bytes: @[u8]) -> TransferOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkSend
-    crashes none;
+;
 
     machine receive_flow(flow: @ConnectedFlow, buffer: @mutable [u8], count: u64) -> TransferOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkReceive
-    crashes none;
+;
 
     machine bind_datagram(local: EndpointAddress) -> DatagramSocketOutcome
-    blocks
+    blocks?
     reaches |authority|::Network
-    crashes none;
+;
 
     machine connect_datagram(socket: DatagramSocket, peer: EndpointAddress) -> DatagramSocketOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkInitiateContact
-    crashes none;
+;
 
     machine send_datagram(socket: @DatagramSocket, bytes: @[u8]) -> TransferOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkSend
-    crashes none;
+;
 
     machine send_datagram_to(socket: @DatagramSocket, peer: EndpointAddress, bytes: @[u8]) -> TransferOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
-    crashes none;
+;
 
     machine receive_datagram(socket: @DatagramSocket, buffer: @mutable [u8], count: u64) -> DatagramReceiveOutcome
-    blocks
+    blocks?
     reaches |authority|::NetworkReceive
-    crashes none;
+;
 
     machine close_flow(flow: ConnectedFlow) -> NetworkUnitOutcome
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine close_listener(listener: ListenerSocket) -> NetworkUnitOutcome
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine close_datagram(socket: DatagramSocket) -> NetworkUnitOutcome
     reaches none
-    blocks
-    crashes none;
+    blocks?
+;
 }
 
 // --- Pure portable constructors and validators ---

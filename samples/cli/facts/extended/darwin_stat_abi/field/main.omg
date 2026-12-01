@@ -6,18 +6,18 @@ use {omega}/language/core/numeric_conversion.omg;
 use {system}/macos_arm64_filesystem_abi.omg;
 
 public boundary trait StatExchange {
-    machine fill(value: @mutable |macos_arm64_filesystem_abi|::DarwinStat) reaches none crashes none;
-    machine check(value: @|macos_arm64_filesystem_abi|::DarwinStat) -> u64 reaches none crashes none;
-    machine extent() -> u64 reaches none crashes none;
-    machine alignment() -> u64 reaches none crashes none;
+    machine fill(value: @mutable |macos_arm64_filesystem_abi|::DarwinStat) reaches none;
+    machine check(value: @|macos_arm64_filesystem_abi|::DarwinStat) -> u64 reaches none;
+    machine extent() -> u64 reaches none;
+    machine alignment() -> u64 reaches none;
 }
 OtherPolicy satisfies |layout|::FixedLayout<|macos_arm64_filesystem_abi|::DarwinStatRecord> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         |c_layout|::CAbiPolicy::<|macos_arm64_filesystem_abi|::DarwinStatRecord>::plan(schema, target)
     }
 }
 data Holder [copy] { value: |macos_arm64_filesystem_abi|::DarwinStat; }
-machine main() reaches StatExchange crashes Trap {
+machine main() reaches StatExchange crashes? Trap {
     let mutable record: |macos_arm64_filesystem_abi|::DarwinStat;
     record.dev = 0i32;
     record.mode = 0u16;

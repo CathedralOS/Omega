@@ -46,14 +46,14 @@ fn refusal(source: &str) -> (String, usize, usize) {
 /// The one-character operators and delimiters. Written out here, not read
 /// from `PunctuationKind`, so that a character added to or dropped from the
 /// lexer's vocabulary changes this test's verdict for that byte.
-const SINGLE_BYTE_PUNCTUATION: &str = "+-*/%<>=!.:,;&|^~@$#'\\()[]{}";
+const SINGLE_BYTE_PUNCTUATION: &str = "+-*/%<>=!.:,;&|^~@$#'\\()[]{}?";
 
 /// Every ASCII byte, alone in a file, has exactly one verdict: whitespace, a
-/// name, a number, one of the 28 punctuation characters, or a refusal that
+/// name, a number, one of the 29 punctuation characters, or a refusal that
 /// names that one byte.
 #[test]
 fn every_ascii_byte_alone_is_one_token_or_is_refused_at_that_byte() {
-    assert_eq!(SINGLE_BYTE_PUNCTUATION.len(), 28);
+    assert_eq!(SINGLE_BYTE_PUNCTUATION.len(), 29);
     let mut refused = Vec::new();
 
     for byte in 0u8..=127 {
@@ -105,12 +105,12 @@ fn every_ascii_byte_alone_is_one_token_or_is_refused_at_that_byte() {
         }
     }
 
-    // The control characters other than tab, LF and CR, then `"`, `?`, `` ` ``
+    // The control characters other than tab, LF and CR, then `"`, `` ` ``
     // and DEL.
     let mut expected: Vec<u8> = (0u8..0x20)
         .filter(|byte| !matches!(byte, b'\t' | b'\n' | b'\r'))
         .collect();
-    expected.extend([b'"', b'?', b'`', 0x7f]);
+    expected.extend([b'"', b'`', 0x7f]);
     assert_eq!(refused, expected);
 }
 

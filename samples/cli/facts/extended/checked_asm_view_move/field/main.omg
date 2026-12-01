@@ -1,7 +1,7 @@
 // An x86 mov through a typed view index copies the indexed element by the place's ordinary assignment.
 // Expected exit: 0.
 data Holder { values: [u32; 2]; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { values: [7, 9] };
     asm {
         mov eax, 37;

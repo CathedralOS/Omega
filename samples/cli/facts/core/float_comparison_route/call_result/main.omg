@@ -3,7 +3,7 @@
 // Expected exit: 0
 machine left_value() -> f64 { 212.0 }
 machine right_value() -> f64 { 2.0 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: f64 = left_value();
     let right: f64 = right_value();
     let equal: bool = left == right;

@@ -424,8 +424,8 @@ machine entry<'a>() -> u64 {
 fn a_staged_view_keeps_its_loan_through_a_crashing_transfer() {
     let result = judged_invocation(
         r#"
-machine fail(items: @[u8]) crashes Trap { crash Trap; }
-machine entry() crashes Trap { fail("x"); }
+machine fail(items: @[u8]) crashes? Trap { crash Trap; }
+machine entry() crashes? Trap { fail("x"); }
 "#,
     );
     let crate::tests::RouteVerdict::Accepted(accepted) = result else {
@@ -514,7 +514,7 @@ fn a_mutable_boundary_keeps_the_extent_used_to_restore_a_saved_byte() {
         r#"
 boundary trait Fill {
     machine read_dir(fd: i32, bytes: @mutable [u8], position: @mutable i64) -> i64
-    reaches none crashes none;
+    reaches none;
 }
 machine normalize(outcome: i64) -> i64 { outcome }
 machine entry(bytes: @mutable [u8], position: @mutable i64) -> i64
@@ -612,7 +612,7 @@ reaches Fill invokes Fill
 fn a_mutable_boundary_does_not_preserve_the_previous_byte_contents() {
     let verdict = judged_invocation(
         r#"
-boundary trait Fill { machine fill(bytes: @mutable [u8]) reaches none crashes none; }
+boundary trait Fill { machine fill(bytes: @mutable [u8]) reaches none; }
 machine entry(bytes: @mutable [u8; 1]) -> u8
 ensures result == 7u8
 reaches Fill invokes Fill

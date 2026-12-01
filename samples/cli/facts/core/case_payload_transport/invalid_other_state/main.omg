@@ -19,7 +19,7 @@ machine eval(outcome: Outcome) -> u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: Outcome = Outcome::Ready { value: 32 };
     let b: Outcome = Outcome::Empty {};
     transition eval(a) == 42 && eval(b) == 0 {

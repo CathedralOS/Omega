@@ -21,7 +21,7 @@ machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressB
  consumed_copy && retained_host == 66051
 }
 
-machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes Trap {
+machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

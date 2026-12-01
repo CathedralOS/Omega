@@ -5,7 +5,7 @@ machine replace(destination: @write i32) {
  transition { _ -> later(lend_write(@write destination)) }
  machine later(destination: @write i32) { $destination = 42; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let mutable value: i32 = 7;
  let neighbor: i32 = 19;
  replace(@write value);

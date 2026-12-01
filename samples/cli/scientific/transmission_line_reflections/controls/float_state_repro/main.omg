@@ -16,7 +16,7 @@ machine bounded_integer(value: f64) -> i64 {
     machine rejected() -> i64 { transition { _ -> (0) } }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let positive: i64 = bounded_integer(2.5);
     let negative: i64 = bounded_integer(-2.5);
     let outside: i64 = bounded_integer(101.0);

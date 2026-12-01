@@ -304,19 +304,14 @@ impl<'t> Program<'t> {
                 Unserved::Machine("dependent signature differs from its prepared input shapes"),
             ));
         }
-        // A private omission requests inference; public omission and an
-        // explicitly written false promise that the effect is absent.
-        let bound =
-            |allowed, written: bool| (machine.is_public || written || allowed).then_some(allowed);
+        // Under `question-mark-operational-modality`, omission uniformly means
+        // Never on private and public machines alike.
         signature.operational = crate::body::OperationalCeilings {
-            suspension: bound(
-                machine.suspends,
-                !machine.suspends_keyword_source_spans.is_empty(),
-            ),
-            blocking: bound(
-                machine.blocks,
-                !machine.blocks_keyword_source_spans.is_empty(),
-            ),
+            suspension: Some(machine.suspends),
+            blocking: Some(machine.blocks),
+            must_suspend: machine.suspend_modality.is_guaranteed(),
+            must_block: machine.block_modality.is_guaranteed(),
+            must_crash: signature.operational.must_crash,
         };
 
         signature.termination = self.termination(id, machine)?;

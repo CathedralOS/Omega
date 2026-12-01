@@ -86,10 +86,10 @@ fn a_static_call_in_an_unused_alias_checks_its_selected_parameter_type() {
 #[test]
 fn an_alias_keeps_the_callback_selected_in_its_declaring_file() {
     let definitions = r#"
-        public data Pick = machine(value: u64) -> u64 reaches none crashes none;
-        public machine seven(value: u64) -> u64 reaches none crashes none { 7u64 }
-        public machine eight(value: u64) -> u64 reaches none crashes none { 8u64 }
-        public machine keep<T>(value: T) -> T reaches none crashes none { value }
+        public data Pick = machine(value: u64) -> u64 reaches none;
+        public machine seven(value: u64) -> u64 reaches none { 7u64 }
+        public machine eight(value: u64) -> u64 reaches none { 8u64 }
+        public machine keep<T>(value: T) -> T reaches none { value }
         public machine apply<const F: Pick, const G: Pick>(value: u64) -> u64 { G(F(value)) }
         public data Tagged<const N: u64> { value: u8 }
         public data Seven = Tagged<apply::<keep::<u64>, seven>(8u64)>;
@@ -97,7 +97,7 @@ fn an_alias_keeps_the_callback_selected_in_its_declaring_file() {
     "#;
     let consuming = r#"
         use types.omg;
-        machine seven(value: u64) -> u64 reaches none crashes none { 8u64 }
+        machine seven(value: u64) -> u64 reaches none { 8u64 }
         machine read(value: |types|::Nested) -> u8 { value.value }
         machine main() {
             let value: |types|::Tagged<7u64> = |types|::Tagged::<7u64> { value: 3u8 };

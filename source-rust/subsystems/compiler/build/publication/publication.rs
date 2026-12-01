@@ -117,7 +117,11 @@ fn publish_executable(
             &output_path,
             &output.bytes,
             artifact.target(),
-            artifact.image().companion_images().iter().map(|file| (file.filename(), file.contents())),
+            artifact
+                .image()
+                .companion_images()
+                .iter()
+                .map(|file| (file.filename(), file.contents())),
             components,
         )?;
         output_path

@@ -1147,7 +1147,7 @@ mod tests {
         let source_text = r#"
             const OFFSET: u64 = 3u64;
             boundary trait Clock {
-                machine tick() -> u64 reaches none crashes none;
+                machine tick() -> u64 reaches none;
             }
             data ClockStep = machine(x: u64) -> u64 reaches Clock;
             trait Reading {

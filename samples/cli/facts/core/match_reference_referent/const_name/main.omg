@@ -17,7 +17,7 @@ requires $place == 17
     $place
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let chosen: i64 = CHOSEN;
     let spare: i64 = SPARE;
     let chosen_ref: @i64 = @chosen;

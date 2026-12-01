@@ -99,7 +99,7 @@ machine main() reaches |process_exit|::ProcessExit { let ignored: i32 = quit(4);
 fn a_same_spelled_local_requirement_is_not_the_exit() {
     for (status, report) in run(
         "exit-local-requirement",
-        "boundary trait ProcessExit { machine exit_process(return_code: i32) -> i32 reaches ProcessExit crashes none terminates; }
+        "boundary trait ProcessExit { machine exit_process(return_code: i32) -> i32 reaches ProcessExit; }
 machine stop(code: i32) -> i32 reaches ProcessExit { ProcessExit::exit_process(code) }
 machine main() reaches ProcessExit { let ignored: i32 = stop(6); }
 ",
@@ -140,8 +140,8 @@ use {omega}/language/core/process_exit_native.omg;
 LocalExit satisfies |process_exit|::ProcessExit {
     machine exit_process(return_code: i32) -> |never|::Never
     reaches |process_exit|::ProcessExit
-    crashes none
-    terminates {
+
+ {
         |process_exit_native|::ProcessExitPrimitive(return_code);
     }
 }

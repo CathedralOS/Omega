@@ -10,7 +10,7 @@ machine settle(mark: @Mark) {}
 machine supply() -> u64 ensures result == 7 {
     7
 }
-machine start() crashes Trap {
+machine start() crashes? Trap {
     let code: u64 = supply();
     let mutable tally: Tally = Tally { total: 0 };
     settle(@Mark { slot: @mutable tally, code: code });

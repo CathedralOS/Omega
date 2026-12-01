@@ -27,7 +27,7 @@ machine runner(val: u8) -> i32
     forward(val)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: u8 in Wrapping = 85u8 as +Wrapping;
     let rhs: u8 in Wrapping = 20u8 as +Wrapping;
     let sum_wrapped: u8 in Wrapping = compute_wrap(lhs, rhs);

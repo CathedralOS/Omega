@@ -97,7 +97,7 @@ impl<'t> Program<'t> {
                         )?;
                     }
                 }
-                SignatureContractKind::Crashes { cause } => {
+                SignatureContractKind::Crashes { cause, .. } => {
                     let cause = crash_cause(cause);
                     if facts.is_empty() {
                         routes.push((cause, CrashRouteGuard::Truth));

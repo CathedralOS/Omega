@@ -13,7 +13,7 @@ machine consume(token: Token in Issued) -> u64 { token.value }
 machine choose(select: bool) -> Token in Issued {
     match select { true -> forward(issue::<Factory>(17)), false -> issue::<Factory>(17) }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u64 = consume(forward(choose(true)));
     let second: u64 = consume(forward(choose(false)));
     transition first == 17 && second == 17 { true -> done(), _ -> wrong() }

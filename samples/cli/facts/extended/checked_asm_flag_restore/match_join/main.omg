@@ -1,12 +1,12 @@
 // Expected exit: 0.
 // Structured popfq restores a saved u64 flags place; the following label reads that place.
 
-machine main() reaches MachineControl crashes Trap {
+machine main() reaches MachineControl crashes? Trap {
     join(true);
     join(false);
 }
 
-machine join(branch: bool) reaches MachineControl crashes Trap {
+machine join(branch: bool) reaches MachineControl crashes? Trap {
     let mutable left: u64 = 0;
     let mutable right: u64 = 0;
     asm clobbers rax, rflags, r10, r15 {

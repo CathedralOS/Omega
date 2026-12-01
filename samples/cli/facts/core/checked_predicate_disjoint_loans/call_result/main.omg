@@ -14,10 +14,10 @@ requires values.length == 2, first_index < values.length, second_index < values.
     $second = Cell { value: 53 };
 }
 machine selected() -> u64 ensures result == 0 { 0 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable values: [Cell; 2] = [Cell { value: 1 }, Cell { value: 2 }];
     replace(@mutable values[..], selected(), 1);
     transition values[0].value == 17 && values[1].value == 53 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

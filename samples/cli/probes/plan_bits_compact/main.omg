@@ -8,7 +8,7 @@ public domain u8::Code requires self <= 15;
 public data PackedFlags { present: bool; mode: u8 in Mode; code: u8 in Code; }
 CompactBits satisfies |layout|::FixedLayout<PackedFlags> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,

@@ -1,7 +1,7 @@
 // Expected exit: 0
 use {generator}/main.omg as generator;
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let observed: i32 = |generator|::generated_value();
     transition observed == 7 {
         true -> done(),

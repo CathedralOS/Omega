@@ -22,7 +22,7 @@ machine revise(span: @mutable Interval) -> u64 {
         _ -> 1
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable span: Interval = Interval::Range { lo: 1, hi: 2 };
     let empty: Interval = Interval::Empty;
     let result: u64 = revise(@mutable span);

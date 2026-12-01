@@ -5,7 +5,7 @@ machine probe(limit:u32)->u32 requires limit>=9 && limit<=10 {
  let indexed:Index<limit> = Index{value:10};
  indexed.value
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let first:u32=probe(9);
  let second:u32=probe(10);
  transition first==8 && second==8 { true->done(), _->bad() }

@@ -8,7 +8,7 @@ machine consume(observed: u32) -> u32
 requires observed <= 100
 ensures result <= 100
 { observed }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     publish(@cell, 101);
     |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);

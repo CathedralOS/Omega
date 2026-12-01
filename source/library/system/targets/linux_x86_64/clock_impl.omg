@@ -18,6 +18,6 @@ boundary trait LinuxClockWait: |abi|::Calling<|byte_views|::LinuxX86ByteViewCall
     machine poll(descriptors: u64, descriptor_count: u32, timeout_milliseconds: i32)
     reaches
         |clock|::Clock
-    blocks
-    crashes none;
+    blocks?
+;
 }

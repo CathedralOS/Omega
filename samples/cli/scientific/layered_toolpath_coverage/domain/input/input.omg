@@ -4,8 +4,8 @@ use {system}/console.omg;
 // A digit is one token. Whitespace is optional; EOF and other bytes are errors.
 machine digit() -> i32 in Wrapping reaches |process_authority|::StandardInput {
     transition { _ -> read() }
-    machine read() -> i32 in Wrapping {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine read() -> i32 in Wrapping blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> (0 - 1),
             |console|::ByteRead::Eof -> (0 - 1),
@@ -28,8 +28,8 @@ machine digit() -> i32 in Wrapping reaches |process_authority|::StandardInput {
 }
 machine input_end() -> bool reaches |process_authority|::StandardInput {
     transition { _ -> read() }
-    machine read() -> bool {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine read() -> bool blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> false,
             |console|::ByteRead::Eof -> true,
@@ -45,11 +45,11 @@ machine input_end() -> bool reaches |process_authority|::StandardInput {
     machine again() -> bool { transition { _ -> read() } }
 }
 public machine load(job: @mutable |model|::Job) -> bool reaches |process_authority|::StandardInput {
-    job.width = block digit();
-    job.height = block digit();
-    job.layers = block digit();
-    job.orientation = block digit();
-    job.stride = block digit();
+    job.width = blocks? digit();
+    job.height = blocks? digit();
+    job.layers = blocks? digit();
+    job.orientation = blocks? digit();
+    job.stride = blocks? digit();
     transition job.width >= 1 && job.width <= 8 && job.height >= 1 && job.height <= 8
         && job.layers >= 1 && job.layers <= 4 && job.orientation >= 0
         && job.orientation <= 1 && job.stride >= 1 && job.stride <= 2 {
@@ -73,8 +73,8 @@ public machine load(job: @mutable |model|::Job) -> bool reaches |process_authori
             _ -> finish()
         }
     }
-    machine finish() -> bool {
-        let complete: bool = block input_end();
+    machine finish() -> bool blocks? {
+        let complete: bool = blocks? input_end();
         complete
     }
     machine bounds(job: @mutable |model|::Job, index: i32 in Wrapping) -> bool {
@@ -83,8 +83,8 @@ public machine load(job: @mutable |model|::Job) -> bool reaches |process_authori
             _ -> false
         }
     }
-    machine read(job: @mutable |model|::Job, index: i32 in Wrapping) -> bool {
-        let value: i32 in Wrapping = block digit();
+    machine read(job: @mutable |model|::Job, index: i32 in Wrapping) -> bool blocks? {
+        let value: i32 in Wrapping = blocks? digit();
         transition value == 0 || value == 1 {
             true -> store(job, index, value),
             _ -> false

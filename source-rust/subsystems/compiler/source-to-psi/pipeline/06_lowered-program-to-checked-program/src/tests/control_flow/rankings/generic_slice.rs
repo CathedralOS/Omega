@@ -162,7 +162,6 @@ fn nested_slice_walk_with_const_sized_helper_borrow_proves_descent() {
 data Binding<const Capacity: u64> [copy] { code: u64; }
 data Boxed<const Capacity: u64> { items: [u64; Capacity]; }
 machine apply<const Capacity: u64>(b: Binding<Capacity>, dst: @mutable Boxed<Capacity>)
-terminates
 requires Capacity >= 1u64
 {
     dst.items[0u64] = dst.items[0u64] +% b.code;

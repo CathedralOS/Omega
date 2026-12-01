@@ -72,9 +72,9 @@ fn write_provider_fixture(fixture: Fixture) -> (TemporaryDirectory, std::path::P
         root.join("main.omg"),
         if forward {
             r#"
-boundary trait Source { machine cell() -> @i32 reaches none crashes none; }
-boundary trait Sink { machine read(cell: @i32) -> i32 reaches none crashes none; }
-machine main() reaches Source + Sink invokes Source invokes Sink crashes Trap {
+boundary trait Source { machine cell() -> @i32 reaches none; }
+boundary trait Sink { machine read(cell: @i32) -> i32 reaches none; }
+machine main() reaches Source + Sink invokes Source invokes Sink crashes? Trap {
     let observed: i32 = Sink::read(Source::cell());
     transition observed == 37i32 { true -> done(), _ -> bad() }
     machine done() {}
@@ -84,9 +84,9 @@ machine main() reaches Source + Sink invokes Source invokes Sink crashes Trap {
         } else if fixture == Fixture::Pair {
             r#"
 data Pair { left: i32; right: i32; }
-boundary trait Source { machine cell() -> @Pair reaches none crashes none; }
+boundary trait Source { machine cell() -> @Pair reaches none; }
 machine matches(pair: @Pair) -> bool { pair.left == 37i32 && pair.right == 91i32 }
-machine main() reaches Source invokes Source crashes Trap {
+machine main() reaches Source invokes Source crashes? Trap {
     let observed: bool = matches(Source::cell());
     transition observed { true -> done(), _ -> bad() }
     machine done() {}
@@ -95,9 +95,9 @@ machine main() reaches Source invokes Source crashes Trap {
 "#
         } else {
             r#"
-boundary trait Source { machine cell() -> @i32 reaches none crashes none; }
+boundary trait Source { machine cell() -> @i32 reaches none; }
 machine read(cell: @i32) -> i32 { $cell }
-machine main() reaches Source invokes Source crashes Trap {
+machine main() reaches Source invokes Source crashes? Trap {
     let observed: i32 = read(Source::cell());
     transition observed == 37i32 { true -> done(), _ -> bad() }
     machine done() {}
@@ -309,7 +309,7 @@ public data ProtocolFields { marker: u8; apply: address; }
 public data Protocol = |abi|::CLayout<ProtocolFields>;
 public domain ProtocolFields::Initialized access ProtocolIssuance;
 ProtocolIssuance satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan reaches none terminates {
         |policy|::new_plan(@schema, |layout|::Issuance::Only { routes: [
             |reflection|::callable(TableSource::provide)
         ] })
@@ -317,10 +317,10 @@ ProtocolIssuance satisfies |layout|::AccessPolicy {
 }
 public data IssuedTable { table: Protocol in ProtocolFields::Initialized; }
 public boundary trait TableSource {
-    machine provide(slot: u32) -> IssuedTable reaches none crashes none ensures result.table in ProtocolFields::Initialized;
+    machine provide(slot: u32) -> IssuedTable reaches none ensures result.table in ProtocolFields::Initialized;
 }
 public boundary trait Operation {
-    machine apply(value: i32, table: @Protocol in ProtocolFields::Initialized) -> i32 reaches none crashes none;
+    machine apply(value: i32, table: @Protocol in ProtocolFields::Initialized) -> i32 reaches none;
 }
 public machine main() reaches none crashes Trap {
     let left: IssuedTable = TableSource::provide(0u32);
@@ -453,7 +453,7 @@ machine build<'selection>(builder: @mutable BuildPlan) {
         "table: @Protocol in ProtocolFields::Initialized",
         "table: @Protocol",
     );
-    let ordinary = r"machine main() reaches Operation invokes Operation crashes none {
+    let ordinary = r"machine main() reaches Operation invokes Operation {
     let marker: u64 = 42u64;
     let fake: Protocol = ProtocolFields { marker: 7u8, apply: address_of(@marker) };
     _ = Operation::apply(25i32, @fake);

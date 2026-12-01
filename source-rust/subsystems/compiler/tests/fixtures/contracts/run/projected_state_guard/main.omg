@@ -4,7 +4,7 @@ data Frame {
     position: u32 in Wrapping;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable state: Frame;
     render(@mutable state);
     transition state.frame == 2 && state.bytes[1] == 35 && state.bytes[0] == 0 && state.bytes[11] == 71 {

@@ -21,7 +21,7 @@ machine matches_a1(prefix: @[u8] in Ascii) -> bool {
     raw == "A1" && len == 2
 }
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let label: Label = Label {
         storage: [65u8, 49u8, 0u8, 0u8] as +Ascii,
         other: [255u8, 49u8, 0u8, 0u8],
@@ -36,5 +36,5 @@ machine entry_start() crashes Trap {
         true -> {},
         false -> fail()
     }
-    machine fail() crashes Trap { crash Trap; }
+    machine fail() crashes? Trap { crash Trap; }
 }

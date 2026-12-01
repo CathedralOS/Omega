@@ -59,7 +59,7 @@ machine scan(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
 reaches |authority|::DirectoryEnumeration {
     let mutable record: |directory_io|::WindowsNativeDirectoryNameInfo;
-    block windows_directory_scan_names(handle, @mutable record, count, first_only)
+    blocks? windows_directory_scan_names(handle, @mutable record, count, first_only)
 }
 
 machine has_count(result: |win_fs|::WindowsDirectoryCountResult, expected: u64) -> bool {
@@ -76,14 +76,14 @@ machine has_error(result: |win_fs|::WindowsDirectoryCountResult, expected: u32) 
     }
 }
 
-machine main() crashes Trap {
-    let empty: |win_fs|::WindowsDirectoryCountResult = block scan(1 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 0, true);
-    let first: |win_fs|::WindowsDirectoryCountResult = block scan(2 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 0, true);
-    let counted: |win_fs|::WindowsDirectoryCountResult = block scan(3 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 9223372036854775807, false);
-    let full: |win_fs|::WindowsDirectoryCountResult = block scan(1 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 18446744073709551615, false);
-    let overflow: |win_fs|::WindowsDirectoryCountResult = block scan(3 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 18446744073709551615, false);
-    let close_error: |win_fs|::WindowsDirectoryCountResult = block windows_directory_count_names("." as + |paths|::Path, true);
-    let earlier_error: |win_fs|::WindowsDirectoryCountResult = block windows_directory_count_names("." as + |paths|::Path, false);
+machine main() crashes? Trap {
+    let empty: |win_fs|::WindowsDirectoryCountResult = blocks? scan(1 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 0, true);
+    let first: |win_fs|::WindowsDirectoryCountResult = blocks? scan(2 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 0, true);
+    let counted: |win_fs|::WindowsDirectoryCountResult = blocks? scan(3 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 9223372036854775807, false);
+    let full: |win_fs|::WindowsDirectoryCountResult = blocks? scan(1 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 18446744073709551615, false);
+    let overflow: |win_fs|::WindowsDirectoryCountResult = blocks? scan(3 as + |private_handle|::WindowsPrivateNonalertFileOrAbsent, 18446744073709551615, false);
+    let close_error: |win_fs|::WindowsDirectoryCountResult = blocks? windows_directory_count_names("." as + |paths|::Path, true);
+    let earlier_error: |win_fs|::WindowsDirectoryCountResult = blocks? windows_directory_count_names("." as + |paths|::Path, false);
     transition has_count(empty, 0) && has_count(first, 1) && has_count(counted, 9223372036854775808)
         && has_count(full, 18446744073709551615) && has_error(overflow, 534)
         && has_error(close_error, 6) && has_error(earlier_error, 5) {
@@ -91,5 +91,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

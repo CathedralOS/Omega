@@ -90,7 +90,7 @@ where
                 data: (projection.symbol_identity)(result_data, binders),
                 case: (projection.symbol_identity)(result_case, binders),
             },
-            SignatureContractKind::Crashes { cause } => {
+            SignatureContractKind::Crashes { cause, .. } => {
                 if !include_crashes {
                     continue;
                 }

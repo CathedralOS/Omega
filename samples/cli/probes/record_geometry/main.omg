@@ -15,7 +15,7 @@ machine choose_bytes(large: bool) -> u64 {
     machine small() -> u64 { 8u64 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: u64 = size_of::<Row>();
     let alignment: u64 = align_of::<Row>();
     let extent: u64 = bytes + alignment;

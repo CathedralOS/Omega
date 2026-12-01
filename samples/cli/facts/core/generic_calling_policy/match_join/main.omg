@@ -3,7 +3,7 @@
 use {system}/calling.omg;
 public data Box<Element> { value: Element; }
 boundary trait ValuePlan {
-    machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult reaches none crashes none;
+    machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult reaches none;
 }
 SysVValuePlan satisfies ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
@@ -28,7 +28,7 @@ public GenericPolicy<Element, const Width: u64> satisfies |calling|::CallingPoli
 }
 public const PolicyWidth: u64 = 8;
 public boundary trait LocalEntry: |calling|::Calling<GenericPolicy<Box<u64>, PolicyWidth>> {
-    machine value() -> u64 reaches none crashes none;
+    machine value() -> u64 reaches none;
 }
 LocalMap satisfies LocalEntry {
     machine value() -> u64 { 42 }
@@ -83,7 +83,7 @@ machine choose(left: bool) -> Joined reaches LocalEntry {
         false -> Joined { value: LocalEntry::value(), branch: 23 }
     }
 }
-machine main() reaches LocalEntry crashes Trap {
+machine main() reaches LocalEntry crashes? Trap {
     let left: Joined = choose(true);
     let right: Joined = choose(false);
     transition left.value == 42 && left.branch == 17 && right.value == 42 && right.branch == 23 {

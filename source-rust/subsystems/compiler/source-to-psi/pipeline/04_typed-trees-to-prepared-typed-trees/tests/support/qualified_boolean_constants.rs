@@ -56,7 +56,7 @@ impl Initializer {
             Self::Literal => format!("public const ON: bool = {value};"),
             Self::Call => format!(
                 "public const ON: bool = flag();
-                machine flag() -> bool crashes none {{ {value} }}"
+                machine flag() -> bool {{ {value} }}"
             ),
         }
     }

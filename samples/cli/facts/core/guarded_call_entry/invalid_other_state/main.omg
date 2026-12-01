@@ -23,7 +23,7 @@ requires remaining_steps >= 0u64
 }
 machine PlanGood(context: @mutable Ctx) { context.count = context.slots.length; }
 machine PlanFalse(context: @mutable Ctx) { context.valid = false; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable first: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];
     let first_result: Observation = CompactBinary::read_record::<PlanGood>(@mutable first[1u64..3u64], 2u64, true);
     let mutable second: [u64; 4] = [0x13579BDFu64, 7u64, 11u64, 0x2468ACE0u64];

@@ -6,8 +6,8 @@ binding kinds, and deployment targets establish the requirement association and
 reconcile portable numeric meanings with selected compiler intrinsics.
 */
 
-use native_intrinsics::CompilerIntrinsicExecutionIdentity;
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow};
+use native_intrinsics::CompilerIntrinsicExecutionIdentity;
 use terminal_psi::{ExternalProviderConformance, TerminalIdentityTable};
 
 struct RequirementPlanIdentity<'a> {

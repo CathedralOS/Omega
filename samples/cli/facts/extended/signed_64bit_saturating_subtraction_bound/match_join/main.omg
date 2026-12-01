@@ -24,7 +24,7 @@ machine subtract_match_join(lhs: i64, rhs: i64, choose: bool) -> i32
     machine fail() -> i32 { 1 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res1: i32 = subtract_match_join(100i64, 30i64, true);
     let res2: i32 = subtract_match_join(100i64, 30i64, false);
     transition res1 == 0 && res2 == 0 {

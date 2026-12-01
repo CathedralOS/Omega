@@ -1,7 +1,7 @@
 use {omega}/language/core/layout.omg;
 
 public boundary trait WindowProcedure {
-    machine call(message: u64) reaches none crashes none;
+    machine call(message: u64) reaches none;
 }
 
 data WindowClass { id: u64; }
@@ -10,7 +10,7 @@ WndClassSlot satisfies |layout|::PrivateCallbackSlot<WindowClass, Spread, Window
 SecondarySlot satisfies |layout|::PrivateCallbackSlot<WindowClass, Spread, WindowProcedure::call> {}
 
 Spread satisfies |layout|::FixedLayout<WindowClass> {
-    public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable owned_entries: [|layout|::FieldEntry; 64];
         owned_entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
@@ -30,7 +30,7 @@ Spread satisfies |layout|::FixedLayout<WindowClass> {
 
 data WindowClassStorage = |layout|::LayoutStorage<WindowClass, Spread>;
 
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable window: WindowClassStorage;
     window.id = 7u64;
     transition window.id == 7u64 {

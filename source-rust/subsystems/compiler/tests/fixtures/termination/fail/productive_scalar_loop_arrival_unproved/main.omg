@@ -15,7 +15,7 @@ machine step(count: u32, last: u32) -> u32 requires count > 1 {
         _ -> halve(count / 2, count)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let last: u32 = halve(40, 0);
     transition last == 2 {
         true -> done(),

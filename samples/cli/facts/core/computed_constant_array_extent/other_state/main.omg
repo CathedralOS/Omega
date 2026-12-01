@@ -3,7 +3,7 @@
 const SIZE: u64 = 1 + 0;
 const SOURCE: [u64; SIZE] = [3 + 0];
 const ALIAS: [u64; 1] = SOURCE;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let local_arr: [u64; SIZE] = ALIAS;
     transition { _ -> inspect(local_arr[0]) }
     machine inspect(v: u64) {

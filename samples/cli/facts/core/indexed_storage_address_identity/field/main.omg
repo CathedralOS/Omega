@@ -14,7 +14,7 @@ machine observe(selection: Selection) -> bool {
     }
 }
 machine probe(input: u64) -> bool requires input < 2 { observe(Selection { index: input }) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let zero: bool = probe(0);
     let one: bool = probe(1);
     transition zero && one { true -> done(), false -> bad() }

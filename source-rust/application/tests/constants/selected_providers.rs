@@ -19,11 +19,11 @@ fn fixture(windows: Option<&str>, alternate_value: u64) -> TemporaryDirectory {
         )
     });
     let main = format!(
-        "boundary trait Answer {{ machine get() -> u64 reaches none terminates crashes none; }}
+        "boundary trait Answer {{ machine get() -> u64 reaches none; }}
          Four satisfies Answer {{ machine get() -> u64 {{ 4u64 }} }}
          Alternate satisfies Answer {{ machine get() -> u64 {{ {alternate_value}u64 }} }}
          const CHOICE: u64 = Answer::get();
-         machine main() crashes Trap {{
+         machine main() crashes? Trap {{
              match CHOICE == 4u64 {{ true -> {{}}, false -> {{ crash Trap; }}, }}
          }}"
     );
@@ -133,7 +133,7 @@ fn only_provider_calls_reached_by_the_initializer_must_agree() {
     let main_path = both.path().join("main.omg");
     let main = std::fs::read_to_string(&main_path).unwrap().replace(
         "const CHOICE: u64 = Answer::get();",
-        "boundary trait Used { machine get() -> u64 reaches none terminates crashes none; }
+        "boundary trait Used { machine get() -> u64 reaches none; }
          Common satisfies Used { machine get() -> u64 { 4u64 } }
          const CHOICE: u64 = Used::get();",
     );
@@ -193,13 +193,10 @@ fn selecting_one_provider_still_requires_a_crash_free_computation() {
     let main = project.path().join("main.omg");
     let source = std::fs::read_to_string(&main)
         .unwrap()
-        .replace(
-            "reaches none terminates crashes none;",
-            "reaches none terminates crashes Trap;",
-        )
+        .replace("reaches none;", "reaches none crashes? Trap;")
         .replace(
             "machine get() -> u64 { 4u64 }",
-            "machine get() -> u64 crashes Trap { crash Trap; }",
+            "machine get() -> u64 crashes? Trap { crash Trap; }",
         );
     std::fs::write(main, source).unwrap();
     let output = project::omega(

@@ -29,7 +29,7 @@ fn formals(machine: &TerminalMachine) -> Vec<ValueId> {
 fn reader(bound: u32) -> String {
     format!(
         "data ByteReader = machine(offset: u32) -> u8 requires offset < 256 \
-         ensures result < {bound} reaches none crashes none;
+         ensures result < {bound} reaches none;
 machine read(reader: ByteReader, offset: u32) -> u8 requires offset < 256 ensures result < 200 {{ reader(offset) }}
 "
     )
@@ -99,7 +99,7 @@ fn a_runtime_call_gives_its_caller_the_guarantee_of_its_callable_type() {
 
 fn device(call: &str) -> String {
     format!(
-        "boundary trait Device {{ machine read(n: u8, bytes: @[u8], last: u8) -> u8 requires n < 4 reaches Device crashes none; }}
+        "boundary trait Device {{ machine read(n: u8, bytes: @[u8], last: u8) -> u8 requires n < 4 reaches Device; }}
 machine run(n: u8, b: @[u8], last: u8) -> u8 requires last < 4 reaches Device {{ {call} }}
 "
     )

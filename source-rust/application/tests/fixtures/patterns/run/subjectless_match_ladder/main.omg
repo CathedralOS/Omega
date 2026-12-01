@@ -12,7 +12,7 @@ machine as_argument(a: u32, b: u32) -> u32 {
 machine made(ready: bool) -> Counter {
     match { ready -> Counter { value: 1 }, _ -> Counter { value: 2 } }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Counter = made(true);
     let second: Counter = made(false);
     transition larger(3, 9) == 9 && larger(9, 3) == 9 && larger(4, 4) == 4

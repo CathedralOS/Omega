@@ -19,9 +19,9 @@ fn check(source: &str) -> (bool, String) {
 const FORWARD: &str = r#"
 use {omega}/language/core/task.omg;
 machine complete(task: |task|::Task<u32> in |task|::Task::Live<u32>) -> |task|::TaskOutcome<u32>
-reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends blocks crashes Trap crashes Abort {
+reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort {
     |task|::TaskLifecycle::request_cancel::<u32>(@task);
-    suspend block |task|::TaskLifecycle::finish::<u32>(task)
+    suspends? blocks? |task|::TaskLifecycle::finish::<u32>(task)
 }
 machine main() {}
 "#;
@@ -92,7 +92,7 @@ fn a_generic_result_checks_the_claim_on_its_exact_payload() {
 data Claim<T> { number: u64; }
 domain<T> Claim<T>::Issued<T>;
 data Outcome<T> { case Started(claim: Claim<T> in Issued<T>); case Rejected; }
-boundary trait Producer { machine start<T>() -> Outcome<T> reaches none crashes none; }
+boundary trait Producer { machine start<T>() -> Outcome<T> reaches none; }
 machine select(witness: Claim<u32> in Claim::Issued<u32>) -> Outcome<u32> {
     Outcome::Started { claim: witness }
 }

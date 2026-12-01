@@ -6,7 +6,7 @@ ensures result <= 63u64
     val & 63u64
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u64 = 100u64;
     let diff: u64 = 63u64 - mask_value(val);
     transition diff == 27u64 {

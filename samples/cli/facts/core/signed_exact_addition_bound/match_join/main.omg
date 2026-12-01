@@ -26,7 +26,7 @@ machine probe(flag: bool, base: i64, delta: i64) -> i64
     consume_margin(margin)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: i64 = probe(true, 30i64, 20i64);
     transition diff == 20i64 {
         true -> done(),

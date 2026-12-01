@@ -28,7 +28,7 @@ use {system}/uefi_x86_64_handoff.omg as boot;
 use {system}/uefi_x86_64_integrity.omg as integrity;
 
 public boundary trait TextOutput {
-    machine output_string(this: @EfiTextOutputProtocol, text: @[u16; 19]) reaches none crashes none;
+    machine output_string(this: @EfiTextOutputProtocol, text: @[u16; 19]) reaches none;
 }
 public data EfiTextOutputProtocol {
     reset: address;
@@ -70,7 +70,7 @@ public UefiHelloPhysicalEntry satisfies |firmware|::UefiPhysicalEntry {
     ) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices
     invokes |storage|::ProgramStorageEntry
-    crashes none {
+     {
         match |integrity|::validate_system_table(system_table, 0x00020000u32)
             && system_table.boot_services != 0u64
             && system_table.console_out != 0u64 {
@@ -83,7 +83,7 @@ public UefiHelloPhysicalEntry satisfies |firmware|::UefiPhysicalEntry {
 machine entry(
     image: |storage|::Extent in |storage|::Extent::Granted,
     initial_storage: |storage|::Extent in |storage|::Extent::Granted
-) crashes none {
+) {
     transition { _ -> retain(image, initial_storage) }
     machine retain(
         image: |storage|::Extent in |storage|::Extent::Granted,

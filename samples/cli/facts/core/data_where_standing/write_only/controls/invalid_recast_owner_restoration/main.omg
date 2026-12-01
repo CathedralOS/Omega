@@ -8,7 +8,7 @@ requires replacement <= 60
     view.values[1] = 61;
 }
 machine compute(outer: @Outer) -> i32 { 70 + outer.values[1] }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable upper: Outer = Outer { values: [17, 0, 53] };
     let mutable lower: Outer = Outer { values: [17, 0, 53] };
     replace(@mutable upper, 60);
@@ -20,5 +20,5 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

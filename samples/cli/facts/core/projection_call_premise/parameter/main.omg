@@ -22,7 +22,7 @@ requires mark.kept
     project(mark)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let direct: bool = observe(Mark { kept: true });
     transition hold(direct) {
         true -> done(),

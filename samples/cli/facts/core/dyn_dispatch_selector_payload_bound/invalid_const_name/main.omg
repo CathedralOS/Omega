@@ -27,7 +27,7 @@ AlternateEvaluator satisfies PayloadEvaluator {
 
 const LIMIT: u64 = 88u64;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: dyn PayloadEvaluator = ActualEvaluator as dyn PayloadEvaluator;
     let second: dyn PayloadEvaluator = AlternateEvaluator as dyn PayloadEvaluator;
     let first_at_ten: u64 = LIMIT - PayloadEvaluator::compute(first, 10u64);

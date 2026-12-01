@@ -3,7 +3,7 @@
 // Expected rejection: the empty descriptor does not satisfy the read's live bound.
 const FIRST: u64 = 0;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[0..0]];
     let length: u64 = windows[FIRST].length;

@@ -154,7 +154,7 @@ data Entry { at: u64; }
 trait ClockOps<S> {
     machine now(state: @mutable S) -> u64
         reaches TimeObservation
-        crashes none;
+;
 }
 
 boundary trait WallClock: ClockOps<NoState> {}
@@ -178,7 +178,6 @@ const RealClock: ClockOps<NoState> = WallClock;
 HostClock satisfies WallClock {{
     machine now(state: @mutable NoState) -> u64
         reaches TimeObservation
-        crashes none
     {{
         42u64
     }}
@@ -188,7 +187,7 @@ machine idle<S, const C: ClockOps<S>>(value: u64) -> u64 {{
     value
 }}
 
-machine entry() reaches TimeObservation crashes Trap {{
+machine entry() reaches TimeObservation crashes? Trap {{
     let mutable none: NoState = NoState {{}};
     let mutable first: Entry = Entry {{ at: 0u64 }};
     let mutable second: Entry = Entry {{ at: 0u64 }};
@@ -201,7 +200,7 @@ machine entry() reaches TimeObservation crashes Trap {{
         false -> fail()
     }}
     machine ok() {{}}
-    machine fail() crashes Trap {{ crash Trap; }}
+    machine fail() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -245,14 +244,13 @@ data SimClock {{ tick: u64; }}
 Simulated satisfies ClockOps<SimClock> {{
     machine now(state: @mutable SimClock) -> u64
         reaches none
-        crashes none
     {{
         state.tick = state.tick +% 1u64;
         state.tick
     }}
 }}
 
-machine entry() reaches none crashes Trap {{
+machine entry() reaches none crashes? Trap {{
     let mutable sim: SimClock = SimClock {{ tick: 9u64 }};
     let mutable out: Entry = Entry {{ at: 0u64 }};
     stamp::<SimClock, Simulated>(@mutable sim, @mutable out);
@@ -261,7 +259,7 @@ machine entry() reaches none crashes Trap {{
         false -> fail()
     }}
     machine ok() {{}}
-    machine fail() crashes Trap {{ crash Trap; }}
+    machine fail() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -297,7 +295,7 @@ data Entry { at: u64; }
 trait BaseClock<S> {
     machine now(state: @mutable S) -> u64
         reaches TimeObservation
-        crashes none;
+;
 }
 
 trait ExtendedClock<S>: BaseClock<S> {}
@@ -313,13 +311,12 @@ machine stamp<S, const C: BaseClock<S>>(clock: @mutable S, entry: @mutable Entry
 HostClock satisfies WallClock {
     machine now(state: @mutable NoState) -> u64
         reaches TimeObservation
-        crashes none
     {
         77u64
     }
 }
 
-machine entry() reaches TimeObservation crashes Trap {
+machine entry() reaches TimeObservation crashes? Trap {
     let mutable none: NoState = NoState {};
     let mutable a: Entry = Entry { at: 0u64 };
     let mutable b: Entry = Entry { at: 0u64 };
@@ -330,7 +327,7 @@ machine entry() reaches TimeObservation crashes Trap {
         false -> fail()
     }
     machine ok() {}
-    machine fail() crashes Trap { crash Trap; }
+    machine fail() crashes? Trap { crash Trap; }
 }
 "#;
     let build = build_with_single_provider(target, "WallClock", "HostClock");
@@ -354,13 +351,12 @@ boundary trait BothClocks: WallClock + SteadyClock {{}}
 SharedClock satisfies BothClocks {{
     machine now(state: @mutable NoState) -> u64
         reaches TimeObservation
-        crashes none
     {{
         99u64
     }}
 }}
 
-machine entry() reaches TimeObservation crashes Trap {{
+machine entry() reaches TimeObservation crashes? Trap {{
     let mutable none: NoState = NoState {{}};
     let mutable wall: Entry = Entry {{ at: 0u64 }};
     let mutable steady: Entry = Entry {{ at: 0u64 }};
@@ -371,7 +367,7 @@ machine entry() reaches TimeObservation crashes Trap {{
         false -> fail()
     }}
     machine ok() {{}}
-    machine fail() crashes Trap {{ crash Trap; }}
+    machine fail() crashes? Trap {{ crash Trap; }}
 }}
 "#
     );
@@ -438,7 +434,7 @@ fn case_5_unrelated_trait_with_matching_signatures_rejects() {
 trait OtherClockOps<S> {{
     machine now(state: @mutable S) -> u64
         reaches TimeObservation
-        crashes none;
+;
 }}
 
 machine stamp_other<S, const C: OtherClockOps<S>>(clock: @mutable S, entry: @mutable Entry) {{
@@ -464,7 +460,7 @@ machine entry() reaches TimeObservation {{
 trait OtherClockOps<S> {{
     machine now(state: @mutable S) -> u64
         reaches TimeObservation
-        crashes none;
+;
 }}
 
 const BadView: OtherClockOps<NoState> = WallClock;
@@ -487,7 +483,7 @@ data NoState {}
 
 trait OpenReachClock<S> {
     machine now(state: @mutable S) -> u64
-        crashes none;
+;
 }
 
 boundary trait BadWallClock: OpenReachClock<NoState> {}
@@ -533,7 +529,7 @@ trait PositiveClockOps<S> {{
     machine now(state: @mutable S) -> u64
         ensures result >= 1u64
         reaches TimeObservation
-        crashes none;
+;
 }}
 
 boundary trait WallClock: PositiveClockOps<NoState> {{}}
@@ -550,13 +546,12 @@ machine stamp<S, const C: PositiveClockOps<S>>(clock: @mutable S, entry: @mutabl
     machine now(state: @mutable NoState) -> u64
         ensures result >= 1u64
         reaches TimeObservation
-        crashes none
     {{
         {body}
     }}
 }}
 
-machine entry() reaches TimeObservation crashes Trap {{
+machine entry() reaches TimeObservation crashes? Trap {{
     let mutable none: NoState = NoState {{}};
     let mutable out: Entry = Entry {{ at: 0u64 }};
     stamp::<NoState, RealClock>(@mutable none, @mutable out);
@@ -565,7 +560,7 @@ machine entry() reaches TimeObservation crashes Trap {{
         false -> fail()
     }}
     machine ok() {{}}
-    machine fail() crashes Trap {{ crash Trap; }}
+    machine fail() crashes? Trap {{ crash Trap; }}
 }}
 "#
         )
@@ -645,7 +640,6 @@ fn case_9_switching_provider_keeps_application_identity_and_changes_realization_
 ProviderA satisfies WallClock {{
     machine now(state: @mutable NoState) -> u64
         reaches TimeObservation
-        crashes none
     {{
         101u64
     }}
@@ -654,13 +648,12 @@ ProviderA satisfies WallClock {{
 ProviderB satisfies WallClock {{
     machine now(state: @mutable NoState) -> u64
         reaches TimeObservation
-        crashes none
     {{
         202u64
     }}
 }}
 
-machine entry() reaches TimeObservation crashes Trap {{
+machine entry() reaches TimeObservation crashes? Trap {{
     let mutable none: NoState = NoState {{}};
     let mutable out: Entry = Entry {{ at: 0u64 }};
     stamp::<NoState, WallClock>(@mutable none, @mutable out);
@@ -669,7 +662,7 @@ machine entry() reaches TimeObservation crashes Trap {{
         false -> fail()
     }}
     machine ok() {{}}
-    machine fail() crashes Trap {{ crash Trap; }}
+    machine fail() crashes? Trap {{ crash Trap; }}
 }}
 "#
         )
@@ -695,7 +688,7 @@ public data Entry { at: u64; }
 public trait ClockOps<S> {
     machine now(state: @mutable S) -> u64
         reaches none
-        crashes none;
+;
 }
 
 public boundary trait WallClock: ClockOps<NoState> {}
@@ -707,7 +700,6 @@ public machine stamp<S, const C: ClockOps<S>>(clock: @mutable S, entry: @mutable
 public ProviderA satisfies WallClock {
     machine now(state: @mutable NoState) -> u64
         reaches none
-        crashes none
     {
         101u64
     }
@@ -716,7 +708,6 @@ public ProviderA satisfies WallClock {
 public ProviderB satisfies WallClock {
     machine now(state: @mutable NoState) -> u64
         reaches none
-        crashes none
     {
         202u64
     }

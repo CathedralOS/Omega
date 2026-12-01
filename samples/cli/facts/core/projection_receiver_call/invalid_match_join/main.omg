@@ -14,7 +14,7 @@ requires direct == true
     direct
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let flag: bool = false;
     let kept: bool = match flag { true -> true, false -> true };
     let direct: bool in Held = kept;

@@ -13,7 +13,7 @@ machine joined(flag: bool) -> u64 {
     let items: Token<SEVEN> = match flag { true -> left, false -> right };
     read::<Token<SEVEN>, EIGHT>(items)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left_result: u64 = joined(true);
     let right_result: u64 = joined(false);
     transition left_result == 7 && right_result == 7 { true -> done(), _ -> bad() }

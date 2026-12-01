@@ -1,7 +1,7 @@
 // Exhaustive squared-difference score. Bounded PCM values are 0..9;
 // at most 30 pairs contribute, so sums and comparison products never wrap.
 public machine lag_sum(samples: @[i32 in Wrapping; 32], length: i32 in Wrapping, lag: i32 in Wrapping) -> i32 in Wrapping
-crashes Trap {
+crashes? Trap {
     transition { _ -> scan(samples, length, lag, 0 as +Wrapping, 0 as +Wrapping) }
     machine scan(samples: @[i32 in Wrapping; 32], length: i32 in Wrapping, lag: i32 in Wrapping, cursor: i32 in Wrapping, sum: i32 in Wrapping) -> i32 in Wrapping {
         transition cursor < length - lag {

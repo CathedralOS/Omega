@@ -2,7 +2,7 @@
 
 const FLAG_BIT: u64 = 64u64;
 
-machine main() reaches MachineControl crashes Trap {
+machine main() reaches MachineControl crashes? Trap {
     let mutable saved: u64 = 0;
     asm clobbers rax, rflags, r10, r15 {
         mov eax, 1;

@@ -36,7 +36,7 @@ machine inspect_empty(incoming: @[u64; 0]) {
     let held: @[u64; 0] = buffer.values;
 }
 
-machine retained_child() crashes Trap {
+machine retained_child() crashes? Trap {
     let mutable first: [u64; 2] = [11, 12];
     let mutable second: [u64; 2] = [21, 22];
     let mutable buffer: Buffer = Buffer { values: @mutable first };
@@ -51,7 +51,7 @@ machine retained_child() crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable values: [u64; 2] = [11, 12];
     let mutable buffer: Buffer = Buffer { values: @mutable values };
     buffer.values[0] = 65;

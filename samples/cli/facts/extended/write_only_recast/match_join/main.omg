@@ -17,7 +17,7 @@ machine overwrite(storage: @write Original, choose: bool, marker: @write u32) {
     view.value = 73;
 }
 
-machine exercise(choose: bool, expected_marker: u32) crashes Trap {
+machine exercise(choose: bool, expected_marker: u32) crashes? Trap {
     let mutable original: Original = Original { value: 0 };
     let mutable marker: u32 = 0;
     overwrite(@write original, choose, @write marker);
@@ -26,7 +26,7 @@ machine exercise(choose: bool, expected_marker: u32) crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     exercise(true, 1);
     exercise(false, 0);
 }

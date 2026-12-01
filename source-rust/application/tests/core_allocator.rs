@@ -175,7 +175,7 @@ machine hold_slot<'p>(pool: @'p mutable PoolCounter) {
     let slot: ScopedSlot<'p> = ScopedSlot { pool: pool, size: 64u64 };
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pool: PoolCounter = PoolCounter { released: 0u64 };
     hold_slot(@mutable pool);
     transition pool.released == 64u64 {
@@ -190,7 +190,7 @@ machine main() crashes Trap {
     // Positive: infallible, terminating, non-blocking, non-suspending implicit reclamation
     // executes and agrees between Psi and native.
     let valid = base
-        .replace("EFFECTS", "reaches none crashes none terminates")
+        .replace("EFFECTS", "reaches none terminates")
         .replace("BODY", "pool.released = size;");
     let dir = project::stage(
         "allocator-implicit-ok",
@@ -219,7 +219,7 @@ machine main() crashes Trap {
 
     // Negative 2: blocking implicit reclamation is rejected.
     let blocking = base
-        .replace("EFFECTS", "reaches none blocks crashes none")
+        .replace("EFFECTS", "reaches none blocks")
         .replace("BODY", "pool.released = size;");
     let (ok, _, stderr) = inspect("allocator-implicit-block", "main", &blocking);
     assert!(
@@ -229,7 +229,7 @@ machine main() crashes Trap {
 
     // Negative 3: suspending implicit reclamation is rejected.
     let suspending = base
-        .replace("EFFECTS", "reaches none suspends crashes none")
+        .replace("EFFECTS", "reaches none suspends")
         .replace("BODY", "pool.released = size;");
     let (ok, _, stderr) = inspect("allocator-implicit-suspend", "main", &suspending);
     assert!(
@@ -238,12 +238,10 @@ machine main() crashes Trap {
     );
 
     // Negative 4: non-terminating (unranked cycle) implicit reclamation is rejected.
-    let non_terminating = base
-        .replace("EFFECTS", "reaches none crashes none")
-        .replace(
-            "BODY",
-            "pool.released = size; spin(); machine spin() { transition { _ -> spin() } }",
-        );
+    let non_terminating = base.replace("EFFECTS", "reaches none").replace(
+        "BODY",
+        "pool.released = size; spin(); machine spin() { transition { _ -> spin() } }",
+    );
     let (ok, _, stderr) = inspect("allocator-implicit-diverge", "main", &non_terminating);
     assert!(
         !ok,
@@ -259,7 +257,7 @@ data RamBacking {}
 
 machine acquire_and_release<'a>()
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-crashes Trap crashes Abort
+crashes? Trap crashes? Abort
 {
     let claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::allocate(64, 16);
@@ -270,7 +268,7 @@ crashes Trap crashes Abort
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     requires claim.extent.length == 64, claim.align == 16
-    crashes Trap crashes Abort
+    crashes? Trap crashes? Abort
     {
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(claim);
     }
@@ -278,7 +276,7 @@ crashes Trap crashes Abort
 
 machine try_acquire_and_release<'a>()
 reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-crashes Trap crashes Abort
+crashes? Trap crashes? Abort
 {
     transition |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::try_allocate(64, 16) {
         |alloc|::AllocationOutcome::Allocated { claim } -> release_one(claim),
@@ -288,7 +286,7 @@ crashes Trap crashes Abort
         claim: |alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
     )
     reaches |alloc|::Allocator<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>
-    crashes Trap crashes Abort
+    crashes? Trap crashes? Abort
     {
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::deallocate(claim);
     }

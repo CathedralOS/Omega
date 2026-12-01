@@ -3,7 +3,7 @@
 // Invalid: the source binding is handed to another machine while a derived loan is live.
 machine write(child: @mutable i64) { $child = 41; }
 machine forward(source: @mutable i64) { write(source) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: i64 = 17;
     let original: @mutable i64 = @mutable backing;
     let held: @mutable i64 = original;

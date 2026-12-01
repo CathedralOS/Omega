@@ -48,7 +48,7 @@ machine checksum(packet: @Packet) -> u32 in Wrapping {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let storage: [u8; 7] = [99, 1, 2, 3, 4, 5, 77];
     let packet: Packet = Packet {
         sequence: 18446744073709551615,

@@ -98,7 +98,7 @@ fn closed_domain_index_calls_use_their_evaluated_value() {
     let check = |family: &str, parameter: &str, output: &str, body: &str| {
         let text = format!(
             "const KEY: u8 = 4u8; {family} \
-             machine identity(value: u8) -> u8 crashes none {{ value }} \
+             machine identity(value: u8) -> u8 {{ value }} \
              machine main(value: {parameter}) -> u32 in At<{output}> {{ {body} }}"
         );
         let mut program = typed_source(&text);
@@ -196,8 +196,8 @@ fn a_const_argument_erased_by_an_alias_evaluates_on_its_source_owner() {
 fn a_computed_constant_uses_its_source_receipt_only_when_reached() {
     let mut typed = typed_source(
         "const VALUE: u32 = calc(); const UNREAD: u32 = spare();
-        machine spare() -> u32 crashes none { 99 } machine calc() -> u32 crashes none { 17 }
-        machine main() -> u32 crashes none { VALUE }",
+        machine spare() -> u32 { 99 } machine calc() -> u32 { 17 }
+        machine main() -> u32 { VALUE }",
     );
     let entry = typed.realized_machine_named("main").unwrap().symbol;
     let mut accounting = SourceCompletionAccounting::default();
@@ -433,18 +433,18 @@ fn anonymous_const_argument_requires_the_build_capture_that_owns_the_call() {
 fn a_supplied_requirement_only_evaluates_its_provider_member() {
     let base = typed_source(
         "boundary trait Available {
-            machine get() -> u32 reaches none crashes none;
-            machine other() -> u32 reaches none crashes none;
+            machine get() -> u32 reaches none;
+            machine other() -> u32 reaches none;
         }
         Provider satisfies Available {
             machine get() -> u32 { GOOD }
             machine other() -> u32 { CYCLIC }
         }
         const GOOD: u32 = compute();
-        machine compute() -> u32 crashes none { 17 }
+        machine compute() -> u32 { 17 }
         const CYCLIC: u32 = recurse();
-        machine recurse() -> u32 crashes none { CYCLIC }
-        machine independent_reader() -> u32 crashes none { recurse() }",
+        machine recurse() -> u32 { CYCLIC }
+        machine independent_reader() -> u32 { recurse() }",
     );
     let provider = base.conformances()[0].symbol;
     let interface = &base.traits()[0];
@@ -526,7 +526,7 @@ fn an_externally_declared_provider_member_requests_its_parameter_layout() {
         "machine extent() -> u64 { 4u64 }
         data Packet { bytes: [u8; extent()]; }
         boundary trait Available {
-            machine get(packet: @Packet) -> u32 reaches none crashes none;
+            machine get(packet: @Packet) -> u32 reaches none;
         }
         machine read(packet: @Packet) -> u32 satisfies Available::get { 17 }
         Provider satisfies Available { Available::get = read; }",
@@ -567,7 +567,7 @@ fn failed_invocations_and_observation_decoding_retain_the_actual_charge() {
     use build_model::values::BuildTimeValue;
 
     let source = typed_source(
-        "machine compute(flag: bool) -> u32 crashes none { 17 }
+        "machine compute(flag: bool) -> u32 { 17 }
          machine fail() crashes Trap { crash Trap; }",
     );
     let symbol = source.realized_machine_named("compute").unwrap().symbol;
@@ -698,7 +698,7 @@ fn completed_invocations_release_the_generated_caller_and_program() {
     use crate::compile_time_invocations::{InvocationTarget, PreparedBuildMachineProgram};
     use build_model::values::BuildTimeValue;
 
-    let typed = typed_source("machine compute(value: u32) -> u32 crashes none { value }");
+    let typed = typed_source("machine compute(value: u32) -> u32 { value }");
     let symbol = typed.realized_machine_named("compute").unwrap().symbol;
     let prepared = PreparedBuildMachineProgram::prepare(&typed, None).unwrap();
     let mut accounting = SourceCompletionAccounting::default();
@@ -781,11 +781,11 @@ fn evaluations(typed: &TypedTrees, accounting: &SourceCompletionAccounting) -> V
 /// a constant, so neither kind can run first as a whole.
 const CHAIN: &str = "data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
     const BASE: u64 = base();
-    machine base() -> u64 crashes none { 2u64 }
-    machine inner() -> u64 crashes none { BASE }
+    machine base() -> u64 { 2u64 }
+    machine inner() -> u64 { BASE }
     const HELD: u64 = held();
-    machine held() -> u64 crashes none { let buffer: Buffer<inner()>; inner() }
-    machine outer() -> u64 crashes none { HELD }
+    machine held() -> u64 { let buffer: Buffer<inner()>; inner() }
+    machine outer() -> u64 { HELD }
     machine main(values: @[u8; outer()]) -> u64 { 0u64 }";
 
 #[test]
@@ -826,10 +826,10 @@ fn a_constant_waits_for_the_constant_that_sizes_a_type_it_reads() {
     // holds that array, so `RIGHT` has no value before `LEFT` has one.
     let mut typed = typed_source(
         "const RIGHT: u64 = right();
-        machine right() -> u64 crashes none { let held: [u8; LEFT]; held.length }
+        machine right() -> u64 { let held: [u8; LEFT]; held.length }
         const LEFT: u64 = left();
-        machine left() -> u64 crashes none { 3u64 }
-        machine main() -> u64 crashes none { RIGHT }",
+        machine left() -> u64 { 3u64 }
+        machine main() -> u64 { RIGHT }",
     );
     let entry = typed.realized_machine_named("main").unwrap().symbol;
     let mut accounting = SourceCompletionAccounting::default();
@@ -846,11 +846,11 @@ fn values_that_need_each_other_are_refused_by_name() {
     // `TOTAL`. `FREE` needs neither, so it is evaluated before the refusal.
     let source = "data Buffer<const Capacity: u64> { slots: [u8; Capacity]; }
         const FREE: u64 = free();
-        machine free() -> u64 crashes none { 1u64 }
+        machine free() -> u64 { 1u64 }
         const TOTAL: u64 = total();
-        machine capacity() -> u64 crashes none { TOTAL }
-        machine total() -> u64 crashes none { let buffer: Buffer<capacity()>; 3u64 }
-        machine main() -> u64 crashes none { TOTAL + FREE }";
+        machine capacity() -> u64 { TOTAL }
+        machine total() -> u64 { let buffer: Buffer<capacity()>; 3u64 }
+        machine main() -> u64 { TOTAL + FREE }";
     let mut typed = typed_source(source);
     let entry = typed.realized_machine_named("main").unwrap().symbol;
     let mut accounting = SourceCompletionAccounting::default();
@@ -877,8 +877,8 @@ fn values_that_need_each_other_are_refused_by_name() {
     // holds an array sized by `SIDE`.
     let mut typed = typed_source(
         "const SIDE: u64 = side();
-        machine side() -> u64 crashes none { let held: [u8; SIDE]; 2u64 }
-        machine main() -> u64 crashes none { SIDE }",
+        machine side() -> u64 { let held: [u8; SIDE]; 2u64 }
+        machine main() -> u64 { SIDE }",
     );
     let entry = typed.realized_machine_named("main").unwrap().symbol;
     let mut accounting = SourceCompletionAccounting::default();
@@ -895,9 +895,9 @@ fn values_that_need_each_other_are_refused_by_name() {
 const READS_PACKET: &str = "data Packet { bytes: u8; }
     data Spare { bytes: u8; }
     const VALUE: u8 = calc();
-    machine calc() -> u8 crashes none { let packet: Packet = Packet { bytes: 3u8 }; packet.bytes }
-    machine spare(held: Spare) -> u8 crashes none { held.bytes }
-    machine main() -> u8 crashes none { VALUE }";
+    machine calc() -> u8 { let packet: Packet = Packet { bytes: 3u8 }; packet.bytes }
+    machine spare(held: Spare) -> u8 { held.bytes }
+    machine main() -> u8 { VALUE }";
 
 /// Install a later plan at a real written type reference. The application
 /// identifies the storage. Its semantic declaration can have other storage.
@@ -1030,7 +1030,7 @@ fn guarded_crash_route_constant_initializers_admit_only_impossible_routes() {
         }
     }
 
-    let skipped = "machine forbidden() -> u64 crashes Trap { crash Trap; }
+    let skipped = "machine forbidden() -> u64 crashes? Trap { crash Trap; }
         const SKIPPED: u64 = match false { true -> forbidden(), _ -> 7u64 };
         machine main() -> u64 { SKIPPED }";
     let mut typed = typed_source(skipped);
@@ -1044,10 +1044,10 @@ fn guarded_crash_route_constant_initializers_admit_only_impossible_routes() {
 /// Independent calls that one evaluation round can freeze together, and one
 /// call (`bump`) whose callee the checker refuses: `value + 1u8` can
 /// overflow, and `crashes none` promises it does not.
-const SIBLINGS: &str = "machine first() -> u32 crashes none { 3u32 }
-    machine second() -> u32 crashes none { 5u32 }
-    machine third(value: u32) -> u32 crashes none { value }
-    machine bump(value: u8) -> u8 crashes none { value + 1u8 }";
+const SIBLINGS: &str = "machine first() -> u32 { 3u32 }
+    machine second() -> u32 { 5u32 }
+    machine third(value: u32) -> u32 { value }
+    machine bump(value: u8) -> u8 { value + 1u8 }";
 
 fn untargeted() -> crate::compile_time_invocations::InvocationTarget<'static> {
     crate::compile_time_invocations::InvocationTarget {
@@ -1209,12 +1209,12 @@ fn a_refused_constant_in_a_shared_round_keeps_its_own_diagnostics() {
     // All three initializers are ready together. BAD must report its isolated
     // diagnostic after GOOD runs, even if LATER has already finished checking.
     let text = "const GOOD: u32 = good();
-        machine good() -> u32 crashes none { 3u32 }
+        machine good() -> u32 { 3u32 }
         const BAD: u8 = bump(255u8);
-        machine bump(value: u8) -> u8 crashes none { value + 1u8 }
+        machine bump(value: u8) -> u8 { value + 1u8 }
         const LATER: u32 = good();
-        machine main() -> u32 crashes none { let held: u8 = BAD; let later: u32 = LATER; GOOD }
-        machine only_bad() -> u8 crashes none { BAD }";
+        machine main() -> u32 { let held: u8 = BAD; let later: u32 = LATER; GOOD }
+        machine only_bad() -> u8 { BAD }";
     let run = |entry: &str| {
         let mut typed = typed_source(text);
         let entry = typed.realized_machine_named(entry).unwrap().symbol;
@@ -1304,12 +1304,12 @@ fn one_round_freezes_the_callers_of_its_constants_and_its_arguments() {
     // the round's program, so two such calls get the same caller handle;
     // callers frozen together in one copy get distinct handles.
     let text = "const LEFT: u64 = left();
-        machine left() -> u64 crashes none { 2u64 }
+        machine left() -> u64 { 2u64 }
         const RIGHT: u64 = right();
-        machine right() -> u64 crashes none { 3u64 }
-        machine width() -> u64 crashes none { 4u64 }
-        machine depth() -> u64 crashes none { 5u64 }
-        machine main(wide: @[u8; width()], deep: @[u8; depth()]) -> u64 crashes none {
+        machine right() -> u64 { 3u64 }
+        machine width() -> u64 { 4u64 }
+        machine depth() -> u64 { 5u64 }
+        machine main(wide: @[u8; width()], deep: @[u8; depth()]) -> u64 {
             let left: u64 = LEFT;
             RIGHT
         }";

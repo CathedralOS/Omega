@@ -31,7 +31,7 @@ data Carrier [copy] {
     after: u64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Carrier = Carrier { before: 17, selector: ActualEvaluator as dyn PayloadEvaluator, after: 23 };
     let second: Carrier = Carrier { before: 17, selector: AlternateEvaluator as dyn PayloadEvaluator, after: 23 };
     let first_at_ten: u64 = 88u64 - PayloadEvaluator::compute(first.selector, 10u64);

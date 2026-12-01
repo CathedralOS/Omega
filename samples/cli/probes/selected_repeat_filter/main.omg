@@ -47,7 +47,7 @@ machine compact<'input, T [copy]>(selected: dyn Retain<T>, values: @'input mutab
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable readings: [Reading; 6] = [
         Reading { address: 999, previous: 99, current: 98 },
         Reading { address: 10, previous: -5, current: -2 },

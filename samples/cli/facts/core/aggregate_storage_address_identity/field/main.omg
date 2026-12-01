@@ -11,7 +11,7 @@ machine probe() -> bool {
     let current: address = address_of(@holder.value);
     original != 0 && original == forwarded && original == current && holder.value.left == 13
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

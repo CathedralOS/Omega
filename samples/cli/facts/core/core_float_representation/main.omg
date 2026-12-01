@@ -2,7 +2,7 @@
 // Expected exit: 0
 use {omega}/language/core/float/float.omg;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let presented: f32 = |float|::from_bits(0xFF80_0123u32);
     let observed: u32 = |float|::to_bits(presented);
     let difference: u32 = observed - 0xFF80_0123u32;

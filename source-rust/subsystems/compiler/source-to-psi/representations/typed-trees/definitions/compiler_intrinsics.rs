@@ -562,6 +562,8 @@ fn normalized_schema(
         invokes,
         suspends,
         blocks,
+        suspend_modality: _,
+        block_modality: _,
         contracts: _,
         states: _,
     } = machine;
@@ -754,7 +756,9 @@ fn contracts<'a>(
             let kind = match contract.kind {
                 SignatureContractKind::Requires => atom(Tag::Requires, ""),
                 SignatureContractKind::Ensures => atom(Tag::Ensures, ""),
-                SignatureContractKind::Crashes { cause } => atom(Tag::Crash, &format!("{cause:?}")),
+                SignatureContractKind::Crashes { cause, modality } => {
+                    atom(Tag::Crash, &format!("{cause:?}:{modality:?}"))
+                }
                 SignatureContractKind::EnsuresForResultCase { .. } => return None,
             };
             let facts = schema_span(|span| program.proof_facts.span(span), contract.facts)?

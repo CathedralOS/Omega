@@ -7,7 +7,7 @@ data Slots {
     trailer: u32;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let slots: Slots = Slots { tag: 7u8, value: 41u64, trailer: 9u32 };
     let alignment: u64 = align_of(slots.trailer);
     let slack: u64 = alignment - 8u64;

@@ -16,7 +16,7 @@ ensures result >= Base + 4
 {
     selected::<(Configuration { minimum: Base + 4 }), Selected<(Configuration { minimum: Base + 4 })>>()
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition { _ -> consume(construct::<3>()) }
     machine consume(value: u64)
     requires value >= 7

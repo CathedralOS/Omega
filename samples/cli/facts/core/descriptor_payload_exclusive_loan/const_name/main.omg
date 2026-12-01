@@ -13,7 +13,7 @@ requires $counter == 0
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Slot = Slot::Present { value: CHOSEN };
     let mutable other: Slot = Slot::Present { value: UNSELECTED };
     let mutable visits: u64 = 0;

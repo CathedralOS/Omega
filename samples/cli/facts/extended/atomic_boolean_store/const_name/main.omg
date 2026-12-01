@@ -5,7 +5,7 @@ use {omega}/language/core/fence_ordering.omg;
 data Cell { value: AtomicBool; }
 machine publish(cell: @Cell, value: bool) { cell.value.store(value, Publish); }
 const STORED: bool = true;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     publish(@cell, STORED);
     |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);

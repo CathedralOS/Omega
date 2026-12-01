@@ -24,7 +24,7 @@ trait Carrier<Mark, Reader satisfies Reading, Tag> {
 
 Chosen satisfies Carrier<u64, Seven, i32> { }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u64 = Chosen::floor();
     let held: u64 = value;
     let difference: u64 = held - 7;

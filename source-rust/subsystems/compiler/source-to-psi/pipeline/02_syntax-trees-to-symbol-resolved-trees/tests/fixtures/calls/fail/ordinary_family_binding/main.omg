@@ -2,7 +2,7 @@
 // Expected rejection: neither integer helper accepts the Boolean argument.
 use kit/kit.omg;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u32 = |kit|::pick(9u32);
     let second: u64 = |kit|::pick(true);
     transition first == 17u32 && second == 64u64 {

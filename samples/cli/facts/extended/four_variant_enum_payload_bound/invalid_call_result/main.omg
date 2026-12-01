@@ -33,7 +33,7 @@ machine probe(packet: Packet) -> u64 {
     verify_payload(res)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let p: Packet = Packet::Gamma { v: 60u64 };
     let combined: u64 = probe(p);
     transition combined == 40u64 {

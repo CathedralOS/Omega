@@ -12,7 +12,7 @@ machine mutate_and_return() -> Counter {
     c
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let c: Counter = mutate_and_return();
     let diff: u64 = 80u64 - c.used;
     transition diff == 0u64 && c.limit == 80u64 {

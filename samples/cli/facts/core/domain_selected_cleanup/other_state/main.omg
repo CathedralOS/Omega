@@ -9,7 +9,7 @@ machine release_keeper<'storage>(keeper: @mutable Keeper<'storage>) requires kee
     keeper.output.invocations = keeper.output.invocations + 1;
 }
 machine observe(keeper: @Keeper) {}
-machine check(output: @Counter) crashes Trap {
+machine check(output: @Counter) crashes? Trap {
     transition output.value == 7 && output.invocations == 1 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
@@ -18,7 +18,7 @@ machine forward(keeper: Keeper) requires keeper.code == 7 {
     next(keeper);
     machine next(keeper: Keeper) requires keeper.code == 7 {}
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable output: Counter = Counter { value: 0, invocations: 0 };
     forward(Keeper { output: @mutable output, code: 7 });
     check(@output);

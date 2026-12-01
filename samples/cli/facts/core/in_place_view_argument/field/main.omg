@@ -12,7 +12,7 @@ requires packet.bytes.length >= 4 {
     machine zero() -> u8 { 0 }
 }
 data Main { head: u64; packet: [u8; 4]; rest: u64; }
-machine exercise(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes? Trap {
     main.head = 3;
     main.rest = 4;
     main.packet[0] = 11;
@@ -24,9 +24,9 @@ machine exercise(main: @mutable Main) crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

@@ -35,23 +35,23 @@ fn assert_trap_agreement(source: &str) {
 fn wide_width_literals_arithmetic_shifts_bitwise_and_conversions_agree_natively_and_on_psi() {
     program::assert_silent_return(
         r"
-machine add_u257(a: u257, b: u257) -> u257 crashes none {
+machine add_u257(a: u257, b: u257) -> u257 {
     ((a as +Wrapping) + b) as -Wrapping
 }
 
-machine wrap_shift_u129(v: u129, count: u64) -> u129 crashes none {
+machine wrap_shift_u129(v: u129, count: u64) -> u129 {
     ((v as +Wrapping) << count) as -Wrapping
 }
 
-machine wrap_shift_i200(v: i200, count: i64) -> i200 crashes none {
+machine wrap_shift_i200(v: i200, count: i64) -> i200 {
     ((v as +Wrapping) >> count) as -Wrapping
 }
 
-machine sat_sub_i200(a: i200, b: i200) -> i200 crashes none {
+machine sat_sub_i200(a: i200, b: i200) -> i200 {
     ((a as +Saturating) - b) as -Saturating
 }
 
-machine widen_chain(x: u13) -> u257 crashes none {
+machine widen_chain(x: u13) -> u257 {
     let mid: u129 = x as u129;
     mid as u257
 }
@@ -124,7 +124,7 @@ data WidePair {
 }
 
 machine advance<const N: u64>(x: u<N>, limit: u<N>) -> u<N>
-requires N > 0u64 && x < limit crashes none {
+requires N > 0u64 && x < limit {
     x + 1
 }
 
@@ -160,7 +160,7 @@ machine main() crashes Trap {
 fn wide_width_control_flow_joins_signed_div_rem_and_boundary_widths_agree_natively_and_on_psi() {
     program::assert_silent_return(
         r"
-machine choose_u128(flag: bool, a: u128, b: u128) -> u128 crashes none {
+machine choose_u128(flag: bool, a: u128, b: u128) -> u128 {
     match flag {
         true -> a,
         false -> b,
@@ -175,7 +175,7 @@ machine signed_rem_i129(a: i129, b: i129) -> i129 crashes Trap {
     ((a as +Trapping) % b) as -Trapping
 }
 
-machine sat_mul_u65(a: u65, b: u65) -> u65 crashes none {
+machine sat_mul_u65(a: u65, b: u65) -> u65 {
     ((a as +Saturating) * b) as -Saturating
 }
 
@@ -244,13 +244,13 @@ machine main() crashes Trap {
 #[test]
 fn wide_width_builds_natively_for_all_hosted_targets() {
     let source = r"
-machine add_u128(a: u128, b: u128) -> u128 crashes none {
+machine add_u128(a: u128, b: u128) -> u128 {
     ((a as +Wrapping) + b) as -Wrapping
 }
-machine add_u257(a: u257, b: u257) -> u257 crashes none {
+machine add_u257(a: u257, b: u257) -> u257 {
     ((a as +Wrapping) + b) as -Wrapping
 }
-machine wrap_shift_i200(v: i200, count: i64) -> i200 crashes none {
+machine wrap_shift_i200(v: i200, count: i64) -> i200 {
     ((v as +Wrapping) >> count) as -Wrapping
 }
 machine main() crashes Trap {
@@ -283,8 +283,8 @@ machine main() crashes Trap {
 fn oversized_fixed_width_integer_is_rejected_with_resource_refusal() {
     let (output, detail) = program::invoke(
         r"
-machine huge(x: u1000000) -> u1000000 crashes none { x }
-machine main() crashes none {}
+machine huge(x: u1000000) -> u1000000 { x }
+machine main() {}
 ",
         &["--check"],
     );
@@ -302,8 +302,8 @@ machine main() crashes none {}
 fn wide_width_out_of_range_literal_zero_width_and_unproved_overflow_are_refused() {
     let (zero_out, zero_detail) = program::invoke(
         r"
-machine bad_zero(x: u0) -> u0 crashes none { x }
-machine main() crashes none {}
+machine bad_zero(x: u0) -> u0 { x }
+machine main() {}
 ",
         &["--check"],
     );
@@ -314,7 +314,7 @@ machine main() crashes none {}
 
     let (lit_out, lit_detail) = program::invoke(
         r"
-machine main() crashes none {
+machine main() {
     let _too_big: u129 = 680564733841876926926749214863536422912u129;
 }
 ",
@@ -327,10 +327,10 @@ machine main() crashes none {
 
     let (ovf_out, ovf_detail) = program::invoke(
         r"
-machine bad(x: u257) -> u257 crashes none {
+machine bad(x: u257) -> u257 {
     x + 1u257
 }
-machine main() crashes none {}
+machine main() {}
 ",
         &["--check"],
     );

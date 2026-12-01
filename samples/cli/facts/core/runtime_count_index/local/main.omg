@@ -13,7 +13,7 @@ requires items.length == 4
     read_at::<count>(items)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: [u8; 4] = [9, 8, 7, 6];
     transition indexed(@bytes[..]) == 8 { true -> done(), _ -> bad() }
     machine done() {}

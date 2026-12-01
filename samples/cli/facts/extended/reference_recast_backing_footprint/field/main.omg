@@ -10,7 +10,7 @@ machine probe() -> bool {
     let holder: Holder = Holder { view: formed };
     address_of(@holder.view.first) == original && holder.view.second == 37
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let accepted: bool = probe();
     transition accepted { true -> done(), false -> bad() }
     machine done() {}

@@ -33,7 +33,7 @@ requires direct == true
 
 const NAMED: u64 = 4;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let n: u64 in Wrapping = NAMED as +Wrapping;
     let total: u64 in Wrapping = use(n);
     let direct: bool = observe(total, n);

@@ -21,7 +21,7 @@ machine bounded(value: f64) -> i32 {
     machine mismatch() -> i32 { -1 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let inside: i32 = bounded(123.75);
     let above: i32 = bounded(2000000000.0);
     let below: i32 = bounded(-1.0);

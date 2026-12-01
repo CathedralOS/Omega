@@ -35,7 +35,7 @@ machine exercise(application: @mutable Application, end: bool) -> bool {
         forward(application, line, count)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable application: Application;
     application.ledger.count = 99u64 as +Wrapping;
     let complete: bool = exercise(@mutable application, false);

@@ -24,7 +24,7 @@ trait Carrier<Mark, Reader satisfies Reading, Tag> {
 
 Chosen satisfies Carrier<u64, Other, i32> { }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition { _ -> consume(Chosen::floor()) }
     machine consume(value: u64)
     requires value >= 7

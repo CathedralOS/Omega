@@ -43,7 +43,7 @@ requires
     main.observed = choose(main, true);
 }
 
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable a: Main = Main { player: Player { health: 42 }, spare: Player { health: 99 }, observed: 0 };
     observe_player(@mutable a);
     let mutable b: Main = Main { player: Player { health: 1 }, spare: Player { health: 99 }, observed: 0 };

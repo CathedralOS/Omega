@@ -2,7 +2,7 @@
 // Invalid: the right operand is 212.0 instead of 2.0, so the comparison is true and the program crashes Trap.
 const LEFT: f64 = 212.0;
 const RIGHT: f64 = 212.0;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let equal: bool = LEFT == RIGHT;
     transition equal { true -> bad(), _ -> done() }
     machine done() {}

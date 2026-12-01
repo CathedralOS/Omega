@@ -12,7 +12,7 @@ machine bounded_choice(value: f64, flag: bool) -> i32 {
     machine zero() -> i32 { 0 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let inside: i32 = bounded_choice(123.75, true);
     transition inside == 123 {
         true -> done(),

@@ -17,7 +17,7 @@ machine probe() -> u8 {
     sub_local(140u8, 30u8)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 100 {
         true -> done(),
         _ -> bad()

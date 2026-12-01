@@ -26,7 +26,7 @@ machine observe(input: bool) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let number: u64 = observe(true);
     let empty_number: u64 = observe(false);
     let flag: bool = observe_flag();

@@ -13,16 +13,16 @@ ensures Outcome::Success -> { selected: above(gate.threshold); }
 { Outcome::Failure }
 machine failure_arm() -> bool {
  transition pick_failure(Gate { threshold: 5 }) {
-  Outcome::Success { ; selected: proof } -> (false),
+  Outcome::Success {; selected: proof } -> (false),
   _ -> (true)
  }
 }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -30,7 +30,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -39,16 +39,16 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedProbe {
     machine probe(gate: Gate) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Probe satisfies SelectedProbe {
     machine probe(gate: Gate) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
      transition pick(gate) {
-      Outcome::Success { ; selected: proof } -> (gate.threshold == 5),
+      Outcome::Success {; selected: proof } -> (gate.threshold == 5),
       _ -> (false)
      }
     }
@@ -56,27 +56,27 @@ X86Probe satisfies SelectedProbe {
 
 ArmProbe satisfies SelectedProbe {
     machine probe(gate: Gate) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
      transition pick(gate) {
-      Outcome::Success { ; selected: proof } -> (gate.threshold == 5),
+      Outcome::Success {; selected: proof } -> (gate.threshold == 5),
       _ -> (false)
      }
     }
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
  transition (SelectedProbe::probe(Gate { threshold: 5 })) && failure_arm() { true -> done(), _ -> bad() }
  machine done() {}
  machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

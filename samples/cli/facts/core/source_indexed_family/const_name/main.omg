@@ -49,7 +49,7 @@ ensures result <= 80
     NextTotal
 }
 const FIXED_TOTAL: u64 = 7;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let nil [erased]: Vector<0, 0> = Vector::Nil;
     let total: u64 = open_total::<0, 0, 1, FIXED_TOTAL>(nil);
     let remaining: u64 = 80u64 - total;

@@ -35,11 +35,7 @@ fn source_commitments_preserve_the_published_framing() {
         source_admission::source_identity::toolchain_source_identity_digest(&file).unwrap(),
     );
     assert_eq!(
-        source_provenance::entry_contract_digest(
-            "pkg::entry",
-            "entry.omg",
-            SOURCE.as_bytes()
-        ),
+        source_provenance::entry_contract_digest("pkg::entry", "entry.omg", SOURCE.as_bytes()),
         [
             6, 170, 103, 126, 107, 2, 39, 225, 171, 188, 216, 213, 129, 189, 172, 64, 12, 211, 219,
             10, 111, 157, 9, 118, 169, 171, 139, 33, 211, 88, 68, 130

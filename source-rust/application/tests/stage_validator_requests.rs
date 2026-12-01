@@ -120,7 +120,7 @@ fn two_borrow_provider_call_agrees_across_native_and_psi_and_passes_target_valid
         std::fs::create_dir_all(&directory).unwrap();
         let main_source = format!(
             r#"boundary trait PairWrite {{
-    machine {signature} reaches none crashes none;
+    machine {signature} reaches none;
 }}
 
 PairWriter satisfies PairWrite {{
@@ -130,7 +130,7 @@ PairWriter satisfies PairWrite {{
     }}
 }}
 
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let mutable left: i64 = 17;
     let mutable right: i64 = 23;
     PairWrite::write(@mutable left, @mutable right);

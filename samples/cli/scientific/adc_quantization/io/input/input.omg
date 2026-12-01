@@ -6,42 +6,42 @@ use {system}/console.omg;
 
 public machine number() -> i64 in Wrapping reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    transition { _ -> block scan(0, false, false, false) }
-    machine scan(magnitude: i64 in Wrapping, negative: bool, started: bool, digits: bool) -> i64 in Wrapping {
-        let byte: |console|::ByteRead = block |console|::Console::read_byte();
+    transition { _ -> blocks? scan(0, false, false, false) }
+    machine scan(magnitude: i64 in Wrapping, negative: bool, started: bool, digits: bool) -> i64 in Wrapping blocks? {
+        let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition byte {
             |console|::ByteRead::Error -> (2001),
             |console|::ByteRead::Eof -> finish(magnitude, negative, digits),
-            |console|::ByteRead::Byte { value } -> block classify(magnitude, negative, started, digits, value)
+            |console|::ByteRead::Byte { value } -> blocks? classify(magnitude, negative, started, digits, value)
         }
     }
-    machine classify(magnitude: i64 in Wrapping, negative: bool, started: bool, digits: bool, character: i32) -> i64 in Wrapping {
+    machine classify(magnitude: i64 in Wrapping, negative: bool, started: bool, digits: bool, character: i32) -> i64 in Wrapping blocks? {
         transition character == 32 || character == 10 || character == 13 || character == 9 {
-            true -> block space(magnitude, negative, started, digits),
-            _ -> block symbol(magnitude, negative, started, digits, character)
+            true -> blocks? space(magnitude, negative, started, digits),
+            _ -> blocks? symbol(magnitude, negative, started, digits, character)
         }
     }
-    machine space(magnitude: i64 in Wrapping, negative: bool, started: bool, digits: bool) -> i64 in Wrapping {
-        transition started { true -> finish(magnitude, negative, digits), _ -> block scan(magnitude, negative, false, false) }
+    machine space(magnitude: i64 in Wrapping, negative: bool, started: bool, digits: bool) -> i64 in Wrapping blocks? {
+        transition started { true -> finish(magnitude, negative, digits), _ -> blocks? scan(magnitude, negative, false, false) }
     }
-    machine symbol(magnitude: i64 in Wrapping, negative: bool, started: bool, digits: bool, character: i32) -> i64 in Wrapping {
+    machine symbol(magnitude: i64 in Wrapping, negative: bool, started: bool, digits: bool, character: i32) -> i64 in Wrapping blocks? {
         transition character == 45 && !started {
-            true -> block scan(magnitude, true, true, false),
-            _ -> block digit(magnitude, negative, character)
+            true -> blocks? scan(magnitude, true, true, false),
+            _ -> blocks? digit(magnitude, negative, character)
         }
     }
-    machine digit(magnitude: i64 in Wrapping, negative: bool, character: i32) -> i64 in Wrapping {
+    machine digit(magnitude: i64 in Wrapping, negative: bool, character: i32) -> i64 in Wrapping blocks? {
         transition character >= 48 && character <= 57 {
-            true -> block accumulate(magnitude, negative, character),
+            true -> blocks? accumulate(magnitude, negative, character),
             _ -> (2001)
         }
     }
-    machine accumulate(magnitude: i64 in Wrapping, negative: bool, character: i32) -> i64 in Wrapping {
+    machine accumulate(magnitude: i64 in Wrapping, negative: bool, character: i32) -> i64 in Wrapping blocks? {
         let next: i64 in Wrapping = magnitude * 10 + (|numeric_conversion|::widen_i32_to_i64(character) as i64 +Wrapping) - 48;
-        transition next <= 1000 { true -> block scan(next, negative, true, true), _ -> (2001) }
+        transition next <= 1000 { true -> blocks? scan(next, negative, true, true), _ -> (2001) }
     }
     machine finish(magnitude: i64 in Wrapping, negative: bool, digits: bool) -> i64 in Wrapping {
         transition digits { true -> sign(magnitude, negative), _ -> empty(negative) }

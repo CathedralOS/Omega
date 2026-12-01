@@ -184,15 +184,15 @@ mod tests {
         let prelude = r#"
 public data Build { marker: u64; }
 public boundary trait BuildBindingOperations {
-    machine prepare(builder: @Build) -> u64 reaches none crashes none;
-    machine select(activation: u64) reaches none crashes none;
+    machine prepare(builder: @Build) -> u64 reaches none;
+    machine select(activation: u64) reaches none;
 }
 public machine build_selection_receiver<'a>(builder: @'a mutable Build) -> @'a mutable Build { builder }
 "#;
         let build =
             "machine build(builder: @mutable Build) { Build::accept_boundary::<First>(builder); }";
-        let product = "public boundary trait Service { machine tick() reaches none crashes none; }
-                       public First satisfies Service { machine tick() reaches none crashes none {} }";
+        let product = "public boundary trait Service { machine tick() reaches none; }
+                       public First satisfies Service { machine tick() reaches none {} }";
         let package = semantic_vocabulary::PackageKeyIdentity::from_digest([7; 32]).unwrap();
         let mut sources = crate::source_inputs::SourceMap::default();
         let mut syntax = None;

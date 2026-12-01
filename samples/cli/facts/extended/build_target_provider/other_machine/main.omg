@@ -3,10 +3,10 @@
 use {reading_provider}/main/provider.omg;
 machine forward() -> u64 reaches |provider|::Reading<17u64> ensures result >= 1000u64 { |provider|::Reading::<17u64>::total() }
 machine consume() -> u64 reaches |provider|::Reading<17u64> { forward() - 1000u64 }
-machine journey(expected: u64) reaches |provider|::Reading<17u64> crashes Trap {
+machine journey(expected: u64) reaches |provider|::Reading<17u64> crashes? Trap {
     let difference: u64 = consume();
     transition difference == expected { true -> done(), false -> bad() }
     machine done() {} machine bad() { crash Trap; }
 }
-machine first_entry() reaches |provider|::Reading<17u64> crashes Trap { journey(100u64); }
-machine second_entry() reaches |provider|::Reading<17u64> crashes Trap { journey(1100u64); }
+machine first_entry() reaches |provider|::Reading<17u64> crashes? Trap { journey(100u64); }
+machine second_entry() reaches |provider|::Reading<17u64> crashes? Trap { journey(1100u64); }

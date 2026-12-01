@@ -37,9 +37,9 @@ machine relay<'call>(context: Holder<'call>, item: @'call u64) -> @'call u64 {
     SelectedApply::apply::<Holder<'call>, pick<Holder<'call>>>(context, item)
 }
 machine done() {}
-machine wrong() crashes Trap { crash Trap; }
+machine wrong() crashes? Trap { crash Trap; }
 const RIGHT: u64 = 42;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: u64 = 17;
     let right: u64 = RIGHT;
     let context: Holder = Holder { reference: @left };

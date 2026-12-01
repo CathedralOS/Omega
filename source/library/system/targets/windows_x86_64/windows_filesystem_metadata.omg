@@ -26,11 +26,11 @@ machine windows_filesystem_native_metadata(handle: u64) -> |win_fs|::WindowsMeta
 reaches |authority|::FilesystemMetadataQuery {
     let duplicate: u64 = |control|::windows_filesystem_native_duplicate_handle(handle);
     transition duplicate != 0 {
-        true -> block query(duplicate),
+        true -> blocks? query(duplicate),
         false -> (windows_metadata_error())
     }
-    machine query(duplicate: u64) -> |win_fs|::WindowsMetadataResult {
-        block windows_metadata_owned_handle(duplicate)
+    machine query(duplicate: u64) -> |win_fs|::WindowsMetadataResult blocks? {
+        blocks? windows_metadata_owned_handle(duplicate)
     }
 }
 
@@ -40,33 +40,33 @@ reaches |authority|::FilesystemMetadataQuery {
     let count: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
     wide[32767] = 0;
     transition count > 0 {
-        true -> block select(wide as + |win_io|::WindowsNativePath, no_follow),
+        true -> blocks? select(wide as + |win_io|::WindowsNativePath, no_follow),
         false -> (|win_fs|::WindowsMetadataResult::Error { code: 87 })
     }
     machine select(wide: [u16; 32768] in |win_io|::WindowsNativePath, no_follow: bool) -> |win_fs|::WindowsMetadataResult {
         transition no_follow {
-            true -> block open(wide, 36700160),
-            false -> block open(wide, 34603008)
+            true -> blocks? open(wide, 36700160),
+            false -> blocks? open(wide, 34603008)
         }
     }
     machine open(wide: [u16; 32768] in |win_io|::WindowsNativePath, flags: u32) -> |win_fs|::WindowsMetadataResult
     requires flags == 34603008 || flags == 36700160 {
-        let raw: i64 = block |metadata_io|::WindowsFilesystemMetadataIo::open_attributes(@wide, 128, 7, 0, 3, flags, 0);
+        let raw: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes(@wide, 128, 7, 0, 3, flags, 0);
         let handle: u64 = |control|::windows_filesystem_native_normalize_handle(raw);
         transition handle != 0 {
-            true -> block query(handle),
+            true -> blocks? query(handle),
             false -> (windows_metadata_error())
         }
     }
-    machine query(handle: u64) -> |win_fs|::WindowsMetadataResult { block windows_metadata_owned_handle(handle) }
+    machine query(handle: u64) -> |win_fs|::WindowsMetadataResult { blocks? windows_metadata_owned_handle(handle) }
 }
 
 // The only callers supply either a successful same-access duplicate or a
 // successful private metadata open. No borrowed caller handle is released.
 machine windows_metadata_owned_handle(handle: u64) -> |win_fs|::WindowsMetadataResult
 reaches |authority|::FilesystemMetadataQuery {
-    let outcome: |win_fs|::WindowsMetadataResult = block windows_query_metadata(handle);
-    let released: i32 = block |control|::windows_filesystem_native_close_handle(handle);
+    let outcome: |win_fs|::WindowsMetadataResult = blocks? windows_query_metadata(handle);
+    let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(handle);
     windows_metadata_completion(outcome, released)
 }
 
@@ -89,7 +89,7 @@ machine windows_metadata_completion(outcome: |win_fs|::WindowsMetadataResult, re
 // https://learn.microsoft.com/windows/win32/api/fileapi/nf-fileapi-getfiletype
 machine windows_classify_metadata_disk_file(handle: u64) -> i64 in |metadata_io|::WindowsDiskFileOrAbsent
 reaches |authority|::FilesystemMetadataQuery {
-    let classified: i64 = block windows_metadata_disk_file(handle);
+    let classified: i64 = blocks? windows_metadata_disk_file(handle);
     classified as + |metadata_io|::WindowsDiskFileOrAbsent
 }
 
@@ -100,14 +100,14 @@ ensures result != -1
 reaches |authority|::FilesystemMetadataQuery {
     let raw: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
     transition raw != 0 && raw != -1 {
-        true -> block classify(raw),
+        true -> blocks? classify(raw),
         false -> refused(6)
     }
     machine classify(handle: i64) -> i64
     ensures result != -1
-    requires handle != 0 && handle != -1 {
+    requires handle != 0 && handle != -1 blocks? {
         |win_io|::WindowsFilesystemIo::c_set_last_error(0);
-        let kind: u32 = block |metadata_io|::WindowsFilesystemMetadataIo::file_type(handle);
+        let kind: u32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::file_type(handle);
         transition kind == 1 {
             true -> (handle),
             false -> other(kind)
@@ -140,30 +140,30 @@ reaches |authority|::FilesystemMetadataQuery {
 
 machine windows_query_metadata(handle: u64) -> |win_fs|::WindowsMetadataResult
 reaches |authority|::FilesystemMetadataQuery {
-    let classified: i64 in |metadata_io|::WindowsDiskFileOrAbsent = block windows_classify_metadata_disk_file(handle);
+    let classified: i64 in |metadata_io|::WindowsDiskFileOrAbsent = blocks? windows_classify_metadata_disk_file(handle);
     transition (classified as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 {
-        true -> block basic(classified),
+        true -> blocks? basic(classified),
         false -> (windows_metadata_error())
     }
-    machine basic(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent) -> |win_fs|::WindowsMetadataResult requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 {
+    machine basic(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent) -> |win_fs|::WindowsMetadataResult requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
         let mutable basic: |metadata_io|::WindowsNativeFileBasicInfo;
-        let succeeded: i32 = block |metadata_io|::WindowsFilesystemMetadataIo::basic(handle, 0, @mutable basic, 40);
+        let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::basic(handle, 0, @mutable basic, 40);
         transition succeeded != 0 {
-            true -> block standard(handle, basic),
+            true -> blocks? standard(handle, basic),
             false -> (windows_metadata_error())
         }
     }
-    machine standard(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent, basic: |metadata_io|::WindowsNativeFileBasicInfo) -> |win_fs|::WindowsMetadataResult requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 {
+    machine standard(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent, basic: |metadata_io|::WindowsNativeFileBasicInfo) -> |win_fs|::WindowsMetadataResult requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
         let mutable standard: |metadata_io|::WindowsNativeFileStandardInfo;
-        let succeeded: i32 = block |metadata_io|::WindowsFilesystemMetadataIo::standard(handle, 1, @mutable standard, 24);
+        let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::standard(handle, 1, @mutable standard, 24);
         transition succeeded != 0 {
-            true -> block attributes(handle, basic, standard),
+            true -> blocks? attributes(handle, basic, standard),
             false -> (windows_metadata_error())
         }
     }
-    machine attributes(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent, basic: |metadata_io|::WindowsNativeFileBasicInfo, standard: |metadata_io|::WindowsNativeFileStandardInfo) -> |win_fs|::WindowsMetadataResult requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 {
+    machine attributes(handle: i64 in |metadata_io|::WindowsDiskFileOrAbsent, basic: |metadata_io|::WindowsNativeFileBasicInfo, standard: |metadata_io|::WindowsNativeFileStandardInfo) -> |win_fs|::WindowsMetadataResult requires (handle as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
         let mutable tag: |metadata_io|::WindowsNativeFileAttributeTagInfo;
-        let succeeded: i32 = block |metadata_io|::WindowsFilesystemMetadataIo::attribute_tag(handle, 9, @mutable tag, 8);
+        let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::attribute_tag(handle, 9, @mutable tag, 8);
         transition succeeded != 0 {
             true -> value(basic, standard, tag),
             false -> (windows_metadata_error())

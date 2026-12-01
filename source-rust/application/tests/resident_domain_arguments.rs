@@ -19,7 +19,7 @@ domain Word::Placed access WordAccess;
 domain Word::Other access WordAccess;
 data WordPlacement = Word in Word::Placed;
 WordAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
     }
 }
@@ -332,7 +332,7 @@ data Cells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, 
 machine stop(status: i32) -> Cells reaches |process|::ProcessExit {{
     |process|::ProcessExit::exit_process(status);
 }}
-machine main() reaches |process|::ProcessExit crashes Trap {{
+machine main() reaches |process|::ProcessExit crashes? Trap {{
     let cells: Cells = |run|::merge::<WordPlacement, Word>(stop(37), stop(38));
     crash Trap;
 }}"#
@@ -419,8 +419,8 @@ machine carry(left: Cells, right: Cells) -> Cells {
 fn merge_moves_the_left_owner_before_evaluating_the_right_operand() {
     let source = r#"
 data Cells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>;
-machine consume(value: Cells) -> Cells crashes Trap { crash Trap; }
-machine carry(parts: |run|::RunParts<WordPlacement, Word>) -> Cells crashes Trap {
+machine consume(value: Cells) -> Cells crashes? Trap { crash Trap; }
+machine carry(parts: |run|::RunParts<WordPlacement, Word>) -> Cells crashes? Trap {
     |run|::merge::<WordPlacement, Word>(parts.left, consume(parts.right))
 }"#;
     let (output, report) = inspect(source);
@@ -440,8 +440,8 @@ machine carry(parts: |run|::RunParts<WordPlacement, Word>) -> Cells crashes Trap
 fn split_requires_an_owned_run_before_evaluating_the_cut() {
     let source = r#"
 data Cells = |run|::Run<WordPlacement, Word> in |run|::Run::Live<WordPlacement, Word>;
-machine cut() -> u64 crashes Trap { crash Trap; }
-machine carry(input: Cells) -> |run|::RunParts<WordPlacement, Word> crashes Trap {
+machine cut() -> u64 crashes? Trap { crash Trap; }
+machine carry(input: Cells) -> |run|::RunParts<WordPlacement, Word> crashes? Trap {
     |run|::split::<WordPlacement, Word>(input, cut())
 }"#;
     let (output, report) = inspect(source);
@@ -685,7 +685,7 @@ public data WordPlacement = Word in Word::Placed;
 
 public WordLayout satisfies |layout|::FixedLayout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -696,7 +696,7 @@ public WordLayout satisfies |layout|::FixedLayout<Word> {
 
 public WordAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
             |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
@@ -725,13 +725,13 @@ MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
 }
 
 boundary trait NativeAllocation {
-    machine allocate(count: u64, width: u64) -> address reaches none crashes none;
+    machine allocate(count: u64, width: u64) -> address reaches none;
 }
 TestRoots satisfies |extent|::ExtentRootProvider {
     machine grant(root: |extent|::Extent) -> |extent|::Extent
     reaches none
     ensures |extent|::no_wrap(result.base, result.length)
-    crashes Trap
+    crashes? Trap
     {
         transition root.length <= 1048576 && root.base <= 18446744073708503039 {
             true -> ok(root),
@@ -786,7 +786,7 @@ machine build(builder: @mutable BuildPlan) {{
     );
     let main_body = r#"
 const CAPACITY: u64 = 64;
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
     machine allocated(address: address) requires address != 0 {
@@ -935,7 +935,7 @@ ensures result.count == cells.count, result.storage.base == cells.storage.base, 
     cells
 }
 
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
     machine allocated(address: address) requires address != 0 {

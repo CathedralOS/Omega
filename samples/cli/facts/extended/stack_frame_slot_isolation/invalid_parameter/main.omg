@@ -20,7 +20,7 @@ ensures result == 0
     isolated - 100
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable slot_a: SlotPair = SlotPair { left: 10, right: 20 };
     let mutable slot_b: SlotPair = SlotPair { left: 0, right: 0 };
     let mutable slot_c: SlotPair = SlotPair { left: 10, right: 20 };

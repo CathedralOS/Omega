@@ -12,7 +12,7 @@ machine composed(bytes: @mutable [u8]) requires bytes.length > 1 {
     bytes[1] = prefix(bytes);
 }
 data Packet { before: u8; bytes: [u8; 3]; after: u8; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 3] = [17, 42, 99];
     put(@mutable bytes[..], 1, 73);
     let mutable packet: Packet = Packet { before: 11, bytes: [31, 57, 89], after: 97 };
@@ -27,5 +27,5 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

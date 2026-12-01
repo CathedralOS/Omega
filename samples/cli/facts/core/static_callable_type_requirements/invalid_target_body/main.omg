@@ -16,12 +16,12 @@ machine apply<Kind>(value: @mutable Kind) requires Kind == u32 || Kind == u64 {
     zero::<mark<Kind>>();
     operate::<Kind, increment<Kind>>(value);
 }
-boundary trait Edit { machine update(value: @mutable u64) reaches none crashes none; }
+boundary trait Edit { machine update(value: @mutable u64) reaches none; }
 WindowsEdit satisfies Edit { machine update(value: @mutable u64) { apply(value); } }
 LinuxX86Edit satisfies Edit { machine update(value: @mutable u64) { apply(value); } }
 MacEdit satisfies Edit { machine update(value: @mutable u64) { apply(value); } }
 LinuxArmEdit satisfies Edit { machine update(value: @mutable u64) { apply(value); } }
-machine main() reaches Edit crashes Trap {
+machine main() reaches Edit crashes? Trap {
     let mutable value: u64 = 4294967295u64;
     Edit::update(@mutable value);
     transition value == 4294967296u64 { true -> done(), false -> bad() }

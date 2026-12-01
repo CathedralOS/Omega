@@ -21,7 +21,7 @@ machine check_param(val: i64) -> i32
     verify_diff(val)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: i64 in Wrapping = 125i64 as +Wrapping;
     let rhs: i64 in Wrapping = 20i64 as +Wrapping;
     let diff_wrapped: i64 in Wrapping = compute_wrap(lhs, rhs);

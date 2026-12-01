@@ -16,7 +16,7 @@ machine forward_param(arg: i64) -> i64
     shift_left(arg)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: i64 = 25i64;
     transition val >= 25i64 && val <= 25i64 {
         true -> shift_step(val),

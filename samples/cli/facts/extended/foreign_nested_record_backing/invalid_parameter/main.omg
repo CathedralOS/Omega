@@ -20,20 +20,20 @@ satisfies |content|::Content<Pending<'source>, |content|::CountedQuantity<ByteUn
 public data Capacity [linear] { token: u64; }
 public domain Capacity::Available established by Writer::acquire, Writer::complete;
 public boundary trait Writer {
-    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes Trap;
+    machine acquire() -> Capacity reaches none ensures result in Capacity::Available crashes? Trap;
     machine register<'source>(capacity: Capacity in Capacity::Available, buffer: @'source mutable Buffer in Buffer::Owned) -> Pending<'source>
     reaches none
-    ensures result in Pending::Retained, buffer in Buffer::Owned crashes Trap;
+    ensures result in Pending::Retained, buffer in Buffer::Owned crashes? Trap;
     machine complete<'source>(pending: Pending<'source> in Pending::Retained, observed: @mutable u64) -> Capacity
     reaches none
-    ensures result in Capacity::Available crashes Trap;
-    machine release(capacity: Capacity in Capacity::Available) reaches none crashes Trap;
+    ensures result in Capacity::Available crashes? Trap;
+    machine release(capacity: Capacity in Capacity::Available) reaches none crashes? Trap;
 }
 
 machine finish<'a>(pending: Pending<'a> in Pending::Retained, observed: @mutable u64) -> Capacity
-ensures result in Capacity::Available reaches Writer crashes Trap { Writer::complete(pending, observed) }
+ensures result in Capacity::Available reaches Writer crashes? Trap { Writer::complete(pending, observed) }
 data Main {}
-machine run_main(main: @mutable Main) reaches Writer crashes Trap {
+machine run_main(main: @mutable Main) reaches Writer crashes? Trap {
     let capacity: Capacity in Capacity::Available = Writer::acquire();
     let mutable buffer: Buffer in Buffer::Owned = Buffer { marker: 91, cell: Cell { value: 37 } };
     let original: u64 = buffer.cell.value;
@@ -47,11 +47,11 @@ machine run_main(main: @mutable Main) reaches Writer crashes Trap {
     |drop|::drop(buffer);
     transition observed == 73 && value == 73 && original == 37 && marker == 91 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches Writer crashes Trap {
+machine entry_start() reaches Writer crashes? Trap {
     let mutable entry_storage: Main;
     run_main(@mutable entry_storage);
 }

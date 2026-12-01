@@ -6,7 +6,7 @@ machine mutate(cell: @Cell, mask: u32) -> u32 requires mask <= 63 {
     prior
 }
 const MASK: u32 = 63;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     cell.value.store(127, NoOrdering);
     let prior: u32 = mutate(@cell, MASK);

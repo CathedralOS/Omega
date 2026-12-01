@@ -7,13 +7,12 @@ use world/rooms/rooms.omg;
 use {omega}/language/core/nat.omg;
 
 public machine advance_actors(actors: @mutable |actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @|state_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, dungeon: @|rooms|::Dungeon<|configuration|::ROOM_COUNT>, key: bool)
-terminates {
+ {
     let count: u64 = actors.count;
     advance_index(actors, intents, dungeon, key, 0, count);
 }
 
 machine advance_index(actors: @mutable |actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @|state_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, dungeon: @|rooms|::Dungeon<|configuration|::ROOM_COUNT>, key: bool, index: u64, remaining: u64)
-terminates
 terminates by remaining -> |nat|::Nat::Descending {
     transition remaining > 0 && index < |configuration|::ACTOR_CAPACITY { true -> head(actors, intents, dungeon, key, index, remaining), _ -> done() }
     machine head(actors: @mutable |actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, intents: @|state_state|::IntentSet<|configuration|::ACTOR_CAPACITY>, dungeon: @|rooms|::Dungeon<|configuration|::ROOM_COUNT>, key: bool, index: u64, remaining: u64)
@@ -29,13 +28,12 @@ terminates by remaining -> |nat|::Nat::Descending {
 }
 
 public machine resolve_combat(actors: @mutable |actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>)
-terminates {
+ {
     let count: u64 = actors.count;
     resolve_sources(actors, 0, count);
 }
 
 machine resolve_sources(actors: @mutable |actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, source: u64, remaining: u64)
-terminates
 terminates by remaining -> |nat|::Nat::Descending {
     transition remaining > 0 && source < |configuration|::ACTOR_CAPACITY { true -> head(actors, source, remaining), _ -> done() }
     machine head(actors: @mutable |actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, source: u64, remaining: u64)
@@ -49,7 +47,6 @@ terminates by remaining -> |nat|::Nat::Descending {
 }
 
 machine resolve_targets(attacker: |actor_state|::Actor<|configuration|::ROOM_COUNT>, actors: @mutable |actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, target: u64, remaining: u64)
-terminates
 terminates by remaining -> |nat|::Nat::Descending {
     transition remaining > 0 && target < |configuration|::ACTOR_CAPACITY { true -> head(attacker, actors, target, remaining), _ -> done() }
     machine head(attacker: |actor_state|::Actor<|configuration|::ROOM_COUNT>, actors: @mutable |actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, target: u64, remaining: u64)
@@ -63,14 +60,12 @@ terminates by remaining -> |nat|::Nat::Descending {
 }
 
 public machine room_has_hostiles(actors: @|actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, room: u64, faction: u32) -> bool
-terminates
 requires room < |configuration|::ROOM_COUNT {
     let count: u64 = actors.count;
     room_has_hostiles_at(actors, room, faction, 0, count)
 }
 
 machine room_has_hostiles_at(actors: @|actor_state|::ActorSet<|configuration|::ACTOR_CAPACITY, |configuration|::ROOM_COUNT>, room: u64, faction: u32, index: u64, remaining: u64) -> bool
-terminates
 terminates by remaining -> |nat|::Nat::Descending
 requires room < |configuration|::ROOM_COUNT {
     transition remaining > 0 && index < |configuration|::ACTOR_CAPACITY { true -> head(actors, room, faction, index, remaining), _ -> (false) }

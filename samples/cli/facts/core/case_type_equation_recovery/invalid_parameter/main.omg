@@ -16,7 +16,7 @@ machine extract<T>(v: Value<T>) -> T {
 machine probe(number: Value<i32>, flag: Value<bool>, expected: i32) -> bool {
     extract(number) == expected && extract(flag)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe(Value::Integer { value: 7 }, Value::Boolean { value: true }, 7)
         && probe(Value::Integer { value: 9 }, Value::Boolean { value: true }, 9)
         && !probe(Value::Integer { value: 9 }, Value::Boolean { value: true }, 7)

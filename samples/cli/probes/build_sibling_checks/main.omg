@@ -6,7 +6,7 @@ machine entry() -> i64 {
     (|a|::a_value() as i64) + (|b|::b_value() as i64) + |c|::c_value() as i64
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition entry() == 60i64 {
         true -> done(),
         false -> failed()

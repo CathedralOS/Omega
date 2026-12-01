@@ -30,7 +30,7 @@ ensures installed(@result.current.items) == true && result.previous[0] == 3 && r
         false -> produce(13)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Packet = selected_packet(true);
     let first_observed: u64 = consume(@first);
     let second: Packet = selected_packet(false);

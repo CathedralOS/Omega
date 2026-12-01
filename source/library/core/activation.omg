@@ -15,7 +15,7 @@ public data Activation {}
 public boundary machine park<'slot, Reply>(
     request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, Reply>
 ) -> Reply
-    reaches none crashes none suspends;
+    reaches none suspends?;
 
 public boundary data ActivationClaim [linear];
 
@@ -80,7 +80,7 @@ public boundary machine prepare<'storage, Arguments, R,
     const Plan: |task|::ActivationStorage>(
     arguments: Arguments, retained: @'storage mutable [u8]
 ) -> ActivationPreparation<'storage, Arguments, ReadyActivation<'storage, Arguments, R, Entry, Plan>>
-reaches none crashes none terminates;
+reaches none;
 
 // Only a successful step may produce this claim. It represents the stopped
 // producer, not the item: the consumer receives that on its typed endpoint.
@@ -100,7 +100,7 @@ public boundary machine step_fixed<'storage, Arguments, R,
     owner: ReadyActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>
 ) -> ActivationStep<'storage, R,
     SuspendedActivation<'storage, Arguments, R, Entry, |task|::ActivationStorage::Fixed>>
-blocks crashes Trap crashes Abort;
+blocks? crashes? Trap crashes? Abort;
 
 public data ResumeAttempt<'slot, Reply, ReadyOwner, ParkedOwner> {
     case Ready(owner: ReadyOwner);
@@ -118,4 +118,4 @@ public boundary machine resume<'storage, 'slot, Arguments, R, Reply,
     value: Reply
 ) -> ResumeAttempt<'slot, Reply, ReadyActivation<'storage, Arguments, R, Entry, Plan>,
     SuspendedActivation<'storage, Arguments, R, Entry, Plan>>
-reaches none crashes none terminates;
+reaches none;

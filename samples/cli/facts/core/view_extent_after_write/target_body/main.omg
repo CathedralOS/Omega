@@ -2,11 +2,11 @@
 // Expected exit: 0
 machine write_first(first: @mutable u8) { $first = 41; }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -14,7 +14,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -23,12 +23,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedPreserveSuffix {
     machine preserve_suffix(bytes: @mutable [u8])
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires bytes.length >= 1024;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires bytes.length >= 1024;
 }
 
 X86PreserveSuffix satisfies SelectedPreserveSuffix {
     machine preserve_suffix(bytes: @mutable [u8])
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires bytes.length >= 1024
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires bytes.length >= 1024
     {
         SelectedBodyCheck::require_tag(17u64);
         let saved: u8 = bytes[bytes.length - 4];
@@ -39,7 +39,7 @@ X86PreserveSuffix satisfies SelectedPreserveSuffix {
 
 ArmPreserveSuffix satisfies SelectedPreserveSuffix {
     machine preserve_suffix(bytes: @mutable [u8])
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires bytes.length >= 1024
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires bytes.length >= 1024
     {
         SelectedBodyCheck::require_tag(29u64);
         let saved: u8 = bytes[bytes.length - 4];
@@ -49,7 +49,7 @@ ArmPreserveSuffix satisfies SelectedPreserveSuffix {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 1024];
     bytes[1020] = 73;
     SelectedPreserveSuffix::preserve_suffix(@mutable bytes[..]);
@@ -57,11 +57,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

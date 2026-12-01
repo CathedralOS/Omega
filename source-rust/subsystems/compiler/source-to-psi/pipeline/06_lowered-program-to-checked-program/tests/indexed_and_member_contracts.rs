@@ -154,7 +154,7 @@ fn a_case_clause_reads_the_payload_of_its_own_sum_and_case() {
 fn a_member_call_owes_the_requirement_of_the_trait_member() {
     let clock = |requires: &str| {
         format!(
-            "trait Clock {{ machine tick(v: u8) -> bool reaches none crashes none requires v != 0; }} \
+            "trait Clock {{ machine tick(v: u8) -> bool reaches none requires v != 0; }} \
              machine loose(v: u8) -> bool {{ true }} \
              Local satisfies Clock {{ Clock::tick = loose; }} \
              machine use_clock<const E: Clock>(n: u8) -> bool {requires} {{ E::tick(n) }} \
@@ -173,8 +173,7 @@ fn a_member_call_owes_the_requirement_of_the_trait_member() {
 /// `Ring::slot::<4>` and `::<9>`, are each judged at their own call.
 #[test]
 fn a_boundary_call_is_judged_by_the_selected_members_reach() {
-    let services =
-        "boundary trait A {} boundary trait B { machine ping() reaches B crashes none; }";
+    let services = "boundary trait A {} boundary trait B { machine ping() reaches B; }";
     accepted(&format!(
         "{services} machine run() reaches A + B {{ B::ping(); }}"
     ));
@@ -190,12 +189,12 @@ fn a_boundary_call_is_judged_by_the_selected_members_reach() {
     );
 
     accepted(
-        "boundary trait Codec { machine pass<T>(x: T) -> T reaches Codec crashes none; } \
+        "boundary trait Codec { machine pass<T>(x: T) -> T reaches Codec; } \
          machine small(x: u8) -> u8 reaches Codec { Codec::pass::<u8>(x) } \
          machine flag(x: bool) -> bool reaches Codec { Codec::pass::<bool>(x) }",
     );
     accepted(
-        "boundary trait Ring { machine slot<const N: u64>(x: u8) -> u8 reaches Ring crashes none; } \
+        "boundary trait Ring { machine slot<const N: u64>(x: u8) -> u8 reaches Ring; } \
          machine low(x: u8) -> u8 reaches Ring { Ring::slot::<4>(x) } \
          machine high(x: u8) -> u8 reaches Ring { Ring::slot::<9>(x) }",
     );
@@ -249,7 +248,7 @@ fn a_crash_guard_reads_the_field_version_at_the_call() {
             "public data Pair {{ a: u64; b: u64; }} \
              machine maybe_zero(p: @Pair) -> u64 crashes Trap p.a == 0 \
              {{ transition p.a == 0 {{ true -> bad(), false -> (p.a) }} \
-                machine bad() -> u64 {{ crash Trap; }} }} \
+                machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine run() -> u64 {{ \
                 let mutable q: Pair = Pair {{ a: 7, b: 11 }}; {write} = 0; maybe_zero(@q) }}"
         )
@@ -270,7 +269,7 @@ fn a_forwarded_crash_guard_covers_the_call_it_forwards() {
             "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
              requires index < 2 crashes Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
-                machine bad() -> u64 {{ crash Trap; }} }} \
+                machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              machine forward(items: @[u64; 2], index: u64) -> u64 \
              requires index < 2 crashes Trap {guard} {{ maybe_zero(items, index) }} \
              public machine read_seven(items: @[u64; 2], index: u64) -> u64 \
@@ -294,7 +293,7 @@ fn a_mutable_forwarder_covers_the_call_only_while_the_element_is_unwritten() {
             "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
              requires index < 2 crashes Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
-                machine bad() -> u64 {{ crash Trap; }} }} \
+                machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              machine forward(items: @mutable [u64; 2], index: u64) -> u64 \
              requires index < 2 crashes Trap items[index] == 0 {{ {body} maybe_zero(items, index) }} \
              public machine read_seven(items: @mutable [u64; 2], index: u64) -> u64 \
@@ -316,7 +315,7 @@ fn borrowed_scalar_and_extent_crash_guards_read_the_callers_storage() {
         format!(
             "machine maybe_zero(value: @u64) -> u64 crashes Trap $value == 0 \
              {{ transition $value == 0 {{ true -> bad(), false -> ($value) }} \
-                machine bad() -> u64 {{ crash Trap; }} }} \
+                machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine read_seven(value: @u64) -> u64 {requires} {{ maybe_zero(value) }}"
         )
     };
@@ -328,7 +327,7 @@ fn borrowed_scalar_and_extent_crash_guards_read_the_callers_storage() {
         format!(
             "machine maybe_empty(items: @[u8]) -> u64 crashes Trap items.length == 0 \
              {{ transition items.length == 0 {{ true -> bad(), false -> (items.length) }} \
-                machine bad() -> u64 {{ crash Trap; }} }} \
+                machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine count(items: @[u8]) -> u64 {requires} {{ maybe_empty(items) }}"
         )
     };
@@ -354,7 +353,7 @@ fn a_crash_guard_over_a_projected_actual_reads_that_field_path() {
              machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
              requires index < 2 crashes Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
-                machine bad() -> u64 {{ crash Trap; }} }} \
+                machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine run() -> u64 {{ {setup} maybe_zero(@pair.items, 0) }}"
         )
     };
@@ -384,7 +383,7 @@ fn a_forwarder_covers_a_projected_route_with_a_guard_on_that_field() {
              machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
              requires index < 2 crashes Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
-                machine bad() -> u64 {{ crash Trap; }} }} \
+                machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              machine forward(pair: @Pair) -> u64 crashes Trap {guard} \
              {{ maybe_zero(@pair.items, 0) }} \
              public machine run() -> u64 \
@@ -488,7 +487,7 @@ fn a_crash_guard_over_a_runtime_selected_actual_reads_that_element() {
             "machine maybe_zero(items: @[u64; 2], index: u64) -> u64 \
              requires index < 2 crashes Trap items[index] == 0 \
              {{ transition items[index] == 0 {{ true -> bad(), false -> (items[index]) }} \
-                machine bad() -> u64 {{ crash Trap; }} }} \
+                machine bad() -> u64 crashes Trap {{ crash Trap; }} }} \
              public machine pick(rows: @[[u64; 2]; 2], row: u64) -> u64 requires row < 2 \
              {requires} {{ maybe_zero(@rows[row], 0) }}"
         )

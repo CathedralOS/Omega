@@ -4,7 +4,7 @@
 use {omega}/language/core/task.omg;
 
 public boundary trait Sleeper {
-    machine park(token: i32) reaches none suspends crashes none;
+    machine park(token: i32) reaches none suspends?;
 }
 
 public data Token {
@@ -12,17 +12,17 @@ public data Token {
 }
 
 machine run(token: Token) -> Token
-reaches Sleeper invokes Sleeper suspends
+reaches Sleeper invokes Sleeper suspends?
 {
     let carried: Token = token;
-    suspend Sleeper::park(7);
+    suspends? Sleeper::park(7);
     carried
 }
 
 machine settle<T>(task: |task|::Task<T>) -> |task|::TaskOutcome<T>
-reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends blocks crashes Trap crashes Abort
+reaches |task|::TaskLifecycle invokes |task|::TaskLifecycle suspends? blocks? crashes? Trap crashes? Abort
 {
-    suspend block |task|::TaskLifecycle::finish::<T>(task)
+    suspends? blocks? |task|::TaskLifecycle::finish::<T>(task)
 }
 
 data Main { hits: i32 in Wrapping; }

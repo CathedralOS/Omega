@@ -7,7 +7,7 @@ machine issue(value: u32) -> Storage in Issued { Storage { left_canary: 17, valu
 machine reissue(value: u32) -> Storage in Reissued { Storage { left_canary: 17, value: value, right_canary: 23 } }
 machine store(view: @write Storage) { view.value = 73; }
 machine write(storage: @write Storage in Issued) { store(storage as @write Storage); }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable storage: Storage in Issued = issue(0);
     write(@write storage);
     transition storage.value == 73 && storage.left_canary == 17 && storage.right_canary == 23 { true -> done(), _ -> bad() }

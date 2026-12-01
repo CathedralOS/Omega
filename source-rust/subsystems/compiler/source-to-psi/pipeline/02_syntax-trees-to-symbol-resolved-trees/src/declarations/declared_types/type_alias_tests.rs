@@ -174,7 +174,7 @@ fn a_generic_alias_supplies_an_open_static_machine_contract() {
     };
     assert_eq!(signature.name.as_str(&syntax), "Test");
     assert!(signature.service_reach_keyword_source_spans.is_empty());
-    assert!(!signature.declares_no_crash_route);
+    assert!(signature.declares_no_crash_route);
     let argument = syntax.items.state_parameters(signature.parameters)[0];
     let reference = syntax.items.state_parameter(argument).type_reference;
     let TypeReferenceNode::Named(name) = syntax.type_references.type_reference(reference) else {
@@ -464,8 +464,8 @@ fn callable_signature_inner_type_binder_shadows_enclosing_same_spelled_binder() 
     use crate::source_resolved::data::{MachineParameterContract, TypeParameterKind as Kind};
     use crate::source_resolved::types::TypeReference;
 
-    let source = "data Visitor = machine<T>(item: T) -> T reaches none crashes none;
-        machine combine<T, const V: Visitor>(outer: T) -> T reaches none crashes none {
+    let source = "data Visitor = machine<T>(item: T) -> T reaches none;
+        machine combine<T, const V: Visitor>(outer: T) -> T reaches none {
             V::<T>(outer)
         }";
     let program = resolve(crate::tests::source_request(source)).unwrap();

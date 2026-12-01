@@ -15,7 +15,7 @@ requires value >= 40u64 && value <= 63u64
 const RAW_VAL: u64 = 116u64;
 const MASK_VAL: u64 = 63u64;
 
-machine exercise() -> u64 crashes Trap {
+machine exercise() -> u64 crashes? Trap {
     let masked: u64 = RAW_VAL & MASK_VAL;
     transition masked >= 40u64 && masked <= 63u64 {
         true -> step(masked),
@@ -27,7 +27,7 @@ machine exercise() -> u64 crashes Trap {
     machine bad() -> u64 { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let rc: u64 = exercise();
     transition rc == 0u64 {
         true -> done(),

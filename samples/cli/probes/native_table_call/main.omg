@@ -3,8 +3,8 @@
 // Expected exit: 0
 
 public boundary trait ModuleSymbols {
-    machine module(name: @[u8; 13]) -> address reaches none crashes none;
-    machine symbol(module: address, name: @[u8; 24]) -> address reaches none crashes none;
+    machine module(name: @[u8; 13]) -> address reaches none;
+    machine symbol(module: address, name: @[u8; 24]) -> address reaches none;
 }
 public data CounterTable { value: i64; query: address; }
 data Observations { table: CounterTable; }
@@ -13,16 +13,16 @@ data FunctionHolder { functions: CounterFunctions; }
 public data ProcessFunctions { current: address; }
 public data ArithmeticFunctions { multiply_divide: address; }
 public boundary trait Arithmetic {
-    machine multiply_divide(table: @ArithmeticFunctions, numerator: i32, multiplier: i32, denominator: i32) -> i32 reaches none crashes none;
+    machine multiply_divide(table: @ArithmeticFunctions, numerator: i32, multiplier: i32, denominator: i32) -> i32 reaches none;
 }
 public boundary trait ProcessIdentity {
-    machine current(table: @ProcessFunctions) -> u32 reaches none crashes none;
+    machine current(table: @ProcessFunctions) -> u32 reaches none;
 }
 public boundary trait CounterFunction {
-    machine query(table: @CounterFunctions, output: @mutable i64) -> i32 reaches none crashes none;
+    machine query(table: @CounterFunctions, output: @mutable i64) -> i32 reaches none;
 }
 public boundary trait Counter {
-    machine query(table: @mutable CounterTable) -> i32 reaches none crashes none;
+    machine query(table: @mutable CounterTable) -> i32 reaches none;
 }
 
 machine measure_function(table: @CounterFunctions, output: @mutable i64) -> i32
@@ -41,7 +41,7 @@ invokes Counter
 
 public machine main()
 reaches ModuleSymbols + Counter + CounterFunction + ProcessIdentity + Arithmetic
-crashes Trap
+crashes? Trap
 invokes ModuleSymbols
 invokes Counter
 invokes CounterFunction

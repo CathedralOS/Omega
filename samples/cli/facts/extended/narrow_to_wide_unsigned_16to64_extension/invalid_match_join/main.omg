@@ -23,7 +23,7 @@ requires narrow >= 300u16 && narrow <= 501u16
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let exit_code: i32 = exercise(400u16, true);
     transition exit_code == 0i32 {
         true -> done(),

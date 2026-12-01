@@ -21,7 +21,7 @@ machine replace<'storage>(mutable bundle: Bundle<'storage>, intermediate: @'stor
 
 machine transport<'storage>(bundle: Bundle<'storage>) -> Bundle<'storage> { bundle }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let old: Cell = Cell { value: 17 };
     let intermediate: Cell = Cell { value: 31 };
     let new: Cell = Cell { value: 41 };

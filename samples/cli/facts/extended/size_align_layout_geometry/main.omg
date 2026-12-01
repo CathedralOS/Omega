@@ -6,7 +6,7 @@ data Pair {
     hi: u64;
 }
 
-machine compute_geometry() -> u64 crashes Trap {
+machine compute_geometry() -> u64 crashes? Trap {
     let s: u64 = size_of::<Pair>();
     let a: u64 = align_of::<Pair>();
     let diff: u64 = s - (a * 2u64);
@@ -14,7 +14,7 @@ machine compute_geometry() -> u64 crashes Trap {
     diff
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = compute_geometry();
     transition diff == 0 {
         true -> done(),
@@ -26,7 +26,7 @@ machine main() crashes Trap {
 
 // Runtime verification happens after exact arithmetic has formed; it cannot
 // establish the static range obligation of the preceding subtraction.
-machine verify_geometry(size: u64, align: u64, diff: u64) crashes Trap {
+machine verify_geometry(size: u64, align: u64, diff: u64) crashes? Trap {
     transition size == 16u64 && align == 8u64 && diff == 0u64 {
         true -> {},
         _ -> bad()

@@ -4,7 +4,7 @@ use super::program;
 
 const SUCCESSOR: &str = r"
 machine advance<const N: u64>(value: u<N>, limit: u<N>) -> u<N>
-requires N > 0u64 && value < limit crashes none { value + 1 }
+requires N > 0u64 && value < limit { value + 1 }
 machine main() crashes Trap {
     match advance::<8u64>(254u8, 255u8) == 255u8 && advance::<32u64>(7u32, 9u32) == 8u32 {
         true -> {}, false -> { crash Trap; },
@@ -33,7 +33,7 @@ fn a_local_width_supplies_the_carrier_for_inferred_operands() {
     program::assert_silent_return(
         r"
 machine local<const A: u64, const B: u64>() -> bool
-requires A > 0u64 && B > 1u64 crashes none {
+requires A > 0u64 && B > 1u64 {
     let x: u<A> = 0;
     let y: i<B> = 0;
     x + 1 == 1 && y < 1

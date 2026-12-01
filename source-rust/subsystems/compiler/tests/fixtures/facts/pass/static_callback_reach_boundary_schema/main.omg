@@ -3,37 +3,35 @@
 public boundary trait Console {}
 public trait StepContract {
     machine step<const Count: u64>(value: u64) -> u64
-    reaches Console terminates
+    reaches Console
     requires value <= 37 && Count <= 37
     ensures result <= 37;
 }
 machine quiet<const Count: u64>(value: u64) -> u64
 satisfies StepContract::step
-terminates
 requires value <= 37 && Count <= 37
 ensures result <= 37
 { Count }
 machine unused<const Count: u64>(value: u64) -> u64
 satisfies StepContract::step
-reaches Console terminates
+reaches Console
 requires value <= 37 && Count <= 37
 ensures result <= 37
 { value }
 boundary machine boundary_step<const Count: u64>(value: u64) -> u64
 satisfies StepContract::step
-reaches Console terminates
+reaches Console
 requires value <= 37 && Count <= 37
 ensures result <= 37
 { Count }
 trait Traversal {
     machine traverse<const Step: StepContract::step, const Ignored: StepContract::step>(value: u64) -> u64
-    reaches Console terminates
+    reaches Console
     requires value <= 37
     ensures result <= 37;
 }
 TraversalCode satisfies Traversal {
     machine traverse<const Step: StepContract::step, const Ignored: StepContract::step>(value: u64) -> u64
-    terminates
     requires value <= 37
     ensures result <= 37
     {
@@ -42,7 +40,6 @@ TraversalCode satisfies Traversal {
     }
 }
 machine ordinary<const Step: StepContract::step, const Ignored: StepContract::step>(value: u64) -> u64
-terminates
 requires value <= 37
 ensures result <= 37
 {
@@ -52,7 +49,7 @@ ensures result <= 37
 machine pure_observer() -> u64 reaches none
 ensures result <= 37
 { ordinary::<quiet, unused>(37) }
-machine main() reaches Console crashes Trap {
+machine main() reaches Console crashes? Trap {
     let first: u64 = TraversalCode::traverse::<quiet, unused>(37);
     let margin: u64 = 37 - first;
     let pure: u64 = pure_observer();

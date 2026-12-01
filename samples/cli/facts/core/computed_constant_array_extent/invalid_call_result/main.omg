@@ -4,7 +4,7 @@ const SOURCE: [u64; SIZE] = [3 + 0];
 const ALIAS: [u64; 1] = SOURCE;
 machine make() -> [u64; SIZE] { ALIAS }
 const CALLED: [u64; SIZE] = make();
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition CALLED[1] == 3 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

@@ -13,7 +13,7 @@ machine probe(val: u32) -> u32 {
     shift_round_trip(val)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u32 = 21;
     let recovered: u32 = probe(val);
     let shifted: u32 = val << SHIFT;

@@ -23,7 +23,7 @@ machine update(store: @mutable Store, second: bool, value: u64) {
     selected.marker = 31;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable store: Store = Store { records: [
         Record { marker: 5, value: 11, observed: 0 },
         Record { marker: 7, value: 13, observed: 0 },

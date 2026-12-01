@@ -29,7 +29,7 @@ machine exercise<'source>(first: @'source [u8; 2], second: @'source [u8; 2]) -> 
     valid(@subject) && first[0u64] == 11u8 && second[1u64] == 47u8
 }
 const OBSERVED: bool = measured();
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition OBSERVED { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

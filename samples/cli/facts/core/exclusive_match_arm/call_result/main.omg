@@ -15,7 +15,7 @@ machine select<'a>(chosen: @'a mutable i64, other: @'a mutable i64, visits: @mut
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: i64 = 17;
     let mutable other: i64 = 0;
     let mutable visits: u64 = 0;

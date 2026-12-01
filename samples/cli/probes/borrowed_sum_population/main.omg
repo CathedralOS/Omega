@@ -38,7 +38,7 @@ machine consume(choice: Choice) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable empty: Holder = Holder {
         marker: 19,
         choice: Choice::Empty {},

@@ -1,5 +1,5 @@
 trait Operations<Value> {
-    machine identity(value: Value) -> Value terminates;
+    machine identity(value: Value) -> Value;
     machine law(value: Value) ensures identity(value) == value;
 }
 machine first(value: u64) -> u64

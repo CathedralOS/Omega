@@ -21,7 +21,7 @@ ensures result == 50u64
     diff
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = exercise();
     transition diff == 50u64 {
         true -> done(),

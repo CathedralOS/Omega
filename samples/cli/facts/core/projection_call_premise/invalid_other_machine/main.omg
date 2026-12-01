@@ -28,7 +28,7 @@ requires mark.kept
     observe(mark)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mark: Mark = Mark { kept: false };
     let direct: bool = relay(mark);
     transition hold(direct) {

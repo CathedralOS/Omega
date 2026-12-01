@@ -59,7 +59,7 @@ ensures
     (prefix - 496u64) + a32
 }
 
-machine probe() -> i32 crashes Trap
+machine probe() -> i32 crashes? Trap
 ensures result == 0i32
 {
     let res: u64 = pick32(
@@ -80,7 +80,7 @@ ensures result == 0i32
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 0i32 {
         true -> done(),
         _ -> bad()

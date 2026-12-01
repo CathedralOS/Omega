@@ -13,7 +13,7 @@ machine bounded(value: f64) -> i32 {
     machine zero() -> i32 { 0 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let inside: i32 = bounded(123.75);
     transition inside == 123 {
         true -> done(),

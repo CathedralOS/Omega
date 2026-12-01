@@ -299,13 +299,10 @@ mod tests {
                 "Outer<S>",
             ),
             (
-                "data Op<T> = machine(value: T) -> u8 reaches none crashes none;",
+                "data Op<T> = machine(value: T) -> u8 reaches none;",
                 "Op<S>",
             ),
-            (
-                "data Op<T> = machine() -> T reaches none crashes none;",
-                "Op<S>",
-            ),
+            ("data Op<T> = machine() -> T reaches none;", "Op<S>"),
         ] {
             let text = format!("{prefix} data Hidden<some S> {{ state: {field}; }}");
             let error = checked(&[("main.omg", &text)]).unwrap_err();
@@ -321,7 +318,7 @@ mod tests {
         let source = r#"
             data Inline<T> { value: T; }
             data Wrap<T> { state: @T; }
-            data Use<T> = machine(value: Wrap<T>) -> Wrap<T> reaches none crashes none;
+            data Use<T> = machine(value: Wrap<T>) -> Wrap<T> reaches none;
             data Hidden<'a, P, some S> {
                 public_field: P; address: @'a Inline<S>; wrap: Wrap<S>;
                 borrowed: [@'a S; 2]; width: [u8; size_of::<@S>()]; op: Use<S>;
@@ -340,7 +337,7 @@ mod tests {
                 storage: |range|::Extent in |range|::Extent::Granted & |range|::Extent::Resident<P,T>;
                 provider_handle: u64;
             }
-            data Finish<P, T> = machine(owner: Allocation<P,T>) reaches none crashes none;
+            data Finish<P, T> = machine(owner: Allocation<P,T>) reaches none;
             data Job<P, some S> [linear] { owner: Allocation<P,S>; finish: Finish<P,S>; }
             data Operations<P, some S> { finish: Finish<P,S>; }
         "#;

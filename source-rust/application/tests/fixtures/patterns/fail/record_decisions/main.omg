@@ -38,7 +38,7 @@ machine guarded(header: @Header, flag: @mutable bool) -> u8 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let one: Header = Header { ok: 0u8, version: 7u8 };
     let two: Header = Header { ok: 2u8, version: 3u8 };
     let three: Header = Header { ok: 2u8, version: 4u8 };

@@ -121,7 +121,7 @@ mod tests {
         fs::write(
             shared.join("api.omg"),
             r#"public data Slot { value: u64; }
-public boundary trait Role { machine read() -> u64 reaches none crashes none; }
+public boundary trait Role { machine read() -> u64 reaches none; }
 public DefaultRole satisfies Role { machine read() -> u64 { 7u64 } }
 "#,
         )

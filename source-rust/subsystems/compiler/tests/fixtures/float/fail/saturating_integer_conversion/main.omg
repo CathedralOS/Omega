@@ -21,7 +21,7 @@ requires true {
     let converted: u32 in Saturating = |float_operations|::U32::from_f64(value);
     converted as -Saturating
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let nan32: f32 = 0.0f32 / 0.0f32;
     let nan64: f64 = 0.0f64 / 0.0f64;
     let infinity32: f32 = 1.0f32 / 0.0f32;

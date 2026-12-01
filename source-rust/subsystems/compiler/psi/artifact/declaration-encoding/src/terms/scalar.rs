@@ -70,7 +70,11 @@ fn write_scalar_row(writer: &mut Writer, term: &ScalarTerm) -> Result<(), CodecE
     term.validate_after_operands()
         .map_err(CodecError::MalformedProposition)?;
     match term {
-        ScalarTerm::DeclarationApplication { declaration, arguments, scalar_type } => {
+        ScalarTerm::DeclarationApplication {
+            declaration,
+            arguments,
+            scalar_type,
+        } => {
             if !writer.is_checking_identity() {
                 return Err(CodecError::MalformedStructuralFoundation(
                     "an erased declaration application needs its checked signature for publication",

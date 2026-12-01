@@ -1053,13 +1053,13 @@ reaches
 public machine sleep_for(duration: Duration) -> u32
 reaches
     |time_host|::TimeHost
-blocks
+blocks?
 {
     let seconds_scaled: u64 in Saturating = (duration.seconds as +Saturating) * 1000;
     let subsecond_milliseconds: u32 = duration.subsecond_nanoseconds / 1000000;
     let total: u64 in Saturating =
         seconds_scaled + (|numeric|::widen_u32_to_u64(subsecond_milliseconds) as +Saturating);
     let milliseconds: u32 = |numeric|::narrow_u64_to_u32_saturating(total as u64);
-    block |time_host|::TimeHost::sleep(milliseconds);
+    blocks? |time_host|::TimeHost::sleep(milliseconds);
     milliseconds
 }

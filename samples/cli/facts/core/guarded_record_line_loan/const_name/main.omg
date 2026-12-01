@@ -33,7 +33,7 @@ machine exercise(application: @mutable Application, end: bool) -> bool {
         ((line[INDEX] as u64 +Wrapping) + application.ledger.count) == 42
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable application: Application;
     application.ledger.count = 99u64 as +Wrapping;
     let complete: bool = exercise(@mutable application, false);

@@ -38,62 +38,62 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.pat = "cad";
     main.i = 0;
     main.found = 0 - 1;
-    transition { _ -> block outer(main) }
+    transition { _ -> blocks? outer(main) }
 
-    machine outer(main: @mutable Main) {
+    machine outer(main: @mutable Main) blocks? {
         transition main.found < 0 {
-            true -> block outer_pos(main),
-            false -> block done(main)
+            true -> blocks? outer_pos(main),
+            false -> blocks? done(main)
         }
     }
-    machine outer_pos(main: @mutable Main) {
+    machine outer_pos(main: @mutable Main) blocks? {
         transition main.i < main.text.length {
-            true -> block start_inner(main),
-            false -> block done(main)
+            true -> blocks? start_inner(main),
+            false -> blocks? done(main)
         }
     }
-    machine start_inner(main: @mutable Main) {
+    machine start_inner(main: @mutable Main) blocks? {
         main.j = 0;
         main.k = main.i;
-        transition { _ -> block inner(main) }
+        transition { _ -> blocks? inner(main) }
     }
-    machine inner(main: @mutable Main) {
+    machine inner(main: @mutable Main) blocks? {
         transition main.j < main.pat.length {
-            true -> block check_bound(main),
-            false -> block matched(main)
+            true -> blocks? check_bound(main),
+            false -> blocks? matched(main)
         }
     }
-    machine check_bound(main: @mutable Main) {
+    machine check_bound(main: @mutable Main) blocks? {
         transition main.k < main.text.length {
-            true -> block compare(main),
-            false -> block mismatch(main)
+            true -> blocks? compare(main),
+            false -> blocks? mismatch(main)
         }
     }
-    machine compare(main: @mutable Main) {
+    machine compare(main: @mutable Main) blocks? {
         main.tb = main.text[main.k] as u8 +Wrapping;
         main.pb = main.pat[main.j] as u8 +Wrapping;
         transition main.tb == main.pb {
-            true -> block adv_inner(main),
-            false -> block mismatch(main)
+            true -> blocks? adv_inner(main),
+            false -> blocks? mismatch(main)
         }
     }
-    machine adv_inner(main: @mutable Main) {
+    machine adv_inner(main: @mutable Main) blocks? {
         main.k = main.k + 1;
         main.j = main.j + 1;
-        transition { _ -> block inner(main) }
+        transition { _ -> blocks? inner(main) }
     }
-    machine matched(main: @mutable Main) {
+    machine matched(main: @mutable Main) blocks? {
         main.found = |numeric_conversion|::narrow_u32_to_i32_trapping(main.i as u32) as i32 +Wrapping;
-        transition { _ -> block done(main) }
+        transition { _ -> blocks? done(main) }
     }
-    machine mismatch(main: @mutable Main) {
+    machine mismatch(main: @mutable Main) blocks? {
         main.i = main.i + 1;
-        transition { _ -> block outer(main) }
+        transition { _ -> blocks? outer(main) }
     }
-    machine done(main: @mutable Main) {
+    machine done(main: @mutable Main) blocks? {
         |console|::Console::write_line("result: the match index, 4 for cad in abracadabra (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.found as i32);
     }
 }
@@ -101,5 +101,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

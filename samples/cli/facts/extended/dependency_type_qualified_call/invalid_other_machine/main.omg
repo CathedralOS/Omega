@@ -25,7 +25,7 @@ ensures result == (left.value as u64) + (right.value as u64)
     observe(left, right)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: |ops|::Wrapped = |ops|::Wrapped { value: 0u16 };
     let right: |ops|::Wrapped = |ops|::Wrapped { value: 260u16 };
     let total: u64 = relay(@left, @right);

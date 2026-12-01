@@ -10,7 +10,7 @@ data Token [copy] { value: u32; }
 domain Token::Issued access TokenAccess;
 TokenAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-        reaches none crashes none terminates {
+        reaches none {
         |access|::new_plan(@schema,
             |layout|::Issuance::Only { routes: [|reflect|::callable(issue)] })
     }
@@ -22,7 +22,7 @@ machine consume(token: Token in Token::Issued) -> u32 { token.value }
 #[test]
 fn upgrading_an_issued_value_keeps_its_domain() {
     let main = r#"
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable original: Token in Token::Issued = issue(Token { value: 19u32 });
     let borrow: @mutable Token in Token::Issued =
         |native|::upgrade_mutability::<Token in Token::Issued>(@original);
@@ -82,12 +82,12 @@ fn upgrading_a_record_keeps_the_domain_of_its_issued_field() {
     let body = format!(
         r#"{ISSUED_TOKEN}
 data Envelope [copy] {{ token: Token in Token::Issued; }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let mutable packet: Envelope = Envelope {{ token: issue(Token {{ value: 19u32 }}) }};
     let borrow: @mutable Envelope = |native|::upgrade_mutability::<Envelope>(@packet);
     transition consume(($borrow).token) == 19u32 {{ true -> done(), false -> bad() }}
     machine done() {{}}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}"#
     );
     let program = Program::new(&body, &[UPGRADE]);
@@ -99,7 +99,7 @@ machine main() crashes Trap {{
 fn changing_an_issued_value_through_an_upgrade_requires_its_establishment_route() {
     let main = r#"
 machine change(token: @mutable Token in Token::Issued) { token.value = 23u32; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable original: Token in Token::Issued = issue(Token { value: 19u32 });
     let writable: @mutable Token in Token::Issued =
         |native|::upgrade_mutability::<Token in Token::Issued>(@original);
@@ -146,13 +146,13 @@ machine main() crashes Trap {
 #[test]
 fn upgrading_a_slice_keeps_its_issued_elements_and_offset() {
     let main = r#"
-machine inspect(view: @mutable [Token in Token::Issued]) -> u32 crashes Trap {
+machine inspect(view: @mutable [Token in Token::Issued]) -> u32 crashes? Trap {
     transition view.length == 2u64 { true -> first(view), _ -> bad() }
     machine first(view: @mutable [Token in Token::Issued]) -> u32
         requires view.length == 2u64 { consume(view[0u64]) }
     machine bad() -> u32 { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable tokens: [Token in Token::Issued; 3] = [
         issue(Token { value: 11u32 }), issue(Token { value: 19u32 }), issue(Token { value: 31u32 })
     ];

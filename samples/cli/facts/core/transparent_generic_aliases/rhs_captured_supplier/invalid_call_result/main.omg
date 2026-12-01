@@ -3,7 +3,7 @@
 use {leaf}/buffers/buffers.omg;
 machine observe(value: @[u8; 4]) -> u8 { value[3u64] }
 machine produce() -> |buffers|::Padded<3u64> { [17u8, 0u8, 0u8, 42u8] }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let Count: u64 = 17u64;
     let Bias: u64 = 9u64;
     let represented: |buffers|::Padded<3u64> = produce();

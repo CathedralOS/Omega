@@ -37,7 +37,7 @@ machine exercise(select: bool) -> u64 {
     transition { _ -> retained(ConservingTransfer::transfer(Region { amount: 29 })) }
     machine retained(region: Region in Owned) -> u64 { observe(region) }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u64 = exercise(true);
     let second: u64 = exercise(false);
     transition first == 29 && second == 29 { true -> done(), _ -> bad() }

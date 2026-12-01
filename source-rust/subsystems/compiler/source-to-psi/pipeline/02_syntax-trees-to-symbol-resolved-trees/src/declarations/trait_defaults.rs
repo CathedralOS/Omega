@@ -14,7 +14,7 @@
     `wiki/spec/language/conformances.md`). The row belongs to the named
     implementation, never to `T`. A closed block of a core equality evidence
     trait that authors no `equals` receives the same row, written
-    `reaches none crashes none terminates` because evidence admits it to
+    `reaches none terminates` because evidence admits it to
     proof clauses, and each law it does not author with an empty body: the
     checker proves that body from the field comparisons the structural
     `equals` states and each field's own evidence ("Synthesis separately
@@ -864,6 +864,8 @@ fn machine_from_signature(
         suspends_keyword_source_spans: signature.suspends_keyword_source_spans.clone(),
         blocks: signature.blocks,
         blocks_keyword_source_spans: signature.blocks_keyword_source_spans.clone(),
+        suspend_modality: signature.suspend_modality,
+        block_modality: signature.block_modality,
         admitted_same_stack_bytes: 0,
         declares_no_crash_route: signature.declares_no_crash_route,
         contracts: signature.contracts,

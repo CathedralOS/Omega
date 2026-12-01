@@ -5,7 +5,7 @@ use build_support/build_support.omg;
 use main.omg as app;
 use {generator}/main.omg as generator;
 
-machine build(builder: @mutable BuildPlan) blocks {
+machine build(builder: @mutable BuildPlan) blocks? {
     builder.product = BuildProduct::Application { name: "acquired_generator_completed_output_set" };
     let generator: PackageBinding = |dependency|::input(builder, "generator");
     _ = |dependency|::add(builder, generator);
@@ -18,23 +18,23 @@ machine build(builder: @mutable BuildPlan) blocks {
     let companion: RequiredOutput = BuildOutput::require(@mutable builder.output, "companion.txt");
     let source: RequiredOutput = BuildOutput::require(@mutable builder.output, "generated.omg");
     let mutable template: [u8; 6];
-    let read: |files|::IoResult = block |files|::Filesystem::read_all(
+    let read: |files|::IoResult = blocks? |files|::Filesystem::read_all(
         "template.txt" as + |paths|::Path, @mutable template[..], 6u64);
     transition read {
-        |files|::IoResult::Ok { count } -> block check(builder, companion, source, @template, count),
+        |files|::IoResult::Ok { count } -> blocks? check(builder, companion, source, @template, count),
         |files|::IoResult::Error { kind } -> failed(builder, companion, source)
     }
-    machine check(builder: @mutable BuildPlan, companion: RequiredOutput, source: RequiredOutput, template: @[u8; 6], count: u64) blocks {
+    machine check(builder: @mutable BuildPlan, companion: RequiredOutput, source: RequiredOutput, template: @[u8; 6], count: u64) blocks? {
         transition count == 6u64 && |generator|::generated_value() == 7 {
-            true -> block generate(builder, companion, source, template),
+            true -> blocks? generate(builder, companion, source, template),
             false -> failed(builder, companion, source)
         }
     }
-    machine generate(builder: @mutable BuildPlan, companion: RequiredOutput, source: RequiredOutput, template: @[u8; 6]) blocks {
+    machine generate(builder: @mutable BuildPlan, companion: RequiredOutput, source: RequiredOutput, template: @[u8; 6]) blocks? {
         let bytes: [u8; 6] = |build_support|::generate_companion(template);
         let declaration: [u8; 34] = |build_support|::generate_declaration();
-        block publish(builder, companion, "companion.stage" as + |paths|::Path, @bytes[..]);
-        block publish(builder, source, "declaration.stage" as + |paths|::Path, @declaration[..]);
+        blocks? publish(builder, companion, "companion.stage" as + |paths|::Path, @bytes[..]);
+        blocks? publish(builder, source, "declaration.stage" as + |paths|::Path, @declaration[..]);
     }
     machine failed(builder: @mutable BuildPlan, companion: RequiredOutput, source: RequiredOutput) {
         BuildOutput::fail(@mutable builder.output, companion, "captured template or acquired helper failed");
@@ -42,8 +42,8 @@ machine build(builder: @mutable BuildPlan) blocks {
     }
 }
 
-machine publish(builder: @mutable BuildPlan, obligation: RequiredOutput, staging_name: @[u8] in |paths|::Path, bytes: @[u8]) blocks {
-    let written: |files|::UnitResult = block |files|::Filesystem::write_all(staging_name, bytes);
+machine publish(builder: @mutable BuildPlan, obligation: RequiredOutput, staging_name: @[u8] in |paths|::Path, bytes: @[u8]) blocks? {
+    let written: |files|::UnitResult = blocks? |files|::Filesystem::write_all(staging_name, bytes);
     transition written {
         |files|::UnitResult::Ok -> complete(builder, obligation, staging_name as - |paths|::Path),
         |files|::UnitResult::Error { kind } -> failed(builder, obligation)

@@ -49,36 +49,36 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.reading = 95;
 
     transition main.reading > 90 {
-        true -> block high(main),
-        _ -> block normal(main)
+        true -> blocks? high(main),
+        _ -> blocks? normal(main)
     }
 
-    machine high(main: @mutable Main) {
+    machine high(main: @mutable Main) blocks? {
         copy(@mutable main.message.storage, "ALERT ", 0);
         copy(@mutable main.message.storage, @main.label, 6);
         main.message.used = 10;
         |console|::Console::write_line(live(@main.message));
-        transition live(@main.message) == "ALERT temp" { true -> block ok(main), _ -> block bad(main) }
+        transition live(@main.message) == "ALERT temp" { true -> blocks? ok(main), _ -> blocks? bad(main) }
     }
 
-    machine normal(main: @mutable Main) {
+    machine normal(main: @mutable Main) blocks? {
         copy(@mutable main.message.storage, "ok ", 0);
         copy(@mutable main.message.storage, @main.label, 3);
         main.message.used = 7;
         |console|::Console::write_line(live(@main.message));
-        transition live(@main.message) == "ok temp" { true -> block ok(main), _ -> block bad(main) }
+        transition live(@main.message) == "ok temp" { true -> blocks? ok(main), _ -> blocks? bad(main) }
     }
 
-    machine ok(main: @mutable Main) {
+    machine ok(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: reading 95 built and verified the ALERT message (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine bad(main: @mutable Main) {
+    machine bad(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: the concatenated message did not match (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 }
@@ -86,5 +86,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

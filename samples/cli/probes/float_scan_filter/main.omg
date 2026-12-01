@@ -88,7 +88,7 @@ machine exercise(selected: dyn Retain<Reading>, expected: u64, repeated: u64) ->
         && readings[0].address == 91 && readings[6].address == 92
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let changed: bool = exercise(Changed as dyn Retain<Reading>, 203040, 20);
     let increased: bool = exercise(Increased as dyn Retain<Reading>, 20, 20);
     let decreased: bool = exercise(Decreased as dyn Retain<Reading>, 30, 0);

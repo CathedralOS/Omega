@@ -21,7 +21,7 @@ machine probe() -> i64 {
     shift_right()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i64 = probe();
     transition res == 0i64 {
         true -> done(),

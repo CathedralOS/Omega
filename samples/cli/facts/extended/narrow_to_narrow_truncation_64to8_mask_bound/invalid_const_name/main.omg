@@ -12,7 +12,7 @@ requires true
     diff
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = exercise(466u64);
     transition diff == 13u64 {
         true -> done(),

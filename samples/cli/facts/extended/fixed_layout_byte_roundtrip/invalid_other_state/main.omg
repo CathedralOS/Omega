@@ -9,7 +9,7 @@ data Payload [copy] requires self.second >= 42u64 {
     last: u16;
 }
 Spread satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
@@ -45,7 +45,7 @@ machine consume(value: @|layout|::LayoutStorage<Payload, Spread>) -> u64 {
         false -> 0u64
     }
 }
-machine roundtrip(payload: u64) -> u64 crashes Trap {
+machine roundtrip(payload: u64) -> u64 crashes? Trap {
     // Every word, including both padding regions, is initialized. Only the
     // five interior words belong to the representation footprint.
     let mutable source: [u64; 7] = [17u64, 0u64, 0u64, 0u64, 0u64, 0u64, 53u64];
@@ -57,7 +57,7 @@ machine roundtrip(payload: u64) -> u64 crashes Trap {
     let saved: |option|::Optional<Decoded> = decode(@mutable destination);
     let holder: Saved = Saved { value: saved };
     transition { _ -> inspect(holder, source[0], source[6], destination[0], destination[6]) }
-    machine inspect<'backing>(holder: Saved<'backing>, source_first: u64, source_last: u64, destination_first: u64, destination_last: u64) -> u64 crashes Trap {
+    machine inspect<'backing>(holder: Saved<'backing>, source_first: u64, source_last: u64, destination_first: u64, destination_last: u64) -> u64 crashes? Trap {
         let observed: u64 = match holder.value {
             |option|::Optional::Some { value as decoded } -> consume(decoded.value),
             |option|::Optional::None -> 0u64
@@ -71,7 +71,7 @@ machine roundtrip(payload: u64) -> u64 crashes Trap {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let valid: u64 = roundtrip(42u64);
     let rejected: u64 = roundtrip(41u64);
     transition valid == 1u64 && rejected == 0u64 {

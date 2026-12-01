@@ -154,10 +154,12 @@ pub(crate) fn blank_state_signature() -> syntax_trees::item::StateSignature {
         blocks_keyword_source_spans: Vec::new(),
         suspends: false,
         blocks: false,
+        suspend_modality: language_core::OperationalModality::Never,
+        block_modality: language_core::OperationalModality::Never,
         admitted_same_stack_bytes: 0,
         contracts: HandleSpan::empty(),
         default_body: None,
-        terminates_guarantee: false,
-        declares_no_crash_route: false,
+        terminates_guarantee: true,
+        declares_no_crash_route: true,
     }
 }

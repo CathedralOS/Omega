@@ -47,7 +47,7 @@ ensures result <= 80
     vector_bound::<T, NextLength, NextTotal>(next);
     NextTotal
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let nil [erased]: Vector<bool, 0, 0> = Vector::Nil;
     let total: u64 = open_total::<bool, 0, 0, 1, 7>(nil, true);
     let remaining: u64 = 80u64 - total;

@@ -4,17 +4,17 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 // Fixture descriptors select a stream by the length of its path. The cursor
 // records the batch number, so each read exposes only the returned prefix.
 public boundary trait PosixFilesystemHost {
-    machine open(path: @[u8] in |paths|::Path, flags: i32) -> i32 reaches none crashes none;
-    machine seek(fd: i32, offset: i64, whence: i32) -> i64 reaches none crashes none;
-    machine close(fd: i32) -> i32 reaches none crashes none;
-    machine read_dir(fd: i32, buffer: @mutable [u8], count: u64, position: @mutable i64) -> i64 reaches |authority|::DirectoryEnumeration crashes none;
-    machine read_metadata_at(fd: i32, name: @[u8], buffer: @mutable [u8; 144], flags: i32) -> i32 reaches |authority|::FilesystemMetadataQuery crashes none;
+    machine open(path: @[u8] in |paths|::Path, flags: i32) -> i32 reaches none;
+    machine seek(fd: i32, offset: i64, whence: i32) -> i64 reaches none;
+    machine close(fd: i32) -> i32 reaches none;
+    machine read_dir(fd: i32, buffer: @mutable [u8], count: u64, position: @mutable i64) -> i64 reaches |authority|::DirectoryEnumeration;
+    machine read_metadata_at(fd: i32, name: @[u8], buffer: @mutable [u8; 144], flags: i32) -> i32 reaches |authority|::FilesystemMetadataQuery;
 }
 public boundary trait PosixFilesystemTarget {
-    machine directory_type_offset() -> u64 reaches none crashes none;
-    machine directory_name_offset() -> u64 reaches none crashes none;
-    machine metadata_no_follow_flag() -> i32 reaches none crashes none;
-    machine decode_directory_kind(filesystem: @mutable |adapter|::PosixFilesystem) -> |adapter|::PosixDirectoryKind reaches none crashes none;
+    machine directory_type_offset() -> u64 reaches none;
+    machine directory_name_offset() -> u64 reaches none;
+    machine metadata_no_follow_flag() -> i32 reaches none;
+    machine decode_directory_kind(filesystem: @mutable |adapter|::PosixFilesystem) -> |adapter|::PosixDirectoryKind reaches none;
 }
 Geometry satisfies PosixFilesystemTarget {
     machine directory_type_offset() -> u64 {18}

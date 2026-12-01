@@ -35,7 +35,7 @@ machine shrink(raw: @[u8], r: Span, k: u64) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let raw: [u8; 6] = [1, 2, 3, 4, 5, 6];
     let all: u64 = sum_row(@raw[..], Span { s: 0, n: 6, step: 1 });
     let odd: u64 = sum_row(@raw[..], Span { s: 1, n: 5, step: 2 });
@@ -43,4 +43,4 @@ machine main() crashes Trap {
     transition all == 21 && odd == 12 && cut == 10 { true -> done(), _ -> fail() }
 }
 machine done() {}
-machine fail() crashes Trap { crash Trap; }
+machine fail() crashes? Trap { crash Trap; }

@@ -18,7 +18,7 @@ machine make(envelope: Envelope) -> Counter {
     let selected: u8 = select(envelope.choice.left, envelope.choice.right);
     Counter { value: selected }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: Envelope = Envelope { before: 91, choice: Choice { left: 17, right: 200 }, after: 93 };
     let right: Envelope = Envelope { before: 95, choice: Choice { left: 200, right: 43 }, after: 97 };
     let first: Counter = make(left);

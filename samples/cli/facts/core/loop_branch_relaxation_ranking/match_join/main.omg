@@ -104,7 +104,7 @@ ensures result == 0
     joined - 100
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: u64 = loop_calc(10, 100);
     let diff: u64 = evaluate(res);
     transition diff == 0 {

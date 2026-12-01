@@ -8,7 +8,7 @@ requires bytes.length == 1
     bytes[0]
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: [u8; 4] = [11, 23, 29, 31];
     let windows: [@[u8]; 2] = [@packet[0..1], @packet[2..3]];
     transition { _ -> inspect(windows) }

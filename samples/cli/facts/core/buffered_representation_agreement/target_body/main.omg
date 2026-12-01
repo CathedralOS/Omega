@@ -143,8 +143,8 @@ data DeliveredResult<'buffer> {
     after: u64;
 }
 boundary trait AnswerDelivery {
-    machine carry<'buffer>(incoming: |conversion|::Result<Request<'buffer>, Failure<'buffer>>) -> DeliveredResult<'buffer> reaches none terminates
-    ensures |proof|::Identity::<|conversion|::Result<Request<'buffer>, Failure<'buffer>>>(result.answer, incoming) crashes none;
+    machine carry<'buffer>(incoming: |conversion|::Result<Request<'buffer>, Failure<'buffer>>) -> DeliveredResult<'buffer> reaches none
+    ensures |proof|::Identity::<|conversion|::Result<Request<'buffer>, Failure<'buffer>>>(result.answer, incoming);
 }
 FirstDelivery satisfies AnswerDelivery {
     machine carry<'buffer>(incoming: |conversion|::Result<Request<'buffer>, Failure<'buffer>>) -> DeliveredResult<'buffer>
@@ -256,7 +256,7 @@ machine malformed<'buffer>(output: @'buffer mutable [u8]) -> bool {
     }
 }
 
-machine exercise(expected_marker: u64) reaches AnswerDelivery crashes Trap {
+machine exercise(expected_marker: u64) reaches AnswerDelivery crashes? Trap {
     let mutable storage: [u8; 5] = [81u8, 1u8, 2u8, 3u8, 82u8];
     let ordinary: bool = observe(@mutable storage[1u64..4u64], Pair { first: 17u8, last: 42u8 }, expected_marker);
     let first_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 166u8
@@ -287,5 +287,5 @@ machine exercise(expected_marker: u64) reaches AnswerDelivery crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main_arm() reaches AnswerDelivery crashes Trap { exercise(17u64); }
-machine main_other() reaches AnswerDelivery crashes Trap { exercise(29u64); }
+machine main_arm() reaches AnswerDelivery crashes? Trap { exercise(17u64); }
+machine main_other() reaches AnswerDelivery crashes? Trap { exercise(29u64); }

@@ -14,16 +14,16 @@ use terminal_interpreter::{
 };
 
 const SOURCE: &str = r"
-public boundary trait Gate { machine visit() reaches none suspends crashes none; }
-public boundary trait Service { machine wait(value: u8) -> u8 reaches Gate suspends crashes none; }
+public boundary trait Gate { machine visit() reaches none suspends?; }
+public boundary trait Service { machine wait(value: u8) -> u8 reaches Gate suspends?; }
 public Native satisfies Service {
-    machine wait(value: u8) -> u8 reaches Gate suspends crashes none {
-        suspend Gate::visit();
+    machine wait(value: u8) -> u8 reaches Gate suspends? {
+        suspends? Gate::visit();
         value
     }
 }
-machine caller() -> u8 reaches Service Gate suspends {
-    suspend Service::wait(3)
+machine caller() -> u8 reaches Service Gate suspends? {
+    suspends? Service::wait(3)
 }
 machine producer_entry() {}
 ";

@@ -17,7 +17,7 @@ requires windows[0].length == 1 && windows[1].length == 1
     a == 11 && b == 29
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: [u8; 4] = [11, 23, 29, 31];
     let windows: [@[u8]; 2] = [@packet[0..1], @packet[2..3]];
     let observed: bool = observe(windows);

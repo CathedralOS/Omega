@@ -515,6 +515,8 @@ mod tests {
                 .unwrap();
             let mut declaration = typed.machines().at(position).clone();
             declaration.type_parameters = rows;
+            declaration.suspends = authored_reach;
+            declaration.blocks = authored_reach;
             typed.set_machine(position, declaration);
         }
         for (symbol, body, entry, representative) in [

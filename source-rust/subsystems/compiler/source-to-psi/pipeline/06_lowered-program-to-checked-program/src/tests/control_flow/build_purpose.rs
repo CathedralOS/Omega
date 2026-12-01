@@ -304,7 +304,7 @@ pub(in crate::tests) fn judge_build_published(
 fn a_build_subject_cannot_hide_a_generic_guarantee_rejection() {
     let source = "machine build_entry() {}\n\
                   machine unchanged<T>(value: u32) -> u32 \
-                  ensures result == value crashes none { value }\n";
+                  ensures result == value { value }\n";
     let accepted = judge_build(source);
     assert!(
         matches!(accepted, Ok(RouteVerdict::Accepted(_))),

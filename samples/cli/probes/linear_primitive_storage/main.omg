@@ -2,7 +2,7 @@
 use {omega}/language/core/drop.omg;
 data Receipt [linear] dropped by drop_receipt { code: i32; }
 machine drop_receipt(receipt: @mutable Receipt) {}
-machine update(receipt: Receipt) crashes Trap {
+machine update(receipt: Receipt) crashes? Trap {
     let mutable marker: u32 = 0;
     asm { mov marker, 7 }
     transition marker == 7 {
@@ -20,7 +20,7 @@ machine update(receipt: Receipt) crashes Trap {
     machine complete(receipt: Receipt) { |drop|::drop(receipt); }
     machine bad(receipt: Receipt) { |drop|::drop(receipt); crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let receipt: Receipt = Receipt { code: 11 };
     update(receipt);
 }

@@ -30,7 +30,7 @@ machine choose(flag: bool) -> u64 {
     verify_carrier(carrier)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u64 = choose(true);
     let second: u64 = choose(false);
     transition first == 0 && second == 0 {

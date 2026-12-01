@@ -9,7 +9,7 @@ machine extent(entries: @[Entry; 3]) -> u64 {
     let holder: Holder = Holder { view: @entries[..] };
     require_four(holder.view.length)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let entries: [Entry; 3] = [Entry { value: 7 }, Entry { value: 8 }, Entry { value: 9 }];
     transition extent(@entries) == 4 { true -> done(), _ -> bad() }
     machine done() {}

@@ -15,7 +15,7 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 
 machine windows_removal_open_root(path: @[u8] in |paths|::Path) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
-    let handle: i64 = block windows_removal_acquire_root(path);
+    let handle: i64 = blocks? windows_removal_acquire_root(path);
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
 
@@ -25,7 +25,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     let mutable wide: [u16; 32768];
     let units: i64 = |windows_filesystem_paths|::windows_wide_path(path as - |paths|::Path, @mutable wide);
     wide[32767] = 0;
-    transition units > 0 { true -> block open(wide as + |win_io|::WindowsNativePath), false -> invalid() }
+    transition units > 0 { true -> blocks? open(wide as + |win_io|::WindowsNativePath), false -> invalid() }
     machine invalid() -> i64
     ensures result != -1
     { |win_io|::WindowsFilesystemIo::c_set_last_error(87); 0 }
@@ -36,7 +36,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
         // OPEN_EXISTING; BACKUP_SEMANTICS|OPEN_REPARSE_POINT; no inheritance,
         // overlap or DELETE_ON_CLOSE. Anonymous SQOS does not grant a server
         // the caller's identity. This private object has no mode setter.
-        let handle: i64 = block |win_io|::WindowsFilesystemIo::c_create_file(@path, 1114241, 7, 0, 3, 36700160, 0);
+        let handle: i64 = blocks? |win_io|::WindowsFilesystemIo::c_create_file(@path, 1114241, 7, 0, 3, 36700160, 0);
         transition handle != 0 && handle != -1 { true -> (handle), false -> 0 }
     }
 }
@@ -73,7 +73,7 @@ machine windows_removal_open_child(parent: i64 in |private_handle|::WindowsPriva
     entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, length: u64) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
 requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration {
-    let handle: i64 = block windows_removal_acquire_child(parent, entry, length);
+    let handle: i64 = blocks? windows_removal_acquire_child(parent, entry, length);
     handle as + |private_handle|::WindowsPrivateNonalertFileOrAbsent
 }
 
@@ -83,7 +83,7 @@ requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
 ensures result != -1
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration {
     transition windows_removal_component(@entry.characters, length) {
-        true -> block access(parent, entry, length),
+        true -> blocks? access(parent, entry, length),
         false -> invalid()
     }
     machine invalid() -> i64
@@ -92,17 +92,17 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuer
     machine access(parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, length: u64) -> i64
     ensures result != -1
-    requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096 {
+    requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096 blocks? {
         transition (entry.attributes & 16) != 0 {
-            true -> block open(parent, entry, length, 1114241),
-            false -> block open(parent, entry, length, 1114240)
+            true -> blocks? open(parent, entry, length, 1114241),
+            false -> blocks? open(parent, entry, length, 1114240)
         }
     }
     machine open(parent: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
         entry: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, length: u64, access: u32) -> i64
     ensures result != -1
     requires (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && length > 0 && length < 4096
-        && (access == 1114240 || access == 1114241) {
+        && (access == 1114240 || access == 1114241) blocks? {
         entry.characters[4095] = 0;
         // The terminated copy carries `WindowsNativeComponent`; a domain cannot be
         // added through the borrow of `entry.characters` itself.
@@ -122,7 +122,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuer
         };
         let mutable handle: i64 = 0;
         let mutable completion: |win_io|::WindowsFilesystemIoStatus;
-        let status: i32 = block |removal_io|::WindowsFilesystemRemovalIo::open(@mutable handle, access, @attributes,
+        let status: i32 = blocks? |removal_io|::WindowsFilesystemRemovalIo::open(@mutable handle, access, @attributes,
             @mutable completion, 7, 2113568);
         transition status == 0 {
             true -> opened(handle),

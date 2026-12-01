@@ -32,14 +32,13 @@ pub(crate) struct SignatureClauses {
     pub blocks_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub suspends: bool,
     pub blocks: bool,
+    pub suspend_modality: language_core::OperationalModality,
+    pub block_modality: language_core::OperationalModality,
     pub admitted_same_stack_bytes: u64,
     pub contracts: HandleSpan<CapabilityContract>,
     pub terminates_guarantee: bool,
-    /// The signature wrote `crashes none` (see `MachineClauses`).
+    /// True when the signature declared no crash routes (the uniform default).
     pub declares_no_crash_route: bool,
-    /// The signature wrote a `crashes` clause: `crashes none` or at
-    /// least one `crashes Cause` route. A boundary requirement must.
-    pub writes_crash_clause: bool,
 }
 
 pub(crate) fn parse_signature_clauses<'tokens, 'source>(
@@ -55,10 +54,12 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
     let mut blocks_keyword_source_spans = Vec::new();
     let mut suspends = false;
     let mut blocks = false;
+    let mut suspend_modality = language_core::OperationalModality::Never;
+    let mut block_modality = language_core::OperationalModality::Never;
     let mut admitted_same_stack_bytes = 0;
     let mut contracts = Vec::new();
-    let mut crashes_none_declared = false;
-    let mut terminates_guarantee = false;
+    let mut terminates_guarantee = true;
+    let mut terminates_question_declared = false;
 
     while !input.at_punctuation(PunctuationKind::Semicolon)
         && !input.at_punctuation(PunctuationKind::LeftBrace)
@@ -110,7 +111,8 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
 
         if input.at_contextual("invokes") {
             input = input.take_contextual("invokes")?;
-            let (binding, after_binding) = crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
+            let (binding, after_binding) =
+                crate::contracts::effects::parse_effect_reference(syntax_trees, input)?;
             invokes.push(binding);
             input = after_binding;
             continue;
@@ -122,7 +124,9 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
             }
             suspends_keyword_source_spans.push(input.current_source_span());
             let after_keyword = input.take_contextual("suspends")?;
-            (suspends, input) = crate::contracts::effects::operational_bound(after_keyword)?;
+            (suspend_modality, input) =
+                crate::contracts::effects::operational_modality(after_keyword)?;
+            suspends = suspend_modality.is_possible();
             continue;
         }
 
@@ -132,37 +136,29 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
             }
             blocks_keyword_source_spans.push(input.current_source_span());
             let after_keyword = input.take_contextual("blocks")?;
-            (blocks, input) = crate::contracts::effects::operational_bound(after_keyword)?;
+            (block_modality, input) =
+                crate::contracts::effects::operational_modality(after_keyword)?;
+            blocks = block_modality.is_possible();
             continue;
         }
 
         if input.at_contextual("crashes") {
             let keyword_source_span = Some(input.current_source_span());
             let after_keyword = input.take_contextual("crashes")?;
-            if after_keyword.at_contextual("none") {
-                let other_route = contracts.iter().any(|contract: &CapabilityContract| {
-                    matches!(contract.kind, CapabilityContractKind::Crashes { .. })
-                });
-                input = crate::contracts::effects::finish_crashes_none(
-                    after_keyword.take_contextual("none")?,
-                    other_route,
-                    signature_clause_boundary,
-                )?;
-                crashes_none_declared = true;
-                continue;
+            let (modality, after_modality) =
+                crate::contracts::effects::operational_modality(after_keyword)?;
+            if after_modality.at_contextual("none") {
+                return Err(after_modality.error_here_with_kind(
+                    diagnostics::ParseRefusalKind::RetiredSyntax,
+                    "`crashes none` is retired: omitting `crashes?` uniformly promises no crash routes",
+                ));
             }
-            if crashes_none_declared {
-                return Err(
-                    input.error_here("a `crashes Cause` route cannot follow `crashes none`")
-                );
-            }
-            let (cause, after_cause) = after_keyword.take_identifier()?;
+            let (cause, after_cause) = after_modality.take_identifier()?;
             let cause = crate::contracts::effects::parse_crash_cause(&cause, after_cause)?;
-            let after_header = after_cause;
             let (facts, rest) =
-                parse_proof_facts_until(syntax_trees, after_header, signature_clause_boundary)?;
+                parse_proof_facts_until(syntax_trees, after_cause, signature_clause_boundary)?;
             contracts.push(CapabilityContract {
-                kind: CapabilityContractKind::Crashes { cause },
+                kind: CapabilityContractKind::Crashes { cause, modality },
                 keyword_source_span,
                 binding: None,
                 facts,
@@ -181,13 +177,12 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
                 CapabilityContractKind::Ensures
             };
             let (binding, fact_input) = input.take_optional_label()?;
-            let (facts, rest) =
-                crate::contracts::facts::parse_required_proof_facts_until(
-                    syntax_trees,
-                    fact_input,
-                    signature_clause_boundary,
-                    false,
-                )?;
+            let (facts, rest) = crate::contracts::facts::parse_required_proof_facts_until(
+                syntax_trees,
+                fact_input,
+                signature_clause_boundary,
+                false,
+            )?;
             if binding.is_some() && facts.count() != 1 {
                 return Err(fact_input.error_here(
                     "a named bodyless-signature contract must contain exactly one proposition",
@@ -205,16 +200,30 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
 
         if input.at_contextual("terminates") {
             input = input.take_contextual("terminates")?;
+            if input.at_punctuation(PunctuationKind::Question) {
+                if terminates_question_declared {
+                    return Err(input.error_here_with_kind(
+                        diagnostics::ParseRefusalKind::InvalidClause,
+                        "duplicate `terminates?` operational clause",
+                    ));
+                }
+                input = input.take_punctuation(PunctuationKind::Question, "?")?;
+                terminates_guarantee = false;
+                terminates_question_declared = true;
+                continue;
+            }
             if input.at_contextual("by") {
                 return Err(input.error_here(
                     "a ranking witness (`terminates by ...`) does not belong on a \
-                     bodyless requirement (decision 23): the requirement authors the \
-                     guarantee with bare `terminates`; the implementation supplies \
-                     the witness that discharges it",
+                     bodyless requirement: termination is the default; the implementation \
+                     supplies the witness that discharges it",
                 ));
             }
-            terminates_guarantee = true;
-            continue;
+            return Err(input.error_here_with_kind(
+                diagnostics::ParseRefusalKind::RetiredSyntax,
+                "bare `terminates` is retired: termination is the uniform default — \
+                 omit it to promise termination or write `terminates?` to opt out",
+            ));
         }
 
         return Err(input.expected_one_of_here(&[
@@ -223,37 +232,43 @@ pub(crate) fn parse_signature_clauses<'tokens, 'source>(
             "`reaches`",
             "`invokes`",
             "`suspends`",
+            "`suspends?`",
             "`blocks`",
+            "`blocks?`",
             "`crashes`",
-            "`terminates`",
+            "`crashes?`",
+            "`terminates?`",
             "`;`",
             "`{`",
         ]));
     }
 
-    let writes_crash_clause = crashes_none_declared
-        || contracts.iter().any(|contract: &CapabilityContract| {
-            matches!(contract.kind, CapabilityContractKind::Crashes { .. })
-        });
+    let declares_no_crash_route = !contracts.iter().any(|contract: &CapabilityContract| {
+        matches!(contract.kind, CapabilityContractKind::Crashes { .. })
+    });
     Ok((
         SignatureClauses {
             service_reaches: syntax_trees
-                .type_references.insert_type_reference_handles(service_reaches),
+                .type_references
+                .insert_type_reference_handles(service_reaches),
             service_reach_keyword_source_spans,
             service_reach_is_installation_bound,
-            invokes: syntax_trees.type_references.insert_type_reference_handles(invokes),
+            invokes: syntax_trees
+                .type_references
+                .insert_type_reference_handles(invokes),
             suspends_keyword_source_spans,
             blocks_keyword_source_spans,
             suspends,
             blocks,
+            suspend_modality,
+            block_modality,
             admitted_same_stack_bytes,
             contracts: crate::contracts::effects::publish_capability_contracts(
                 syntax_trees,
                 contracts,
             ),
             terminates_guarantee,
-            declares_no_crash_route: crashes_none_declared,
-            writes_crash_clause,
+            declares_no_crash_route,
         },
         input,
     ))

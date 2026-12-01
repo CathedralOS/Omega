@@ -33,7 +33,7 @@ machine exercise(application: @mutable Application, end: bool) -> bool {
     }
 }
 machine invoke(application: @mutable Application, end: bool) -> bool { exercise(application, end) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable application: Application;
     application.ledger.count = 99u64 as +Wrapping;
     let complete: bool = invoke(@mutable application, false);

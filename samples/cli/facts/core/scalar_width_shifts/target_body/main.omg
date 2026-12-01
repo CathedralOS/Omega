@@ -2,11 +2,11 @@
 // Place: another target body. Every target body shifts the Wrapping u32 value and shift count.
 // Expected exit: 0
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -14,7 +14,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -23,12 +23,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedShiftRoundTrip {
     machine shift_round_trip(val: u32 in Wrapping, shift: u32) -> u32 in Wrapping
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires shift < 4;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires shift < 4;
 }
 
 X86ShiftRoundTrip satisfies SelectedShiftRoundTrip {
     machine shift_round_trip(val: u32 in Wrapping, shift: u32) -> u32 in Wrapping
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires shift < 4
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires shift < 4
     {
         SelectedBodyCheck::require_tag(17u64);
         let shifted: u32 in Wrapping = val << shift;
@@ -38,7 +38,7 @@ X86ShiftRoundTrip satisfies SelectedShiftRoundTrip {
 
 ArmShiftRoundTrip satisfies SelectedShiftRoundTrip {
     machine shift_round_trip(val: u32 in Wrapping, shift: u32) -> u32 in Wrapping
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires shift < 4
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires shift < 4
     {
         SelectedBodyCheck::require_tag(29u64);
         let shifted: u32 in Wrapping = val << shift;
@@ -53,7 +53,7 @@ machine probe(val: u32 in Wrapping, shift: u32) -> u32 in Wrapping
     SelectedShiftRoundTrip::shift_round_trip(val, shift)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: u32 in Wrapping = 21 as u32 +Wrapping;
     let shift: u32 = 1;
     let recovered: u32 in Wrapping = probe(val, shift);
@@ -65,11 +65,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

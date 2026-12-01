@@ -34,7 +34,7 @@ ensures
     92u64 - val
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe(true) == 0 && probe(false) == 0 {
         true -> done(),
         _ -> bad()

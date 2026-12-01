@@ -4,7 +4,7 @@
 public boundary trait Scheduler {
     machine identity(value: u64) -> u64
     ensures result == value
-    suspends reaches none crashes none;
+    suspends? reaches none;
 }
 
 InlineScheduler satisfies Scheduler {
@@ -15,35 +15,35 @@ trait DeferredValue {
     machine get(value: u64) -> u64
     requires value == 100u64
     ensures result == 100u64
-    suspends;
+    suspends?;
 }
 
 InlineValue satisfies DeferredValue {
     machine get(value: u64) -> u64
     requires value == 100u64
     ensures result == 100u64
-    suspends
+    suspends?
     {
-        let returned: u64 = suspend Scheduler::identity(value);
+        let returned: u64 = suspends? Scheduler::identity(value);
         returned
     }
 }
 
 machine invoke(selected: dyn DeferredValue) -> u64
 ensures result == 100u64
-suspends {
-    let observed: u64 = suspend DeferredValue::get(selected, 100u64);
+suspends? {
+    let observed: u64 = suspends? DeferredValue::get(selected, 100u64);
     observed
 }
-machine forward(selected: dyn DeferredValue) -> u64 ensures result == 100u64 suspends { suspend invoke(selected) }
-machine main() crashes Trap {
+machine forward(selected: dyn DeferredValue) -> u64 ensures result == 100u64 suspends? { suspends? invoke(selected) }
+machine main() crashes? Trap {
     let selected: dyn DeferredValue = InlineValue as dyn DeferredValue;
-    let observed: u64 = suspend forward(selected);
+    let observed: u64 = suspends? forward(selected);
     let difference: u64 = observed - 100u64;
     transition difference == 0u64 {
         true -> done(),
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

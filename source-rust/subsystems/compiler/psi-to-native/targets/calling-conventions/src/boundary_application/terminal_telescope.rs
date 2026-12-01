@@ -50,7 +50,8 @@ impl TerminalCallingTelescope {
         application: &BoundaryCallingApplication,
     ) -> Result<Self, String> {
         let declaration = module
-            .interfaces.calling_signatures
+            .interfaces
+            .calling_signatures
             .iter()
             .find(|declaration| declaration.boundary == boundary)
             .ok_or("callback boundary has no Terminal calling declaration")?;
@@ -322,15 +323,20 @@ mod tests {
                 }),
             })
             .collect();
-        module.interfaces.calling_abi_signatures.sort_by_key(|row| row.id);
         module
-            .interfaces.calling_signatures
+            .interfaces
+            .calling_abi_signatures
+            .sort_by_key(|row| row.id);
+        module
+            .interfaces
+            .calling_signatures
             .push(terminal_psi::CallingSignatureDeclaration {
                 boundary,
                 application: Ok(first),
             });
         module
-            .interfaces.boundary_machines
+            .interfaces
+            .boundary_machines
             .push(terminal_psi::BoundaryMachineDeclaration {
                 id: boundary,
                 declaration: None,

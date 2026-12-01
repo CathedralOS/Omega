@@ -112,7 +112,7 @@ machine build(builder: @mutable BuildPlan) {
 fn cycle_main(windows_body: &str) -> String {
     format!(
         "boundary trait Source {{
-    machine source(input: u64) -> u64 reaches none ensures result == 7 crashes none;
+    machine source(input: u64) -> u64 reaches none ensures result == 7;
 }}
 WindowsSource satisfies Source {{
     machine source(input: u64) -> u64 reaches none ensures result == 7 {{ {windows_body} }}
@@ -125,7 +125,7 @@ machine main() crashes Trap {{
     let value: u64 = forwarded(3);
     transition value == 7 {{ true -> done(), _ -> bad() }}
     machine done() {{}}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}
 "
     )
@@ -163,7 +163,7 @@ fn an_unfilled_inactive_requirement_still_checks_the_providers_that_row_selects(
     );
     let main = |body: &str| {
         let mut main = String::from(
-            "boundary trait Other { machine value() -> u64 reaches none ensures result == 0 crashes none; }\nSelectedOther satisfies Other { machine value() -> u64 reaches none ensures result == 0 { 0 } }\n",
+            "boundary trait Other { machine value() -> u64 reaches none ensures result == 0; }\nSelectedOther satisfies Other { machine value() -> u64 reaches none ensures result == 0 { 0 } }\n",
         );
         main.push_str(&cycle_main(body).replace(
             "transition value == 7",

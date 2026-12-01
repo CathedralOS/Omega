@@ -7,14 +7,14 @@ use {omega}/language/core/process_exit.omg;
 use {system}/console.omg;
 // Expected reject: cannot prove index `8` is within length 8.
 data Application { reader: |input|::Reader; parameters: [f64; 20]; observations: [f64; 8]; index: i32; count: i32; problem: |model|::Problem; time: f64; energy: f64; }
-machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
+machine main(application: @mutable Application) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     application.index = 0;
     transition { _ -> read_parameters(application) }
     machine read_parameters(application: @mutable Application) {
         transition application.index >= 0 && application.index < 12 { true -> parameter(application), _ -> configure(application) }
     }
-    machine parameter(application: @mutable Application) {
-        let value: |input|::Number = block |input|::number(@mutable application.reader);
+    machine parameter(application: @mutable Application) blocks? {
+        let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid { true -> store_parameter(application, value.value), _ -> invalid(application) }
     }
     machine store_parameter(application: @mutable Application, value: f64) {
@@ -45,8 +45,8 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
     machine read_times(application: @mutable Application) {
         transition application.index >= 0 && application.index < application.count && application.index < 8 { true -> observation(application), _ -> finish_input(application) }
     }
-    machine observation(application: @mutable Application) {
-        let value: |input|::Number = block |input|::number(@mutable application.reader);
+    machine observation(application: @mutable Application) blocks? {
+        let value: |input|::Number = blocks? |input|::number(@mutable application.reader);
         transition value.valid && value.value >= application.time && value.value >= 0.0 { true -> store_time(application, value.value), _ -> invalid(application) }
     }
     machine store_time(application: @mutable Application, value: f64) {
@@ -54,8 +54,8 @@ machine main(application: @mutable Application) reaches |process_exit|::ProcessE
         application.index = application.index + 1;
         transition { _ -> read_times(application) }
     }
-    machine finish_input(application: @mutable Application) {
-        let complete: bool = block |input|::ended(@mutable application.reader);
+    machine finish_input(application: @mutable Application) blocks? {
+        let complete: bool = blocks? |input|::ended(@mutable application.reader);
         application.index = 0; application.time = 0.0;
         transition complete { true -> next(application), _ -> invalid(application) }
     }
@@ -99,7 +99,7 @@ machine valid_material(material: @|model|::Material) -> bool {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Application;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

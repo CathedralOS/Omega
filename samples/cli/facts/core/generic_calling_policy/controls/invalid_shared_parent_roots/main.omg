@@ -3,7 +3,7 @@
 use {system}/calling.omg;
 public data Box<Element> { value: Element; }
 boundary trait ValuePlan {
-    machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult reaches none crashes none;
+    machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult reaches none;
 }
 SysVValuePlan satisfies ValuePlan {
     machine plan(signature: |calling|::BoundarySignature, allow_vectors: bool, width: u64) -> |calling|::BoundaryPlanResult {
@@ -27,7 +27,7 @@ public GenericPolicy<Element, const Width: u64> satisfies |calling|::CallingPoli
     }
 }
 public const PolicyWidth: u64 = 4;
-public boundary trait ParentEntry { machine value() -> u64 reaches none crashes none; }
+public boundary trait ParentEntry { machine value() -> u64 reaches none; }
 public boundary trait LocalEntry: ParentEntry + |calling|::Calling<GenericPolicy<Box<u64>, PolicyWidth>> {}
 public boundary trait UnusedEntry: ParentEntry + |calling|::Calling<OtherPolicy> {}
 public OtherPolicy satisfies |calling|::CallingPolicy {
@@ -81,7 +81,7 @@ machine scalar_plan(signature: |calling|::BoundarySignature, allow_vectors: bool
 
 
 
-machine main() reaches LocalEntry crashes Trap {
+machine main() reaches LocalEntry crashes? Trap {
     let value: u64 = ParentEntry::value();
     transition value == 42 { true -> done(), _ -> bad() }
     machine done() {}

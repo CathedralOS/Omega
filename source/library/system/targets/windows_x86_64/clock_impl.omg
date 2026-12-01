@@ -16,6 +16,6 @@ boundary trait WindowsClockWait {
     machine sleep(milliseconds: u32)
     reaches
         |clock|::Clock
-    blocks
-    crashes none;
+    blocks?
+;
 }

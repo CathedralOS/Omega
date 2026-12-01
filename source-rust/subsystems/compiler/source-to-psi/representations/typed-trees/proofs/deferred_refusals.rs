@@ -292,14 +292,16 @@ impl TypedTrees {
         }
     }
 
-    pub fn missing_name_uses(
-        &self,
-    ) -> impl Iterator<Item = (Option<SourceSpan>, SourceSpan)> + '_ {
+    pub fn missing_name_uses(&self) -> impl Iterator<Item = (Option<SourceSpan>, SourceSpan)> + '_ {
         self.deferred_refusals
             .iter()
             .filter(|row| !row.missing_names.is_empty())
             .flat_map(|row| {
-                let owner = self.symbols.symbols().nodes().is_valid(row.declaration)
+                let owner = self
+                    .symbols
+                    .symbols()
+                    .nodes()
+                    .is_valid(row.declaration)
                     .then(|| self.symbols.symbol_source_span(row.declaration))
                     .flatten();
                 row.missing_names.iter().map(move |&site| (owner, site))
@@ -521,7 +523,9 @@ mod tests {
             SourceSpan::default(),
             "callback needs mutable access",
         );
-        let invalid = program.deferred_refusal(served).expect("the selected callback");
+        let invalid = program
+            .deferred_refusal(served)
+            .expect("the selected callback");
         assert!(invalid.request.is_violation());
         assert_eq!(invalid.detail, "callback needs mutable access");
     }

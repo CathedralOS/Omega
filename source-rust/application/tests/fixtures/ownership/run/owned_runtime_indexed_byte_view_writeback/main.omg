@@ -1,6 +1,6 @@
 data Settings<'storage> { identifier: @'storage [u8]; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable settings: [Settings; 2] = [
         Settings { identifier: "before" },
         Settings { identifier: "longer" }
@@ -12,5 +12,5 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

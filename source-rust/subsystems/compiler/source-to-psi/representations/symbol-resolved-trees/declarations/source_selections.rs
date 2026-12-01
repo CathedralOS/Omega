@@ -497,10 +497,9 @@ impl record_storage::Record for SpanIndex {
             if map.is_empty() {
                 return Ok(Self::default());
             }
-            let bytes = record_storage::shared_allocation_bytes(std::alloc::Layout::new::<
-                SpanPositions,
-            >())
-            .ok_or_else(|| input.error("selection index allocation overflow"))?;
+            let bytes =
+                record_storage::shared_allocation_bytes(std::alloc::Layout::new::<SpanPositions>())
+                    .ok_or_else(|| input.error("selection index allocation overflow"))?;
             input.allocate(bytes)?;
             Ok(Self {
                 retained: Vec::new(),

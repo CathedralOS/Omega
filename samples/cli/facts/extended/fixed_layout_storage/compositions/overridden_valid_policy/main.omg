@@ -3,14 +3,14 @@ use {omega}/language/core/layout.omg;
 use {omega}/language/core/numeric_conversion.omg;
 data Payload [copy] { first: u64; value: u64; }
 Policy satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
         |layout|::LayoutPlan { entries: entries, entry_count: 2, size_fixed: 16, size_is_dynamic: false, align: 8 }
     }
 }
-boundary trait ReadValue { machine read() -> u64 reaches none crashes none; }
+boundary trait ReadValue { machine read() -> u64 reaches none; }
 DefaultRead satisfies ReadValue {
     machine read() -> u64 {
         let mutable storage: |layout|::LayoutStorage<Payload, Policy>;
@@ -21,7 +21,7 @@ DefaultRead satisfies ReadValue {
     }
 }
 OverrideRead satisfies ReadValue { machine read() -> u64 { 7u64 } }
-machine main() reaches ReadValue crashes Trap {
+machine main() reaches ReadValue crashes? Trap {
     let value: u64 = ReadValue::read();
     transition value == 7u64 { true -> done(), _ -> bad() }
     machine done() {}

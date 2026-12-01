@@ -18,7 +18,7 @@ machine from_machine<'row>(items: @'row mutable [u8; 4], which: i64) -> @'row mu
         _ -> open_end(items, 3)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 4] = [1, 2, 3, 4];
     let window: @mutable [u8] = from_machine(@mutable bytes, 0);
     transition window.length == 2 { true -> done(), false -> bad() }

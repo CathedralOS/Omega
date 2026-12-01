@@ -31,7 +31,7 @@ machine probe() -> i64 {
     bitwise_and_join(true)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 23 {
         true -> done(),
         _ -> bad()

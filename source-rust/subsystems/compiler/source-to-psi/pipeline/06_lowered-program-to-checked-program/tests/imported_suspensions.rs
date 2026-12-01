@@ -65,13 +65,13 @@ fn callee<'a>(program: &'a Program, caller: &str) -> &'a TerminalMachine {
 /// returns, and the checker accepts both programs.
 #[test]
 fn a_suspended_call_waits_on_the_machine_its_file_qualifier_selects() {
-    let yes = "public machine ready(x: i32) -> bool suspends { true }";
-    let no = "public machine ready(x: i32) -> bool suspends { false }";
+    let yes = "public machine ready(x: i32) -> bool suspends? { true }";
+    let no = "public machine ready(x: i32) -> bool suspends? { false }";
     for subject in [BOUND, DIRECT] {
         let main = format!(
             "use kit.omg; use other.omg;
-machine choose(x: i32) -> u8 suspends {{ {subject} {{ true -> (17u8), _ -> (23u8), }} }}
-machine sibling(x: i32) -> bool suspends {{ suspend |other|::ready(x) }}"
+machine choose(x: i32) -> u8 suspends? {{ {subject} {{ true -> (17u8), _ -> (23u8), }} }}
+machine sibling(x: i32) -> bool suspends? {{ suspends? |other|::ready(x) }}"
         );
         for (kit, other, kit_answers) in [(yes, no, true), (no, yes, false)] {
             let program = Program::try_of(&files(kit, other, &main))
@@ -91,16 +91,16 @@ machine sibling(x: i32) -> bool suspends {{ suspend |other|::ready(x) }}"
     }
 }
 
-const READY: &str = "machine wait(x: i32) -> i32 suspends { x }
-machine ready(x: i32) -> bool suspends {
-    let v: i32 = suspend wait(x); let observed: i32 = |kit|::v(); observed == v
+const READY: &str = "machine wait(x: i32) -> i32 suspends? { x }
+machine ready(x: i32) -> bool suspends? {
+    let v: i32 = suspends? wait(x); let observed: i32 = |kit|::v(); observed == v
 }";
 
 fn choose(subject: &str) -> String {
     format!(
         "use kit.omg;
 {READY}
-machine choose(x: i32) -> i32 suspends {{
+machine choose(x: i32) -> i32 suspends? {{
     {subject} {{ true -> accept(), _ -> other(), }}
     machine accept() -> i32 {{ |kit|::v() }}
     machine other() -> i32 {{ 0 }}

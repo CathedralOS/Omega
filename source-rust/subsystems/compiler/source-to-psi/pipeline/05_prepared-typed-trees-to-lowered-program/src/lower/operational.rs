@@ -24,6 +24,8 @@ pub(crate) fn retain(
             origin: CallOrigin::Authored,
             acknowledges_suspend: acknowledgement.acknowledges_suspend,
             acknowledges_block: acknowledgement.acknowledges_block,
+            suspend_modality: acknowledgement.effective_suspend_modality(),
+            block_modality: acknowledgement.effective_block_modality(),
             suspension_position,
         },
     });

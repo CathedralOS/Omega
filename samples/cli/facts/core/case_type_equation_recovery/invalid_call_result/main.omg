@@ -21,7 +21,7 @@ machine probe() -> bool {
     extract(number()) == 7 && extract(other_number()) == 9
         && extract(flag()) == true && extract(other_flag()) == false
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == true {
         true -> done(),
         _ -> bad()

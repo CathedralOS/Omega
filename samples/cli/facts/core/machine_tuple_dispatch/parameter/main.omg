@@ -36,7 +36,7 @@ requires kept == true
     hold(direct)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition relay(true) {
         true -> done(),
         _ -> bad()

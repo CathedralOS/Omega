@@ -2,17 +2,17 @@
 boundary trait Handler {}
 boundary trait Other {}
 boundary trait Registrar {
-    machine execute(value: u32) -> u32 reaches none crashes none invokes Handler;
+    machine execute(value: u32) -> u32 reaches none invokes Handler;
 }
 Runner satisfies Registrar {
-    machine execute(value: u32) -> u32 reaches none crashes none { value }
+    machine execute(value: u32) -> u32 reaches none { value }
 }
 machine relay<const Choice: u64>(value: u32) -> u32
-reaches none crashes none invokes Handler
+reaches none invokes Handler
 {
     Registrar::execute(value)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u32 = relay::<1>(19u32);
     let second: u32 = relay::<2>(23u32);
     transition first == 19u32 && second == 23u32 {
@@ -20,5 +20,5 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

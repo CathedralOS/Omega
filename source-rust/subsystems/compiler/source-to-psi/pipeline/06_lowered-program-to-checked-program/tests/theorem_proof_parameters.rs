@@ -1163,7 +1163,7 @@ fn a_named_theorem_over_a_record_whose_body_does_work_is_refused() {
 const CALLABLE_FIELD: &str = "data NonzeroIsPositive = machine(n: u8)
     requires n != 0u8
     ensures n > 0u8
-    reaches none crashes none;
+    reaches none;
 
 machine nonzero_is_positive(n: u8)
 requires n != 0u8
@@ -1239,7 +1239,7 @@ fn a_field_whose_selections_are_proved_only_for_seven_cannot_be_cited() {
             "data OnlySeven = machine(n: u8)
     requires n == 7u8
     ensures n > 0u8
-    reaches none crashes none;
+    reaches none;
 
 machine only_seven(n: u8)
 requires n == 7u8

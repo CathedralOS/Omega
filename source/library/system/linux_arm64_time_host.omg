@@ -74,19 +74,19 @@ public LinuxArm64TimeHost satisfies |time_host|::TimeHost {
     machine sleep(milliseconds: u32)
     reaches |time_host|::TimeHost
     invokes |raw_time|::LinuxArm64TimeRead
-    blocks
+    blocks?
     {
-        transition { _ -> block wait(milliseconds) }
+        transition { _ -> blocks? wait(milliseconds) }
 
-        machine wait(milliseconds: u32) {
+        machine wait(milliseconds: u32) blocks? {
             let request: LinuxArm64TimeHostInstant = LinuxArm64TimeHostInstant {
                 seconds: |numeric|::widen_u32_to_i64(milliseconds / 1000),
                 nanoseconds: |numeric|::widen_u32_to_i64(milliseconds % 1000) * 1000000
             };
-            let outcome: i64 = block |raw_time|::LinuxArm64TimeRead::nanosleep(@request, 0);
+            let outcome: i64 = blocks? |raw_time|::LinuxArm64TimeRead::nanosleep(@request, 0);
             transition outcome == 0 {
                 true -> done(),
-                _ -> block wait(milliseconds)
+                _ -> blocks? wait(milliseconds)
             }
         }
 

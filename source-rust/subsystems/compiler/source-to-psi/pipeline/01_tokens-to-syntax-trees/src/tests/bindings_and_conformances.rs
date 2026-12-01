@@ -780,7 +780,7 @@ fn retired_provides_declarations_name_the_external_leaf_migration() {
         "host demo_target provides Flags { open_read -> Syscall(0) }",
     ] {
         let source = format!(
-            "boundary trait Flags {{ machine open_read() -> i32 reaches none crashes none; }}\n{declaration}"
+            "boundary trait Flags {{ machine open_read() -> i32 reaches none; }}\n{declaration}"
         );
         let error = crate::tests::parse_error(&source);
         assert!(
@@ -825,7 +825,7 @@ fn retired_abi_declaration_names_requirement_owned_calling_policy() {
 #[test]
 fn external_stack_demand_reads_three_semantic_tokens_across_trivia() {
     for demand in ["stack 32 bytes", "stack /* limit */ 32 // count\n bytes"] {
-        let source = format!("boundary machine wait() reaches none crashes none {demand};");
+        let source = format!("boundary machine wait() reaches none {demand};");
         let parsed = crate::tests::parse_source(&source);
         assert_eq!(
             crate::tests::root_machine_unwrap(&parsed).admitted_same_stack_bytes,
@@ -833,7 +833,7 @@ fn external_stack_demand_reads_three_semantic_tokens_across_trivia() {
         );
     }
 
-    let source = "boundary machine wait() reaches none crashes none stack 0 bytes;";
+    let source = "boundary machine wait() reaches none stack 0 bytes;";
     let tokens = crate::frontend_fixture::Lexer::new(source)
         .tokenize()
         .unwrap();
@@ -843,8 +843,7 @@ fn external_stack_demand_reads_three_semantic_tokens_across_trivia() {
 
 #[test]
 fn caller_stack_is_an_explicit_external_requirement() {
-    let text =
-        "boundary trait Firmware { machine emit() reaches none crashes none stack 128 bytes; }";
+    let text = "boundary trait Firmware { machine emit() reaches none stack 128 bytes; }";
     let parsed = crate::tests::parse_source(text);
     let Some(Item::Trait(interface)) = parsed.root_items().next() else {
         panic!("boundary trait");

@@ -10,7 +10,6 @@ machine sorted(values: @[i32; 16]) -> bool {
 
 machine check_sorted(values: @[i32; 16], remaining: u64) -> bool
 requires remaining <= 15
-terminates
 terminates by remaining in 0..=15
 {
     transition remaining >= 1 {

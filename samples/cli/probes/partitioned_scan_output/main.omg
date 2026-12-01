@@ -41,7 +41,7 @@ machine scan<'storage>(partitions: @mutable [Partition<'storage>], input: @[i32]
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let input: [i32; 6] = [-4, 7, 0, 9, 11, 13];
     let mutable empty: [i32; 1] = [-17];
     let mutable first: [i32; 4] = [-1, -1, -1, -1];

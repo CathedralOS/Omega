@@ -46,7 +46,7 @@ requires Length <= 7 && embed(Length) + 1 == embed(NextLength)
     };
     bounded::<NextLength, NextTotal>(next)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let nil [erased]: Vector<0, 0> = Vector::Nil;
     let remaining: u64 = through_parameter::<0, 0, 1, 7>(nil);
     transition remaining == 73 { true -> done(), _ -> bad() }

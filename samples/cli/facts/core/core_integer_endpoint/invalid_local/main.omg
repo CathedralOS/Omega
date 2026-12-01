@@ -10,7 +10,7 @@ ensures result == 0u32
 
 machine probe() -> u32 { let value: u32 = |integer|::max::<u16>() as u32; consume(value) }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 0u32 && |integer|::width_bits::<u32>() == 32u64 && !|integer|::is_signed::<u32>() { true -> done(), _ -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }

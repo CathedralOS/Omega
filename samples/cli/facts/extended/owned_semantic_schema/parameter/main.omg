@@ -38,20 +38,20 @@ machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
         }
     }
 }
-machine require_true(value: bool) crashes Trap {
+machine require_true(value: bool) crashes? Trap {
     transition value { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
 
-machine check_qualification<'graph, 'expected>(payload: @|reflect|::SchemaNode<'graph>, expected_graph: @|reflect|::TypeSchema<'expected>, same: bool) crashes Trap {
+machine check_qualification<'graph, 'expected>(payload: @|reflect|::SchemaNode<'graph>, expected_graph: @|reflect|::TypeSchema<'expected>, same: bool) crashes? Trap {
     let expected_fields: |reflect|::SchemaMembers<'expected> = |reflect|::schema_fields(expected_graph);
     let expected: |reflect|::SchemaNode<'expected> = |reflect|::members_get(@expected_fields, 0u64);
     let observed: bool = equal_bytes(|reflect|::node_qualified_type(payload), |reflect|::node_qualified_type(@expected));
     require_true(observed == same);
 }
 
-machine inspect<'graph>(graph: @|reflect|::TypeSchema<'graph>) crashes Trap {
+machine inspect<'graph>(graph: @|reflect|::TypeSchema<'graph>) crashes? Trap {
     let root: |reflect|::SchemaNode<'graph> = |reflect|::schema_root(graph);
     let fields: |reflect|::SchemaMembers<'graph> = |reflect|::schema_fields(graph);
     let cases: |reflect|::SchemaMembers<'graph> = |reflect|::schema_cases(graph);
@@ -113,8 +113,8 @@ machine inspect<'graph>(graph: @|reflect|::TypeSchema<'graph>) crashes Trap {
     let invalid: |reflect|::SchemaNode<'graph> = |reflect|::schema_node(graph, 0u64);
     require_true(|reflect|::node_role(@invalid) == 0u64);
 }
-machine consume(selected: |reflect|::TypeSchema) crashes Trap { inspect(@selected); }
-machine main() crashes Trap {
+machine consume(selected: |reflect|::TypeSchema) crashes? Trap { inspect(@selected); }
+machine main() crashes? Trap {
     let produced: |reflect|::TypeSchema = describe_here::<Reading>();
     consume(produced);
 }

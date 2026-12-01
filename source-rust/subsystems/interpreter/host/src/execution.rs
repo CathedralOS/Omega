@@ -252,9 +252,11 @@ pub fn execute_with_image_installation(
     image: &terminal_interpreter::TerminalRuntimeSupplies,
     quantum: std::num::NonZeroU64,
 ) -> Result<TerminalRuntimeObservation, TerminalRuntimeError> {
-    let layouts = image.native_code_layouts().ok_or(TerminalRuntimeError::InvalidProvision(
-        "published image supplied no checked linked code layouts",
-    ))?;
+    let layouts = image
+        .native_code_layouts()
+        .ok_or(TerminalRuntimeError::InvalidProvision(
+            "published image supplied no checked linked code layouts",
+        ))?;
     let installation = host
         .program()
         .admit_runtime_supplies(TerminalRuntimeSupplyRequest {
@@ -483,9 +485,7 @@ fn layout_target_facts(
 ) -> Result<psi_target_layouts::LayoutTargetFacts, psi_target_layouts::TargetLayoutSelectionError> {
     target::TargetProfile::from_canonical_target_name(name)
         .map_err(|reason| {
-            psi_target_layouts::TargetLayoutSelectionError::InvalidTargetInput(
-                reason.to_string(),
-            )
+            psi_target_layouts::TargetLayoutSelectionError::InvalidTargetInput(reason.to_string())
         })?
         .layout_target_facts()
         .ok_or_else(|| {

@@ -27,7 +27,7 @@ machine leading(text: @[u8; 2] in Utf8) -> Leading {
     }
 }
 data Main {}
-machine exercise(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes? Trap {
     let text: [u8; 2] in Utf8 = "OK" as +Utf8;
     let first: Leading = leading(@text);
     transition first {
@@ -39,7 +39,7 @@ machine exercise(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

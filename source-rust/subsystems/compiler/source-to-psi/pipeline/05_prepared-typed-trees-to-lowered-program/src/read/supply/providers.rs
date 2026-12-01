@@ -215,6 +215,8 @@ impl Program<'_> {
             blocks_keyword_source_spans: machine.blocks_keyword_source_spans.clone(),
             suspends: machine.suspends,
             blocks: machine.blocks,
+            suspend_modality: machine.suspend_modality,
+            block_modality: machine.block_modality,
             admitted_same_stack_bytes: machine.admitted_same_stack_bytes,
             contracts: machine.contracts,
             termination_guarantee: machine

@@ -37,7 +37,7 @@ const AMOUNT: u64 = 29;
 machine exercise(select: bool) -> u64 {
     observe(ConservingTransfer::transfer(Region { amount: AMOUNT }))
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u64 = exercise(true);
     let second: u64 = exercise(false);
     transition first == 29 && second == 29 { true -> done(), _ -> bad() }

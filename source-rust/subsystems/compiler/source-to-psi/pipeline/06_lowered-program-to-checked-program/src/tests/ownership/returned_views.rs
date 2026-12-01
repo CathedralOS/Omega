@@ -157,7 +157,7 @@ data Token { id: u64; }
 boundary trait Fs {
     machine path(token: @Token) -> @[u8]
     ensures result.length > 0u64
-    reaches none crashes none;
+    reaches none;
 }
 machine needs_bytes(bytes: @[u8]) requires bytes.length > 0u64 {}
 machine consume(token: @Token) reaches Fs invokes Fs {
@@ -185,7 +185,7 @@ fn a_saved_boundary_result_observation_requires_its_declared_shape() {
 data Packet { count: u64; }
 boundary trait Reader {
     machine issue(count: u64) -> Packet
-    requires count == 2u64 ensures result.count == 2u64 reaches none crashes none;
+    requires count == 2u64 ensures result.count == 2u64 reaches none;
 }
 machine entry() -> u64 reaches Reader invokes Reader {
     let packet: Packet = Reader::issue(2u64);
@@ -260,7 +260,7 @@ fn a_guarded_read_of_a_provider_view_keeps_its_input_alive() {
     let source = r#"
 data Token { bytes: [u8; 2]; }
 boundary trait Fs {
-    machine path(token: @Token) -> @[u8] reaches none crashes none;
+    machine path(token: @Token) -> @[u8] reaches none;
 }
 machine read(value: @u8) -> u8 { $value }
 machine entry() -> u8 reaches Fs invokes Fs {
@@ -285,7 +285,7 @@ machine entry() -> u8 reaches Fs invokes Fs {
 #[test]
 fn a_boundary_can_lend_a_provider_owned_integer_for_an_immediate_read() {
     let source = r#"
-boundary trait Errno { machine slot() -> @i32 reaches none crashes none; }
+boundary trait Errno { machine slot() -> @i32 reaches none; }
 machine read(slot: @i32) -> i32 { $slot }
 machine entry() -> i32 reaches Errno invokes Errno { read(Errno::slot()) }
 "#;
@@ -296,7 +296,7 @@ machine entry() -> i32 reaches Errno invokes Errno { read(Errno::slot()) }
 fn a_provider_reference_keeps_its_declared_input_borrow_until_the_read() {
     let source = r#"
 data Token { id: u64; }
-boundary trait ErrorState { machine slot(token: @Token) -> @i32 reaches none crashes none; }
+boundary trait ErrorState { machine slot(token: @Token) -> @i32 reaches none; }
 machine read(other: @mutable Token, slot: @i32) -> i32 { other.id = 4; $slot }
 machine entry() -> i32 reaches ErrorState invokes ErrorState {
     let mutable token: Token = Token { id: 1 };
@@ -320,7 +320,7 @@ machine entry() -> i32 reaches ErrorState invokes ErrorState {
 
 const RETURNED_VIEW: &str = r#"
 data Token { id: u64; }
-boundary trait Fs { machine required_path(output: @Token) -> @[u8] reaches none crashes none; }
+boundary trait Fs { machine required_path(output: @Token) -> @[u8] reaches none; }
 machine path(output: @Token) -> @[u8] reaches Fs invokes Fs { Fs::required_path(output) }
 machine see(bytes: @[u8]) { }
 machine entry() reaches Fs invokes Fs {
@@ -342,7 +342,7 @@ fn a_view_a_boundary_returned_is_handed_on_by_a_machine() {
 fn a_parked_provider_result_requires_its_original_lender_and_producing_call() {
     let source = r"
 data Token { id: u64; }
-boundary trait Fs { machine path(source: @Token) -> @[u8] reaches none crashes none; }
+boundary trait Fs { machine path(source: @Token) -> @[u8] reaches none; }
 machine helper(source: @Token) -> @[u8] reaches Fs invokes Fs { Fs::path(source) }
 machine see(bytes: @[u8]) {}
 machine keep(token: @Token) {}
@@ -386,7 +386,7 @@ machine entry() reaches Fs invokes Fs suspends {
 fn a_provider_view_keeps_its_input_loan_without_borrowing_independent_storage() {
     let source = r#"
 data Token { id: u64; }
-boundary trait Fs { machine path(source: @Token) -> @[u8] reaches none crashes none; }
+boundary trait Fs { machine path(source: @Token) -> @[u8] reaches none; }
 machine helper(source: @Token) -> @[u8] reaches Fs invokes Fs { Fs::path(source) }
 machine see(bytes: @[u8]) {}
 machine use_path(other: @mutable Token, bytes: @[u8]) { see(bytes); other.id = 4; }
@@ -474,7 +474,7 @@ fn provider_permission_cannot_be_claimed_as_owned_storage(source: &str) {
 fn provider_indexed_view_payloads_keep_their_actual_lender() {
     let program = r#"
 data Token { id: u64; }
-boundary trait Fs { machine path(token: @Token) -> @[u8] ensures result.length > 0u64 reaches none crashes none; }
+boundary trait Fs { machine path(token: @Token) -> @[u8] ensures result.length > 0u64 reaches none; }
 machine see(value: @u8) {}
 machine entry() reaches Fs invokes Fs {
     let token: Token = Token { id: 1 };
@@ -549,7 +549,7 @@ fn a_view_of_unknown_origin_keeps_what_the_call_was_given() {
     let program = |before: &str, after: &str| {
         format!(
             r#"
-boundary trait Fs {{ machine echo(bytes: @[u8]) -> @[u8] reaches none crashes none; }}
+boundary trait Fs {{ machine echo(bytes: @[u8]) -> @[u8] reaches none; }}
 machine pass(bytes: @[u8]) -> @[u8] reaches Fs invokes Fs {{ Fs::echo(bytes) }}
 machine see(bytes: @[u8]) {{ }}
 machine entry() reaches Fs invokes Fs {{
@@ -581,7 +581,7 @@ machine second_view<'first, 'second>(first: @'first [u8], second: @'second [u8])
 }
 machine see(bytes: @[u8]) {}
 data SelectFirst = machine<'left, 'right>(left: @'left [u8], right: @'right [u8]) -> @'left [u8]
-        reaches none crashes none;
+        reaches none;
 machine use_selected(
     select: SelectFirst,
     first: @[u8], second: @[u8]
@@ -613,7 +613,7 @@ fn a_boundary_view_keeps_its_declared_input_loan() {
         format!(
             r#"
 data Token {{ id: u64; }}
-boundary trait Fs {{ machine path(hint: u64, token: @Token) -> @[u8] reaches none crashes none; }}
+boundary trait Fs {{ machine path(hint: u64, token: @Token) -> @[u8] reaches none; }}
 machine see(bytes: @[u8]) {{ }}
 machine eat(token: Token) {{ }}
 machine entry() reaches Fs invokes Fs {{
@@ -650,7 +650,7 @@ fn a_boundary_view_does_not_lend_unrelated_storage() {
 data Token { id: u64; }
 boundary trait Fs {
     machine path(token: @Token) -> @[u8]
-        reaches none crashes none;
+        reaches none;
 }
 machine see(bytes: @[u8]) { }
 machine eat(token: Token) { }
@@ -675,7 +675,7 @@ machine entry() reaches Fs invokes Fs {
 
 const PROVIDER_VIEW: &str = r#"
 data Token { id: u64; }
-boundary trait Fs { machine path(hint: u64, token: @Token) -> @[u8] reaches none crashes none; }
+boundary trait Fs { machine path(hint: u64, token: @Token) -> @[u8] reaches none; }
 machine see(bytes: @[u8]) { }
 machine entry() reaches Fs invokes Fs {
     let token: Token = Token { id: 1 };
@@ -688,7 +688,7 @@ const MUTABLE_PROVIDER_SETTING: &str = r#"
 data Group { disabled: bool; }
 data Facet {}
 boundary trait Registration {
-    machine issue(facet: @Facet) -> @mutable Group reaches none crashes none;
+    machine issue(facet: @Facet) -> @mutable Group reaches none;
 }
 machine observe(group: @Group) -> bool { group.disabled }
 machine keep<'a>(group: @'a Group) -> @'a Group { group }
@@ -730,8 +730,8 @@ fn a_call_can_mutate_provider_scalar_cells_without_a_guest_address() {
 data Fields { value: i32; }
 data Settings { fields: Fields; enabled: bool; }
 boundary trait Source {
-    machine issue() -> @mutable Settings reaches none crashes none;
-    machine configure(settings: @mutable Settings) reaches none crashes none;
+    machine issue() -> @mutable Settings reaches none;
+    machine configure(settings: @mutable Settings) reaches none;
 }
 machine entry() -> i32 reaches Source invokes Source {
     let settings: @mutable Settings = Source::issue();
@@ -744,21 +744,21 @@ machine entry() -> i32 reaches Source invokes Source {
 }
 
 const PROVIDER_REFERENCE: &str = r#"
-boundary trait Source { machine slot() -> @i32 reaches none crashes none; }
+boundary trait Source { machine slot() -> @i32 reaches none; }
 machine read(slot: @i32) -> i32 { $slot }
 machine entry() -> i32 reaches Source invokes Source { read(Source::slot()) }
 "#;
 
 const PROVIDER_RECORD_REFERENCE: &str = r#"
 data Pair { left: i32; right: i32; }
-boundary trait Source { machine cell() -> @Pair reaches none crashes none; }
+boundary trait Source { machine cell() -> @Pair reaches none; }
 machine read(pair: @Pair) -> i32 { pair.left }
 machine entry() -> i32 reaches Source invokes Source { read(Source::cell()) }
 "#;
 
 const DIRECT_PROVIDER_FIELD: &str = r#"
 data Pair { left: i32; right: i32; }
-boundary trait Source { machine cell() -> @Pair reaches none crashes none; }
+boundary trait Source { machine cell() -> @Pair reaches none; }
 machine entry() -> i32 reaches Source invokes Source {
     let pair: @Pair = Source::cell();
     pair.left
@@ -768,7 +768,7 @@ machine entry() -> i32 reaches Source invokes Source {
 const PROVIDER_NESTED_RECORD_REFERENCE: &str = r#"
 data Values { left: i32; right: i32; }
 data Pair { values: Values; other: i32; }
-boundary trait Source { machine cell() -> @Pair reaches none crashes none; }
+boundary trait Source { machine cell() -> @Pair reaches none; }
 machine read(pair: @Pair) -> i32 { pair.values.left }
 machine entry() -> i32 reaches Source invokes Source { read(Source::cell()) }
 "#;
@@ -943,7 +943,7 @@ fn boundary_reference_completion_cannot_claim_owned_backing() {
 fn boundary_reference_completion_keeps_its_logical_input_loan() {
     let source = r#"
 data Token { id: u64; }
-boundary trait Source { machine slot(token: @Token) -> @i32 reaches none crashes none; }
+boundary trait Source { machine slot(token: @Token) -> @i32 reaches none; }
 machine read(slot: @i32) -> i32 { $slot }
 machine eat(token: Token) {}
 machine entry() -> i32 reaches Source invokes Source {
@@ -1177,7 +1177,7 @@ fn boundary_result_lifetime_metadata_is_independently_validated() {
 fn a_caller_chosen_boundary_view_has_no_input_loan() {
     let source = r#"
 data Token { id: u64; }
-boundary trait Fs { machine path(hint: u64) -> @[u8] reaches none crashes none; }
+boundary trait Fs { machine path(hint: u64) -> @[u8] reaches none; }
 machine see(bytes: @[u8]) { }
 machine eat(token: Token) { }
 machine entry() reaches Fs invokes Fs {
@@ -1254,7 +1254,7 @@ fn a_nested_boundary_view_keeps_its_input_loan() {
     let source = r#"
 data Token { id: u64; }
 data Path<'a> { bytes: @'a [u8]; }
-boundary trait Fs { machine path(token: @Token) -> Path reaches none crashes none; }
+boundary trait Fs { machine path(token: @Token) -> Path reaches none; }
 machine forward(token: @Token) -> Path reaches Fs invokes Fs { Fs::path(token) }
 machine see(bytes: @[u8]) { }
 machine eat(token: Token) { }
@@ -1345,7 +1345,7 @@ machine entry() reaches Fs invokes Fs {
 fn a_boundary_view_keeps_the_backing_of_a_stored_input_view() {
     let source = r#"
 data View<'a> { bytes: @'a [u8]; }
-boundary trait Fs { machine path(view: View) -> @[u8] reaches none crashes none; }
+boundary trait Fs { machine path(view: View) -> @[u8] reaches none; }
 machine see(bytes: @[u8]) { }
 machine entry() reaches Fs invokes Fs {
     let mutable name: [u8; 4] = [1, 2, 3, 4];
@@ -1377,7 +1377,7 @@ machine select(pair: @mutable Pair) -> @mutable Cell {
         transition { _ -> @mutable cells[1u64] }
     }
 }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable pair: Pair;
     pair.cells[0u64].value = 7u32;
     let cell: @mutable Cell = select(@mutable pair);
@@ -1416,7 +1416,7 @@ requires index < 2u64 {
         @mutable cells[index]
     }
 }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable pair: Pair;
     pair.cells[0u64].value = 7u32;
     let mutable selector: u64 = 1u64;
@@ -1537,7 +1537,7 @@ fn reborrowing_a_provider_returned_view_into_a_nested_machine_pins_its_lender() 
 data Token { id: u64; }
 data View { value: u64; }
 boundary trait Provider {
-    machine open(token: @Token) -> @View reaches none crashes none;
+    machine open(token: @Token) -> @View reaches none;
 }
 machine observe(value: @u64) -> u64 { $value }
 machine eat(token: Token) {}
@@ -1573,7 +1573,7 @@ machine entry() -> u64 reaches Provider invokes Provider {
 data Token { id: u64; }
 data View { value: u64; }
 boundary trait Provider {
-    machine open(token: @Token) -> @View reaches none crashes none;
+    machine open(token: @Token) -> @View reaches none;
 }
 machine observe(value: @u64) -> u64 { $value }
 machine eat(token: Token) {}
@@ -1606,7 +1606,7 @@ data Item [copy] { value: u64; }
 data Token { id: u64; }
 data Bucket [copy] { items: [Item; 4]; other: u64; }
 boundary trait Provider {
-    machine open(items: @[Item]) -> @Item reaches none crashes none;
+    machine open(items: @[Item]) -> @Item reaches none;
 }
 machine observe(value: @u64) -> u64 { $value }
 machine eat_token(token: Token) {}

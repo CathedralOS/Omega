@@ -11,7 +11,7 @@ machine choose(flag: bool) -> Bonus
 ensures result.value == 2 {
     match flag { true -> Bonus { value: 1 }, false -> Bonus { value: 2 } }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: bool = consume(choose(true));
     let accepted: bool = first && consume(choose(false));
     transition accepted { true -> done(), false -> bad() }

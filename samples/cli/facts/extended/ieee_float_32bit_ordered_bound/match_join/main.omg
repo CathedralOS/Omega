@@ -25,7 +25,7 @@ machine probe(left: Reading, right: Reading, choice: bool) -> i32 {
     verify_f32_window(value)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let low: Reading = Reading { value: 1.75f32 };
     let high: Reading = Reading { value: 2.25f32 };
     transition probe(high, low, true) == 0 && probe(high, low, false) == 0 {

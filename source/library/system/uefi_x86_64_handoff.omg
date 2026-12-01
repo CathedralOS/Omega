@@ -38,10 +38,10 @@ public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootS
         memory: @mutable u64
     ) -> u64
         reaches UefiBootServices
-        crashes none;
+;
     machine free_pages(this: @|tables|::EfiBootServicesTable, memory: u64, pages: u64) -> u64
         reaches UefiBootServices
-        crashes none;
+;
     machine get_memory_map(
         this: @|tables|::EfiBootServicesTable,
         map_size: @mutable u64,
@@ -51,10 +51,10 @@ public boundary trait UefiBootServices: |abi|::Calling<|uefi_calling|::UefiBootS
         descriptor_version: @mutable u32
     ) -> u64
         reaches UefiBootServices
-        crashes none;
+;
     machine exit_boot_services(this: @|tables|::EfiBootServicesTable, image: u64, map_key: u64) -> u64
         reaches UefiBootServices
-        crashes none;
+;
 }
 // The compiler-owned terminal edges (`transfer` and `firmware_return`) live
 // in bundled core `uefi_handoff_termination.omg` under sealed catalog custody.

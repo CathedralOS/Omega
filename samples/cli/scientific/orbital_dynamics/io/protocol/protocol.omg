@@ -17,7 +17,7 @@ public data Protocol {
 }
 // Fixed decimal notation, bounded to 512 bytes, exactly seven tokens and EOF.
 // Accumulator envelope prevents nonfinite values before any model operation.
-public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks crashes Trap {
+public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|::ProcessExit + |process_authority|::StandardInput blocks? crashes? Trap {
     protocol.position = 0; protocol.length = 0;
     protocol.accumulator = 0.0; protocol.scale = 1.0;
     protocol.fraction = false; protocol.fractional_digits = 0; protocol.negative = false;
@@ -26,8 +26,8 @@ public machine read(protocol: @mutable Protocol) -> bool reaches |process_exit|:
     machine scan(protocol: @mutable Protocol) -> bool {
         transition protocol.length < 512 { true -> observe(protocol), false -> rejected() }
     }
-    machine observe(protocol: @mutable Protocol) -> bool {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine observe(protocol: @mutable Protocol) -> bool blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         protocol.length = protocol.length + 1;
         transition observed {
             |console|::ByteRead::Error -> rejected(),

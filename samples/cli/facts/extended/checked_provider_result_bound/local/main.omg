@@ -1,7 +1,7 @@
 // Expected exit: 0.
-public boundary trait Required { machine get() -> u32 reaches none ensures result <= 1 crashes none; }
+public boundary trait Required { machine get() -> u32 reaches none ensures result <= 1; }
 public Actual satisfies Required { machine get() -> u32 ensures result <= 1 { 1 } }
-machine main() reaches Required crashes Trap {
+machine main() reaches Required crashes? Trap {
     let values: [u32; 2] = [7, 11];
     let index: u32 = Required::get();
     let observed: u32 = values[index];

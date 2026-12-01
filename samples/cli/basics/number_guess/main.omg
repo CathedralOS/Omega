@@ -86,36 +86,36 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     // Verify found within 7 guesses.
     transition main.search.found == 1 {
-        true -> block check_guesses(main),
-        _ -> block not_found_error(main)
+        true -> blocks? check_guesses(main),
+        _ -> blocks? not_found_error(main)
     }
 
-    machine check_guesses(main: @mutable Main) {
+    machine check_guesses(main: @mutable Main) blocks? {
         // Exactly 7 guesses needed: 7 * 10 = 70.
         transition main.search.guesses == 7 {
-            true -> block good(main),
-            _ -> block bad_guesses(main)
+            true -> blocks? good(main),
+            _ -> blocks? bad_guesses(main)
         }
     }
 
-    machine good(main: @mutable Main) {
+    machine good(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: found 42 in exactly 7 guesses (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
 
-    machine not_found_error(main: @mutable Main) {
+    machine not_found_error(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: target never found (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 
-    machine bad_guesses(main: @mutable Main) {
+    machine bad_guesses(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: wrong guess count (exit 72)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(72);
     }
 }
@@ -123,5 +123,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

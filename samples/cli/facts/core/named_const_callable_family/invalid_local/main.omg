@@ -18,7 +18,7 @@ requires second == 2
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let four: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let two: [u8; 2] = [5u8, 6u8];
     let first: u64 = apply::<FOUR, measure>(@four);

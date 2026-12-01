@@ -1,12 +1,12 @@
 use main.omg as program;
 
-machine hosted_entry() crashes Trap {
+machine hosted_entry() crashes? Trap {
     transition |program|::entry() == 0u8 {
         true -> done(),
         false -> unexpected()
     }
     machine done() {}
-    machine unexpected() crashes Trap { crash Trap; }
+    machine unexpected() crashes? Trap { crash Trap; }
 }
 
 machine build(builder: @mutable BuildPlan) {

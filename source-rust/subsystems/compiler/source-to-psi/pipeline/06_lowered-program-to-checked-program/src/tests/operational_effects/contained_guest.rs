@@ -18,7 +18,7 @@ use terminal_interpreter::{
 };
 
 const CALLS_HOST: &str = r"
-boundary trait Gate { machine visit() reaches none crashes none; }
+boundary trait Gate { machine visit() reaches none; }
 machine main() -> u8 reaches Gate invokes Gate {
     Gate::visit();
     3

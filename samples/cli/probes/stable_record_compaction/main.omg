@@ -43,7 +43,7 @@ ensures result <= events.length
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable events: [Event; 8] = [
         Event { identifier: 90, score: 91, active: false, stamp: 92 },
         Event { identifier: 10, score: 5, active: true, stamp: 100 },

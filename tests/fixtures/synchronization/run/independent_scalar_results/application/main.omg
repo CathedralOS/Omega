@@ -4,7 +4,7 @@ machine wait(signal: @|signals|::Signal) {
     transition resident == 1 { true -> wait(signal), _ -> done() }
     machine done() {}
 }
-machine main() reaches |signals|::Samples crashes none {
+machine main() reaches |signals|::Samples {
     let observed: u32 = |signals|::Samples::read(0);
     let mutable signal: |signals|::Signal;
     signal.word.store(observed, Publish);

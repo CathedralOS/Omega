@@ -19,7 +19,7 @@ public machine consume(parcel: ByteParcel) -> i32 {
 }
 public machine forward(byte: u8) -> ByteParcel { produce(byte) }
 public machine produce(byte: u8) -> ByteParcel { make(byte) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: i32 = consume(forward(128u8));
     let second: i32 = consume(forward(255u8));
     transition first == 127 && second == 0 && consume(ByteParcel::Empty) == -1 {
@@ -27,5 +27,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -2,7 +2,7 @@
 // Expected exit: 0
 public data Transform [copy] { a: f64; b: f64; c: f64; d: f64; tx: f64; ty: f64; }
 public boundary trait AffineTransforms {
-    machine make(a: f64, b: f64, c: f64, d: f64, tx: f64, ty: f64) -> Transform reaches none crashes none;
+    machine make(a: f64, b: f64, c: f64, d: f64, tx: f64, ty: f64) -> Transform reaches none;
 }
 
 machine consume(first: Transform, copied: Transform) -> i32 reaches AffineTransforms {
@@ -41,7 +41,7 @@ const TX: f64 = 5.5;
 const TY: f64 = -6.25;
 machine observe() -> bool reaches AffineTransforms { receive(AffineTransforms::make(A, B, C, D, TX, TY)) }
 
-machine main() reaches AffineTransforms crashes Trap {
+machine main() reaches AffineTransforms crashes? Trap {
     transition observe() { true -> done(), false -> failed() }
     machine done() {}
     machine failed() { crash Trap; }

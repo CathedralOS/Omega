@@ -151,7 +151,7 @@ fn a_trait_value_argument_reads_the_providers_parameter_or_the_visible_constant(
         r#"
 data K { }
 const Tag: u64 = 29u64;
-public boundary trait Reading<const N: u64> { machine total() -> u64 reaches none crashes none; }
+public boundary trait Reading<const N: u64> { machine total() -> u64 reaches none; }
 Own<const K: u64> satisfies Reading<K> { machine total() -> u64 { 1u64 } }
 Fixed satisfies Reading<Tag> { machine total() -> u64 { 2u64 } }
 "#,

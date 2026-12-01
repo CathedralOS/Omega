@@ -169,7 +169,7 @@ machine inspect_malformed<'buffer>(failure: Failure<'buffer>) -> bool {
     }
 }
 
-machine exercise(saved: Pair, edge: Pair) crashes Trap {
+machine exercise(saved: Pair, edge: Pair) crashes? Trap {
     let mutable storage: [u8; 5] = [81u8, 1u8, 2u8, 3u8, 82u8];
     let ordinary: bool = observe(@mutable storage[1u64..4u64], saved);
     let first_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 90u8
@@ -196,6 +196,6 @@ machine exercise(saved: Pair, edge: Pair) crashes Trap {
 // Constants supply semantic inputs. They grant no access to the runtime buffer.
 const SAVED: Pair = Pair { first: 17u8, last: 42u8 };
 const EDGE: Pair = Pair { first: 0u8, last: 255u8 };
-machine main() crashes Trap {
+machine main() crashes? Trap {
     exercise(SAVED, EDGE)
 }

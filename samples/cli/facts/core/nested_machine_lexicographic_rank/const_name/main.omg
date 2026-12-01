@@ -2,8 +2,7 @@
 // Expected exit: 0
 data Progress [copy] { outer: u64; inner: u64; canary: u64; }
 measure Progress::Steps lexicographic { outer, inner }
-machine count(counter: @mutable u64, progress: Progress) crashes Trap
-terminates
+machine count(counter: @mutable u64, progress: Progress) crashes? Trap
 terminates by progress -> Progress::Steps
 requires progress.outer <= 1 && progress.inner <= 2
 {
@@ -11,8 +10,7 @@ requires progress.outer <= 1 && progress.inner <= 2
         true -> step(counter, progress),
         false -> next_row(counter, progress)
     }
-    machine step(counter: @mutable u64, progress: Progress) crashes Trap
-    terminates
+    machine step(counter: @mutable u64, progress: Progress) crashes? Trap
     terminates by progress -> Progress::Steps
     requires progress.outer <= 1 && progress.inner > 0 && progress.inner <= 2
     {
@@ -20,8 +18,7 @@ requires progress.outer <= 1 && progress.inner <= 2
         let next: Progress = Progress { outer: progress.outer, inner: progress.inner - 1, canary: progress.canary };
         transition { _ -> count(counter, next) }
     }
-    machine next_row(counter: @mutable u64, progress: Progress) crashes Trap
-    terminates
+    machine next_row(counter: @mutable u64, progress: Progress) crashes? Trap
     terminates by progress -> Progress::Steps
     requires progress.outer <= 1 && progress.inner == 0
     {
@@ -30,20 +27,20 @@ requires progress.outer <= 1 && progress.inner <= 2
             false -> done(progress.canary)
         }
     }
-    machine done(canary: u64) crashes Trap {
+    machine done(canary: u64) crashes? Trap {
         transition canary == 641 { true -> finish(), false -> bad() }
     }
     machine finish() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 const Initial: Progress = Progress { outer: 1, inner: 2, canary: 641 };
 const Empty: Progress = Progress { outer: 0, inner: 0, canary: 641 };
-machine perform(counter: @mutable u64, active: bool) crashes Trap { let progress: Progress = match active { true -> Initial, false -> Empty }; count(counter, progress); }
-machine main() crashes Trap {
+machine perform(counter: @mutable u64, active: bool) crashes? Trap { let progress: Progress = match active { true -> Initial, false -> Empty }; count(counter, progress); }
+machine main() crashes? Trap {
     let mutable counter: u64 = 3;
     perform(@mutable counter, true);
     let traversed: bool = counter == 7;
     perform(@mutable counter, false);
     transition traversed && counter == 7 { true -> done(), false -> bad() }
-    machine done() {} machine bad() crashes Trap { crash Trap; }
+    machine done() {} machine bad() crashes? Trap { crash Trap; }
 }

@@ -8,7 +8,7 @@ requires value.value == 2 {
     observe(Event::Treasure { gold: 1, details: value })
 }
 const NAMED: Bonus = Bonus { value: 1 };
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let accepted: bool = consume(NAMED);
     transition accepted { true -> done(), false -> bad() }
     machine done() {}

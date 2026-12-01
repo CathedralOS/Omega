@@ -74,7 +74,9 @@ fn access_borrow_factory_of(
         || machine.termination_plan
             != (source_declarations::MachineTerminationPlan {
                 interface: source_declarations::TerminationInterface::Published(
-                    source_declarations::TerminationGuarantee::NoGuarantee,
+                    source_declarations::TerminationGuarantee::Terminates {
+                        premises: Vec::new(),
+                    },
                 ),
                 ..Default::default()
             })
@@ -215,14 +217,12 @@ fn resident_backing(
     if constraints.len() != 2 {
         return None;
     }
-    let names =
-        |name: &resolved::name::DiagnosticName, definition: &resolved::domain::DomainDefinition| {
-            program.symbols.domain_name_reaches(
-                definition.symbol,
-                name.as_str(),
-                name.source_span(),
-            )
-        };
+    let names = |name: &resolved::name::DiagnosticName,
+                 definition: &resolved::domain::DomainDefinition| {
+        program
+            .symbols
+            .domain_name_reaches(definition.symbol, name.as_str(), name.source_span())
+    };
     let mut has_granted = false;
     let mut has_resident = false;
     for constraint in constraints {

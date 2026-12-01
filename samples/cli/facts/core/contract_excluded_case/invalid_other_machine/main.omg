@@ -23,7 +23,7 @@ machine forward(number: Value<i32>, other_number: Value<i32>, flag: Value<bool>,
 machine probe() -> bool {
     forward(Value::Integer { value: 7 }, Value::Integer { value: 9 }, Value::Boolean { value: true }, Value::Boolean { value: false })
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == true {
         true -> done(),
         _ -> bad()

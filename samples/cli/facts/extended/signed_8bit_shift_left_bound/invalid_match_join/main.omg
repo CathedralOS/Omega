@@ -28,7 +28,7 @@ requires val >= 20i8 && val <= 25i8
     verify_i8_shifted(shifted)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let exit_code: i32 = exercise(20i8, true);
     transition exit_code == 0i32 {
         true -> done(),

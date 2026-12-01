@@ -42,11 +42,11 @@ ensures
         right: Region { base: base + requested, length: length - requested } as +First +Second }
 }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -54,7 +54,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -63,12 +63,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedProbe {
     machine exercise(select: bool) -> Parts
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Probe satisfies SelectedProbe {
     machine exercise(select: bool) -> Parts
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let whole: Region in First & Second = issue();
@@ -78,7 +78,7 @@ X86Probe satisfies SelectedProbe {
 
 ArmProbe satisfies SelectedProbe {
     machine exercise(select: bool) -> Parts
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let whole: Region in First & Second = issue();
@@ -102,7 +102,7 @@ machine inspect(parts: Parts) -> bool {
 machine main()
     reaches SelectedProbe, SelectedBodyCheck
     invokes SelectedProbe invokes SelectedBodyCheck
-    crashes Trap
+    crashes? Trap
 {
     let first: bool = inspect(SelectedProbe::exercise(true));
     let second: bool = inspect(SelectedProbe::exercise(false));
@@ -111,11 +111,11 @@ machine main()
     machine wrong() { crash Trap; }
 }
 
-machine x86_entry() reaches SelectedProbe, SelectedBodyCheck invokes SelectedProbe invokes SelectedBodyCheck crashes Trap {
+machine x86_entry() reaches SelectedProbe, SelectedBodyCheck invokes SelectedProbe invokes SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() reaches SelectedProbe, SelectedBodyCheck invokes SelectedProbe invokes SelectedBodyCheck crashes Trap {
+machine arm_entry() reaches SelectedProbe, SelectedBodyCheck invokes SelectedProbe invokes SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

@@ -1,6 +1,6 @@
 // A nested scalar array construction [a, b] flattens fixed-array rows into row-major element reads of their storage, preserving each row's element values across all nine places.
 // Expected exit: 0
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: [u64; 2] = [3, 5];
     let b: [u64; 2] = [7, 11];
     let result: [[u64; 2]; 2] = [a, b];

@@ -183,8 +183,8 @@ pub(crate) enum UnaryPrefix<'tokens, 'source> {
     Negate(source_text::SourceSpan),
     Acknowledge {
         input: Input<'tokens, 'source>,
-        suspend: bool,
-        block: bool,
+        suspend: language_core::OperationalModality,
+        block: language_core::OperationalModality,
     },
     Move,
 }
@@ -217,52 +217,143 @@ pub(crate) fn take_unary_prefix<'tokens, 'source>(
     {
         return Ok(None);
     }
-    if input.at_contextual("suspend")
-        && input.take_contextual("suspend").is_ok_and(|rest| {
-            !rest.at_punctuation(PunctuationKind::LeftParen) || starts_parenthesized_call(rest)
+    let starts_non_clause_call_target = |rest: Input<'_, '_>| -> bool {
+        if rest.at_punctuation(PunctuationKind::LeftParen) {
+            return starts_parenthesized_call(rest);
+        }
+        if matches!(
+            rest.tokens.first().map(|token| &token.kind),
+            Some(
+                tokens::TokenKind::NumericLiteral(_)
+                    | tokens::TokenKind::StringLiteral
+                    | tokens::TokenKind::Punctuation(
+                        PunctuationKind::Tilde
+                            | PunctuationKind::Exclamation
+                            | PunctuationKind::Dollar
+                            | PunctuationKind::At
+                            | PunctuationKind::Pipe
+                    )
+            )
+        ) {
+            return true;
+        }
+        rest.at_name_like()
+            && !rest.at_contextual("requires")
+            && !rest.at_contextual("ensures")
+            && !rest.at_contextual("reaches")
+            && !rest.at_contextual("invokes")
+            && !rest.at_contextual("crashes")
+            && !rest.at_contextual("terminates")
+            && !rest.at_contextual("satisfies")
+            && !rest.at_contextual("suspends")
+            && !rest.at_contextual("blocks")
+    };
+    fn strip_opt_q<'a, 'b>(rest: Input<'a, 'b>) -> Input<'a, 'b> {
+        if rest.at_punctuation(PunctuationKind::Question) {
+            rest.take_punctuation(PunctuationKind::Question, "?")
+                .unwrap_or(rest)
+        } else {
+            rest
+        }
+    }
+    let starts_ack_target = |rest: Input<'_, '_>| -> bool {
+        if rest.at_contextual("suspends") {
+            return rest
+                .take_contextual("suspends")
+                .is_ok_and(|after_s| starts_non_clause_call_target(strip_opt_q(after_s)));
+        }
+        if rest.at_contextual("blocks") {
+            return rest
+                .take_contextual("blocks")
+                .is_ok_and(|after_b| starts_non_clause_call_target(strip_opt_q(after_b)));
+        }
+        starts_non_clause_call_target(rest)
+    };
+    if (input.at_contextual("suspend") || input.at_contextual("block"))
+        && input
+            .take_contextual(if input.at_contextual("suspend") {
+                "suspend"
+            } else {
+                "block"
+            })
+            .is_ok_and(|rest| {
+                if rest.at_contextual("block") || rest.at_contextual("suspend") {
+                    rest.take_contextual(if rest.at_contextual("block") {
+                        "block"
+                    } else {
+                        "suspend"
+                    })
+                    .is_ok_and(&starts_non_clause_call_target)
+                } else {
+                    starts_non_clause_call_target(rest)
+                }
+            })
+    {
+        return Err(input.error_here_with_kind(
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "singular `suspend`/`block` call acknowledgements are retired: write `suspends`/`suspends?` or `blocks`/`blocks?`",
+        ));
+    }
+    if input.at_contextual("suspends")
+        && input.take_contextual("suspends").is_ok_and(|rest| {
+            let after_q = strip_opt_q(rest);
+            starts_ack_target(after_q)
         })
     {
-        let input = input.take_contextual("suspend")?;
-        if input.at_contextual("suspend") {
-            return Err(
-                input.error_here("duplicate `suspend` call acknowledgement; write it exactly once")
-            );
+        let after_kw = input.take_contextual("suspends")?;
+        let (suspend, input) = crate::contracts::effects::operational_modality(after_kw)?;
+        if input.at_contextual("suspends") {
+            return Err(input
+                .error_here("duplicate `suspends` call acknowledgement; write it exactly once"));
         }
-        let (block, input) = if input.at_contextual("block") {
-            (true, input.take_contextual("block")?)
+        let (block, input) = if input.at_contextual("blocks") {
+            let after_block = input.take_contextual("blocks")?;
+            crate::contracts::effects::operational_modality(after_block)?
         } else {
-            (false, input)
+            (language_core::OperationalModality::Never, input)
         };
         return Ok(Some((
             UnaryPrefix::Acknowledge {
                 input,
-                suspend: true,
+                suspend,
                 block,
             },
             input,
         )));
     }
-    if input.at_contextual("block")
-        && input.take_contextual("block").is_ok_and(|rest| {
-            !rest.at_punctuation(PunctuationKind::LeftParen) || starts_parenthesized_call(rest)
+    if input.at_contextual("blocks")
+        && input.take_contextual("blocks").is_ok_and(|rest| {
+            let after_q = strip_opt_q(rest);
+            if after_q.at_contextual("suspends") {
+                return after_q
+                    .take_contextual("suspends")
+                    .is_ok_and(|after_s| starts_non_clause_call_target(strip_opt_q(after_s)));
+            }
+            if after_q.at_contextual("blocks") {
+                return after_q
+                    .take_contextual("blocks")
+                    .is_ok_and(|after_b| starts_non_clause_call_target(strip_opt_q(after_b)));
+            }
+            starts_non_clause_call_target(after_q)
         })
     {
-        let input = input.take_contextual("block")?;
-        if input.at_contextual("suspend") {
+        let after_kw = input.take_contextual("blocks")?;
+        let (block, input) = crate::contracts::effects::operational_modality(after_kw)?;
+        if input.at_contextual("suspends") {
             return Err(input.error_here(
-                "call acknowledgements use canonical order `suspend block`, never `block suspend`",
+                "call acknowledgements use canonical order `suspends[?] blocks[?]`, never `blocks[?] suspends[?]`",
             ));
         }
-        if input.at_contextual("block") {
+        if input.at_contextual("blocks") {
             return Err(
-                input.error_here("duplicate `block` call acknowledgement; write it exactly once")
+                input.error_here("duplicate `blocks` call acknowledgement; write it exactly once")
             );
         }
         return Ok(Some((
             UnaryPrefix::Acknowledge {
                 input,
-                suspend: false,
-                block: true,
+                suspend: language_core::OperationalModality::Never,
+                block,
             },
             input,
         )));
@@ -361,15 +452,17 @@ pub(crate) fn apply_unary_prefix(
             if !syntax_trees.expressions.set_call_acknowledgement(
                 expression,
                 language_core::CallOperationalAcknowledgement {
-                    acknowledges_suspend: suspend,
-                    acknowledges_block: block,
+                    acknowledges_suspend: suspend.is_possible(),
+                    acknowledges_block: block.is_possible(),
+                    suspend_modality: suspend,
+                    block_modality: block,
                     ..Default::default()
                 },
             ) {
-                return Err(input.error_here(if suspend {
-                    "`suspend` is a call acknowledgement and must appear immediately before a call"
+                return Err(input.error_here(if suspend.is_possible() {
+                    "`suspends`/`suspends?` is a call acknowledgement and must appear immediately before a call"
                 } else {
-                    "`block` is a call acknowledgement and must appear immediately before a call"
+                    "`blocks`/`blocks?` is a call acknowledgement and must appear immediately before a call"
                 }));
             }
             Ok(expression)

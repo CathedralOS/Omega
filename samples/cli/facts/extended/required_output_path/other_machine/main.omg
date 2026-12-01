@@ -2,4 +2,4 @@
 // Place: other_machine
 // Expected exit: 0
 machine main() {}
-machine wrong_entry() crashes Trap { crash Trap; }
+machine wrong_entry() crashes? Trap { crash Trap; }

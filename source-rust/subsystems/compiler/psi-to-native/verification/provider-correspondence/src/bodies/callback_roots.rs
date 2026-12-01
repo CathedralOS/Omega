@@ -6,8 +6,8 @@
 // checked-body identity. Registration errors precede calling-plan errors.
 
 use application_identity::callback_declarations::CallbackRegistrationDeclaration;
-use diagnostics::Diagnostic;
 use build_providers::plans::{ProviderBinding, ProviderPlan, ProviderPlanRow};
+use diagnostics::Diagnostic;
 
 pub struct SelectedCallbackRow<'plan> {
     pub plan: &'plan ProviderPlan,
@@ -29,9 +29,11 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
         if declarations.uses.is_empty() {
             return Ok(Self::unused());
         }
-        let instances =
-            target_provider_admission::close_checked_provider_specializations(selected.clone(), module)
-                .map_err(|reason| vec![Diagnostic::error(reason)])?;
+        let instances = target_provider_admission::close_checked_provider_specializations(
+            selected.clone(),
+            module,
+        )
+        .map_err(|reason| vec![Diagnostic::error(reason)])?;
         let mut checked_adapters = Vec::new();
         for plan in selected.plans() {
             for row in &plan.rows {
@@ -41,10 +43,11 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
                 checked_adapters.push(SelectedCallbackRow {
                     plan,
                     row,
-                    checked_adapter_body: target_provider_admission::selected_checked_adapter_header(
-                        plan, row, module,
-                    )
-                    .map(|header| header.supplies_checked_body),
+                    checked_adapter_body:
+                        target_provider_admission::selected_checked_adapter_header(
+                            plan, row, module,
+                        )
+                        .map(|header| header.supplies_checked_body),
                 });
             }
         }
@@ -80,7 +83,11 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
         ),
         Result<[semantic_vocabulary::MachineId; 3], String>,
     )> {
-        if module.interfaces.installed_interrupt_registrations.is_empty() {
+        if module
+            .interfaces
+            .installed_interrupt_registrations
+            .is_empty()
+        {
             return Vec::new();
         }
         let mut bodies = module
@@ -97,7 +104,11 @@ impl<'plan> CallbackProviderDeclarations<'plan> {
             })
             .collect::<Vec<_>>();
         bodies.sort_unstable_by_key(|(contract, _, _)| *contract);
-        let mut applications = module.interfaces.callback_applications.iter().collect::<Vec<_>>();
+        let mut applications = module
+            .interfaces
+            .callback_applications
+            .iter()
+            .collect::<Vec<_>>();
         applications.sort_unstable_by_key(|application| {
             (
                 application.registrar_machine,

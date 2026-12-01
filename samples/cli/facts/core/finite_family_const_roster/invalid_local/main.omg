@@ -2,7 +2,7 @@
 // Expected exit: 0
 // Place: local.
 boundary trait WideRowTarget {
-    machine preserve(value: u32) -> u32 reaches none crashes none;
+    machine preserve(value: u32) -> u32 reaches none;
 }
 HostedWideRow satisfies WideRowTarget {
     machine preserve(value: u32) -> u32 reaches none { value }
@@ -36,7 +36,7 @@ requires width == 16 || width == 32 {
     Family::row::<width>(selection)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let selected: dyn Family = Selected as dyn Family;
     let other: dyn Family = Other as dyn Family;
     let first: u32 = selected_width(selected, 16);

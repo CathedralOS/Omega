@@ -6,7 +6,7 @@ machine wait(signal: @|signals|::Signal, expected: u32) {
     machine done() {}
 }
 
-public machine work(initial: u32) reaches |signals|::Samples crashes none {
+public machine work(initial: u32) reaches |signals|::Samples {
     let mutable source: |signals|::Signal;
     source.word.store(initial, Publish);
     let prior: u32 = |signals|::Samples::read(@source);
@@ -16,4 +16,4 @@ public machine work(initial: u32) reaches |signals|::Samples crashes none {
     wait(@signal, 0);
 }
 
-machine main() reaches |signals|::Samples crashes none { work(0); }
+machine main() reaches |signals|::Samples { work(0); }

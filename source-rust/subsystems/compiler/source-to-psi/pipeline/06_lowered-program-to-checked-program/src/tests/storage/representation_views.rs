@@ -47,7 +47,7 @@ machine unsigned(bits: i64) -> u64 {
     $value
 }
 machine overwrite(bits: @mutable u64) { $bits = 0u64; }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let bits: u64 = 18446744073709551615u64;
     let envelope: Envelope = Envelope { before: 11u64, bits: bits, after: 37u64 };
     let scalar: @i64 = @envelope.bits as @i64;
@@ -118,7 +118,7 @@ machine flag_byte(flag: @bool) -> u8 {
     let seen: @u8 = flag as @u8;
     $seen
 }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let cell: Cell = Cell { head: 1u8, other: 255u8 };
     let local_seen: @i8 = @cell.other as @i8;
     let from_field: @i8 = view_field(@cell);
@@ -324,7 +324,7 @@ machine read_word(receiver: @Receiver) -> u64 {
     word.value
 }
 
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let receiver: Receiver = Receiver { prefix: 0, stat_buf: [42, 0, 0, 0, 0, 0, 0, 0] };
     let value: u64 = read_word(@receiver);
     transition value == 42 { true -> done(), false -> fail() }

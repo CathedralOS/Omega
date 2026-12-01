@@ -35,7 +35,7 @@ ensures result >= 0 && result < 8
 
 data Main { endpoints: Endpoints; }
 
-machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput crashes Trap {
+machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput crashes? Trap {
     main.endpoints.values = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
     let lower: i32 = slot(1, 0);
     main.endpoints.values[lower] = 2.0;
@@ -80,7 +80,7 @@ machine exercise(main: @mutable Main) reaches |process_exit|::ProcessExit + |pro
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput crashes Trap {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

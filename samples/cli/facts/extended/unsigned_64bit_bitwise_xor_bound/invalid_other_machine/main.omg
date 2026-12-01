@@ -29,7 +29,7 @@ machine runner(val: u64) -> i32
     forward(val)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let raw: u64 = 59;
     let xored: u64 = compute_xor(raw);
     let check: i32 = runner(xored);

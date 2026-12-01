@@ -1,7 +1,7 @@
 use {reading}/main.omg as reading;
 
 boundary trait ReadParent {
-    machine read() -> i32 reaches none crashes none;
+    machine read() -> i32 reaches none;
 }
 
 public machine main() {

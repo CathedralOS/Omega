@@ -15,12 +15,12 @@ use {omega}/language/core/numeric_conversion.omg as numeric;
 
 machine windows_filesystem_native_directory_nth(path: @[u8] in |paths|::Path, ordinal: u64) -> |win_fs|::WindowsDirectoryEntryResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-    let handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = block |directory|::windows_directory_open(path);
-    transition (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 { true -> block query(handle, ordinal), false -> (windows_directory_entry_error()) }
+    let handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? |directory|::windows_directory_open(path);
+    transition (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 { true -> blocks? query(handle, ordinal), false -> (windows_directory_entry_error()) }
     machine query(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64) -> |win_fs|::WindowsDirectoryEntryResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
-        let result: |win_fs|::WindowsDirectoryEntryResult = block windows_directory_select(handle, ordinal);
-        let released: i32 = block |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 blocks? {
+        let result: |win_fs|::WindowsDirectoryEntryResult = blocks? windows_directory_select(handle, ordinal);
+        let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
         transition released == 0 { true -> (result), false -> failed_close(result) }
     }
     machine failed_close(result: |win_fs|::WindowsDirectoryEntryResult) -> |win_fs|::WindowsDirectoryEntryResult {
@@ -43,30 +43,30 @@ machine windows_directory_select(handle: i64 in |private_handle|::WindowsPrivate
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
 reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     let mutable output: |directory_io|::WindowsNativeDirectoryEntryInfo;
-    transition { _ -> block next(handle, ordinal, @mutable output, 0) }
+    transition { _ -> blocks? next(handle, ordinal, @mutable output, 0) }
     machine next(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64,
         output: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, position: u64) -> |win_fs|::WindowsDirectoryEntryResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal {
-        let step: |directory|::WindowsDirectoryStep = block windows_directory_next_entry(handle, output, 0);
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal blocks? {
+        let step: |directory|::WindowsDirectoryStep = blocks? windows_directory_next_entry(handle, output, 0);
         transition step {
             |directory|::WindowsDirectoryStep::Error { code } -> (|win_fs|::WindowsDirectoryEntryResult::Error { code: code }),
             |directory|::WindowsDirectoryStep::End -> |win_fs|::WindowsDirectoryEntryResult::End,
-            |directory|::WindowsDirectoryStep::Name { length } -> block name(handle, ordinal, output, position, length)
+            |directory|::WindowsDirectoryStep::Name { length } -> blocks? name(handle, ordinal, output, position, length)
         }
     }
     machine name(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64,
         output: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, position: u64, length: u64) -> |win_fs|::WindowsDirectoryEntryResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal {
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal blocks? {
         transition windows_directory_entry_dot(output, length) {
-            true -> block next(handle, ordinal, output, position),
-            false -> block selected(handle, ordinal, output, position, length)
+            true -> blocks? next(handle, ordinal, output, position),
+            false -> blocks? selected(handle, ordinal, output, position, length)
         }
     }
     machine selected(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, ordinal: u64,
         output: @mutable |directory_io|::WindowsNativeDirectoryEntryInfo, position: u64, length: u64) -> |win_fs|::WindowsDirectoryEntryResult
-    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal {
+    requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && position <= ordinal blocks? {
         transition position < ordinal {
-            true -> block next(handle, ordinal, output, position + 1),
+            true -> blocks? next(handle, ordinal, output, position + 1),
             false -> (windows_directory_encode_entry(output, length))
         }
     }
@@ -77,7 +77,7 @@ machine windows_directory_next_entry(handle: i64 in |private_handle|::WindowsPri
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && restart <= 1
 reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
     let mutable completion: |win_io|::WindowsFilesystemIoStatus;
-    let status: i32 = block |directory_io|::WindowsFilesystemDirectoryIo::next_entry(handle, 0, 0, 0, @mutable completion, output, 8256, 1, 1, 0, restart);
+    let status: i32 = blocks? |directory_io|::WindowsFilesystemDirectoryIo::next_entry(handle, 0, 0, 0, @mutable completion, output, 8256, 1, 1, 0, restart);
     transition status == 0 {
         true -> (windows_directory_decode_entry(output, completion.information)),
         false -> other(status)

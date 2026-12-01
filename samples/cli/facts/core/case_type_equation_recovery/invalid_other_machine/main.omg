@@ -22,7 +22,7 @@ machine probe() -> bool {
     forward(Value::Integer { value: 7 }, Value::Boolean { value: true },
         Value::Integer { value: 9 }, Value::Boolean { value: false })
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == true {
         true -> done(),
         _ -> bad()

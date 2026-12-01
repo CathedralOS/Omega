@@ -21,7 +21,7 @@ machine exercise() -> i32 {
     verify_i8_quotient(quotient)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let exit_code: i32 = exercise();
     transition exit_code == 0i32 {
         true -> done(),

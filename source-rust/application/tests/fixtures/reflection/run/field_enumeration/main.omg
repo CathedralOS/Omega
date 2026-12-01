@@ -24,7 +24,7 @@ machine equal_bytes(left: @[u8], right: @[u8]) -> bool {
         }
     }
 }
-machine require_true(value: bool) crashes Trap {
+machine require_true(value: bool) crashes? Trap {
     transition value { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
@@ -44,7 +44,7 @@ machine same_field(left: @|reflect|::FieldInfo, right: @|reflect|::FieldInfo) ->
         && equal_bytes(left.source_revision, right.source_revision)
 }
 
-machine check_account<'graph>(fields: @|reflect|::FieldCollection<'graph>, balance: @|reflect|::FieldInfo) crashes Trap {
+machine check_account<'graph>(fields: @|reflect|::FieldCollection<'graph>, balance: @|reflect|::FieldInfo) crashes? Trap {
     require_true(|reflect|::fields_count(fields) == 2u64);
     let first: |option|::Optional<|reflect|::FieldInfo<'graph>> = |reflect|::fields_get(fields, 0u64);
     transition first {
@@ -70,7 +70,7 @@ machine check_account<'graph>(fields: @|reflect|::FieldCollection<'graph>, balan
     machine missing() { crash Trap; }
 }
 
-machine check_empty<'graph>(fields: @|reflect|::FieldCollection<'graph>) crashes Trap {
+machine check_empty<'graph>(fields: @|reflect|::FieldCollection<'graph>) crashes? Trap {
     require_true(|reflect|::fields_count(fields) == 0u64);
     let absent: |option|::Optional<|reflect|::FieldInfo<'graph>> = |reflect|::fields_get(fields, 0u64);
     require_true(absent in |option|::Optional::None);
@@ -88,11 +88,11 @@ machine optional_value<Payload>() -> |reflect|::FieldInfo {
     |reflect|::field(|option|::Optional::<Payload>::Some::value)
 }
 
-machine ledger_fields<Balance>() -> |reflect|::FieldCollection crashes Trap {
+machine ledger_fields<Balance>() -> |reflect|::FieldCollection crashes? Trap {
     |reflect|::fields(Ledger::<Balance>)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let balance: |reflect|::FieldInfo = |reflect|::field(Account::balance);
     let direct: |reflect|::FieldCollection = |reflect|::fields(Account);
     check_account(@direct, @balance);

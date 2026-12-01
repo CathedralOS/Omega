@@ -16,10 +16,10 @@ machine total(view: @[u8], at: u64, acc: u32) -> u32 {
     }
 }
 
-machine start() crashes Trap {
+machine start() crashes? Trap {
     let bytes: [u8; 4] = [1, 2, 3, 4];
     let sum: u32 = total(@bytes[..], 0, 0);
     transition sum == 210 { true -> done(), _ -> fail() }
 }
 machine done() {}
-machine fail() crashes Trap { crash Trap; }
+machine fail() crashes? Trap { crash Trap; }

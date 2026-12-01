@@ -13,7 +13,7 @@ ensures result >= 50u64 && result <= 200u64
     wrap_prod as u64
 }
 
-machine verify_prod(prod: u64) -> u64 crashes Trap
+machine verify_prod(prod: u64) -> u64 crashes? Trap
 requires prod >= 50u64 && prod <= 200u64
 ensures result == 0u64
 {
@@ -32,11 +32,11 @@ ensures result == 0u64
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -44,7 +44,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -53,12 +53,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedEvaluateProd {
     machine evaluate_prod() -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap ensures result == 0u64;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result == 0u64;
 }
 
 X86EvaluateProd satisfies SelectedEvaluateProd {
     machine evaluate_prod() -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap ensures result == 0u64
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result == 0u64
     {
         SelectedBodyCheck::require_tag(17u64);
         let prod: u64 = compute_prod(15u64, 8u64);
@@ -68,7 +68,7 @@ X86EvaluateProd satisfies SelectedEvaluateProd {
 
 ArmEvaluateProd satisfies SelectedEvaluateProd {
     machine evaluate_prod() -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap ensures result == 0u64
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap ensures result == 0u64
     {
         SelectedBodyCheck::require_tag(29u64);
         let prod: u64 = compute_prod(15u64, 8u64);
@@ -76,13 +76,13 @@ ArmEvaluateProd satisfies SelectedEvaluateProd {
     }
 }
 
-machine probe() -> u64 crashes Trap
+machine probe() -> u64 crashes? Trap
 ensures result == 0u64
 {
     SelectedEvaluateProd::evaluate_prod()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 0u64 {
         true -> done(),
         _ -> bad()
@@ -90,11 +90,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

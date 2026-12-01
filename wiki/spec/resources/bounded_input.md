@@ -84,8 +84,8 @@ input stream for byte reads, returns `Error`. The portable result carries no
 platform error number. `Console::read_line` propagates the failure with the
 count of bytes already written. The suffix stays untouched and previously
 consumed bytes stay consumed. The caller chooses how to handle the prefix and
-whether to retry. Both operations declare `reaches StandardInput`, `blocks`,
-and `crashes none`. Neither promises termination.
+whether to retry. Both operations declare `reaches StandardInput`, `blocks?`,
+and `terminates?`, with no crash routes.
 
 ## Library composition and target realization
 

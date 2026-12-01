@@ -18,7 +18,7 @@ requires direct == false
 
 data Pair [copy] { left: u64; right: u64; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let pair: Pair = Pair { left: 1u64, right: 1u64 };
     let direct: bool = compare::<u64>(pair.left, pair.right);
     transition hold(direct) {

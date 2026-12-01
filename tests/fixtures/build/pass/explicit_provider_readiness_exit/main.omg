@@ -6,4 +6,4 @@ machine main() {}
 
 // The alternate provider selects only this firmware entry. Linux then has no root.
 machine firmware(image: |extent|::Extent in Granted, initial_storage: |extent|::Extent in Granted)
-crashes Abort { crash Abort; }
+crashes? Abort { crash Abort; }

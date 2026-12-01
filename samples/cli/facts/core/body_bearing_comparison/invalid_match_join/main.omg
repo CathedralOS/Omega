@@ -21,7 +21,7 @@ requires direct == false
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let flag: bool = true;
     let left: f64 in Marked = match flag { true -> 1.0, false -> 1.0 };
     let right: f64 in Marked = match flag { true -> 1.0, false -> 1.0 };

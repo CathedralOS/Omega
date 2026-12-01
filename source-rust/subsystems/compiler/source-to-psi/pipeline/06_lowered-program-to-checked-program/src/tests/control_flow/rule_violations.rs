@@ -100,7 +100,7 @@ fn a_carry_domain_name_requires_its_own_visible_declaration() {
 /// served there: a domain of another carrier, a machine in `invokes`.
 #[test]
 fn an_unrelated_declaration_sharing_a_spelling_does_not_make_a_name_known() {
-    let masks = "boundary trait Registry {\n    machine Nowhere() reaches none crashes none;\n}\n\
+    let masks = "boundary trait Registry {\n    machine Nowhere() reaches none;\n}\n\
                  machine holder(Nowhere: u32) { }\n";
     let domain = |declared: &str| {
         format!(

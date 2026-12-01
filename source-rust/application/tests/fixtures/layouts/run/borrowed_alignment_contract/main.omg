@@ -11,7 +11,7 @@ WordMeasurement satisfies WordAlignment {
     machine measure(word: @u64) -> u64 { align_of(word) }
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let cell: u64 = 42u64;
     let n: u64 = alignment(@cell);
     let through_requirement: u64 = WordMeasurement::measure(@cell);

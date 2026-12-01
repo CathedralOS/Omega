@@ -21,7 +21,7 @@ machine join_flag(selector: bool, left: Value<bool>, right: Value<bool>) -> bool
     let joined: Value<bool> = match selector { true -> left, false -> right };
     extract(joined)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let number: Value<i32> = Value::Integer { value: 7 };
     let other_number: Value<i32> = Value::Integer { value: 9 };
     let flag: Value<bool> = Value::Boolean { value: true };

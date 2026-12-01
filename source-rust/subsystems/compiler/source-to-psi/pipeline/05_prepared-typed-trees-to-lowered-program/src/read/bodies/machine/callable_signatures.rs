@@ -226,6 +226,9 @@ impl<'t> Program<'t> {
         signature.operational = crate::body::OperationalCeilings {
             suspension: Some(source.suspends),
             blocking: Some(source.blocks),
+            must_suspend: source.suspend_modality.is_guaranteed(),
+            must_block: source.block_modality.is_guaranteed(),
+            must_crash: signature.operational.must_crash,
         };
         signature.termination = self.requirement_termination(id, source)?;
         self.retain_signature_view(source);

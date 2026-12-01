@@ -15,7 +15,7 @@ data Main {
 }
 
 machine main(context: @mutable Main)
-blocks
+blocks?
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
     |console|::Console::write_line("longest_run: finding the longest run of equal bytes in aaabbbbccdaa");
     let text: [u8; 12] in Utf8 = "aaabbbbccdaa" as +Utf8;
@@ -23,7 +23,7 @@ reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardO
     |console|::Console::write_line("result: the longest run length, 4 (the bbbb) for this text (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     let mutable pause: [u8; 256];
-    _ = block |console|::Console::read_line(@mutable pause[..]);
+    _ = blocks? |console|::Console::read_line(@mutable pause[..]);
     |process|::ProcessExit::exit_process(maximum as -Wrapping);
 }
 
@@ -57,8 +57,8 @@ machine longest_run(text: @[u8; 12] in Utf8) -> i32 in Wrapping {
 
 // The entry owns ordinary local state; selection supplies no context.
 public machine entry_start()
-blocks
+blocks?
 reaches |process|::ProcessExit + |streams|::StandardInput + |streams|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

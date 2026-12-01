@@ -5,7 +5,7 @@ public machine [] read<'backing, Element [copy]>(
 ) -> Element
 reaches none
 requires index < items.length
-crashes none;
+;
 
 public machine [..] range<'backing, Element>(
     items: @'backing [Element], start: u64, end: u64
@@ -13,11 +13,11 @@ public machine [..] range<'backing, Element>(
 reaches none
 requires start <= end && end <= items.length
 ensures result.length == end - start
-crashes none;
+;
 
 public machine view<'backing, Element, const Extent: u64>(
     items: @'backing [Element; Extent]
 ) -> @'backing [Element]
 reaches none
 ensures result.length == Extent
-crashes none;
+;

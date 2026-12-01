@@ -17,13 +17,13 @@
 // ProcessExit provider.
 
 trait Logger<T> {
-    machine write(subject: @mutable T) suspends blocks;
+    machine write(subject: @mutable T) suspends? blocks?;
     machine flush(subject: @mutable T);
 }
 
 trait LocalLogger<T> = Logger<T> {
-    machine * suspends false blocks false terminates;
-    machine Logger::flush terminates;
+    machine *;
+    machine Logger::flush;
 }
 
 data Sink {
@@ -41,7 +41,7 @@ machine sink_flush(sink: @mutable Sink) satisfies Logger<Sink>::flush {
 data Main { sink: Sink; hits: i32 in Wrapping; }
 
 SinkLogger satisfies Logger<Sink> {
-    machine write(subject: @mutable Sink) suspends blocks { sink_write(subject) }
+    machine write(subject: @mutable Sink) suspends? blocks? { sink_write(subject) }
     machine flush(subject: @mutable Sink) { sink_flush(subject) }
 }
 

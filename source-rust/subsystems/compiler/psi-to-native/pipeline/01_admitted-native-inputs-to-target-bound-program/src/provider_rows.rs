@@ -1,7 +1,7 @@
 // Retained provider plans and canonical direct-boundary data. Source declaration
 // discharge objects have no producer after the old checker connection is cut.
-use diagnostics::Diagnostic;
 use build_providers::plans::ProviderPlan;
+use diagnostics::Diagnostic;
 
 pub(crate) struct DirectBoundaryInput {
     declaration_identity: String,

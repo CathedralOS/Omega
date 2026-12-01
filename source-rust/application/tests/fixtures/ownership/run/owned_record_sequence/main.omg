@@ -5,7 +5,7 @@ machine issued() -> [Ticket] {
     [Ticket { kind: 2u8, number: 11u32 }, Ticket { kind: 3u8, number: 29u32 }]
 }
 machine counted(tickets: [Ticket]) -> u64 { tickets.length }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let local: [Ticket] = [Ticket { kind: 1u8, number: 11u32 }];
     let returned: [Ticket] = issued();
     let moved: u64 = counted(returned);

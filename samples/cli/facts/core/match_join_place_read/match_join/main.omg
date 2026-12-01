@@ -16,7 +16,7 @@ requires place.kept == 17
     place.kept
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let chosen: Pair = match true {
         true -> Pair { kept: 17, other: 5 },
         false -> Pair { kept: 17, other: 5 }

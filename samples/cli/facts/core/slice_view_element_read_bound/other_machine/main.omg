@@ -22,7 +22,7 @@ machine forwarder(view: @[u64]) -> i32
     target_reader(view)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let items: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let view: @[u64] = @items[..];
     let res: i32 = forwarder(view);

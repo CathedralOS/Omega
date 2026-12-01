@@ -25,7 +25,7 @@ machine carrier() -> f64 in Marked {
     1.0
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: f64 in Marked = carrier();
     let right: f64 in Marked = carrier();
     let direct: bool = compare(left, right);

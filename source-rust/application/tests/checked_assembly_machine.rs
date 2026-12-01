@@ -25,7 +25,7 @@ asm machine answer() -> u32 {
     asm machine finish requires eax == 42u32 { ret; }
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition answer() == 42u32 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
@@ -478,7 +478,7 @@ machine countdown(seed: u32) -> u32 requires seed == 2 ensures result == 0 {
     output
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u32 = countdown(2);
     transition value == 0 { true -> ok(), false -> bad() }
     machine ok() {}
@@ -509,7 +509,7 @@ fn inline_assembly_explicit_control_flow_and_structural_field_contracts() {
     let positive = r#"
 const SEVEN: u64 = 7u64;
 data Counted [copy] requires length == 7 { length: u64; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let selected: Counted = Counted { length: 7 };
     let mutable output: u64 = 99;
     asm clobbers none {
@@ -604,7 +604,7 @@ registers eax = a, edx = b
     }
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     drain(3u32);
     let total: u32 = sum_pair(10u32, 32u32);
     transition total == 42u32 { true -> ok(), false -> bad() }
@@ -692,7 +692,7 @@ registers w0 = seed
     }
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
     machine ok() {}
     machine bad() { crash Trap; }
@@ -729,7 +729,7 @@ registers eax = seed
     }
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition countdown(2u32) == 0u32 { true -> ok(), false -> bad() }
     machine ok() {}
     machine bad() { crash Trap; }
@@ -751,7 +751,7 @@ fn interpreted_system_registers_and_gdt_require_and_update_supplied_psi_model() 
 
     // 1. x86-64 control register + MSR + interrupt control + SGDT/LGDT round-trip.
     let x86_source = r#"
-public machine exercise() reaches MachineControl crashes Trap {
+public machine exercise() reaches MachineControl crashes? Trap {
     let mutable cr0: u64 = 0u64;
     let mutable msr_val: u64 = 0u64;
     let mutable gdtr: [u8; 10] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
@@ -877,7 +877,7 @@ public machine exercise() reaches MachineControl crashes Trap {
 
     // 2. AArch64 system register read/write on a supplied AArch64 Psi model.
     let arm_source = r#"
-public machine exercise() reaches MachineControl crashes Trap {
+public machine exercise() reaches MachineControl crashes? Trap {
     let mutable sctlr: u64 = 0u64;
     let mutable esr: u64 = 0u64;
     asm {

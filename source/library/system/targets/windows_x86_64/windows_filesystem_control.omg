@@ -53,7 +53,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 && (flags_and_attributes & 1073741824) == 0 {
-        true -> (windows_filesystem_native_normalize_handle(block |win_io|::WindowsFilesystemIo::c_create_file(@native_wide, desired_access, share_mode, 0, creation_disposition, flags_and_attributes, 0))),
+        true -> (windows_filesystem_native_normalize_handle(blocks? |win_io|::WindowsFilesystemIo::c_create_file(@native_wide, desired_access, share_mode, 0, creation_disposition, flags_and_attributes, 0))),
         _ -> (windows_filesystem_native_invalid_handle())
     }
 }
@@ -61,7 +61,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 machine windows_filesystem_native_close_handle(handle: u64) -> i32
 {
     let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
-    let ok: i32 = block |win_io|::WindowsFilesystemIo::c_close_handle(raw_handle);
+    let ok: i32 = blocks? |win_io|::WindowsFilesystemIo::c_close_handle(raw_handle);
     transition ok == 0 {
         true -> failed(),
         _ -> (0)
@@ -80,13 +80,13 @@ machine windows_filesystem_native_last_error() -> u32
 machine windows_filesystem_native_flush_file_buffers(handle: u64) -> i32
 {
     let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
-    windows_filesystem_native_completion_status(block |win_io|::WindowsFilesystemIo::c_flush_file_buffers(raw_handle))
+    windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_flush_file_buffers(raw_handle))
 }
 machine windows_filesystem_native_set_file_pointer(handle: u64, distance: i64, method: u32) -> i64
 {
     let mutable position: i64 = 0;
     let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
-    let succeeded: i32 = block |win_io|::WindowsFilesystemIo::c_set_file_pointer(raw_handle, distance, @mutable position, method);
+    let succeeded: i32 = blocks? |win_io|::WindowsFilesystemIo::c_set_file_pointer(raw_handle, distance, @mutable position, method);
     transition succeeded == 0 { true -> (windows_filesystem_native_failure_i64()), _ -> (position) }
 }
 machine windows_filesystem_native_duplicate_handle(handle: u64) -> u64
@@ -108,7 +108,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
     wide_to[32767] = 0;
     let native_wide_to: [u16; 32768] in |win_io|::WindowsNativePath = wide_to as + |win_io|::WindowsNativePath;
     transition from_count > 0 && to_count > 0 {
-        true -> (windows_filesystem_native_completion_status(block |win_io|::WindowsFilesystemIo::c_move_file(@native_wide_from, @native_wide_to, flags))),
+        true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_move_file(@native_wide_from, @native_wide_to, flags))),
         _ -> (-87)
     }
 }
@@ -124,7 +124,7 @@ reaches |authority|::FilesystemNamespaceMutation {
     wide_to[32767] = 0;
     let native_wide_to: [u16; 32768] in |win_io|::WindowsNativePath = wide_to as + |win_io|::WindowsNativePath;
     transition from_count > 0 && to_count > 0 {
-        true -> (windows_filesystem_native_completion_status(block |win_io|::WindowsFilesystemIo::c_rename_file(@native_wide_from, @native_wide_to, 1))),
+        true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_rename_file(@native_wide_from, @native_wide_to, 1))),
         _ -> (-87)
     }
 }
@@ -139,7 +139,7 @@ reaches |authority|::FilesystemNamespaceMutation {
     wide_link[32767] = 0;
     let native_wide_link: [u16; 32768] in |win_io|::WindowsNativePath = wide_link as + |win_io|::WindowsNativePath;
     transition original_count > 0 && link_count > 0 {
-        true -> (windows_filesystem_native_completion_status(block |win_io|::WindowsFilesystemIo::c_hard_link(@native_wide_link, @native_wide_original, 0))),
+        true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_hard_link(@native_wide_link, @native_wide_original, 0))),
         false -> (-87)
     }
 }
@@ -157,14 +157,14 @@ reaches |authority|::FilesystemMetadataMutation {
     let mutable write_record: [u32; 2];
     write_record[0] = |numeric|::narrow_u64_to_u32_wrapping(write_time);
     write_record[1] = |numeric|::narrow_u64_to_u32_wrapping(write_time >> 32);
-    windows_filesystem_native_completion_status(block |win_io|::WindowsFilesystemIo::c_set_file_time(raw_handle, 0, @access_record, @write_record))
+    windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_set_file_time(raw_handle, 0, @access_record, @write_record))
 }
 machine windows_filesystem_native_get_file_time(handle: u64) -> |win_fs|::WindowsFileTimeResult
 reaches |authority|::FilesystemMetadataQuery {
     let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
     let mutable access_time: u64 = 0;
     let mutable write_time: u64 = 0;
-    let succeeded: i32 = block |win_io|::WindowsFilesystemIo::c_get_file_time(raw_handle, 0, @mutable access_time, @mutable write_time);
+    let succeeded: i32 = blocks? |win_io|::WindowsFilesystemIo::c_get_file_time(raw_handle, 0, @mutable access_time, @mutable write_time);
     transition succeeded == 0 { true -> failed(), _ -> value(access_time, write_time) }
     machine failed() -> |win_fs|::WindowsFileTimeResult {
         let code: u32 = |win_io|::WindowsFilesystemIo::c_get_last_error();
@@ -181,7 +181,7 @@ reaches |authority|::FilesystemMetadataMutation {
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 {
-        true -> (windows_filesystem_native_completion_status(block |win_io|::WindowsFilesystemIo::c_set_file_attributes(@native_wide, attributes))),
+        true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_set_file_attributes(@native_wide, attributes))),
         _ -> (-87)
     }
 }
@@ -192,7 +192,7 @@ reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespa
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 {
-        true -> (windows_filesystem_native_completion_status(block |win_io|::WindowsFilesystemIo::c_create_directory(@native_wide, 0))),
+        true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_create_directory(@native_wide, 0))),
         _ -> (-87)
     }
 }
@@ -203,7 +203,7 @@ reaches |authority|::FilesystemNamespaceMutation {
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 {
-        true -> (windows_filesystem_native_completion_status(block |win_io|::WindowsFilesystemIo::c_remove_directory(@native_wide))),
+        true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_remove_directory(@native_wide))),
         _ -> (-87)
     }
 }
@@ -214,7 +214,7 @@ reaches |authority|::FilesystemNamespaceMutation {
     wide[32767] = 0;
     let native_wide: [u16; 32768] in |win_io|::WindowsNativePath = wide as + |win_io|::WindowsNativePath;
     transition count > 0 {
-        true -> (windows_filesystem_native_completion_status(block |win_io|::WindowsFilesystemIo::c_delete_file(@native_wide))),
+        true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_delete_file(@native_wide))),
         _ -> (-87)
     }
 }

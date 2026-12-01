@@ -36,7 +36,7 @@ machine evaluate() -> u64 {
     compute_other_machine(100, 30)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: u64 = evaluate();
     transition res == 60 {
         true -> done(),

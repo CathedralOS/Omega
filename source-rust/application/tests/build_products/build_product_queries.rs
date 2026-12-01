@@ -185,12 +185,12 @@ fn a_build_calls_its_supplied_kit_and_queries_the_products_kit() {
     };
     let build = r#"use {kit}/main.omg as kit;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "dual_alias" };
     let mutable deployed: DependencyDescription = |dependency|::from_source(Source::Path { location: "runtime" });
     |dependency|::with_alias(@mutable deployed, "kit");
     let p: DependencyRegistration = Build::dependency(builder, deployed);
-    suspend Build::prepare_dependency(builder, p);
+    suspends? Build::prepare_dependency(builder, p);
     let seven: i32 = |kit|::choose();
     transition seven == 7 {
         true -> bind_entry(builder),
@@ -251,12 +251,12 @@ fn a_query_issued_by_a_generated_build_helper_keeps_its_source() {
     };
     let build = r#"use {kit}/generated.omg as selector;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "generated_query" };
     let mutable product_request: DependencyDescription = |dependency|::from_source(Source::Path { location: "vendor" });
     |dependency|::with_alias(@mutable product_request, "kit");
     let for_product: DependencyRegistration = |dependency|::add(builder, product_request);
-    suspend Build::prepare_dependency(builder, for_product);
+    suspends? Build::prepare_dependency(builder, for_product);
     Build::bind(builder, HOST::ProgramEntry, |selector|::select(builder, "HOST::ProgramEntry"));
 }
 "#.replace("HOST", target.target_name());

@@ -237,7 +237,7 @@ machine malformed<'buffer>(output: @'buffer mutable [u8]) -> bool {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable storage: [u8; 5] = [81u8, 1u8, 2u8, 3u8, 82u8];
     let ordinary: bool = observe(@mutable storage[1u64..4u64], Pair { first: 17u8, last: 42u8 });
     let first_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 166u8

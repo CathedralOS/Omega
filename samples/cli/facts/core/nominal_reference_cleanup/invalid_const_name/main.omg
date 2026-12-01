@@ -8,13 +8,13 @@ machine drop_keeper(keeper: @mutable Keeper) requires keeper.code == 7 {
     keeper.output.value = keeper.code;
 }
 machine observe(keeper: @Keeper) {}
-machine check(output: @Counter) crashes Trap {
+machine check(output: @Counter) crashes? Trap {
     transition output.value == 7 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
 const code: u64 = 6;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let seed: Seed = Seed { code: code };
     let mutable output: Counter = Counter { value: 0 };
     observe(@Keeper { output: @mutable output, code: seed.code });

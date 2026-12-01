@@ -15,7 +15,7 @@ machine consume(first: |producer|::InternetAddress in |producer|::InternetAddres
 machine forward(first: |producer|::InternetAddress in |producer|::InternetAddress::Classified) -> |producer|::InternetAddress in |producer|::InternetAddress::Classified { first }
 machine observe() -> bool reaches |producer|::AddressParts, |producer|::AddressBridge { consume(forward(|producer|::classify(|producer|::AddressBridge::make(10, 66051))), |producer|::AddressBridge::make(44048, 513)) }
 
-machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes Trap {
+machine main() reaches |producer|::AddressParts, |producer|::AddressBridge crashes? Trap {
  transition observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

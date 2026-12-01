@@ -522,7 +522,13 @@ impl EvaluatedNativeBinding {
     ) -> Result<Self, String> {
         let receipt = self.receipt().reintern_producer(source, destination)?;
         match self {
-            Self::FunctionField(field) => Ok(Self::FunctionField(EvaluatedFunctionField::from_retained_evidence(field.target, field.selector.clone(), receipt)?)),
+            Self::FunctionField(field) => Ok(Self::FunctionField(
+                EvaluatedFunctionField::from_retained_evidence(
+                    field.target,
+                    field.selector.clone(),
+                    receipt,
+                )?,
+            )),
             Self::Import(import) => Ok(Self::Import(
                 EvaluatedForeignImport::from_retained_evidence(import.locator().clone(), receipt)?,
             )),
@@ -566,7 +572,9 @@ impl EvaluatedNativeBinding {
             Self::Import(evaluated) => super::ProviderBinding::Import {
                 evaluated: evaluated.clone(),
             },
-            Self::FunctionField(field) => super::ProviderBinding::FunctionField { evaluated: field.clone() },
+            Self::FunctionField(field) => super::ProviderBinding::FunctionField {
+                evaluated: field.clone(),
+            },
             Self::Syscall(evaluated) => super::ProviderBinding::Syscall {
                 number: evaluated.number(),
             },

@@ -1031,7 +1031,7 @@ fn sized_boundary_program(
     machine take<const Count: u64>(items: @[u8; Count], used: i32) -> u32
     reaches none
     {contract}
-    crashes none;
+;
 }}
 machine entry() -> u32 {{ let buffer: [u8; 4] = [1, 2, 3, 0]; {call} }}"
         )),
@@ -1068,13 +1068,12 @@ boundary trait Text {
     requires Count > 0u64
     requires bytes[Count - 1u64] == 0u8
     reaches none
-    crashes none;
+;
 }
 machine forward<const Size: u64>(bytes: @[u8; Size]) -> u64
 requires Size > 0u64
 requires bytes[Size - 1u64] == 0u8
 reaches none
-crashes none
 { Text::send::<Size>(bytes) }
 machine entry() -> u64 {
     let bytes: [u8; 4] = [1, 2, 3, 0];
@@ -1118,7 +1117,7 @@ fn a_generic_array_implementation_can_return_one_of_its_elements() {
         crate::tests::boundary_calls::typed(
             "boundary trait Elements {
                 machine last<const Count: u64, Element [copy]>(items: @[Element; Count]) -> Element
-                    reaches none requires Count > 0 crashes none;
+                    reaches none requires Count > 0;
             }
             Selected satisfies Elements {
                 machine last<const Count: u64, Element [copy]>(items: @[Element; Count]) -> Element
@@ -1248,7 +1247,7 @@ fn send_string_checks_nul_termination_and_refuses_zero_length_bounds() {
             "boundary trait ObjectiveC {{
                 machine send_string<const Count: u64>(recv: u64, sel: u64, text: @[u8; Count]) -> u64
                     {clauses}
-                    reaches none crashes none;
+                    reaches none;
             }}
             machine entry() -> u64 reaches none invokes ObjectiveC {{ {body} }}"
         );

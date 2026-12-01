@@ -10,7 +10,7 @@ requires self.pumped >= 0 && self.pumped <= 16,
     marker: u32;
     origin: u32;
 }
-public machine update(counter: @mutable Counter, choose: bool) crashes Trap {
+public machine update(counter: @mutable Counter, choose: bool) crashes? Trap {
     transition { _ -> pump_loop(counter, choose) }
     machine pump_loop(counter: @mutable Counter, choose: bool) {
         counter.have = 1;
@@ -43,7 +43,7 @@ machine intact(counter: @Counter, origin: u32, marker: u32) -> bool {
         && counter.origin == origin && counter.marker == marker
 }
 
-machine enter(counter: Counter, choose: bool) -> Counter crashes Trap {
+machine enter(counter: Counter, choose: bool) -> Counter crashes? Trap {
     transition { _ -> nested(counter, choose) }
     machine nested(mutable counter: Counter, choose: bool) -> Counter {
         update(@mutable counter, choose);
@@ -51,7 +51,7 @@ machine enter(counter: Counter, choose: bool) -> Counter crashes Trap {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Counter = enter(Counter { before: 0x13579BDF, pumped: 0, after: 0x2468ACE0, have: 0, marker: 0, origin: 11 }, true);
     let second: Counter = enter(Counter { before: 0x13579BDF, pumped: 0, after: 0x2468ACE0, have: 0, marker: 0, origin: 13 }, false);
     transition intact(@first, 11, 11) && intact(@second, 13, 13) {

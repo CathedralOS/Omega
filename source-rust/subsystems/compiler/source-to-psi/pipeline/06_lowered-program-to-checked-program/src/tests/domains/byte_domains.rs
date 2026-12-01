@@ -299,7 +299,7 @@ trait Window {
 Direct satisfies Window {
     machine view<'input>(packet: @'input [u8] in Text) -> @'input [u8] in Text { packet }
 }
-data ViewPacket = machine(packet: @[u8] in Text) -> @[u8] in Text reaches none crashes none;
+data ViewPacket = machine(packet: @[u8] in Text) -> @[u8] in Text reaches none;
 machine build_entry() -> bool {
     let packet: @[u8] in Text = "é" as +Text;
     let selected: ViewPacket = Direct::view;
@@ -1215,7 +1215,7 @@ fn a_variable_byte_store_preserves_the_buffers_utf8_domain() {
 fn a_false_edge_retires_a_copyable_view_before_its_backing() {
     let source = r#"
 data Packet { before: u8; bytes: [u8; 3]; after: u8; }
-machine build_entry() crashes Trap {
+machine build_entry() crashes? Trap {
     let packet: Packet = Packet { before: 11, bytes: [65u8, 66u8, 67u8], after: 37 };
     let view: @[u8] = (@packet.bytes)[..];
     transition view.length == 3 && view[1] == 66 && packet.before == 11 && packet.after == 37 {
@@ -1223,7 +1223,7 @@ machine build_entry() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#;
     let verdict = judge_build(source).unwrap();
@@ -1403,7 +1403,7 @@ machine build_entry() {
 
     // Negative twin 3: crashing helper cannot be called in a domain predicate.
     let crashing = r#"
-machine risky(x: u64) -> bool crashes Trap {
+machine risky(x: u64) -> bool crashes? Trap {
     crash Trap;
 }
 domain u64::Risky requires risky(self);
@@ -1419,7 +1419,7 @@ machine build_entry() {
     // Negative twin 4: effectful helper (`reaches`) cannot be called in a domain predicate.
     let effectful = r#"
 boundary trait Clock {
-    machine tick() -> u64 reaches Clock crashes none;
+    machine tick() -> u64 reaches Clock;
 }
 machine read_tick(x: u64) -> bool reaches Clock { x > 0 }
 domain u64::Timed requires read_tick(self);
@@ -1434,7 +1434,7 @@ machine build_entry() {
 
     // Negative twin 5: blocking helper cannot be called in a domain predicate.
     let blocking = r#"
-machine wait_pos(x: u64) -> bool blocks { x > 0 }
+machine wait_pos(x: u64) -> bool blocks? { x > 0 }
 domain u64::Waited requires wait_pos(self);
 machine build_entry() {
     let a: u64 in Waited = 1u64 as +Waited;

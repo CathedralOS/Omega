@@ -18,7 +18,7 @@ machine produce_xored(raw: u64) -> u64
     raw ^ 15u64
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let raw: u64 = 59;
     let xored: u64 = produce_xored(raw);
     let check: i32 = verify_xored(xored);

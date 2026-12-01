@@ -50,7 +50,6 @@ requires Capacity >= 1, Rooms >= 1, count <= Capacity {
 }
 
 public machine elapse<const Duration: i32>(timer: Countdown<Duration>) -> Countdown<Duration>
-terminates
 requires Duration >= 1 {
     transition timer.remaining > 0 { true -> decrement(timer), _ -> (timer) }
     machine decrement(timer: Countdown<Duration>) -> Countdown<Duration>
@@ -60,7 +59,6 @@ requires Duration >= 1 {
 }
 
 public machine damage(vitality: Vitality) -> Vitality
-terminates
 {
     transition vitality.current > 0 { true -> decrement(vitality.current, vitality.maximum), _ -> (vitality) }
     machine decrement(current: i32, maximum: i32) -> Vitality

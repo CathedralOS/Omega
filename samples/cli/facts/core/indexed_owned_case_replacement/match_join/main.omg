@@ -26,7 +26,7 @@ machine witness(select: bool) -> u64 {
     let payload: u64 in PositiveSmall = (match select { true -> 3u64, false -> 3u64 }) as +PositiveSmall;
     run(payload)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition witness(true) == 2 && witness(false) == 2 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

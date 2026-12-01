@@ -29,46 +29,46 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 {
     transition |filesystem|::open_options_truncate_conflict(options) {
         true -> (|filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
-        false -> block access(path, options)
+        false -> blocks? access(path, options)
     }
-    machine access(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions) -> |filesystem|::OpenResult {
+    machine access(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions) -> |filesystem|::OpenResult blocks? {
         transition options.read || (!options.write && !options.append) {
-            true -> block writable(path, options, 2147483648),
-            false -> block writable(path, options, 0)
+            true -> blocks? writable(path, options, 2147483648),
+            false -> blocks? writable(path, options, 0)
         }
     }
-    machine writable(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions, desired: u32) -> |filesystem|::OpenResult {
+    machine writable(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions, desired: u32) -> |filesystem|::OpenResult blocks? {
         transition options.append {
-            true -> block disposition(path, options, desired | 1179924),
-            false -> block ordinary_write(path, options, desired)
+            true -> blocks? disposition(path, options, desired | 1179924),
+            false -> blocks? ordinary_write(path, options, desired)
         }
     }
-    machine ordinary_write(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions, desired: u32) -> |filesystem|::OpenResult {
+    machine ordinary_write(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions, desired: u32) -> |filesystem|::OpenResult blocks? {
         transition options.write {
-            true -> block disposition(path, options, desired | 1073741824),
-            false -> block disposition(path, options, desired)
+            true -> blocks? disposition(path, options, desired | 1073741824),
+            false -> blocks? disposition(path, options, desired)
         }
     }
-    machine disposition(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions, desired: u32) -> |filesystem|::OpenResult {
+    machine disposition(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions, desired: u32) -> |filesystem|::OpenResult blocks? {
         transition options.create_new {
-            true -> block acquire(path, desired, 1),
-            false -> block creating(path, options, desired)
+            true -> blocks? acquire(path, desired, 1),
+            false -> blocks? creating(path, options, desired)
         }
     }
-    machine creating(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions, desired: u32) -> |filesystem|::OpenResult {
+    machine creating(path: @[u8] in |paths|::Path, options: |filesystem|::OpenOptions, desired: u32) -> |filesystem|::OpenResult blocks? {
         transition options.create {
-            true -> block create_mode(path, options.truncate, desired),
-            false -> block existing_mode(path, options.truncate, desired)
+            true -> blocks? create_mode(path, options.truncate, desired),
+            false -> blocks? existing_mode(path, options.truncate, desired)
         }
     }
-    machine create_mode(path: @[u8] in |paths|::Path, truncate: bool, desired: u32) -> |filesystem|::OpenResult {
-        transition truncate { true -> block acquire(path, desired, 2), false -> block acquire(path, desired, 4) }
+    machine create_mode(path: @[u8] in |paths|::Path, truncate: bool, desired: u32) -> |filesystem|::OpenResult blocks? {
+        transition truncate { true -> blocks? acquire(path, desired, 2), false -> blocks? acquire(path, desired, 4) }
     }
-    machine existing_mode(path: @[u8] in |paths|::Path, truncate: bool, desired: u32) -> |filesystem|::OpenResult {
-        transition truncate { true -> block acquire(path, desired, 5), false -> block acquire(path, desired, 3) }
+    machine existing_mode(path: @[u8] in |paths|::Path, truncate: bool, desired: u32) -> |filesystem|::OpenResult blocks? {
+        transition truncate { true -> blocks? acquire(path, desired, 5), false -> blocks? acquire(path, desired, 3) }
     }
-    machine acquire(path: @[u8] in |paths|::Path, desired: u32, disposition: u32) -> |filesystem|::OpenResult {
-        let handle: u64 = block |win_fs|::WindowsFilesystemHost::create_file(path, desired, 7, disposition, 1048704);
+    machine acquire(path: @[u8] in |paths|::Path, desired: u32, disposition: u32) -> |filesystem|::OpenResult blocks? {
+        let handle: u64 = blocks? |win_fs|::WindowsFilesystemHost::create_file(path, desired, 7, disposition, 1048704);
         windows_filesystem_opened(handle)
     }
 }
@@ -77,13 +77,13 @@ machine windows_filesystem_open(path: @[u8] in |paths|::Path) -> |filesystem|::O
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 {
     let options: |filesystem|::OpenOptions;
-    block windows_filesystem_open_with(path, options)
+    blocks? windows_filesystem_open_with(path, options)
 }
 
 machine windows_filesystem_create(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 {
-    block windows_filesystem_open_with(path, |filesystem|::OpenOptions {
+    blocks? windows_filesystem_open_with(path, |filesystem|::OpenOptions {
         read: false, write: true, append: false, truncate: true, create: true, create_new: false
     })
 }
@@ -91,7 +91,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 machine windows_filesystem_create_new(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 {
-    block windows_filesystem_open_with(path, |filesystem|::OpenOptions {
+    blocks? windows_filesystem_open_with(path, |filesystem|::OpenOptions {
         read: true, write: true, append: false, truncate: false, create: false, create_new: true
     })
 }
@@ -99,7 +99,7 @@ reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
 machine windows_filesystem_append(path: @[u8] in |paths|::Path) -> |filesystem|::OpenResult
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
 {
-    block windows_filesystem_open_with(path, |filesystem|::OpenOptions {
+    blocks? windows_filesystem_open_with(path, |filesystem|::OpenOptions {
         read: false, write: false, append: true, truncate: false, create: false, create_new: false
     })
 }
@@ -119,12 +119,12 @@ machine windows_filesystem_read(file: |filesystem|::File, buffer: @mutable [u8],
 reaches |authority|::FilesystemContentRead
 {
     transition file.handle != 0 && count <= buffer.length {
-        true -> block transfer(file, buffer, count),
+        true -> blocks? transfer(file, buffer, count),
         false -> invalid(file)
     }
-    machine transfer(file: |filesystem|::File, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult {
+    machine transfer(file: |filesystem|::File, buffer: @mutable [u8], count: u64) -> |filesystem|::IoResult blocks? {
         let limit: u64 = windows_filesystem_transfer_size(count);
-        let result: i64 = block |win_fs|::WindowsFilesystemHost::read_file(file.handle, buffer, limit);
+        let result: i64 = blocks? |win_fs|::WindowsFilesystemHost::read_file(file.handle, buffer, limit);
         |errors|::windows_filesystem_transferred(result, limit)
     }
     machine invalid(file: |filesystem|::File) -> |filesystem|::IoResult {
@@ -139,12 +139,12 @@ machine windows_filesystem_write(file: |filesystem|::File, bytes: @[u8]) -> |fil
 reaches |authority|::FilesystemContentWrite
 {
     transition file.handle != 0 {
-        true -> block transfer(file, bytes),
+        true -> blocks? transfer(file, bytes),
         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
     }
-    machine transfer(file: |filesystem|::File, bytes: @[u8]) -> |filesystem|::IoResult {
+    machine transfer(file: |filesystem|::File, bytes: @[u8]) -> |filesystem|::IoResult blocks? {
         let limit: u64 = windows_filesystem_transfer_size(bytes.length);
-        let result: i64 = block |win_fs|::WindowsFilesystemHost::write_file(file.handle, @bytes[0..limit]);
+        let result: i64 = blocks? |win_fs|::WindowsFilesystemHost::write_file(file.handle, @bytes[0..limit]);
         |errors|::windows_filesystem_transferred(result, limit)
     }
 }
@@ -156,18 +156,18 @@ machine windows_filesystem_read_at(file: |filesystem|::File, buffer: @mutable [u
 reaches |authority|::FilesystemContentRead
 {
     transition file.handle != 0 {
-        true -> block validate(file, buffer, count, offset),
+        true -> blocks? validate(file, buffer, count, offset),
         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
     }
-    machine validate(file: |filesystem|::File, buffer: @mutable [u8], count: u64, offset: i64) -> |filesystem|::IoResult {
+    machine validate(file: |filesystem|::File, buffer: @mutable [u8], count: u64, offset: i64) -> |filesystem|::IoResult blocks? {
         transition offset >= 0 && count <= buffer.length {
-            true -> block transfer(file, buffer, count, offset),
+            true -> blocks? transfer(file, buffer, count, offset),
             false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
         }
     }
-    machine transfer(file: |filesystem|::File, buffer: @mutable [u8], count: u64, offset: i64) -> |filesystem|::IoResult {
+    machine transfer(file: |filesystem|::File, buffer: @mutable [u8], count: u64, offset: i64) -> |filesystem|::IoResult blocks? {
         let limit: u64 = windows_filesystem_transfer_size(count);
-        let result: i64 = block |win_fs|::WindowsFilesystemHost::read_at(file.handle, buffer, limit, offset);
+        let result: i64 = blocks? |win_fs|::WindowsFilesystemHost::read_at(file.handle, buffer, limit, offset);
         |errors|::windows_filesystem_transferred(result, limit)
     }
 }
@@ -176,18 +176,18 @@ machine windows_filesystem_write_at(file: |filesystem|::File, bytes: @[u8], offs
 reaches |authority|::FilesystemContentWrite
 {
     transition file.handle != 0 {
-        true -> block validate(file, bytes, offset),
+        true -> blocks? validate(file, bytes, offset),
         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
     }
-    machine validate(file: |filesystem|::File, bytes: @[u8], offset: i64) -> |filesystem|::IoResult {
+    machine validate(file: |filesystem|::File, bytes: @[u8], offset: i64) -> |filesystem|::IoResult blocks? {
         transition offset >= 0 {
-            true -> block transfer(file, bytes, offset),
+            true -> blocks? transfer(file, bytes, offset),
             false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
         }
     }
-    machine transfer(file: |filesystem|::File, bytes: @[u8], offset: i64) -> |filesystem|::IoResult {
+    machine transfer(file: |filesystem|::File, bytes: @[u8], offset: i64) -> |filesystem|::IoResult blocks? {
         let limit: u64 = windows_filesystem_transfer_size(bytes.length);
-        let result: i64 = block |win_fs|::WindowsFilesystemHost::write_at(file.handle, @bytes[0..limit], offset);
+        let result: i64 = blocks? |win_fs|::WindowsFilesystemHost::write_at(file.handle, @bytes[0..limit], offset);
         |errors|::windows_filesystem_transferred(result, limit)
     }
 }
@@ -195,11 +195,11 @@ reaches |authority|::FilesystemContentWrite
 machine windows_filesystem_close(file: |filesystem|::File) -> |filesystem|::UnitResult
 {
     transition file.handle != 0 {
-        true -> block release(file),
+        true -> blocks? release(file),
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
     }
-    machine release(file: |filesystem|::File) -> |filesystem|::UnitResult {
-        let status: i32 = block |win_fs|::WindowsFilesystemHost::close_handle(file.handle);
+    machine release(file: |filesystem|::File) -> |filesystem|::UnitResult blocks? {
+        let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::close_handle(file.handle);
         |errors|::windows_filesystem_unit(status)
     }
 }
@@ -207,11 +207,11 @@ machine windows_filesystem_close(file: |filesystem|::File) -> |filesystem|::Unit
 machine windows_filesystem_sync(file: |filesystem|::File) -> |filesystem|::UnitResult
 {
     transition file.handle != 0 {
-        true -> block flush(file),
+        true -> blocks? flush(file),
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
     }
-    machine flush(file: |filesystem|::File) -> |filesystem|::UnitResult {
-        let status: i32 = block |win_fs|::WindowsFilesystemHost::flush_file_buffers(file.handle);
+    machine flush(file: |filesystem|::File) -> |filesystem|::UnitResult blocks? {
+        let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::flush_file_buffers(file.handle);
         |errors|::windows_filesystem_unit(status)
     }
 }
@@ -232,17 +232,17 @@ machine windows_filesystem_set_length(file: |filesystem|::File, length: i64) -> 
 reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
 {
     transition file.handle != 0 {
-        true -> block validate(file, length),
+        true -> blocks? validate(file, length),
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor })
     }
-    machine validate(file: |filesystem|::File, length: i64) -> |filesystem|::UnitResult {
+    machine validate(file: |filesystem|::File, length: i64) -> |filesystem|::UnitResult blocks? {
         transition length >= 0 {
-            true -> block update(file, length),
+            true -> blocks? update(file, length),
             false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
         }
     }
-    machine update(file: |filesystem|::File, length: i64) -> |filesystem|::UnitResult {
-        let status: i32 = block |win_fs|::WindowsFilesystemHost::set_file_length(file.handle, length);
+    machine update(file: |filesystem|::File, length: i64) -> |filesystem|::UnitResult blocks? {
+        let status: i32 = blocks? |win_fs|::WindowsFilesystemHost::set_file_length(file.handle, length);
         |errors|::windows_filesystem_unit(status)
     }
 }

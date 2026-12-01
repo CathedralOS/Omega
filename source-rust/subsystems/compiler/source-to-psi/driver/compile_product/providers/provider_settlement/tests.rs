@@ -12,10 +12,10 @@ const TARGETS: [&str; 2] = ["linux_x86_64", "windows_x86_64"];
 // `Native` supplies `Service`, and its body calls `Host`, which `NativeHost`
 // supplies: a target reaches `NativeHost` only through `Native`'s body. No
 // entry reaches `Spare`. The defaults name `Host` before `Service`.
-const PROVIDERS: &str = "public boundary trait Service {\n    machine go() reaches none crashes none;\n}\npublic boundary trait Host {\n    machine put() reaches none crashes none;\n}\npublic boundary trait Spare {\n    machine idle() reaches none crashes none;\n}\npublic Native satisfies Service {\n    machine go() reaches none crashes none {\n        Host::put();\n    }\n}\npublic NativeHost satisfies Host {\n    machine put() reaches none crashes none {}\n}\npublic SpareHost satisfies Spare {\n    machine idle() reaches none crashes none {}\n}\n";
+const PROVIDERS: &str = "public boundary trait Service {\n    machine go() reaches none;\n}\npublic boundary trait Host {\n    machine put() reaches none;\n}\npublic boundary trait Spare {\n    machine idle() reaches none;\n}\npublic Native satisfies Service {\n    machine go() reaches none {\n        Host::put();\n    }\n}\npublic NativeHost satisfies Host {\n    machine put() reaches none {}\n}\npublic SpareHost satisfies Spare {\n    machine idle() reaches none {}\n}\n";
 const DEFAULTS: &str = "data Defaults {}\nmachine Defaults::provider_defaults(defaults: @mutable Defaults) {\n    Defaults::select_provider::<Host, NativeHost>(defaults);\n    Defaults::select_provider::<Service, Native>(defaults);\n    Defaults::select_provider::<Spare, SpareHost>(defaults);\n}\n";
 // A second default for `Service`, so the two compete on every target.
-const COMPETING: &str = "public Other satisfies Service {\n    machine go() reaches none crashes none {}\n}\ndata OtherDefaults {}\nmachine OtherDefaults::provider_defaults(defaults: @mutable OtherDefaults) {\n    OtherDefaults::select_provider::<Service, Other>(defaults);\n}\n";
+const COMPETING: &str = "public Other satisfies Service {\n    machine go() reaches none {}\n}\ndata OtherDefaults {}\nmachine OtherDefaults::provider_defaults(defaults: @mutable OtherDefaults) {\n    OtherDefaults::select_provider::<Service, Other>(defaults);\n}\n";
 const REACHES: &str = "machine main() {\n    Service::go();\n}\n";
 
 struct Fixture {

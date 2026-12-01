@@ -86,7 +86,7 @@ public const TOK_LPAREN: u16 = 42;    // (
 public const TOK_RPAREN: u16 = 43;    // )
 public const TOK_LBRACKET: u16 = 44;  // [
 public const TOK_RBRACKET: u16 = 45;  // ]
-public const TOK_SEMI: u16 = 46;      // ;
+public const TOK_SEMI: u16 = 46;      //;
 public const TOK_COLON: u16 = 47;     // :
 public const TOK_COMMA: u16 = 48;     // ,
 public const TOK_DOT: u16 = 49;       // .
@@ -106,6 +106,7 @@ public const TOK_TILDE: u16 = 62;     // ~
 public const TOK_CARET: u16 = 63;     // ^
 public const TOK_DOLLAR: u16 = 64;    // $
 public const TOK_HASH: u16 = 65;      // #
+public const TOK_QUESTION: u16 = 66;  // ?
 
 public const TOK_ARROW: u16 = 70;     // ->
 public const TOK_COLON2: u16 = 71;    // ::
@@ -1373,6 +1374,7 @@ public machine lex_slice(src: @[u8], ts: @mutable TokenStream) -> bool {
             94  -> push_and_go(src, idx, idx + 1, TOK_CARET, ts),
             36  -> push_and_go(src, idx, idx + 1, TOK_DOLLAR, ts),
             35  -> push_and_go(src, idx, idx + 1, TOK_HASH, ts),
+            63  -> push_and_go(src, idx, idx + 1, TOK_QUESTION, ts),
             45  -> check_minus(src, idx, ts),                          // '-' / '->' / '-%' / '-|' / '-!'
             58  -> check_two(src, idx, 58, TOK_COLON2, TOK_COLON, ts), // ':' / '::'
             61  -> check_two(src, idx, 61, TOK_EQ2, TOK_EQ, ts),       // '=' / '=='

@@ -333,26 +333,121 @@ fn iterative_prefixes_preserve_borrows_literal_folding_and_call_acknowledgements
     };
     assert_eq!(borrow.access, language_core::ReferenceAccess::WriteOnly);
     assert_eq!(parsed.display_expression_name(borrow.target), "value");
-    let (parsed, root) = parse_expression("suspend block perform()");
+    let (parsed, root) = parse_expression("suspends blocks perform()");
     let ExpressionNode::Call(call) = parsed.expressions.expression(root) else {
         panic!("call");
     };
     assert!(call.operational_acknowledgement.acknowledges_suspend);
     assert!(call.operational_acknowledgement.acknowledges_block);
+    assert_eq!(
+        call.operational_acknowledgement.suspend_modality,
+        language_core::OperationalModality::Must
+    );
+    assert_eq!(
+        call.operational_acknowledgement.block_modality,
+        language_core::OperationalModality::Must
+    );
     for (source, expected) in [
-        ("suspend suspend perform()", "duplicate `suspend`"),
-        ("block block perform()", "duplicate `block`"),
-        ("block suspend perform()", "canonical order"),
-        ("suspend ~perform()", "immediately before a call"),
-        ("block 7", "immediately before a call"),
+        ("suspends suspends perform()", "duplicate `suspends`"),
+        ("blocks blocks perform()", "duplicate `blocks`"),
+        ("blocks suspends perform()", "canonical order"),
+        ("suspends ~perform()", "immediately before a call"),
+        ("blocks 7", "immediately before a call"),
     ] {
         let source = format!("machine test() {{ let value: u64 = {source}; }}");
         let error = crate::tests::parse_error(&source);
         assert!(error.message.contains(expected), "{}", error.message);
     }
+    parse_expression("suspends()");
+    parse_expression("blocks()");
     parse_expression("suspend()");
     parse_expression("block()");
     parse_expression(&format!("{}value", "~".repeat(4096)));
+}
+
+#[test]
+fn call_site_acknowledgements_parse_may_and_must_modalities_and_reject_singular_forms() {
+    use language_core::OperationalModality;
+
+    for (expr, expected_suspend, expected_block) in [
+        (
+            "suspends? f()",
+            OperationalModality::May,
+            OperationalModality::Never,
+        ),
+        (
+            "suspends f()",
+            OperationalModality::Must,
+            OperationalModality::Never,
+        ),
+        (
+            "blocks? f()",
+            OperationalModality::Never,
+            OperationalModality::May,
+        ),
+        (
+            "blocks f()",
+            OperationalModality::Never,
+            OperationalModality::Must,
+        ),
+        (
+            "suspends? blocks? f()",
+            OperationalModality::May,
+            OperationalModality::May,
+        ),
+        (
+            "suspends blocks? f()",
+            OperationalModality::Must,
+            OperationalModality::May,
+        ),
+        (
+            "suspends? blocks f()",
+            OperationalModality::May,
+            OperationalModality::Must,
+        ),
+        (
+            "suspends blocks f()",
+            OperationalModality::Must,
+            OperationalModality::Must,
+        ),
+    ] {
+        let (parsed, root) = parse_expression(expr);
+        let ExpressionNode::Call(call) = parsed.expressions.expression(root) else {
+            panic!("expected call for `{expr}`");
+        };
+        assert_eq!(
+            call.operational_acknowledgement.suspend_modality, expected_suspend,
+            "{expr}",
+        );
+        assert_eq!(
+            call.operational_acknowledgement.block_modality, expected_block,
+            "{expr}",
+        );
+        assert_eq!(
+            call.operational_acknowledgement.acknowledges_suspend,
+            expected_suspend.is_possible(),
+            "{expr}",
+        );
+        assert_eq!(
+            call.operational_acknowledgement.acknowledges_block,
+            expected_block.is_possible(),
+            "{expr}",
+        );
+    }
+
+    for retired in ["suspend f()", "block f()", "suspend block f()"] {
+        let source = format!("machine test() {{ let value: u64 = {retired}; }}");
+        let error = crate::tests::parse_error(&source);
+        assert_eq!(
+            error.kind,
+            diagnostics::ParseRefusalKind::RetiredSyntax,
+            "{retired}: {error:?}",
+        );
+        crate::tests::expect_error(
+            &error,
+            "singular `suspend`/`block` call acknowledgements are retired",
+        );
+    }
 }
 
 #[test]

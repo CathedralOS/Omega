@@ -43,8 +43,8 @@ machine choose<'call>(choice: bool, context: Holder<'call>, item: @'call u64, al
     }
 }
 machine done() {}
-machine wrong() crashes Trap { crash Trap; }
-machine main() crashes Trap {
+machine wrong() crashes? Trap { crash Trap; }
+machine main() crashes? Trap {
     let left: u64 = 17;
     let right: u64 = 42;
     let context: Holder = Holder { reference: @left };

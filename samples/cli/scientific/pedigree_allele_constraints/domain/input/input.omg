@@ -9,12 +9,12 @@ data Tokens { values: [i32; 19]; count: i32 in Wrapping; separated: bool; }
 public machine read(pedigree: @mutable |model|::Pedigree) -> bool
 reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
     let mutable tokens: Tokens;
     tokens.separated = true;
-    let accepted: bool = block scan(@mutable tokens);
+    let accepted: bool = blocks? scan(@mutable tokens);
     transition accepted && tokens.count >= 1 {
         true -> header(pedigree, @tokens),
         _ -> false
@@ -53,8 +53,8 @@ crashes Trap
 
 machine scan(tokens: @mutable Tokens) -> bool reaches |process_authority|::StandardInput {
     transition { _ -> byte(tokens) }
-    machine byte(tokens: @mutable Tokens) -> bool {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine byte(tokens: @mutable Tokens) -> bool blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> false,
             |console|::ByteRead::Eof -> true,

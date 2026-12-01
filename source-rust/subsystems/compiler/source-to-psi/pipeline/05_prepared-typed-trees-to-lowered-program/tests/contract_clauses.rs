@@ -340,14 +340,14 @@ fn comparing_a_conjunction_still_checks_a_guarded_call_in_source_order() {
 
 fn guarded_by(body: &str) -> Program {
     Program::of(&format!(
-        "machine predicate() -> bool reaches none crashes none terminates {{ {body} }} \
+        "machine predicate() -> bool reaches none terminates {{ {body} }} \
          machine guarded() requires predicate() {{}} \
          machine caller() {{ guarded(); }}"
     ))
 }
 
 /// `requires predicate()` calls a machine with no arguments that always
-/// terminates and cannot crash, so stage 05 replaces the call with the value
+/// and cannot crash, so stage 05 replaces the call with the value
 /// it returns: `true` makes the clause hold and the caller is accepted;
 /// `false` makes it fail and the call is rejected.
 #[test]
@@ -414,7 +414,7 @@ fn routes_are_kept_per_cause_whatever_order_they_are_written_in() {
     let program = Program::of(
         "machine pick(a: u8, b: u8) -> u8 crashes Abort b == 0 crashes Trap { a } \
          machine swapped(a: u8, b: u8) -> u8 crashes Trap crashes Abort b == 0 { a } \
-         machine never(a: u8, b: u8) -> u8 crashes none { a }",
+         machine never(a: u8, b: u8) -> u8 { a }",
     );
     let lowered = program.lower();
     let pick = lowered.machine("pick");
@@ -489,7 +489,7 @@ fn member(route: &str) -> Program {
          machine risky(v: u8) -> u8 {route} {{ v }} \
          Local satisfies Step {{ Step::next = risky; }} \
          machine use_step<const E: Step>(n: u8) -> u8 {{ E::next(n) }} \
-         machine outer(a: u8) -> u8 crashes none {{ use_step::<Local>(a) }}"
+         machine outer(a: u8) -> u8 {{ use_step::<Local>(a) }}"
     ))
 }
 

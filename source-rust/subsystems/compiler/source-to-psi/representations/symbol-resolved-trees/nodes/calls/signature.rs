@@ -74,6 +74,8 @@ pub struct StateSignatureStorage {
     pub blocks_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub suspends: bool,
     pub blocks: bool,
+    pub suspend_modality: language_core::OperationalModality,
+    pub block_modality: language_core::OperationalModality,
     pub admitted_same_stack_bytes: u64,
     pub contracts: HandleSpan<SignatureContract>,
     pub terminates_guarantee: bool,
@@ -120,6 +122,7 @@ pub enum SignatureContractKind {
     },
     Crashes {
         cause: CrashCause,
+        modality: language_core::OperationalModality,
     },
 }
 

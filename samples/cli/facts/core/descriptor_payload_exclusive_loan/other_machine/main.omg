@@ -27,7 +27,7 @@ requires chosen in Slot::Present, other in Slot::Present, $visits == 0
     apply(chosen, other, visits)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Slot = Slot::Present { value: [17, 0] };
     let mutable other: Slot = Slot::Present { value: [0, 0] };
     let mutable visits: u64 = 0;

@@ -323,14 +323,13 @@ fn an_authored_countdown_measure_must_decrease_on_the_recursive_route() {
             r#"
 machine countdown(n: u32) -> u32
 terminates by n -> |nat|::Nat::Descending
-crashes none
 {{
     transition n > 0 {{
         true -> countdown({next}),
         false -> 37
     }}
 }}
-machine entry() -> u32 terminates crashes none {{ countdown(4) }}
+machine entry() -> u32 {{ countdown(4) }}
 "#
         )
     };
@@ -455,10 +454,10 @@ fn an_authored_ranking_lookalike_grants_no_theory_and_cannot_change_a_default() 
         format!(
             r#"
 {definition}
-machine countdown(n: u32) -> u32 terminates by n {view} crashes none {{
+machine countdown(n: u32) -> u32 terminates by n {view} {{
     transition n > 0 {{ true -> countdown(n - 1), false -> 37 }}
 }}
-machine entry() -> u32 terminates crashes none {{ countdown(4) }}
+machine entry() -> u32 {{ countdown(4) }}
 "#
         )
     };
@@ -593,32 +592,31 @@ machine entry() -> u64 {{ count(2, 5) }}
 
 #[test]
 fn selected_ranking_views_check_their_own_subject_and_catalog_header() {
-    let scalar_length = typed_with_ranking_catalog(
-        "machine entry(n: u32) terminates by n -> Slice::Length crashes none {}",
-    );
+    let scalar_length =
+        typed_with_ranking_catalog("machine entry(n: u32) terminates by n -> Slice::Length {}");
     let verdicts = crate::tests::boundary_calls::compilation_results_of(&scalar_length);
     assert!(verdicts.iter().any(|verdict| matches!(verdict,
         Err(crate::CompilationRefusal::Elaboration(refusal)) | Ok(RouteVerdict::FallBack(refusal)) if refusal.detail.contains("non-collection storage")
     )), "an acyclic clause still owes collection formation: {:?}", observed_verdicts(&verdicts));
     for (text, diagnostic) in [
         (
-            "machine entry(n: u128) terminates by n -> |nat|::Nat::Descending crashes none {}",
+            "machine entry(n: u128) terminates by n -> |nat|::Nat::Descending {}",
             "cannot embed exactly",
         ),
         (
-            "machine entry(n: u32) terminates by n -> |nat|::Nat::IncreasingTo crashes none {}",
+            "machine entry(n: u32) terminates by n -> |nat|::Nat::IncreasingTo {}",
             "one fixed bound",
         ),
         (
-            "machine entry(n: u32, m: u32) terminates by (n, m) -> |nat|::Nat::IncreasingTo(n) crashes none {}",
+            "machine entry(n: u32, m: u32) terminates by (n, m) -> |nat|::Nat::IncreasingTo(n) {}",
             "exactly one subject",
         ),
         (
-            "machine entry(n: i32) terminates by n -> |nat|::Nat::Descending crashes none {}",
+            "machine entry(n: i32) terminates by n -> |nat|::Nat::Descending {}",
             "unsigned integer subject",
         ),
         (
-            "machine entry(n: u32, m: u32) terminates by (n, m) -> |nat|::Nat::Descending crashes none {}",
+            "machine entry(n: u32, m: u32) terminates by (n, m) -> |nat|::Nat::Descending {}",
             "exactly one subject",
         ),
     ] {
@@ -629,7 +627,7 @@ fn selected_ranking_views_check_their_own_subject_and_catalog_header() {
         )), "a selected view still owes its argument formation: {text}: {:?}", observed_verdicts(&verdicts));
     }
     let mut program = typed_with_ranking_catalog(
-        "machine entry(n: u32) terminates by n -> |nat|::Nat::Descending crashes none {}",
+        "machine entry(n: u32) terminates by n -> |nat|::Nat::Descending {}",
     );
     let declaration = program
         .machines()
@@ -655,8 +653,8 @@ fn an_acyclic_ranking_expression_still_proves_its_subtraction_is_defined() {
 public machine measured(n: u32)
 terminates by n - 1 -> |nat|::Nat::Descending
 {contract}
-crashes none {{}}
-machine entry() crashes none {{ measured({actual}); }}
+{{}}
+machine entry() {{ measured({actual}); }}
 "#
         );
         let program = typed_with_ranking_catalog(&text);
@@ -712,7 +710,6 @@ data Shape {{ size: u64; }}
 data Signature {{ count: u64; shapes: [Shape; 4]; }}
 machine walk(sig: @Signature, ordinal: u64, remaining: u64) -> bool
 terminates by remaining -> |nat|::Nat::Descending
-crashes none
 {{
     transition {{
         ordinal == sig.count -> true,
@@ -734,7 +731,7 @@ crashes none
         }}
     }}
 }}
-machine entry(sig: @Signature) -> bool terminates crashes none {{ walk(sig, 0, 4) }}
+machine entry(sig: @Signature) -> bool {{ walk(sig, 0, 4) }}
 "#
         )
     };
@@ -810,13 +807,13 @@ measure Remaining(c: Cursor) -> u64 { c.limit - c.index }
 machine scan(cursor: Cursor) -> u64
 requires cursor.index <= cursor.limit
 terminates by cursor -> Remaining
-crashes none {
+ {
     transition cursor.index < cursor.limit {
         true -> scan(Cursor { index: cursor.index + 1, limit: cursor.limit }),
         false -> cursor.index
     }
 }
-machine entry() -> u64 terminates crashes none {
+machine entry() -> u64 {
     scan(Cursor { index: 0, limit: 4 })
 }
 "#;
@@ -848,14 +845,14 @@ data Grid { r: u64; c: u64; }
 measure Grid::Order lexicographic { r, c }
 machine walk(grid: Grid) -> u64
 terminates by grid -> Grid::Order
-crashes none {
+ {
     transition {
         grid.c > 0 -> walk(Grid { r: grid.r, c: grid.c - 1 }),
         grid.r > 0 -> walk(Grid { r: grid.r - 1, c: 10 }),
         _ -> 0
     }
 }
-machine entry() -> u64 terminates crashes none {
+machine entry() -> u64 {
     walk(Grid { r: 2, c: 3 })
 }
 "#;
@@ -869,14 +866,14 @@ machine entry() -> u64 terminates crashes none {
 measure PairLex lexicographic { |nat|::Nat::Descending, |nat|::Nat::Descending }
 machine ack_like(r: u64, c: u64) -> u64
 terminates by (r, c) -> PairLex
-crashes none {
+ {
     transition {
         c > 0 -> ack_like(r, c - 1),
         r > 0 -> ack_like(r - 1, 10),
         _ -> 0
     }
 }
-machine entry() -> u64 terminates crashes none {
+machine entry() -> u64 {
     ack_like(2, 3)
 }
 "#;
@@ -894,13 +891,13 @@ data Inner { remaining: u64; }
 data State { inner: Inner; }
 machine walk(state: State) -> u64
 terminates by state.inner.remaining
-crashes none {
+ {
     transition state.inner.remaining > 0 {
         true -> walk(State { inner: Inner { remaining: state.inner.remaining - 1 } }),
         false -> 0
     }
 }
-machine entry() -> u64 terminates crashes none {
+machine entry() -> u64 {
     walk(State { inner: Inner { remaining: 3 } })
 }
 "#;
@@ -914,13 +911,13 @@ machine entry() -> u64 terminates crashes none {
 data Window { cursor: u64; limit: u64; }
 machine scan(w: Window) -> u64
 terminates by w.cursor -> |nat|::Nat::IncreasingTo(w.limit) in 0..=w.limit
-crashes none {
+ {
     transition w.cursor < w.limit {
         true -> scan(Window { cursor: w.cursor + 1, limit: w.limit }),
         false -> w.cursor
     }
 }
-machine entry() -> u64 terminates crashes none {
+machine entry() -> u64 {
     scan(Window { cursor: 0, limit: 5 })
 }
 "#;
@@ -956,13 +953,13 @@ machine entry() -> u64 terminates crashes none {
 data Holder<'a> { items: @'a [u8]; }
 machine drain<'a>(holder: Holder<'a>) -> u64
 terminates by holder.items
-crashes none {
+ {
     transition holder.items.length > 0 {
         true -> drain(Holder { items: @holder.items[1..] }),
         false -> 0
     }
 }
-machine entry(bytes: @[u8]) -> u64 terminates crashes none {
+machine entry(bytes: @[u8]) -> u64 {
     drain(Holder { items: bytes })
 }
 "#;
@@ -975,13 +972,13 @@ machine entry(bytes: @[u8]) -> u64 terminates crashes none {
     let bounded_distance = r#"
 machine scan(cursor: u64, limit: u64) -> u64
 terminates by (cursor, limit) -> |nat|::Nat::BoundedDistance
-crashes none {
+ {
     transition cursor < limit {
         true -> scan(cursor + 1, limit),
         false -> cursor
     }
 }
-machine entry() -> u64 terminates crashes none {
+machine entry() -> u64 {
     scan(0, 5)
 }
 "#;
@@ -998,13 +995,13 @@ fn signed_measures_require_a_proved_floor_and_accept_bounded_ranges() {
 machine countdown_signed(depth: i32, limit: i32) -> i32
 requires depth >= 0 && depth <= limit
 terminates by depth in 0..=limit
-crashes none {
+ {
     transition depth > 0 {
         true -> countdown_signed(depth - 1, limit),
         false -> 0
     }
 }
-machine entry() -> i32 terminates crashes none {
+machine entry() -> i32 {
     countdown_signed(4, 10)
 }
 "#;
@@ -1013,13 +1010,13 @@ machine entry() -> i32 terminates crashes none {
 machine countdown_neg(depth: i32) -> i32
 requires depth >= -5 && depth <= 10
 terminates by depth in -5..=10
-crashes none {
+ {
     transition depth > -5 {
         true -> countdown_neg(depth - 1),
         false -> 0
     }
 }
-machine entry() -> i32 terminates crashes none {
+machine entry() -> i32 {
     countdown_neg(2)
 }
 "#;
@@ -1053,7 +1050,7 @@ fn address_measures_prove_descent_and_reject_non_descent() {
 machine walk_addr(addr: address, remaining: u64) -> address
 requires embed(addr) >= embed(remaining)
 terminates by addr
-crashes none {
+ {
     transition remaining > 0 {
         true -> walk_addr(addr - 1, remaining - 1),
         false -> addr
@@ -1061,7 +1058,7 @@ crashes none {
 }
 machine entry(addr: address, remaining: u64) -> address
 requires embed(addr) >= embed(remaining)
-terminates crashes none {
+ {
     walk_addr(addr, remaining)
 }
 "#;
@@ -1079,7 +1076,7 @@ data AddrState { addr: address; remaining: u64; }
 machine walk_state(s: AddrState) -> address
 requires embed(s.addr) >= embed(s.remaining)
 terminates by s.addr
-crashes none {
+ {
     transition s.remaining > 0 {
         true -> walk_state(AddrState { addr: s.addr - 1, remaining: s.remaining - 1 }),
         false -> s.addr
@@ -1087,7 +1084,7 @@ crashes none {
 }
 machine entry(addr: address, remaining: u64) -> address
 requires embed(addr) >= embed(remaining)
-terminates crashes none {
+ {
     walk_state(AddrState { addr: addr, remaining: remaining })
 }
 "#;
@@ -1116,7 +1113,7 @@ fn width_generic_unsigned_and_bounded_signed_measures_check_under_width_proofs()
 machine entry<const N: u64>(n: u<N>) -> u<N>
 requires N > 0u64
 terminates by n
-crashes none {
+ {
     transition n > 0 {
         true -> entry::<N>(n - 1),
         false -> n
@@ -1142,7 +1139,7 @@ crashes none {
 machine entry<const N: u64>(n: i<N>, limit: i<N>) -> i<N>
 requires N > 1u64 && n >= 0 && n <= limit
 terminates by n in 0..=limit
-crashes none {
+ {
     transition n > 0 {
         true -> entry::<N>(n - 1, limit),
         false -> n
@@ -1174,34 +1171,31 @@ fn nested_machine_lexicographic_and_indexed_pure_call_measures_prove_and_reject(
 data Progress [copy] { outer: u64; inner: u64; }
 measure Progress::Steps lexicographic { outer, inner }
 machine count(progress: Progress) -> u64
-terminates
 terminates by progress -> Progress::Steps
 requires progress.outer <= 1 && progress.inner <= 2
-crashes none {
+ {
     transition progress.inner > 0 {
         true -> step(progress),
         false -> next_row(progress)
     }
     machine step(progress: Progress) -> u64
-    terminates
     terminates by progress -> Progress::Steps
     requires progress.outer <= 1 && progress.inner > 0 && progress.inner <= 2
-    crashes none {
+     {
         let next: Progress = Progress { outer: progress.outer, inner: progress.inner - 1 };
         transition { _ -> count(next) }
     }
     machine next_row(progress: Progress) -> u64
-    terminates
     terminates by progress -> Progress::Steps
     requires progress.outer <= 1 && progress.inner == 0
-    crashes none {
+     {
         transition progress.outer > 0 {
             true -> count(Progress { outer: progress.outer - 1, inner: 2 }),
             false -> 0
         }
     }
 }
-machine entry() -> u64 terminates crashes none {
+machine entry() -> u64 {
     count(Progress { outer: 1, inner: 2 })
 }
 "#;
@@ -1214,34 +1208,31 @@ machine entry() -> u64 terminates crashes none {
     let indexed_pure_call = r#"
 data Remaining { values: [u64; 2]; }
 machine complement(value: u64) -> u64
-terminates
 requires value <= 7
 ensures result == 7 - value
-crashes none {
+ {
     7 - value
 }
 measure Remaining::Complement(value: u64) -> u64 { complement(value) }
 machine count(remaining: @mutable Remaining, slot: u64) -> u64
-terminates
 terminates by remaining.values[slot] -> Remaining::Complement
 requires slot < 2 && remaining.values[slot] <= 7
-crashes none {
+ {
     transition remaining.values[slot] < 7 {
         true -> forward(remaining, slot),
         false -> 0
     }
     machine forward(pending: @mutable Remaining, selected: u64) -> u64
-    terminates
     terminates by pending.values[selected] -> Remaining::Complement
     requires selected < 2 && pending.values[selected] < 7
-    crashes none {
+     {
         pending.values[selected] = pending.values[selected] + 1;
         transition { _ -> count(pending, selected) }
     }
 }
 machine entry(remaining: @mutable Remaining, slot: u64) -> u64
 requires slot < 2 && remaining.values[slot] <= 7
-terminates crashes none {
+ {
     count(remaining, slot)
 }
 "#;
@@ -1276,35 +1267,30 @@ fn nested_machine_signed_rank_and_indexed_array_call_requires() {
     let signed_rank = r#"
 data Remaining { canary: u64; values: [u64; 2]; }
 machine rank(value: u64) -> i8
-terminates
 requires value <= 7
 ensures (result as i64) == 5i64 - (value as i64)
-crashes none
 { (5i64 - (value as i64)) as i8 }
 measure Remaining::Complement(value: u64) -> i8 { rank(value) }
 machine input(amount: u64) -> Remaining
 ensures result.canary == 641 && result.values[0] == amount && result.values[1] == amount
-crashes none
 { Remaining { canary: 641, values: [amount, amount] } }
 machine count(remaining: @mutable Remaining, slot: u64) -> u64
-terminates
 terminates by remaining.values[slot] -> Remaining::Complement in -128..=127
 requires slot < 2 && remaining.values[slot] >= 4 && remaining.values[slot] <= 7
-crashes none {
+ {
     transition remaining.values[slot] < 7 {
         true -> forward(remaining, slot),
         false -> remaining.canary
     }
     machine forward(pending: @mutable Remaining, selected: u64) -> u64
-    terminates
     terminates by pending.values[selected] -> Remaining::Complement in -128..=127
     requires selected < 2 && pending.values[selected] >= 4 && pending.values[selected] < 7
-    crashes none {
+     {
         pending.values[selected] = pending.values[selected] + 1;
         transition { _ -> count(pending, selected) }
     }
 }
-machine entry(active: bool, second: bool) -> u64 crashes none {
+machine entry(active: bool, second: bool) -> u64 {
     let amount: u64 = match active { true -> 4, false -> 7 };
     let slot: u64 = match second { true -> 1, false -> 0 };
     let mutable direct: Remaining = Remaining { canary: 641, values: [amount, amount] };
@@ -1329,8 +1315,7 @@ fn boundary_provider_lexicographic_non_descent_rejects_without_foreign_identity(
     let invalid_target_body = r#"
 data Progress [copy] { outer: u64; inner: u64; canary: u64; }
 measure Progress::Steps lexicographic { outer, inner }
-machine count(counter: @mutable u64, progress: Progress) crashes Trap
-terminates
+machine count(counter: @mutable u64, progress: Progress) crashes? Trap
 terminates by progress -> Progress::Steps
 requires progress.outer <= 1 && progress.inner <= 2
 {
@@ -1338,8 +1323,7 @@ requires progress.outer <= 1 && progress.inner <= 2
         true -> step(counter, progress),
         false -> next_row(counter, progress)
     }
-    machine step(counter: @mutable u64, progress: Progress) crashes Trap
-    terminates
+    machine step(counter: @mutable u64, progress: Progress) crashes? Trap
     terminates by progress -> Progress::Steps
     requires progress.outer <= 1 && progress.inner > 0 && progress.inner <= 2
     {
@@ -1347,8 +1331,7 @@ requires progress.outer <= 1 && progress.inner <= 2
         let next: Progress = Progress { outer: progress.outer, inner: progress.inner - 0, canary: progress.canary };
         transition { _ -> count(counter, next) }
     }
-    machine next_row(counter: @mutable u64, progress: Progress) crashes Trap
-    terminates
+    machine next_row(counter: @mutable u64, progress: Progress) crashes? Trap
     terminates by progress -> Progress::Steps
     requires progress.outer <= 1 && progress.inner == 0
     {
@@ -1357,23 +1340,23 @@ requires progress.outer <= 1 && progress.inner <= 2
             false -> done(progress.canary)
         }
     }
-    machine done(canary: u64) crashes Trap {
+    machine done(canary: u64) crashes? Trap {
         transition canary == 641 { true -> finish(), false -> bad() }
     }
     machine finish() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
-boundary trait Hosted { machine perform(counter: @mutable u64, active: bool) reaches none crashes Trap; }
+boundary trait Hosted { machine perform(counter: @mutable u64, active: bool) reaches none crashes? Trap; }
 HostedBody satisfies Hosted {
-    machine perform(counter: @mutable u64, active: bool) crashes Trap { let progress: Progress = match active { true -> Progress { outer: 1, inner: 2, canary: 641 }, false -> Progress { outer: 0, inner: 0, canary: 641 } }; count(counter, progress); }
+    machine perform(counter: @mutable u64, active: bool) crashes? Trap { let progress: Progress = match active { true -> Progress { outer: 1, inner: 2, canary: 641 }, false -> Progress { outer: 0, inner: 0, canary: 641 } }; count(counter, progress); }
 }
-machine entry() crashes Trap {
+machine entry() crashes? Trap {
     let mutable counter: u64 = 3;
     Hosted::perform(@mutable counter, true);
     let traversed: bool = counter == 7;
     Hosted::perform(@mutable counter, false);
     transition traversed && counter == 7 { true -> done(), false -> bad() }
-    machine done() {} machine bad() crashes Trap { crash Trap; }
+    machine done() {} machine bad() crashes? Trap { crash Trap; }
 }
 "#;
     let typed = crate::prepare_fixture(typed_with_ranking_catalog(invalid_target_body));

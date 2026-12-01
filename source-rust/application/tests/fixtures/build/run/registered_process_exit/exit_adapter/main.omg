@@ -4,7 +4,7 @@ use {omega}/language/core/process_exit_native.omg;
 
 public LocalExit satisfies |process_exit|::ProcessExit {
     machine exit_process(return_code: i32) -> |never|::Never
-    reaches |process_exit|::ProcessExit crashes none terminates {
+    reaches |process_exit|::ProcessExit {
         |process_exit_native|::ProcessExitPrimitive(return_code);
     }
 }

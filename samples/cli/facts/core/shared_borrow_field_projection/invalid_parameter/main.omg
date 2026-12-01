@@ -16,7 +16,7 @@ machine evaluate() -> u64 {
     compute(@window)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = evaluate();
     transition diff == 50 {
         true -> done(),

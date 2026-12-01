@@ -14,7 +14,7 @@ requires index < 2 {
         }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cells: [Cell; 2] = [Cell { value: 11 }, Cell { value: 22 }];
     let changed: bool = entry(@cells, 0, true, @cells[0]);
     let same: bool = entry(@cells, 0, false, @cells[0]);

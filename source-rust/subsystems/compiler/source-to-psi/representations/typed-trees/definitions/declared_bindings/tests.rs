@@ -671,8 +671,7 @@ fn statement_binding_identity_is_not_logical_or_recorded_data() {
     matches_scan(&program, &state, &binders);
     let key = program.binding_scope();
     let original = program.statement_table.clone();
-    let bytes =
-        record_storage::encode(&original, record_storage::RecordLimits::default()).unwrap();
+    let bytes = record_storage::encode(&original, record_storage::RecordLimits::default()).unwrap();
     program
         .statement_table
         .statement_mut(state.statement_nodes.start());

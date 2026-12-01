@@ -24,7 +24,7 @@ machine relay(left: u64, right: u64) -> bool {
     observe(left, right)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let direct: bool = relay(1u64, 1u64);
     transition hold(direct) {
         true -> done(),

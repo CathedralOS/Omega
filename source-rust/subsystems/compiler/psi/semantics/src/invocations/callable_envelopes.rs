@@ -621,10 +621,10 @@ pub fn callable_operational_refines(
         return Err("selected machine exceeds the callable invocation ceiling");
     }
     if selected.suspends && !required.suspends {
-        return Err("selected machine may suspend outside the callable contract");
+        return Err("selected machine may suspends? outside the callable contract");
     }
     if selected.blocks && !required.blocks {
-        return Err("selected machine may block outside the callable contract");
+        return Err("selected machine may blocks? outside the callable contract");
     }
     if let TerminalCallableTermination::Terminates {
         premises: required_premises,

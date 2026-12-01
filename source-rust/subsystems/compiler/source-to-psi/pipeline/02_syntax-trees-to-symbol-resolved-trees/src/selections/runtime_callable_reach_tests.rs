@@ -72,10 +72,10 @@ fn check_rows(program: &SymbolResolvedTrees) {
 #[test]
 fn runtime_callable_reach_rows_keep_authored_and_omitted_ceilings_across_seeding() {
     let text = r#"
-boundary trait Io { machine read() reaches none crashes none; }
-data LocalRead = machine() -> u32 reaches none blocks crashes none;
-data IoRead = machine() -> u32 reaches Io blocks crashes none;
-data OpenRead = machine() -> u32 blocks crashes none;
+boundary trait Io { machine read() reaches none; }
+data LocalRead = machine() -> u32 reaches none blocks?;
+data IoRead = machine() -> u32 reaches Io blocks?;
+data OpenRead = machine() -> u32 blocks?;
 machine hold(
     first: LocalRead,
     second: IoRead,

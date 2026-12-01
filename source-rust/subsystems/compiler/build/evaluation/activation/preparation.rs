@@ -17,9 +17,9 @@ filesystem observations and build logs, and assembles `ComputedBuildConfig`.
 
 use crate::{AdmittedBuildProgram, BuildConfig, ComputedBuildConfig, ReturnedBuild};
 use build_declarations::BuildRequest;
-use diagnostics::Diagnostic;
 use build_model::accounting::BuildEvaluationSponsor;
 use build_model::contracts::BuildEvaluationSponsorLimits;
+use diagnostics::Diagnostic;
 use std::sync::Arc;
 
 pub struct PreparedBuildExecution {

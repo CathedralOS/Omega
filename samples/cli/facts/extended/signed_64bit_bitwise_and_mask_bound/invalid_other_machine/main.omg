@@ -27,7 +27,7 @@ machine probe() -> i64 {
     bitwise_and_forward(116i64)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 23 {
         true -> done(),
         _ -> bad()

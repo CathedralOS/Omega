@@ -47,9 +47,9 @@ fn a_downloaded_build_names_its_registration_and_waits_for_consent() {
 
     let root = |network| {
         format!(
-            r#"machine build(b: @mutable BuildPlan) suspends {{
+            r#"machine build(b: @mutable BuildPlan) suspends? {{
         let board: DependencyRegistration = Build::dependency(b, Source::Git {{ repository: "{LOCATOR}", revision: "{revision}", selection: PackageSelection::Root }}{network});
-        suspend Build::prepare_dependency(b, board);
+        suspends? Build::prepare_dependency(b, board);
         b.product = BuildProduct::Package {{ name: "release" }};
     }}"#
         )

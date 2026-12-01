@@ -20,7 +20,7 @@ machine observe(left: u64, right: u64) -> bool {
     compare::<u64>(left, right)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let direct: bool = observe(1u64, 1u64);
     transition hold(direct) {
         true -> done(),

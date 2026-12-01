@@ -12,7 +12,7 @@ machine perform(cell: @Cell, expected: u32, select: bool) -> u32 {
         }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     cell.value.store(3, NoOrdering);
     let first: u32 = perform(@cell, 3, true);
@@ -20,5 +20,5 @@ machine main() crashes Trap {
     let observed: u32 = cell.value.load(NoOrdering);
     transition first == 3 && second == 7 && observed == 7 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

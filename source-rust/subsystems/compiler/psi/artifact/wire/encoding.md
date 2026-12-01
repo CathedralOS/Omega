@@ -1405,14 +1405,16 @@ operational bounds and call acknowledgements introduced by marker 263 remain
 present. Earlier markers reject before payload decoding.
 
 Marker 263 retains each callable's declared suspension and blocking bounds as
-optional Boolean fields, followed by its published suspension and blocking
-flags. An omitted bound requests inference; a written bound fixes publication.
-The checker independently derives omitted bounds from the canonical calls.
+optional Boolean fields, followed by `declared_must_suspend`,
+`declared_must_block`, and `declared_must_crash` flags, and then its published
+suspension and blocking flags. Omission uniformly means Never; a `?` clause sets
+`May` and a bare clause sets `Must`.
 
 Each machine also stores a counted, strictly increasing list of call formations
 after its block-entry claims. A site is tag 0 and an operation identity, or tag
 1 and an edge identity. Each row then stores acknowledgement origin (0 authored,
-1 compiler-generated), suspend and block flags, whether the original call has a
+1 compiler-generated), suspend and block flags, suspend and block modality tags
+(`u8`: 0 Never, 1 May, 2 Must), whether the original call has a
 legal suspension position, and an optional tail-callee machine identity. The
 callee is present only for a source call whose frame reuse became a jump; its
 loop head carries the callable's parameter list. Other calls name their

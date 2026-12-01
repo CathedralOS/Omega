@@ -19,7 +19,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     |console|::Console::write_line("result: the maximum, 42 for this dataset (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     let mutable pause: [u8; 256];
-    _ = block |console|::Console::read_line(@mutable pause[..]);
+    _ = blocks? |console|::Console::read_line(@mutable pause[..]);
     |process_exit|::ProcessExit::exit_process(maximum);
 }
 
@@ -68,5 +68,5 @@ machine array_maximum(numbers: @[i32; 6]) -> i32 {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

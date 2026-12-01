@@ -13,7 +13,7 @@ machine consume(cell: @Cell) -> u64 {
     };
     selected - BOUND
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let ready: Cell = Cell { value: 90u64 };
     let fallback: Cell = Cell { value: 12u64 };
     let matched: u64 = consume(@ready);
@@ -24,4 +24,4 @@ machine main() crashes Trap {
     }
 }
 machine done() {}
-machine wrong() crashes Trap { crash Trap; }
+machine wrong() crashes? Trap { crash Trap; }

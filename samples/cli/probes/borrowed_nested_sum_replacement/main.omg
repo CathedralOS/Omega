@@ -30,7 +30,7 @@ machine consume_outer(choice: OuterChoice) -> u64 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable absent: Holder = Holder { marker: 30, choice: OuterChoice::Absent {} };
     let mutable empty: Holder = Holder {
         marker: 40,

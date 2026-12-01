@@ -8,7 +8,7 @@ Quarter satisfies Fraction {
     machine get() -> f64 ensures result >= 0.75 && result <= 0.75 { 0.75 }
 }
 machine choose() -> dyn Fraction { Quarter as dyn Fraction }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let selected: dyn Fraction = choose();
     let observed: f64 = Fraction::get(selected);
     transition observed == 0.25 {

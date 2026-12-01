@@ -6,7 +6,7 @@ data Pair {
     lo: u64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = size_of::<Pair>();
     let a: u64 = align_of::<Pair>();
     let joined_size: u64 = match s == 16 {

@@ -18,13 +18,13 @@ data WindowsRemovalAttributes {
 machine windows_removal_attributes(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent) -> WindowsRemovalAttributes
 requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
 reaches |authority|::FilesystemMetadataQuery {
-    let file: i64 in |metadata_io|::WindowsDiskFileOrAbsent = block |classifier|::windows_classify_metadata_disk_file(
+    let file: i64 in |metadata_io|::WindowsDiskFileOrAbsent = blocks? |classifier|::windows_classify_metadata_disk_file(
         |numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
-    transition (file as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 { true -> block query(file), false -> failed() }
+    transition (file as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 { true -> blocks? query(file), false -> failed() }
     machine query(file: i64 in |metadata_io|::WindowsDiskFileOrAbsent) -> WindowsRemovalAttributes
-    requires (file as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 {
+    requires (file as - |metadata_io|::WindowsDiskFileOrAbsent) != 0 blocks? {
         let mutable information: |metadata_io|::WindowsNativeFileAttributeTagInfo;
-        let succeeded: i32 = block |metadata_io|::WindowsFilesystemMetadataIo::attribute_tag(file, 9, @mutable information, 8);
+        let succeeded: i32 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::attribute_tag(file, 9, @mutable information, 8);
         transition succeeded != 0 {
             true -> (WindowsRemovalAttributes::Value { attributes: information.attributes }),
             false -> failed()

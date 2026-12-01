@@ -19,7 +19,7 @@ machine produce_sum(lhs: i8 in Saturating, rhs: i8 in Saturating) -> i8
     sat as -Saturating
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: i8 in Saturating = 85i8 as +Saturating;
     let rhs: i8 in Saturating = 20i8 as +Saturating;
     let sum: i8 = produce_sum(lhs, rhs);

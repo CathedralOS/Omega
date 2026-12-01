@@ -9,7 +9,7 @@ data Payload [copy] requires self.second >= 42u64 {
     last: u16;
 }
 Spread satisfies |layout|::FixedLayout<Payload> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 16 } };
@@ -49,7 +49,7 @@ machine saved_result<'backing>(backing: @'backing mutable [u64; 7]) -> Saved<'ba
     let saved: |option|::Optional<Decoded> = decode(backing);
     Saved { value: saved }
 }
-machine roundtrip(payload: u64) -> u64 crashes Trap {
+machine roundtrip(payload: u64) -> u64 crashes? Trap {
     // Every word, including both padding regions, is initialized. Only the
     // five interior words belong to the representation footprint.
     let mutable source: [u64; 7] = [17u64, 0u64, 0u64, 0u64, 0u64, 0u64, 53u64];
@@ -71,7 +71,7 @@ machine roundtrip(payload: u64) -> u64 crashes Trap {
     machine bad() -> u64 { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let valid: u64 = roundtrip(42u64);
     let rejected: u64 = roundtrip(41u64);
     transition valid == 1u64 && rejected == 0u64 {

@@ -3,12 +3,12 @@
 // cannot be proved.
 boundary trait SelectedEvaluate {
     machine evaluate(x: u64) -> i32
-        reaches none crashes Trap ensures result == 0i32;
+        reaches none crashes? Trap ensures result == 0i32;
 }
 
 Evaluator satisfies SelectedEvaluate {
     machine evaluate(x: u64) -> i32
-        reaches none crashes Trap ensures result == 0i32
+        reaches none crashes? Trap ensures result == 0i32
     {
         transition x == 0u64 {
             true -> ok(),
@@ -23,7 +23,7 @@ Evaluator satisfies SelectedEvaluate {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition SelectedEvaluate::evaluate(0u64) == 0i32 {
         true -> done(),
         _ -> failed()

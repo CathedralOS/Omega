@@ -14,7 +14,7 @@ machine probe() -> u64 {
     compute()
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let total: u64 = probe();
     transition total == 90u64 {
         true -> done(),

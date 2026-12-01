@@ -18,73 +18,73 @@ data Main {
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     |console|::Console::write_line("IND22 offline laboratory protocol; deadline=5; capacity=64");
-    transition { _ -> block read(main) }
-    machine read(main: @mutable Main) {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    transition { _ -> blocks? read(main) }
+    machine read(main: @mutable Main) blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
-            |console|::ByteRead::Byte { value } -> block character(main, value),
-            |console|::ByteRead::Eof -> block end(main)
+            |console|::ByteRead::Byte { value } -> blocks? character(main, value),
+            |console|::ByteRead::Eof -> blocks? end(main)
         }
     }
-    machine character(main: @mutable Main, character: i32) {
+    machine character(main: @mutable Main, character: i32) blocks? {
         transition character == 10 {
-            true -> block commit(main, false),
-            false -> block collect(main, character)
+            true -> blocks? commit(main, false),
+            false -> blocks? collect(main, character)
         }
     }
-    machine collect(main: @mutable Main, character: i32) {
+    machine collect(main: @mutable Main, character: i32) blocks? {
         transition main.length {
-            0 -> block first(main, character),
-            1 -> block second(main, character),
-            _ -> block overflow(main)
+            0 -> blocks? first(main, character),
+            1 -> blocks? second(main, character),
+            _ -> blocks? overflow(main)
         }
     }
-    machine first(main: @mutable Main, character: i32) {
+    machine first(main: @mutable Main, character: i32) blocks? {
         main.first = character;
         main.length = 1 as +Saturating;
-        transition { _ -> block read(main) }
+        transition { _ -> blocks? read(main) }
     }
-    machine second(main: @mutable Main, character: i32) {
+    machine second(main: @mutable Main, character: i32) blocks? {
         main.second = character;
         main.length = 2 as +Saturating;
-        transition { _ -> block read(main) }
+        transition { _ -> blocks? read(main) }
     }
-    machine overflow(main: @mutable Main) {
+    machine overflow(main: @mutable Main) blocks? {
         main.length = 3 as +Saturating;
-        transition { _ -> block read(main) }
+        transition { _ -> blocks? read(main) }
     }
-    machine end(main: @mutable Main) {
+    machine end(main: @mutable Main) blocks? {
         transition main.length > 0 {
-            true -> block commit(main, true),
+            true -> blocks? commit(main, true),
             false -> done(main)
         }
     }
-    machine commit(main: @mutable Main, final: bool) {
+    machine commit(main: @mutable Main, final: bool) blocks? {
         transition main.commands < 64 {
-            true -> block grammar(main, final),
+            true -> blocks? grammar(main, final),
             false -> exhausted(main)
         }
     }
-    machine grammar(main: @mutable Main, final: bool) {
+    machine grammar(main: @mutable Main, final: bool) blocks? {
         main.commands = main.commands + 1;
         main.decision = 12;
         transition main.length == 2 && main.second >= 48 && main.second <= 57 {
-            true -> block interpret(main, final),
-            false -> block report(main, final)
+            true -> blocks? interpret(main, final),
+            false -> blocks? report(main, final)
         }
     }
-    machine interpret(main: @mutable Main, final: bool) {
+    machine interpret(main: @mutable Main, final: bool) blocks? {
         let argument: i32 in Saturating = (main.second - 48) as i32 +Saturating;
         main.decision = |model|::apply(@mutable main.laboratory, main.first, argument);
-        transition { _ -> block report(main, final) }
+        transition { _ -> blocks? report(main, final) }
     }
-    machine report(main: @mutable Main, final: bool) {
+    machine report(main: @mutable Main, final: bool) blocks? {
         |report|::row(@main.laboratory, main.decision);
         main.length = 0;
         transition final {
             true -> done(main),
-            false -> block read(main)
+            false -> blocks? read(main)
         }
     }
     machine exhausted(main: @mutable Main) {
@@ -100,5 +100,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

@@ -15,8 +15,7 @@ type object.
 ```omega
 data ReadInto<S> = machine(state: @mutable S, output: @mutable [u8]) -> u64
     ensures result <= output.length
-    reaches none
-    crashes none;
+    reaches none;
 
 data Reader<'a, some S> {
     state: @'a mutable S;

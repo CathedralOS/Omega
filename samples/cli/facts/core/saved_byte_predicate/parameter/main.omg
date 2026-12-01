@@ -12,7 +12,7 @@ requires bytes.length >= 1 && other.length >= 1 {
     other[0] = 255u8;
     transition saved { true -> inspect(view), false -> 0u8 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 1] = [65u8];
     let mutable other: [u8; 1] = [65u8];
     transition probe(@mutable bytes[..], @mutable other[..]) == 65u8 && other[0] == 255u8 {

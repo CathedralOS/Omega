@@ -25,7 +25,7 @@ requires |proof|::Identity::<|real|::Real>(left as |real|::Real, right as |real|
 ensures |real|::converges(left, right) {}
 
 data Pair { T: |proof|::Type<0>; value: T; }
-data ReadPair = machine(x: Pair, n: |nat|::Nat) -> |rat|::Rat reaches none crashes none terminates;
+data ReadPair = machine(x: Pair, n: |nat|::Nat) -> |rat|::Rat reaches none;
 machine at_pair(read: ReadPair, x: Pair, n: |nat|::Nat) -> |rat|::Rat { read(x, n) }
 let ReadsPair(read: ReadPair, x: Pair, f: |cauchy|::RationalFunction): |proof|::Type<0> =
     (n: |nat|::Nat) -> |proof|::Identity::<|rat|::Rat>(|cauchy|::apply(f, n), at_pair(read, x, n));

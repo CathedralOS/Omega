@@ -87,7 +87,7 @@ machine build(plan: @mutable BuildPlan) {
                 "device/api.omg",
                 r#"use {std}/calling.omg as abi;
 public boundary trait Device: |abi|::Calling<Policy> {
-    machine read() -> u64 reaches none crashes none;
+    machine read() -> u64 reaches none;
 }
 public Policy satisfies |abi|::CallingPolicy {
     machine plan(signature: |abi|::BoundarySignature) -> |abi|::BoundaryPlanResult {
@@ -158,7 +158,7 @@ fn successive_builds_select_the_final_native_and_psi_entry() {
             Build::bind(builder, {}::ProgramEntry, launch);
         }}
         machine launch() {{}}
-        machine main() crashes Trap {{ crash Trap; }}"#,
+        machine main() crashes? Trap {{ crash Trap; }}"#,
         host.target_name()
     );
     for command in ["run", "build"] {
@@ -259,7 +259,7 @@ machine build(plan: @mutable BuildPlan) {
     machine finish(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::Package { name: "final_name" };
     }
-    machine refuse() crashes Trap { crash Trap; }
+    machine refuse() crashes? Trap { crash Trap; }
 }"#;
     let library = build(r#"builder.product = BuildProduct::Package { name: "descriptions" };"#);
     for (name, approved) in [("first", true), ("other", false)] {
@@ -443,9 +443,9 @@ use {{omega}}/language/core/unsafe.omg as native;
         }}"#
     );
     let program = r#"use {omega}/language/core/unsafe.omg as native;
-        machine main() reaches |native|::RawMemoryRead crashes none { inspect(); }
-        machine inspect() reaches |native|::RawMemoryRead crashes none {}
-        machine unused_writer() reaches |native|::RawMemoryWrite crashes none {}"#;
+        machine main() reaches |native|::RawMemoryRead { inspect(); }
+        machine inspect() reaches |native|::RawMemoryRead {}
+        machine unused_writer() reaches |native|::RawMemoryWrite {}"#;
     let read = "Build::enable_unsafe::<|native|::RawMemoryRead>(plan);";
     let cases = [
         (read.to_owned(), None),
@@ -544,7 +544,7 @@ machine build(plan: @mutable BuildPlan) {{
             (
                 "firmware/main.omg",
                 r#"use {board}/board.omg as board;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition |board|::pin_offset() {
         23u64 -> ok(),
         _ -> fail()
@@ -607,7 +607,7 @@ public data EfiSystemTable { boot_services: u64; console_out: u64; }
 public data EfiStatus { code: u64; }
 public boundary trait UefiPhysicalEntry {
     machine enter(image_handle: EfiImageHandle, system_table: @EfiSystemTable) -> EfiStatus
-        reaches none crashes Trap crashes Abort;
+        reaches none crashes? Trap crashes? Abort;
 }"#;
     let scratch = project::stage(
         "uefi-designated-contract",
@@ -649,7 +649,7 @@ use {bundled_system}/uefi_x86_64_integrity.omg as integrity;
 use {system}/helper.omg as other;
 RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus
-    reaches |boot|::UefiBootServices invokes |memory|::ProgramStorageEntry crashes none {
+    reaches |boot|::UefiBootServices invokes |memory|::ProgramStorageEntry {
         match |integrity|::validate_system_table(system_table, 0x00020000u32)
             && system_table.boot_services != 0u64
             && system_table.console_out != 0u64 {
@@ -659,7 +659,7 @@ RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     }
 }
 machine semantic_entry(image: |memory|::Extent in |memory|::Extent::Granted, storage: |memory|::Extent in |memory|::Extent::Granted)
-crashes Abort { crash Abort; }"#,
+crashes? Abort { crash Abort; }"#,
             ),
         ],
     );
@@ -720,7 +720,7 @@ SpoofArrival satisfies |fake|::UefiPhysicalEntry {
     }
 }
 machine semantic_entry(image: |memory|::Extent in |memory|::Extent::Granted, storage: |memory|::Extent in |memory|::Extent::Granted)
-crashes Abort { crash Abort; }"#,
+crashes? Abort { crash Abort; }"#,
             ),
         ],
     );

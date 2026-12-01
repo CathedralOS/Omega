@@ -23,7 +23,7 @@ machine select_rebound(storage: @mutable Storage, selection: Selection) -> @muta
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable storage: Storage = Storage { cells: [
         Cell { value: 3 }, Cell { value: 5 }, Cell { value: 7 }
     ], alternate: [

@@ -42,7 +42,7 @@ machine escape(input: InlineInput, calls: @mutable [u64; 1]) -> Escaped {
     }
 }
 machine forward_returned(returned: Escaped) -> Escaped { returned }
-machine check_narrow(returned: Escaped) crashes Trap {
+machine check_narrow(returned: Escaped) crashes? Trap {
     transition returned {
         Escaped::Narrow { value } -> inspect(value),
         Escaped::Wide { value } -> bad()
@@ -55,7 +55,7 @@ machine check_narrow(returned: Escaped) crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine check_wide(returned: Escaped) crashes Trap {
+machine check_wide(returned: Escaped) crashes? Trap {
     transition returned {
         Escaped::Narrow { value } -> bad(),
         Escaped::Wide { value } -> inspect(value)
@@ -68,7 +68,7 @@ machine check_wide(returned: Escaped) crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine check(first: Prepared<16>, second: Prepared<32>) crashes Trap {
+machine check(first: Prepared<16>, second: Prepared<32>) crashes? Trap {
     let mutable calls: [u64; 1] = [0];
     let a: StoredResult = StoredResult { returned: escape(InlineInput::Narrow { value: first }, @mutable calls) };
     let after_first: u64 = calls[0];
@@ -78,7 +78,7 @@ machine check(first: Prepared<16>, second: Prepared<32>) crashes Trap {
     transition after_first == 1 && calls[0] == 2 {
         true -> inspect(a_result, b_result), false -> bad()
     }
-    machine inspect(a: Escaped, b: Escaped) crashes Trap {
+    machine inspect(a: Escaped, b: Escaped) crashes? Trap {
         check_narrow(a);
         check_wide(b);
     }
@@ -86,7 +86,7 @@ machine check(first: Prepared<16>, second: Prepared<32>) crashes Trap {
 }
 
 data Holder { first: Prepared<16>; second: Prepared<32>; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder = Holder { first: Prepared { bytes: [11, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 23] }, second: Prepared { bytes: [17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 29] } };
     check(holder.first, holder.second);
 }

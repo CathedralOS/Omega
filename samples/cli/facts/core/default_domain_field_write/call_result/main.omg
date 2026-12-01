@@ -14,7 +14,7 @@ machine consume(span: Interval) -> u64 {
     }
 }
 machine supply() -> Interval { Interval::Range { lo: 1, hi: 2 } }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable span: Interval = supply();
     span.hi = 3;
     let empty: Interval = Interval::Empty;

@@ -7,10 +7,10 @@ mod guest_discard;
 mod owned_activation;
 
 const BLOCKING: &str = r#"
-public machine may_wait() -> u32 blocks { 7 }
-public machine wrapped() -> u32 blocks { block may_wait() }
-machine main() crashes Trap {
-    let answer: u32 = block wrapped();
+public machine may_wait() -> u32 blocks? { 7 }
+public machine wrapped() -> u32 blocks? { blocks? may_wait() }
+machine main() blocks? crashes? Trap {
+    let answer: u32 = blocks? wrapped();
     transition answer == 7 {
         true -> done(),
         _ -> bad()
@@ -86,23 +86,23 @@ fn violation(text: &str, expected: &str) {
 fn permission_and_acknowledgement_are_independent() {
     violation(
         &BLOCKING.replace(
-            "public machine wrapped() -> u32 blocks",
+            "public machine wrapped() -> u32 blocks?",
             "public machine wrapped() -> u32",
         ),
         "blocks ceiling is false",
     );
     violation(
-        &BLOCKING.replace("{ block may_wait() }", "{ may_wait() }"),
-        "requires a block acknowledgement",
+        &BLOCKING.replace("{ blocks? may_wait() }", "{ may_wait() }"),
+        "requires a `blocks?` or `blocks` acknowledgement",
     );
     violation(
-        &BLOCKING.replace("{ block may_wait() }", "{ suspend may_wait() }"),
-        "requires a block acknowledgement",
+        &BLOCKING.replace("{ blocks? may_wait() }", "{ suspends? may_wait() }"),
+        "requires a `blocks?` or `blocks` acknowledgement",
     );
     violation(
         &BLOCKING.replace(
-            "machine main() crashes Trap",
-            "machine main() blocks false crashes Trap",
+            "machine main() blocks? crashes? Trap",
+            "machine main() crashes? Trap",
         ),
         "blocks ceiling is false",
     );
@@ -110,26 +110,18 @@ fn permission_and_acknowledgement_are_independent() {
 
 #[test]
 fn private_omission_infers_the_envelope() {
-    let text = BLOCKING.replace(
-        "public machine wrapped() -> u32 blocks",
-        "machine wrapped() -> u32",
+    violation(
+        &BLOCKING.replace(
+            "public machine wrapped() -> u32 blocks?",
+            "machine wrapped() -> u32",
+        ),
+        "blocks ceiling is false",
     );
-    let accepted = accepted(&text);
-    let (wrapped, _) = accepted
-        .elaboration
-        .names
-        .iter()
-        .find(|(_, names)| names.machine == "wrapped")
-        .expect("the checked closure includes the private wrapper");
-    let wrapper = accepted.elaboration.module.machine(wrapped).unwrap();
-    assert_eq!(wrapper.declared_blocking, None);
-    assert!(wrapper.published_may_block);
-    assert!(!wrapper.published_may_suspend);
 }
 
 #[test]
 fn redundant_markers_keep_the_result_and_create_no_crossing() {
-    let text = BLOCKING.replace("block may_wait()", "suspend block may_wait()");
+    let text = BLOCKING.replace("blocks? may_wait()", "suspends? blocks? may_wait()");
     let accepted = accepted(&text);
     assert!(
         accepted
@@ -152,13 +144,13 @@ fn redundant_markers_keep_the_result_and_create_no_crossing() {
 /// waits and returns what it got, and `main` keeps `kept` across its own
 /// wait to compare afterwards.
 const SUSPENDING: &str = r#"
-public machine may_wait() -> u32 suspends { 7 }
-public machine wrapped() -> u32 suspends {
-    let waited: u32 = suspend may_wait();
+public machine may_wait() -> u32 suspends? { 7 }
+public machine wrapped() -> u32 suspends? {
+    let waited: u32 = suspends? may_wait();
     waited
 }
-machine main(kept: u32) crashes Trap {
-    let answer: u32 = suspend wrapped();
+machine main(kept: u32) suspends? crashes? Trap {
+    let answer: u32 = suspends? wrapped();
     transition answer == kept {
         true -> done(),
         _ -> bad()
@@ -170,9 +162,9 @@ machine main(kept: u32) crashes Trap {
 
 #[test]
 fn a_call_through_a_machine_value_parks_under_its_public_contract() {
-    let source = "data Callback = machine() -> u64 reaches none crashes none suspends;
-        machine main(selected: Callback) -> u64 invokes selected suspends {
-            let value: u64 = suspend selected();
+    let source = "data Callback = machine() -> u64 reaches none suspends?;
+        machine main(selected: Callback) -> u64 invokes selected suspends? {
+            let value: u64 = suspends? selected();
             value
         }";
     let mut elaboration = accepted(source).elaboration;
@@ -243,8 +235,8 @@ fn a_call_that_may_suspend_is_a_crossing_with_its_live_frontier() {
     );
     // The marker is still owed where the envelope needs it.
     violation(
-        &SUSPENDING.replace("= suspend may_wait();", "= block may_wait();"),
-        "requires a suspend acknowledgement",
+        &SUSPENDING.replace("= suspends? may_wait();", "= blocks? may_wait();"),
+        "requires a `suspends?` or `suspends` acknowledgement",
     );
 }
 
@@ -280,19 +272,19 @@ fn a_pending_host_call_resumes_the_same_borrow_and_outstanding_return() {
     }
 
     let source = r"
-boundary trait Gate { machine visit() reaches none crashes none suspends; }
-machine initial() -> u8 reaches Gate invokes Gate suspends {
-    suspend Gate::visit();
+boundary trait Gate { machine visit() reaches none suspends?; }
+machine initial() -> u8 reaches Gate invokes Gate suspends? {
+    suspends? Gate::visit();
     3
 }
-machine later() -> u8 reaches Gate invokes Gate suspends {
-    suspend Gate::visit();
+machine later() -> u8 reaches Gate invokes Gate suspends? {
+    suspends? Gate::visit();
     7
 }
-machine main() -> bool reaches Gate invokes Gate suspends {
-    let mutable cell: u8 = suspend initial();
+machine main() -> bool reaches Gate invokes Gate suspends? {
+    let mutable cell: u8 = suspends? initial();
     let held: @mutable u8 = @mutable cell;
-    let value: u8 = suspend later();
+    let value: u8 = suspends? later();
     let initial_value: u8 = $held;
     $held = value;
     initial_value == 3 && cell == 7
@@ -425,9 +417,7 @@ fn a_missing_or_altered_crossing_is_not_accepted() {
 /// still refused by name.
 #[test]
 fn a_terminal_call_that_may_suspend_is_refused_by_name() {
-    let text = BLOCKING
-        .replace("blocks", "suspends")
-        .replace("block ", "suspend ");
+    let text = BLOCKING.replace("blocks?", "suspends?");
     match judge(invocation(&text)).unwrap() {
         RouteVerdict::FallBack(refused) => assert_eq!(
             refused.detail,
@@ -453,27 +443,27 @@ fn a_nested_suspend_marker_does_not_gain_a_position_from_argument_lifting() {
     violation(
         r#"
         machine identity(value: u32) -> u32 { value }
-        machine main() -> u32 { identity(suspend identity(7)) }
+        machine main() -> u32 { identity(suspends? identity(7)) }
     "#,
         "suspend-marked call",
     );
     accepted(
         r#"
         machine identity(value: u32) -> u32 { value }
-        machine main() -> u32 { identity(block identity(7)) }
+        machine main() -> u32 { identity(blocks? identity(7)) }
     "#,
     );
 }
 
 const LOOP: &str = r#"
-public machine again(value: bool) blocks {
+public machine again(value: bool) blocks? terminates? {
     transition value {
-        true -> block again(false),
+        true -> blocks? again(false),
         _ -> done()
     }
     machine done() {}
 }
-machine main() { block again(true); }
+machine main() blocks? terminates? { blocks? again(true); }
 "#;
 
 #[test]
@@ -486,8 +476,8 @@ fn frame_reuse_keeps_the_called_interface() {
             .any(|row| row.tail_callee.is_some())
     }));
     violation(
-        &LOOP.replace("true -> block again(false)", "true -> again(false)"),
-        "requires a block acknowledgement",
+        &LOOP.replace("true -> blocks? again(false)", "true -> again(false)"),
+        "requires a `blocks?` or `blocks` acknowledgement",
     );
 }
 
@@ -529,16 +519,19 @@ fn the_kept_runtime_witness_checks_before_native_realization() {
 #[test]
 fn a_boundary_uses_its_published_envelope_even_without_a_waiting_body() {
     let source = r#"
-        boundary trait Probe { machine wait() -> u32 reaches none blocks crashes none; }
-        machine main() -> u32 { block Probe::wait() }
+        boundary trait Probe { machine wait() -> u32 reaches none blocks?; }
+        machine main() -> u32 blocks? { blocks? Probe::wait() }
     "#;
     accepted(source);
     violation(
-        &source.replace("block Probe", "Probe"),
-        "requires a block acknowledgement",
+        &source.replace("blocks? Probe", "Probe"),
+        "requires a `blocks?` or `blocks` acknowledgement",
     );
     violation(
-        &source.replace("machine main() -> u32", "public machine main() -> u32"),
+        &source.replace(
+            "machine main() -> u32 blocks?",
+            "public machine main() -> u32",
+        ),
         "blocks ceiling is false",
     );
 }
@@ -553,7 +546,7 @@ fn an_implementation_keeps_its_own_bound_and_owes_the_requirement_bound() {
         let text = format!(
             r#"
             trait Probe {{ machine wait() -> u32 reaches none {requirement}; }}
-            public machine helper() -> u32 blocks {{ 7 }}
+            public machine helper() -> u32 blocks? {{ 7 }}
             machine implementation() -> u32 satisfies Probe::wait {supplied} {{ {body} }}
         "#
         );
@@ -592,7 +585,7 @@ fn an_implementation_keeps_its_own_bound_and_owes_the_requirement_bound() {
             .program,
         )
     }
-    let allowed = witness("blocks", "", "7");
+    let allowed = witness("blocks?", "", "7");
     assert!(
         !allowed.is_empty()
             && allowed
@@ -627,8 +620,8 @@ fn an_implementation_keeps_its_own_bound_and_owes_the_requirement_bound() {
         "{refused:?}"
     );
     for refused in [
-        witness("", "blocks", "7"),
-        witness("blocks", "blocks false", "block helper()"),
+        witness("", "blocks?", "7"),
+        witness("blocks?", "", "blocks? helper()"),
     ] {
         assert!(
             refused
@@ -666,7 +659,7 @@ fn an_implementation_keeps_its_own_bound_and_owes_the_requirement_bound() {
 
 #[test]
 fn a_call_with_no_normal_return_keeps_its_acknowledgement() {
-    let text = LOOP.replace("_ -> done()", "_ -> block again(false)");
+    let text = LOOP.replace("_ -> done()", "_ -> blocks? again(false)");
     // This test uses a body-derived outcome, so declare the anonymous source
     // unit explicitly. A closure-only request supplies no local summary unit.
     let local = |text: &str| {
@@ -704,14 +697,14 @@ fn a_call_with_no_normal_return_keeps_its_acknowledgement() {
         "{status:?}"
     );
     let RouteVerdict::Rejected { violations, .. } =
-        local(&text.replace("block again(true)", "again(true)"))
+        local(&text.replace("blocks? again(true)", "again(true)"))
     else {
         panic!("non-return must not erase the call acknowledgement")
     };
     assert!(
         violations.iter().any(|violation| violation
             .message()
-            .contains("requires a block acknowledgement")),
+            .contains("requires a `blocks?` or `blocks` acknowledgement")),
         "{violations:?}"
     );
 }
@@ -720,15 +713,15 @@ fn a_call_with_no_normal_return_keeps_its_acknowledgement() {
 fn a_tail_call_keeps_its_conservative_service_interface_too() {
     let text = r#"
         boundary trait Output {}
-        machine first(value: bool) reaches none {
+        machine first(value: bool) reaches none terminates? {
             transition value { true -> second(false), _ -> done() }
             machine done() {}
         }
-        public machine second(value: bool) reaches Output {
+        public machine second(value: bool) reaches Output terminates? {
             transition value { true -> first(false), _ -> done() }
             machine done() {}
         }
-        machine main() { first(true); }
+        machine main() terminates? { first(true); }
     "#;
     match judge(invocation(text)).unwrap() {
         RouteVerdict::Rejected { exceeded, .. } => assert!(!exceeded.is_empty()),
@@ -797,10 +790,10 @@ fn a_selected_call_keeps_its_public_blocking_envelope() {
     // The implementation does not wait, but callers still owe the public
     // possibility of blocking and the source acknowledgement of that call.
     const SOURCE: &str = r#"
-        trait Probe { machine wait() -> u32 blocks; }
-        machine implementation() -> u32 blocks false { 7 }
+        trait Probe { machine wait() -> u32 blocks?; }
+        machine implementation() -> u32 { 7 }
         Named satisfies Probe { Probe::wait = implementation; }
-        machine main() -> u32 blocks { block Named::wait() }
+        machine main() -> u32 blocks? { blocks? Named::wait() }
     "#;
     let verdicts = selected_verdicts(SOURCE);
     assert!(
@@ -827,12 +820,12 @@ fn a_selected_call_keeps_its_public_blocking_envelope() {
     );
     for (source, expected) in [
         (
-            SOURCE.replace("blocks { block Named", "blocks false { block Named"),
+            SOURCE.replace("blocks? { blocks? Named", "{ blocks? Named"),
             "caller's blocks ceiling is false",
         ),
         (
-            SOURCE.replace("block Named::wait()", "Named::wait()"),
-            "requires a block acknowledgement",
+            SOURCE.replace("blocks? Named::wait()", "Named::wait()"),
+            "requires a `blocks?` or `blocks` acknowledgement",
         ),
     ] {
         let verdicts = selected_verdicts(&source);
@@ -850,9 +843,9 @@ fn a_selected_recursive_call_keeps_an_explicit_unavailable_boundary() {
     // must retain its public call association before that lowering is served.
     let verdicts = selected_verdicts(
         r#"
-        trait Step { machine again(); }
-        Named satisfies Step { machine again() { Named::again() } }
-        machine main() { Named::again(); }
+        trait Step { machine again() terminates?; }
+        Named satisfies Step { machine again() terminates? { Named::again() } }
+        machine main() terminates? { Named::again(); }
     "#,
     );
     assert!(
@@ -867,9 +860,9 @@ fn a_selected_recursive_call_keeps_an_explicit_unavailable_boundary() {
 fn a_tail_call_keeps_its_borrowed_formal_contract() {
     let original = invocation(
         r#"
-        machine main(bytes: @[u8], pending: bool) blocks {
+        machine main(bytes: @[u8], pending: bool) blocks? terminates? {
             transition pending {
-                true -> block main(bytes, false),
+                true -> blocks? main(bytes, false),
                 false -> done()
             }
             machine done() {}
@@ -974,9 +967,9 @@ fn equally_typed_live_borrows_retain_their_own_referents() {
 
     let source = r#"
 data Cell { mark: u32; }
-public machine may_wait() -> u32 suspends { 7u32 }
-machine main(left: @Cell, right: @Cell) -> bool suspends {
-    let answer: u32 = suspend may_wait();
+public machine may_wait() -> u32 suspends? { 7u32 }
+machine main(left: @Cell, right: @Cell) -> bool suspends? {
+    let answer: u32 = suspends? may_wait();
     left.mark == right.mark && answer == 7u32
 }
 "#;
@@ -1009,11 +1002,11 @@ fn a_local_borrow_keeps_its_backing_storage_in_the_public_plan() {
     assert_local_borrow_retains_backing(
         r#"
 data Cell { mark: u32; }
-public machine may_wait() -> u32 suspends { 7u32 }
-machine main() -> bool suspends {
+public machine may_wait() -> u32 suspends? { 7u32 }
+machine main() -> bool suspends? {
     let mutable cell: Cell = Cell { mark: 3u32 };
     let held: @mutable Cell = @mutable cell;
-    let seven: u32 = suspend may_wait();
+    let seven: u32 = suspends? may_wait();
     held.mark = seven;
     cell.mark == 7u32
 }
@@ -1026,11 +1019,11 @@ machine main() -> bool suspends {
 fn storing_a_scalar_through_a_loan_keeps_its_backing_in_the_public_plan() {
     assert_local_borrow_retains_backing(
         r#"
-public machine may_wait() -> u32 suspends { 7u32 }
-machine main() -> bool suspends {
+public machine may_wait() -> u32 suspends? { 7u32 }
+machine main() -> bool suspends? {
     let mutable amount: u32 = 3u32;
     let held: @mutable u32 = @mutable amount;
-    let seven: u32 = suspend may_wait();
+    let seven: u32 = suspends? may_wait();
     $held = seven;
     amount == 7u32
 }
@@ -1043,11 +1036,11 @@ machine main() -> bool suspends {
 fn a_fixed_array_element_loan_retains_its_exact_index_in_the_public_plan() {
     assert_local_borrow_retains_backing(
         r#"
-public machine may_wait() -> u32 suspends { 7u32 }
-machine main() -> bool suspends {
+public machine may_wait() -> u32 suspends? { 7u32 }
+machine main() -> bool suspends? {
     let mutable amounts: [u32; 2] = [3u32, 9u32];
     let held: @mutable u32 = @mutable amounts[0u64];
-    let seven: u32 = suspend may_wait();
+    let seven: u32 = suspends? may_wait();
     $held = seven;
     amounts[0u64] == 7u32
 }
@@ -1108,14 +1101,14 @@ fn assert_local_borrow_retains_backing(source: &str, path: &[terminal_psi::Struc
 fn a_later_delegation_does_not_change_a_loan_at_an_earlier_wait() {
     let source = r#"
 data Cell { mark: u32; }
-public machine may_wait() -> u32 suspends { 7u32 }
+public machine may_wait() -> u32 suspends? { 7u32 }
 machine observe(cell: @Cell) -> u32 { cell.mark }
-machine main() -> bool suspends {
+machine main() -> bool suspends? {
     let cell: Cell = Cell { mark: 3u32 };
     let held: @Cell = @cell;
-    let first: u32 = suspend may_wait();
+    let first: u32 = suspends? may_wait();
     let mark: u32 = observe(held);
-    let second: u32 = suspend may_wait();
+    let second: u32 = suspends? may_wait();
     held.mark == mark && first == second
 }
 "#;
@@ -1146,11 +1139,11 @@ machine main() -> bool suspends {
 #[test]
 fn a_literal_established_after_the_wait_has_no_home_in_its_frontier() {
     let source = r#"
-public machine may_wait() -> u32 suspends { 7u32 }
+public machine may_wait() -> u32 suspends? { 7u32 }
 machine read(first: @[u8], second: @[u8]) {}
-machine main() suspends {
+machine main() suspends? {
     let before: @[u8] = "before";
-    let result: u32 = suspend may_wait();
+    let result: u32 = suspends? may_wait();
     let after: @[u8] = "after";
     read(before, after);
 }
@@ -1185,4 +1178,103 @@ machine main() suspends {
     };
     assert!(has_literal(b"before"));
     assert!(!has_literal(b"after"));
+}
+
+#[test]
+fn generic_body_with_question_mark_shares_sync_and_async_callbacks() {
+    let shared = r#"
+        public data Transform = machine(value: u32) -> u32 suspends? terminates?;
+        public machine apply<const F: Transform>(value: u32) -> u32 suspends? terminates? {
+            let out: u32 = suspends? F(value);
+            out
+        }
+        public machine sync_cb(value: u32) -> u32 { value }
+        public machine async_cb(value: u32) -> u32 suspends? { value }
+    "#;
+    let check = |text: &str| {
+        let prepared = crate::prepare_fixture(boundary_calls::typed(text));
+        judge(elaborate(
+            prepared.into_inner(),
+            terminal_codec::TerminalPublication::Invocation,
+            &[],
+        ))
+        .unwrap()
+    };
+    let sync_caller = format!("{shared}\nmachine main() -> u32 {{ apply::<sync_cb>(7) }}");
+    let sync_verdict = check(&sync_caller);
+    assert!(
+        matches!(sync_verdict, RouteVerdict::Accepted(_)),
+        "expected sync+terminating caller accepted, got: {sync_verdict:?}"
+    );
+
+    let async_caller = format!(
+        "{shared}\nmachine main() -> u32 suspends? {{ let out: u32 = suspends? apply::<async_cb>(7); out }}"
+    );
+    let async_verdict = check(&async_caller);
+    assert!(
+        matches!(async_verdict, RouteVerdict::Accepted(_)),
+        "expected async+terminating caller accepted, got: {async_verdict:?}"
+    );
+
+    let missing_ack =
+        async_caller.replace("suspends? apply::<async_cb>(7)", "apply::<async_cb>(7)");
+    match check(&missing_ack) {
+        RouteVerdict::Rejected { violations, .. } => assert!(
+            violations.iter().any(|v| v
+                .message()
+                .contains("requires a `suspends?` or `suspends` acknowledgement")),
+            "{violations:?}"
+        ),
+        other => panic!("expected rejection: {other:?}"),
+    }
+}
+
+#[test]
+fn must_suspend_and_must_block_reject_partial_or_non_guaranteed_paths() {
+    // A body declaring bare `blocks` without blocking on every normal path rejects.
+    let fake_must = r#"
+        public machine main() -> u32 blocks { 7 }
+    "#;
+    violation(
+        fake_must,
+        "machine declares guaranteed `blocks` without blocking on every normal path",
+    );
+
+    // Calling a `blocks?` (May) callee with bare `blocks` (Must) at the call site rejects.
+    let may_called_as_must = r#"
+        public machine maybe_wait() -> u32 blocks? { 7 }
+        public machine main() -> u32 blocks? { blocks maybe_wait() }
+    "#;
+    violation(
+        may_called_as_must,
+        "bare `blocks` acknowledgement requires a guaranteed-blocking callee",
+    );
+}
+
+#[test]
+fn must_crash_rejects_reachable_normal_return_and_accepts_guaranteed_trap() {
+    // Bare `crashes Trap` promises no normal return; a body that can return normally rejects.
+    let fake_must_crash = r#"
+        public machine main() -> u32 crashes Trap { 7 }
+    "#;
+    violation(
+        fake_must_crash,
+        "machine declares guaranteed `crashes` without eliminating every normal return path",
+    );
+
+    // `crashes? Trap` permits returning normally.
+    let may_crash = r#"
+        public machine main() -> u32 crashes? Trap { 7 }
+    "#;
+    let prepared = crate::prepare_fixture(boundary_calls::typed(may_crash));
+    let verdict = judge(elaborate(
+        prepared.into_inner(),
+        terminal_codec::TerminalPublication::Invocation,
+        &[],
+    ))
+    .unwrap();
+    assert!(
+        matches!(verdict, RouteVerdict::Accepted(_)),
+        "expected `crashes? Trap` with normal return accepted, got: {verdict:?}"
+    );
 }

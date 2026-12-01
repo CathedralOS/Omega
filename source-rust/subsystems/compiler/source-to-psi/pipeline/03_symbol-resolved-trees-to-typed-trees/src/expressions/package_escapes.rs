@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn calling_a_stored_operation_can_return_an_abstract_reference() {
-        let source = "data Peek<S> = machine() -> @S reaches none crashes none;
+        let source = "data Peek<S> = machine() -> @S reaches none;
             data Source<some S> { peek: Peek<S>; }
             machine leak(p: @Source) -> @u8 { (p.peek)() }";
         let error = checked(&[("main.omg", source)]).unwrap_err();

@@ -15,7 +15,7 @@ machine probe(narrow: u8) -> u64
     forward_wide(wide)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let combined: u64 = probe(110u8);
     transition combined == 130u64 {
         true -> done(),

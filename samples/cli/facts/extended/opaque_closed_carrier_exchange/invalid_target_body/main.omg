@@ -9,8 +9,8 @@ public data AddressCarrier<T> { payload: T; }
 public AddressRepresentation satisfies |representation|::OpaqueRepresentation<InternetAddress, AddressCarrier<AddressCarrier<AddressWord>>> { }
 
 public boundary trait AddressParts {
-    machine make(network: u32, host: u32) -> InternetAddress reaches none crashes none;
-    machine host(address: InternetAddress) -> u32 reaches none crashes none;
+    machine make(network: u32, host: u32) -> InternetAddress reaches none;
+    machine host(address: InternetAddress) -> u32 reaches none;
 }
 
 public data AddressBox { value: InternetAddress; }
@@ -26,7 +26,7 @@ machine consume(first: InternetAddress, second: InternetAddress) -> bool reaches
 }
 
 boundary trait ExchangeObservation {
-    machine observe() -> bool reaches AddressParts crashes none;
+    machine observe() -> bool reaches AddressParts;
 }
 ExchangeObservationCode satisfies ExchangeObservation {
     machine observe() -> bool reaches AddressParts {
@@ -34,7 +34,7 @@ ExchangeObservationCode satisfies ExchangeObservation {
     }
 }
 
-machine main() reaches AddressParts, ExchangeObservation crashes Trap {
+machine main() reaches AddressParts, ExchangeObservation crashes? Trap {
  transition ExchangeObservation::observe() { true -> done(), _ -> failed() }
  machine done() {}
  machine failed() { crash Trap; }

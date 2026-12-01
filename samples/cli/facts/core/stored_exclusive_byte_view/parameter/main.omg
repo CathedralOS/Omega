@@ -9,7 +9,7 @@ requires windows[0].length == 1
     observed
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[..]];
     let observed: bool = observe(windows);

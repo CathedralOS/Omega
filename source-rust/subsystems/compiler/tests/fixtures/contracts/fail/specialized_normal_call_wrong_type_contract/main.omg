@@ -5,7 +5,7 @@ requires T == u32 || T == u64
 machine copied(value: bool) -> bool
 ensures result == choose::<u64>(value)
 { let returned: bool = choose::<u32>(value); returned }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition copied(true) == true && copied(false) == false && choose::<u64>(true) == false {
         true -> done(),
         _ -> wrong()

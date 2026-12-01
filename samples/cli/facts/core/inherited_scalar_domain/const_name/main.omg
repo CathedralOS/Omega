@@ -8,7 +8,7 @@ const HELD: u64 in Nested::Inherited = 3u64 as +Nested +Nested::Inherited;
 machine consume(held: u64 in Nested::Inherited) -> u64 {
     5 - (held as -Nested::Inherited -Nested)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let held: u64 in Nested::Inherited = HELD;
     transition consume(held) == 2 {
         true -> done(),

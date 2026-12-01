@@ -39,7 +39,7 @@ machine incoming(pair: @mutable Pair) -> bool {
         && shared == 7 && retained == 7 && persistent == 11
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable pair: Pair = Pair {
         first: Cell { value: 7 },
         second: Cell { value: 11 }

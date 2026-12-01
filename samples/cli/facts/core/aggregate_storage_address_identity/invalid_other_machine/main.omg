@@ -10,7 +10,7 @@ machine inspect(mutable value: Pair) -> bool {
     original != 0 && original == forwarded && original == current && value.left == 13
 }
 machine probe() -> bool { inspect(Pair { left: 7, right: 11 }) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

@@ -65,21 +65,21 @@ public WindowsTimeHost satisfies |time_host|::TimeHost {
     machine sleep(milliseconds: u32)
     reaches |time_host|::TimeHost
     invokes |raw_time|::WindowsTimeRead
-    blocks
+    blocks?
     {
         transition milliseconds == 4294967295 {
-            true -> block in_halves(),
-            _ -> block at_once(milliseconds)
+            true -> blocks? in_halves(),
+            _ -> blocks? at_once(milliseconds)
         }
 
-        machine at_once(milliseconds: u32) {
-            block |raw_time|::WindowsTimeRead::sleep(milliseconds);
+        machine at_once(milliseconds: u32) blocks? {
+            blocks? |raw_time|::WindowsTimeRead::sleep(milliseconds);
         }
 
         // 2147483647 + 2147483648 == 4294967295.
-        machine in_halves() {
-            block |raw_time|::WindowsTimeRead::sleep(2147483647);
-            block |raw_time|::WindowsTimeRead::sleep(2147483648);
+        machine in_halves() blocks? {
+            blocks? |raw_time|::WindowsTimeRead::sleep(2147483647);
+            blocks? |raw_time|::WindowsTimeRead::sleep(2147483648);
         }
     }
 }

@@ -30,7 +30,7 @@ ensures
     extracted - 100u64
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = probe();
     transition diff == 0 {
         true -> done(),

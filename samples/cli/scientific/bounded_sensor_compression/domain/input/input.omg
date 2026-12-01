@@ -5,13 +5,13 @@ use {system}/console.omg;
 // Finite binary stdin protocol. One lookahead rejects over-capacity input.
 public machine read_input(input: @mutable |model|::InputBuffer) -> bool reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
     input.length = 0;
     transition { _ -> read(input, 0) }
-    machine read(input: @mutable |model|::InputBuffer, index: i32) -> bool {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine read(input: @mutable |model|::InputBuffer, index: i32) -> bool blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> invalid(),
             |console|::ByteRead::Eof -> done(input, index),

@@ -13,8 +13,8 @@ public data Input {
 // Delimiters are ASCII space, tab, CR and LF; no implicit normalization.
 public machine read(input: @mutable Input) reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
     input.separator = true;
     transition { _ -> scan(input) }
@@ -24,8 +24,8 @@ crashes Trap
             false -> reject(input)
         }
     }
-    machine consume(input: @mutable Input) {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine consume(input: @mutable Input) blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> reject(input),
             |console|::ByteRead::Eof -> finish(input),

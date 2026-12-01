@@ -883,6 +883,9 @@ impl Program<'_> {
             operational: OperationalCeilings {
                 suspension: Some(false),
                 blocking: Some(false),
+                must_suspend: false,
+                must_block: false,
+                must_crash: false,
             },
             parameters,
             erased: Vec::new(),

@@ -28,7 +28,7 @@ requires Kind == u64
                  + (field.stable_number as +Wrapping)) as -Wrapping;
 }
 
-machine observe(choice: @Choice, calls: u64, order: u64) crashes Trap {
+machine observe(choice: @Choice, calls: u64, order: u64) crashes? Trap {
     let mutable trace: Trace = Trace { calls: 0u64, order: 0u64 };
     |reflect|::visit_active_fields::<Choice, report_case, report_field>(choice, @mutable trace);
     transition trace.calls == calls && trace.order == order {
@@ -39,7 +39,7 @@ machine observe(choice: @Choice, calls: u64, order: u64) crashes Trap {
     machine wrong() { crash Trap; }
 }
 
-machine shared_cases() crashes Trap {
+machine shared_cases() crashes? Trap {
     let left: Choice = Choice::Left {};
     let right: Choice = Choice::Right {};
     let pair: Choice = Choice::Pair { first: 37u64, second: 81u64 };
@@ -59,7 +59,7 @@ requires Kind == u64
     $value = next;
 }
 
-machine mutable_case() crashes Trap {
+machine mutable_case() crashes? Trap {
     let mutable envelope: Envelope = Envelope {
         before: 27u64,
         choice: Choice::Pair { first: 37u64, second: 81u64 },
@@ -72,7 +72,7 @@ machine mutable_case() crashes Trap {
             verify(envelope.before, envelope.after, first, second, trace.calls, trace.order),
         _ -> wrong()
     }
-    machine verify(before: u64, after: u64, first: u64, second: u64, calls: u64, order: u64) crashes Trap {
+    machine verify(before: u64, after: u64, first: u64, second: u64, calls: u64, order: u64) crashes? Trap {
         transition before == 27u64 && after == 41u64
             && first == 85u64 && second == 81u64
             && calls == 3u64 && order == 8916u64 {
@@ -84,7 +84,7 @@ machine mutable_case() crashes Trap {
     machine wrong() { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     shared_cases();
     mutable_case();
 }

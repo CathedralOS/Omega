@@ -33,101 +33,101 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.count = 0;
 
     transition {
-        _ -> block outer(main)
+        _ -> blocks? outer(main)
     }
 
     // Outer: walk candidate numbers n = 2..20.
-    machine outer(main: @mutable Main) {
+    machine outer(main: @mutable Main) blocks? {
         transition main.n < 21 {
-            true -> block check_init(main),
-            _ -> block done(main)
+            true -> blocks? check_init(main),
+            _ -> blocks? done(main)
         }
     }
 
-    machine check_init(main: @mutable Main) {
+    machine check_init(main: @mutable Main) blocks? {
         main.is_prime = true;
         main.d = 2;
         transition {
-            _ -> block inner(main)
+            _ -> blocks? inner(main)
         }
     }
 
     // Inner: try divisors d = 2..n-1 (bound is relational to the outer counter).
     // The `d >= 1` conjunct is always true (d starts at 2 and only grows) and
     // hands the edge into test_divisor the nonzero-divisor fact for `n % d`.
-    machine inner(main: @mutable Main) {
+    machine inner(main: @mutable Main) blocks? {
         transition main.d >= 1 && main.d < main.n {
-            true -> block test_divisor(main),
-            _ -> block tally(main)
+            true -> blocks? test_divisor(main),
+            _ -> blocks? tally(main)
         }
     }
 
-    machine test_divisor(main: @mutable Main) {
+    machine test_divisor(main: @mutable Main) blocks? {
         transition main.n % main.d == 0 {
-            true -> block mark_composite(main),
-            _ -> block next_divisor(main)
+            true -> blocks? mark_composite(main),
+            _ -> blocks? next_divisor(main)
         }
     }
 
-    machine mark_composite(main: @mutable Main) {
+    machine mark_composite(main: @mutable Main) blocks? {
         main.is_prime = false;
         transition {
-            _ -> block next_divisor(main)
+            _ -> blocks? next_divisor(main)
         }
     }
 
     // Re-guard so the increment's direct edge proves `d + 1` back into
     // [0..=21] -- d < n <= 20 here, so the guard is always true.
-    machine next_divisor(main: @mutable Main) {
+    machine next_divisor(main: @mutable Main) blocks? {
         transition main.d >= 0 && main.d < 21 {
-            true -> block bump_divisor(main),
-            _ -> block tally(main)
+            true -> blocks? bump_divisor(main),
+            _ -> blocks? tally(main)
         }
     }
 
-    machine bump_divisor(main: @mutable Main) {
+    machine bump_divisor(main: @mutable Main) blocks? {
         main.d = main.d + 1;
         transition {
-            _ -> block inner(main)
+            _ -> blocks? inner(main)
         }
     }
 
-    machine tally(main: @mutable Main) {
+    machine tally(main: @mutable Main) blocks? {
         transition main.is_prime {
-            true -> block increment(main),
-            _ -> block outer_next(main)
+            true -> blocks? increment(main),
+            _ -> blocks? outer_next(main)
         }
     }
 
     // The modular-counter idiom: `% 22` lands the tally provably back inside
     // [0..=21] (there are at most 8 primes below 21, so the wrap never fires).
-    machine increment(main: @mutable Main) {
+    machine increment(main: @mutable Main) blocks? {
         main.count = (main.count + 1) % 22;
         transition {
-            _ -> block outer_next(main)
+            _ -> blocks? outer_next(main)
         }
     }
 
     // Re-guard so the increment's direct edge proves `n + 1` back into
     // [0..=21] -- the outer loop only re-enters with n < 21, so always true.
-    machine outer_next(main: @mutable Main) {
+    machine outer_next(main: @mutable Main) blocks? {
         transition main.n >= 0 && main.n < 21 {
-            true -> block bump_candidate(main),
-            _ -> block done(main)
+            true -> blocks? bump_candidate(main),
+            _ -> blocks? done(main)
         }
     }
 
-    machine bump_candidate(main: @mutable Main) {
+    machine bump_candidate(main: @mutable Main) blocks? {
         main.n = main.n + 1;
         transition {
-            _ -> block outer(main)
+            _ -> blocks? outer(main)
         }
     }
 
-    machine done(main: @mutable Main) {
+    machine done(main: @mutable Main) blocks? {
         |console|::Console::write_line("result: the prime count, 8 for the primes below 21 (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.count);
     }
 }
@@ -135,5 +135,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

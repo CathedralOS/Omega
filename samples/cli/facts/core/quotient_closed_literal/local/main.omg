@@ -65,7 +65,7 @@ machine observe(value: EquivalenceClass) -> i32 {
     result
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let item: EquivalenceClass = Representative { value: 11 } as EquivalenceClass;
     transition observe(item) == 3 { true -> done(), _ -> bad() }
     machine done() {}

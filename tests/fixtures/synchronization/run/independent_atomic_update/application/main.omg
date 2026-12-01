@@ -1,6 +1,6 @@
 use {signals}/main.omg as signals;
 
-machine main() reaches |signals|::Publisher crashes Trap {
+machine main() reaches |signals|::Publisher crashes? Trap {
     let mutable signal: |signals|::Signal;
     signal.value.store(3, Publish);
     let observed: u32 = |signals|::Publisher::publish(@signal, @signal);

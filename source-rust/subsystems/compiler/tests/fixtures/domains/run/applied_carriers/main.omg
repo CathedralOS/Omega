@@ -12,7 +12,7 @@ ensures (result as -Distance) == ((left as -Distance) +% right) {
     ((left as -Distance) +% right) as +Distance
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let signed: i32 in Distance = 3i32 as +Distance;
     let unsigned: u32 in Distance = 5u32 as +Distance;
     let signed_sum: i32 in Distance = signed + 4i32;

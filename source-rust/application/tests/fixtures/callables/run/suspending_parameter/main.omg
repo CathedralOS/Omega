@@ -1,19 +1,19 @@
-data Read = machine(value: u64) -> u64 reaches none crashes none suspends;
+data Read = machine(value: u64) -> u64 reaches none suspends?;
 
 machine read(value: u64) -> u64 { value }
 
-machine invoke(selected: Read, value: u64) -> u64 invokes selected suspends {
-    let answer: u64 = suspend selected(value);
+machine invoke(selected: Read, value: u64) -> u64 invokes selected suspends? {
+    let answer: u64 = suspends? selected(value);
     answer
 }
 
-machine main() crashes Trap suspends {
+machine main() crashes? Trap suspends? {
     let selected: Read = read;
-    let answer: u64 = suspend invoke(selected, 31u64);
+    let answer: u64 = suspends? invoke(selected, 31u64);
     transition answer == 31u64 {
         true -> done(),
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

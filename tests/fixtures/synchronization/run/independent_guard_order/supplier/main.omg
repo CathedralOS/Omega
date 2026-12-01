@@ -28,7 +28,7 @@ machine nested(first: @Lock, second: @Lock) {
 }
 
 public boundary trait Protect {
-    machine pair(first: @Lock, second: @Lock) reaches none crashes none;
+    machine pair(first: @Lock, second: @Lock) reaches none;
 }
 
 public GuardedPair satisfies Protect {

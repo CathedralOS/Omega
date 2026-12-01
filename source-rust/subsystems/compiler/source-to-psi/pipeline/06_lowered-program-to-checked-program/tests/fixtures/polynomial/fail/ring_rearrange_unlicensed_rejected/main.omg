@@ -54,7 +54,7 @@ machine exit_with_status(main: @mutable Main) reaches |process_exit|::ProcessExi
 data FirstTag {}
 data SecondTag {}
 trait ApplicationJoin<T, Marker> {
-    machine combine(a: T, b: T) -> T reaches none crashes none terminates;
+    machine combine(a: T, b: T) -> T reaches none;
     machine comm(a: T, b: T)
     ensures |proof|::Identity::<T>(combine(a, b), combine(b, a));
     machine assoc(a: T, b: T, c: T)
@@ -63,7 +63,6 @@ trait ApplicationJoin<T, Marker> {
 
 machine application_nand(a: Peano, b: Peano) -> Peano
 satisfies ApplicationJoin<Peano, FirstTag>::combine as FirstApplication
-terminates
 {
     transition a {
         Peano::Zero -> left_zero(b),
@@ -80,7 +79,6 @@ terminates
 
 machine application_and(a: Peano, b: Peano) -> Peano
 satisfies ApplicationJoin<Peano, SecondTag>::combine as SecondApplication
-terminates
 {
     transition a {
         Peano::Zero -> left_zero(b),
@@ -208,7 +206,7 @@ ensures |proof|::Identity::<Peano>(application_nand(application_nand(a, b), c), 
 // Even the same complete trait application cannot combine laws whose
 // selected operation entries belong to different families.
 trait FamilyJoin<T> {
-    machine combine(a: T, b: T) -> T reaches none crashes none terminates;
+    machine combine(a: T, b: T) -> T reaches none;
     machine comm(a: T, b: T)
     ensures |proof|::Identity::<T>(combine(a, b), combine(b, a));
     machine assoc(a: T, b: T, c: T)
@@ -217,7 +215,6 @@ trait FamilyJoin<T> {
 
 machine family_nand(a: Peano, b: Peano) -> Peano
 satisfies FamilyJoin<Peano>::combine as CommutativeNand
-terminates
 {
     transition a {
         Peano::Zero -> left_zero(b),
@@ -234,7 +231,6 @@ terminates
 
 machine family_and(a: Peano, b: Peano) -> Peano
 satisfies FamilyJoin<Peano>::combine as AssociativeAnd
-terminates
 {
     transition a {
         Peano::Zero -> left_zero(b),

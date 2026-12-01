@@ -73,10 +73,10 @@ machine main() reaches |process_exit|::ProcessExit + |process_authority|::Standa
     |console|::Console::write_line("result: the parsed value of the text 150 (the exit code)");
     |console|::Console::write_line("[press Enter to close]");
     let mutable pause: [u8; 256];
-    _ = block |console|::Console::read_line(@mutable pause[..]);
+    _ = blocks? |console|::Console::read_line(@mutable pause[..]);
     |process_exit|::ProcessExit::exit_process(result as i32);
 }
 
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    block main();
+    blocks? main();
 }

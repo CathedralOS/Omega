@@ -1,7 +1,7 @@
 // An exclusive reference moves into another binding. Writing through the receiving binding changes the original backing; the following read must see 41.
 // Place: match join.
 // Invalid: the backing is written while the joined loan may still alias it.
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: i64 = 17;
     let mutable spare: i64 = 0;
     let pick: bool = true;

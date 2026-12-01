@@ -1,6 +1,6 @@
 use {generator}/main.omg as seed;
 
-machine build(plan: @mutable BuildPlan) crashes Trap {
+machine build(plan: @mutable BuildPlan) crashes? Trap {
     transition |seed|::generation_value() == 7 {
         true -> publish(plan),
         false -> failed()
@@ -10,7 +10,7 @@ machine build(plan: @mutable BuildPlan) crashes Trap {
 machine failed() { crash Trap; }
 
 // The receiver needs its Build entry, the generated declaration, and its authored seed.
-machine publish(plan: @mutable BuildPlan) crashes Trap {
+machine publish(plan: @mutable BuildPlan) crashes? Trap {
     let expected: RequiredOutput = BuildOutput::require(@mutable plan.output, "generated.omg");
     let generated: BuildPath = copy_file(plan, "template.txt", "generated.omg");
     let result: OutputCompletion = BuildOutput::complete(@mutable plan.output, expected, generated);
@@ -20,7 +20,7 @@ machine publish(plan: @mutable BuildPlan) crashes Trap {
     }
 }
 
-machine finish(plan: @mutable BuildPlan) crashes Trap {
+machine finish(plan: @mutable BuildPlan) crashes? Trap {
     _ = copy_file(plan, "main.omg", "main.omg");
     _ = copy_file(plan, "finish.omg", "finish.omg");
     let directory: BuildPath = BuildOutput::resolve(@plan.output, "");
@@ -28,7 +28,7 @@ machine finish(plan: @mutable BuildPlan) crashes Trap {
     plan.product = BuildProduct::InterpretedBuild { entry: "finish.omg" };
 }
 
-machine copy_file(plan: @mutable BuildPlan, from: @[u8], to: @[u8]) -> BuildPath crashes Trap {
+machine copy_file(plan: @mutable BuildPlan, from: @[u8], to: @[u8]) -> BuildPath crashes? Trap {
     let source: BuildPath = BuildSource::resolve(@plan.source, from);
     let reader: i32 = BuildSource::open(@plan.source, source, 0);
     let output: BuildPath = BuildOutput::resolve(@plan.output, to);
@@ -39,7 +39,7 @@ machine copy_file(plan: @mutable BuildPlan, from: @[u8], to: @[u8]) -> BuildPath
     output
 }
 
-machine transfer(plan: @mutable BuildPlan, reader: i32, writer: i32) crashes Trap {
+machine transfer(plan: @mutable BuildPlan, reader: i32, writer: i32) crashes? Trap {
     let mutable byte: [u8; 1];
     let count: i64 = BuildSource::read(@plan.source, reader, @mutable byte[..], 1u64);
     transition count {

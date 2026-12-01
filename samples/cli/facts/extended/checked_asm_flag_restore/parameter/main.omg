@@ -1,7 +1,7 @@
 // Expected exit: 0.
 // Structured popfq restores a saved u64 flags place; the following label reads that place.
 
-machine main() reaches MachineControl crashes Trap {
+machine main() reaches MachineControl crashes? Trap {
     let mutable saved: u64 = 0;
     asm clobbers rax, rflags, r10, r15 {
         mov eax, 1;
@@ -17,7 +17,7 @@ machine main() reaches MachineControl crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine restore(saved: u64) reaches MachineControl crashes Trap
+machine restore(saved: u64) reaches MachineControl crashes? Trap
 requires (saved & 64u64) == 64u64 {
     asm clobbers r10, r15 {
         popfq saved;

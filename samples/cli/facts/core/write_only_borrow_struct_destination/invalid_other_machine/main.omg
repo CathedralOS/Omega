@@ -32,7 +32,7 @@ ensures
     forward_destination(@slot)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let diff: u64 = probe();
     transition diff == 60u64 {
         true -> done(),

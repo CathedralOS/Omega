@@ -2,8 +2,8 @@
 // Target-scoped implementations retain a requirement signature at selection.
 // Range operands still evaluate into the same access-preserving view values.
 boundary trait ByteObserver {
-    machine count(prefix: u64, bytes: @[u8], suffix: u64) -> u64 reaches none crashes none;
-    machine observe(bytes: @[u8], destination: @mutable Observation) reaches none crashes none;
+    machine count(prefix: u64, bytes: @[u8], suffix: u64) -> u64 reaches none;
+    machine observe(bytes: @[u8], destination: @mutable Observation) reaches none;
 }
 data Observation [copy] { count: u64; }
 Selected satisfies ByteObserver {
@@ -80,7 +80,7 @@ machine from_view(bytes: @[u8]) -> CountResult {
     let count: u64 = Selected::count(17, bytes[0..bytes.length], 23);
     CountResult::Ok { count: count }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable payload: Payload;
     payload.bytes[0] = 41;
     payload.length = 3;

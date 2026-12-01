@@ -25,5 +25,5 @@ machine build(builder: @mutable BuildPlan) {
         Build::bind(builder, macos_arm64::ProgramEntry, |app|::main);
         Build::bind(builder, windows_x86_64::ProgramEntry, |app|::main);
     }
-    machine reject() crashes Trap { crash Trap; }
+    machine reject() crashes? Trap { crash Trap; }
 }

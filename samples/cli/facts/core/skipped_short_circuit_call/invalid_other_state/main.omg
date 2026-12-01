@@ -15,10 +15,10 @@ ensures result == 0u64
     counter
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let ready: bool = true;
     transition { _ -> arrive(ready) }
-    machine arrive(ready: bool) crashes Trap
+    machine arrive(ready: bool) crashes? Trap
     requires ready == true
     {
         let mutable counter: u64 = 0u64;
@@ -29,7 +29,7 @@ machine main() crashes Trap {
             false -> check(kept, counter)
         }
     }
-    machine check(kept: u64, counter: u64) crashes Trap {
+    machine check(kept: u64, counter: u64) crashes? Trap {
         transition kept == 0u64 && counter == 0u64 {
             true -> done(),
             false -> bad()

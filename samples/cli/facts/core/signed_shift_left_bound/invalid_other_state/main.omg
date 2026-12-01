@@ -8,7 +8,7 @@ requires true
     val << 2
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: i64 = 25i64;
     transition val >= 25i64 && val <= 25i64 {
         true -> intermediate_step(val),

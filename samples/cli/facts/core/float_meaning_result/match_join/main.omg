@@ -33,7 +33,7 @@ ensures |proof|::Identity::<|float_meaning|::FloatMeaning>(
 )
 { match flag { true -> forward(1.0, 2.0), false -> forward(1.0, 2.0) } }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let result: f32 = require_min(joined(true));
     transition result == 1.0 { true -> done(), _ -> bad() }
     machine done() {}

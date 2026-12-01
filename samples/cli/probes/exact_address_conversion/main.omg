@@ -40,7 +40,7 @@ requires embed(cell.value) == embed(witness)
     saved as address
 }
 
-machine exercise(context: @mutable Main) crashes Trap
+machine exercise(context: @mutable Main) crashes? Trap
 requires address::Bound == 18446744073709551616
 {
     let witness: address = 4096;
@@ -63,7 +63,7 @@ requires address::Bound == 18446744073709551616
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap
+machine entry_start() crashes? Trap
 requires address::Bound == 18446744073709551616
 {
     let mutable entry_storage: Main;

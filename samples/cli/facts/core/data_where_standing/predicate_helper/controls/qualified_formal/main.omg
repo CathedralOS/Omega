@@ -18,7 +18,7 @@ requires replacement <= 60
     counter
 }
 machine compute(counter: @Counter) -> i32 { 70 + counter.value }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let counter: Counter = produce(60);
     let low: Counter = produce(-2147483648);
     transition counter.before == 17 && counter.after == 53 && low.before == 17 && low.after == 53 && compute(@counter) == 130 && compute(@low) == -2147483578 {
@@ -27,5 +27,5 @@ public machine main() crashes Trap {
     }
 
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

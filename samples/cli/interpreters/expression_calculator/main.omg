@@ -176,162 +176,162 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.expect_value = true;
     main.values.count = 0;
     main.operators.count = 0;
-    transition { _ -> block read(main) }
+    transition { _ -> blocks? read(main) }
 
     // --- tokenize standard input ---
-    machine read(main: @mutable Main) {
-        let input: |console|::ByteRead = block |console|::Console::read_byte();
+    machine read(main: @mutable Main) blocks? {
+        let input: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition input {
             |console|::ByteRead::Error -> |process_exit|::ProcessExit::exit_process(74),
-            |console|::ByteRead::Byte { value } -> block classify(main, value),
+            |console|::ByteRead::Byte { value } -> blocks? classify(main, value),
             |console|::ByteRead::Eof -> end_of_input(main)
         }
     }
 
-    machine classify(main: @mutable Main, value: i32) {
+    machine classify(main: @mutable Main, value: i32) blocks? {
         transition value >= 48 && value <= 57 {
-            true -> block digit_or_reject(main, value),
-            _ -> block not_digit(main, value)
+            true -> blocks? digit_or_reject(main, value),
+            _ -> blocks? not_digit(main, value)
         }
     }
 
-    machine digit_or_reject(main: @mutable Main, value: i32) {
+    machine digit_or_reject(main: @mutable Main, value: i32) blocks? {
         transition main.in_number || main.expect_value {
-            true -> block digit(main, value),
+            true -> blocks? digit(main, value),
             _ -> malformed()
         }
     }
 
-    machine digit(main: @mutable Main, value: i32) {
+    machine digit(main: @mutable Main, value: i32) blocks? {
         let digit: i32 in Wrapping = value as i32 +Wrapping;
         main.number = main.number * 10 + digit - 48;
         main.in_number = true;
-        transition { _ -> block read(main) }
+        transition { _ -> blocks? read(main) }
     }
 
-    machine not_digit(main: @mutable Main, value: i32) {
+    machine not_digit(main: @mutable Main, value: i32) blocks? {
         transition value == 10 {
             true -> end_of_input(main),
-            _ -> block blank_or_token(main, value)
+            _ -> blocks? blank_or_token(main, value)
         }
     }
 
-    machine blank_or_token(main: @mutable Main, value: i32) {
+    machine blank_or_token(main: @mutable Main, value: i32) blocks? {
         transition value == 32 || value == 9 {
-            true -> block space(main),
-            _ -> block flush_then_symbol(main, value)
+            true -> blocks? space(main),
+            _ -> blocks? flush_then_symbol(main, value)
         }
     }
 
-    machine space(main: @mutable Main) {
+    machine space(main: @mutable Main) blocks? {
         transition main.in_number {
-            true -> block flush_space(main),
-            _ -> block read(main)
+            true -> blocks? flush_space(main),
+            _ -> blocks? read(main)
         }
     }
 
-    machine flush_space(main: @mutable Main) {
+    machine flush_space(main: @mutable Main) blocks? {
         transition main.token_count < 16 {
-            true -> block store_space_number(main),
+            true -> blocks? store_space_number(main),
             _ -> malformed()
         }
     }
 
-    machine store_space_number(main: @mutable Main) {
+    machine store_space_number(main: @mutable Main) blocks? {
         main.tokens[main.token_count] = Token::Number { value: main.number };
         main.token_count = main.token_count + 1;
         main.number = 0i32 as +Wrapping;
         main.in_number = false;
         main.expect_value = false;
-        transition { _ -> block read(main) }
+        transition { _ -> blocks? read(main) }
     }
 
-    machine flush_then_symbol(main: @mutable Main, value: i32) {
+    machine flush_then_symbol(main: @mutable Main, value: i32) blocks? {
         transition main.in_number {
-            true -> block flush_number(main, value),
-            _ -> block symbol(main, value)
+            true -> blocks? flush_number(main, value),
+            _ -> blocks? symbol(main, value)
         }
     }
 
-    machine flush_number(main: @mutable Main, value: i32) {
+    machine flush_number(main: @mutable Main, value: i32) blocks? {
         transition main.token_count < 16 {
-            true -> block store_number(main, value),
+            true -> blocks? store_number(main, value),
             _ -> malformed()
         }
     }
 
-    machine store_number(main: @mutable Main, value: i32) {
+    machine store_number(main: @mutable Main, value: i32) blocks? {
         main.tokens[main.token_count] = Token::Number { value: main.number };
         main.token_count = main.token_count + 1;
         main.number = 0i32 as +Wrapping;
         main.in_number = false;
         main.expect_value = false;
-        transition { _ -> block symbol(main, value) }
+        transition { _ -> blocks? symbol(main, value) }
     }
 
-    machine symbol(main: @mutable Main, value: i32) {
+    machine symbol(main: @mutable Main, value: i32) blocks? {
         transition value == 45 && main.expect_value {
-            true -> block store_unary(main),
-            _ -> block store_binary(main, value)
+            true -> blocks? store_unary(main),
+            _ -> blocks? store_binary(main, value)
         }
     }
 
-    machine store_unary(main: @mutable Main) {
+    machine store_unary(main: @mutable Main) blocks? {
         transition main.token_count < 16 {
-            true -> block stored_unary(main),
+            true -> blocks? stored_unary(main),
             _ -> malformed()
         }
     }
 
-    machine stored_unary(main: @mutable Main) {
+    machine stored_unary(main: @mutable Main) blocks? {
         main.tokens[main.token_count] = Token::Operator { symbol: 126 };
         main.token_count = main.token_count + 1;
         main.expect_value = true;
-        transition { _ -> block read(main) }
+        transition { _ -> blocks? read(main) }
     }
 
-    machine store_binary(main: @mutable Main, value: i32) {
+    machine store_binary(main: @mutable Main, value: i32) blocks? {
         transition value == 40 {
-            true -> block open_paren(main),
-            _ -> block binary_operator(main, value)
+            true -> blocks? open_paren(main),
+            _ -> blocks? binary_operator(main, value)
         }
     }
 
-    machine open_paren(main: @mutable Main) {
+    machine open_paren(main: @mutable Main) blocks? {
         transition main.expect_value && main.token_count < 16 {
-            true -> block store_symbol(main, 40),
+            true -> blocks? store_symbol(main, 40),
             _ -> malformed()
         }
     }
 
-    machine binary_operator(main: @mutable Main, value: i32) {
+    machine binary_operator(main: @mutable Main, value: i32) blocks? {
         transition !main.expect_value && main.token_count < 16 && value >= 0 && value <= 255
             && (value == 41 || value == 42 || value == 43 || value == 45
                 || value == 37 || value == 47 || value == 94) {
-            true -> block store_symbol(main, value),
+            true -> blocks? store_symbol(main, value),
             _ -> malformed()
         }
     }
 
     machine store_symbol(main: @mutable Main, value: i32)
-    requires value >= 0 && value <= 255 && main.token_count < 16 {
+    requires value >= 0 && value <= 255 && main.token_count < 16 blocks? {
         let symbol: u8 = value as u8;
         main.tokens[main.token_count] = Token::Operator { symbol: symbol };
         main.token_count = main.token_count + 1;
         transition symbol == 41 {
-            true -> block after_operand(main),
-            _ -> block after_operator(main)
+            true -> blocks? after_operand(main),
+            _ -> blocks? after_operator(main)
         }
     }
 
-    machine after_operand(main: @mutable Main) {
+    machine after_operand(main: @mutable Main) blocks? {
         main.expect_value = false;
-        transition { _ -> block read(main) }
+        transition { _ -> blocks? read(main) }
     }
 
-    machine after_operator(main: @mutable Main) {
+    machine after_operator(main: @mutable Main) blocks? {
         main.expect_value = true;
-        transition { _ -> block read(main) }
+        transition { _ -> blocks? read(main) }
     }
 
     machine end_of_input(main: @mutable Main) {
@@ -680,5 +680,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

@@ -35,7 +35,7 @@ machine repair(holder: @mutable Holder, succeed: bool) {
     holder.token = recover(second);
 }
 machine forward(holder: @mutable Holder) { repair(holder, false); repair(holder, true); }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { token: Token { value: 42 }, sibling: 7 };
     forward(@mutable holder);
     let correct: bool = holder.token.value == 44 && holder.sibling == 19;

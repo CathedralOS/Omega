@@ -49,9 +49,25 @@ impl Program<'_> {
         id: MachineId,
     ) -> Option<crate::body::OperationalCeilings> {
         let policy = self.declared_envelope_policies.get(id)?.as_ref()?;
+        let relax = self
+            .binder_operational_relaxations
+            .get(id)
+            .copied()
+            .unwrap_or([false, false]);
         Some(crate::body::OperationalCeilings {
-            suspension: policy.suspends,
-            blocking: policy.blocks,
+            suspension: if relax[0] && policy.suspends == Some(true) {
+                None
+            } else {
+                policy.suspends
+            },
+            blocking: if relax[1] && policy.blocks == Some(true) {
+                None
+            } else {
+                policy.blocks
+            },
+            must_suspend: false,
+            must_block: false,
+            must_crash: false,
         })
     }
 
@@ -95,7 +111,24 @@ impl Program<'_> {
                         )
                     })
             };
+            let calls_static_callback = calls.get(id).is_some_and(|uses| {
+                uses.sites
+                    .iter()
+                    .any(|site| site.static_binding.is_some() || !site.forwarded_binders.is_empty())
+            });
+            let self_recursive_unranked = calls.get(id).is_some_and(|uses| {
+                uses.sites
+                    .iter()
+                    .any(|site| *site.target == CallTarget::Machine(id))
+            }) && self
+                .typed
+                .machine_by_symbol(*symbol)
+                .is_some_and(|machine| machine.termination_plan.implementation_witness.is_none());
+            let callback_only_opt_out = has_binder_instance.get(id) == Some(&true)
+                && calls_static_callback
+                && !self_recursive_unranked;
             direct
+                || callback_only_opt_out
                 || ((has_binder_instance.get(id) == Some(&true)
                     || nested_in_generic_machine(self.typed, *symbol))
                     && enclosing_authored_terminates(self.typed, *symbol))
@@ -371,6 +404,8 @@ impl Program<'_> {
                 break;
             }
         }
+        self.binder_operational_relaxations =
+            binder_depends.map(|_, depends| [!depends[0].is_empty(), !depends[1].is_empty()]);
         self.binder_crash_relaxations =
             binder_depends.map(|_, depends| [!depends[2].is_empty(), !depends[3].is_empty()]);
         for (id, depends) in binder_depends.iter() {
@@ -682,6 +717,10 @@ impl Program<'_> {
                         .symbols
                         .get(id)
                         .is_some_and(|symbol| nested_in_generic_machine(self.typed, *symbol)))
+                && (matches!(
+                    policies.get(id).map(|policy| &policy.termination),
+                    Some(TerminalCallableTermination::Terminates { .. })
+                ) || !components.reaches_unranked_cycle(crate::components::index(id)))
             {
                 published
                     .get_mut(id)
@@ -702,6 +741,9 @@ impl Program<'_> {
             matches!(
                 policy.termination,
                 TerminalCallableTermination::Terminates { .. }
+            ) || matches!(
+                published.get(id).map(|envelope| &envelope.termination),
+                Some(TerminalCallableTermination::Terminates { .. })
             ) || (private.get(id) == Some(&true)
                 && !components.reaches_unranked_cycle(crate::components::index(id)))
         });

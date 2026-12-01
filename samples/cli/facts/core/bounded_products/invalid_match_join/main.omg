@@ -17,7 +17,7 @@ ensures result <= 2500
     mul(a, b, true)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe(30, 40) == 1200 && probe(50, 50) == 2500 {
         true -> done(),
         _ -> bad()

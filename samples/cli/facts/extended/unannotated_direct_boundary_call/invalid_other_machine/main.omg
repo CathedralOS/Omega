@@ -2,7 +2,7 @@
 // Expected exit: 0
 public boundary trait Mark {
     machine read() -> u64
-        reaches Mark crashes none;
+        reaches Mark;
 }
 MarkerMark satisfies Mark {
     machine read() -> u64 { 7 }
@@ -10,11 +10,11 @@ MarkerMark satisfies Mark {
 machine take() -> u64 reaches none {
     Mark::read()
 }
-machine check(value: u64) crashes Trap {
+machine check(value: u64) crashes? Trap {
     transition value == 7 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     check(take());
 }

@@ -4,7 +4,7 @@ data Original { value: u32; }
 data Viewed { value: u32; }
 
 boundary trait SelectedOverwrite {
-    machine overwrite(storage: @write Original) reaches none crashes none;
+    machine overwrite(storage: @write Original) reaches none;
 }
 WindowsOverwrite satisfies SelectedOverwrite {
     machine overwrite(storage: @write Original) {
@@ -33,7 +33,7 @@ LinuxArmOverwrite satisfies SelectedOverwrite {
         view.value = 73;
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable original: Original = Original { value: 0 };
     SelectedOverwrite::overwrite(@write original);
     transition original.value == 73 { true -> done(), _ -> bad() }

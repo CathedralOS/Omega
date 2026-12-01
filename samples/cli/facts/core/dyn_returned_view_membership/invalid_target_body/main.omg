@@ -18,7 +18,7 @@ Second satisfies Payload {
     }
 }
 boundary trait Reader {
-    machine read<'input>(first: @'input [u8] in Utf8, second: @'input [u8] in Utf8, decoder: dyn Payload) -> @'input [u8] in Utf8 reaches none crashes none;
+    machine read<'input>(first: @'input [u8] in Utf8, second: @'input [u8] in Utf8, decoder: dyn Payload) -> @'input [u8] in Utf8 reaches none;
 }
 Selected satisfies Reader {
     machine read<'input>(first: @'input [u8] in Utf8, second: @'input [u8] in Utf8, decoder: dyn Payload) -> @'input [u8] in Utf8 {
@@ -38,7 +38,7 @@ machine accented(bytes: @[u8]) -> u64 {
         false -> 9
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let accent: @[u8] in Utf8 = "é";
     let word: @[u8] in Utf8 = "abc";
     let first: u64 = classify(Reader::read(accent, word, First as dyn Payload));
@@ -48,5 +48,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

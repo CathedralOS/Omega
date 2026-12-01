@@ -25,7 +25,7 @@ data Main {
 
 // Newline-separated windows, each 1..32 ASCII digits, at most 16 windows.
 // EOF closes a final unterminated record. Empty records and CR reject.
-machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
+machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     main.length = 0 as +Wrapping;
     main.frame = 0 as +Wrapping;
     main.previous = 0 as +Wrapping;
@@ -33,46 +33,46 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.minimum = 9 as +Wrapping;
     main.maximum = 0 as +Wrapping;
     main.eof = false;
-    transition { _ -> block read(main) }
-    machine read(main: @mutable Main) {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    transition { _ -> blocks? read(main) }
+    machine read(main: @mutable Main) blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> bad(main),
-            |console|::ByteRead::Byte { value } -> block byte(main, value),
-            |console|::ByteRead::Eof -> block finish_input(main)
+            |console|::ByteRead::Byte { value } -> blocks? byte(main, value),
+            |console|::ByteRead::Eof -> blocks? finish_input(main)
         }
     }
-    machine byte(main: @mutable Main, value: i32) {
+    machine byte(main: @mutable Main, value: i32) blocks? {
         transition value == 10 {
-            true -> block close(main),
-            _ -> block validate(main, value)
+            true -> blocks? close(main),
+            _ -> blocks? validate(main, value)
         }
     }
-    machine validate(main: @mutable Main, value: i32) {
+    machine validate(main: @mutable Main, value: i32) blocks? {
         transition value >= 48 && value <= 57 && main.length >= 0 && main.length < 32 && main.frame < 16 {
-            true -> block store(main, value),
+            true -> blocks? store(main, value),
             _ -> bad(main)
         }
     }
-    machine store(main: @mutable Main, value: i32) {
+    machine store(main: @mutable Main, value: i32) blocks? {
         let sample: i32 in Wrapping = (value as +Wrapping) - 48;
         main.samples[main.length] = sample;
         main.minimum = match sample < main.minimum { true -> sample, _ -> main.minimum };
         main.maximum = match sample > main.maximum { true -> sample, _ -> main.maximum };
         main.length = main.length + 1;
-        transition { _ -> block read(main) }
+        transition { _ -> blocks? read(main) }
     }
-    machine finish_input(main: @mutable Main) {
+    machine finish_input(main: @mutable Main) blocks? {
         main.eof = true;
-        transition main.length > 0 { true -> block close(main), _ -> end(main) }
+        transition main.length > 0 { true -> blocks? close(main), _ -> end(main) }
     }
-    machine close(main: @mutable Main) {
+    machine close(main: @mutable Main) blocks? {
         transition main.length > 0 && main.frame < 16 {
-            true -> block begin_frame(main),
+            true -> blocks? begin_frame(main),
             _ -> bad(main)
         }
     }
-    machine begin_frame(main: @mutable Main) {
+    machine begin_frame(main: @mutable Main) blocks? {
         |console|::Console::write("FRAME "); |report|::number(main.frame);
         |console|::Console::write(" "); |report|::number(main.length); |console|::Console::write_line("");
         main.best_lag = 0 as +Wrapping;
@@ -81,41 +81,41 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.best_sum = 10000 as +Wrapping;
         main.best_pairs = 1 as +Wrapping;
         main.ties = 0 as +Wrapping;
-        transition main.length >= 12 { true -> block score(main), _ -> block track(main) }
+        transition main.length >= 12 { true -> blocks? score(main), _ -> blocks? track(main) }
     }
-    machine score(main: @mutable Main) {
+    machine score(main: @mutable Main) blocks? {
         transition main.lag <= 8 {
-            true -> block calculate(main),
-            _ -> block classify(main)
+            true -> blocks? calculate(main),
+            _ -> blocks? classify(main)
         }
     }
-    machine calculate(main: @mutable Main) {
+    machine calculate(main: @mutable Main) blocks? {
         main.sum = |scores|::lag_sum(@main.samples, main.length, main.lag);
         main.pairs = main.length - main.lag;
         |console|::Console::write("LAG "); |report|::number(main.lag);
         |console|::Console::write(" "); |report|::number(main.sum);
         |console|::Console::write(" "); |report|::number(main.pairs); |console|::Console::write_line("");
         transition main.sum * main.best_pairs < main.best_sum * main.pairs {
-            true -> block better(main),
-            _ -> block tie(main)
+            true -> blocks? better(main),
+            _ -> blocks? tie(main)
         }
     }
-    machine better(main: @mutable Main) {
+    machine better(main: @mutable Main) blocks? {
         main.best_lag = main.lag;
         main.best_sum = main.sum;
         main.best_pairs = main.pairs;
         main.ties = 1 as +Wrapping;
-        transition { _ -> block next_lag(main) }
+        transition { _ -> blocks? next_lag(main) }
     }
-    machine tie(main: @mutable Main) {
+    machine tie(main: @mutable Main) blocks? {
         main.ties = match main.sum * main.best_pairs == main.best_sum * main.pairs { true -> main.ties + 1, _ -> main.ties };
-        transition { _ -> block next_lag(main) }
+        transition { _ -> blocks? next_lag(main) }
     }
-    machine next_lag(main: @mutable Main) {
+    machine next_lag(main: @mutable Main) blocks? {
         main.lag = main.lag + 1;
-        transition { _ -> block score(main) }
+        transition { _ -> blocks? score(main) }
     }
-    machine classify(main: @mutable Main) {
+    machine classify(main: @mutable Main) blocks? {
         main.status = match main.minimum == main.maximum {
             true -> 0 as +Wrapping,
             _ -> match main.best_sum > main.best_pairs {
@@ -124,7 +124,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
             }
         };
         main.best_lag = match main.status == 0 || main.status == 4 { true -> 0 as +Wrapping, _ -> main.best_lag };
-        transition { _ -> block track(main) }
+        transition { _ -> blocks? track(main) }
     }
     machine track(main: @mutable Main) {
         |console|::Console::write("TRACK "); |report|::number(main.frame);
@@ -166,13 +166,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.uncertain_start = (-1) as +Wrapping;
         transition { _ -> remember(main) }
     }
-    machine remember(main: @mutable Main) {
+    machine remember(main: @mutable Main) blocks? {
         main.uncertain_start = match main.status != 1 && main.uncertain_start < 0 { true -> main.frame, _ -> main.uncertain_start };
         main.frame = main.frame + 1;
         main.length = 0 as +Wrapping;
         main.minimum = 9 as +Wrapping;
         main.maximum = 0 as +Wrapping;
-        transition main.eof { true -> end(main), _ -> block read(main) }
+        transition main.eof { true -> end(main), _ -> blocks? read(main) }
     }
     machine end(main: @mutable Main) {
         transition main.frame > 0 {
@@ -196,7 +196,7 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
+machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

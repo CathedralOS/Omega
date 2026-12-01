@@ -32,7 +32,7 @@ public boundary trait InterruptMaskControl {
     reaches |assembly|::InterruptControl
     ensures
         result in InterruptMaskGuard::Active
-    crashes Trap crashes Abort;
+    crashes? Trap crashes? Abort;
 }
 
 // One stable semantic requirement owns inbound acknowledgement establishment.
@@ -48,17 +48,17 @@ established by InterruptEntry::enter;
 public boundary trait InterruptEntry {
     machine enter(acknowledgement: InterruptAcknowledgement in Pending)
     reaches <= |assembly|::MachineControl + |assembly|::PortIo
-    crashes Trap;
+    crashes? Trap;
 }
 
 public boundary trait InterruptMaskRestore {
     machine restore(guard: InterruptMaskGuard in Active)
     reaches |assembly|::InterruptControl
-    crashes Trap crashes Abort;
+    crashes? Trap crashes? Abort;
 }
 
 public boundary trait InterruptAcknowledgementCompletion {
     machine complete(acknowledgement: InterruptAcknowledgement in Pending)
     reaches <= |assembly|::MachineControl + |assembly|::PortIo
-    crashes Trap;
+    crashes? Trap;
 }

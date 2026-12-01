@@ -44,7 +44,7 @@ LinuxArmConsumer satisfies Consumer {
     }
 }
 
-machine journey<Operations satisfies Consumer>() crashes Trap {
+machine journey<Operations satisfies Consumer>() crashes? Trap {
     let ready: Cell = Cell { value: 90u64 };
     let fallback: Cell = Cell { value: 12u64 };
     let matched: u64 = Operations::consume(@ready);
@@ -54,9 +54,9 @@ machine journey<Operations satisfies Consumer>() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
-machine windows_entry() crashes Trap { journey::<WindowsConsumer>(); }
-machine linux_entry() crashes Trap { journey::<LinuxConsumer>(); }
-machine mac_entry() crashes Trap { journey::<MacConsumer>(); }
-machine linux_arm_entry() crashes Trap { journey::<LinuxArmConsumer>(); }
+machine windows_entry() crashes? Trap { journey::<WindowsConsumer>(); }
+machine linux_entry() crashes? Trap { journey::<LinuxConsumer>(); }
+machine mac_entry() crashes? Trap { journey::<MacConsumer>(); }
+machine linux_arm_entry() crashes? Trap { journey::<LinuxArmConsumer>(); }

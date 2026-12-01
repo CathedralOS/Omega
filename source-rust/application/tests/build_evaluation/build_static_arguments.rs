@@ -21,7 +21,7 @@ types has no single value and stays refused, never accepted.
 
 use super::project;
 
-const PRODUCT: &str = "boundary trait Service { machine value() -> u64 reaches none crashes none; }
+const PRODUCT: &str = "boundary trait Service { machine value() -> u64 reaches none; }
 Provider satisfies Service { machine value() -> u64 { 7 } }
 Other satisfies Service { machine value() -> u64 { 8 } }
 machine main() reaches Service { let seen: u64 = Service::value(); }

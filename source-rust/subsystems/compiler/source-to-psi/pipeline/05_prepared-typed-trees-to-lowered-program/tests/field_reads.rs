@@ -346,7 +346,7 @@ fn an_opened_nominal_record_lends_the_field_at_its_stored_coordinate() {
     let source = r"
 data File { byte: u8; }
 data Link<'a, T> { target: @'a T; }
-data Read<T> = machine(input: @T) -> u8 reaches none crashes none;
+data Read<T> = machine(input: @T) -> u8 reaches none;
 data Reader<'a, some S> { link: Link<'a, S>; read: Read<S>; }
 machine get(f: @File) -> u8 { f.byte }
 machine apply(reader: @Reader) -> u8 { (reader.read)(reader.link.target) }
@@ -676,7 +676,7 @@ fn a_readers_snapshots_depend_on_its_reads_not_on_the_array_capacity() {
         let program = Program::of(&format!(
             "data Cell requires value <= 31, {{ value: u64; }}
              data Table {{ rows: [Cell; {length}]; }}
-             machine read(table: @Table) -> u64 crashes none {{ 31 -! table.rows[3].value }}"
+             machine read(table: @Table) -> u64 {{ 31 -! table.rows[3].value }}"
         ));
         let lowered = program.lower();
         let machine = lowered.machine("read");
@@ -791,17 +791,22 @@ fn a_fixed_whole_borrow_preserves_defaults_without_naming_its_unused_elements() 
     });
     assert_eq!(small, large);
 
-    let program = |written| Program::of(&format!(
-        "data Cell requires value <= 31, {{ value: u64; }}
+    let program = |written| {
+        Program::of(&format!(
+            "data Cell requires value <= 31, {{ value: u64; }}
          data Table {{ rows: [Cell; 4]; }}
          machine service(table: @mutable Table) requires true {{ table.rows[1].value = {written}; }}
          machine process(table: @mutable Table) -> u64 ensures result <= 31 {{
              service(table);
              table.rows[1].value
          }}"
-    ));
+        ))
+    };
     program(31).judged(|_| {}).accepted();
-    assert!(matches!(program(32).judged(|_| {}), program::Verdict::Rejected(_)));
+    assert!(matches!(
+        program(32).judged(|_| {}),
+        program::Verdict::Rejected(_)
+    ));
 
     let overwritten = Program::of(
         "data Cell requires value <= 31, { value: u64; }
@@ -814,7 +819,10 @@ fn a_fixed_whole_borrow_preserves_defaults_without_naming_its_unused_elements() 
              table.rows[1].value
          }",
     );
-    assert!(matches!(overwritten.judged(|_| {}), program::Verdict::Rejected(_)));
+    assert!(matches!(
+        overwritten.judged(|_| {}),
+        program::Verdict::Rejected(_)
+    ));
 }
 
 /// A captured selector can overwrite either literal slot. A disjoint

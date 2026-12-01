@@ -4,9 +4,9 @@
 // grants no capability.
 public boundary trait Lettering {}
 public boundary trait CharacterCase {
-    machine upper(character: i32) -> i32 reaches Lettering crashes none;
+    machine upper(character: i32) -> i32 reaches Lettering;
 }
-machine demand(result: bool) crashes Trap {
+machine demand(result: bool) crashes? Trap {
     transition result { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
@@ -17,7 +17,7 @@ machine lettered() -> i32 reaches none {
 machine numbered() -> i32 reaches Lettering {
     CharacterCase::upper(52)
 }
-machine start() crashes Trap {
+machine start() crashes? Trap {
     let lower: i32 = lettered();
     let digit: i32 = numbered();
     demand(lower == 70 && digit == 52);

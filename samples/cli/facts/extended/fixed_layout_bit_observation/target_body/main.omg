@@ -5,7 +5,7 @@ public domain u64::Delivered requires self >= 5u64 && self <= 7u64;
 public domain u64::Nibble requires self <= 15u64;
 public data PackedFlags [copy] { present: bool; mode: u64 in Delivered; code: u64 in Nibble; }
 CompactBits satisfies |layout|::FixedLayout<PackedFlags> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
     let mutable entries: [|layout|::FieldEntry; 64];
     entries[0] = |layout|::FieldEntry {
         key: schema.fields[0].key,
@@ -65,8 +65,8 @@ machine make() -> |layout|::LayoutStorage<PackedFlags, CompactBits> {
     value
 }
 boundary trait Delivery {
-    machine value() -> |layout|::LayoutStorage<PackedFlags, CompactBits> reaches none terminates crashes none;
-    machine marker() -> u64 reaches none terminates crashes none;
+    machine value() -> |layout|::LayoutStorage<PackedFlags, CompactBits> reaches none;
+    machine marker() -> u64 reaches none;
 }
 FirstDelivery satisfies Delivery {
     machine value() -> |layout|::LayoutStorage<PackedFlags, CompactBits> { make() }
@@ -76,7 +76,7 @@ SecondDelivery satisfies Delivery {
     machine value() -> |layout|::LayoutStorage<PackedFlags, CompactBits> { make() }
     machine marker() -> u64 { 210u64 }
 }
-machine verify(expected_marker: u64) reaches Delivery crashes Trap {
+machine verify(expected_marker: u64) reaches Delivery crashes? Trap {
     let value: |layout|::LayoutStorage<PackedFlags, CompactBits> = Delivery::value();
     let difference: u64 = value.mode - 5u64;
     let bytes: @[u8; 1] = @value as @[u8; 1];
@@ -89,5 +89,5 @@ machine verify(expected_marker: u64) reaches Delivery crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main_arm() reaches Delivery crashes Trap { verify(17u64); }
-machine main_other() reaches Delivery crashes Trap { verify(210u64); }
+machine main_arm() reaches Delivery crashes? Trap { verify(17u64); }
+machine main_other() reaches Delivery crashes? Trap { verify(210u64); }

@@ -651,7 +651,7 @@ requires index < 2 {
 fn a_call_preserves_only_storage_outside_its_published_write_frame() {
     let source = r#"
 public data Pair [copy] { left: u64; right: u64; }
-public machine update(pair: @mutable Pair, value: u64) reaches none crashes none terminates {
+public machine update(pair: @mutable Pair, value: u64) reaches none {
     pair.left = value;
 }
 machine root(mutable pair: Pair) -> u64
@@ -662,7 +662,7 @@ ensures result == 9
     pair.right
 }
 public machine change_owned(mutable pair: Pair) -> Pair
-reaches none crashes none terminates
+reaches none
 ensures result.left == 7
 {
     pair.left = 7;
@@ -1138,13 +1138,13 @@ Policy satisfies |abi|::CallingPolicy {
     }
 }
 boundary trait Service: |abi|::Calling<Policy> {
-    machine read() -> u32 reaches none crashes none terminates;
+    machine read() -> u32 reaches none;
 }
 trait Operations {
-    machine apply() -> u32 reaches Service crashes none terminates;
+    machine apply() -> u32 reaches Service;
 }
 machine entry<const Selected: Operations>() -> u32
-reaches Service crashes none terminates { Selected::apply() }
+reaches Service { Selected::apply() }
 "#,
     );
     let source = crate::prepare_fixture(source);

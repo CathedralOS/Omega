@@ -23,7 +23,7 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine check_subtraction(main: @mutable Main) crashes Trap {
+machine check_subtraction(main: @mutable Main) crashes? Trap {
     main.hits = 0i32 as +Wrapping;
     transition walk() == 2 {
         true -> pass(main),
@@ -34,7 +34,7 @@ machine check_subtraction(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main = Main { hits: 0i32 as +Wrapping };
     check_subtraction(@mutable entry_storage);
 }

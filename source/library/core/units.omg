@@ -74,7 +74,7 @@ public domain<T, const U: Unit> T::Quantity<U>;
 public machine + Quantity::add_i64_meters(
     left: i64 in Quantity<Units::METER>,
     right: i64 in Quantity<Units::METER>
-) -> i64 in Quantity<Units::METER> crashes Trap {
+) -> i64 in Quantity<Units::METER> crashes? Trap {
     let sum: i64 in Trapping = (left as -Quantity<Units::METER> +Trapping) + (right as -Quantity<Units::METER> +Trapping);
     sum as -Trapping +Quantity<Units::METER>
 }
@@ -90,7 +90,7 @@ public machine + Quantity::add_f64_meters(
 public machine / Quantity::divide_i64_meters_by_seconds(
     distance: i64 in Quantity<Units::METER>,
     duration: i64 in Quantity<Units::SECOND>
-) -> i64 in Quantity<Units::METER_PER_SECOND> crashes Trap {
+) -> i64 in Quantity<Units::METER_PER_SECOND> crashes? Trap {
     let speed: i64 in Trapping = (distance as -Quantity<Units::METER> +Trapping) / (duration as -Quantity<Units::SECOND> +Trapping);
     speed as -Trapping +Quantity<Units::METER_PER_SECOND>
 }
@@ -143,7 +143,7 @@ public machine hours_f64(value: f64) -> f64 in Quantity<Units::HOUR> {
 // multiplication remains visible when the scaled value exceeds i64.
 public machine kilometers_to_meters_trapping_i64(
     value: i64 in Quantity<Units::KILOMETER>
-) -> i64 in Quantity<Units::METER> crashes Trap {
+) -> i64 in Quantity<Units::METER> crashes? Trap {
     let scaled: i64 in Trapping = (value as -Quantity<Units::KILOMETER> +Trapping) * 1000;
     scaled as -Trapping +Quantity<Units::METER>
 }

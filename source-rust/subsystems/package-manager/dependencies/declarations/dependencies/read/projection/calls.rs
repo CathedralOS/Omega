@@ -21,8 +21,8 @@ pub(super) fn project_direct_dependencies(
         rows: Vec::new(),
         accepted_calls: Vec::new(),
     };
-    for row in
-        editable_build::project_dependency_rows(syntax_trees, build).map_err(map_dependency_row_error)?
+    for row in editable_build::project_dependency_rows(syntax_trees, build)
+        .map_err(map_dependency_row_error)?
     {
         let explicit_alias = row
             .alias()
@@ -39,7 +39,9 @@ pub(super) fn project_direct_dependencies(
     Ok(projected)
 }
 
-fn map_dependency_row_error(error: editable_build::DependencyRowError) -> DependencyProjectionError {
+fn map_dependency_row_error(
+    error: editable_build::DependencyRowError,
+) -> DependencyProjectionError {
     match error {
         editable_build::DependencyRowError::WrongReceiver => {
             DependencyProjectionError::WrongDependencyReceiver

@@ -19,7 +19,7 @@ machine observed_exit() -> u32 {
     transition storage.value == 73 && storage.left_canary == 17 && storage.right_canary == 23 { true -> 0, _ -> 1 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition observed_exit() == 0 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

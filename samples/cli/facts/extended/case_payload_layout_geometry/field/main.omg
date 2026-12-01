@@ -11,7 +11,7 @@ data GeometryCarrier {
     align: u64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let carrier: GeometryCarrier = GeometryCarrier {
         size: size_of::<Packet>(),
         align: align_of::<Packet>(),

@@ -86,7 +86,7 @@ fn a_wait_uses_the_order_of_its_own_resident_and_pivot() {
             .replace("sampled < pivot", wait_predicate)
             .replace("wait(@signal, pivot)", &format!("wait(@signal, {actual})"))
             .replace(
-                "crashes none {\n    let mutable",
+                "{\n    let mutable",
                 &format!("crashes none{requirement} {{\n    let mutable"),
             )
             .replace("work(1, 4, 9);", &format!("work({example});"));

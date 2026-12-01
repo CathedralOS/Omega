@@ -4,11 +4,11 @@ const OFFSET: u64 = 0;
 data EvenLength requires length % 2 == 0 { length: u16; }
 machine observe(value: EvenLength) -> u16 { value.length }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -16,7 +16,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -25,12 +25,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedProbe {
     machine probe(count: u64) -> u16
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires count > 0 && count < 4096;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires count > 0 && count < 4096;
 }
 
 X86Probe satisfies SelectedProbe {
     machine probe(count: u64) -> u16
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires count > 0 && count < 4096
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires count > 0 && count < 4096
     {
         SelectedBodyCheck::require_tag(17u64);
         let length: u16 = (count * 2 + OFFSET) as u16;
@@ -40,7 +40,7 @@ X86Probe satisfies SelectedProbe {
 
 ArmProbe satisfies SelectedProbe {
     machine probe(count: u64) -> u16
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires count > 0 && count < 4096
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires count > 0 && count < 4096
     {
         SelectedBodyCheck::require_tag(29u64);
         let length: u16 = (count * 2 + OFFSET) as u16;
@@ -49,16 +49,16 @@ ArmProbe satisfies SelectedProbe {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition SelectedProbe::probe(7) == 14 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

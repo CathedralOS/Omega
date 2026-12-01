@@ -1213,15 +1213,15 @@ public machine validate_host_path(path: @[u8]) -> u8 {
 }
 
 public machine cli_host_read_file(path: @[u8] in |fshost|::Path, buffer: @mutable [u8], max_bytes: u64) -> |fs|::IoResult
-blocks
+blocks?
 reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation {
-    block |fs|::Filesystem::read_all(path, buffer, max_bytes)
+    blocks? |fs|::Filesystem::read_all(path, buffer, max_bytes)
 }
 
 public machine cli_host_write_file(path: @[u8] in |fshost|::Path, bytes: @[u8]) -> |fs|::UnitResult
-blocks
+blocks?
 reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation {
-    block |fs|::Filesystem::write_all(path, bytes)
+    blocks? |fs|::Filesystem::write_all(path, bytes)
 }
 
 // --- M22 Diagnostic-Wired CLI Check (`cli_check_source_diag`) ---

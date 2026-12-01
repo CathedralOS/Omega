@@ -83,8 +83,9 @@ coordinates.
 
 ## Safety and progress
 
-A productive component may remain unranked and execute indefinitely. Safety
-checking does not prove termination. All normal returns, including returns
+A productive component that declares `terminates?` may remain unranked and
+execute indefinitely. Safety checking does not prove termination; an unranked
+cycle without `terminates?` rejects. All normal returns, including returns
 after a cycle, must establish the published guarantees. An infinite path has
 no normal return; it does not supply facts to paths that do return.
 

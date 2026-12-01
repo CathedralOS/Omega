@@ -56,7 +56,7 @@ crashes Trap
 }
 
 public boundary trait Filesystem {
-    machine sync() reaches none crashes none;
+    machine sync() reaches none;
 }
 
 // Executing the application in place of a registered test would fail every passing case.

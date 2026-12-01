@@ -15,11 +15,15 @@ struct OpaqueStorageShape {
 impl OpaqueStorageShapes {
     pub fn restore(self, module: &mut Psi) -> Result<(), &'static str> {
         if self.0.iter().any(|saved| {
-            module.types.structural_types.get(saved.index).is_none_or(|row| {
-                row.id != saved.id
-                    || row.shape != crate::StructuralTypeShape::Opaque
-                    || row.scalar_restriction.is_some()
-            })
+            module
+                .types
+                .structural_types
+                .get(saved.index)
+                .is_none_or(|row| {
+                    row.id != saved.id
+                        || row.shape != crate::StructuralTypeShape::Opaque
+                        || row.scalar_restriction.is_some()
+                })
         }) {
             return Err("opaque declaration changed while checking guest operations");
         }
@@ -32,7 +36,6 @@ impl OpaqueStorageShapes {
     }
 }
 
-
 impl Psi {
     /// The wire retains physical storage on both members of a selected pair.
     /// The guest may transport the opaque member, but only the carrier's own
@@ -43,7 +46,8 @@ impl Psi {
         let mut shapes = Vec::with_capacity(self.types.opaque_representations.len());
         for relation in &self.types.opaque_representations {
             let index = self
-                .types.structural_types
+                .types
+                .structural_types
                 .binary_search_by_key(&relation.opaque, |row| row.id)
                 .map_err(|_| "opaque representation lost its storage declaration")?;
             let row = &self.types.structural_types[index];

@@ -10,7 +10,7 @@ ensures result == (value < threshold::<u32>())
 machine below64(value: u64) -> bool
 ensures result == (value < threshold::<u64>())
 { value < threshold::<u64>() }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition below32(36u32) && !below32(38u32)
         && below64(72u64) && !below64(74u64) {
         true -> done(),

@@ -11,10 +11,10 @@ use {system}/console.omg;
 // Expected output contains: INVALID quantum input
 data Main { reader: |input|::Reader; problem: |model|::Problem; }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let count: |input|::Number = block |input|::number(@mutable main.reader);
-    let spacing: |input|::Number = block |input|::number(@mutable main.reader);
-    let timestep: |input|::Number = block |input|::number(@mutable main.reader);
-    let steps: |input|::Number = block |input|::number(@mutable main.reader);
+    let count: |input|::Number = blocks? |input|::number(@mutable main.reader);
+    let spacing: |input|::Number = blocks? |input|::number(@mutable main.reader);
+    let timestep: |input|::Number = blocks? |input|::number(@mutable main.reader);
+    let steps: |input|::Number = blocks? |input|::number(@mutable main.reader);
     let cells: i32 in Saturating = |float_operations|::I32::from_f64(count.value);
     main.problem.cells = cells as i32;
     let iterations: i32 in Saturating = |float_operations|::I32::from_f64(steps.value);
@@ -22,21 +22,21 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.problem.spacing = spacing.value;
     main.problem.timestep = timestep.value;
     transition count.valid && count.integer && spacing.valid && timestep.valid && steps.valid && steps.integer && count.value == |float_operations|::F64::from_i32(main.problem.cells) && steps.value == |float_operations|::F64::from_i32(main.problem.steps) && main.problem.cells >= 8 && main.problem.cells <= 32 && main.problem.steps >= 0 && main.problem.steps <= 256 && spacing.value > 0.0 && timestep.value > 0.0 {
-        true -> block read(main, 0), false -> invalid(main)
+        true -> blocks? read(main, 0), false -> invalid(main)
     }
-    machine read(main: @mutable Main, row: i32) {
-        transition row >= 0 && row < main.problem.cells && row < 32 { true -> block cell(main, row), false -> block finish(main) }
+    machine read(main: @mutable Main, row: i32) blocks? {
+        transition row >= 0 && row < main.problem.cells && row < 32 { true -> blocks? cell(main, row), false -> blocks? finish(main) }
     }
-    machine cell(main: @mutable Main, row: i32) requires row >= 0 && row < 32 {
-        let potential: |input|::Number = block |input|::number(@mutable main.reader);
-        let real: |input|::Number = block |input|::number(@mutable main.reader);
-        let imaginary: |input|::Number = block |input|::number(@mutable main.reader);
+    machine cell(main: @mutable Main, row: i32) requires row >= 0 && row < 32 blocks? {
+        let potential: |input|::Number = blocks? |input|::number(@mutable main.reader);
+        let real: |input|::Number = blocks? |input|::number(@mutable main.reader);
+        let imaginary: |input|::Number = blocks? |input|::number(@mutable main.reader);
         main.problem.potential[row] = potential.value;
         main.problem.amplitude[row] = |complex|::Complex { real: real.value, imaginary: imaginary.value };
-        transition potential.valid && real.valid && imaginary.valid { true -> block read(main, row + 1), false -> invalid(main) }
+        transition potential.valid && real.valid && imaginary.valid { true -> blocks? read(main, row + 1), false -> invalid(main) }
     }
-    machine finish(main: @mutable Main) {
-        let complete: bool = block |input|::ended(@mutable main.reader);
+    machine finish(main: @mutable Main) blocks? {
+        let complete: bool = blocks? |input|::ended(@mutable main.reader);
         let norm: f64 = probability_norm(@main.problem);
         transition complete && norm > 0.0 { true -> conditioning(main, 0, norm), false -> invalid(main) }
     }
@@ -120,5 +120,5 @@ machine absolute(value: f64) -> f64 { transition value < 0.0 { true -> (0.0 - va
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

@@ -10,11 +10,11 @@ domain Ticket::Labelled = Ticket::Issued & Ticket::Label;
 machine issue() -> Ticket in Ticket::Labelled { Ticket { number: 17 } }
 machine observe(ticket: @Ticket in Ticket::Observed) -> u64 { ticket.number }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -22,7 +22,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -31,12 +31,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedInspect {
     machine inspect(ticket: Ticket in Ticket::Labelled) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Inspect satisfies SelectedInspect {
     machine inspect(ticket: Ticket in Ticket::Labelled) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         observe((@ticket) as @Ticket in Ticket::Observed)
@@ -45,7 +45,7 @@ X86Inspect satisfies SelectedInspect {
 
 ArmInspect satisfies SelectedInspect {
     machine inspect(ticket: Ticket in Ticket::Labelled) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         observe((@ticket) as @Ticket in Ticket::Observed)
@@ -53,17 +53,17 @@ ArmInspect satisfies SelectedInspect {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: u64 = SelectedInspect::inspect(issue());
     transition observed == 17 { true -> done(), _ -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

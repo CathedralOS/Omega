@@ -922,15 +922,15 @@ mod reuse_tests {
     fn inference_passes_preserve_reusable_analyses_through_crash_narrowing_into_verdict() {
         let source = r"
             public data Pair { first: u8; second: u8; }
-            machine read_pair(p: @Pair) -> u8 crashes none { p.first }
-            machine bump(x: u8) -> u8 crashes none { x + 1u8 }
+            machine read_pair(p: @Pair) -> u8 { p.first }
+            machine bump(x: u8) -> u8 { x + 1u8 }
             machine fail() -> u8 { crash Trap; }
             machine guarded(p: @Pair, x: u8) -> u8 {
                 transition x == 0u8 {
                     true -> fail(),
                     false -> proceed(p, x)
                 }
-                machine proceed(p: @Pair, x: u8) -> u8 crashes none {
+                machine proceed(p: @Pair, x: u8) -> u8 {
                     let value: u8 = read_pair(p);
                     let next: u8 = bump(x);
                     transition next > 1u8 {
@@ -941,7 +941,6 @@ mod reuse_tests {
             }
             public machine entry(p: @Pair, x: u8) -> u8
             requires x >= 1u8 && x <= 10u8
-            crashes none
             {
                 guarded(p, x)
             }

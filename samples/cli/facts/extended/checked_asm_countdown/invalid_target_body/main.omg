@@ -1,7 +1,7 @@
 // Expected exit: 0.
 // The checked seed-2 mov/sub/jnz CFG falls through with eax == 0 and stores output == 0.
 boundary trait Countdown {
-    machine run(seed: u32) -> u32 reaches none requires seed == 2 ensures result == 0 crashes none;
+    machine run(seed: u32) -> u32 reaches none requires seed == 2 ensures result == 0;
 }
 
 X86Countdown satisfies Countdown {
@@ -44,11 +44,11 @@ ArmCountdown satisfies Countdown {
 }
 
 boundary trait ForwardCountdown {
-    machine run(seed: u32, expected_tag: u32) -> u32 reaches Countdown crashes Trap requires seed == 2 ensures result == 0;
+    machine run(seed: u32, expected_tag: u32) -> u32 reaches Countdown crashes? Trap requires seed == 2 ensures result == 0;
 }
 
 X86ForwardCountdown satisfies ForwardCountdown {
-    machine run(seed: u32, expected_tag: u32) -> u32 reaches Countdown crashes Trap requires seed == 2 ensures result == 0 {
+    machine run(seed: u32, expected_tag: u32) -> u32 reaches Countdown crashes? Trap requires seed == 2 ensures result == 0 {
         transition expected_tag == 17 { true -> selected(seed), false -> wrong_body() }
         machine selected(value: u32) -> u32 requires value == 2 ensures result == 0 { Countdown::run(value) }
         machine wrong_body() -> u32 { crash Trap; }
@@ -56,7 +56,7 @@ X86ForwardCountdown satisfies ForwardCountdown {
 }
 
 ArmForwardCountdown satisfies ForwardCountdown {
-    machine run(seed: u32, expected_tag: u32) -> u32 reaches Countdown crashes Trap requires seed == 2 ensures result == 0 {
+    machine run(seed: u32, expected_tag: u32) -> u32 reaches Countdown crashes? Trap requires seed == 2 ensures result == 0 {
         transition expected_tag == 29 { true -> selected(seed), false -> wrong_body() }
         machine selected(value: u32) -> u32 requires value == 2 ensures result == 0 { Countdown::run(value) }
         machine wrong_body() -> u32 { crash Trap; }
@@ -64,14 +64,14 @@ ArmForwardCountdown satisfies ForwardCountdown {
 }
 
 machine finished() {}
-machine failed() crashes Trap { crash Trap; }
-machine observe_zero(value: u32) crashes Trap requires value == 0 {
+machine failed() crashes? Trap { crash Trap; }
+machine observe_zero(value: u32) crashes? Trap requires value == 0 {
     transition value == 0 { true -> finished(), false -> failed() }
 }
-machine journey(expected_tag: u32) crashes Trap {
+machine journey(expected_tag: u32) crashes? Trap {
     let value: u32 = ForwardCountdown::run(2, expected_tag);
     observe_zero(value);
 }
 
-machine x86_entry() crashes Trap { journey(17); }
-machine arm_entry() crashes Trap { journey(29); }
+machine x86_entry() crashes? Trap { journey(17); }
+machine arm_entry() crashes? Trap { journey(29); }

@@ -33,7 +33,7 @@ requires carrier.value >= 100u64 && carrier.value <= 100u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let carrier: Carrier = Carrier { token: Token { empty: [] }, value: 100u64 };
     let exit_code: u64 = exercise(carrier);
     transition exit_code == 0 {

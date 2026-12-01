@@ -2,7 +2,7 @@
 // Place: field.
 // Expected exit: 0.
 data Holder<'owner> { slot: @'owner mutable i64; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: i64 = 17;
     let original: @mutable i64 = @mutable backing;
     let mutable holder: Holder = Holder { slot: original };

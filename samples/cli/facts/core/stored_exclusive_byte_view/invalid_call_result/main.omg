@@ -7,7 +7,7 @@ ensures result[0].length == windows[0].length
     windows
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[0..0]];
     let selected: [@mutable [u8]; 1] = relay(windows);

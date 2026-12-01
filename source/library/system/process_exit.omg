@@ -11,8 +11,7 @@ use {omega}/language/core/process_exit_native.omg as exit_primitive;
 public NativeProcessExit satisfies |process_exit|::ProcessExit {
     machine exit_process(return_code: i32) -> |never|::Never
     reaches |process_exit|::ProcessExit
-    crashes none
-    terminates {
+ {
         |exit_primitive|::ProcessExitPrimitive(return_code);
     }
 }

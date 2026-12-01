@@ -19,7 +19,7 @@ machine evaluate() -> i32 {
     subtract_match_join(90, 25, true)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i32 = evaluate();
     transition res == 30 {
         true -> done(),

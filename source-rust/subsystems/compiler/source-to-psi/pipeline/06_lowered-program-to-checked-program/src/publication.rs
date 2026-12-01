@@ -436,7 +436,7 @@ mod tests {
     fn elaboration(
         publication: terminal_codec::TerminalPublication,
     ) -> crate::lowering::Elaboration {
-        elaboration_with(publication, "machine entry() crashes none {}")
+        elaboration_with(publication, "machine entry() {}")
     }
 
     fn elaboration_with(
@@ -518,7 +518,7 @@ mod tests {
 
     #[test]
     fn a_suspending_call_keeps_the_normal_successor_for_owned_and_copied_arguments() {
-        let source = "data Ticket MARK { code: i32; } machine entry() suspends { suspend pause(Ticket { code: 3 }); } machine pause(ticket: Ticket) suspends {}";
+        let source = "data Ticket MARK { code: i32; } machine entry() suspends? { suspends? pause(Ticket { code: 3 }); } machine pause(ticket: Ticket) suspends? {}";
         for marker in ["", "[copy]"] {
             let source = source.replace("MARK", marker);
             let stated = elaboration_with(terminal_codec::TerminalPublication::Invocation, &source);

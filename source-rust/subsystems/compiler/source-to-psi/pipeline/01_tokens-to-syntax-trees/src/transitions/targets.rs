@@ -25,15 +25,19 @@ pub(crate) fn parse_transition_block_target_with_bindings<'tokens, 'source>(
     // whether a static path is a terminal machine target.
     // Keep the original parse mode for prefixes and classify
     // only the complete call afterwards.
-    let acknowledged = input.at_contextual("suspend") || input.at_contextual("block");
+    let acknowledged = input.at_contextual("suspends") || input.at_contextual("blocks");
     let mut acknowledged_path = input;
-    if acknowledged_path.at_contextual("suspend") {
-        acknowledged_path = acknowledged_path.take_contextual("suspend")?;
+    if acknowledged_path.at_contextual("suspends") {
+        let after = acknowledged_path.take_contextual("suspends")?;
+        (_, acknowledged_path) = crate::contracts::effects::operational_modality(after)?;
     }
-    if acknowledged_path.at_contextual("block") {
-        acknowledged_path = acknowledged_path.take_contextual("block")?;
+    if acknowledged_path.at_contextual("blocks") {
+        let after = acknowledged_path.take_contextual("blocks")?;
+        (_, acknowledged_path) = crate::contracts::effects::operational_modality(after)?;
     }
-    let acknowledged_target = acknowledged && acknowledged_path.at_name_like();
+    let acknowledged_target = acknowledged
+        && (acknowledged_path.at_name_like()
+            || acknowledged_path.at_punctuation(tokens::PunctuationKind::Pipe));
     let target_shaped = !has_unary_expression_prefix(input)?
         && !input.at_keyword(KeywordKind::True)
         && !input.at_keyword(KeywordKind::False)

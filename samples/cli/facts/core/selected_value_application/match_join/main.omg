@@ -20,7 +20,7 @@ boundary trait SelectedValue {
     ) -> Selection<Cell>
     reaches none
     requires Index <= 10
-    ensures result.right == Index crashes none;
+    ensures result.right == Index;
 }
 SelectionAdapter satisfies SelectedValue {
     machine selected<Index: u32, Implementation satisfies Choose<Cell>>(
@@ -30,7 +30,7 @@ SelectionAdapter satisfies SelectedValue {
     ensures result.right == Index
     { Implementation::choose::<7u32, Index>(first, second) }
 }
-machine exercise(choice: bool) reaches SelectedValue crashes Trap {
+machine exercise(choice: bool) reaches SelectedValue crashes? Trap {
     let incoming: u32 = 9;
     let copy: u32 = incoming;
     let joined: JoinedIndex = match choice {
@@ -48,4 +48,4 @@ machine exercise(choice: bool) reaches SelectedValue crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() reaches SelectedValue crashes Trap { exercise(true); exercise(false); }
+machine main() reaches SelectedValue crashes? Trap { exercise(true); exercise(false); }

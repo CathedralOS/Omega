@@ -127,6 +127,7 @@ define_punctuation! {
     b']' => [("]", RightBracket)],
     b')' => [(")", RightParen)],
     b';' => [(";", Semicolon)],
+    b'?' => [("?", Question)],
     b'~' => [("~", Tilde)],
 }
 

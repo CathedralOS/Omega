@@ -48,7 +48,7 @@ data Main {
     hits: i32 in Wrapping;
 }
 
-machine exercise(main: @mutable Main) crashes Trap {
+machine exercise(main: @mutable Main) crashes? Trap {
     main.hits = 0i32 as +Wrapping;
     arm(@mutable main.timer, 4);
     let remaining: u32 in Wrapping = tick(@mutable main.timer);
@@ -61,7 +61,7 @@ machine exercise(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     exercise(@mutable entry_storage);
 }

@@ -18,7 +18,7 @@ machine fill_true(slot: @mutable Value<bool>) {
 machine fill_false(slot: @mutable Value<bool>) {
     $slot = Value::Boolean { value: false };
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable formed: Value<bool> = Value::Boolean { value: false };
     let mutable other: Value<bool> = Value::Boolean { value: true };
     fill_true(@mutable formed);

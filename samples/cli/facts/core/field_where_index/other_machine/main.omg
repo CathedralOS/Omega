@@ -27,7 +27,7 @@ machine read_index(main: @Main) -> i32 in Wrapping {
     consumed(main, produced(main))
 }
 
-machine check_index(main: @mutable Main) crashes Trap {
+machine check_index(main: @mutable Main) crashes? Trap {
     main.arr = [10 as +Wrapping, 20 as +Wrapping, 30 as +Wrapping, 40 as +Wrapping, 50 as +Wrapping];
     main.k = 2;
     let first: i32 in Wrapping = read_index(main);
@@ -47,7 +47,7 @@ machine check_index(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     check_index(@mutable entry_storage);
 }

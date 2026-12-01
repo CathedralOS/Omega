@@ -14,9 +14,9 @@ machine probe(select: bool) -> Note {
         Note { value: result, tag: tag }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Note = probe(true);
     let second: Note = probe(false);
     transition first.value == 7 && first.tag == 11 && second.value == 231 && second.tag == 13 { true -> done(), false -> bad() }
-    machine done() {} machine bad() crashes Trap { crash Trap; }
+    machine done() {} machine bad() crashes? Trap { crash Trap; }
 }

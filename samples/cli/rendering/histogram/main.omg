@@ -49,51 +49,51 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.k = 0;
 
     transition {
-        _ -> block tally_loop(main)
+        _ -> blocks? tally_loop(main)
     }
 
     // Walk the samples; the loop counter `k` is bounded by the array length.
-    machine tally_loop(main: @mutable Main) {
+    machine tally_loop(main: @mutable Main) blocks? {
         transition main.k < 8 {
-            true -> block load_sample(main),
-            _ -> block done(main)
+            true -> blocks? load_sample(main),
+            _ -> blocks? done(main)
         }
     }
 
-    machine load_sample(main: @mutable Main) {
+    machine load_sample(main: @mutable Main) blocks? {
         main.v = main.samples[main.k];
         transition {
-            _ -> block bounded_tally(main)
+            _ -> blocks? bounded_tally(main)
         }
     }
 
     // Admit the histogram index only where it is provably in range.
-    machine bounded_tally(main: @mutable Main) {
+    machine bounded_tally(main: @mutable Main) blocks? {
         transition main.v < 4 {
-            true -> block bump(main),
-            _ -> block advance(main)
+            true -> blocks? bump(main),
+            _ -> blocks? advance(main)
         }
     }
 
-    machine bump(main: @mutable Main) {
+    machine bump(main: @mutable Main) blocks? {
         main.histogram[main.v] = main.histogram[main.v] + 1;
         transition {
-            _ -> block advance(main)
+            _ -> blocks? advance(main)
         }
     }
 
-    machine advance(main: @mutable Main) {
+    machine advance(main: @mutable Main) blocks? {
         main.k = main.k + 1;
         transition {
-            _ -> block tally_loop(main)
+            _ -> blocks? tally_loop(main)
         }
     }
 
-    machine done(main: @mutable Main) {
+    machine done(main: @mutable Main) blocks? {
         main.result = main.histogram[2];
         |console|::Console::write_line("result: the count for category 2, 4 for this dataset (the exit code)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(main.result as i32);
     }
 }
@@ -101,5 +101,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

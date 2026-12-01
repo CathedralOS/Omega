@@ -27,58 +27,58 @@ public const POSIX_EHOSTUNREACH: i32 = 113;
 public boundary trait PosixNetworkHost {
     machine socket_open(domain: i32, sock_type: i32, protocol: i32) -> i32
     reaches |authority|::Network
-    crashes none;
+;
 
     machine connect_raw(fd: i32, sockaddr: @[u8]) -> i32
     reaches |authority|::NetworkInitiateContact
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine bind_raw(fd: i32, sockaddr: @[u8]) -> i32
     reaches |authority|::Network
-    crashes none;
+;
 
     machine listen_raw(fd: i32, backlog: i32) -> i32
     reaches |authority|::NetworkServe
-    crashes none;
+;
 
     machine accept_raw(fd: i32, peer_out: @mutable [u8]) -> i32
     reaches |authority|::NetworkServe
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine send_raw(fd: i32, bytes: @[u8], flags: i32) -> i64
     reaches |authority|::NetworkSend
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine recv_raw(fd: i32, buffer: @mutable [u8], count: u64, flags: i32) -> i64
     reaches |authority|::NetworkReceive
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine sendto_raw(fd: i32, bytes: @[u8], flags: i32, dest_addr: @[u8]) -> i64
     reaches |authority|::NetworkInitiateContact + |authority|::NetworkSend
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine recvfrom_raw(fd: i32, buffer: @mutable [u8], count: u64, flags: i32, src_addr_out: @mutable [u8]) -> i64
     reaches |authority|::NetworkReceive
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine getaddrinfo_raw(node: @[u8], service: @[u8], family: i32, out_addr: @mutable [u8]) -> i32
     reaches |authority|::NetworkResolveName
-    blocks
-    crashes none;
+    blocks?
+;
 
     machine shutdown_raw(fd: i32, how: i32) -> i32
     reaches none
-    crashes none;
+;
 
     machine close_raw(fd: i32) -> i32
     reaches none
-    crashes none;
+;
 }
 
 public machine posix_errno_to_kind(neg_errno: i32) -> |net|::NetworkErrorKind {

@@ -5,7 +5,7 @@ use {omega}/language/core/layout.omg;
 data Cells { selected: AtomicU32; untouched: AtomicU32; }
 
 boundary trait SelectedAttempt {
-    machine attempt(cells: @Cells, expected: u32) -> |layout|::AtomicTryExchangeOnceOutcome<u32> reaches none crashes none;
+    machine attempt(cells: @Cells, expected: u32) -> |layout|::AtomicTryExchangeOnceOutcome<u32> reaches none;
 }
 
 SingleAttempt satisfies SelectedAttempt {
@@ -37,7 +37,7 @@ machine mismatch(cells: @Cells) -> bool {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cells: Cells;
     transition probe(@cells) && mismatch(@cells) { true -> done(), _ -> bad() }
     machine done() {}

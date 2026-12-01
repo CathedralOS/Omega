@@ -6,12 +6,12 @@ use super::{AWAIT_CHANGE, execute_unit, reject_deadlock};
 fn suspending_call(body: &str) -> String {
     format!(
         "{AWAIT_CHANGE}
-        machine reset(signal: @Signal) suspends {{ signal.word.store(1, Publish); }}
-        machine change(signal: @Signal) suspends {{ {body} }}
-        machine build_entry() suspends {{
+        machine reset(signal: @Signal) suspends? {{ signal.word.store(1, Publish); }}
+        machine change(signal: @Signal) suspends? {{ {body} }}
+        machine build_entry() suspends? {{
             let mutable signal: Signal;
             signal.word.store(1, Publish);
-            suspend change(@signal);
+            suspends? change(@signal);
             await_change(@signal);
         }}"
     )

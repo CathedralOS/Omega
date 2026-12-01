@@ -6,5 +6,4 @@ use {omega}/language/core/process_exit.omg;
 public boundary machine ProcessExitPrimitive(return_code: i32) -> |never|::Never
     satisfies |process_exit|::ProcessExit::exit_process
     reaches |process_exit|::ProcessExit
-    crashes none
-    terminates;
+;

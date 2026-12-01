@@ -1,11 +1,9 @@
 public trait ElementStep<Element> {
     machine apply(element: @mutable Element)
-    crashes none
-    terminates;
+;
 }
 
 public machine for_each<Element, const Step: ElementStep<Element>::apply>(items: @mutable [Element])
-terminates
 terminates by items -> Slice::Length
 {
     transition items.length > 0 {

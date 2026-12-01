@@ -11,7 +11,7 @@ requires amount <= 320 - counter.total
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable interior: Counter = Counter { total: 30 };
     let mutable endpoint: Counter = Counter { total: 300 };
     let mutable unchanged: Counter = Counter { total: 320 };

@@ -29,8 +29,7 @@ fn alpha_service_defaults_are_returned_by_the_standard_library_build() {
     let standard = files
         .read_to_string(std::path::Path::new("build.omg"))
         .unwrap();
-    let exit =
-        "Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap);";
+    let exit = "Build::select_provider::<|process|::ProcessExit, |process_exit|::NativeProcessExit>(builder, alpha_bootstrap);";
     let console = "Build::select_provider::<|console|::Console, |console|::AlphaConsole>(builder, alpha_bootstrap);";
     assert_eq!(standard.matches(exit).count(), 1);
     assert_eq!(standard.matches(console).count(), 1);
@@ -405,15 +404,17 @@ fn configure_library() {
 fn an_unbound_conditional_import_refuses_before_the_build_can_write() {
     configure_library();
     let temporary = platform_custody::temporary_directory::TemporaryDirectory::create(
-        "build-conditional-import", false,
-    ).unwrap();
+        "build-conditional-import",
+        false,
+    )
+    .unwrap();
     let root = temporary.path();
     let entry = root.join("build.omg");
     std::fs::write(root.join("main.omg"), "machine main() {}").unwrap();
     let build = r#"use main.omg as app;
 use {scores}/value.omg as scores;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "fixed_wait" };
     let path: BuildPath = BuildOutput::resolve(@builder.output, "ran.txt");
     let writer: i32 = BuildOutput::create(@mutable builder.output, path, 0);
@@ -421,12 +422,12 @@ machine build(builder: @mutable BuildPlan) suspends {
     _ = BuildOutput::close(@mutable builder.output, writer);
     builder.tests.disabled = false;
     transition builder.tests.disabled {
-        true -> suspend later(builder),
+        true -> suspends? later(builder),
         _ -> done(builder)
     }
-    machine later(builder: @mutable BuildPlan) suspends {
+    machine later(builder: @mutable BuildPlan) suspends? {
         let request: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lib" }));
-        suspend Build::prepare_dependency(builder, request);
+        suspends? Build::prepare_dependency(builder, request);
         let value: i32 = |scores|::value();
     }
     machine done(builder: @mutable BuildPlan) {
@@ -447,7 +448,9 @@ machine build(builder: @mutable BuildPlan) suspends {
         },
         Default::default(),
         Default::default(),
-    ).err().expect("a Build with an unbound import must not reach interpretation")
+    )
+    .err()
+    .expect("a Build with an unbound import must not reach interpretation")
     .into_diagnostics();
     assert!(
         rows.iter().any(|row| {
@@ -523,7 +526,8 @@ fn an_artifact_only_build_requests_its_scoped_filesystem_once() {
         },
         Default::default(),
         Default::default(),
-    ).unwrap();
+    )
+    .unwrap();
     let requests = requests.lock().unwrap();
     let [request] = requests.as_slice() else {
         panic!("one activation asked for different filesystem consent: {requests:?}");
@@ -719,11 +723,17 @@ fn authored_queries_describe_the_deferred_product_before_build_returns() {
     .unwrap();
     let mut services = QueryServices::default();
     let returned = interpret(stage, &mut services).unwrap();
-    assert!(matches!(returned.returned().declaration(), Some(BuildDeclaration::Application(_))));
+    assert!(matches!(
+        returned.returned().declaration(),
+        Some(BuildDeclaration::Application(_))
+    ));
     // The authored Build asks a third, invalid entry query if either path is wrong.
     assert_eq!(
         services.0,
-        [TerminalBuildQueryOperation::Schema, TerminalBuildQueryOperation::Provider]
+        [
+            TerminalBuildQueryOperation::Schema,
+            TerminalBuildQueryOperation::Provider
+        ]
     );
 }
 
@@ -862,13 +872,13 @@ fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected()
         root.path().join("main.omg"),
         r#"
         use generated.omg;
-        public machine main() crashes Trap {
+        public machine main() crashes? Trap {
             transition |generated|::answer() == 17u32 {
                 true -> done(),
                 false -> wrong()
             }
             machine done() {}
-            machine wrong() crashes Trap { crash Trap; }
+            machine wrong() crashes? Trap { crash Trap; }
         }
     "#,
     )

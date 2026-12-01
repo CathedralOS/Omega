@@ -2,7 +2,7 @@
 // Expected exit: 0
 public const NAN_BITS: i32 = 0x7FC0_0000i32;
 machine maybe_ordered(value: f32) -> f32
-crashes Trap value == value
+crashes? Trap value == value
 {
     transition value == value { true -> bad(), false -> (value) }
     machine bad() -> f32 { crash Trap; }
@@ -14,7 +14,7 @@ requires value == NAN_BITS
     let observed: f32 = $view;
     maybe_ordered(observed)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: f32 = read_nan(NAN_BITS);
     transition observed != observed { true -> done(), _ -> bad() }
     machine done() {} machine bad() { crash Trap; }

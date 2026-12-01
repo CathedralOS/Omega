@@ -17,7 +17,7 @@ machine extract_flag<T>(v: Value<T>) -> T requires T == bool {
         Value::Boolean { value } -> value
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let number: Value<i32> = Value::Integer { value: 7 };
     let other_number: Value<i32> = Value::Integer { value: 9 };
     let flag: Value<bool> = Value::Boolean { value: true };

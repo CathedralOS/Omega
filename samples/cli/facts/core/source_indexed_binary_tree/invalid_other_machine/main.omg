@@ -48,7 +48,7 @@ ensures result <= 80
     Total
 }
 machine forward(total: u64) -> u64 requires total <= 80 ensures result <= 80 { total }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left_zero_a [erased]: Tree<0, 0> = Tree::Empty;
     let left_zero_b [erased]: Tree<0, 0> = Tree::Empty;
     let right_zero_a [erased]: Tree<0, 0> = Tree::Empty;

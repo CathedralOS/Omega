@@ -23,7 +23,7 @@ machine check_param(val: i8) -> i32
     verify_diff(val)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: i8 = 60;
     let rhs: i8 = 25;
     let diff: i8 = compute_diff(lhs, rhs);

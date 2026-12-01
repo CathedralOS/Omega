@@ -1,10 +1,10 @@
 use {service}/ground.omg;
 use {wire}/codec.omg;
 
-machine main() reaches |ground|::Input crashes none { forward(); }
+machine main() reaches |ground|::Input { forward(); }
 
 machine forward() { decode(); }
 
-machine decode() reaches |ground|::Input crashes none {
+machine decode() reaches |ground|::Input {
     _ = |codec|::u32_from_le_bytes(42, 0, 0, 0);
 }

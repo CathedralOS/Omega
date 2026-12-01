@@ -2,8 +2,8 @@
 // Reject: index 512 does not belong to the inner length 512.
 public data Packet [copy] { before: u64; empty: [[[u8; 0]; 512]; 512]; after: u64; }
 public boundary trait ZeroLeafProvider {
- machine make() -> Packet reaches none crashes none;
- machine shift(packet: Packet) -> Packet reaches none crashes none;
+ machine make() -> Packet reaches none;
+ machine shift(packet: Packet) -> Packet reaches none;
 }
 
 machine empty_row(row: @[u8; 0]) -> bool {
@@ -31,8 +31,8 @@ machine observe() -> bool reaches ZeroLeafProvider {
  let no: Selection = select(false);
  yes.branch && !no.branch && receive(yes.packet) && receive(no.packet)
 }
-machine main() reaches ZeroLeafProvider crashes Trap {
+machine main() reaches ZeroLeafProvider crashes? Trap {
  transition observe() { true -> done(), _ -> bad() }
  machine done() {}
- machine bad() crashes Trap { crash Trap; }
+ machine bad() crashes? Trap { crash Trap; }
 }

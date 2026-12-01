@@ -31,7 +31,7 @@ requires direct == true
     direct
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let flag: bool = false;
     let n: u64 in Wrapping = match flag { true -> 4u64 as +Wrapping, false -> 4u64 as +Wrapping };
     let total: u64 in Wrapping = use(n);

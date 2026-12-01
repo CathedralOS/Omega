@@ -22,18 +22,16 @@ public data RunResult {
 boundary trait Launcher {
     machine launch_program(path: @[u8], arguments: @[@[u8]]) -> RunResult
         reaches ProgramLaunch
-        blocks
-        crashes none
+        blocks?
         ensures !(result in RunResult::NotRun);
 }
 
 public machine launch_program(path: @[u8], arguments: @[@[u8]]) -> RunResult
     reaches ProgramLaunch
-    blocks
-    crashes none
+    blocks?
     ensures !(result in RunResult::NotRun)
 {
-    block Launcher::launch_program(path, arguments)
+    blocks? Launcher::launch_program(path, arguments)
 }
 ```
 
@@ -96,7 +94,7 @@ the host exit status represented as a `u32`, including nonzero statuses.
 Invalid argument encoding or an admitted launch that cannot start yields `StartFailed`. An
 observed abnormal termination yields `AbnormalExit`. Expiration of the
 launch deadline stops the launched process tree and yields `TimedOut`.
-`crashes none` describes the Omega call. A crashed child does not crash its
+The Omega call has no crash routes. A crashed child does not crash its
 caller. Cancellation of the Build follows ordinary activation interruption.
 
 The first case, `NotRun`, is the [ordinary zero value](../language/data_and_literals.md).

@@ -14,11 +14,11 @@ requires values.length == 2, first_index < values.length, second_index < values.
     $second = Cell { value: 53 };
 }
 machine selected(choice: bool) -> u64 ensures result == 0 { match choice { true -> 0u64, false -> 0u64 } }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable values: [Cell; 2] = [Cell { value: 1 }, Cell { value: 2 }];
     replace(@mutable values[..], selected(true), 1);
     replace(@mutable values[..], selected(false), 1);
     transition values[0].value == 17 && values[1].value == 53 { true -> done(), _ -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

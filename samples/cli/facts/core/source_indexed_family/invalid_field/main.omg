@@ -49,7 +49,7 @@ ensures result <= 80
     NextTotal
 }
 data Holder { total: u64; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let nil [erased]: Vector<0, 0> = Vector::Nil;
     let holder: Holder = Holder { total: open_total::<0, 0, 1, 7>(nil) };
     let remaining: u64 = 80u64 - holder.total;

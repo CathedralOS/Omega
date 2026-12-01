@@ -34,6 +34,8 @@ pub struct Machine {
     pub blocks_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub suspends: bool,
     pub blocks: bool,
+    pub suspend_modality: language_core::OperationalModality,
+    pub block_modality: language_core::OperationalModality,
     pub admitted_same_stack_bytes: u64,
     /// The header wrote `crashes none`, which publishes no row in
     /// `contracts`. `wiki/spec/language/effects.md`: an explicit
@@ -137,6 +139,8 @@ pub struct StateSignature {
     pub blocks_keyword_source_spans: Vec<source_text::SourceSpan>,
     pub suspends: bool,
     pub blocks: bool,
+    pub suspend_modality: language_core::OperationalModality,
+    pub block_modality: language_core::OperationalModality,
     pub admitted_same_stack_bytes: u64,
     pub contracts: HandleSpan<CapabilityContract>,
     pub default_body: Option<MachineBody>,

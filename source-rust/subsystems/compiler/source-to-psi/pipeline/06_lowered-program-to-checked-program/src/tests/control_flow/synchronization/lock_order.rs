@@ -262,20 +262,20 @@ data Lock { word: AtomicU32; }
 data Pair { first: Lock; second: Lock; }
 data PairRef<'s> { pair: @'s Pair; }
 
-machine acquire(lock: @Lock) reaches none crashes none {
+machine acquire(lock: @Lock) reaches none {
     let previous: u32 = lock.word.swap(1, ReceivePublish);
     transition previous == 1 {
         true -> acquire(lock),
         _ -> done()
     }
-    machine done() reaches none crashes none {}
+    machine done() reaches none {}
 }
 
-machine release(lock: @Lock) reaches none crashes none {
+machine release(lock: @Lock) reaches none {
     lock.word.store(0, Publish);
 }
 
-machine worker_ab<'s>(arg: PairRef<'s>) -> u8 reaches none crashes none {
+machine worker_ab<'s>(arg: PairRef<'s>) -> u8 reaches none {
     acquire(@arg.pair.first);
     acquire(@arg.pair.second);
     release(@arg.pair.second);
@@ -283,7 +283,7 @@ machine worker_ab<'s>(arg: PairRef<'s>) -> u8 reaches none crashes none {
     0u8
 }
 
-machine worker_ba<'s>(arg: PairRef<'s>) -> u8 reaches none crashes none {
+machine worker_ba<'s>(arg: PairRef<'s>) -> u8 reaches none {
     acquire(@arg.pair.second);
     acquire(@arg.pair.first);
     release(@arg.pair.first);
@@ -291,14 +291,14 @@ machine worker_ba<'s>(arg: PairRef<'s>) -> u8 reaches none crashes none {
     0u8
 }
 
-machine fail() -> |never|::Never reaches none crashes Trap { crash Trap; }
+machine fail() -> |never|::Never reaches none crashes? Trap { crash Trap; }
 
 machine run_pair<'s>(pair: @'s Pair, stack_a: @'s mutable [u8], stack_b: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let input_a: PairRef<'s> = PairRef { pair: pair };
     let a_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move input_a, stack_a) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -307,7 +307,7 @@ blocks crashes Abort crashes Trap {
     let input_b: PairRef<'s> = PairRef { pair: pair };
     let b_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, SECOND_WORKER, |task|::ActivationStorage::Fixed>(move input_b, stack_b) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, SECOND_WORKER>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, SECOND_WORKER>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -316,11 +316,11 @@ blocks crashes Abort crashes Trap {
     a_res +% b_res
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable pair: Pair;
     let mutable stack_a: [u8; 65536];
     let mutable stack_b: [u8; 65536];
-    let _: u8 = block run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
 }
 "#;
 
@@ -622,7 +622,7 @@ machine publish_signal(sig: @Signal) {
     sig.ready.store(1, Publish);
 }
 
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine wait_b_then_pub_a<'s>(input: PairRef<'s>) -> u8 {
     await_signal(@input.pair.b);
@@ -643,11 +643,11 @@ machine wait_a_then_pub_b<'s>(input: PairRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(pair: @'s Pair, stack_a: @'s mutable [u8], stack_b: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let input_a: PairRef<'s> = PairRef { pair: pair };
     let a_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, FIRST_WORKER, |task|::ActivationStorage::Fixed>(move input_a, stack_a) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, FIRST_WORKER>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, FIRST_WORKER>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -656,7 +656,7 @@ blocks crashes Abort crashes Trap {
     let input_b: PairRef<'s> = PairRef { pair: pair };
     let b_res: u8 = match |activation|::prepare::<PairRef<'s>, u8, wait_a_then_pub_b, |task|::ActivationStorage::Fixed>(move input_b, stack_b) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, wait_a_then_pub_b>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, wait_a_then_pub_b>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -665,13 +665,13 @@ blocks crashes Abort crashes Trap {
     a_res +% b_res
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable pair: Pair;
     pair.a.ready.store(0, Publish);
     pair.b.ready.store(INITIAL_B, Publish);
     let mutable stack_a: [u8; 65536];
     let mutable stack_b: [u8; 65536];
-    let _: u8 = block run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@pair, @mutable stack_a[0u64..65536u64], @mutable stack_b[0u64..65536u64]);
 }
 "#;
 
@@ -934,18 +934,18 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine w1<'s>(input: TrioRef<'s>) -> u8 { await_signal(@input.trio.b); publish_signal(@input.trio.a); 1 }
 machine w2<'s>(input: TrioRef<'s>) -> u8 { await_signal(@input.trio.c); publish_signal(@input.trio.b); 2 }
 machine w3<'s>(input: TrioRef<'s>) -> u8 { await_signal(@input.trio.a); publish_signal(@input.trio.c); 3 }
 
 machine run_trio<'s>(trio: @'s Trio, s1: @'s mutable [u8], s2: @'s mutable [u8], s3: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: TrioRef<'s> = TrioRef { trio: trio };
     let r1: u8 = match |activation|::prepare::<TrioRef<'s>, u8, w1, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<TrioRef<'s>, u8, w1>(move owner) {
+            match blocks? |activation|::step_fixed::<TrioRef<'s>, u8, w1>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -954,7 +954,7 @@ blocks crashes Abort crashes Trap {
     let i2: TrioRef<'s> = TrioRef { trio: trio };
     let r2: u8 = match |activation|::prepare::<TrioRef<'s>, u8, w2, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<TrioRef<'s>, u8, w2>(move owner) {
+            match blocks? |activation|::step_fixed::<TrioRef<'s>, u8, w2>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -963,7 +963,7 @@ blocks crashes Abort crashes Trap {
     let i3: TrioRef<'s> = TrioRef { trio: trio };
     let r3: u8 = match |activation|::prepare::<TrioRef<'s>, u8, w3, |task|::ActivationStorage::Fixed>(move i3, s3) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<TrioRef<'s>, u8, w3>(move owner) {
+            match blocks? |activation|::step_fixed::<TrioRef<'s>, u8, w3>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -972,7 +972,7 @@ blocks crashes Abort crashes Trap {
     r1 +% r2 +% r3
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable trio: Trio;
     trio.a.ready.store(0, Publish);
     trio.b.ready.store(0, Publish);
@@ -980,7 +980,7 @@ machine build_entry() blocks crashes Abort crashes Trap {
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
     let mutable s3: [u8; 65536];
-    let _: u8 = block run_trio(@trio, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
+    let _: u8 = blocks? run_trio(@trio, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
 }
 "#;
     macro_rules! core {
@@ -1214,7 +1214,7 @@ machine acquire(lock: @Lock) {
     machine done() {}
 }
 machine release(lock: @Lock) { lock.word.store(0, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine phil1<'s>(r: TableRef<'s>) -> u8 {
     acquire(@r.table.a); acquire(@r.table.b); release(@r.table.b); release(@r.table.a); 1
@@ -1230,11 +1230,11 @@ machine phil3_ordered<'s>(r: TableRef<'s>) -> u8 {
 }
 
 machine run_dining<'s>(t: @'s Table, s1: @'s mutable [u8], s2: @'s mutable [u8], s3: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: TableRef<'s> = TableRef { table: t };
     let r1: u8 = match |activation|::prepare::<TableRef<'s>, u8, phil1, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<TableRef<'s>, u8, phil1>(move owner) {
+            match blocks? |activation|::step_fixed::<TableRef<'s>, u8, phil1>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1243,7 +1243,7 @@ blocks crashes Abort crashes Trap {
     let i2: TableRef<'s> = TableRef { table: t };
     let r2: u8 = match |activation|::prepare::<TableRef<'s>, u8, phil2, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<TableRef<'s>, u8, phil2>(move owner) {
+            match blocks? |activation|::step_fixed::<TableRef<'s>, u8, phil2>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1252,7 +1252,7 @@ blocks crashes Abort crashes Trap {
     let i3: TableRef<'s> = TableRef { table: t };
     let r3: u8 = match |activation|::prepare::<TableRef<'s>, u8, THIRD_PHIL, |task|::ActivationStorage::Fixed>(move i3, s3) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<TableRef<'s>, u8, THIRD_PHIL>(move owner) {
+            match blocks? |activation|::step_fixed::<TableRef<'s>, u8, THIRD_PHIL>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1261,7 +1261,7 @@ blocks crashes Abort crashes Trap {
     r1 +% r2 +% r3
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable t: Table;
     t.a.word.store(0, Publish);
     t.b.word.store(0, Publish);
@@ -1269,7 +1269,7 @@ machine build_entry() blocks crashes Abort crashes Trap {
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
     let mutable s3: [u8; 65536];
-    let _: u8 = block run_dining(@t, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
+    let _: u8 = blocks? run_dining(@t, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
 }
 "#;
     let v12_neg = judge_build_published(
@@ -1314,7 +1314,7 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine waiter_holding<'s>(r: SharedRef<'s>) -> u8 {
     acquire(@r.shared.lock);
@@ -1336,11 +1336,11 @@ machine notifier<'s>(r: SharedRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(sh: @'s Shared, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: SharedRef<'s> = SharedRef { shared: sh };
     let r1: u8 = match |activation|::prepare::<SharedRef<'s>, u8, FIRST_W, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, FIRST_W>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, FIRST_W>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1349,7 +1349,7 @@ blocks crashes Abort crashes Trap {
     let i2: SharedRef<'s> = SharedRef { shared: sh };
     let r2: u8 = match |activation|::prepare::<SharedRef<'s>, u8, SECOND_W, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, SECOND_W>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, SECOND_W>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1358,13 +1358,13 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable sh: Shared;
     sh.lock.word.store(0, Publish);
     sh.done.ready.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@sh, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@sh, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
     let v13_wn = judge_build_published(
@@ -1431,7 +1431,7 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine w1<'s>(r: ChainRef<'s>) -> u8 {
     acquire(@r.chain.lock);
@@ -1452,11 +1452,11 @@ machine w3<'s>(r: ChainRef<'s>) -> u8 {
 }
 
 machine run_chain<'s>(c: @'s Chain, s1: @'s mutable [u8], s2: @'s mutable [u8], s3: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: ChainRef<'s> = ChainRef { chain: c };
     let r1: u8 = match |activation|::prepare::<ChainRef<'s>, u8, w1, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<ChainRef<'s>, u8, w1>(move owner) {
+            match blocks? |activation|::step_fixed::<ChainRef<'s>, u8, w1>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1465,7 +1465,7 @@ blocks crashes Abort crashes Trap {
     let i2: ChainRef<'s> = ChainRef { chain: c };
     let r2: u8 = match |activation|::prepare::<ChainRef<'s>, u8, w2, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<ChainRef<'s>, u8, w2>(move owner) {
+            match blocks? |activation|::step_fixed::<ChainRef<'s>, u8, w2>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1474,7 +1474,7 @@ blocks crashes Abort crashes Trap {
     let i3: ChainRef<'s> = ChainRef { chain: c };
     let r3: u8 = match |activation|::prepare::<ChainRef<'s>, u8, w3, |task|::ActivationStorage::Fixed>(move i3, s3) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<ChainRef<'s>, u8, w3>(move owner) {
+            match blocks? |activation|::step_fixed::<ChainRef<'s>, u8, w3>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1483,7 +1483,7 @@ blocks crashes Abort crashes Trap {
     r1 +% r2 +% r3
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable c: Chain;
     c.lock.word.store(0, Publish);
     c.s1.ready.store(0, Publish);
@@ -1491,7 +1491,7 @@ machine build_entry() blocks crashes Abort crashes Trap {
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
     let mutable s3: [u8; 65536];
-    let _: u8 = block run_chain(@c, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
+    let _: u8 = blocks? run_chain(@c, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
 }
 "#;
     let v14 = judge_build_published(
@@ -1681,7 +1681,7 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine waiter<'s>(r: PairRef<'s>) -> u8 {
     await_signal(r.sig);
@@ -1696,11 +1696,11 @@ machine maybe_notifier<'s>(r: PairRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(sig: @'s Signal, cond: bool, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: PairRef<'s> = PairRef { sig: sig, cond: cond };
     let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, waiter>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, waiter>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1709,7 +1709,7 @@ blocks crashes Abort crashes Trap {
     let i2: PairRef<'s> = PairRef { sig: sig, cond: cond };
     let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, maybe_notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, maybe_notifier>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, maybe_notifier>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1718,12 +1718,12 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap {
     let mutable sig: Signal;
     sig.ready.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
 
@@ -1743,8 +1743,8 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
-machine maybe_crash(cond: bool) crashes Abort {
+machine fail() -> u8 crashes? Abort { crash Abort; }
+machine maybe_crash(cond: bool) crashes? Abort {
     match cond {
         true -> { crash Abort; },
         false -> {},
@@ -1755,18 +1755,18 @@ machine waiter<'s>(r: PairRef<'s>) -> u8 {
     await_signal(r.sig);
     1
 }
-machine crashing_notifier<'s>(r: PairRef<'s>) -> u8 crashes Abort {
+machine crashing_notifier<'s>(r: PairRef<'s>) -> u8 crashes? Abort {
     maybe_crash(r.cond);
     publish_signal(r.sig);
     2
 }
 
 machine run_pair<'s>(sig: @'s Signal, cond: bool, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: PairRef<'s> = PairRef { sig: sig, cond: cond };
     let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, waiter>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, waiter>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1775,7 +1775,7 @@ blocks crashes Abort crashes Trap {
     let i2: PairRef<'s> = PairRef { sig: sig, cond: cond };
     let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, crashing_notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, crashing_notifier>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, crashing_notifier>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1784,12 +1784,12 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap {
     let mutable sig: Signal;
     sig.ready.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
 
@@ -1821,7 +1821,7 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine maybe_release_waiter<'s>(r: SharedRef<'s>) -> u8 {
     acquire(@r.shared.lock);
@@ -1844,11 +1844,11 @@ machine notifier<'s>(r: SharedRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(sh: @'s Shared, cond: bool, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: SharedRef<'s> = SharedRef { shared: sh, cond: cond };
     let r1: u8 = match |activation|::prepare::<SharedRef<'s>, u8, maybe_release_waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, maybe_release_waiter>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, maybe_release_waiter>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1857,7 +1857,7 @@ blocks crashes Abort crashes Trap {
     let i2: SharedRef<'s> = SharedRef { shared: sh, cond: cond };
     let r2: u8 = match |activation|::prepare::<SharedRef<'s>, u8, notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, notifier>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, notifier>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -1866,13 +1866,13 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap {
     let mutable sh: Shared;
     sh.lock.word.store(0, Publish);
     sh.done.ready.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@sh, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@sh, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
 
@@ -2015,7 +2015,7 @@ machine await_signal(sig: @Signal) {
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
 machine reset_signal(sig: @Signal) { sig.ready.store(0, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine waiter<'s>(r: SigRef<'s>) -> u8 { await_signal(r.sig); 1 }
 machine flicker<'s>(r: SigRef<'s>) -> u8 {
@@ -2025,11 +2025,11 @@ machine flicker<'s>(r: SigRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(sig: @'s Signal, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: SigRef<'s> = SigRef { sig: sig };
     let r1: u8 = match |activation|::prepare::<SigRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
+            match blocks? |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2038,7 +2038,7 @@ blocks crashes Abort crashes Trap {
     let i2: SigRef<'s> = SigRef { sig: sig };
     let r2: u8 = match |activation|::prepare::<SigRef<'s>, u8, flicker, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SigRef<'s>, u8, flicker>(move owner) {
+            match blocks? |activation|::step_fixed::<SigRef<'s>, u8, flicker>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2047,12 +2047,12 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable sig: Signal;
     sig.ready.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@sig, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@sig, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
 
@@ -2102,7 +2102,7 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine guard_waiter<'s>(r: SharedRef<'s>) -> u8 {
     let { lock, done } = move r;
@@ -2120,11 +2120,11 @@ machine notifier<'s>(r: SharedRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(lock: @'s Lock, done: @'s Signal, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: SharedRef<'s> = SharedRef { lock: lock, done: done };
     let r1: u8 = match |activation|::prepare::<SharedRef<'s>, u8, guard_waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, guard_waiter>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, guard_waiter>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2133,7 +2133,7 @@ blocks crashes Abort crashes Trap {
     let i2: SharedRef<'s> = SharedRef { lock: lock, done: done };
     let r2: u8 = match |activation|::prepare::<SharedRef<'s>, u8, notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, notifier>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, notifier>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2142,14 +2142,14 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable lock: Lock;
     let mutable done: Signal;
     lock.word.store(0, Publish);
     done.ready.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@lock, @done, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@lock, @done, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
 
@@ -2162,44 +2162,44 @@ use {omega}/language/core/task.omg;
 data Lock { word: AtomicU32; }
 data Pair { first: Lock; second: Lock; }
 data PairRef<'s> { pair: @'s Pair; }
-data PairOp = machine(pair: @Pair) -> u8 reaches none crashes none;
+data PairOp = machine(pair: @Pair) -> u8 reaches none;
 
-machine acquire(lock: @Lock) reaches none crashes none {
+machine acquire(lock: @Lock) reaches none {
     let prev: u32 = lock.word.swap(1, ReceivePublish);
     transition prev == 1u32 {
         true -> acquire(lock),
         _ -> done()
     }
-    machine done() reaches none crashes none {}
+    machine done() reaches none {}
 }
-machine release(lock: @Lock) reaches none crashes none { lock.word.store(0, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine release(lock: @Lock) reaches none { lock.word.store(0, Publish); }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
-machine do_ba(pair: @Pair) -> u8 reaches none crashes none {
+machine do_ba(pair: @Pair) -> u8 reaches none {
     acquire(@pair.second);
     acquire(@pair.first);
     release(@pair.first);
     release(@pair.second);
     2
 }
-machine worker_ab<'s>(r: PairRef<'s>) -> u8 reaches none crashes none {
+machine worker_ab<'s>(r: PairRef<'s>) -> u8 reaches none {
     acquire(@r.pair.first);
     acquire(@r.pair.second);
     release(@r.pair.second);
     release(@r.pair.first);
     1
 }
-machine worker_ba_via_cb<'s>(r: PairRef<'s>) -> u8 reaches none crashes none {
+machine worker_ba_via_cb<'s>(r: PairRef<'s>) -> u8 reaches none {
     let cb: PairOp = do_ba;
     cb(r.pair)
 }
 
 machine run_pair<'s>(pair: @'s Pair, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: PairRef<'s> = PairRef { pair: pair };
     let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2208,7 +2208,7 @@ blocks crashes Abort crashes Trap {
     let i2: PairRef<'s> = PairRef { pair: pair };
     let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ba_via_cb, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ba_via_cb>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, worker_ba_via_cb>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2217,13 +2217,13 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable pair: Pair;
     pair.first.word.store(0, Publish);
     pair.second.word.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@pair, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@pair, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
 
@@ -2338,28 +2338,28 @@ use {omega}/language/core/task.omg;
 
 data Lock { word: AtomicU32; }
 data Pair { first: Lock; second: Lock; }
-data PairOp = machine(pair: @Pair) -> u8 reaches none crashes none;
+data PairOp = machine(pair: @Pair) -> u8 reaches none;
 data PairRef<'s> { pair: @'s Pair; op: PairOp; }
 
-machine acquire(lock: @Lock) reaches none crashes none {
+machine acquire(lock: @Lock) reaches none {
     let prev: u32 = lock.word.swap(1, ReceivePublish);
     transition prev == 1u32 {
         true -> acquire(lock),
         _ -> done()
     }
-    machine done() reaches none crashes none {}
+    machine done() reaches none {}
 }
-machine release(lock: @Lock) reaches none crashes none { lock.word.store(0, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine release(lock: @Lock) reaches none { lock.word.store(0, Publish); }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
-machine do_ab(pair: @Pair) -> u8 reaches none crashes none {
+machine do_ab(pair: @Pair) -> u8 reaches none {
     acquire(@pair.first);
     acquire(@pair.second);
     release(@pair.second);
     release(@pair.first);
     1
 }
-machine do_ba(pair: @Pair) -> u8 reaches none crashes none {
+machine do_ba(pair: @Pair) -> u8 reaches none {
     acquire(@pair.second);
     acquire(@pair.first);
     release(@pair.first);
@@ -2367,24 +2367,24 @@ machine do_ba(pair: @Pair) -> u8 reaches none crashes none {
     2
 }
 
-machine worker_ab<'s>(r: PairRef<'s>) -> u8 reaches none crashes none {
+machine worker_ab<'s>(r: PairRef<'s>) -> u8 reaches none {
     acquire(@r.pair.first);
     acquire(@r.pair.second);
     release(@r.pair.second);
     release(@r.pair.first);
     1
 }
-machine worker_opaque_cb<'s>(r: PairRef<'s>) -> u8 reaches none crashes none {
+machine worker_opaque_cb<'s>(r: PairRef<'s>) -> u8 reaches none {
     let cb: PairOp = r.op;
     cb(r.pair)
 }
 
 machine run_pair<'s>(pair: @'s Pair, op: PairOp, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: PairRef<'s> = PairRef { pair: pair, op: op };
     let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_ab, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, worker_ab>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2393,7 +2393,7 @@ blocks crashes Abort crashes Trap {
     let i2: PairRef<'s> = PairRef { pair: pair, op: op };
     let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, worker_opaque_cb, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, worker_opaque_cb>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, worker_opaque_cb>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2402,7 +2402,7 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap {
     let mutable pair: Pair;
     pair.first.word.store(0, Publish);
     pair.second.word.store(0, Publish);
@@ -2412,7 +2412,7 @@ machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
     };
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@pair, op, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@pair, op, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
     let v25 = judge_build_published(
@@ -2442,17 +2442,17 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine write_runtime(sig: @Signal, v: u32) { sig.ready.store(v, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine waiter<'s>(r: SigRef<'s>) -> u8 { await_signal(r.sig); 1 }
 machine writer<'s>(r: SigRef<'s>) -> u8 { write_runtime(r.sig, r.val); 2 }
 
 machine run_pair<'s>(sig: @'s Signal, val: u32, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: SigRef<'s> = SigRef { sig: sig, val: val };
     let r1: u8 = match |activation|::prepare::<SigRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
+            match blocks? |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2461,7 +2461,7 @@ blocks crashes Abort crashes Trap {
     let i2: SigRef<'s> = SigRef { sig: sig, val: val };
     let r2: u8 = match |activation|::prepare::<SigRef<'s>, u8, writer, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SigRef<'s>, u8, writer>(move owner) {
+            match blocks? |activation|::step_fixed::<SigRef<'s>, u8, writer>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2470,12 +2470,12 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry(val: u32) blocks crashes Abort crashes Trap {
+machine build_entry(val: u32) blocks? crashes? Abort crashes? Trap {
     let mutable sig: Signal;
     sig.ready.store(1, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@sig, val, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@sig, val, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
     let v26 = judge_build_published(
@@ -2576,7 +2576,7 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine branch_waiter<'s>(r: SharedRef<'s>) -> u8 {
     acquire(@r.shared.lock);
@@ -2597,11 +2597,11 @@ machine notifier<'s>(r: SharedRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(sh: @'s Shared, cond: bool, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: SharedRef<'s> = SharedRef { shared: sh, cond: cond };
     let r1: u8 = match |activation|::prepare::<SharedRef<'s>, u8, branch_waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, branch_waiter>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, branch_waiter>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2610,7 +2610,7 @@ blocks crashes Abort crashes Trap {
     let i2: SharedRef<'s> = SharedRef { shared: sh, cond: cond };
     let r2: u8 = match |activation|::prepare::<SharedRef<'s>, u8, notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SharedRef<'s>, u8, notifier>(move owner) {
+            match blocks? |activation|::step_fixed::<SharedRef<'s>, u8, notifier>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2619,13 +2619,13 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap {
     let mutable sh: Shared;
     sh.lock.word.store(0, Publish);
     sh.done.ready.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@sh, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@sh, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
     let v28 = judge_build_published(
@@ -2655,30 +2655,30 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine maybe_crash(cond: bool) crashes Abort {
+machine maybe_crash(cond: bool) crashes? Abort {
     match cond {
         true -> { crash Abort; },
         false -> {},
     };
 }
-machine helper_publish(sig: @Signal, cond: bool) crashes Abort {
+machine helper_publish(sig: @Signal, cond: bool) crashes? Abort {
     maybe_crash(cond);
     publish_signal(sig);
 }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine waiter<'s>(r: SigRef<'s>) -> u8 { await_signal(r.sig); 1 }
-machine notifier<'s>(r: SigRef<'s>) -> u8 crashes Abort {
+machine notifier<'s>(r: SigRef<'s>) -> u8 crashes? Abort {
     helper_publish(r.sig, r.cond);
     2
 }
 
 machine run_pair<'s>(sig: @'s Signal, cond: bool, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: SigRef<'s> = SigRef { sig: sig, cond: cond };
     let r1: u8 = match |activation|::prepare::<SigRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
+            match blocks? |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2687,7 +2687,7 @@ blocks crashes Abort crashes Trap {
     let i2: SigRef<'s> = SigRef { sig: sig, cond: cond };
     let r2: u8 = match |activation|::prepare::<SigRef<'s>, u8, notifier, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SigRef<'s>, u8, notifier>(move owner) {
+            match blocks? |activation|::step_fixed::<SigRef<'s>, u8, notifier>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2696,12 +2696,12 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap {
     let mutable sig: Signal;
     sig.ready.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
     let v29 = judge_build_published(
@@ -2731,7 +2731,7 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine reset_signal(sig: @Signal) { sig.ready.store(0, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine waiter<'s>(r: SigRef<'s>) -> u8 { await_signal(r.sig); 1 }
 machine maybe_reset<'s>(r: SigRef<'s>) -> u8 {
@@ -2743,11 +2743,11 @@ machine maybe_reset<'s>(r: SigRef<'s>) -> u8 {
 }
 
 machine run_pair<'s>(sig: @'s Signal, cond: bool, s1: @'s mutable [u8], s2: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: SigRef<'s> = SigRef { sig: sig, cond: cond };
     let r1: u8 = match |activation|::prepare::<SigRef<'s>, u8, waiter, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
+            match blocks? |activation|::step_fixed::<SigRef<'s>, u8, waiter>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2756,7 +2756,7 @@ blocks crashes Abort crashes Trap {
     let i2: SigRef<'s> = SigRef { sig: sig, cond: cond };
     let r2: u8 = match |activation|::prepare::<SigRef<'s>, u8, maybe_reset, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<SigRef<'s>, u8, maybe_reset>(move owner) {
+            match blocks? |activation|::step_fixed::<SigRef<'s>, u8, maybe_reset>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2765,12 +2765,12 @@ blocks crashes Abort crashes Trap {
     r1 +% r2
 }
 
-machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
+machine build_entry(cond: bool) blocks? crashes? Abort crashes? Trap {
     let mutable sig: Signal;
     sig.ready.store(1, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
-    let _: u8 = block run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
+    let _: u8 = blocks? run_pair(@sig, cond, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64]);
 }
 "#;
     let v30 = judge_build_published(
@@ -2787,18 +2787,18 @@ machine build_entry(cond: bool) blocks crashes Abort crashes Trap {
     // Attack 31: Single-worker self-deadlock (L < L) through a runtime callback.
     let attack_31 = r#"
 data Lock { word: AtomicU32; }
-data LockOp = machine(lock: @Lock) reaches none crashes none;
+data LockOp = machine(lock: @Lock) reaches none;
 
-machine acquire(lock: @Lock) reaches none crashes none {
+machine acquire(lock: @Lock) reaches none {
     let prev: u32 = lock.word.swap(1, ReceivePublish);
     transition prev == 1u32 {
         true -> acquire(lock),
         _ -> done()
     }
-    machine done() reaches none crashes none {}
+    machine done() reaches none {}
 }
-machine release(lock: @Lock) reaches none crashes none { lock.word.store(0, Publish); }
-machine build_entry() reaches none crashes none {
+machine release(lock: @Lock) reaches none { lock.word.store(0, Publish); }
+machine build_entry() reaches none {
     let mutable a: Lock;
     a.word.store(0, Publish);
     let cb: LockOp = acquire;
@@ -2835,18 +2835,18 @@ machine await_signal(sig: @Signal) {
     machine done() {}
 }
 machine publish_signal(sig: @Signal) { sig.ready.store(1, Publish); }
-machine fail() -> u8 crashes Abort { crash Abort; }
+machine fail() -> u8 crashes? Abort { crash Abort; }
 
 machine w1<'s>(r: PairRef<'s>) -> u8 { await_signal(@r.pair.s1); 1 }
 machine w2<'s>(r: PairRef<'s>) -> u8 { await_signal(@r.pair.s2); publish_signal(@r.pair.s1); 2 }
 machine w3<'s>(r: PairRef<'s>) -> u8 { await_signal(@r.pair.s1); publish_signal(@r.pair.s2); 3 }
 
 machine run_trio<'s>(p: @'s Pair, s1: @'s mutable [u8], s2: @'s mutable [u8], s3: @'s mutable [u8]) -> u8
-blocks crashes Abort crashes Trap {
+blocks? crashes? Abort crashes? Trap {
     let i1: PairRef<'s> = PairRef { pair: p };
     let r1: u8 = match |activation|::prepare::<PairRef<'s>, u8, w1, |task|::ActivationStorage::Fixed>(move i1, s1) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, w1>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, w1>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2855,7 +2855,7 @@ blocks crashes Abort crashes Trap {
     let i2: PairRef<'s> = PairRef { pair: p };
     let r2: u8 = match |activation|::prepare::<PairRef<'s>, u8, w2, |task|::ActivationStorage::Fixed>(move i2, s2) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, w2>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, w2>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2864,7 +2864,7 @@ blocks crashes Abort crashes Trap {
     let i3: PairRef<'s> = PairRef { pair: p };
     let r3: u8 = match |activation|::prepare::<PairRef<'s>, u8, w3, |task|::ActivationStorage::Fixed>(move i3, s3) {
         |activation|::ActivationPreparation::Ready { owner } ->
-            match block |activation|::step_fixed::<PairRef<'s>, u8, w3>(move owner) {
+            match blocks? |activation|::step_fixed::<PairRef<'s>, u8, w3>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> value,
                 |activation|::ActivationStep::Parked { owner as parked } -> fail(),
             },
@@ -2873,14 +2873,14 @@ blocks crashes Abort crashes Trap {
     r1 +% r2 +% r3
 }
 
-machine build_entry() blocks crashes Abort crashes Trap {
+machine build_entry() blocks? crashes? Abort crashes? Trap {
     let mutable p: Pair;
     p.s1.ready.store(0, Publish);
     p.s2.ready.store(0, Publish);
     let mutable s1: [u8; 65536];
     let mutable s2: [u8; 65536];
     let mutable s3: [u8; 65536];
-    let _: u8 = block run_trio(@p, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
+    let _: u8 = blocks? run_trio(@p, @mutable s1[0u64..65536u64], @mutable s2[0u64..65536u64], @mutable s3[0u64..65536u64]);
 }
 "#;
     let v32 = judge_build_published(

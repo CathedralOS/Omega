@@ -37,7 +37,7 @@ machine relay(n: u64 in Wrapping) -> bool {
     hold(direct)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition relay(4u64 as +Wrapping) {
         true -> done(),
         _ -> bad()

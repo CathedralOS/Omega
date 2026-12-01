@@ -21,16 +21,16 @@ a named machine selects the code.
 
 ```omega
 data Counter { value: u64; }
-data ClearCounter = machine(counter: @mutable Counter) reaches none crashes none terminates;
-data CounterValue = machine(counter: @Counter) -> u64 reaches none crashes none terminates;
+data ClearCounter = machine(counter: @mutable Counter) reaches none;
+data CounterValue = machine(counter: @Counter) -> u64 reaches none;
 
 data CounterOps {
     clear: ClearCounter;
     value: CounterValue;
 }
 
-machine clear(counter: @mutable Counter) terminates { counter.value = 0; }
-machine value(counter: @Counter) -> u64 terminates { counter.value }
+machine clear(counter: @mutable Counter) { counter.value = 0; }
+machine value(counter: @Counter) -> u64 { counter.value }
 
 let operations: CounterOps = CounterOps { clear: clear, value: value };
 let current: u64 = operations.value(@counter);
@@ -44,7 +44,7 @@ name.
 ```omega
 data ByteReader = machine(offset: u32) -> u8
     requires offset < 256
-    reaches none crashes none;
+    reaches none;
 
 machine open_reader(ready: bool, reader: ByteReader) -> ByteReader
 requires ready
@@ -56,19 +56,21 @@ requires ready
 A caller establishes `ready` when calling `open_reader` and establishes
 `offset < 256` when invoking the returned reader. Lifetime binders and ordinary
 `requires`, `ensures`, reach, invocation, suspension, blocking, crash, progress,
-resource and custody contracts retain their meanings. A runtime callable has
-fixed finite service and crash ceilings that its type must state. `reaches none`
-and `crashes none` mean empty, and a callable type that omits either clause is
-an [open callable contract](effects.md#open-callable-contracts). Declaring an
+resource and custody contracts retain their meanings. A runtime callable has a
+fixed finite service ceiling that its type must state. `reaches none` means
+empty, and a callable type that omits `reaches` is an
+[open callable contract](effects.md#open-callable-contracts). Declaring an
 alias for an open contract is valid. Expand the alias and check the position
 where it is used. A static selection may use an open contract. A runtime use
-requires finite reach and crash ceilings, including through another alias
-or a container. Other axes retain their existing omission rules.
+requires a finite reach ceiling, including through another alias
+or a container. Omitted `crashes`, `suspends`, `blocks`, and `terminates` take
+their uniform safe defaults everywhere (no crash routes, no suspension, no
+blocking, and guaranteed termination).
 
 For example, `data Predicate<T> = machine(value: T) -> bool;` names an open
 contract. `const Accept: Predicate<u8>` admits a statically selected machine
 and retains its effects when called. A runtime parameter `accept: Predicate<u8>`
-rejects because the contract leaves both ceilings open. Naming the signature
+rejects because the contract leaves its reach ceiling open. Naming the signature
 preserves its structural identity and all its obligations.
 
 In a callable-valued context, a named machine reference selects an exact closed

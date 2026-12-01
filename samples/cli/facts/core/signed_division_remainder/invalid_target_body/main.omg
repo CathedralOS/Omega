@@ -4,7 +4,7 @@
 
 boundary trait SelectedComputation {
     machine compute_target(dividend: i64, divisor: i64) -> u8 reaches none
-        requires dividend >= 0i64 && divisor == 5i64 crashes none;
+        requires dividend >= 0i64 && divisor == 5i64;
 }
 
 X86Computation satisfies SelectedComputation {
@@ -31,7 +31,7 @@ machine probe() -> u8 reaches SelectedComputation {
     SelectedComputation::compute_target(14i64, 5i64)
 }
 
-machine main() reaches SelectedComputation crashes Trap {
+machine main() reaches SelectedComputation crashes? Trap {
     transition probe() == 30 {
         true -> done(),
         _ -> bad()

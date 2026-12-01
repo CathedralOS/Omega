@@ -2,7 +2,7 @@
 // Expected exit: 0
 // Control: an entry f32 proved equal to 1.0 keeps value == value true, so maybe_ordered's Trap route stays uncovered.
 machine maybe_ordered(value: f32) -> f32
-crashes Trap value == value
+crashes? Trap value == value
 {
     transition value == value { true -> bad(), false -> (value) }
     machine bad() -> f32 { crash Trap; }
@@ -16,7 +16,7 @@ public machine read_nan() -> f32
         maybe_ordered(observed)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: f32 = read_nan();
     transition observed != observed { true -> done(), _ -> bad() }
     machine done() {} machine bad() { crash Trap; }

@@ -12,7 +12,7 @@ machine slack_after_join(flag: bool) -> u64 {
     alignment - 8u64
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let taken: u64 = slack_after_join(true);
     let fallback: u64 = slack_after_join(false);
     transition taken == 0u64 && fallback == 8u64 {

@@ -288,6 +288,8 @@ fn lower_parameter_contract(
             blocks_keyword_source_spans: &contract.blocks_keyword_source_spans,
             suspends: contract.suspends,
             blocks: contract.blocks,
+            suspend_modality: contract.suspend_modality,
+            block_modality: contract.block_modality,
             admitted_same_stack_bytes: contract.admitted_same_stack_bytes,
             contracts: contract.contracts,
             terminates_guarantee: contract.terminates_guarantee,

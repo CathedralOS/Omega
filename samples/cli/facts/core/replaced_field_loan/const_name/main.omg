@@ -21,7 +21,7 @@ machine exercise() -> bool {
     let written: bool = store(@mutable message.body, WRITE_VALUE);
     replaced && written && original.value == 17 && incoming.value == 41 && sibling.value == 7
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition exercise() { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

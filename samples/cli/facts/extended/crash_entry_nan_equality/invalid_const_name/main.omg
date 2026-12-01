@@ -3,7 +3,7 @@
 // Control: an entry f32 proved equal to 1.0 keeps value == value true, so maybe_ordered's Trap route stays uncovered.
 public const ONE_BITS: i32 = 1065353216;
 machine maybe_ordered(value: f32) -> f32
-crashes Trap value == value
+crashes? Trap value == value
 {
     transition value == value { true -> bad(), false -> (value) }
     machine bad() -> f32 { crash Trap; }
@@ -15,7 +15,7 @@ requires value == ONE_BITS
     let observed: f32 = $view;
     maybe_ordered(observed)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: f32 = read_nan(ONE_BITS);
     transition observed != observed { true -> done(), _ -> bad() }
     machine done() {} machine bad() { crash Trap; }

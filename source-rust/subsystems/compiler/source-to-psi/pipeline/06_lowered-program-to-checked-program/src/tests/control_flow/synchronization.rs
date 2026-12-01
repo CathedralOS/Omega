@@ -33,7 +33,7 @@ fn reject_deadlock(source: &str) {
 
 const AWAIT_CHANGE: &str = r#"
     data Signal { word: AtomicU32; }
-    machine await_change(signal: @Signal) {
+    machine await_change(signal: @Signal) terminates? {
         let observed: u32 = signal.word.load(Receive);
         transition observed == 1 {
             true -> await_change(signal),
@@ -46,7 +46,7 @@ const AWAIT_CHANGE: &str = r#"
 fn private_wait(initial: u32) -> String {
     format!(
         "{AWAIT_CHANGE}
-        machine build_entry() {{
+        machine build_entry() terminates? {{
             let mutable signal: Signal;
             signal.word.store({initial}, Publish);
             await_change(@signal);
@@ -432,8 +432,8 @@ fn wait_after_unresolved_provider(
 ) -> String {
     format!(
         "{AWAIT_CHANGE}
-        boundary trait Gate {{ machine receive({parameter}) reaches none crashes none {termination}; }}
-        machine build_entry() reaches Gate crashes none {{
+        boundary trait Gate {{ machine receive({parameter}) reaches none {termination}; }}
+        machine build_entry() reaches Gate {{
             let mutable signal: Signal;
             signal.word.store({value}, Publish);
             Gate::receive({argument});

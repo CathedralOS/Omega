@@ -130,8 +130,7 @@ use {omega}/language/core/float_operations.omg;
 // two-rounding FloatSemantics::multiply_then_add contract.
 machine wrong_multiply_then_add(left: f64, right: f64, addend: f64) -> f64
 reaches none
-crashes none
-terminates
+
 ensures
     |proof|::Identity::<|float_meaning|::FloatMeaning>(
         |float_operations|::Float::meaning64(result),

@@ -44,13 +44,13 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.line = "                        " as +Ascii;
     main.st = 1 as +Wrapping;
     main.n = 0 as +Wrapping;
-    transition { _ -> block roll_loop(main) }
+    transition { _ -> blocks? roll_loop(main) }
 
     // --- roll 60 dice, tally each face ---
-    machine roll_loop(main: @mutable Main) {
-        transition main.n >= 0 && main.n < 60 { true -> block roll(main), _ -> block draw_init(main) }
+    machine roll_loop(main: @mutable Main) blocks? {
+        transition main.n >= 0 && main.n < 60 { true -> blocks? roll(main), _ -> blocks? draw_init(main) }
     }
-    machine roll(main: @mutable Main) {
+    machine roll(main: @mutable Main) blocks? {
         main.sc = main.st << 13;
         main.st = main.st ^ main.sc;
         main.sc = main.st >> 17;
@@ -58,68 +58,68 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         main.sc = main.st << 5;
         main.st = main.st ^ main.sc;
         main.v = (main.st % 6) as -Wrapping as i32 +Wrapping;
-        transition main.v >= 0 && main.v < 6 { true -> block tally(main), _ -> block bad(main) }
+        transition main.v >= 0 && main.v < 6 { true -> blocks? tally(main), _ -> blocks? bad(main) }
     }
-    machine tally(main: @mutable Main) {
+    machine tally(main: @mutable Main) blocks? {
         // Read-modify-write straight into the runtime-indexed element (`counts[v] += 1`).
         // The face `v` is proven `>= 0 && < 6` by the guard that reaches this state.
         main.counts[main.v as -Wrapping] = main.counts[main.v as -Wrapping] + 1;
         main.n = main.n + 1;
-        transition { _ -> block roll_loop(main) }
+        transition { _ -> blocks? roll_loop(main) }
     }
 
     // --- render the bar chart, one row per face ---
-    machine draw_init(main: @mutable Main) {
+    machine draw_init(main: @mutable Main) blocks? {
         main.val = 0 as +Wrapping;
-        transition { _ -> block draw_loop(main) }
+        transition { _ -> blocks? draw_loop(main) }
     }
-    machine draw_loop(main: @mutable Main) {
-        transition main.val >= 0 && main.val < 6 { true -> block draw_row(main), _ -> block finish(main) }
+    machine draw_loop(main: @mutable Main) blocks? {
+        transition main.val >= 0 && main.val < 6 { true -> blocks? draw_row(main), _ -> blocks? finish(main) }
     }
-    machine draw_row(main: @mutable Main) {
+    machine draw_row(main: @mutable Main) blocks? {
         // clear, then label "v: " at the start
         main.lab = |numeric_conversion|::narrow_i32_to_u8_trapping((main.val + 49) as -Wrapping); // '1'..'6'
         transition main.lab < 0x80 && main.val >= 0 && main.val < 6 {
-            true -> block draw_row_label(main),
-            _ -> block bad(main)
+            true -> blocks? draw_row_label(main),
+            _ -> blocks? bad(main)
         }
     }
-    machine draw_row_label(main: @mutable Main) {
+    machine draw_row_label(main: @mutable Main) blocks? {
         main.line = "                        " as +Ascii;
         (@mutable main.line as -Ascii)[0] = main.lab;
         (@mutable main.line as -Ascii)[1] = 58; // ':'
         main.cnt = main.counts[main.val as -Wrapping];
         main.k = 0 as +Wrapping;
-        transition { _ -> block bar_loop(main) }
+        transition { _ -> blocks? bar_loop(main) }
     }
-    machine bar_loop(main: @mutable Main) {
-        transition main.k >= 0 && main.k < main.cnt { true -> block bar_cell(main), _ -> block emit_row(main) }
+    machine bar_loop(main: @mutable Main) blocks? {
+        transition main.k >= 0 && main.k < main.cnt { true -> blocks? bar_cell(main), _ -> blocks? emit_row(main) }
     }
-    machine bar_cell(main: @mutable Main) {
+    machine bar_cell(main: @mutable Main) blocks? {
         main.bo = main.k + 3;
-        transition main.bo >= 0 && main.bo < 24 { true -> block bar_write(main), _ -> block emit_row(main) }
+        transition main.bo >= 0 && main.bo < 24 { true -> blocks? bar_write(main), _ -> blocks? emit_row(main) }
     }
-    machine bar_write(main: @mutable Main) {
+    machine bar_write(main: @mutable Main) blocks? {
         (@mutable main.line as -Ascii)[main.bo as -Wrapping] = 35; // '#'
         main.k = main.k + 1;
-        transition { _ -> block bar_loop(main) }
+        transition { _ -> blocks? bar_loop(main) }
     }
-    machine emit_row(main: @mutable Main) {
+    machine emit_row(main: @mutable Main) blocks? {
         |console|::Console::write_line((@main.line as -Ascii)[..]);
         main.val = main.val + 1;
-        transition { _ -> block draw_loop(main) }
+        transition { _ -> blocks? draw_loop(main) }
     }
 
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) blocks? {
         |console|::Console::write_line("done: all 6 face frequencies charted (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) {
+    machine bad(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: a rolled face left the 0..5 range (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(1);
     }
 }
@@ -127,5 +127,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

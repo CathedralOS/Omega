@@ -48,7 +48,7 @@ machine observe<Reader satisfies |conversion|::TryFrom<FirstFrame, u8, Failure>>
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let saved: FirstFrame = FirstFrame { tag: 165u8, bits: 212u8 };
     let malformed: FirstFrame = FirstFrame { tag: 0u8, bits: 212u8 };
     let holder: Holder = Holder { frame: saved };

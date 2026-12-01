@@ -14,7 +14,7 @@ machine forward(cell: @mutable Cell) {
     write_cell(cell);
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cell: Cell = Cell { value: 0u64 };
     let held: @mutable Cell = @mutable cell;
     forward(@mutable cell);

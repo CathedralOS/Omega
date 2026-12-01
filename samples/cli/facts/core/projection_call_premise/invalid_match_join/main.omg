@@ -16,7 +16,7 @@ requires direct == true
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let flag: bool = true;
     let mark: Mark = match flag { true -> Mark { kept: false }, false -> Mark { kept: false } };
     let direct: bool = project(mark);

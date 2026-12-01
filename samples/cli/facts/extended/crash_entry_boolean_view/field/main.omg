@@ -1,7 +1,7 @@
 // Fact: a checked Boolean view of an entry u8 equal to 1 discharges maybe_clear's value == false Trap crash guard without a caller crash ceiling.
 // Expected exit: 0
 machine maybe_clear(value: bool) -> bool
-crashes Trap value == false
+crashes? Trap value == false
 {
     transition value == false { true -> bad(), false -> (value) }
     machine bad() -> bool { crash Trap; }
@@ -15,7 +15,7 @@ requires packet.flag.value == 1
     let observed: bool = $view;
     maybe_clear(observed)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: Packet = Packet { flag: Byte { value: 1 }, marker: 11 };
     let observed: bool = read_flag(@packet);
     transition observed == true { true -> done(), false -> bad() }

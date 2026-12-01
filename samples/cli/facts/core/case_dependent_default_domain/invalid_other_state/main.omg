@@ -141,7 +141,7 @@ machine transport(value: Bundle) -> Bundle {
     transition { _ -> deliver(value) }
     machine deliver(held: Bundle) -> Bundle { held }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: Bundle = transport(first());
     let right: Bundle = transport(second());
     transition observe(left, 42, true, 4, -7, false, 6) && observe(right, -13, false, 77, 23, true, 77) {

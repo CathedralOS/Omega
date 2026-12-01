@@ -1,6 +1,6 @@
 use windows_filesystem_paths.omg as codec;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable input: [u8; 32770];
     input[0] = 92;
     input[1] = 92;
@@ -33,10 +33,10 @@ machine main() crashes Trap {
     machine component(position: u64) -> u8 {
         transition position % 64 == 0 { true -> 92, false -> 97 }
     }
-    machine extra(input: @[u8; 32770], output: @mutable [u16; 32768]) crashes Trap {
+    machine extra(input: @[u8; 32770], output: @mutable [u16; 32768]) crashes? Trap {
         let too_long: i64 = |codec|::windows_wide_path(@input[..], output);
         transition too_long == -1 { true -> done(), false -> bad() }
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

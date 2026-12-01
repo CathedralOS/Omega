@@ -8,12 +8,12 @@ data Second { #0 counter: u32; #1 timestamp: u32; }
 machine inspect(bound: @mutable |wire|::ScalarBound) { |reflect|::inspect_record_fields::<First, |compact_binary|::max_scalar_field>(bound); }
 const BOUND: |wire|::ScalarBound = |compact_binary|::scalar_bound::<inspect>();
 machine accept(bound: @|wire|::ScalarBound) requires bound.valid && bound.bytes == 7u64 {}
-boundary trait Measure { machine apply(bound: @|wire|::ScalarBound) reaches none requires bound.valid && bound.bytes == 7u64 crashes none; }
+boundary trait Measure { machine apply(bound: @|wire|::ScalarBound) reaches none requires bound.valid && bound.bytes == 7u64; }
 WindowsMeasure satisfies Measure { machine apply(bound: @|wire|::ScalarBound) requires bound.valid && bound.bytes == 7u64 { accept(bound); } }
 LinuxX86Measure satisfies Measure { machine apply(bound: @|wire|::ScalarBound) requires bound.valid && bound.bytes == 7u64 { accept(bound); } }
 MacMeasure satisfies Measure { machine apply(bound: @|wire|::ScalarBound) requires bound.valid && bound.bytes == 7u64 { accept(bound); } }
 LinuxArmMeasure satisfies Measure { machine apply(bound: @|wire|::ScalarBound) requires bound.valid && bound.bytes == 7u64 { accept(bound); } }
-machine main() reaches Measure crashes Trap {
+machine main() reaches Measure crashes? Trap {
     let bound: |wire|::ScalarBound = BOUND;
     Measure::apply(@bound);
     transition bound.valid && bound.bytes == 7u64 { true -> done(), false -> bad() }

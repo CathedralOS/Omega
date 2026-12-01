@@ -9,7 +9,7 @@ mod support;
 use std::process::Command;
 
 const PROGRAM: &str = r#"use {renderer}/main.omg as renderer;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition |renderer|::current() > 0i32 { true -> done(), _ -> fail() }
     machine done() {}
     machine fail() { crash Trap; }
@@ -17,7 +17,7 @@ machine main() crashes Trap {
 
 const PROVIDER: &str = r#"use {omega}/language/core/unsafe.omg as trust;
 public boundary trait ProcessIdentity {
-    machine read() -> i32 reaches |trust|::ForeignCodeExecution crashes none;
+    machine read() -> i32 reaches |trust|::ForeignCodeExecution;
 }
 public machine current() -> i32 { ProcessIdentity::read() }
 "#;

@@ -12,7 +12,7 @@ data Main { }
 
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable image: |input|::Image;
-    let valid: bool = block |input|::read_image(@mutable image);
+    let valid: bool = blocks? |input|::read_image(@mutable image);
     transition valid {
         true -> analyze(main, @mutable image),
         false -> invalid(main)
@@ -41,5 +41,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

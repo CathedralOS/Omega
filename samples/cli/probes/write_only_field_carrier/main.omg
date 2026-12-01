@@ -7,7 +7,7 @@ machine prepare<'storage>(cell: @'storage write Cell) {
     let slot: Slot<'storage> = Slot { target: cell };
     update(slot);
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cell: Cell;
     cell.value = 19;
     cell.spare = 17;

@@ -93,7 +93,7 @@ const TYPING_INFERRED_PROGRAM: &str = "\
 domain u32::Metres requires self > 0;
 data Pair [copy] { left: u8; right: u8; }
 
-machine flag() -> bool crashes none { true }
+machine flag() -> bool { true }
 
 const first = second;
 const second = flag();

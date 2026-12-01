@@ -8,7 +8,7 @@ machine select(a: Pick) -> Pick { a }
 
 machine second(values: [Pick; 2]) -> Pick { values[1] }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let picked: Pick = select(Pick { v: 7 });
     let choice: Choice = Choice::Some { value: picked };
     let last: Pick = second([picked, Pick { v: 9 }]);

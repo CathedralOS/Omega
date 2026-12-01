@@ -55,7 +55,7 @@ machine clip_fraction_field(start_distance: f64, end_distance: f64) -> f64
     machine zero() -> f64 { 0.0 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let direct: f64 = clip_fraction(1.0, -1.0);
     let reversed: f64 = clip_fraction_reversed(1.0, -1.0);
     let through_field: f64 = clip_fraction_field(1.0, -1.0);

@@ -96,7 +96,7 @@ machine value_or_missing(found: |option|::Optional<@i32>) -> i32 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let signed: [i32; 5] = [-3, 7, 0, -1, 9];
     let bytes: [u8; 4] = [0, 255, 1, 0];
     let records: [Record; 3] = [

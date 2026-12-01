@@ -81,7 +81,7 @@ data RoMemory {}
 
 RwMemorySupply satisfies |layout|::ResourceProfileSupply<RwMemory> {
     machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
-    reaches none crashes none
+    reaches none
     {
         let services: [u64; 32];
         let mutable regions: [|layout|::ResourceRegion; 32];
@@ -104,7 +104,7 @@ RwMemorySupply satisfies |layout|::ResourceProfileSupply<RwMemory> {
 
 RoMemorySupply satisfies |layout|::ResourceProfileSupply<RoMemory> {
     machine profile(storage: @|extent|::Extent in |extent|::Extent::Granted) -> |layout|::ResourceProfile
-    reaches none crashes none
+    reaches none
     {
         let services: [u64; 32];
         let mutable regions: [|layout|::ResourceRegion; 32];
@@ -126,14 +126,14 @@ RoMemorySupply satisfies |layout|::ResourceProfileSupply<RoMemory> {
 }
 
 boundary trait NativeAllocation {
-    machine allocate(count: u64, width: u64) -> address reaches none crashes none;
+    machine allocate(count: u64, width: u64) -> address reaches none;
 }
 
 TestRoots satisfies |extent|::ExtentRootProvider {
     machine grant(root: |extent|::Extent) -> |extent|::Extent
     reaches none
     ensures |extent|::no_wrap(result.base, result.length)
-    crashes Trap
+    crashes? Trap
     {
         transition root.length <= 1048576 && root.base <= 18446744073708503039 {
             true -> ok(root),
@@ -149,7 +149,7 @@ TestRoots satisfies |extent|::ExtentRootProvider {
 
 TestVacant satisfies |extent|::VacantContentTransfer {
     machine transfer(storage: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
-    reaches none crashes none
+    reaches none
     ensures result in |extent|::Extent::Granted,
         |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(
             |extent|::Granted::content(old(@storage)),
@@ -163,7 +163,7 @@ const MAX_BASE: address = 18446744073708503039;
 machine acquire_vacant(bytes: u64) -> |core_vec|::Vacant
 requires bytes <= 1048576
 ensures result.length == bytes, result.base <= MAX_BASE
-crashes Trap crashes Abort
+crashes? Trap crashes? Abort
 {
     let addr: address = NativeAllocation::allocate(1, bytes);
     transition addr != 0 && addr <= MAX_BASE {
@@ -260,13 +260,13 @@ requires token.id <= 1000, token.tag <= 1000
 }
 
 machine linear_done(b: |bump|::Bump) { |process|::ProcessExit::exit_process(0); }
-machine linear_fail_bump(b: |bump|::Bump) crashes Trap { crash Trap; }
-machine linear_fail_vec(v: |vec|::Vec<Token>, b: |bump|::Bump) crashes Trap { crash Trap; }
-machine linear_fail_vec_with_token(v: |vec|::Vec<Token>, t: Token, b: |bump|::Bump) crashes Trap { crash Trap; }
-machine linear_fail_vec_with_extra(v: |vec|::Vec<Token>, e: |core_vec|::Vacant, b: |bump|::Bump) crashes Trap { crash Trap; }
-machine linear_fail_vec_extra_token(v: |vec|::Vec<Token>, e: |core_vec|::Vacant, t: Token, b: |bump|::Bump) crashes Trap { crash Trap; }
+machine linear_fail_bump(b: |bump|::Bump) crashes? Trap { crash Trap; }
+machine linear_fail_vec(v: |vec|::Vec<Token>, b: |bump|::Bump) crashes? Trap { crash Trap; }
+machine linear_fail_vec_with_token(v: |vec|::Vec<Token>, t: Token, b: |bump|::Bump) crashes? Trap { crash Trap; }
+machine linear_fail_vec_with_extra(v: |vec|::Vec<Token>, e: |core_vec|::Vacant, b: |bump|::Bump) crashes? Trap { crash Trap; }
+machine linear_fail_vec_extra_token(v: |vec|::Vec<Token>, e: |core_vec|::Vacant, t: Token, b: |bump|::Bump) crashes? Trap { crash Trap; }
 
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let arena_backing: |core_vec|::Vacant = acquire_vacant(96);
     let mutable strategy: |bump|::Bump = |bump|::open(arena_backing);
     let initial: |core_vec|::Vacant = |bump|::allocate(@mutable strategy, 32, 96);
@@ -476,7 +476,7 @@ machine main() {}
 public data Token [linear] { id: u64; }
 machine bad_pop(v: |vec|::Vec<Token>) -> |vec|::Popped<Token>
 requires v.live.count == 0
-crashes Trap
+crashes? Trap
 { |vec|::pop::<Token, RwMemory>(v) }
 machine main() {}
 "#;
@@ -510,7 +510,7 @@ requires v.live.count <= 100, embed(disposed) + embed(v.live.count) <= 1000,
     embed(v.live.storage.length) + embed(v.spare.length) == 0
 ensures result.backing.length == 0
 terminates by v.live.count
-crashes Trap
+crashes? Trap
 {
     transition v.live.count == 0 {
         true -> finish_empty(v, disposed),
@@ -549,7 +549,7 @@ crashes Trap
     { crash Trap; }
 }
 
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let backing: |core_vec|::Vacant = acquire_vacant(16);
     let split: |extent|::VacantExtentParts = |extent|::split_vacant_extent(backing, 0);
     let v0: |vec|::Vec<ZstTicket> = |vec|::open::<ZstTicket>(split.taken);
@@ -647,7 +647,7 @@ machine exercise_loans<'a>(
     second: @'a LoanSource,
     backing1: |core_vec|::Vacant,
     backing2: |core_vec|::Vacant
-) crashes Trap
+) crashes? Trap
 requires backing1.length == 32, backing2.length == 64
 {
     let v0: |vec|::Vec<LoanItem<'a>> = |core_vec|::open::<LoanItem<'a>>(backing1);
@@ -701,7 +701,7 @@ requires backing1.length == 32, backing2.length == 64
     machine fail_item<'a>(v: |vec|::Vec<LoanItem<'a>>, item: LoanItem<'a>, extra: |core_vec|::Vacant) { crash Trap; }
 }
 
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let first_value: LoanSource = LoanSource { amount: 100 };
     let second_value: LoanSource = LoanSource { amount: 200 };
     let backing1: |core_vec|::Vacant = acquire_vacant(32);
@@ -772,7 +772,7 @@ requires token.id <= 1000, token.tag <= 1000
     id + tag
 }
 
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let backing: |core_vec|::Vacant = acquire_vacant(32);
     let tiny: |core_vec|::Vacant = acquire_vacant(8);
     let ro_dst: |core_vec|::Vacant = acquire_vacant(64);
@@ -934,7 +934,7 @@ machine main() crashes Trap crashes Abort {
 #[test]
 fn allocation_scalar_vec_oracle_grows_reads_and_closes_cleanly() {
     let body = r#"
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let b1: |core_vec|::Vacant = acquire_vacant(8);
     let b2: |core_vec|::Vacant = acquire_vacant(16);
     let v0: |vec|::ScalarVec = |vec|::open_u32(b1, 2);

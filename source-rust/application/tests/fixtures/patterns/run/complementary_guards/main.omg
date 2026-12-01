@@ -16,7 +16,7 @@ public machine captured(input: bool) -> u32 {
     let seen: bool = read_then_clear(@mutable flag);
     match { seen == false -> 3, seen != false -> 7 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition pick(1, 1) == 3 && choose(1, 1) == 3
         && pick(0, 2) == 7 && choose(0, 2) == 7
         && captured(true) == 7 && captured(false) == 3 {

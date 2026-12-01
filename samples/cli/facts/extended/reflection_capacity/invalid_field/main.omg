@@ -9,7 +9,7 @@ machine inspect(bound: @mutable |wire|::ScalarBound) { |reflect|::inspect_record
 const BOUND: |wire|::ScalarBound = |compact_binary|::scalar_bound::<inspect>();
 machine accept(bound: @|wire|::ScalarBound) requires bound.valid && bound.bytes == 7u64 {}
 data Holder { bound: |wire|::ScalarBound; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder = Holder { bound: BOUND };
     accept(@holder.bound);
     transition holder.bound.valid && holder.bound.bytes == 7u64 { true -> done(), false -> bad() }

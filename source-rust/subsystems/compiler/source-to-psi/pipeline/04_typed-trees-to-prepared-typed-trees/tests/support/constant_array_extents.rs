@@ -71,7 +71,7 @@ impl Initializer {
             Self::Literal => format!("public const N: u64 = {value}u64;"),
             Self::Call => format!(
                 "public const N: u64 = extent();
-                machine extent() -> u64 crashes none {{ {value}u64 }}"
+                machine extent() -> u64 {{ {value}u64 }}"
             ),
         }
     }

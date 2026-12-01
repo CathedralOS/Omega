@@ -31,7 +31,7 @@ ensures result <= 100
     sum_envelope(packet)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: Packet = Packet {
         envelope: Envelope {
             header: Header { tag: 7, limit: 20 },

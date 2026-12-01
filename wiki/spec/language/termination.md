@@ -9,17 +9,17 @@ possible suspension, blocking, and crashes.
 
 Permitted endpoints include normal return, a covered crash, and a call to an
 operation that [cannot return normally](state_contracts.md#published-no-return)
-and itself publishes `terminates`, such as the canonical
+and itself guarantees termination (omits `terminates?`), such as the canonical
 [process-exit transfer](process_exit.md) or an operating-system handoff. The
 promise authorizes none of them; crash contracts and service reach/capability
 requirements remain independent. A machine that conditionally exits and
-otherwise returns can satisfy `terminates` when every admitted path has the
-required progress. A call with no normal return closes the caller's
-continuation. It discharges the caller's progress obligation only through
-independently established callee progress, with all applicable premises
+otherwise returns satisfies the default termination guarantee when every
+admitted path has the required progress. A call with no normal return closes the
+caller's continuation. It discharges the caller's progress obligation only
+through independently established callee progress, with all applicable premises
 discharged; its operands and preceding calls still require progress, and
 recursive calls remain subject to the ordinary joint-ranking and cycle-descent
-rules, so a machine cannot cite its own `terminates`. With termination
+rules, so a machine cannot cite its own termination guarantee. With termination
 established, normal return follows when the applicable checked contracts
 exclude crashes and external terminal transfers. That exclusion is not inferred
 by inspecting the member signatures of reach identities.
@@ -30,10 +30,17 @@ account for terminal outcomes separately; ranking alone does not prove release.
 
 ## Published guarantees and private witnesses
 
-The source clause family separates a public promise from implementation evidence:
+Named decision: `question-mark-operational-modality`, settled 2026-11-30.
+Termination is the uniform default across the entire language: private machines,
+public exports, trait requirements, generic callable requirements, proofs,
+automatic cleanup hooks, and foreign/boundary bindings all guarantee termination
+unless they explicitly opt out with `terminates?`.
+
+The source clause family separates the non-termination opt-out from a cyclic
+machine's private ranking witness:
 
 ```omega
-terminates
+terminates?
 terminates by remaining
 terminates by remaining -> |nat|::Nat::Descending
 terminates by items -> Slice::Length
@@ -43,33 +50,38 @@ terminates by index -> |nat|::Nat::IncreasingTo(limit) in 0..=limit
 These are alternative clause forms, not statements. Like every machine header
 clause, termination has no clause-ending semicolon, including before another
 clause or an implementation body. A bodyless declaration has one final
-declaration terminator: in `machine finish() terminates;`, the semicolon ends
-`finish`, not a termination clause. Nested callable requirements follow the same
+declaration terminator: in `machine serve() terminates?;`, the semicolon ends
+`serve`, not a termination clause. Nested callable requirements follow the same
 [header delimiter rule](state_contracts.md#machine-header-delimiters).
 
-Bare `terminates` authors the promise. Omission on a bodyless requirement or
-export publishes no guarantee, even when the current checked body is acyclic.
-An implementation satisfying a requirement inherits its guarantee and premises;
-it need not repeat the promise. A witness discharges that promise rather than
-redefining it.
+Omission publishes the termination guarantee uniformly on every declaration,
+requirement, export, and foreign binding. Bare `terminates` is retired. Writing
+`terminates?` opts out of the termination guarantee and permits non-termination
+(both unranked cycles and calls to `terminates?` callees). Combining
+`terminates?` with `terminates by` on the same machine rejects. An
+implementation satisfying a terminating requirement (one without `terminates?`)
+must terminate; an implementation satisfying a `terminates?` requirement may
+either terminate or declare `terminates?`. A witness (`terminates by ...`)
+discharges the default termination obligation on a cyclic body rather than
+changing its public signature.
 
-A checked generic that authors `terminates` and calls a static callback whose
-requirement publishes no guarantee proves its own progress with that binder's
-termination as a premise, under
+A checked generic that calls a static callback whose requirement declares
+`terminates?` carries that binder's termination dependency under
 [static binder contract dependencies](effects.md#static-binder-contract-dependencies).
-The published guarantee carries that binder premise. An application whose
-selected callback publishes `terminates` discharges it and receives the
-guarantee; an application with a silent selection is admissible and receives
-none. A context that requires termination must establish every published
-premise. Omission on the generic still publishes no guarantee, a binder premise
-never proves a cycle through that binder, and a requirement that authors
-`terminates` keeps the unconditional form.
+If the generic itself declares `terminates?`, an application whose selected
+callback terminates (omits `terminates?`) discharges the binder dependency and
+receives the termination guarantee; an application with a `terminates?`
+selection is admissible and remains `terminates?`. A callback requirement that
+omits `terminates?` requires a terminating selection unconditionally, and a
+binder premise never proves a cycle through that binder.
 
-A private acyclic body needs no annotation and derives a local `Terminates`
-summary. Local direct calls may use that exact checked summary; trait, generic,
-and exported calls use authored or inherited promises. A cyclic terminating
-body must supply its witness; inference never chooses its subjects or silently
-publishes a guarantee. Unknown progress dependencies prevent a checked guarantee.
+An acyclic checked body (private or exported) satisfies the default termination
+guarantee automatically without annotation, provided every callee it invokes
+satisfies termination (or any `terminates?` callee is covered by the caller's
+`terminates?`). A cyclic terminating body must supply its `terminates by`
+witness; inference never chooses its subjects. An unranked cyclic body must
+declare `terminates?`. Unknown progress dependencies prevent satisfying the
+default termination guarantee.
 
 Published identity retains the guarantee, explicit premises including binder
 premises, and terminal/failure contract. A body edit that adds or removes a
@@ -206,7 +218,7 @@ prescribe frame ownership: tail-position cycles must preserve their constant
 stack bound, including explicit borrowed backing and cleanup, in the interpreter
 and native realization alike. A staged implementation must reject unsupported
 cases explicitly rather than accept frame-growing replacements for old loops.
-A productive terminal-transfer cycle without a termination promise may run
+A productive terminal-transfer cycle that declares `terminates?` may run
 forever and owes no rank; productivity
 alone proves no fairness or eventual response. When termination of an algorithm
 cannot be proved, a bounded API takes explicit work and returns exhaustion as an
@@ -219,7 +231,7 @@ separate check under `applied-provider-cycle-selection` (settled 2026-11-12).
 Source checking retains direct calls and symbolic requirement dependencies;
 composition resolves provider-controlled calls with the actual exact
 application/target selections. A selected provider dependency cycle rejects
-without needing a `terminates` promise. Permitted internal tail recursion is
+even under `terminates?`. Permitted internal tail recursion is
 not automatically such a cycle, and an acyclic provider graph alone establishes
 no termination of an internal algorithm.
 
@@ -289,8 +301,8 @@ Premise attachment distinguishes:
 | Coverage | Resolve each derived instance to an authored public schema, an admitted receipt for the exact local subject, or a build-bound provider premise retained in the manifest and discharged at composition. |
 
 Static-machine binders contribute their requirement's premises or, when that
-requirement publishes no guarantee, a binder premise discharged per application
-from the selected callback's published promise; a later replacement
+requirement declares `terminates?`, a binder premise discharged per application
+from the selected callback's published termination guarantee; a later replacement
 implementation's private evidence contributes nothing. Private mutual components propagate finite
 sets of exact subject-qualified premises and build-bound demands. Growing
 projected demands are neither generalized into universal qualification nor

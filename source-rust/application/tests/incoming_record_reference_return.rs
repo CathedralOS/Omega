@@ -2,7 +2,6 @@
 mod declared_exit;
 mod support;
 
-
 #[test]
 fn a_shared_record_reference_returns_to_the_callers_original_record() {
     let project = support::repository_root()

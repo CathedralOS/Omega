@@ -716,16 +716,16 @@ fn a_selected_reference_result_needs_its_public_requirement_contract() {
     use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
     let text = r#"
 trait Handoff {
-    machine hand(source: @mutable i64) -> @mutable i64 crashes none;
+    machine hand(source: @mutable i64) -> @mutable i64;
 }
 Direct satisfies Handoff {
-    machine hand(source: @mutable i64) -> @mutable i64 crashes none { source }
+    machine hand(source: @mutable i64) -> @mutable i64 { source }
 }
-machine relay<Chosen satisfies Handoff>(source: @mutable i64) crashes none {
+machine relay<Chosen satisfies Handoff>(source: @mutable i64) {
     let child: @mutable i64 = Chosen::hand(source);
     $child = 41;
 }
-machine entry() crashes none {
+machine entry() {
     let mutable backing: i64 = 17;
     relay::<Direct>(@mutable backing);
 }
@@ -1595,10 +1595,10 @@ machine build_entry() {{
 
 const HANDOFF: &str = "
 trait Handoff {
-    machine hand(source: @mutable i64) -> @mutable i64 crashes none;
+    machine hand(source: @mutable i64) -> @mutable i64;
 }
 Direct satisfies Handoff {
-    machine hand(source: @mutable i64) -> @mutable i64 crashes none { source }
+    machine hand(source: @mutable i64) -> @mutable i64 { source }
 }
 ";
 
@@ -1657,8 +1657,7 @@ fn a_rigid_requirement_call_borrows_its_declared_input_region() {
     // selected call reads from its public header, and no body-origin row.
     // `relay`'s generic form keeps `source` exclusively lent while `child`
     // is live.
-    const ASSIGN: &str =
-        "machine relay<Chosen satisfies Handoff>(source: @mutable i64) crashes none {
+    const ASSIGN: &str = "machine relay<Chosen satisfies Handoff>(source: @mutable i64) {
     let child: @mutable i64 = Chosen::hand(source);
     $child = 41;
 }";
@@ -1694,7 +1693,7 @@ fn a_rigid_requirement_call_borrows_its_declared_input_region() {
 
     // The negative twin writes the lent input while `child` is still used.
     let (_, discharged) = rigid_relay(
-        "machine relay<Chosen satisfies Handoff>(source: @mutable i64) crashes none {
+        "machine relay<Chosen satisfies Handoff>(source: @mutable i64) {
     let child: @mutable i64 = Chosen::hand(source);
     $source = 5;
     $child = 41;
@@ -1720,7 +1719,7 @@ fn a_returned_requirement_result_publishes_its_input_region() {
     // `source`'s region. The generic form publishes that region rather than
     // inventing an exact projection.
     let (form, discharged) = rigid_relay(
-        "machine relay<Chosen satisfies Handoff>(source: @mutable i64) -> @mutable i64 crashes none {
+        "machine relay<Chosen satisfies Handoff>(source: @mutable i64) -> @mutable i64 {
     Chosen::hand(source)
 }",
     );
@@ -1742,7 +1741,7 @@ fn a_returned_requirement_result_publishes_its_input_region() {
 /// selected call's result.
 fn returned_relay(entry: &str) -> crate::RouteVerdict {
     let text = format!(
-        "{HANDOFF}machine relay<Chosen satisfies Handoff>(source: @mutable i64) -> @mutable i64 crashes none {{
+        "{HANDOFF}machine relay<Chosen satisfies Handoff>(source: @mutable i64) -> @mutable i64 {{
     Chosen::hand(source)
 }}
 {entry}"
@@ -1778,7 +1777,7 @@ fn returned_relay(entry: &str) -> crate::RouteVerdict {
 fn a_returned_selected_result_keeps_its_input_lent_and_runs() {
     use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus, TerminalProgram};
     let verdict = returned_relay(
-        "machine entry() -> i64 crashes none {
+        "machine entry() -> i64 {
     let mutable backing: i64 = 17;
     let child: @mutable i64 = relay::<Direct>(@mutable backing);
     $child = 41;
@@ -1809,7 +1808,7 @@ fn a_returned_selected_result_keeps_its_input_lent_and_runs() {
 
     // The negative twin writes `backing` while the returned `child` is live.
     let verdict = returned_relay(
-        "machine entry() crashes none {
+        "machine entry() {
     let mutable backing: i64 = 17;
     let child: @mutable i64 = relay::<Direct>(@mutable backing);
     backing = 5;

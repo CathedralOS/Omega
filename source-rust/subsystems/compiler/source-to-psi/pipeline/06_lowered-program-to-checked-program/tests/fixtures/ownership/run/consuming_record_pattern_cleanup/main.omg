@@ -8,7 +8,7 @@ machine end_counted(value: Counted) { let { counter } = move value; counter.valu
 machine dispose(value: Wrapper) { let { held as _ } = move value; }
 machine zero(value: Zero) { let {} = move value; }
 machine ticket(value: Ticket) -> u64 { let { number } = move value; number }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     zero(Zero {});
     let number: u64 = ticket(Ticket { number: 29u64 });
     let mutable counter: Counter = Counter { value: 11u64 };
@@ -18,5 +18,5 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

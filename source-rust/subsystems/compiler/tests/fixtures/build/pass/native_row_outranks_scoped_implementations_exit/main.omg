@@ -6,7 +6,7 @@
 // target selected, or the native import where an adapter is selected, changes
 // the observed value and traps.
 boundary trait Distance {
-    machine absolute(value: i32) -> i32 reaches Distance crashes none;
+    machine absolute(value: i32) -> i32 reaches Distance;
 }
 
 MacosDistance satisfies Distance {
@@ -17,23 +17,23 @@ LinuxArmDistance satisfies Distance {
     machine absolute(value: i32) -> i32 reaches Distance { 2073 }
 }
 
-machine native_entry() crashes Trap reaches Distance {
+machine native_entry() crashes? Trap reaches Distance {
     let seen: i32 = Distance::absolute(-73);
     transition seen == 73 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
-machine macos_entry() crashes Trap reaches Distance {
+machine macos_entry() crashes? Trap reaches Distance {
     let seen: i32 = Distance::absolute(-73);
     transition seen == 1073 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
-machine linux_arm_entry() crashes Trap reaches Distance {
+machine linux_arm_entry() crashes? Trap reaches Distance {
     let seen: i32 = Distance::absolute(-73);
     transition seen == 2073 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

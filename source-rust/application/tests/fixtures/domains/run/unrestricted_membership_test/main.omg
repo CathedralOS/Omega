@@ -3,7 +3,7 @@ use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 
 Observe satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Unrestricted)
     }
 }
@@ -16,7 +16,7 @@ domain Word::SmallRecord requires self.bits < 8u32 access Observe;
 machine small_scalar(value: u32) -> bool { value in SmallWord }
 machine small_record(value: Word) -> bool { value in SmallRecord }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let scalar: bool = small_scalar(7u32) && !small_scalar(8u32);
     let record: bool = small_record(Word { bits: 7u32 }) && !small_record(Word { bits: 8u32 });
     transition scalar && record {
@@ -24,5 +24,5 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

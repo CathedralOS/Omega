@@ -1,9 +1,9 @@
 // Expected exit: 0. Every Trapping primitive's normal result is observed.
 // The overflow twin changes only added's argument. Its unused result must
 // still trap; an incorrectly wrapped result would allow a normal exit.
-machine added(left: u32, right: u32) -> u32 crashes Trap { left +! right }
+machine added(left: u32, right: u32) -> u32 crashes? Trap { left +! right }
 
-machine computed(left: u32, right: u32) -> bool crashes Trap {
+machine computed(left: u32, right: u32) -> bool crashes? Trap {
     let sum: u32 = left +! right;
     let difference: u32 = sum -! right;
     let product: u32 = difference *! right;
@@ -16,7 +16,7 @@ machine computed(left: u32, right: u32) -> bool crashes Trap {
         && restored +! remainder == 3
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let unused: u32 = added(3, 4);
     transition computed(3, 4) {
         true -> done(),

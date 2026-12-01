@@ -7,7 +7,7 @@ use {system}/console.omg;
 public machine number(value: f64)
 reaches |process_authority|::StandardOutput
 invokes |console|::Console
-crashes Trap
+crashes? Trap
 {
     transition value < 0.0 { true -> negative(value), _ -> positive(value) }
     machine negative(value: f64) {

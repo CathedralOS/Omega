@@ -2,7 +2,7 @@
 // Place: match join. Both match arms evaluate the size and alignment queries and join before subtracting.
 // Expected exit: 0
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = size_of::<@[u64]>();
     let a: u64 = align_of::<@[u64]>();
     let joined_size: u64 = match s == 16 {

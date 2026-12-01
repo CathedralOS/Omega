@@ -14,7 +14,7 @@ machine exercise(select: bool) -> bool {
     consume(|borrowed_partition_support|::Strategy { tail: |borrowed_partition_support|::issue(), remaining: 48 })
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: bool = exercise(true);
     let second: bool = exercise(false);
     transition first && second { true -> done(), _ -> bad() }

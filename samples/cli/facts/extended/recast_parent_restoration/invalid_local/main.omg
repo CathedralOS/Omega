@@ -23,7 +23,7 @@ public machine inspect(pair: @mutable Pair)
     restore(@mutable view, replacement);
     pair.end = 10;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable first: Pair = Pair { before: 0x13579BDF, start: 3, end: 10, after: 0x2468ACE0, marker: 0, origin: 11 };
     inspect(@mutable first);
     let mutable second: Pair = Pair { before: 0x13579BDF, start: 5, end: 10, after: 0x2468ACE0, marker: 0, origin: 13 };

@@ -29,13 +29,13 @@ fn a_const_argument_still_owes_its_declared_requirement() {
 fn a_static_record_is_indexed_by_the_exact_selected_requirement() {
     let source = r#"
         boundary trait Timer {
-            machine tick() reaches none crashes none;
-            machine tock() reaches none crashes none;
+            machine tick() reaches none;
+            machine tock() reaches none;
         }
         trait Slot<machine Requirement> { machine read() -> u8; }
         TimerSlot satisfies Slot<Timer::tick> { machine read() -> u8 { 5u8 } }
         machine take<const C: Slot<Timer::tick>>() -> u8 { C::read() }
-        machine main() crashes Trap {
+        machine main() crashes? Trap {
             transition take::<TimerSlot>() == 5u8 {
                 true -> done(), false -> bad()
             }
@@ -101,12 +101,12 @@ machine choose<const Plan: |task|::ActivationStorage>() -> u32 {
 }
 machine forward<const Plan: |task|::ActivationStorage>() -> u32 { choose::<Plan>() }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let fixed: u32 = forward::<|task|::ActivationStorage::Fixed>();
     let split: u32 = forward::<split_plan>();
     transition fixed == 1u32 && split == 2u32 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(source);
@@ -118,16 +118,16 @@ fn an_ordinary_caller_runs_the_core_worker_with_distinct_job_and_outcome_types()
 use {omega}/language/core/task.omg;
 
 machine call<Arguments, T, const Target: |task|::TaskWorker<Arguments, T>>(job: Arguments) -> T
-suspends blocks {
-    suspend block Target(job)
+suspends? blocks? {
+    suspends? blocks? Target(job)
 }
 machine positive(arguments: u32) -> bool { arguments > 0u32 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let zero: bool = call::<u32, bool, positive>(0u32);
     let one: bool = call::<u32, bool, positive>(1u32);
     transition !zero && one { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
@@ -203,13 +203,13 @@ machine main() crashes Trap {
 fn a_selected_worker_and_an_independent_call_each_keep_their_own_waits() {
     let source = r#"
 use {omega}/language/core/task.omg;
-machine fixed(arguments: u32) -> u32 suspends { arguments }
-machine work(arguments: u32) -> bool blocks { arguments == 1u32 }
-machine call<const Target: |task|::TaskWorker<u32, bool>>(job: u32) -> bool suspends blocks {
-    let value: u32 = suspend fixed(job);
-    suspend block Target(value)
+machine fixed(arguments: u32) -> u32 suspends? { arguments }
+machine work(arguments: u32) -> bool blocks? { arguments == 1u32 }
+machine call<const Target: |task|::TaskWorker<u32, bool>>(job: u32) -> bool suspends? blocks? {
+    let value: u32 = suspends? fixed(job);
+    suspends? blocks? Target(value)
 }
-machine main() suspends blocks {
+machine main() suspends? blocks? {
     let answer: bool = MARK call::<work>(1u32);
 }
 "#;
@@ -262,11 +262,11 @@ fn a_structural_static_parameter_retains_the_fields_of_its_named_constant() {
 data Size [copy] { width: u32; }
 const tiny: Size = Size { width: 7 };
 machine read<const Plan: Size>() -> u32 { Plan.width }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let width: u32 = read::<tiny>();
     transition width == 7 { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 "#,
     );
@@ -298,14 +298,14 @@ fn a_selected_provider_uses_the_callers_worker_and_static_value() {
 fn a_provider_cannot_call_the_worker_outside_its_public_contract() {
     let source = r#"
 data Pick [copy] { case First; case Second; }
-data Allowed<T> = machine(value: T, flag: u32) -> T requires flag == 7u32 reaches none crashes none;
-data Unrestricted<T> = machine(value: T, flag: u32) -> T reaches none crashes none;
+data Allowed<T> = machine(value: T, flag: u32) -> T requires flag == 7u32 reaches none;
+data Unrestricted<T> = machine(value: T, flag: u32) -> T reaches none;
 boundary trait Dispatch {
-    machine apply<T, const Worker: Allowed<T>, const Plan: Pick>(value: T) -> T reaches none crashes none;
+    machine apply<T, const Worker: Allowed<T>, const Plan: Pick>(value: T) -> T reaches none;
 }
 LocalDispatcher satisfies Dispatch {
     machine apply<T, const Action: Unrestricted<T>, const Plan: Pick>(value: T) -> T
-    reaches none crashes none { Action(value, 1u32) }
+    reaches none { Action(value, 1u32) }
 }
 machine main() {}
 "#;
@@ -317,21 +317,21 @@ machine main() {}
 #[test]
 fn selecting_a_provider_preserves_an_explicit_empty_worker_reach() {
     let source = r#"
-data Step<T> = machine(value: T) -> T reaches none crashes none;
+data Step<T> = machine(value: T) -> T reaches none;
 boundary trait Dispatch {
-    machine apply<T, const Worker: Step<T>>(input: T) -> T reaches none crashes none;
+    machine apply<T, const Worker: Step<T>>(input: T) -> T reaches none;
 }
 LocalDispatcher satisfies Dispatch {
-    machine apply<T, const Action: Step<T>>(input: T) -> T reaches none crashes none {
+    machine apply<T, const Action: Step<T>>(input: T) -> T reaches none {
         Action(input)
     }
 }
-boundary trait Output { machine write(value: u32) reaches none crashes none; }
-machine emits(value: u32) -> u32 reaches Output invokes Output crashes none {
+boundary trait Output { machine write(value: u32) reaches none; }
+machine emits(value: u32) -> u32 reaches Output invokes Output {
     Output::write(value);
     value
 }
-machine main() reaches Dispatch + Output invokes Dispatch crashes none {
+machine main() reaches Dispatch + Output invokes Dispatch {
     let observed: u32 = Dispatch::apply::<u32, emits>(1u32);
 }
 "#;
@@ -341,14 +341,14 @@ machine main() reaches Dispatch + Output invokes Dispatch crashes none {
 }
 
 const FORWARDED_CALLBACK: &str = r#"
-data Step<T> = machine(value: T) -> T reaches none crashes none;
-machine apply<T, const Action: Step<T>>(value: T) -> T reaches none crashes none {
+data Step<T> = machine(value: T) -> T reaches none;
+machine apply<T, const Action: Step<T>>(value: T) -> T reaches none {
     Action(value)
 }
-machine forward<T, const Selected: Step<T>>(value: T) -> T reaches none crashes none {
+machine forward<T, const Selected: Step<T>>(value: T) -> T reaches none {
     apply::<T, Selected>(value)
 }
-machine again<T, const Selected: Step<T>>(value: T) -> T reaches none crashes none {
+machine again<T, const Selected: Step<T>>(value: T) -> T reaches none {
     forward::<T, Selected>(value)
 }
 "#;
@@ -358,14 +358,14 @@ fn generic_helpers_forward_each_authored_callback_selection() {
     let source = [
         FORWARDED_CALLBACK,
         r#"
-machine invert(value: bool) -> bool reaches none crashes none { !value }
-machine keep<T>(value: T) -> T reaches none crashes none { value }
-machine main() crashes Trap {
+machine invert(value: bool) -> bool reaches none { !value }
+machine keep<T>(value: T) -> T reaches none { value }
+machine main() crashes? Trap {
     let inverted: bool = again::<bool, invert>(false);
     let unchanged: bool = again::<bool, keep<bool>>(false);
     transition inverted && !unchanged { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#,
     ]
@@ -378,7 +378,7 @@ fn forwarding_a_callback_preserves_its_precondition() {
     let source = [
         FORWARDED_CALLBACK,
         r#"
-machine restricted(value: bool) -> bool requires value reaches none crashes none { value }
+machine restricted(value: bool) -> bool requires value reaches none { value }
 machine main() { let result: bool = again::<bool, restricted>(false); }
 "#,
     ]
@@ -399,40 +399,40 @@ domain u32::Small requires self < 20u32;
 domain bool::TrueOnly requires self == true;
 
 trait Player {
-    machine play(v: u32) -> u32 reaches none crashes none;
+    machine play(v: u32) -> u32 reaches none;
 }
 trait Gate {
-    machine open(flag: bool) -> bool reaches none crashes none;
+    machine open(flag: bool) -> bool reaches none;
 }
 
-data Transform = machine(v: u32) -> u32 reaches none crashes none;
+data Transform = machine(v: u32) -> u32 reaches none;
 data Holder<const u32: u64> {
     value: u32 in u32::Small;
 }
 
 Impl satisfies Player {
-    machine play(v: u32) -> u32 reaches none crashes none { v +% 1u32 }
+    machine play(v: u32) -> u32 reaches none { v +% 1u32 }
 }
 GateImpl satisfies Gate {
-    machine open(flag: bool) -> bool reaches none crashes none { flag }
+    machine open(flag: bool) -> bool reaches none { flag }
 }
 
-machine u32(v: u32) -> u32 reaches none crashes none { v +% 3u32 }
-machine apply<const F: Transform>(v: u32) -> u32 reaches none crashes none { F(v) }
-machine preview_record<const u32: Player>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+machine u32(v: u32) -> u32 reaches none { v +% 3u32 }
+machine apply<const F: Transform>(v: u32) -> u32 reaches none { F(v) }
+machine preview_record<const u32: Player>(v: u32 in u32::Small) -> u32 reaches none {
     u32::play(v as -u32::Small)
 }
-machine preview_impl_binder<u32 satisfies Player>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+machine preview_impl_binder<u32 satisfies Player>(v: u32 in u32::Small) -> u32 reaches none {
     u32::play(v as -u32::Small)
 }
-machine preview_callable<const u32: Transform>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+machine preview_callable<const u32: Transform>(v: u32 in u32::Small) -> u32 reaches none {
     u32(v as -u32::Small)
 }
-machine preview_gate<const bool: Gate>(flag: bool in bool::TrueOnly) -> bool reaches none crashes none {
+machine preview_gate<const bool: Gate>(flag: bool in bool::TrueOnly) -> bool reaches none {
     bool::open(flag as -bool::TrueOnly)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder<7u64> = Holder { value: 5u32 as +u32::Small };
     let v: u32 in u32::Small = holder.value;
     let from_record: u32 = preview_record::<Impl>(v);
@@ -451,7 +451,7 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(supplied_records);
@@ -459,15 +459,15 @@ machine main() crashes Trap {
     let named_implementation = r#"
 domain u32::Small requires self < 20u32;
 trait Player {
-    machine play(v: u32) -> u32 reaches none crashes none;
+    machine play(v: u32) -> u32 reaches none;
 }
 u32 satisfies Player {
-    machine play(v: u32) -> u32 reaches none crashes none { v +% 2u32 }
+    machine play(v: u32) -> u32 reaches none { v +% 2u32 }
 }
-machine run_with<const P: Player>(v: u32 in u32::Small) -> u32 reaches none crashes none {
+machine run_with<const P: Player>(v: u32 in u32::Small) -> u32 reaches none {
     P::play(v as -u32::Small)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let v: u32 in u32::Small = 5u32 as +u32::Small;
     let direct: u32 = u32::play(v as -u32::Small);
     let passed: u32 = run_with::<u32>(v);
@@ -476,16 +476,16 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(named_implementation);
 
     // Negative twin 1: supplied operation record competing with a named implementation.
     let competing_record = r#"
-trait Player { machine play() -> u32 reaches none crashes none; }
-trait Other { machine play() -> u32 reaches none crashes none; }
-u32 satisfies Player { machine play() -> u32 reaches none crashes none { 7u32 } }
+trait Player { machine play() -> u32 reaches none; }
+trait Other { machine play() -> u32 reaches none; }
+u32 satisfies Player { machine play() -> u32 reaches none { 7u32 } }
 machine preview<const u32: Other>() -> u32 { u32::play() }
 machine main() {}
 "#;
@@ -498,10 +498,10 @@ machine main() {}
 
     // Negative twin 2: two named implementations sharing a builtin spelling.
     let competing_impls = r#"
-trait Player { machine play() -> u32 reaches none crashes none; }
-trait Other { machine play() -> u32 reaches none crashes none; }
-u32 satisfies Player { machine play() -> u32 reaches none crashes none { 7u32 } }
-u32 satisfies Other { machine play() -> u32 reaches none crashes none { 8u32 } }
+trait Player { machine play() -> u32 reaches none; }
+trait Other { machine play() -> u32 reaches none; }
+u32 satisfies Player { machine play() -> u32 reaches none { 7u32 } }
+u32 satisfies Other { machine play() -> u32 reaches none { 8u32 } }
 machine main() { let x: u32 = u32::play(); }
 "#;
     let (output, report) = program::invoke(competing_impls, &["--check"]);

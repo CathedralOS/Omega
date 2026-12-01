@@ -7,19 +7,19 @@ use windows_filesystem_host.omg as win_fs;
 // denied access and unmatched unlocks remain errors. No service reach is added.
 
 machine windows_filesystem_lock(file: |filesystem|::File) -> |filesystem|::UnitResult
-{ |errors|::windows_filesystem_unit(block |win_fs|::WindowsFilesystemHost::lock_file(file.handle, true, false)) }
+{ |errors|::windows_filesystem_unit(blocks? |win_fs|::WindowsFilesystemHost::lock_file(file.handle, true, false)) }
 
 machine windows_filesystem_lock_shared(file: |filesystem|::File) -> |filesystem|::UnitResult
-{ |errors|::windows_filesystem_unit(block |win_fs|::WindowsFilesystemHost::lock_file(file.handle, false, false)) }
+{ |errors|::windows_filesystem_unit(blocks? |win_fs|::WindowsFilesystemHost::lock_file(file.handle, false, false)) }
 
 machine windows_filesystem_try_lock(file: |filesystem|::File) -> |filesystem|::TryLockResult
-{ windows_filesystem_try_lock_result(block |win_fs|::WindowsFilesystemHost::lock_file(file.handle, true, true)) }
+{ windows_filesystem_try_lock_result(blocks? |win_fs|::WindowsFilesystemHost::lock_file(file.handle, true, true)) }
 
 machine windows_filesystem_try_lock_shared(file: |filesystem|::File) -> |filesystem|::TryLockResult
-{ windows_filesystem_try_lock_result(block |win_fs|::WindowsFilesystemHost::lock_file(file.handle, false, true)) }
+{ windows_filesystem_try_lock_result(blocks? |win_fs|::WindowsFilesystemHost::lock_file(file.handle, false, true)) }
 
 machine windows_filesystem_unlock(file: |filesystem|::File) -> |filesystem|::UnitResult
-{ |errors|::windows_filesystem_unit(block |win_fs|::WindowsFilesystemHost::unlock_file(file.handle)) }
+{ |errors|::windows_filesystem_unit(blocks? |win_fs|::WindowsFilesystemHost::unlock_file(file.handle)) }
 
 machine windows_filesystem_try_lock_result(status: i32) -> |filesystem|::TryLockResult {
     transition status {

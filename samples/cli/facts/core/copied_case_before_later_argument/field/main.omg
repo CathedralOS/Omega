@@ -16,7 +16,7 @@ requires before in Slot::Present
 
 data Holder { left_guard: u64; chosen: Slot; right_guard: u64; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { left_guard: 101, chosen: Slot::Present { value: 7 }, right_guard: 107 };
     let observed: u64 = read_payload(holder.chosen, set_to_absent(@mutable holder.chosen));
     transition observe_replacement(observed, holder.chosen) == 7 && holder.left_guard == 101 && holder.right_guard == 107 {

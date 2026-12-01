@@ -20,7 +20,7 @@ fn inherited_conformance_retains_its_applied_parent() {
         root.join("main.omg"),
         r#"
 public data Wrapped<T> { value: T; }
-public trait Parent<T, U> { machine get(value: T) -> u32 reaches none crashes none; }
+public trait Parent<T, U> { machine get(value: T) -> u32 reaches none; }
 public trait Middle<X, Y> : Parent<Y, X> {}
 public trait Child<A, B> : Middle<A, B> {}
 public Reader satisfies Child<Wrapped<u32>, u16> { machine get(value: u16) -> u32 { 17u32 } }
@@ -83,12 +83,12 @@ machine build(builder: @mutable BuildPlan) {
         r#"
 public data Meter [copy] { raw: u32; }
 public boundary trait Ops {
-    machine + sum(left: Meter, right: Meter) -> u32 reaches none terminates crashes none;
-    machine scale(value: Meter) -> u32 reaches none terminates crashes none;
+    machine + sum(left: Meter, right: Meter) -> u32 reaches none;
+    machine scale(value: Meter) -> u32 reaches none;
 }
 public trait Compare {
-    machine == same(left: Meter, right: Meter) -> bool reaches none terminates crashes none;
-    machine measure(value: Meter) -> u32 reaches none terminates crashes none;
+    machine == same(left: Meter, right: Meter) -> bool reaches none;
+    machine measure(value: Meter) -> u32 reaches none;
 }
 machine add(left: Meter, right: Meter) -> u32 satisfies Ops::sum { left.raw +% right.raw }
 machine double(value: Meter) -> u32 satisfies Ops::scale { value.raw +% value.raw }
@@ -173,8 +173,8 @@ machine build(builder: @mutable BuildPlan) {
         r#"
 public data Cell { value: u64; }
 public boundary trait Probe<Role> {
-    machine value<'call>(cell: @'call Cell) -> u64 reaches none crashes none;
-    machine read<'call>(cell: @'call Cell) -> @'call u64 reaches none crashes none;
+    machine value<'call>(cell: @'call Cell) -> u64 reaches none;
+    machine read<'call>(cell: @'call Cell) -> @'call u64 reaches none;
 }
 public Reader satisfies Probe<u64> {
     machine value<'call>(cell: @'call Cell) -> u64 { cell.value }
@@ -235,7 +235,7 @@ public boundary trait LoadedImageAccess {
     machine discover<'firmware>(
         services: @'firmware Table,
         output: @mutable LoadedImageOutput<'firmware>
-    ) -> u64 reaches none crashes none;
+    ) -> u64 reaches none;
 }
 public FirmwareAdapter satisfies LoadedImageAccess {
     machine discover<'firmware>(
@@ -302,7 +302,7 @@ public boundary trait LoadedImageAccess {
     machine discover<'firmware>(
         services: @'firmware Table,
         output: @mutable PrivateOutput<'firmware>
-    ) -> u64 reaches none crashes none;
+    ) -> u64 reaches none;
 }
 public FirmwareAdapter satisfies LoadedImageAccess {
     machine discover<'firmware>(

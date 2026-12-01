@@ -11,23 +11,23 @@ use {system}/console.omg;
 data Main { }
 machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let verified: bool = |oracles|::reference_checks();
-    transition verified { true -> block read_input(), false -> oracle_error() }
+    transition verified { true -> blocks? read_input(), false -> oracle_error() }
     machine oracle_error() { |console|::Console::write_line("ERROR internal oracle"); |process_exit|::ProcessExit::exit_process(4); }
-    machine read_input() {
-        let steps: |input|::Parsed = block |input|::read_number();
-        let newborn: |input|::Parsed = block |input|::read_number();
-        let juvenile: |input|::Parsed = block |input|::read_number();
-        let adult: |input|::Parsed = block |input|::read_number();
-        let survival0: |input|::Parsed = block |input|::read_number();
-        let survival1: |input|::Parsed = block |input|::read_number();
-        let survival2: |input|::Parsed = block |input|::read_number();
-        let fertility0: |input|::Parsed = block |input|::read_number();
-        let fertility1: |input|::Parsed = block |input|::read_number();
-        let fertility2: |input|::Parsed = block |input|::read_number();
-        let migration0: |input|::Parsed = block |input|::read_number();
-        let migration1: |input|::Parsed = block |input|::read_number();
-        let migration2: |input|::Parsed = block |input|::read_number();
-        let complete: bool = block |input|::input_complete();
+    machine read_input() blocks? {
+        let steps: |input|::Parsed = blocks? |input|::read_number();
+        let newborn: |input|::Parsed = blocks? |input|::read_number();
+        let juvenile: |input|::Parsed = blocks? |input|::read_number();
+        let adult: |input|::Parsed = blocks? |input|::read_number();
+        let survival0: |input|::Parsed = blocks? |input|::read_number();
+        let survival1: |input|::Parsed = blocks? |input|::read_number();
+        let survival2: |input|::Parsed = blocks? |input|::read_number();
+        let fertility0: |input|::Parsed = blocks? |input|::read_number();
+        let fertility1: |input|::Parsed = blocks? |input|::read_number();
+        let fertility2: |input|::Parsed = blocks? |input|::read_number();
+        let migration0: |input|::Parsed = blocks? |input|::read_number();
+        let migration1: |input|::Parsed = blocks? |input|::read_number();
+        let migration2: |input|::Parsed = blocks? |input|::read_number();
+        let complete: bool = blocks? |input|::input_complete();
         let census: |model|::Census = |model|::Census { newborn: newborn.value, juvenile: juvenile.value, adult: adult.value };
         let schedule: |model|::Schedule = |model|::Schedule { survival0: survival0.value, survival1: survival1.value, survival2: survival2.value, fertility0: fertility0.value, fertility1: fertility1.value, fertility2: fertility2.value, migration0: migration0.value, migration1: migration1.value, migration2: migration2.value };
         transition steps.valid && newborn.valid && juvenile.valid && adult.valid && survival0.valid && survival1.valid && survival2.valid && fertility0.valid && fertility1.valid && fertility2.valid && migration0.valid && migration1.valid && migration2.valid && complete && steps.value >= 0 && steps.value <= 32 && |model|::valid_census(@census) && |model|::valid_schedule(@schedule) {
@@ -64,5 +64,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

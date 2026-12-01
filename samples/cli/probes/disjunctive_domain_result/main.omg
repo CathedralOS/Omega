@@ -47,7 +47,7 @@ machine wrap(value: Pair) -> Holder<Envelope> {
     Holder { value: Envelope::Wrapped { value: result } }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: bool = accepted(Pair { left: 3, right: 20 });
     let right: bool = accepted(Pair { left: 20, right: 3 });
     let both: bool = accepted(Pair { left: 3, right: 4 });

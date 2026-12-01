@@ -5,25 +5,25 @@ use {omega}/language/core/layout.omg as layout;
 use {omega}/language/core/reflect/reflect.omg as reflect;
 
 StampAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(stamp)] })
     }
 }
 
 WordStampAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(stamp_word)] })
     }
 }
 
 TickAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(tick_source)] })
     }
 }
 
 AllocationAccess satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(NativeAllocation::allocate)] })
     }
 }
@@ -55,7 +55,7 @@ machine scalar_value(number: u32) -> u32 {
     let observed: u32 = tagged as -WordStamped;
     transition stamped { true -> observed, false -> 0u32 }
 }
-machine entry() -> u32 crashes Trap {
+machine entry() -> u32 crashes? Trap {
     let first: u32 = record_value(7u32);
     let second: u32 = record_value(11u32);
     let first_word: u32 = scalar_value(7u32);
@@ -64,7 +64,7 @@ machine entry() -> u32 crashes Trap {
         true -> 0u32,
         false -> wrong()
     }
-    machine wrong() -> u32 crashes Trap { crash Trap; }
+    machine wrong() -> u32 crashes? Trap { crash Trap; }
 }
 
 domain u64::Ticked access TickAccess;
@@ -73,21 +73,21 @@ machine tick_source(value: u64) -> u64 ensures result in Ticked {
     tagged as -Ticked
 }
 public boundary trait Service {
-    machine tick() -> u64 reaches none ensures result in Ticked crashes none;
+    machine tick() -> u64 reaches none ensures result in Ticked;
 }
-public Selected satisfies Service { machine tick() -> u64 reaches none crashes none { tick_source(29u64) } }
-Unselected satisfies Service { machine tick() -> u64 reaches none crashes none { tick_source(37u64) } }
+public Selected satisfies Service { machine tick() -> u64 reaches none { tick_source(29u64) } }
+Unselected satisfies Service { machine tick() -> u64 reaches none { tick_source(37u64) } }
 domain address::Allocated access AllocationAccess;
 public boundary trait NativeAllocation {
     machine allocate(count: u64, width: u64) -> address
     reaches NativeAllocation requires count == 1
     ensures result == 0 || no_wrap(result, width)
-    ensures result in Allocated crashes none;
+    ensures result in Allocated;
     machine other(count: u64, width: u64) -> address
     reaches NativeAllocation requires count == 1
-    ensures result == 0 || no_wrap(result, width) crashes none;
+    ensures result == 0 || no_wrap(result, width);
 }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let ordinary: u32 = entry();
     let returned: u64 = Service::tick();
     let proven: u64 in Ticked = returned as +Ticked;
@@ -101,5 +101,5 @@ public machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

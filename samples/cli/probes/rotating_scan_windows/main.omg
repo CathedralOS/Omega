@@ -32,7 +32,7 @@ machine unchanged(values: @[Cell]) -> bool {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
     let mutable neighbor: [Cell; 1] = [Cell { value: 31, tag: 41 }];
     let mutable replacement: [Cell; 2] = [Cell { value: 42, tag: 9223372036854775808 }, Cell { value: 19, tag: 29 }];

@@ -8,7 +8,7 @@
 //! `support/dispatch_arms.rs` and
 //! `03_symbol-resolved-trees-to-typed-trees/tests/block_values.rs`; the
 //! checker's side is `06_lowered-program-to-checked-program/tests/block_values.rs`.
-//! The rule: `wiki/spec/language/expressions.md`, "A block introduces local
+//! The rule: `wiki/spec/language/expressions.md`, "A blocks? introduces local
 //! scope and cleanup edges, not a new machine declaration".
 //!
 //! `PreparedTypedTrees` cannot be built or edited outside stage 04. Each

@@ -1,7 +1,7 @@
 public data Signal { word: AtomicU32; }
 
 public boundary trait Respond {
-    machine run(request: @Signal, reply: @Signal) reaches none crashes none;
+    machine run(request: @Signal, reply: @Signal) reaches none;
 }
 
 public machine await_message(signal: @Signal, expected: u32) {

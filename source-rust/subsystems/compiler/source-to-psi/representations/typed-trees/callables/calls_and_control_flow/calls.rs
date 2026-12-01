@@ -107,6 +107,8 @@ pub mod signature {
         pub blocks_keyword_source_spans: Vec<source_text::SourceSpan>,
         pub suspends: bool,
         pub blocks: bool,
+        pub suspend_modality: language_core::OperationalModality,
+        pub block_modality: language_core::OperationalModality,
         pub admitted_same_stack_bytes: u64,
         pub contracts: HandleSpan<SignatureContract>,
         pub termination_guarantee: source_declarations::TerminationGuarantee,
@@ -136,6 +138,8 @@ pub mod signature {
                 blocks_keyword_source_spans: Vec::new(),
                 suspends: false,
                 blocks: false,
+                suspend_modality: language_core::OperationalModality::Never,
+                block_modality: language_core::OperationalModality::Never,
                 admitted_same_stack_bytes: 0,
                 contracts: HandleSpan::empty(),
                 termination_guarantee: source_declarations::TerminationGuarantee::NoGuarantee,
@@ -208,6 +212,7 @@ pub mod signature {
         },
         Crashes {
             cause: CrashCause,
+            modality: language_core::OperationalModality,
         },
     }
 

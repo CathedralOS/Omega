@@ -11,11 +11,11 @@ machine expose(slot: @mutable u64) -> u64 {
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -23,7 +23,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -32,12 +32,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedObserve {
     machine observe(items: @mutable [u64; 2]) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires items[0] == 7;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires items[0] == 7;
 }
 
 X86Observe satisfies SelectedObserve {
     machine observe(items: @mutable [u64; 2]) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires items[0] == 7
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires items[0] == 7
     {
         SelectedBodyCheck::require_tag(17u64);
         let saved: u64 = items[0];
@@ -52,7 +52,7 @@ X86Observe satisfies SelectedObserve {
 
 ArmObserve satisfies SelectedObserve {
     machine observe(items: @mutable [u64; 2]) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires items[0] == 7
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires items[0] == 7
     {
         SelectedBodyCheck::require_tag(29u64);
         let saved: u64 = items[0];
@@ -65,17 +65,17 @@ ArmObserve satisfies SelectedObserve {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable items: [u64; 2] = [7, 1];
     transition SelectedObserve::observe(@mutable items) == 7 { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

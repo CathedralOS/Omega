@@ -2,7 +2,7 @@
 // Expected exit: 0
 // Place: match_join.
 boundary trait WideRowTarget {
-    machine preserve(value: u32) -> u32 reaches none crashes none;
+    machine preserve(value: u32) -> u32 reaches none;
 }
 HostedWideRow satisfies WideRowTarget {
     machine preserve(value: u32) -> u32 reaches none { value }
@@ -42,7 +42,7 @@ machine choose(flag: bool) -> dyn Family {
         false -> Other as dyn Family
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: u32 = selected_width(choose(true), 16);
     let first_wide: u32 = selected_width(choose(true), 32);
     let second: u32 = selected_width(choose(false), 16);

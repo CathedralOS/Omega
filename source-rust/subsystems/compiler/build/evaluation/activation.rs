@@ -240,7 +240,9 @@ impl ReturnedBuild {
         }
     }
 
-    pub fn successor_directory(&self) -> Option<&package_compilation::build_execution::SuccessorDirectory> {
+    pub fn successor_directory(
+        &self,
+    ) -> Option<&package_compilation::build_execution::SuccessorDirectory> {
         self.successor_directory.as_ref()
     }
 

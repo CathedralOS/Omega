@@ -20,7 +20,7 @@ machine write_pair(window: @mutable [u8])
     window[1] = 8;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable left: [u8; 4] = [1, 2, 3, 4];
     let mutable right: [u8; 4] = [1, 2, 3, 4];
     let left_window: @mutable [u8] = from_join(@mutable left, 0, true);

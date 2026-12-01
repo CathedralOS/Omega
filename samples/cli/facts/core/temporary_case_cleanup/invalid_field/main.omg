@@ -8,7 +8,7 @@ requires value.value == 2 {
     observe(Event::Treasure { gold: 1, details: value })
 }
 data Holder { child: Bonus; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder = Holder { child: Bonus { value: 1 } };
     let accepted: bool = consume(holder.child);
     transition accepted { true -> done(), false -> bad() }

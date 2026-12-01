@@ -104,9 +104,8 @@ fn generic_borrowed_callbacks_keep_their_carrier_and_access() {
         let form = parameter_form(&format!(
             r#"
             machine entry<T, machine Next>(value: {reference}){result}
-            requires machine Next(value: {reference}){result} reaches none crashes none;
+            requires machine Next(value: {reference}){result} reaches none;
             reaches none
-            crashes none
             {{ {body} }}
         "#
         ));
@@ -124,10 +123,9 @@ fn an_unknown_payload_write_preserves_unexposed_local_storage() {
         r#"
         data Local [copy] { value: u32; }
         machine entry<T, machine Next>(value: @mutable T) -> u32
-        requires machine Next(value: @mutable T) reaches none crashes none;
+        requires machine Next(value: @mutable T) reaches none;
         ensures result == 9u32
         reaches none
-        crashes none
         {
             let local: Local = Local { value: 9u32 };
             Next(value);
@@ -207,9 +205,8 @@ fn an_unknown_carrier_cannot_upgrade_a_shared_argument() {
     let source = crate::tests::boundary_calls::typed(
         r#"
         machine entry<T, machine Next>(value: @T)
-        requires machine Next(value: @mutable T) reaches none crashes none;
+        requires machine Next(value: @mutable T) reaches none;
         reaches none
-        crashes none
         { Next(@value); }
     "#,
     );
@@ -698,9 +695,7 @@ fn a_call_cannot_relabel_one_rigid_result_as_another() {
 
 #[test]
 fn a_const_only_generic_form_cannot_publish_its_extra_formal() {
-    let source = crate::tests::boundary_calls::typed(
-        "machine entry<const N: u64>() -> u64 crashes none { N }",
-    );
+    let source = crate::tests::boundary_calls::typed("machine entry<const N: u64>() -> u64 { N }");
     let form =
         crate::lowering::elaborate_generic(&source, crate::tests::boundary_calls::entry(&source))
             .unwrap();
@@ -720,8 +715,7 @@ fn a_const_only_generic_form_cannot_publish_its_extra_formal() {
 
 #[test]
 fn an_unused_type_binder_still_prevents_generic_form_publication() {
-    let source =
-        crate::tests::boundary_calls::typed("machine entry<T>() -> u32 crashes none { 7 }");
+    let source = crate::tests::boundary_calls::typed("machine entry<T>() -> u32 { 7 }");
     let entry = crate::tests::boundary_calls::entry(&source);
     let actual = source.machine_type_parameters(source.machine_by_symbol(entry).unwrap());
     let form = crate::lowering::elaborate_generic(&source, entry).unwrap();
@@ -1370,23 +1364,23 @@ fn an_open_record_call_requires_its_actual_source_owner() {
 fn closed_callback_applications_prove_the_full_termination_contract() {
     let source = r#"
         data Ticket [linear] { value: u32; }
-        machine finish(value: Ticket) -> u32 reaches none crashes none terminates {
+        machine finish(value: Ticket) -> u32 reaches none {
             let { value as number } = move value;
             number
         }
-        data Finish<T> = machine(value: T) -> u32 reaches none crashes none terminates;
+        data Finish<T> = machine(value: T) -> u32 reaches none;
         machine invoke<T, const Step: Finish<T>>(value: T) -> u32
-        reaches none crashes none { Step(move value) }
-        machine copy(value: u32) -> u32 reaches none crashes none terminates { value }
-        machine entry() -> u32 reaches none crashes none {
+        reaches none { Step(move value) }
+        machine copy(value: u32) -> u32 reaches none { value }
+        machine entry() -> u32 reaches none {
             let ticket: u32 = invoke::<Ticket, finish>(Ticket { value: 41u32 });
             let scalar: u32 = invoke::<u32, copy>(23u32);
             match ticket == 41u32 && scalar == 23u32 { true -> 0u32, false -> 1u32 }
         }
     "#;
     let negative = source.replace(
-        "machine finish(value: Ticket) -> u32 reaches none crashes none terminates {\n            let { value as number } = move value;\n            number\n        }",
-        "machine finish(value: Ticket) -> u32 reaches none crashes none { finish(move value) }",
+        "machine finish(value: Ticket) -> u32 reaches none terminates {\n            let { value as number } = move value;\n            number\n        }",
+        "machine finish(value: Ticket) -> u32 reaches none { finish(move value) }",
     );
     assert_ne!(
         negative, source,
@@ -1776,7 +1770,7 @@ fn static_callback_dependencies_cannot_change_their_source_or_selection() {
 #[test]
 fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
     let text = r#"
-        data Observe = machine(value: u64) -> u64 reaches none crashes none;
+        data Observe = machine(value: u64) -> u64 reaches none;
         machine entry<machine Prepare>(f: Observe) -> u64
         requires machine Prepare();
         { Prepare(); f(47u64) }
@@ -1813,7 +1807,7 @@ fn a_runtime_callback_remains_finite_beside_an_open_static_requirement() {
         if reason.detail.contains("open abstract service reach cannot establish a finite caller ceiling")),
         "the static callback still has open reach: {verdict:?}"
     );
-    let omitted = text.replace("u64 reaches none crashes none;", "u64 crashes none;");
+    let omitted = text.replace("u64 reaches none;", "u64;");
     let refusal = callback_form(&omitted).unwrap_err();
     assert!(
         refusal.detail.contains("open service ceiling"),
@@ -2379,7 +2373,7 @@ fn nested_helpers_keep_mixed_inherited_static_parameters() {
         let source = crate::tests::boundary_calls::typed(&format!(
             r#"
             machine entry<T, machine Next>(value: u32) -> u32
-            requires machine Next() reaches none crashes none;
+            requires machine Next() reaches none;
             requires value == 7u32
             ensures result == 7u32
             {{
@@ -2670,7 +2664,7 @@ data Envelope<T> { payload: T; count: u32 in Small; }
 machine remaining(value: @Envelope<u32>) -> u32 requires true {
     10u32 - (value.count as -Small)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: Envelope<u32> = Envelope { payload: 41u32, count: 7u32 as +Small };
     transition remaining(@packet) == 3u32 && packet.payload == 41u32 {
         true -> done(),
@@ -2742,7 +2736,7 @@ requires Element == u8 || Element == u16
     requires (Element == u8 || Element == u16) && value.length <= value.items.length
     { value.length }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let live: Buffer<u8, 4> = Buffer { before: 17u64, items: [1u8, 2u8, 3u8, 4u8], length: 2u64, after: 91u64 };
     let invalid: Buffer<u8, 4> = Buffer { before: 19u64, items: [5u8, 6u8, 7u8, 8u8], length: 5u64, after: 93u64 };
     let a: u64 = inspect::<u8, 4>(@live);
@@ -2753,7 +2747,7 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }
 "#;
     let accepted = judge_prepared_source(source);

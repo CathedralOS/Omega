@@ -22,10 +22,10 @@ use syntax_trees_to_symbol_resolved_trees as resolution;
 const PRELUDE: &str = r#"
 public data Build { marker: u64; }
 public boundary trait BuildBindingOperations {
-    machine prepare(builder: @Build) -> u64 reaches none crashes none;
-    machine select(activation: u64) reaches none crashes none;
-    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none crashes none;
-    machine select_provider_option<Value>(activation: u64, option: Value) reaches none crashes none;
+    machine prepare(builder: @Build) -> u64 reaches none;
+    machine select(activation: u64) reaches none;
+    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;
+    machine select_provider_option<Value>(activation: u64, option: Value) reaches none;
 }
 public machine build_selection_receiver<'activation>(builder: @'activation mutable Build) -> @'activation mutable Build {
     builder
@@ -49,9 +49,9 @@ public machine build_selection_independent(mode: CompositionMode) -> bool {
 "#;
 
 const PRODUCT: &str = r#"
-public boundary trait Service { machine tick() reaches none crashes none; }
-public First satisfies Service { machine tick() reaches none crashes none {} }
-public Second satisfies Service { machine tick() reaches none crashes none {} }
+public boundary trait Service { machine tick() reaches none; }
+public First satisfies Service { machine tick() reaches none {} }
+public Second satisfies Service { machine tick() reaches none {} }
 data NotSlot {}
 data RuntimeDescriptor {}
 "#;
@@ -301,8 +301,8 @@ fn a_provider_batch_keeps_the_source_of_applied_type_arguments() {
     // The selected trait and implementation must apply to the same exact data
     // type, even when both data declarations have the same empty storage.
     let product = "public data Tag {} public data Other {}\n\
-        public boundary trait Service<T> { machine tick() reaches none crashes none; }\n\
-        public First<T> satisfies Service<T> { machine tick() reaches none crashes none {} }";
+        public boundary trait Service<T> { machine tick() reaches none; }\n\
+        public First<T> satisfies Service<T> { machine tick() reaches none {} }";
     for actual in ["Tag", "Other"] {
         let build = format!(
             "machine build(builder: @mutable Build) {{ Build::select_provider::<|app|::Service<|app|::Tag>, |app|::First<|app|::{actual}>>(builder, linux_x86_64); }}"
@@ -415,7 +415,7 @@ fn a_product_dependency_does_not_expose_its_private_provider() {
         "machine build(builder: @mutable Build) { Build::select_provider::<|dep|::ForeignService, |dep|::Hidden>(builder, linux_x86_64); }",
         PRODUCT,
         Some(
-            "public boundary trait ForeignService { machine tick() reaches none crashes none; }\nHidden satisfies ForeignService { machine tick() reaches none crashes none {} }",
+            "public boundary trait ForeignService { machine tick() reaches none; }\nHidden satisfies ForeignService { machine tick() reaches none {} }",
         ),
     );
     let events = fixture.events(&[(ProductTarget::LinuxX86_64, CompositionMode::Fused)]);

@@ -2,7 +2,7 @@
 // Expected exit: 0
 use {support}/values.omg as support;
 MarkerMark satisfies |support|::Mark { machine read() -> u64 { 7 } }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u64 = |support|::fetch_mark();
     transition value == 7 { true -> done(), _ -> bad() }
     machine done() {}

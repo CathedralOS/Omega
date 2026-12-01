@@ -28,7 +28,7 @@ requires premise(kept)
 
 data Holder [copy] { kept: bool; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder = Holder { kept: true };
     let direct: bool = apply::<witness>(holder.kept);
     transition hold(direct) {

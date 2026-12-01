@@ -6,11 +6,11 @@ requires start <= end && end - start == 7 { Counted { length: end - start } }
 machine reset(cursor: @mutable u64) -> u64
 ensures $cursor == 0 && result == 0 { $cursor = 0; 0 }
 machine finished() {}
-machine failed() crashes Trap { crash Trap; }
+machine failed() crashes? Trap { crash Trap; }
 machine choose(flag: bool, selected: Counted, ignored: u64) -> Counted {
     match flag { true -> selected, false -> selected }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cursor: u64 = 2;
     let selected: Counted = choose(true, snapshot(cursor, 9), reset(@mutable cursor));
     let mutable output: u64 = 99;

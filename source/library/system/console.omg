@@ -33,11 +33,11 @@ public boundary trait Console {
     machine write_line(text: @[u8])
     reaches
         |process|::StandardOutput
-    crashes none;
+;
     machine write(text: @[u8])
     reaches
         |process|::StandardOutput
-    crashes none;
+;
     // Fill the existing writable extent without resizing it. Preserve every
     // byte, including CR and the terminating LF; callers interpret the prefix.
     // A failed read returns Error with the length of the prefix already stored.
@@ -45,77 +45,77 @@ public boundary trait Console {
     machine read_line(out_line: @mutable [u8]) -> LineReadResult
     reaches
         |process|::StandardInput
-    blocks
-    crashes none;
+    blocks?
+    terminates?;
     // read_byte yields a byte, Eof at end of input, or Error on a failed read.
     // write_byte appends one byte to standard output.
     machine read_byte() -> ByteRead
     reaches
         |process|::StandardInput
-    blocks
-    crashes none;
+    blocks?
+    terminates?;
     machine write_byte(byte: i32)
     reaches
         |process|::StandardOutput
-    crashes none;
+;
 }
 
 // Text adapters take an exact ordinary implementation of these byte operations.
 trait ConsoleByteOperations {
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none;
+    reaches |process|::StandardInput blocks?;
     machine write_byte(byte: i32)
-    reaches |process|::StandardOutput crashes none;
+    reaches |process|::StandardOutput;
 }
 
 // Shared checked POSIX adaptation depends on an explicit ordinary raw map.
 trait PosixConsoleRawOperations {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none;
+    reaches |process|::StandardInput blocks?;
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none;
+    reaches |process|::StandardOutput;
 }
 
 // Raw count/status ABI for linux_x86_64; read/write move one byte through a cell.
 boundary trait LinuxX86ConsoleIo: |abi|::Calling<|byte_views|::LinuxX86ByteViewCalling> {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none;
+    reaches |process|::StandardInput blocks?;
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none;
+    reaches |process|::StandardOutput;
 }
 
 // Raw count/status ABI for linux_arm64; read/write move one byte through a cell.
 boundary trait LinuxArm64ConsoleIo: |abi|::Calling<|byte_views|::LinuxArm64ByteViewCalling> {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none;
+    reaches |process|::StandardInput blocks?;
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none;
+    reaches |process|::StandardOutput;
 }
 
 // Raw count/status ABI for macos_arm64; read/write move one byte through a cell.
 boundary trait DarwinArm64ConsoleIo: |abi|::Calling<|byte_views|::DarwinArm64ByteViewCalling> {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none;
+    reaches |process|::StandardInput blocks?;
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none;
+    reaches |process|::StandardOutput;
 }
 
 // Raw count/status ABI for macos_x86_64; read/write move one byte through a cell.
 boundary trait DarwinX86ConsoleIo: |abi|::Calling<|byte_views|::SystemVByteViewCalling> {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none;
+    reaches |process|::StandardInput blocks?;
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none;
+    reaches |process|::StandardOutput;
 }
 
 // The caller supplies each reached stream to the interpreted activation.
@@ -128,11 +128,11 @@ public InterpreterConsole satisfies Console {
         |sandbox|::SandboxOutput::write(text);
     }
     machine read_line(out_line: @mutable [u8]) -> LineReadResult
-    reaches |process|::StandardInput blocks crashes none {
-        block console_read_line::<InterpreterBytes>(out_line)
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? console_read_line::<InterpreterBytes>(out_line)
     }
-    machine read_byte() -> ByteRead reaches |process|::StandardInput blocks crashes none {
-        block InterpreterBytes::read_byte()
+    machine read_byte() -> ByteRead reaches |process|::StandardInput blocks? {
+        blocks? InterpreterBytes::read_byte()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         InterpreterBytes::write_byte(byte);
@@ -140,8 +140,8 @@ public InterpreterConsole satisfies Console {
 }
 
 InterpreterBytes satisfies ConsoleByteOperations {
-    machine read_byte() -> ByteRead reaches |process|::StandardInput blocks crashes none {
-        let result: i32 = block |sandbox|::SandboxInput::read_byte();
+    machine read_byte() -> ByteRead reaches |process|::StandardInput blocks? {
+        let result: i32 = blocks? |sandbox|::SandboxInput::read_byte();
         transition {
             result == -1 -> end(),
             result == -2 -> failed(),
@@ -167,12 +167,12 @@ public WindowsConsole satisfies Console {
         console_write_bytes::<|windows|::WindowsConsoleBytes>(text, false);
     }
     machine read_line(out_line: @mutable [u8]) -> LineReadResult
-    reaches |process|::StandardInput blocks crashes none {
-        block console_read_line::<|windows|::WindowsConsoleBytes>(out_line)
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? console_read_line::<|windows|::WindowsConsoleBytes>(out_line)
     }
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block |windows|::WindowsConsoleBytes::read_byte()
+    reaches |process|::StandardInput blocks? {
+        blocks? |windows|::WindowsConsoleBytes::read_byte()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         |windows|::WindowsConsoleBytes::write_byte(byte);
@@ -188,12 +188,12 @@ public AlphaConsole satisfies Console {
         console_write_bytes::<|alpha|::AlphaConsoleBytes>(text, false);
     }
     machine read_line(out_line: @mutable [u8]) -> LineReadResult
-    reaches |process|::StandardInput blocks crashes none {
-        block console_read_line::<|alpha|::AlphaConsoleBytes>(out_line)
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? console_read_line::<|alpha|::AlphaConsoleBytes>(out_line)
     }
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block |alpha|::AlphaConsoleBytes::read_byte()
+    reaches |process|::StandardInput blocks? {
+        blocks? |alpha|::AlphaConsoleBytes::read_byte()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         |alpha|::AlphaConsoleBytes::write_byte(byte);
@@ -208,12 +208,12 @@ public LinuxX86Console satisfies Console {
         console_write_bytes::<LinuxX86ConsoleBytes>(text, false);
     }
     machine read_line(out_line: @mutable [u8]) -> LineReadResult
-    reaches |process|::StandardInput blocks crashes none {
-        block console_read_line::<LinuxX86ConsoleBytes>(out_line)
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? console_read_line::<LinuxX86ConsoleBytes>(out_line)
     }
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block LinuxX86ConsoleBytes::read_byte()
+    reaches |process|::StandardInput blocks? {
+        blocks? LinuxX86ConsoleBytes::read_byte()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         LinuxX86ConsoleBytes::write_byte(byte);
@@ -229,12 +229,12 @@ public LinuxArm64Console satisfies Console {
         console_write_bytes::<LinuxArm64ConsoleBytes>(text, false);
     }
     machine read_line(out_line: @mutable [u8]) -> LineReadResult
-    reaches |process|::StandardInput blocks crashes none {
-        block console_read_line::<LinuxArm64ConsoleBytes>(out_line)
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? console_read_line::<LinuxArm64ConsoleBytes>(out_line)
     }
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block LinuxArm64ConsoleBytes::read_byte()
+    reaches |process|::StandardInput blocks? {
+        blocks? LinuxArm64ConsoleBytes::read_byte()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         LinuxArm64ConsoleBytes::write_byte(byte);
@@ -250,12 +250,12 @@ public DarwinArm64Console satisfies Console {
         console_write_bytes::<DarwinArm64ConsoleBytes>(text, false);
     }
     machine read_line(out_line: @mutable [u8]) -> LineReadResult
-    reaches |process|::StandardInput blocks crashes none {
-        block console_read_line::<DarwinArm64ConsoleBytes>(out_line)
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? console_read_line::<DarwinArm64ConsoleBytes>(out_line)
     }
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block DarwinArm64ConsoleBytes::read_byte()
+    reaches |process|::StandardInput blocks? {
+        blocks? DarwinArm64ConsoleBytes::read_byte()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         DarwinArm64ConsoleBytes::write_byte(byte);
@@ -271,12 +271,12 @@ public DarwinX86Console satisfies Console {
         console_write_bytes::<DarwinX86ConsoleBytes>(text, false);
     }
     machine read_line(out_line: @mutable [u8]) -> LineReadResult
-    reaches |process|::StandardInput blocks crashes none {
-        block console_read_line::<DarwinX86ConsoleBytes>(out_line)
+    reaches |process|::StandardInput blocks? terminates? {
+        blocks? console_read_line::<DarwinX86ConsoleBytes>(out_line)
     }
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block DarwinX86ConsoleBytes::read_byte()
+    reaches |process|::StandardInput blocks? {
+        blocks? DarwinX86ConsoleBytes::read_byte()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         DarwinX86ConsoleBytes::write_byte(byte);
@@ -287,20 +287,20 @@ public DarwinX86Console satisfies Console {
 LinuxX86ConsoleRaw satisfies PosixConsoleRawOperations {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none {
-        block LinuxX86ConsoleIo::read(descriptor, buffer, count)
+    reaches |process|::StandardInput blocks? {
+        blocks? LinuxX86ConsoleIo::read(descriptor, buffer, count)
     }
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none {
+    reaches |process|::StandardOutput {
         LinuxX86ConsoleIo::write(descriptor, buffer, count)
     }
 }
 
 LinuxX86ConsoleBytes satisfies ConsoleByteOperations {
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block posix_console_read_byte::<LinuxX86ConsoleRaw>()
+    reaches |process|::StandardInput blocks? {
+        blocks? posix_console_read_byte::<LinuxX86ConsoleRaw>()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         posix_console_write_byte::<LinuxX86ConsoleRaw>(byte);
@@ -311,20 +311,20 @@ LinuxX86ConsoleBytes satisfies ConsoleByteOperations {
 LinuxArm64ConsoleRaw satisfies PosixConsoleRawOperations {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none {
-        block LinuxArm64ConsoleIo::read(descriptor, buffer, count)
+    reaches |process|::StandardInput blocks? {
+        blocks? LinuxArm64ConsoleIo::read(descriptor, buffer, count)
     }
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none {
+    reaches |process|::StandardOutput {
         LinuxArm64ConsoleIo::write(descriptor, buffer, count)
     }
 }
 
 LinuxArm64ConsoleBytes satisfies ConsoleByteOperations {
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block posix_console_read_byte::<LinuxArm64ConsoleRaw>()
+    reaches |process|::StandardInput blocks? {
+        blocks? posix_console_read_byte::<LinuxArm64ConsoleRaw>()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         posix_console_write_byte::<LinuxArm64ConsoleRaw>(byte);
@@ -335,20 +335,20 @@ LinuxArm64ConsoleBytes satisfies ConsoleByteOperations {
 DarwinArm64ConsoleRaw satisfies PosixConsoleRawOperations {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none {
-        block DarwinArm64ConsoleIo::read(descriptor, buffer, count)
+    reaches |process|::StandardInput blocks? {
+        blocks? DarwinArm64ConsoleIo::read(descriptor, buffer, count)
     }
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none {
+    reaches |process|::StandardOutput {
         DarwinArm64ConsoleIo::write(descriptor, buffer, count)
     }
 }
 
 DarwinArm64ConsoleBytes satisfies ConsoleByteOperations {
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block posix_console_read_byte::<DarwinArm64ConsoleRaw>()
+    reaches |process|::StandardInput blocks? {
+        blocks? posix_console_read_byte::<DarwinArm64ConsoleRaw>()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         posix_console_write_byte::<DarwinArm64ConsoleRaw>(byte);
@@ -359,20 +359,20 @@ DarwinArm64ConsoleBytes satisfies ConsoleByteOperations {
 DarwinX86ConsoleRaw satisfies PosixConsoleRawOperations {
     machine read(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 0 && count <= 4
-    reaches |process|::StandardInput blocks crashes none {
-        block DarwinX86ConsoleIo::read(descriptor, buffer, count)
+    reaches |process|::StandardInput blocks? {
+        blocks? DarwinX86ConsoleIo::read(descriptor, buffer, count)
     }
     machine write(descriptor: i32, buffer: @mutable i32, count: u64) -> i64
     requires descriptor == 1 && count <= 4
-    reaches |process|::StandardOutput crashes none {
+    reaches |process|::StandardOutput {
         DarwinX86ConsoleIo::write(descriptor, buffer, count)
     }
 }
 
 DarwinX86ConsoleBytes satisfies ConsoleByteOperations {
     machine read_byte() -> ByteRead
-    reaches |process|::StandardInput blocks crashes none {
-        block posix_console_read_byte::<DarwinX86ConsoleRaw>()
+    reaches |process|::StandardInput blocks? {
+        blocks? posix_console_read_byte::<DarwinX86ConsoleRaw>()
     }
     machine write_byte(byte: i32) reaches |process|::StandardOutput {
         posix_console_write_byte::<DarwinX86ConsoleRaw>(byte);
@@ -384,9 +384,9 @@ DarwinX86ConsoleBytes satisfies ConsoleByteOperations {
 // A one-byte read can yield one byte, EOF, or an error. An invalid transfer
 // count also leaves this operation without a valid byte.
 machine posix_console_read_byte<const Raw: PosixConsoleRawOperations>() -> ByteRead
-reaches |process|::StandardInput blocks crashes none {
+reaches |process|::StandardInput blocks? {
     let mutable cell: i32 = 0;
-    let count: i64 = block Raw::read(0, @mutable cell, 1);
+    let count: i64 = blocks? Raw::read(0, @mutable cell, 1);
     transition count {
         1 -> byte(cell),
         0 -> end(),
@@ -411,30 +411,31 @@ reaches |process|::StandardOutput {
 // and an empty destination returns Full(0). LF in the last slot still completes
 // the line. Finite storage does not promise a bound on waiting for host input.
 machine console_read_line<const Bytes: ConsoleByteOperations>(out_line: @mutable [u8]) -> LineReadResult
-reaches |process|::StandardInput blocks crashes none {
-    transition { _ -> block scan(out_line, 0) }
-    machine scan(out_line: @mutable [u8], position: u64) -> LineReadResult {
+reaches |process|::StandardInput blocks? terminates? {
+    transition { _ -> blocks? scan(out_line, 0) }
+    machine scan(out_line: @mutable [u8], position: u64) -> LineReadResult blocks? terminates? {
         transition position < out_line.length {
-            true -> block read(out_line, position, position + 1),
+            true -> blocks? read(out_line, position, position + 1),
             false -> full(position)
         }
     }
     machine read(out_line: @mutable [u8], position: u64, next: u64) -> LineReadResult
-    requires position < out_line.length {
-        let observed: ByteRead = block Bytes::read_byte();
+    requires position < out_line.length blocks? terminates? {
+        let observed: ByteRead = blocks? Bytes::read_byte();
         transition observed {
-            ByteRead::Byte { value } -> block store(out_line, position, next, value),
+            ByteRead::Byte { value } -> blocks? store(out_line, position, next, value),
             ByteRead::Eof -> end(position),
             ByteRead::Error -> failed(position)
         }
     }
     machine store(out_line: @mutable [u8], position: u64, next: u64, value: i32) -> LineReadResult
     requires position < out_line.length && value >= 0 && value <= 255
+    blocks? terminates?
     {
         out_line[position] = value as u8;
         transition value == 10 {
             true -> complete(next),
-            false -> block scan(out_line, next)
+            false -> blocks? scan(out_line, next)
         }
     }
     machine failed(count: u64) -> LineReadResult { LineReadResult::Error { count: count } }

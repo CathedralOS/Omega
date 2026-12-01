@@ -24,7 +24,7 @@ machine run(payload: u64 in PositiveSmall) -> u64 {
 }
 const PAYLOAD: u64 in PositiveSmall = 3u64 as +PositiveSmall;
 machine witness() -> u64 { run(PAYLOAD) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition witness() == 2 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

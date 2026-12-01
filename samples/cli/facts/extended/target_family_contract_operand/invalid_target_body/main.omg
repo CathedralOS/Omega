@@ -44,7 +44,7 @@ reaches Choosing
 requires machine Callback(argument: @Value, count: u64) -> bool;
 { Choosing::choose::<Value, Callback>(value, 42) }
 
-machine run_case(item_code: u64, expected: bool) reaches Choosing, DirectRouting crashes Trap {
+machine run_case(item_code: u64, expected: bool) reaches Choosing, DirectRouting crashes? Trap {
     let item: Item = Item { code: item_code };
     let direct: bool = DirectRouting::direct(@item);
     let forwarded: bool = forward::<Item, matches>(@item);
@@ -53,15 +53,15 @@ machine run_case(item_code: u64, expected: bool) reaches Choosing, DirectRouting
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }
 
-boundary trait DirectRouting { machine direct(item: @Item) -> bool reaches Choosing crashes none; }
+boundary trait DirectRouting { machine direct(item: @Item) -> bool reaches Choosing; }
 DirectCode satisfies DirectRouting {
     machine direct(item: @Item) -> bool reaches Choosing { Choosing::choose::<Item, matches>(item, 42) }
 }
 
-machine main() reaches Choosing, DirectRouting crashes Trap {
+machine main() reaches Choosing, DirectRouting crashes? Trap {
     run_case(42, true);
     run_case(43, false);
 }

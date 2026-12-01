@@ -28,7 +28,7 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
     |console|::Console::write_line("elapsed_timer: times a 50ms workload with system::time");
     let start: |time|::Instant = |time|::instant_now();
     let pause: |time|::Duration = |time|::Duration { seconds: 0, subsecond_nanoseconds: 50000000 };
-    let slept: u32 = block |time|::sleep_for(pause);
+    let slept: u32 = blocks? |time|::sleep_for(pause);
     transition slept == 50 {
         true -> read_elapsed(context, start),
         false -> fail_request(context)
@@ -69,5 +69,5 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput + |time_host|::TimeHost {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

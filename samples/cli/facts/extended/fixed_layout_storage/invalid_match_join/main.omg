@@ -6,7 +6,7 @@ use {omega}/language/core/layout.omg;
 public domain u64::Delivered requires self >= 42u64 && self <= 42u64;
 public data Pair [copy] { lo: u64 in Delivered; hi: u64; }
 PairLayout satisfies |layout|::FixedLayout<Pair> {
-    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 8 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -22,7 +22,7 @@ machine make() -> |layout|::LayoutStorage<Pair, PairLayout> {
 machine first(marker: @mutable u64) -> |layout|::LayoutStorage<Pair, PairLayout> { $marker = 17u64; make() }
 machine second(marker: @mutable u64) -> |layout|::LayoutStorage<Pair, PairLayout> { $marker = 29u64; make() }
 machine choose(flag: bool, marker: @mutable u64) -> |layout|::LayoutStorage<Pair, PairLayout> { match flag { true -> first(marker), false -> second(marker) } }
-machine exercise(flag: bool, expected_marker: u64) crashes Trap {
+machine exercise(flag: bool, expected_marker: u64) crashes? Trap {
     let mutable marker: u64 = 0u64;
     let value: |layout|::LayoutStorage<Pair, PairLayout> = choose(flag, @mutable marker);
     let difference: u64 = (value.lo as -Delivered) - 42u64;
@@ -34,4 +34,4 @@ machine exercise(flag: bool, expected_marker: u64) crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() crashes Trap { exercise(true, 17u64); exercise(false, 29u64); }
+machine main() crashes? Trap { exercise(true, 17u64); exercise(false, 29u64); }

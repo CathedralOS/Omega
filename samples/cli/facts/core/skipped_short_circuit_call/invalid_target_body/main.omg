@@ -16,11 +16,11 @@ ensures result == 0u64
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -28,7 +28,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -36,7 +36,7 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 }
 
 boundary trait SelectedGate {
-    machine ready() -> bool reaches none ensures result == true crashes none;
+    machine ready() -> bool reaches none ensures result == true;
 }
 
 X86Gate satisfies SelectedGate {
@@ -51,7 +51,7 @@ ArmGate satisfies SelectedGate {
     }
 }
 
-machine main() reaches SelectedGate crashes Trap {
+machine main() reaches SelectedGate crashes? Trap {
     let mutable counter: u64 = 0u64;
     let ready: bool = SelectedGate::ready();
     let first: bool = ready && bump(@mutable counter);
@@ -60,7 +60,7 @@ machine main() reaches SelectedGate crashes Trap {
         true -> bad(),
         false -> check(kept, counter)
     }
-    machine check(kept: u64, counter: u64) crashes Trap {
+    machine check(kept: u64, counter: u64) crashes? Trap {
         transition kept == 0u64 && counter == 0u64 {
             true -> done(),
             false -> bad()
@@ -70,11 +70,11 @@ machine main() reaches SelectedGate crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine x86_entry() reaches SelectedGate crashes Trap {
+machine x86_entry() reaches SelectedGate crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() reaches SelectedGate crashes Trap {
+machine arm_entry() reaches SelectedGate crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

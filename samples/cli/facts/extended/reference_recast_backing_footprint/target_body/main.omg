@@ -3,11 +3,11 @@
 // Place: target_body.
 data Pair { first: u8; second: u8; }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -15,7 +15,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -24,12 +24,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedObserve {
     machine observe(view: @Pair, original: address) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap;
 }
 
 X86Observe satisfies SelectedObserve {
     machine observe(view: @Pair, original: address) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         address_of(@view.first) == original && view.second == 37
@@ -38,7 +38,7 @@ X86Observe satisfies SelectedObserve {
 
 ArmObserve satisfies SelectedObserve {
     machine observe(view: @Pair, original: address) -> bool
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         address_of(@view.first) == original && view.second == 37
@@ -52,17 +52,17 @@ machine probe() -> bool {
     let view: @Pair = @bytes[1] as @Pair;
     SelectedObserve::observe(view, original)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let accepted: bool = probe();
     transition accepted { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

@@ -153,13 +153,13 @@ fn a_shared_specialization_keeps_each_callers_type_argument_regions() {
     let typed = typed_source(
         r"
         data Packet<'s> { byte: @'s u8; }
-        machine pick_second<A, B>(left: A, right: B) -> B reaches none crashes none { move right }
+        machine pick_second<A, B>(left: A, right: B) -> B reaches none { move right }
         machine first<'same>(left: Packet<'same>, right: Packet<'same>) -> Packet<'same>
-            reaches none crashes none {
+            reaches none {
             pick_second::<Packet<'same>, Packet<'same>>(move left, move right)
         }
         machine second<'a, 'b>(left: Packet<'a>, right: Packet<'b>) -> Packet<'b>
-            reaches none crashes none {
+            reaches none {
             pick_second::<Packet<'a>, Packet<'b>>(move left, move right)
         }
     ",
@@ -203,18 +203,18 @@ fn preparing_two_workers_keeps_the_selected_machine_in_each_return_type() {
     let source = r"
         use {omega}/language/core/activation.omg;
         use {omega}/language/core/task.omg;
-        machine read_left(value: u8) -> u8 reaches none crashes none { read_right(value) }
-        machine read_right(value: u8) -> u8 reaches none crashes none { value }
+        machine read_left(value: u8) -> u8 reaches none { read_right(value) }
+        machine read_right(value: u8) -> u8 reaches none { value }
         machine make_left<'storage>(backing: @'storage mutable [u8])
             -> |activation|::ActivationPreparation<'storage, u8,
                 |activation|::ReadyActivation<'storage, u8, u8, read_left, |task|::ActivationStorage::Fixed>>
-            reaches none crashes none {
+            reaches none {
             |activation|::prepare::<u8, u8, read_left, |task|::ActivationStorage::Fixed>(0u8, backing)
         }
         machine make_right<'storage>(backing: @'storage mutable [u8])
             -> |activation|::ActivationPreparation<'storage, u8,
                 |activation|::ReadyActivation<'storage, u8, u8, read_right, |task|::ActivationStorage::Fixed>>
-            reaches none crashes none {
+            reaches none {
             |activation|::prepare::<u8, u8, read_right, |task|::ActivationStorage::Fixed>(0u8, backing)
         }
     ";
@@ -297,11 +297,11 @@ fn preparing_a_child_names_its_worker_and_returns_the_rejected_backing() {
         r"
         use {omega}/language/core/activation.omg;
         use {omega}/language/core/task.omg;
-        machine worker(input: u8) -> u8 reaches none crashes none { input }
+        machine worker(input: u8) -> u8 reaches none { input }
         machine make<'storage>(input: u8, backing: @'storage mutable [u8])
             -> |activation|::ActivationPreparation<'storage, u8,
                 |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>>
-            reaches none crashes none {
+            reaches none {
             |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(input, backing)
         }
     ",
@@ -481,7 +481,7 @@ fn park_requires_the_source_revision_of_its_nominal_reply() {
         use {omega}/language/core/reply.omg;
         machine await_decision<'slot>(
             request: |reply|::Publication<'slot> in |reply|::Issued<|reply|::RequestRole, |generator|::Decision>
-        ) -> |generator|::Decision reaches none crashes none suspends {
+        ) -> |generator|::Decision reaches none suspends {
             suspend |activation|::park::<|generator|::Decision>(move request)
         }
     ";
@@ -569,11 +569,11 @@ fn fixed_step_and_resume_preserve_the_closed_owner_and_returned_inputs() {
         use {omega}/language/core/activation.omg;
         use {omega}/language/core/task.omg;
         use {omega}/language/core/reply.omg;
-        machine worker(value: u8) -> u8 reaches none crashes none { value }
+        machine worker(value: u8) -> u8 reaches none { value }
         machine make<'storage>(backing: @'storage mutable [u8])
             -> |activation|::ActivationPreparation<'storage, u8,
                 |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>>
-            reaches none crashes none {
+            reaches none {
             |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(7u8, backing)
         }
         machine advance<'storage>(owner: |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>)
@@ -588,7 +588,7 @@ fn fixed_step_and_resume_preserve_the_closed_owner_and_returned_inputs() {
         ) -> |activation|::ResumeAttempt<'slot, u8,
             |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>,
             |activation|::SuspendedActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>>
-            reaches none crashes none {
+            reaches none {
             |activation|::resume::<u8, u8, u8, worker, |task|::ActivationStorage::Fixed>(move owner, move permit, value)
         }
     ";
@@ -778,13 +778,13 @@ fn a_prepared_execution_owner_cannot_escape_its_backing() {
     let source = r"
         use {omega}/language/core/activation.omg;
         use {omega}/language/core/task.omg;
-        machine worker(value: u8) -> u8 reaches none crashes none { value }
+        machine worker(value: u8) -> u8 reaches none { value }
         data MaybeOwner<'storage> {
             case Kept(owner: |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>);
             case Empty;
         }
         machine keep<'storage>(backing: @'storage mutable [u8]) -> MaybeOwner<'storage>
-        reaches none crashes none {
+        reaches none {
             let mutable scratch: [u8; 1] = [0u8];
             match |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(7u8, BACKING) {
                 |activation|::ActivationPreparation::Ready { owner } -> MaybeOwner::Kept { owner: owner },
@@ -847,7 +847,7 @@ fn stepping_keeps_the_original_backing_live_in_both_outcomes() {
     let source = r"
         use {omega}/language/core/activation.omg;
         use {omega}/language/core/task.omg;
-        machine worker(value: u8) -> u8 reaches none crashes none { value }
+        machine worker(value: u8) -> u8 reaches none { value }
         data Outcome<'storage> {
             case Completed(bytes: @'storage mutable [u8]);
             case Parked(owner: |activation|::SuspendedActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>);
@@ -895,7 +895,7 @@ fn a_stepped_worker_returns_its_input_reference_with_the_original_lifetime() {
 
         data Input<'value> { original: @'value u8; }
         machine worker<'value>(input: Input<'value>) -> @'value u8
-            reaches none crashes none { input.original }
+            reaches none { input.original }
         machine failed() -> |never|::Never reaches none crashes Trap { crash Trap; }
 
         machine borrow_result<'value>(original: @'value u8, backing: @mutable [u8]) -> @'value u8
@@ -937,21 +937,21 @@ fn two_ready_owners_need_independent_live_backing() {
     let source = r"
         use {omega}/language/core/activation.omg;
         use {omega}/language/core/task.omg;
-        machine worker(value: u8) -> u8 reaches none crashes none { value }
+        machine worker(value: u8) -> u8 reaches none { value }
         data MaybeOwner<'storage> {
             case Kept(owner: |activation|::ReadyActivation<'storage, u8, u8, worker, |task|::ActivationStorage::Fixed>);
             case Empty;
         }
         data Owners<'storage> { first: MaybeOwner<'storage>; second: MaybeOwner<'storage>; }
         machine keep<'storage>(backing: @'storage mutable [u8]) -> MaybeOwner<'storage>
-            reaches none crashes none {
+            reaches none {
             match |activation|::prepare::<u8, u8, worker, |task|::ActivationStorage::Fixed>(7u8, backing) {
                 |activation|::ActivationPreparation::Ready { owner } -> MaybeOwner::Kept { owner: move owner },
                 |activation|::ActivationPreparation::Rejected { arguments, retained } -> MaybeOwner::Empty,
             }
         }
         machine pair<'storage>(left: @'storage mutable [u8], right: @'storage mutable [u8])
-            -> Owners<'storage> reaches none crashes none {
+            -> Owners<'storage> reaches none {
             let first: MaybeOwner<'storage> = keep(@mutable left[..]);
             let second: MaybeOwner<'storage> = keep(@mutable SECOND[..]);
             Owners { first: move first, second: move second }
@@ -987,13 +987,13 @@ public domain First::Ready access FirstIssuance;
 public domain Second::Done access SecondIssuance;
 FirstIssuance satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_first)] })
     }
 }
 SecondIssuance satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(make_second)] })
     }
 }
@@ -1816,11 +1816,11 @@ fn a_selected_trait_reader_uses_only_its_authorized_ticket() {
     );
     let selected = original.replacen(constructor, &policy, 1).replace(
         "machine number(ticket: Ticket in Stamped) -> i32 { ticket.number }",
-        r"trait Inspect { machine field(ticket: @Ticket in Stamped) -> i32 reaches none crashes none; }
+        r"trait Inspect { machine field(ticket: @Ticket in Stamped) -> i32 reaches none; }
         TicketReader satisfies Inspect {
-            machine field(ticket: @Ticket in Stamped) -> i32 reaches none crashes none { ticket.number }
+            machine field(ticket: @Ticket in Stamped) -> i32 reaches none { ticket.number }
         }
-        machine forward<const Ops: Inspect>(ticket: @Ticket in Stamped) -> i32 reaches none crashes none {
+        machine forward<const Ops: Inspect>(ticket: @Ticket in Stamped) -> i32 reaches none {
             Ops::field(ticket)
         }
         machine number(ticket: Ticket in Stamped) -> i32 { forward::<TicketReader>(@ticket) }",
@@ -2429,7 +2429,7 @@ public data CellView = CellStorage in Cell::Mapped;
 
 public CellLayout satisfies |layout|::FixedLayout<Cell> {
     public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {
             key: schema.fields[0].key,
@@ -2441,7 +2441,7 @@ public CellLayout satisfies |layout|::FixedLayout<Cell> {
 
 public CellPolicy satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflection|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(
             @mutable plan,

@@ -46,8 +46,8 @@ machine exclude(builder: @mutable BuildPlan, cause: CrashCause) {
 "#
     .replace("HOST", host.target_name());
     let program = r#"
-machine main() crashes Trap { selected(); }
-machine selected() crashes Trap { BEHAVIOR }
+machine main() crashes? Trap { selected(); }
+machine selected() crashes? Trap { BEHAVIOR }
 "#;
     for command in ["run", "build"] {
         let (passed, report) = execute(
@@ -158,7 +158,7 @@ machine build(b: @mutable BuildPlan) {
     .replace("LOCATOR", import);
     let program = r#"use {omega}/language/core/unsafe.omg as trust;
 boundary trait Transport {
-    machine open(family: i32, kind: i32, protocol: i32) -> i32 reaches |trust|::ForeignCodeExecution crashes none;
+    machine open(family: i32, kind: i32, protocol: i32) -> i32 reaches |trust|::ForeignCodeExecution;
 }
 machine main() reaches |trust|::ForeignCodeExecution invokes Transport {
     _ = Transport::open(2i32, 2i32, 0i32);
@@ -244,7 +244,7 @@ machine build(builder: @mutable BuildPlan) {
     let program = r#"
 boundary trait Wait {
     machine poll(descriptors: u64, count: u32, milliseconds: i32) -> i32
-    reaches none crashes none;
+    reaches none;
 }
 machine main() reaches none invokes Wait {
     let first: i32 = Wait::poll(0u64, 0u32, 0i32);

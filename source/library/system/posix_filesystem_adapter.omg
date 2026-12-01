@@ -1741,7 +1741,7 @@ machine posix_filesystem_unlock(filesystem: @mutable PosixFilesystem, file: |fil
 boundary trait PosixCanonicalLibc {
     machine resolve(path: @[u8; 4096], output: @mutable [u8; 4096]) -> u64
     reaches |authority|::FilesystemMetadataQuery
-    crashes none;
+;
 }
 
 // libc keeps `errno` in the calling thread's storage and exposes it only as
@@ -1754,7 +1754,7 @@ boundary trait PosixCanonicalLibc {
 boundary trait PosixErrno {
     machine slot() -> @i32
     reaches none
-    crashes none;
+;
 }
 
 // The `errno` of the libc call that just failed, read through the admitted view.

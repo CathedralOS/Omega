@@ -10,11 +10,11 @@ machine consume(diff: i64) -> i32
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -22,7 +22,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -31,12 +31,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedSubtractSigned {
     machine subtract_signed(minuend: i64, subtrahend: i64) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires minuend >= 79 && minuend <= 100 && subtrahend >= 20 && subtrahend <= 30;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires minuend >= 79 && minuend <= 100 && subtrahend >= 20 && subtrahend <= 30;
 }
 
 X86SubtractSigned satisfies SelectedSubtractSigned {
     machine subtract_signed(minuend: i64, subtrahend: i64) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires minuend >= 79 && minuend <= 100 && subtrahend >= 20 && subtrahend <= 30
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires minuend >= 79 && minuend <= 100 && subtrahend >= 20 && subtrahend <= 30
     {
         SelectedBodyCheck::require_tag(17u64);
         let diff: i64 = minuend - subtrahend;
@@ -46,7 +46,7 @@ X86SubtractSigned satisfies SelectedSubtractSigned {
 
 ArmSubtractSigned satisfies SelectedSubtractSigned {
     machine subtract_signed(minuend: i64, subtrahend: i64) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires minuend >= 79 && minuend <= 100 && subtrahend >= 20 && subtrahend <= 30
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires minuend >= 79 && minuend <= 100 && subtrahend >= 20 && subtrahend <= 30
     {
         SelectedBodyCheck::require_tag(29u64);
         let diff: i64 = minuend - subtrahend;
@@ -58,7 +58,7 @@ machine evaluate() -> i32 {
     SelectedSubtractSigned::subtract_signed(79, 25)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i32 = evaluate();
     transition res == 15 {
         true -> done(),
@@ -67,11 +67,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

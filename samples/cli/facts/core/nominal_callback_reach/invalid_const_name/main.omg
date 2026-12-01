@@ -31,7 +31,7 @@ data Reading {
     bytes: [u8; measured()];
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition Reading::SIZE == 42u64 {
         true -> done(),
         _ -> bad()

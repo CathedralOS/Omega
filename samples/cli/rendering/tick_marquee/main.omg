@@ -24,44 +24,45 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
     |console|::Console::write_line("tick_marquee: a # sweeps 24 frames, then real elapsed time is asserted");
     main.t_start = |time|::instant_now();
     main.frame = 0u32 as +Wrapping;
-    transition { _ -> block frame_loop(main) }
-    machine frame_loop(main: @mutable Main) {
-        transition main.frame < 24 { true -> block draw(main), _ -> block finish(main) }
+    transition { _ -> blocks? frame_loop(main) }
+    machine frame_loop(main: @mutable Main) blocks? {
+        transition main.frame < 24 { true -> blocks? draw(main), _ -> blocks? finish(main) }
     }
-    machine draw(main: @mutable Main) {
+    machine draw(main: @mutable Main) blocks? {
         main.line = "            ";
         main.pos = main.frame % 12;
-        transition main.pos < 12 { true -> block put(main), _ -> block finish(main) }
+        transition main.pos < 12 { true -> blocks? put(main), _ -> blocks? finish(main) }
     }
     machine put(main: @mutable Main)
     requires main.pos < 12
+    blocks?
     {
         main.line[main.pos as -Wrapping] = 35;
         |console|::Console::write_line(@main.line[..]);
-        block |clock|::Clock::sleep(15);
+        blocks? |clock|::Clock::sleep(15);
         main.frame = main.frame + 1;
-        transition { _ -> block frame_loop(main) }
+        transition { _ -> blocks? frame_loop(main) }
     }
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) blocks? {
         let elapsed: |time|::Duration = |time|::elapsed_since(main.t_start);
         transition elapsed.seconds == 0 {
-            true -> block check_subsecond(main, elapsed.subsecond_nanoseconds),
-            false -> block ok(main)
+            true -> blocks? check_subsecond(main, elapsed.subsecond_nanoseconds),
+            false -> blocks? ok(main)
         }
     }
-    machine check_subsecond(main: @mutable Main, subsecond_nanoseconds: u32) {
-        transition subsecond_nanoseconds >= 100000000 { true -> block ok(main), _ -> block bad(main) }
+    machine check_subsecond(main: @mutable Main, subsecond_nanoseconds: u32) blocks? {
+        transition subsecond_nanoseconds >= 100000000 { true -> blocks? ok(main), _ -> blocks? bad(main) }
     }
-    machine ok(main: @mutable Main)  {
+    machine ok(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: 24 frames drawn and elapsed time >= 100ms (exit 0)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
-    machine bad(main: @mutable Main) {
+    machine bad(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: elapsed time came in under 100ms (exit 1)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(1);
     }
 }
@@ -69,5 +70,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |clock|:
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |clock|::Clock + |process_authority|::StandardInput + |process_authority|::StandardOutput + |time_host|::TimeHost {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

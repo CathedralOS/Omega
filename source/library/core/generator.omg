@@ -10,8 +10,8 @@ public data Decision [copy] {
 // A transport holds one item until its receiver takes it. Taking from an
 // empty endpoint returns None. Publishing transfers ownership of the item.
 public trait Transport<Endpoint, Item> {
-    machine publish(endpoint: @Endpoint, item: Item) reaches none crashes none;
-    machine take(endpoint: @Endpoint) -> |option|::Optional<Item> reaches none crashes none;
+    machine publish(endpoint: @Endpoint, item: Item) reaches none;
+    machine take(endpoint: @Endpoint) -> |option|::Optional<Item> reaches none;
 }
 
 public data Slot<Endpoint> {
@@ -36,7 +36,7 @@ public data Pair<'slot, Endpoint, Item, const Ops: Transport<Endpoint, Item>> {
 // exclusive borrow of the reply slot lasts until both reply halves settle.
 public machine open<'slot, Endpoint, Item, const Ops: Transport<Endpoint, Item>>(
     slot: @'slot mutable Slot<Endpoint>
-) -> Pair<'slot, Endpoint, Item, Ops> reaches none crashes none {
+) -> Pair<'slot, Endpoint, Item, Ops> reaches none {
     let halves: |reply|::ReplyPair<'slot, Decision> = |reply|::new_reply_pair::<Decision>(@mutable slot.reply);
     Pair {
         emitter: Emitter { endpoint: @slot.endpoint, request: move halves.request },
@@ -46,9 +46,9 @@ public machine open<'slot, Endpoint, Item, const Ops: Transport<Endpoint, Item>>
 
 public machine emit<'slot, Endpoint, Item, const Ops: Transport<Endpoint, Item>>(
     emitter: Emitter<'slot, Endpoint, Item, Ops>, item: Item
-) -> Decision reaches none crashes none suspends {
+) -> Decision reaches none suspends? {
     Ops::publish(emitter.endpoint, move item);
-    suspend |activation|::park::<Decision>(move emitter.request)
+    suspends? |activation|::park::<Decision>(move emitter.request)
 }
 
 public data Reception<'slot, Endpoint, Item, const Ops: Transport<Endpoint, Item>> {
@@ -60,7 +60,7 @@ public data Reception<'slot, Endpoint, Item, const Ops: Transport<Endpoint, Item
 // the answer permit until this endpoint has actually supplied an item.
 public machine try_receive<'slot, Endpoint, Item, const Ops: Transport<Endpoint, Item>>(
     receiver: Receiver<'slot, Endpoint, Item, Ops>
-) -> Reception<'slot, Endpoint, Item, Ops> reaches none crashes none {
+) -> Reception<'slot, Endpoint, Item, Ops> reaches none {
     let taken: |option|::Optional<Item> = Ops::take(receiver.endpoint);
     match taken {
         |option|::Optional::None -> Reception::Pending { receiver: move receiver },

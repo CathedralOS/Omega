@@ -14,11 +14,11 @@ machine verify_shifted(shifted: i64) -> i64
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -26,7 +26,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -35,13 +35,13 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedProbe {
     machine exercise(val: i64) -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         requires val >= 75 && val <= 75;
 }
 
 X86Probe satisfies SelectedProbe {
     machine exercise(val: i64) -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         requires val >= 75 && val <= 75
     {
         SelectedBodyCheck::require_tag(17u64);
@@ -51,7 +51,7 @@ X86Probe satisfies SelectedProbe {
 
 ArmProbe satisfies SelectedProbe {
     machine exercise(val: i64) -> i64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         requires val >= 75 && val <= 75
     {
         SelectedBodyCheck::require_tag(29u64);
@@ -69,7 +69,7 @@ ArmProbe satisfies SelectedProbe {
 
 machine main()
     reaches SelectedProbe, SelectedBodyCheck
-    crashes Trap
+    crashes? Trap
 {
     let val: i64 = 300;
     let shifted: i64 = compute_shift(val);
@@ -82,11 +82,11 @@ machine main()
     machine bad() { crash Trap; }
 }
 
-machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

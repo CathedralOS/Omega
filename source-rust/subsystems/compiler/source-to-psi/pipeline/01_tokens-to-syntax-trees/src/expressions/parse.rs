@@ -1156,7 +1156,9 @@ impl<'tokens, 'source> Machine<'tokens, 'source> {
         {
             let span = input.current_source_span();
             let (value, input) = input.take_string_bytes()?;
-            let expression = syntax_trees.expressions.insert(ExpressionNode::String(value));
+            let expression = syntax_trees
+                .expressions
+                .insert(ExpressionNode::String(value));
             syntax_trees.expressions.set_source_span(expression, span);
             return Ok(Step::Value(expression, input));
         }

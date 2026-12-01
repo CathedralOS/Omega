@@ -17,8 +17,8 @@ machine number(ticket: Ticket in Stamped) -> u32 {
     bare.number
 }
 machine complete() { }
-machine fail() crashes Trap { crash Trap; }
-machine main() crashes Trap {
+machine fail() crashes? Trap { crash Trap; }
+machine main() crashes? Trap {
     let first: u32 = number(ISSUED[0u64]);
     let second: u32 = number(ISSUED[1u64]);
     let written: u32 = number(WRITTEN[0u64]);

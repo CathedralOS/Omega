@@ -49,7 +49,7 @@ ensures result <= 80
     NextTotal
 }
 machine forward(total: u64) -> u64 requires total <= 80 ensures result <= 80 { total }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let nil [erased]: Vector<0, 0> = Vector::Nil;
     let total: u64 = forward(open_total::<0, 0, 1, 7>(nil));
     let remaining: u64 = 80u64 - total;

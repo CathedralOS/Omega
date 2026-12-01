@@ -74,7 +74,7 @@ machine absent<'input>(found: |option|::Optional<Found<'input>>) -> bool {
     transition found { |option|::Optional::Some { value } -> false, |option|::Optional::None -> true }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let bytes: [u8; 9] = [91, 170, 187, 170, 188, 170, 31, 170, 92];
     let wildcard: [PatternByte; 3] = [
         PatternByte { expected: 170, mask: 255 },

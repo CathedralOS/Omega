@@ -18,7 +18,7 @@ public data WordPlacement = Word in Word::Placed;
 
 public WordLayout satisfies |layout|::FixedLayout<Word> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
         entries[1] = |layout|::FieldEntry { key: schema.fields[1].key, representation: |layout|::FieldPlan::At { offset: 8 } };
@@ -29,7 +29,7 @@ public WordLayout satisfies |layout|::FixedLayout<Word> {
 
 public WordAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         let mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         |access|::observe(@mutable plan, |reflect|::field(Word::prefix),
             |layout|::FieldAccess::Stable { read: true, take: false, write: true, swap: false, exposure: |layout|::Exposure::Exported });
@@ -58,13 +58,13 @@ MemorySupply satisfies |layout|::ResourceProfileSupply<TestMemory> {
 }
 
 boundary trait NativeAllocation {
-    machine allocate(count: u64, width: u64) -> address reaches none crashes none;
+    machine allocate(count: u64, width: u64) -> address reaches none;
 }
 TestRoots satisfies |extent|::ExtentRootProvider {
     machine grant(root: |extent|::Extent) -> |extent|::Extent
     reaches none
     ensures |extent|::no_wrap(result.base, result.length)
-    crashes Trap
+    crashes? Trap
     {
         transition root.length <= 1048576 && root.base <= 18446744073708503039 {
             true -> ok(root),
@@ -89,7 +89,7 @@ TestVacant satisfies |extent|::VacantContentTransfer {
 
 // Place: const_name.
 const CAPACITY: u64 = 64;
-machine main() crashes Trap crashes Abort {
+machine main() crashes? Trap crashes? Abort {
     let address: address = NativeAllocation::allocate(1, CAPACITY);
     transition address != 0 { true -> allocated(address), false -> bad() }
     machine allocated(address: address) requires address != 0 {
@@ -114,9 +114,9 @@ machine main() crashes Trap crashes Abort {
     machine bad() { crash Trap; }
 }
 
-machine transport(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, choose: bool) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap { exercise(storage) }
+machine transport(storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, choose: bool) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes? Trap { exercise(storage) }
 
-machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes Trap {
+machine exercise(vacant: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant crashes? Trap {
     transition |access|::initialize_owned::<WordPlacement, Word>(vacant, Word { prefix: 101, value: 17, suffix: 103 }) {
         |layout|::AccessOutcome::Ready { view } -> extract(view),
         |layout|::AccessOutcome::Rejected { returned, reason } -> bad()

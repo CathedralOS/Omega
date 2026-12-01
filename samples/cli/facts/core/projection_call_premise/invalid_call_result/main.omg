@@ -22,7 +22,7 @@ ensures result.kept
     Mark { kept: false }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mark: Mark = produced();
     let direct: bool = project(mark);
     transition hold(direct) {

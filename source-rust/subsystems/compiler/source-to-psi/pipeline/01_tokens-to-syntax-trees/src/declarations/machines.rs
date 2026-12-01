@@ -30,8 +30,7 @@ pub(crate) fn parse_machine<'tokens, 'source>(
     let (spelling, input) = if !input.at_path_head()
         && input.tokens.first().is_some_and(|token| {
             token.punctuation().is_some() && token.punctuation() != Some(PunctuationKind::Semicolon)
-        })
-    {
+        }) {
         let (spelling, input) = parse_operator_spelling(input)?;
         (Some(spelling), input)
     } else {
@@ -162,6 +161,8 @@ pub(crate) fn parse_machine<'tokens, 'source>(
             blocks_keyword_source_spans: clauses.blocks_keyword_source_spans,
             suspends: clauses.suspends,
             blocks: clauses.blocks,
+            suspend_modality: clauses.suspend_modality,
+            block_modality: clauses.block_modality,
             admitted_same_stack_bytes: clauses.admitted_same_stack_bytes,
             declares_no_crash_route: clauses.declares_no_crash_route,
             contracts: clauses.contracts,

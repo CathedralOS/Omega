@@ -30,54 +30,54 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 
     let old1: u32 in Wrapping = main.counter.fetch_add(5, NoOrdering);
     transition old1 == 10 {
-        true -> block after_add(main),
-        _ -> block bad(main)
+        true -> blocks? after_add(main),
+        _ -> blocks? bad(main)
     }
 
-    machine after_add(main: @mutable Main) {
+    machine after_add(main: @mutable Main) blocks? {
         // counter is now 15 (a field, so it survived the transition).
         let prior: u32 in Wrapping = main.counter.compare_exchange(15, 99, ReceivePublish, Receive);
         transition prior == 15 {
-            true -> block after_cas(main),
-            _ -> block bad(main)
+            true -> blocks? after_cas(main),
+            _ -> blocks? bad(main)
         }
     }
 
-    machine after_cas(main: @mutable Main) {
+    machine after_cas(main: @mutable Main) blocks? {
         transition main.counter == 99 {
-            true -> block publish_receive(main),
-            _ -> block bad(main)
+            true -> blocks? publish_receive(main),
+            _ -> blocks? bad(main)
         }
     }
 
-    machine publish_receive(main: @mutable Main) {
+    machine publish_receive(main: @mutable Main) blocks? {
         main.counter.store(100, Publish);
         let observed: u32 = main.counter.load(Receive);
         transition observed == 100 {
-            true -> block global_order(main),
-            _ -> block bad(main)
+            true -> blocks? global_order(main),
+            _ -> blocks? bad(main)
         }
     }
 
-    machine global_order(main: @mutable Main) {
+    machine global_order(main: @mutable Main) blocks? {
         main.counter.store(101, GlobalOrder);
         let observed: u32 = main.counter.load(GlobalOrder);
         transition observed == 101 {
-            true -> block good(main),
-            _ -> block bad(main)
+            true -> blocks? good(main),
+            _ -> blocks? bad(main)
         }
     }
 
-    machine good(main: @mutable Main) {
+    machine good(main: @mutable Main) blocks? {
         |console|::Console::write_line("PASS: RMW and every load/store ordering round-tripped (exit 70)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(70);
     }
-    machine bad(main: @mutable Main) {
+    machine bad(main: @mutable Main) blocks? {
         |console|::Console::write_line("FAIL: an atomic RMW or ordered load/store misbehaved (exit 71)");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(71);
     }
 }
@@ -85,5 +85,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

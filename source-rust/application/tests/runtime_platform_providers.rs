@@ -65,7 +65,7 @@ FirmwareBoot satisfies |firmware|::UefiPhysicalEntry {
     ) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices
     invokes |memory|::ProgramStorageEntry
-    crashes none {
+     {
         |firmware|::EfiStatus { code: 0u64 }
     }
 }
@@ -73,7 +73,7 @@ FirmwareBoot satisfies |firmware|::UefiPhysicalEntry {
 machine firmware_entry(
     image: |memory|::Extent in |memory|::Extent::Granted,
     storage: |memory|::Extent in |memory|::Extent::Granted
-) reaches |assembly|::MachineControl + |assembly|::InterruptControl crashes Abort {
+) reaches |assembly|::MachineControl + |assembly|::InterruptControl crashes? Abort {
     mask_interrupts();
     crash Abort;
 }
@@ -176,7 +176,7 @@ QemuBoot satisfies |firmware|::UefiPhysicalEntry {
     ) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices
     invokes |memory|::ProgramStorageEntry
-    crashes none {
+     {
         |firmware|::EfiStatus { code: 0u64 }
     }
 }
@@ -185,7 +185,7 @@ machine semantic_entry(
     image: |memory|::Extent in |memory|::Extent::Granted,
     storage: |memory|::Extent in |memory|::Extent::Granted
 ) reaches |assembly|::MachineControl + |assembly|::InterruptControl + |assembly|::PortIo
-crashes Abort {
+crashes? Abort {
     let mutable masked_flags: u64 = 0u64;
     asm clobbers r10, r15 {
         cli;

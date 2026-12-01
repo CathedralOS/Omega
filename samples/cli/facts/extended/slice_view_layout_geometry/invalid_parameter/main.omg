@@ -10,7 +10,7 @@ machine receive_align(a: u64) -> u64 {
     a
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let s: u64 = size_of::<@u64>();
     let a: u64 = align_of::<@u64>();
     let diff: u64 = receive_size(s) - (receive_align(a) * 2u64);

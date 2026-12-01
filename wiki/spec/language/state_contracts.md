@@ -57,8 +57,9 @@ No assertion becomes an admission or overrides the instruction catalog.
 Named decision: `machine-clause-delimiters`, confirmed 2026-10-30.
 
 Machine header clauses have no trailing semicolons. This applies uniformly to
-`requires`, `ensures`, `reaches`, `invokes`, `suspends`, `blocks`, `crashes`,
-`terminates` (including `terminates by`), and other machine header clauses.
+`requires`, `ensures`, `reaches`, `invokes`, `suspends` / `suspends?`,
+`blocks` / `blocks?`, `crashes` / `crashes?`, `terminates?` (and
+`terminates by`), and other machine header clauses.
 The next clause keyword or the implementation body delimits a clause; a newline
 does not change its owner. A checked machine proceeds directly from its last
 clause to its body. A semicolon before that body does not terminate a clause and
@@ -72,24 +73,24 @@ A structural callable parameter names its type alias. Clauses in the alias
 belong to the callable, and clauses on the machine using it belong to that machine.
 
 ```omega
-data ReadStep = machine() -> u64 terminates;
+data ReadStep = machine() -> u64;
 
 machine invoke<const Step: ReadStep>() -> u64
-crashes Trap
+crashes? Trap
 {
     Step()
 }
 ```
 
-Here `terminates` belongs to `ReadStep`, and `crashes Trap` belongs to
-`invoke`. To put a crash ceiling on `Step`, write it in the alias. Several
-operational clauses can appear in the same alias.
+Here `ReadStep` inherits the default termination guarantee, and `crashes? Trap`
+belongs to `invoke`. To put a crash ceiling on `Step`, write it in the alias.
+Several operational clauses can appear in the same alias.
 
 ```omega
 data WaitForValue = machine() -> u64
-    suspends
-    blocks
-    terminates;
+    suspends?
+    blocks?
+    terminates?;
 ```
 
 The same delimiter rule applies to a [theorem's proof contract](../proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use).
@@ -385,24 +386,20 @@ return at its declaration rather than at its callers. An opaque or foreign
 implementation must justify the promise through admission.
 
 Non-return grants no termination, crash permission, process-exit authority or
-resource disposition. Those remain with `terminates`, `crashes`, `reaches` and
-the terminal operation's own contract. A machine may exit or crash on some
-paths and return on others: it keeps its ordinary result type, and its
+resource disposition. Those remain with `terminates?`, `crashes` / `crashes?`,
+`reaches` and the terminal operation's own contract. A machine may exit or crash
+on some paths and return on others: it keeps its ordinary result type, and its
 `ensures` applies to the paths that return.
 
 ```omega
 public machine quit(code: i32) -> Never
 reaches ProcessExit
-crashes none
-terminates
 {
     ProcessExit::exit_process(code);
 }
 
 public machine checked_value(value: u32, fatal: bool) -> u32
 reaches ProcessExit
-crashes none
-terminates
 ensures result == value
 {
     transition fatal {
@@ -436,7 +433,7 @@ other calls:
 ```omega
 // Assuming Storage::read permits both suspension and blocking:
 transition {
-    _ -> suspend block Storage::read(storage),
+    _ -> suspends? blocks? Storage::read(storage),
 }
 ```
 
@@ -457,11 +454,11 @@ After that point the lent storage is outside that loan; a later read and
 a later write of it are each checked only against the loans still live there.
 
 Nested machine calls have no marker exemption. Their checked call envelope
-determines the required `suspend` and `block` acknowledgements, including in
-terminal position, even when lowering later implements the call with a jump.
-Markers do not redirect name resolution. Missing or partial acknowledgements
-reject; redundant markers remain permitted under
-[effects](effects.md#call-site-acknowledgements). The same
+determines the required `suspends`/`suspends?` and `blocks`/`blocks?`
+acknowledgements, including in terminal position, even when lowering later
+implements the call with a jump. Markers do not redirect name resolution.
+Missing or partial acknowledgements reject; conservative `?` markers remain
+permitted under [effects](effects.md#call-site-acknowledgements). The same
 [loan preservation requirements](../resources/suspension.md#borrows-across-suspension)
 apply in a terminal arm as at any other suspending call.
 

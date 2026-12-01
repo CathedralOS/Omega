@@ -6,7 +6,7 @@ data Grid {
     columns: u32;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable grid: Grid;
     grid.rows = 2;
     grid.columns = 3;

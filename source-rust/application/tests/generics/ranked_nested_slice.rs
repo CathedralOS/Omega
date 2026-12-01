@@ -34,7 +34,7 @@ requires items.length > 0u64
 {
     walk::<Capacity>(@items[1u64..], count +% items[0u64].code)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: Binding<3u64> = Binding { code: 7u64 };
     let b: Binding<3u64> = Binding { code: 11u64 };
     let items: [Binding<3u64>; 2] = [a, b];
@@ -88,7 +88,7 @@ terminates by items -> Slice::Length
     }
     machine done() {}
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: Binding<3u64> = Binding { code: 7u64 };
     let b: Binding<3u64> = Binding { code: 11u64 };
     let mutable items: [Binding<3u64>; 2] = [a, b];
@@ -117,7 +117,6 @@ const CONST_SIZED_HELPER_WALK: &str = r#"
 data Binding<const Capacity: u64> [copy] { code: u64; }
 data Boxed<const Capacity: u64> { items: [u64; Capacity]; }
 machine apply<const Capacity: u64>(b: Binding<Capacity>, dst: @mutable Boxed<Capacity>)
-terminates
 requires Capacity >= 1u64
 {
     dst.items[0u64] = dst.items[0u64] +% b.code;
@@ -138,7 +137,7 @@ requires Capacity >= 1u64
     }
     machine done() {}
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: Binding<3u64> = Binding { code: 7u64 };
     let b: Binding<3u64> = Binding { code: 11u64 };
     let items: [Binding<3u64>; 2] = [a, b];

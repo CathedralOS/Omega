@@ -140,13 +140,13 @@ machine add(left: u64, right: u64) -> u64 { left + right }
 machine twice(value: u64) -> u64 { add(value, value) }
 machine run(counter: @mutable Counter) {
     transition {
-        _ -> block step(1, 0)
+        _ -> blocks? step(1, 0)
     }
     machine step(value: u64, total: u64) {
         let next: u64 = twice(value);
         transition value == 0 {
-            true -> block done(total),
-            _ -> block step(0, add(total, next))
+            true -> blocks? done(total),
+            _ -> blocks? step(0, add(total, next))
         }
     }
     machine done(total: u64) {

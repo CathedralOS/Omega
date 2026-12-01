@@ -17,7 +17,7 @@ public machine read_value(outcome: @Outcome<u32, u32>) -> u32 {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let outcome: Outcome<u32, u32> = Outcome::Ok { value: 42u32 };
     let borrowed: u32 = read_value(@outcome);
     let owned: u32 = take_value(outcome);

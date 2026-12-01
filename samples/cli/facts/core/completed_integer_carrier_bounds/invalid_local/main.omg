@@ -5,7 +5,7 @@ machine probe(source: u16) -> Bound {
     let local: u16 = source;
     Bound { value: local as i32 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let low: Bound = probe(0);
     let high: Bound = probe(256);
     transition low.value == 0 && high.value == 255 {

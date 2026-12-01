@@ -21,7 +21,7 @@ requires second == 2
 const FOUR_BYTES: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
 const TWO_BYTES: [u8; 2] = [5u8, 6u8];
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let four: [u8; 4] = FOUR_BYTES;
     let two: [u8; 2] = TWO_BYTES;
     let first: u64 = apply::<FOUR, measure>(@four);

@@ -40,95 +40,95 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
     main.data[9] = 127;
     main.i = 0;
     transition {
-        _ -> block hex_loop(main)
+        _ -> blocks? hex_loop(main)
     }
 
-    machine hex_loop(main: @mutable Main) {
+    machine hex_loop(main: @mutable Main) blocks? {
         transition main.i < 16 {
-            true -> block read_byte(main),
-            _ -> block gutter_start(main)
+            true -> blocks? read_byte(main),
+            _ -> blocks? gutter_start(main)
         }
     }
 
-    machine read_byte(main: @mutable Main) {
+    machine read_byte(main: @mutable Main) blocks? {
         main.b = main.data[main.i];
         main.bw = |numeric_conversion|::widen_u8_to_u32(main.b) as u32 +Wrapping;
         main.hi = main.bw / 16;
         main.lo = main.bw - (main.hi * 16);
         transition {
-            _ -> block hi_digit(main)
+            _ -> blocks? hi_digit(main)
         }
     }
 
-    machine hi_digit(main: @mutable Main) {
+    machine hi_digit(main: @mutable Main) blocks? {
         transition main.hi < 10 {
-            true -> block hi_num(main),
-            _ -> block hi_alpha(main)
+            true -> blocks? hi_num(main),
+            _ -> blocks? hi_alpha(main)
         }
     }
 
-    machine hi_num(main: @mutable Main) {
+    machine hi_num(main: @mutable Main) blocks? {
         main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.hi + 48) as u32);
         transition {
-            _ -> block write_hi(main)
+            _ -> blocks? write_hi(main)
         }
     }
 
-    machine hi_alpha(main: @mutable Main) {
+    machine hi_alpha(main: @mutable Main) blocks? {
         main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.hi + 87) as u32);
         transition {
-            _ -> block write_hi(main)
+            _ -> blocks? write_hi(main)
         }
     }
 
-    machine write_hi(main: @mutable Main) {
+    machine write_hi(main: @mutable Main) blocks? {
         |console|::Console::write_byte(main.chi);
         transition {
-            _ -> block lo_digit(main)
+            _ -> blocks? lo_digit(main)
         }
     }
 
-    machine lo_digit(main: @mutable Main) {
+    machine lo_digit(main: @mutable Main) blocks? {
         transition main.lo < 10 {
-            true -> block lo_num(main),
-            _ -> block lo_alpha(main)
+            true -> blocks? lo_num(main),
+            _ -> blocks? lo_alpha(main)
         }
     }
 
-    machine lo_num(main: @mutable Main) {
+    machine lo_num(main: @mutable Main) blocks? {
         main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.lo + 48) as u32);
         transition {
-            _ -> block write_lo(main)
+            _ -> blocks? write_lo(main)
         }
     }
 
-    machine lo_alpha(main: @mutable Main) {
+    machine lo_alpha(main: @mutable Main) blocks? {
         main.chi = |numeric_conversion|::narrow_u32_to_i32_trapping((main.lo + 87) as u32);
         transition {
-            _ -> block write_lo(main)
+            _ -> blocks? write_lo(main)
         }
     }
 
-    machine write_lo(main: @mutable Main) {
+    machine write_lo(main: @mutable Main) blocks? {
         |console|::Console::write_byte(main.chi);
         |console|::Console::write_byte(32);
         main.i = main.i + 1;
         transition {
-            _ -> block hex_loop(main)
+            _ -> blocks? hex_loop(main)
         }
     }
 
-    machine gutter_start(main: @mutable Main) {
+    machine gutter_start(main: @mutable Main) blocks? {
         |console|::Console::write(" ");
         main.i = 0;
         transition {
-            _ -> block gutter_loop(main)
+            _ -> blocks? gutter_loop(main)
         }
     }
 
-    machine gutter_loop(main: @mutable Main) {
+    machine gutter_loop(main: @mutable Main) blocks? {
         transition main.i < 16 {
-            true -> block read_glyph(main),
+            true -> blocks? read_glyph(main),
             _ -> finish(main)
         }
     }
@@ -142,26 +142,26 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
         }
     }
 
-    machine keep_glyph(main: @mutable Main) {
+    machine keep_glyph(main: @mutable Main) blocks? {
         |console|::Console::write_byte(main.b as i32);
         main.i = main.i + 1;
         transition {
-            _ -> block gutter_loop(main)
+            _ -> blocks? gutter_loop(main)
         }
     }
 
-    machine dot_glyph(main: @mutable Main) {
+    machine dot_glyph(main: @mutable Main) blocks? {
         |console|::Console::write_byte(46);
         main.i = main.i + 1;
         transition {
-            _ -> block gutter_loop(main)
+            _ -> blocks? gutter_loop(main)
         }
     }
 
-    machine finish(main: @mutable Main) {
+    machine finish(main: @mutable Main) blocks? {
         |console|::Console::write_line("");
         |console|::Console::write_line("[press Enter to close]");
-        _ = block |console|::Console::read_line(@mutable main.pause[..]);
+        _ = blocks? |console|::Console::read_line(@mutable main.pause[..]);
         |process_exit|::ProcessExit::exit_process(0);
     }
 }
@@ -169,5 +169,5 @@ machine main(main: @mutable Main) reaches |process_exit|::ProcessExit + |process
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

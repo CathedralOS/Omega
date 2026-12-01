@@ -133,7 +133,7 @@ fn parses_machine_termination_argumented_view() {
     let parsed = crate::tests::parse_source(source);
     let machine = crate::tests::root_machine(&parsed, "machine root item");
 
-    assert!(!machine.terminates_guarantee);
+    assert!(machine.terminates_guarantee);
     assert_expression_count(&parsed, machine.ranking_subjects, 1);
     assert_path_member_count(&parsed, machine.ranking_view, 2);
     assert_expression_count(&parsed, machine.ranking_view_arguments, 1);
@@ -143,8 +143,8 @@ fn parses_machine_termination_argumented_view() {
 fn parses_trait_requirement_termination_guarantee() {
     let source = r#"
         trait Worker<Work> {
-            machine run(value: @mutable Work, n: u64) -> u64 terminates;
-            machine peek(value: @Work) -> u64;
+            machine run(value: @mutable Work, n: u64) -> u64;
+            machine peek(value: @Work) -> u64 terminates?;
         }
         "#;
 
@@ -160,9 +160,12 @@ fn parses_trait_requirement_termination_guarantee() {
     assert_eq!(signatures.len(), 2);
     assert!(
         signatures[0].terminates_guarantee,
-        "run authored `terminates`"
+        "omitting `terminates?` promises termination by default"
     );
-    assert!(!signatures[1].terminates_guarantee, "peek promised nothing");
+    assert!(
+        !signatures[1].terminates_guarantee,
+        "peek opted out with `terminates?`"
+    );
 }
 
 #[test]
@@ -577,8 +580,7 @@ fn parses_trait_machine_contract_clauses() {
             ensures
                 handle in FileHandle::Open
             reaches
-                Filesystem
-            crashes none;
+                Filesystem;
         }
         "#;
 

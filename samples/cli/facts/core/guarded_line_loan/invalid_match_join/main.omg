@@ -18,7 +18,7 @@ machine read_joined(line: @[u8; 64], count: u64, choice: bool) -> u64 in Wrappin
     let peek: @[u8; 64] = match choice { true -> line, false -> line };
     observe(peek, count)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable line: [u8; 64];
     let held: @mutable [u8; 64] = @mutable line;
     let result: ReadOutcome = receive(@mutable line);

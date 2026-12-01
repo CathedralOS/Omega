@@ -1,11 +1,11 @@
 // An x86 mov through a typed view index copies the indexed element by the place's ordinary assignment.
 // Expected exit: 0.
 data Cells { values: [u32; 2]; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cells: Cells = Cells { values: [7, 9] };
     fill(@mutable cells);
 }
-machine fill(cells: @mutable Cells) crashes Trap {
+machine fill(cells: @mutable Cells) crashes? Trap {
     asm {
         mov eax, 37;
         mov [cells.values], eax

@@ -1,6 +1,6 @@
 // Expected exit: 0.
 data Snapshot { value:u64; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let mutable object:Snapshot=Snapshot{value:0};
  observe(@mutable object);
  transition (object.value&64u64)==64u64 { true->done(), false->bad() }

@@ -1,7 +1,7 @@
 // Fact: masking an unsigned 64-bit integer to its low byte (val & 255u64) establishes the exact byte-width upper bound (masked <= 255u64), discharging exact subtraction 255u64 - masked across all nine places.
 // Expected exit: 0
 
-machine verify(diff: u64) crashes Trap {
+machine verify(diff: u64) crashes? Trap {
     transition diff == 45u64 {
         true -> done(),
         _ -> bad()
@@ -11,11 +11,11 @@ machine verify(diff: u64) crashes Trap {
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -23,7 +23,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -33,13 +33,13 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 boundary trait SelectedProbe {
     machine exercise(masked: u64)
         reaches SelectedBodyCheck invokes SelectedBodyCheck
-        requires masked <= 256u64 crashes Trap;
+        requires masked <= 256u64 crashes? Trap;
 }
 
 X86Probe satisfies SelectedProbe {
     machine exercise(masked: u64)
         reaches SelectedBodyCheck invokes SelectedBodyCheck
-        requires masked <= 256u64 crashes Trap
+        requires masked <= 256u64 crashes? Trap
     {
         SelectedBodyCheck::require_tag(17u64);
         let diff: u64 = 255u64 - masked;
@@ -50,7 +50,7 @@ X86Probe satisfies SelectedProbe {
 ArmProbe satisfies SelectedProbe {
     machine exercise(masked: u64)
         reaches SelectedBodyCheck invokes SelectedBodyCheck
-        requires masked <= 256u64 crashes Trap
+        requires masked <= 256u64 crashes? Trap
     {
         SelectedBodyCheck::require_tag(29u64);
         let diff: u64 = 255u64 - masked;
@@ -68,17 +68,17 @@ ArmProbe satisfies SelectedProbe {
 
 machine main()
     reaches SelectedProbe, SelectedBodyCheck
-    crashes Trap
+    crashes? Trap
 {
     let val: u64 = 466u64;
     SelectedProbe::exercise(val & 256u64);
 }
 
-machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

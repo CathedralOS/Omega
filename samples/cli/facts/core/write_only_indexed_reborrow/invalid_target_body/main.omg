@@ -6,8 +6,8 @@ data Cell [copy] { padding: i64; value: i64; }
 data Storage { cells: [Cell; 2]; position: u64; }
 machine replace(cell: @write Cell, value: i64) { let previous: i64 = cell.value; cell.value = value; }
 machine success() {}
-machine failure() crashes Trap { crash Trap; }
-machine verify(storage: @Storage) crashes Trap {
+machine failure() crashes? Trap { crash Trap; }
+machine verify(storage: @Storage) crashes? Trap {
     transition storage.cells[0].value == -43 && storage.cells[1].value == 9
         && storage.cells[0].padding == 11 && storage.cells[1].padding == 23
         && storage.position == 0 {
@@ -16,11 +16,11 @@ machine verify(storage: @Storage) crashes Trap {
     }
 }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -28,7 +28,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -37,13 +37,13 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedProbe {
     machine exercise(storage: @mutable Storage)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         requires storage.position == 1;
 }
 
 X86Probe satisfies SelectedProbe {
     machine exercise(storage: @mutable Storage)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         requires storage.position == 1
     {
         SelectedBodyCheck::require_tag(17u64);
@@ -58,7 +58,7 @@ X86Probe satisfies SelectedProbe {
 
 ArmProbe satisfies SelectedProbe {
     machine exercise(storage: @mutable Storage)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap
         requires storage.position == 1
     {
         SelectedBodyCheck::require_tag(29u64);
@@ -77,7 +77,7 @@ ArmProbe satisfies SelectedProbe {
 
 machine main()
     reaches SelectedProbe, SelectedBodyCheck
-    crashes Trap
+    crashes? Trap
 {
     let mutable storage: Storage;
     storage.cells[0].padding = 11;
@@ -89,11 +89,11 @@ machine main()
     verify(@storage);
 }
 
-machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine x86_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes Trap {
+machine arm_entry() reaches SelectedProbe, SelectedBodyCheck crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

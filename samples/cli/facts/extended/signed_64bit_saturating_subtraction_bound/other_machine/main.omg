@@ -28,7 +28,7 @@ machine subtract_other_machine(lhs: i64, rhs: i64) -> i32
     forward_eval(diff)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i32 = subtract_other_machine(100i64, 30i64);
     transition res == 0 {
         true -> done(),

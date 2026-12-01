@@ -9,7 +9,7 @@ machine state_graph() -> u8 in Wrapping {
 
 machine call_closure() -> i32 { constant() }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition constant() == 42 {
         true -> check_graph(),
         _ -> bad()

@@ -15,7 +15,7 @@ requires installed(@packet.current.items) == true && packet.previous[0] == 3 && 
 ensures result == 3
 { packet.previous[0] }
 const FIRST: u64 = 7;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { before: 11, items: [3, 1], after: 13 };
     let previous: [u64; 2] = holder.items;
     install(@mutable holder, [FIRST, 4]);

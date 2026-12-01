@@ -29,7 +29,7 @@ ensures result <= 50u64
     res.value
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable dropped_true: Counter = Counter { value: 0u64 };
     let mutable dropped_false: Counter = Counter { value: 0u64 };
     let result_true: u64 = exercise(@mutable dropped_true, true);

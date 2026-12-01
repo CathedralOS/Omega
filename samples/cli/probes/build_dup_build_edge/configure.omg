@@ -2,7 +2,7 @@ use {k1}/main.omg as first;
 use {k2}/main.omg as second;
 use main.omg as app;
 
-machine build(plan: @mutable BuildPlan) crashes Trap {
+machine build(plan: @mutable BuildPlan) crashes? Trap {
     transition |first|::seed() == 3 && |second|::seed() == 3 {
         true -> selected(plan),
         false -> failed()

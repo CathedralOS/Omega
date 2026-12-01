@@ -105,6 +105,7 @@ coordinate_free!(
     language_core::BindingRelevance,
     language_core::DataSupplyMode,
     language_core::CallOperationalAcknowledgement,
+    language_core::OperationalModality,
     language_core::DomainPredicatePresence,
     language_core::ReferenceAccess,
     language_core::DomainClassification,

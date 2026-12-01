@@ -19,7 +19,7 @@ machine produce_diff(lhs: i64 in Wrapping, rhs: i64 in Wrapping) -> i64
     wrapped as i64
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: i64 in Wrapping = 125i64 as +Wrapping;
     let rhs: i64 in Wrapping = 20i64 as +Wrapping;
     let diff: i64 = produce_diff(lhs, rhs);

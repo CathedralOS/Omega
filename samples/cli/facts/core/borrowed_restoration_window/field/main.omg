@@ -14,7 +14,7 @@ machine write_cell(cell: @mutable Cell) {
     cell.value = 100u64;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable holder: Holder = Holder { cell: Cell { value: 0u64 } };
     write_cell(@mutable holder.cell);
     let val: u64 = holder.cell.value;

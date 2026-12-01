@@ -2,7 +2,7 @@ use {omega}/language/core/reply.omg;
 use {omega}/language/core/activation.omg;
 
 machine main<'p>(slot: @'p mutable |reply|::ReplySlot) -> |reply|::ReplyPair<'p, u8>
-reaches none crashes none {
+reaches none {
     let request: |reply|::Publication<'p> = |reply|::Publication { anchor: @slot.anchor };
     let permit: |reply|::Publication<'p> = |reply|::Publication { anchor: @slot.anchor };
     |reply|::ReplyPair {
@@ -17,9 +17,9 @@ data ReusedSlot<'slot> {
 }
 
 machine reissue<'slot>(slot: @'slot mutable |reply|::ReplySlot) -> ReusedSlot<'slot>
-reaches none crashes none suspends {
+reaches none suspends? {
     let pair: |reply|::ReplyPair<'slot, u8> = |reply|::new_reply_pair::<u8>(slot);
-    let answer: u8 = suspend |activation|::park::<u8>(pair.request);
+    let answer: u8 = suspends? |activation|::park::<u8>(pair.request);
     let again: |reply|::ReplyPair<'slot, u8> = |reply|::new_reply_pair::<u8>(slot);
     ReusedSlot { original_permit: pair.permit, second_pair: again }
 }

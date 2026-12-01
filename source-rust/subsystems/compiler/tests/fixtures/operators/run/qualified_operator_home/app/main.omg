@@ -1,6 +1,6 @@
 use {measure}/units/units.omg;
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let distance_left: u32 in |units|::u32::Distance = 2u32 as + |units|::u32::Distance;
     let distance_right: u32 in |units|::u32::Distance = 5u32 as + |units|::u32::Distance;
     let distance: u32 in |units|::u32::Distance = distance_left + distance_right;

@@ -21,7 +21,7 @@ machine score(first: bool, second: bool) -> u32 {
     };
     transition outer.retired && inner.retired { true -> selected, false -> 0u32 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition score(true, true) == 11u32 && score(true, false) == 17u32
         && score(false, false) == 13u32 && score(false, true) == 13u32 {
         true -> done(), false -> wrong()

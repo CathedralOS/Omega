@@ -33,7 +33,7 @@ machine mismatch(cells: @Cells, branch: bool, path: @write u64) -> bool {
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> (false)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cells: Cells;
     let mutable path: u64 = 0;
     let first: bool = probe(@cells, true, @write path);

@@ -140,7 +140,7 @@ fn applied_service_invocation_preserves_a_lexically_shadowing_parameter() {
     let errors = crate::try_resolve_fixture(
         r#"
         boundary trait Sensor<const Id: u64> {}
-        data Callback = machine() reaches none crashes none;
+        data Callback = machine() reaches none;
         machine shadow(Sensor: Callback) invokes Sensor<17u64> {}
         "#,
     )
@@ -160,10 +160,10 @@ fn a_requirement_family_description_names_its_owner_and_refuses_unprepared_argum
 
     let source = r#"
         boundary trait Reader {
-            machine read<T>(word: u32) -> u32 reaches none crashes none;
+            machine read<T>(word: u32) -> u32 reaches none;
         }
         boundary trait Peer {
-            machine read<T>(word: u32) -> u32 reaches none crashes none;
+            machine read<T>(word: u32) -> u32 reaches none;
         }
         machine main() reaches Reader reaches Peer invokes Reader invokes Peer {
             let first: u32 = Reader::read::<u32>(1);

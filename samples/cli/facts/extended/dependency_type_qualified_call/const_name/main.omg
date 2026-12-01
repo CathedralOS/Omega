@@ -14,7 +14,7 @@ requires total == 260
 const LEFT: |ops|::Wrapped = |ops|::Wrapped { value: 250u16 };
 const RIGHT: |ops|::Wrapped = |ops|::Wrapped { value: 10u16 };
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left: |ops|::Wrapped = LEFT;
     let right: |ops|::Wrapped = RIGHT;
     let total: u64 = |ops|::describe(@left, @right);

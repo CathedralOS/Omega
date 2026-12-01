@@ -14,7 +14,7 @@ machine observe(c: @Cell) -> u64 {
     c.value
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable cell: Cell = Cell { value: 0u64 };
     write_cell(@mutable cell);
     let val: u64 = observe(@cell);

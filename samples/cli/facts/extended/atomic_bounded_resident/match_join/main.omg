@@ -11,7 +11,7 @@ ensures result <= 100
     let joined: u32 = match branch { true -> value, false -> value, };
     joined
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     publish(@cell, 41);
     |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);

@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn projected_callbacks_can_supply_a_new_packages_only_witness() {
         let source = r#"
-            data Read<S> = machine(state: @S) -> u8 reaches none crashes none;
+            data Read<S> = machine(state: @S) -> u8 reaches none;
             data Pair<some S> { left: Read<S>; right: Read<S>; }
             machine repack(p: @Pair, q: @Pair) -> Pair {
                 Pair { left: p.left, right: p.right }
@@ -272,10 +272,10 @@ mod tests {
         let source = r#"
             data File { byte: u8; }
             data Socket { unused: u8; byte: u8; }
-            data Read<S> = machine(state: @mutable S) -> u8 reaches none crashes none;
+            data Read<S> = machine(state: @mutable S) -> u8 reaches none;
             data Reader<'a, some S> { state: @'a mutable S; read: Read<S>; }
-            machine file(state: @mutable File) -> u8 reaches none crashes none { state.byte }
-            machine socket(state: @mutable Socket) -> u8 reaches none crashes none { state.byte }
+            machine file(state: @mutable File) -> u8 reaches none { state.byte }
+            machine socket(state: @mutable Socket) -> u8 reaches none { state.byte }
             machine pack(state: @mutable File) {
                 let reader: Reader = Reader { state: state, read: file };
             }

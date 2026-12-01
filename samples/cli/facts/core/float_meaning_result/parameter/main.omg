@@ -33,7 +33,7 @@ requires |proof|::Identity::<|float_meaning|::FloatMeaning>(
 )
 { require_min(value) }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let result: f32 = transport(forward(1.0, 2.0));
     transition result == 1.0 { true -> done(), _ -> bad() }
     machine done() {}

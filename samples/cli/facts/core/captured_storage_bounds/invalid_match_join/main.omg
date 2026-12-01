@@ -10,7 +10,7 @@ requires self.pumped >= 0 && self.pumped <= 16,
     marker: u32;
     origin: u32;
 }
-public machine update(counter: @mutable Counter, choose: bool) crashes Trap {
+public machine update(counter: @mutable Counter, choose: bool) crashes? Trap {
     transition { _ -> pump_loop(counter, choose) }
     machine pump_loop(counter: @mutable Counter, choose: bool) {
         counter.have = 1;
@@ -51,7 +51,7 @@ public machine select_counter(choose: bool) -> Counter {
     joined
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable first: Counter = select_counter(true);
     update(@mutable first, true);
     let mutable second: Counter = select_counter(false);

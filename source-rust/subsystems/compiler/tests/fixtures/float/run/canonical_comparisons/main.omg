@@ -2,7 +2,7 @@
 // Every IEEE comparison is observed with distinct true and false outcomes.
 data Reading { before: u32; value: f64; after: u32; }
 
-machine expect(value: bool) crashes Trap {
+machine expect(value: bool) crashes? Trap {
     transition value { true -> done(), _ -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
@@ -14,7 +14,7 @@ machine choose32(flag: bool, left: f32, right: f32) -> f32 {
 machine same32(value: f32) -> f32 { value }
 machine same64(value: f64) -> f64 { value }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let landing: f32 = 1.25f32;
     let left: f32 = choose32(true, same32(landing), 2.5f32);
     let right: f32 = choose32(false, 1.25f32, 2.5f32);

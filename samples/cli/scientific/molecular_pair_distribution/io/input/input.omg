@@ -13,10 +13,10 @@ public data Token {
 // The caller sets a 32768-byte budget; exhaustion is distinct from real EOF.
 machine next_byte(reader: @mutable InputReader) -> |console|::ByteRead reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    let byte: |console|::ByteRead = block |console|::Console::read_byte();
+    let byte: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition byte {
         |console|::ByteRead::Error -> |console|::ByteRead::Error,
         |console|::ByteRead::Eof -> |console|::ByteRead::Eof,
@@ -43,59 +43,59 @@ crashes Trap
 }
 public machine token(reader: @mutable InputReader) -> Token reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    transition { _ -> block skip(reader) }
-    machine skip(reader: @mutable InputReader) -> Token {
-        let byte: |console|::ByteRead = block next_byte(reader);
+    transition { _ -> blocks? skip(reader) }
+    machine skip(reader: @mutable InputReader) -> Token blocks? {
+        let byte: |console|::ByteRead = blocks? next_byte(reader);
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
             |console|::ByteRead::Eof -> Token::End,
-            |console|::ByteRead::Byte { value } -> block first(reader, value)
+            |console|::ByteRead::Byte { value } -> blocks? first(reader, value)
         }
     }
-    machine first(reader: @mutable InputReader, byte: i32) -> Token {
+    machine first(reader: @mutable InputReader, byte: i32) -> Token blocks? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
-            true -> block skip(reader),
-            _ -> block sign(reader, byte)
+            true -> blocks? skip(reader),
+            _ -> blocks? sign(reader, byte)
         }
     }
-    machine sign(reader: @mutable InputReader, byte: i32) -> Token {
+    machine sign(reader: @mutable InputReader, byte: i32) -> Token blocks? {
         transition byte == 45 {
-            true -> block next(reader, 0, 0, true),
-            _ -> block digit(reader, byte, 0, 0, false)
+            true -> blocks? next(reader, 0, 0, true),
+            _ -> blocks? digit(reader, byte, 0, 0, false)
         }
     }
     machine digit(reader: @mutable InputReader, byte: i32, magnitude: i32 in Wrapping,
-                digits: i32 in Wrapping, negative: bool) -> Token {
+                digits: i32 in Wrapping, negative: bool) -> Token blocks? {
         transition byte >= 48 && byte <= 57 && digits < 7 {
-            true -> block accumulate(reader, byte, magnitude, digits, negative),
+            true -> blocks? accumulate(reader, byte, magnitude, digits, negative),
             _ -> Token::Invalid
         }
     }
     machine accumulate(reader: @mutable InputReader, byte: i32, magnitude: i32 in Wrapping,
-                     digits: i32 in Wrapping, negative: bool) -> Token {
+                     digits: i32 in Wrapping, negative: bool) -> Token blocks? {
         let updated: i32 in Wrapping = magnitude * 10 + (byte as i32 +Wrapping) - 48;
         transition updated <= 1000000 {
-            true -> block next(reader, updated, digits + 1, negative),
+            true -> blocks? next(reader, updated, digits + 1, negative),
             _ -> Token::Invalid
         }
     }
     machine next(reader: @mutable InputReader, magnitude: i32 in Wrapping,
-               digits: i32 in Wrapping, negative: bool) -> Token {
-        let byte: |console|::ByteRead = block next_byte(reader);
+               digits: i32 in Wrapping, negative: bool) -> Token blocks? {
+        let byte: |console|::ByteRead = blocks? next_byte(reader);
         transition byte {
             |console|::ByteRead::Error -> Token::Invalid,
             |console|::ByteRead::Eof -> finish(magnitude, digits, negative),
-            |console|::ByteRead::Byte { value } -> block delimiter(reader, value, magnitude, digits, negative)
+            |console|::ByteRead::Byte { value } -> blocks? delimiter(reader, value, magnitude, digits, negative)
         }
     }
     machine delimiter(reader: @mutable InputReader, byte: i32, magnitude: i32 in Wrapping,
-                    digits: i32 in Wrapping, negative: bool) -> Token {
+                    digits: i32 in Wrapping, negative: bool) -> Token blocks? {
         transition byte == 32 || byte == 9 || byte == 10 || byte == 13 {
             true -> finish(magnitude, digits, negative),
-            _ -> block digit(reader, byte, magnitude, digits, negative)
+            _ -> blocks? digit(reader, byte, magnitude, digits, negative)
         }
     }
     machine finish(magnitude: i32 in Wrapping, digits: i32 in Wrapping, negative: bool) -> Token {

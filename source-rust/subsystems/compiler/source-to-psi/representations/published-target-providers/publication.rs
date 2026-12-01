@@ -1,9 +1,9 @@
 //! Source-issued provider choices and completed Build bindings for one Psi publication and target.
 #![forbid(unsafe_code)]
 
-use psi_provider_selections::logical_reach::ClosedLogicalProviderReach;
-use diagnostics::Diagnostic;
 use build_model::receipts::NativeBindingMaterialization;
+use diagnostics::Diagnostic;
+use psi_provider_selections::logical_reach::ClosedLogicalProviderReach;
 use semantic_vocabulary::{BoundaryMachineId, MachineId};
 use terminal_codec::{CanonicalTerminalArtifact, TerminalArtifactIdentity};
 
@@ -115,9 +115,13 @@ mod tests {
         assert_ne!(other.manifest().identity(), source.manifest().identity());
 
         let target = "linux_x86_64";
-        let closed =
-            psi_provider_selections::logical_reach::close_providers(source.semantic_module(), target, None, &[])
-                .unwrap();
+        let closed = psi_provider_selections::logical_reach::close_providers(
+            source.semantic_module(),
+            target,
+            None,
+            &[],
+        )
+        .unwrap();
         let publish = || {
             issue_target_provider_demand(
                 &source,

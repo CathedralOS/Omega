@@ -1,6 +1,6 @@
 // Expected exit: 0.
 // Subtraction establishes ZF; a structured snapshot carries that bit to a label.
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let mutable snapshot: u64 = 0;
  asm clobbers rax, rflags, r10, r15 {
      mov eax, 1;

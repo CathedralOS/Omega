@@ -14,7 +14,7 @@ machine probe(a: u64, b: u64) -> u64 {
     add(a, b)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe(30, 40) == 70 && probe(50, 50) == 100 {
         true -> done(),
         _ -> bad()

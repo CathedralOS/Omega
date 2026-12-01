@@ -11,7 +11,7 @@ fn width_indexed_domain_family_runs_and_enforces_width_per_use() {
         r"
 domain<const N: u64> u<N>::Tag requires N > 3u64;
 
-machine keep(x: u13 in Tag) -> u13 in Tag crashes none { x }
+machine keep(x: u13 in Tag) -> u13 in Tag { x }
 
 machine main() crashes Trap {
     let v: u13 in Tag = 5u13 as +Tag;
@@ -43,7 +43,7 @@ machine main() {
         r"
 domain<const N: u64> u<N>::Tag requires N > 7u64;
 
-machine wide(x: u13 in Tag) -> u13 in Tag crashes none { x }
+machine wide(x: u13 in Tag) -> u13 in Tag { x }
 machine narrow(y: u7) -> u7 in Tag { y as +Tag }",
         &["--check"],
     );
@@ -71,7 +71,7 @@ fn width_indexed_domain_keeps_explicit_index_separate_from_carrier_width() {
         r"
 domain<const N: u64, const Limit: u64> u<N>::Bound<Limit> requires N > Limit;
 
-machine keep(x: u13 in Bound<4u64>) -> u13 in Bound<4u64> crashes none { x }
+machine keep(x: u13 in Bound<4u64>) -> u13 in Bound<4u64> { x }
 
 machine main() crashes Trap {
     let v: u13 in Bound<4u64> = 5u13 as +Bound<4u64>;
@@ -105,11 +105,11 @@ fn width_indexed_domain_works_inside_width_generic_machines() {
         r"
 domain<const N: u64> u<N>::Tag requires N > 3u64;
 
-machine wrap<const W: u64>(x: u<W>) -> u<W> in Tag requires W > 3u64 crashes none {
+machine wrap<const W: u64>(x: u<W>) -> u<W> in Tag requires W > 3u64 {
     x as +Tag
 }
 
-machine keep<const W: u64>(x: u<W> in Tag) -> u<W> in Tag requires W > 0u64 crashes none {
+machine keep<const W: u64>(x: u<W> in Tag) -> u<W> in Tag requires W > 0u64 {
     x
 }
 
@@ -145,13 +145,13 @@ use {omega}/language/core/integer/integer.omg;
 
 domain<T> T::NonZero requires |integer|::is_integer::<T>() && self != 0;
 
-machine keep_u32(x: u32 in NonZero) -> u32 in NonZero crashes none { x }
-machine keep_i13(x: i13 in NonZero) -> i13 in NonZero crashes none { x }
-machine keep_u(x: u in NonZero) -> u in NonZero crashes none { x }
-machine keep_i(x: i in NonZero) -> i in NonZero crashes none { x }
+machine keep_u32(x: u32 in NonZero) -> u32 in NonZero { x }
+machine keep_i13(x: i13 in NonZero) -> i13 in NonZero { x }
+machine keep_u(x: u in NonZero) -> u in NonZero { x }
+machine keep_i(x: i in NonZero) -> i in NonZero { x }
 
 machine id<T>(x: T in NonZero) -> T in NonZero
-requires |integer|::is_integer::<T>() crashes none {
+requires |integer|::is_integer::<T>() {
     x
 }
 
@@ -241,7 +241,7 @@ use {omega}/language/core/integer/integer.omg;
 
 domain<T> T::AtLeastOne requires |integer|::is_unsigned_integer::<T>() && self >= 1;
 
-machine keep(x: u1 in AtLeastOne) -> u1 in AtLeastOne crashes none { x }
+machine keep(x: u1 in AtLeastOne) -> u1 in AtLeastOne { x }
 
 machine main() crashes Trap {
     let v: u1 in AtLeastOne = 1u1 as +AtLeastOne;
@@ -260,7 +260,7 @@ use {omega}/language/core/integer/integer.omg;
 
 domain<T> T::EmptyInt requires |integer|::is_integer::<T>() && self != self;
 
-machine keep(x: u32 in EmptyInt) -> u32 in EmptyInt crashes none { x }",
+machine keep(x: u32 in EmptyInt) -> u32 in EmptyInt { x }",
         &["--check"],
     );
     assert!(out.status.success(), "{report}");
@@ -282,7 +282,7 @@ machine keep(x: i32 in SignedOne) -> i32 in SignedOne { x }",
     // A non-carrier-family predicate does not unlock arithmetic over `T`.
     let (out, report) = program::invoke(
         r"
-machine fake_int<T>() -> bool crashes none { true }
+machine fake_int<T>() -> bool { true }
 domain<T> T::Bad requires fake_int::<T>() && self != 0;
 machine keep(x: u32 in Bad) -> u32 in Bad { x }",
         &["--check"],
@@ -297,12 +297,12 @@ fn ordinary_value_calls_and_generic_carrier_family_definitions() {
 use {omega}/language/core/integer/integer.omg;
 
 machine is_negative<T>(x: T) -> bool
-requires |integer|::is_signed_integer::<T>() crashes none {
+requires |integer|::is_signed_integer::<T>() {
     x < 0
 }
 
 machine is_nonzero<T>(x: T) -> bool
-requires |integer|::is_integer::<T>() crashes none {
+requires |integer|::is_integer::<T>() {
     x != 0
 }
 
@@ -354,10 +354,10 @@ machine bad_add<T>(x: T) -> T requires |integer|::is_integer::<T>() {
         r"
 domain u::Pos requires self != 0;
 
-machine nonzero_u(x: u) -> bool crashes none { x != 0 }
-machine nonzero_i(x: i) -> bool crashes none { x != 0 }
-machine lt_i(x: i) -> bool crashes none { x < 0 }
-machine pos_u(x: u) -> u in Pos requires x != 0 crashes none { x as +Pos }",
+machine nonzero_u(x: u) -> bool { x != 0 }
+machine nonzero_i(x: i) -> bool { x != 0 }
+machine lt_i(x: i) -> bool { x < 0 }
+machine pos_u(x: u) -> u in Pos requires x != 0 { x as +Pos }",
         &["--check"],
     );
     assert!(out.status.success(), "{report}");

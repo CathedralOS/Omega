@@ -4,7 +4,7 @@ domain u64::Divisor requires self > 0;
 data Choice [copy] { case Empty; case Full(amount: u64 in Divisor); }
 machine clear(destination: @mutable Choice) { $destination = Choice::Empty; }
 machine capture<'storage, Value>(choice: Value, other: @mutable Choice) -> Value requires Value == @'storage mutable Choice { clear(other); choice }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable choice: Choice = Choice::Full { amount: 7 };
     let mutable other: Choice = Choice::Full { amount: 7 };
     let observed: u64 = probe(@mutable choice, @mutable other);
@@ -22,5 +22,5 @@ machine main() crashes Trap {
     transition alias { true -> 490 / choice.amount, false -> 0 }
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

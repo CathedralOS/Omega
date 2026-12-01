@@ -21,7 +21,7 @@ machine marked(context: @mutable Context, next: Signal) -> Signal {
     context.signal = next;
     next
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     // Atomic observation supplies a runtime selector, so the comparison
     // callees cannot all disappear through constant folding.
     let mutable selector: AtomicBool;

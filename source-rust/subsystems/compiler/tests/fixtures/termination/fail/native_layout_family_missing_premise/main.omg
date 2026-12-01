@@ -1,39 +1,34 @@
 public data Token [copy] { identity: u64; }
 public domain Token::Fair satisfies ProgressProfile established by Grants::grant;
-public boundary trait Grants { machine grant() -> Token in Fair reaches none crashes none; }
+public boundary trait Grants { machine grant() -> Token in Fair reaches none; }
 data Holder [copy] { token: Token; }
 boundary trait SelectedFamily {
     machine run<T>(left: @Holder, right: @Holder) -> u64
     requires left.token in Token::Fair && right.token in Token::Fair
-    reaches none crashes none terminates;
+    reaches none;
 }
 LinuxX86Family satisfies SelectedFamily {
     machine run<T>(left: @Holder, right: @Holder) -> u64
     requires left.token in Token::Fair && right.token in Token::Fair
-    terminates
     { 7 }
 }
 LinuxArmFamily satisfies SelectedFamily {
     machine run<T>(left: @Holder, right: @Holder) -> u64
     requires left.token in Token::Fair && right.token in Token::Fair
-    terminates
     { 7 }
 }
 MacosFamily satisfies SelectedFamily {
     machine run<T>(left: @Holder, right: @Holder) -> u64
     requires left.token in Token::Fair && right.token in Token::Fair
-    terminates
     { 7 }
 }
 WindowsFamily satisfies SelectedFamily {
     machine run<T>(left: @Holder, right: @Holder) -> u64
     requires left.token in Token::Fair && right.token in Token::Fair
-    terminates
     { 7 }
 }
 machine checked_caller(left: @Holder, right: @Holder) -> u64
 requires left.token in Token::Fair
 reaches SelectedFamily
-terminates
 { SelectedFamily::run::<u64>(left, right) }
 machine main() {}

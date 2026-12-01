@@ -19,7 +19,7 @@ machine build(builder: @mutable BuildPlan) {
     .unwrap();
     fs::write(
         project.path().join("reading.omg"),
-        "public boundary trait Reading { machine read() -> u64 reaches none crashes none; }
+        "public boundary trait Reading { machine read() -> u64 reaches none; }
 public LinuxReading satisfies Reading { machine read() -> u64 { 1 } }
 public MacReading satisfies Reading { machine read() -> u64 { 2 } }",
     )
@@ -75,8 +75,8 @@ machine build(builder: @mutable BuildPlan) {
     let source = r#"public data Status { case Read(count: u64); }
 public data Receipt [linear] { case Read(count: u64); }
 public boundary trait Reader {
-    machine status() -> Status reaches none crashes none;
-    machine receipt() -> Receipt reaches none crashes none;
+    machine status() -> Status reaches none;
+    machine receipt() -> Receipt reaches none;
 }
 public LocalReader satisfies Reader {
     machine status() -> Status { Status::Read { count: 7 } }
@@ -114,7 +114,7 @@ machine build(builder: @mutable BuildPlan) {
 public domain u64::Other;
 public boundary trait Reader {
     machine take(handle: u64 in Handle) -> u64
-    requires (handle as -Handle) != 0 reaches none crashes none;
+    requires (handle as -Handle) != 0 reaches none;
 }
 public LocalReader satisfies Reader {
     machine take(handle: u64 in Handle) -> u64
@@ -156,7 +156,7 @@ machine build(builder: @mutable BuildPlan) {
     let source = r#"public domain u64::Km;
 public boundary trait Reader {
     machine take(first: u64 in Wrapping, second: u64 in Km & Saturating, third: u64 in Trapping) -> u64
-    reaches none crashes none;
+    reaches none;
 }
 public LocalReader satisfies Reader {
     machine take(first: u64 in Wrapping, second: u64 in Km & Saturating, third: u64 in Trapping) -> u64 { 17 }
@@ -182,7 +182,7 @@ fn review_checks_boundary_predicates_at_each_const_application() {
     .unwrap();
     let source = r#"public boundary trait Reader {
     machine read<const Count: u64>(bytes: @[u8; Count], count: u64) -> u64
-    requires count <= Count reaches none crashes none;
+    requires count <= Count reaches none;
 }
 public LocalReader satisfies Reader {
     machine read<const Count: u64>(bytes: @[u8; Count], count: u64) -> u64
@@ -210,7 +210,7 @@ fn review_checks_predicates_of_a_lifetime_bound_requirement() {
     let source = r#"data Name<'scope> { bytes: @'scope [u8; 4]; }
 boundary trait Reader {
     machine open<'scope>(name: @Name<'scope>, mode: u32) -> i32
-    requires mode == 2 reaches none crashes none;
+    requires mode == 2 reaches none;
 }
 public machine read(bytes: @[u8; 4]) -> i32 reaches Reader {
     let name: Name = Name { bytes: bytes };
@@ -237,7 +237,7 @@ fn review_retains_a_domain_on_a_nested_borrowed_field() {
 data Name<'scope> { bytes: @'scope [u8; 4] in ValidPath; }
 data Attributes<'scope> { name: @'scope Name<'scope>; }
 boundary trait Reader {
-    machine open<'scope>(attributes: @Attributes<'scope>) -> i32 reaches none crashes none;
+    machine open<'scope>(attributes: @Attributes<'scope>) -> i32 reaches none;
 }
 public machine read() -> i32 reaches Reader {
     let bytes: [u8; 4] in ValidPath = [0u8, 0u8, 0u8, 0u8] as +ValidPath;
@@ -376,8 +376,8 @@ fn public_generic_callables_review_their_own_checked_bodies() {
         r#"machine build(builder: @mutable BuildPlan) { builder.product = BuildProduct::Package { name: "review_scope" }; }"#,
     )
     .unwrap();
-    let source = r#"boundary trait Reader { machine read() -> u32 reaches Reader crashes none; }
-boundary trait Idle { machine idle() reaches none crashes none; }
+    let source = r#"boundary trait Reader { machine read() -> u32 reaches Reader; }
+boundary trait Idle { machine idle() reaches none; }
 public machine uncalled<const Count: u64>(bytes: @[u8; Count]) -> u32
 reaches Reader + Idle { Reader::read() }
 public machine used<const Count: u64>(bytes: @[u8; Count]) -> u32 { 0u32 }

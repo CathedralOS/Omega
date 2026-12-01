@@ -10,7 +10,7 @@ data Value<T>
     case Boolean(value: bool);
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let number: Value<i32> = Value::Boolean { value: true };
     transition number {
         Value::Integer { value, .. } -> check(value),

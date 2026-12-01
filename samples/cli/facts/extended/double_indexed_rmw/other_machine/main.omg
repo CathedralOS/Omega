@@ -10,7 +10,7 @@ machine Writer::run(writer: @mutable Writer, grid: @mutable [[i32 in Wrapping; 4
     requires j <= 3
     requires ri <= 2
     requires rj <= 1
-    crashes Trap {
+    crashes? Trap {
         grid[1][2] = 41;
         grid[i][j] = grid[i][j] + 1;
         let grid_got: i32 in Wrapping = grid[1][2];
@@ -23,7 +23,7 @@ machine Writer::run(writer: @mutable Writer, grid: @mutable [[i32 in Wrapping; 4
     machine bad() { crash Trap; }
     }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable writer: Writer;
     let mutable grid: [[i32 in Wrapping; 4]; 3];
     let mutable rows: [Row; 3];

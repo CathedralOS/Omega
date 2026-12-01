@@ -35,7 +35,7 @@ machine exercise(a: @mutable Counter, b: @mutable Counter, c: @mutable Counter, 
     forward(Token { counter: a, mark: 11 }, Token { counter: b, mark: 13 }, c, flag)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable a1: Counter = Counter { count: 0 };
     let mutable b1: Counter = Counter { count: 0 };
     let mutable c1: Counter = Counter { count: 0 };
@@ -50,5 +50,5 @@ machine main() crashes Trap {
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

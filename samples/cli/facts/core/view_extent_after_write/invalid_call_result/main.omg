@@ -11,7 +11,7 @@ requires bytes.length >= 3
     write_first(@mutable view[0]);
     view[view.length - 4] = saved;
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 1024];
     bytes[1020] = 73;
     preserve_suffix(@mutable bytes[..]);

@@ -29,7 +29,7 @@ machine subtract_other_state(lhs: i64, rhs: i64) -> i32
     machine fail() -> i32 { 1 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res: i32 = subtract_other_state(100i64, 30i64);
     transition res == 0 {
         true -> done(),

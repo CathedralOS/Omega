@@ -112,7 +112,10 @@ mod frontend_fixture;
 
 #[test]
 fn authored_module_headers_cannot_replace_a_directory_namespace() {
-    for source in ["module other; machine check() {}", "machine check() {} module other;"] {
+    for source in [
+        "module other; machine check() {}",
+        "machine check() {} module other;",
+    ] {
         assert_parse_refusal(source, ParseRefusalKind::RetiredSyntax, "module");
     }
 }
@@ -164,7 +167,7 @@ fn structured_parse_refusal_kinds_distinguish_grammar_families() {
         "=",
     );
     assert_parse_refusal(
-        "machine f() suspends false suspends false { }",
+        "machine f() suspends suspends { }",
         ParseRefusalKind::InvalidClause,
         "suspends",
     );

@@ -33,7 +33,7 @@ machine visit(rows: @mutable [Row; 3], cursor: @mutable Cursor, row: u64, column
 requires row == 2, column == 1 {
     selected(rows, cursor, row, column);
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable rows: [Row; 3];
     let mutable cursor: Cursor;
     rows[2].tag = 7;

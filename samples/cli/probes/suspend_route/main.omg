@@ -2,7 +2,7 @@
 // The token's AcrossSuspend domain proves its ID is positive.
 
 public boundary trait Sleeper {
-    machine park(token: i32) reaches none suspends crashes none;
+    machine park(token: i32) reaches none suspends?;
 }
 
 public domain Token::AcrossSuspend
@@ -14,9 +14,9 @@ public data Token {
 }
 
 machine run(token: Token in AcrossSuspend) -> Token
-reaches Sleeper invokes Sleeper suspends
+reaches Sleeper invokes Sleeper suspends?
 {
-    suspend Sleeper::park(7);
+    suspends? Sleeper::park(7);
     token as -AcrossSuspend
 }
 

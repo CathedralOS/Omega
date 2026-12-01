@@ -8,7 +8,7 @@ requires buckets.length > 0 && buckets.length < 100 && width == (buckets.length 
     buckets[value % width]
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let buckets: [u8; 4] = [7, 8, 9, 6];
     transition pick(10, @buckets[..], 5) == 9 && pick(15, @buckets[..], 5) == 6 {
         true -> done(),

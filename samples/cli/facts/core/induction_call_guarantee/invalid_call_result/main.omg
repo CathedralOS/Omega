@@ -33,7 +33,7 @@ requires direct == true
 
 machine produced() -> u64 in Wrapping { 4u64 as +Wrapping }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let n: u64 in Wrapping = produced();
     let total: u64 in Wrapping = use(n);
     let direct: bool = observe(total, n);

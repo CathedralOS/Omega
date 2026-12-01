@@ -14,7 +14,7 @@ machine capture() -> u64 ensures (result & 2261u64) == 85u64 {
  snapshot ^ 1u64
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let snapshot: u64 = capture();
  asm {
      transition -> observed;

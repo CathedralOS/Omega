@@ -2,35 +2,35 @@
 // Control: the cycle also carries the caller's exclusive borrow across every parked step.
 // Expected exit: 0
 public boundary trait Scheduler {
-    machine advance(value: u64) -> u64 reaches none suspends crashes none;
+    machine advance(value: u64) -> u64 reaches none suspends?;
 }
 InlineScheduler satisfies Scheduler {
     machine advance(value: u64) -> u64 { (value as +Wrapping * 3) as u64 }
 }
-machine sum(counter: @mutable u64, total: u64, remaining: u64) -> u64 reaches Scheduler suspends terminates by remaining {
+machine sum(counter: @mutable u64, total: u64, remaining: u64) -> u64 reaches Scheduler suspends? terminates by remaining {
     transition remaining == 0 {
         true -> total,
-        false -> suspend step(counter, total, remaining)
+        false -> suspends? step(counter, total, remaining)
     }
-    machine step(counter: @mutable u64, total: u64, remaining: u64) -> u64 reaches Scheduler suspends
+    machine step(counter: @mutable u64, total: u64, remaining: u64) -> u64 reaches Scheduler suspends?
     requires remaining > 0
     {
-        let seen: u64 = suspend Scheduler::advance(remaining);
+        let seen: u64 = suspends? Scheduler::advance(remaining);
         $counter = (($counter as u64 +Wrapping) + 1) as u64;
         let next: u64 = ((total as +Wrapping) + (seen as +Wrapping)) as u64;
-        transition { _ -> suspend sum(counter, next, remaining - 1) }
+        transition { _ -> suspends? sum(counter, next, remaining - 1) }
     }
 }
 data Counters { before: u64; steps: u64; after: u64; }
-machine main() reaches Scheduler crashes Trap {
+machine main() reaches Scheduler crashes? Trap {
     let mutable counters: Counters = Counters { before: 0x1111, steps: 0, after: 0x2222 };
-    let full: u64 = suspend sum(@mutable counters.steps, 0, 100000);
-    let empty: u64 = suspend sum(@mutable counters.steps, 7, 0);
+    let full: u64 = suspends? sum(@mutable counters.steps, 0, 100000);
+    let empty: u64 = suspends? sum(@mutable counters.steps, 7, 0);
     transition full == 15000150000 && empty == 7 && counters.steps == 100000
         && counters.before == 0x1111 && counters.after == 0x2222 {
         true -> done(),
         _ -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

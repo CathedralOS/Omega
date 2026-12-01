@@ -1,7 +1,7 @@
 // Expected exit: 0.
 // The checked seed-2 mov/sub/jnz CFG falls through with eax == 0 and stores output == 0.
 boundary trait Countdown {
-    machine run(seed: u32) -> u32 reaches none requires seed == 2 ensures result == 0 crashes none;
+    machine run(seed: u32) -> u32 reaches none requires seed == 2 ensures result == 0;
 }
 
 X86Countdown satisfies Countdown {
@@ -43,9 +43,9 @@ ArmCountdown satisfies Countdown {
     }
 }
 
-machine consume(value: u32) requires value == 0 crashes Trap {
+machine consume(value: u32) requires value == 0 crashes? Trap {
     transition value == 0 { true -> finished(), false -> failed() }
 }
 machine finished() {}
-machine failed() crashes Trap { crash Trap; }
-machine main() crashes Trap { consume(Countdown::run(2)); }
+machine failed() crashes? Trap { crash Trap; }
+machine main() crashes? Trap { consume(Countdown::run(2)); }

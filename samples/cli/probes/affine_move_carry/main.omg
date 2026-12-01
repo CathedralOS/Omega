@@ -35,7 +35,7 @@ machine loop_until(ticket: Ticket, n: u8) -> i32 {
     machine finish(ticket: Ticket) -> i32 { ticket.value }
 }
 
-machine affine_move_carry() crashes Trap {
+machine affine_move_carry() crashes? Trap {
     let direct: i32 = route(Ticket { value: 70 }, true);
     let diverted: i32 = route(Ticket { value: 12 }, false);
     let carried: i32 = loop_until(Ticket { value: 70 }, 0);

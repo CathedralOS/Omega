@@ -14,8 +14,7 @@ public machine new_plan<'text>(
     schema: @|reflect|::TypeSchema<'text>, issuance: |layout|::Issuance<'text>
 ) -> |layout|::AccessPlan<'text>
 reaches none
-crashes none
-terminates
+
 ensures result.field_count == 0, result.reader_count == 0,
     result.writer_count == 0, result.reach.service_count == 0
 {
@@ -42,8 +41,7 @@ public machine allow_readers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
@@ -58,8 +56,7 @@ public machine allow_readers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
@@ -72,8 +69,7 @@ public machine allow_readers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
@@ -86,8 +82,7 @@ public machine allow_readers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
@@ -100,8 +95,7 @@ public machine allow_readers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.reader_count < 32
 ensures embed(plan.reader_count) == embed(old(plan.reader_count)) + 1
 {
@@ -114,8 +108,7 @@ public machine allow_writers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
@@ -130,8 +123,7 @@ public machine allow_writers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
@@ -144,8 +136,7 @@ public machine allow_writers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
@@ -158,8 +149,7 @@ public machine allow_writers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
@@ -172,8 +162,7 @@ public machine allow_writers<'text>(
     callers: [|reflect|::CallableInfo<'text>]
 )
 reaches none
-crashes none
-terminates
+
 requires plan.writer_count < 32
 ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 {
@@ -184,8 +173,7 @@ ensures embed(plan.writer_count) == embed(old(plan.writer_count)) + 1
 // satisfy every row; construction does not replace an inherited restriction.
 public machine observe<'text>(plan: @mutable |layout|::AccessPlan<'text>, field: |reflect|::FieldInfo<'text>, access: |layout|::FieldAccess)
 reaches none
-crashes none
-terminates
+
 requires plan.field_count < 32
 ensures embed(plan.field_count) == embed(old(plan.field_count)) + 1
 {
@@ -196,8 +184,7 @@ ensures embed(plan.field_count) == embed(old(plan.field_count)) + 1
 
 public machine with_reach(plan: |layout|::AccessPlan, reach: |layout|::BoundaryReach) -> |layout|::AccessPlan
 reaches none
-crashes none
-terminates
+
 {
     let mutable updated: |layout|::AccessPlan = plan;
     updated.reach = reach;
@@ -212,15 +199,15 @@ terminates
 // argument is a request to check that correspondence, never a coercion or an
 // authority grant from these declarations alone.
 public boundary machine view<Source, View>(source: @Source) -> @View
-reaches none crashes none;
+reaches none;
 public boundary machine view_mut<Source, View>(source: @mutable Source) -> @mutable View
-reaches none crashes none;
+reaches none;
 
 // Resident interpretation retains the exact content claim as well as the
 // complete qualified View. Retiring the result loan cannot retire that claim.
 public boundary machine view_resident_mut<P, Source, View>(
     storage: @mutable |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, Source>
-) -> @mutable View reaches none crashes none;
+) -> @mutable View reaches none;
 
 // View already-established external content without manufacturing Resident or
 // Vacant. The selected call supplies compatibility for this exact qualified
@@ -242,7 +229,7 @@ boundary machine view_from_profile<'storage, View, Role>(
 ) -> |layout|::AccessOutcome<
     @'storage View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure
 >
-reaches none crashes none;
+reaches none;
 
 // The exclusive counterpart carries the same interpretation and original
 // profile occurrence. Its reference ceiling, not a second lifecycle or a
@@ -263,7 +250,7 @@ boundary machine view_mut_from_profile<'storage, View, Role>(
 ) -> |layout|::AccessOutcome<
     @'storage mutable View, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure
 >
-reaches none crashes none;
+reaches none;
 
 // These exact private machines are explicit content-establishment routes.
 // Privacy supplies no profile or backing authority: compiler realization still
@@ -278,13 +265,13 @@ boundary machine initialize_from_profile<P, T, Storage, Role>(
     |layout|::AccessReturn<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>,
     |layout|::AccessInitializationFailure
 >
-reaches none crashes none;
+reaches none;
 
 boundary machine extract_resident<P, T, Storage, Role>(
     storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Resident<P, T>,
     profile: @|layout|::ResourceProfile
 ) -> |layout|::AccessExtraction<|extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant, T>
-reaches none crashes none;
+reaches none;
 
 // The owned operation captures both inputs before its ordinary selected supply
 // call. Ready retains the original range and the complete value's custody;

@@ -65,8 +65,8 @@ fn every_build_host_operation_writes_its_crash_ceiling() {
     assert_eq!(
         requirements_with_crash_routes(
             "boundary trait Host {
-             machine closed(value: u64) reaches none crashes none;
-             machine trapping(value: u64) reaches none crashes Trap;
+             machine closed(value: u64) reaches none;
+             machine trapping(value: u64) reaches none crashes? Trap;
              }
 "
         ),
@@ -89,7 +89,9 @@ fn build_prelude_uses_file_imports_and_free_machines() {
             .expect("compiler-owned prelude source")
             .syntax;
         assert!(
-            !text.lines().any(|line| line.trim_start().starts_with("module ")),
+            !text
+                .lines()
+                .any(|line| line.trim_start().starts_with("module ")),
             "{namespace:?}"
         );
         for item in syntax.root_items() {

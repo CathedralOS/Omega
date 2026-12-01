@@ -97,7 +97,8 @@ fn represented_result_fields_keep_the_domain_of_their_semantic_record() {
         r#"machine build(plan: @mutable BuildPlan) {
             plan.product = BuildProduct::Package { name: "represented_result" };
         }"#,
-    ).unwrap();
+    )
+    .unwrap();
     let source = r#"use {omega}/language/core/c_layout.omg;
         public data Fields { bits: u64; }
         public data Other { bits: u64; }

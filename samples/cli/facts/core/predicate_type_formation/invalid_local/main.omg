@@ -12,7 +12,7 @@ machine payload(formed: Value<bool>) -> bool {
         Value::Boolean { value } -> value
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let formed: Value<bool> = Value::Integer { value: 1 };
     let other: Value<bool> = Value::Boolean { value: false };
     transition payload(formed) == true && payload(other) == false {

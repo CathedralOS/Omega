@@ -432,7 +432,7 @@ public boundary trait Transfer {
         ensures result in Owned,
             |proof|::Identity::<|algebra|::CountedQuantity<Bytes>>(
                 Owned::measure(old(@input)), Owned::measure(@result))
-        crashes none;
+;
     }
     "#;
     FIELD_PROJECTION.replace(
@@ -549,13 +549,13 @@ public boundary trait Move {
     reaches none
     ensures result in |extent|::Extent::Granted,
         |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(|extent|::Granted::content(old(@storage)), |extent|::Granted::content(@result))
-    crashes Trap crashes Abort;
+    crashes? Trap crashes? Abort;
 }
 machine forward(input: |extent|::Extent in |extent|::Extent::Granted) -> |extent|::Extent
 ensures
     result in |extent|::Extent::Granted,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(|extent|::Granted::content(old(@input)), |extent|::Granted::content(@result))
-crashes Trap crashes Abort
+crashes? Trap crashes? Abort
 { CALL(input) }
 machine main() {}"#;
 
@@ -571,7 +571,7 @@ satisfies Move::pass
 reaches none
 ensures result in |extent|::Extent::Granted,
     |proof|::Identity::<|content|::IntervalSet<|nat|::Nat>>(|extent|::Granted::content(old(@storage)), |extent|::Granted::content(@result))
-crashes Trap crashes Abort
+crashes? Trap crashes? Abort
 { |extent|::VacantContentTransfer::transfer(storage) }
 Keeper satisfies Move { Move::pass = keep; }
 "#);

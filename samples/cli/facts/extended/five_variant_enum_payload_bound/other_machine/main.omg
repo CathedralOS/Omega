@@ -45,7 +45,7 @@ machine probe() -> u64 {
     payload_forward(Packet::Epsilon { v: 60u64 })
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 40 {
         true -> done(),
         _ -> bad()

@@ -2,4 +2,4 @@
 // Place: other_state
 // Intended-invalid: shared path result cannot supply mutable source access.
 machine main() {}
-machine wrong_entry() crashes Trap { crash Trap; }
+machine wrong_entry() crashes? Trap { crash Trap; }

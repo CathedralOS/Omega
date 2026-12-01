@@ -15,7 +15,7 @@ requires direct == true
     direct
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let kept: bool in Held = true as +Held;
     transition hold(kept as -Held) {
         true -> done(),

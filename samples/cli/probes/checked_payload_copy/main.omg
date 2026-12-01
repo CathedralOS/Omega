@@ -32,7 +32,7 @@ machine inspect_nested(envelope: Envelope) -> bool {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let checked: CheckedExtent = check(Extent { base: 4096, length: 8192 });
     let direct: bool = inspect(checked);
     let nested: bool = inspect_nested(Envelope {

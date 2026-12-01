@@ -1,5 +1,5 @@
 // Expected exit: 0. Selected decoders return windows of the caller's packet.
-data WindowDecoder = machine(packet: @[u8]) -> @[u8] requires packet.length >= 4 reaches none crashes none;
+data WindowDecoder = machine(packet: @[u8]) -> @[u8] requires packet.length >= 4 reaches none;
 
 machine header_window(packet: @[u8]) -> @[u8]
 requires packet.length >= 4 {
@@ -13,7 +13,7 @@ requires packet.length >= 4 {
 
 machine read_first(decoder: WindowDecoder, packet: @[u8]) -> u8
 requires packet.length >= 4
-crashes Trap {
+crashes? Trap {
     let bytes: @[u8] = decoder(packet);
     transition bytes.length == 2 {
         true -> read(bytes),
@@ -27,7 +27,7 @@ crashes Trap {
 }
 
 data Main { packet: [u8; 4]; }
-machine run(main: @mutable Main) crashes Trap {
+machine run(main: @mutable Main) crashes? Trap {
     main.packet[0] = 11;
     main.packet[2] = 29;
     let mutable decoder: WindowDecoder = header_window;
@@ -43,7 +43,7 @@ machine run(main: @mutable Main) crashes Trap {
 }
 
 // The entry owns ordinary local state; selection supplies no context.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main;
     run(@mutable entry_storage);
 }

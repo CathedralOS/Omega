@@ -15,7 +15,7 @@ machine dispatch(code: u32) -> u32 {
     machine done(chosen: u32) -> u32 { chosen }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let written: Outcome = result(0, 3);
     let skipped: Outcome = result(1, 3);
     transition written.seen == 10 && written.other == 10 && written.total == 8

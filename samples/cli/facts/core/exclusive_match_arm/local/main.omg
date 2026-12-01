@@ -8,7 +8,7 @@ requires $counter == 0
     true
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: i64 = 17;
     let mutable other: i64 = 0;
     let mutable visits: u64 = 0;

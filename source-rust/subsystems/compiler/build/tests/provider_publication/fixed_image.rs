@@ -28,7 +28,7 @@ machine build(builder: @mutable BuildPlan) {
     std::fs::write(
         temporary.path().join("main.omg"),
         r"use {omega}/language/core/program_image.omg;
-public machine image_tail() -> address reaches |program_image|::ProgramImage crashes none {
+public machine image_tail() -> address reaches |program_image|::ProgramImage {
     |program_image|::ProgramImage::retained_suffix_start()
 }",
     )
@@ -153,10 +153,10 @@ machine build(builder: @mutable BuildPlan) {
         temporary.path().join("main.omg"),
         r"use {omega}/language/core/program_image.omg;
 public boundary trait ImageTail {
-    machine start() -> address reaches |program_image|::ProgramImage crashes none;
+    machine start() -> address reaches |program_image|::ProgramImage;
 }
 public FirmwareTail satisfies ImageTail {
-    machine start() -> address reaches |program_image|::ProgramImage crashes none {
+    machine start() -> address reaches |program_image|::ProgramImage {
         |program_image|::ProgramImage::retained_suffix_start()
     }
 }",
@@ -227,7 +227,7 @@ machine build(builder: @mutable BuildPlan) {
     .unwrap();
     std::fs::write(temporary.path().join("main.omg"), r"use {omega}/language/core/extent.omg;
 use {omega}/language/core/program_image.omg;
-machine entry(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) reaches |program_image|::ProgramImage crashes none {
+machine entry(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) reaches |program_image|::ProgramImage {
     let suffix: address = |program_image|::ProgramImage::retained_suffix_start();
     transition { _ -> retain(image, storage) }
     machine retain(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) {
@@ -352,10 +352,10 @@ machine build(b: @mutable BuildPlan) {
         )
         .unwrap();
         let source = r"use {omega}/language/core/extent.omg;
-public boundary trait ExternalState { machine step() reaches none crashes none; }
-public boundary trait Probe { machine sense() -> address reaches FOOTPRINT crashes none; }
+public boundary trait ExternalState { machine step() reaches none; }
+public boundary trait Probe { machine sense() -> address reaches FOOTPRINT; }
 machine entry(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted)
-reaches Probe + ExternalState invokes Probe invokes ExternalState crashes none {
+reaches Probe + ExternalState invokes Probe invokes ExternalState {
     let observation: address = Probe::sense();
     transition { _ -> retain(image, storage) }
     machine retain(image: |extent|::Extent in |extent|::Extent::Granted, storage: |extent|::Extent in |extent|::Extent::Granted) {

@@ -1,6 +1,6 @@
 // Expected exit: 0.
 machine expose(value: @u64) -> address { address_of(value) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let value: u64 = 7;
  transition expose(@value) == expose(@value) { true -> done(), false -> bad() }
  machine done() {}

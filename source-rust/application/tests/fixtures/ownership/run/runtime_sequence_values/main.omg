@@ -15,7 +15,7 @@ requires true
         false -> false
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Envelope = wrapped(11u32, 29u32);
     let second: Envelope = wrapped(37u32, 43u32);
     let first_ok: bool = valid(relay(first), 11u32, 29u32);

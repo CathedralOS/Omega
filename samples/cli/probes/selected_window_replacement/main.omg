@@ -42,7 +42,7 @@ requires windows.length == 2
     valid && adjacent && original[0].value == 9 && original[0].tag == 17
 }
 
-machine through_parameter(slot: i32) crashes Trap
+machine through_parameter(slot: i32) crashes? Trap
 requires slot == 0
 {
     let mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
@@ -58,7 +58,7 @@ requires slot == 0
     machine bad() { crash Trap; }
 }
 
-machine through_local() crashes Trap {
+machine through_local() crashes? Trap {
     let slot: i32 = 0;
     let mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
     let mutable neighbor: [Cell; 1] = [Cell { value: 31, tag: 41 }];
@@ -73,7 +73,7 @@ machine through_local() crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine through_field() crashes Trap {
+machine through_field() crashes? Trap {
     let choice: Choice = Choice { slot: 0 };
     let mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
     let mutable neighbor: [Cell; 1] = [Cell { value: 31, tag: 41 }];
@@ -88,7 +88,7 @@ machine through_field() crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine through_result() crashes Trap {
+machine through_result() crashes? Trap {
     let mutable original: [Cell; 1] = [Cell { value: 7, tag: 17 }];
     let mutable neighbor: [Cell; 1] = [Cell { value: 31, tag: 41 }];
     let mutable replacement: [Cell; 2] = [Cell { value: 42, tag: 7 }, Cell { value: 19, tag: 29 }];
@@ -102,7 +102,7 @@ machine through_result() crashes Trap {
     machine bad() { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     through_parameter(0);
     through_local();
     through_field();

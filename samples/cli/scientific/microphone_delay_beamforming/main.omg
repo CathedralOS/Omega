@@ -10,8 +10,8 @@ data Main { records: |records|::Beamforming; }
 // Reject truncation and trailing digits rather than silently selecting fixtures.
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     transition { _ -> read(context, 0) }
-    machine read(context: @mutable Main, position: u64) {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine read(context: @mutable Main, position: u64) blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> invalid(context),
             |console|::ByteRead::Eof -> finish_input(context, position),
@@ -180,5 +180,5 @@ reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

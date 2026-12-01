@@ -4,7 +4,7 @@
 // Place: field.
 // Expected exit: 0
 boundary trait Mark {
-    machine record<T>(value: @T, label: u64, hits: @mutable u64) reaches none crashes none;
+    machine record<T>(value: @T, label: u64, hits: @mutable u64) reaches none;
 }
 
 Counting satisfies Mark {
@@ -17,7 +17,7 @@ machine notify<T>(holder: @Holder<T>, label: u64, hits: @mutable u64) {
     Mark::record::<T>(@holder.item, label, hits);
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let subject: Holder<i32> = Holder { item: 7 };
     let other: Holder<u8> = Holder { item: 3 };
     let mutable first: u64 = 0;

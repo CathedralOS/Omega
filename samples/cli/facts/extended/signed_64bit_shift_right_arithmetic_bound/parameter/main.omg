@@ -19,7 +19,7 @@ machine check_param(val: i64) -> i64
     verify_shifted(val)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: i64 = 300;
     let shifted: i64 = compute_shift(val);
     let check: i64 = check_param(shifted);

@@ -2,7 +2,7 @@
 data Ticket [linear] { number: u64; }
 data Envelope<T> { item: T; }
 machine identity<T>(value: T) -> T { move value }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let ticket: Ticket = Ticket { number: 29u64 };
     let envelope: Envelope<Ticket> = Envelope { item: move ticket };
     let wrapped: Envelope<Ticket> = identity::<Envelope<Ticket>>(move envelope);
@@ -10,5 +10,5 @@ machine main() crashes Trap {
     let { number } = move item;
     transition number == 29u64 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

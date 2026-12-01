@@ -9,7 +9,7 @@ requires Kind == u64
     $count = (($count as u64 +Wrapping) + (1u64 as u64 +Wrapping)) as u64;
 }
 machine mutate(value: @mutable Subject, count: @mutable u64) { |reflect|::visit_runtime_fields_mut::<Subject, increment>(value, count); }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable value: Subject = Subject { first: 1u64, second: 2u64, third: 18446744073709551615u64 };
     let mutable count: u64 = 0u64;
     mutate(@mutable value, @mutable count);

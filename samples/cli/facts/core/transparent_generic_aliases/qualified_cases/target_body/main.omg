@@ -8,7 +8,7 @@ machine inspect(value: |choices|::Chosen<u64>) -> u64 {
     }
 }
 boundary trait SelectedCases {
-    machine produce(pick: bool, value: u64) -> |choices|::Chosen<u64> reaches none crashes none;
+    machine produce(pick: bool, value: u64) -> |choices|::Chosen<u64> reaches none;
 }
 CaseFactory satisfies SelectedCases {
     machine produce(pick: bool, value: u64) -> |choices|::Chosen<u64> {
@@ -18,7 +18,7 @@ CaseFactory satisfies SelectedCases {
         }
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let scalar: |choices|::Scalar<u64> = |choices|::Scalar { value: 42u64 };
     let carried: u64 = match scalar { |choices|::Scalar { value } -> value };
     let via_alias: |choices|::Chosen<u64> = SelectedCases::produce(true, carried);

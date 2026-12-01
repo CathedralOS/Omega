@@ -21,22 +21,22 @@ data Input {
 machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let produced: |model|::Signature = |balance|::signature_of(3, 2, 1, 2, 1);
     let local_fourth: i64 in Wrapping = produced.fourth;
-    transition { _ -> block hold(context, produced, local_fourth) }
-    machine hold(context: @mutable Main, parameter: |model|::Signature, local_fourth: i64 in Wrapping) {
+    transition { _ -> blocks? hold(context, produced, local_fourth) }
+    machine hold(context: @mutable Main, parameter: |model|::Signature, local_fourth: i64 in Wrapping) blocks? {
         transition parameter.active == 3 && parameter.fourth == 0 && local_fourth == 0 {
-            true -> block store(context, parameter),
+            true -> blocks? store(context, parameter),
             false -> signature_mismatch(context)
         }
     }
-    machine store(context: @mutable Main, parameter: |model|::Signature) {
+    machine store(context: @mutable Main, parameter: |model|::Signature) blocks? {
         context.signature = parameter;
         let called: |model|::Signature = |balance|::signature_of(4, 1, 1, 1, 1);
         transition context.signature.active == 3 && context.signature.fourth == 0 && called.active == 4 && called.fourth == 1 {
-            true -> block rows(context),
+            true -> blocks? rows(context),
             false -> signature_mismatch(context)
         }
     }
-    machine rows(context: @mutable Main) {
+    machine rows(context: @mutable Main) blocks? {
         let first: [i64 in Wrapping; 4] = [2, 0, 1, 0];
         let second: [i64 in Wrapping; 4] = [0, 1, 0, 0];
         let third: [i64 in Wrapping; 4] = [0, 0, 0, 1];
@@ -45,11 +45,11 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         let via_parameter: i64 in Wrapping = |balance|::read_axis(selected);
         let via_call: @[i64 in Wrapping; 4] = |balance|::axis(@first, @second, @third, 2);
         transition selected[0] == 2 && held.row[0] == 2 && via_parameter == 2 && via_call[3] == 1 {
-            true -> block windows(context),
+            true -> blocks? windows(context),
             false -> signature_mismatch(context)
         }
     }
-    machine windows(context: @mutable Main) {
+    machine windows(context: @mutable Main) blocks? {
         let mutable coefficients: [i64 in Wrapping; 4] = [0, 0, 0, 0];
         let reactants_mut: @mutable [i64 in Wrapping] = |balance|::mutable_reactant_window(@mutable coefficients, 0);
         |balance|::write_reactants(reactants_mut);
@@ -58,13 +58,13 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
         let via_parameter: i64 in Wrapping = |balance|::read_window(held.values);
         let via_call: @[i64 in Wrapping] = |balance|::reactant_window(@coefficients, 1);
         transition reactants.length == 2 && reactants[0] == 2 && reactants[1] == 1 && held.values.length == 2 && via_parameter == 2 && via_call.length == 2 {
-            true -> block consume(context),
+            true -> blocks? consume(context),
             false -> signature_mismatch(context)
         }
     }
-    machine consume(context: @mutable Main) {
+    machine consume(context: @mutable Main) blocks? {
         let mutable input: Input;
-        block read(context, @mutable input);
+        blocks? read(context, @mutable input);
         transition input.status == 0 && input.count == 19 {
             true -> declare(context, @input),
             false -> invalid(context)
@@ -208,59 +208,59 @@ machine main(context: @mutable Main) reaches |process_exit|::ProcessExit + |proc
 machine read(context: @mutable Main, input: @mutable Input) reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
     input.count = 0;
     input.status = 0;
-    transition { _ -> block scan(context, input, 0, false, 0) }
-    machine scan(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping) {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    transition { _ -> blocks? scan(context, input, 0, false, 0) }
+    machine scan(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping) blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Error -> invalid(input),
             |console|::ByteRead::Eof -> end(context, input, value, digits),
-            |console|::ByteRead::Byte { value as byte } -> block byte_value(context, input, value, digits, consumed, byte)
+            |console|::ByteRead::Byte { value as byte } -> blocks? byte_value(context, input, value, digits, consumed, byte)
         }
     }
-    machine byte_value(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping, byte: i32) {
+    machine byte_value(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping, byte: i32) blocks? {
         transition consumed < 1024 {
-            true -> block classify(context, input, value, digits, consumed + 1, byte),
+            true -> blocks? classify(context, input, value, digits, consumed + 1, byte),
             false -> invalid(input)
         }
     }
-    machine classify(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping, byte: i32) {
+    machine classify(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping, byte: i32) blocks? {
         transition byte >= 48 && byte <= 57 {
-            true -> block digit(context, input, value, consumed, byte),
-            false -> block separator(context, input, value, digits, consumed, byte)
+            true -> blocks? digit(context, input, value, consumed, byte),
+            false -> blocks? separator(context, input, value, digits, consumed, byte)
         }
     }
-    machine digit(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, consumed: i64 in Wrapping, byte: i32) {
+    machine digit(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, consumed: i64 in Wrapping, byte: i32) blocks? {
         let wide: i64 in Wrapping = |numeric_conversion|::widen_i32_to_i64(byte) as i64 +Wrapping;
         let next: i64 in Wrapping = value * 10 + wide - 48;
         transition next <= 2147483647 {
-            true -> block scan(context, input, next, true, consumed),
+            true -> blocks? scan(context, input, next, true, consumed),
             false -> invalid(input)
         }
     }
-    machine separator(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping, byte: i32) {
+    machine separator(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping, byte: i32) blocks? {
         transition byte == 9 || byte == 10 || byte == 13 || byte == 32 {
-            true -> block whitespace(context, input, value, digits, consumed),
+            true -> blocks? whitespace(context, input, value, digits, consumed),
             false -> invalid(input)
         }
     }
-    machine whitespace(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping) {
+    machine whitespace(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool, consumed: i64 in Wrapping) blocks? {
         transition digits {
-            true -> block commit(context, input, value, consumed),
-            false -> block scan(context, input, 0, false, consumed)
+            true -> blocks? commit(context, input, value, consumed),
+            false -> blocks? scan(context, input, 0, false, consumed)
         }
     }
-    machine commit(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, consumed: i64 in Wrapping) {
+    machine commit(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, consumed: i64 in Wrapping) blocks? {
         let index: u64 = input.count;
         transition index < 19 {
-            true -> block store(context, input, value, consumed, index),
+            true -> blocks? store(context, input, value, consumed, index),
             false -> invalid(input)
         }
     }
     machine store(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, consumed: i64 in Wrapping, index: u64)
-    requires index < 19 {
+    requires index < 19 blocks? {
         input.values[index] = value;
         input.count = index + 1;
-        transition { _ -> block scan(context, input, 0, false, consumed) }
+        transition { _ -> blocks? scan(context, input, 0, false, consumed) }
     }
     machine end(context: @mutable Main, input: @mutable Input, value: i64 in Wrapping, digits: bool) {
         transition digits {
@@ -287,5 +287,5 @@ machine read(context: @mutable Main, input: @mutable Input) reaches |process_exi
 // The entry owns ordinary local state; selection supplies no context.
 machine entry_start() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     let mutable entry_storage: Main;
-    block main(@mutable entry_storage);
+    blocks? main(@mutable entry_storage);
 }

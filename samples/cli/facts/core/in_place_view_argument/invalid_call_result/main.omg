@@ -17,7 +17,7 @@ machine make() -> [u8; 3] {
     packet[2] = 29;
     packet
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: [u8; 3] = make();
     let third: u8 = read_third(Input { tag: 5, bytes: @packet, tail: 9 });
     let other: u8 = read_third(Input { tag: 6, bytes: @packet, tail: 9 });
@@ -26,5 +26,5 @@ machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

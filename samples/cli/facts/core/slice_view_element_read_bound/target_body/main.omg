@@ -4,11 +4,11 @@
 
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -16,7 +16,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -25,12 +25,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedReadGuarded {
     machine read_guarded(view: @[u64]) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires view.length >= 3;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires view.length >= 3;
 }
 
 X86ReadGuarded satisfies SelectedReadGuarded {
     machine read_guarded(view: @[u64]) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires view.length >= 3
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires view.length >= 3
     {
         SelectedBodyCheck::require_tag(17u64);
         let elem: u64 = view[2];
@@ -46,7 +46,7 @@ X86ReadGuarded satisfies SelectedReadGuarded {
 
 ArmReadGuarded satisfies SelectedReadGuarded {
     machine read_guarded(view: @[u64]) -> i32
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires view.length >= 3
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires view.length >= 3
     {
         SelectedBodyCheck::require_tag(29u64);
         let elem: u64 = view[2];
@@ -60,7 +60,7 @@ ArmReadGuarded satisfies SelectedReadGuarded {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let items: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let view: @[u64] = @items[..];
     let res: i32 = SelectedReadGuarded::read_guarded(view);
@@ -71,11 +71,11 @@ machine main() crashes Trap {
     machine pass() {}
     machine fail() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

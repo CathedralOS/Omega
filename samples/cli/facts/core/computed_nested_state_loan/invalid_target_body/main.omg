@@ -25,11 +25,11 @@ machine replacement(cursor: @mutable Cursor) -> i32 in Wrapping {
 }
 machine store(value: @mutable i32 in Wrapping, incoming: i32 in Wrapping) { $value = incoming; }
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -37,7 +37,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -46,12 +46,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedVisit {
     machine visit(rows: @mutable [Row; 3], cursor: @mutable Cursor, row: u64, column: u64)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires row == 2, column == 1;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires row == 2, column == 1;
 }
 
 X86Visit satisfies SelectedVisit {
     machine visit(rows: @mutable [Row; 3], cursor: @mutable Cursor, row: u64, column: u64)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires row == 2, column == 1
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires row == 2, column == 1
     {
         SelectedBodyCheck::require_tag(17u64);
         transition { _ -> apply(@rows[choose_row(cursor, row)].data[choose_column(cursor, column)], replacement(cursor)) }
@@ -61,7 +61,7 @@ X86Visit satisfies SelectedVisit {
 
 ArmVisit satisfies SelectedVisit {
     machine visit(rows: @mutable [Row; 3], cursor: @mutable Cursor, row: u64, column: u64)
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires row == 2, column == 1
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires row == 2, column == 1
     {
         SelectedBodyCheck::require_tag(29u64);
         transition { _ -> apply(@rows[choose_row(cursor, row)].data[choose_column(cursor, column)], replacement(cursor)) }
@@ -70,7 +70,7 @@ ArmVisit satisfies SelectedVisit {
 }
 
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable rows: [Row; 3];
     let mutable cursor: Cursor;
     rows[2].tag = 7;
@@ -85,11 +85,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

@@ -14,7 +14,7 @@ ensures result[0].length == windows[0].length && result[1].length == windows[1].
     windows
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: [u8; 4] = [11, 23, 29, 31];
     let windows: [@[u8]; 2] = [@packet[0..1], @packet[2..3]];
     let selected: [@[u8]; 2] = relay(windows);

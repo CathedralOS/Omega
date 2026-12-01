@@ -35,7 +35,7 @@ ensures result >= 100
 {
     FieldReader::read::<width>(selected, prefix, input)
 }
-machine exercise(packet: Packet, width: u32, expected: u64) crashes Trap
+machine exercise(packet: Packet, width: u32, expected: u64) crashes? Trap
 requires width == 16 || width == 32
 {
     let result: u64 = dispatch(ReadField as dyn FieldReader, 29, packet, width);
@@ -44,7 +44,7 @@ requires width == 16 || width == 32
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     exercise(Packet { before: 17, owned: Token { value: 103 }, after: 23 }, 16, 3);
     exercise(Packet { before: 17, owned: Token { value: 107 }, after: 23 }, 16, 7);
     exercise(Packet { before: 17, owned: Token { value: 103 }, after: 23 }, 32, 3);

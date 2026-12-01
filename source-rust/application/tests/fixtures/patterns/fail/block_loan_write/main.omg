@@ -43,7 +43,7 @@ machine made(code: u32) -> Counter {
 machine reused(code: u32) -> u32 {
     match code { 0 -> { let tmp: u32 = 1; tmp }, _ -> { let tmp: u32 = 2; tmp } }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first: Counter = made(0);
     let second: Counter = made(1);
     transition port_of(0) == 1 && port_of(5) == 2 && choose(0) == 11 && choose(4) == 20

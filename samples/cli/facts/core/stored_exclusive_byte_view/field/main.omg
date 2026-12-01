@@ -3,7 +3,7 @@
 // Expected exit: 0
 data Bundle<'storage> { windows: [@'storage mutable [u8]; 1]; }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[..]];
     let bundle: Bundle = Bundle { windows: windows };

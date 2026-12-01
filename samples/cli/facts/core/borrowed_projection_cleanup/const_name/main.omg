@@ -11,7 +11,7 @@ machine capture<'borrow, 'view>(receipt: @'borrow CapturedReceipt<'view>) -> Cap
 machine read_captured(receipt: @CapturedReceipt) -> u64 {
     transition receipt.counter[0] == 0 { true -> (receipt.code), false -> (0) }
 }
-machine verify_captured(code: u64, counter: @[u64; 1]) crashes Trap {
+machine verify_captured(code: u64, counter: @[u64; 1]) crashes? Trap {
     transition code == 7 && counter[0] == 1 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
@@ -31,13 +31,13 @@ data Receipt [linear] dropped by drop_receipt { code: u64; }
 machine drop_receipt(receipt: @mutable Receipt) requires receipt.code == 7 {}
 data Pair dropped by drop_pair { first: Receipt; second: Receipt; }
 machine drop_pair(pair: @mutable Pair) {}
-machine observe(receipt: @Receipt) crashes Trap {
+machine observe(receipt: @Receipt) crashes? Trap {
     transition receipt.code == 7 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }
 }
 const SEED: Seed = Seed { code: 7 };
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let seed: Seed = SEED;
     observe(@Pair { first: Receipt { code: 7 }, second: Receipt { code: seed.code } }.second);
     let mutable direct_drops: [u64; 1] = [0];

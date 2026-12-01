@@ -21,7 +21,7 @@ data DiffCarrier {
     diff: i8;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: i8 = 60;
     let rhs: i8 = 25;
     let carrier: DiffCarrier = DiffCarrier { diff: compute_diff(lhs, rhs) };

@@ -82,7 +82,7 @@ machine measure(shape: Shape) -> i32 in Wrapping {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let affine: i32 in Wrapping = take(make(3));
     let mutable log: i32 = 0;
     let hooked: i32 in Wrapping = absorb(note(@mutable log, 5));

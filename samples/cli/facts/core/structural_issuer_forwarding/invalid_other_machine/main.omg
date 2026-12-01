@@ -11,7 +11,7 @@ machine issue<I satisfies Issuer>(value: u64) -> Token in Issued { Issuer::issue
 machine forward(token: Token in Issued) -> Token in Issued { token }
 machine consume(token: Token in Issued) -> u64 { token.value }
 machine relay(token: Token in Issued) -> Token in Issued { forward(token) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let token: Token in Issued = issue::<Factory>(17);
     let value: u64 = consume(relay(token));
     transition value == 17 { true -> done(), _ -> wrong() }

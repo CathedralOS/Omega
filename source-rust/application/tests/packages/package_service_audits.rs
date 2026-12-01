@@ -91,8 +91,8 @@ public data Sender { id: u64; }
 public data Destination { ipv4: u32; port: u16; }
 
 public boundary trait DatagramTransport {
-    machine send(sender: @Sender, bytes: @[u8]) reaches |network|::NetworkSend crashes none;
-    machine send_to(peer: Destination, bytes: @[u8]) reaches |network|::NetworkInitiateContact + |network|::NetworkSend crashes none;
+    machine send(sender: @Sender, bytes: @[u8]) reaches |network|::NetworkSend;
+    machine send_to(peer: Destination, bytes: @[u8]) reaches |network|::NetworkInitiateContact + |network|::NetworkSend;
 }
 
 public machine transmit(sender: @Sender, bytes: @[u8]) {
@@ -279,7 +279,7 @@ machine build(plan: @mutable BuildPlan) {
         project.path().join("main.omg"),
         r#"use {omega}/language/core/unsafe.omg as trust;
 public boundary trait ProcessIdentity {
-    machine read() -> i32 reaches |trust|::ForeignCodeExecution crashes none;
+    machine read() -> i32 reaches |trust|::ForeignCodeExecution;
 }
 public machine process_id() -> i32 { ProcessIdentity::read() }
 machine read(source: address) -> u8 {
@@ -364,7 +364,7 @@ public machine forward(source: address) -> address { source }
                 r#"use {readable}/main.omg as allow;
 use {offline}/main.omg as passthrough;
 public machine read(source: address) -> u8 { |allow|::read(|passthrough|::forward(source)) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u8 = 17u8;
     transition read(address_of(@value)) == 17u8 { true -> done(), _ -> bad() }
     machine done() {}
@@ -489,20 +489,20 @@ machine build(plan: @mutable BuildPlan) {
 use {omega}/language/core/unsafe.omg as trust;
 
 public boundary trait ImagePlacer {
-    machine place() -> i32 reaches |native_exec|::NativeImageLoad crashes none;
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad;
 }
 public CheckedPlacer satisfies ImagePlacer {
     machine place() -> i32 reaches |native_exec|::NativeImageLoad { 1i32 }
 }
 
 public boundary trait ForeignSdk {
-    machine pid() -> i32 reaches |trust|::ForeignCodeExecution crashes none;
+    machine pid() -> i32 reaches |trust|::ForeignCodeExecution;
 }
 
 public boundary trait DynamicLibrary {
     machine open_with_init() -> i32
         reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution
-        crashes none;
+;
 }
 
 public machine load_only() -> i32 { ImagePlacer::place() }
@@ -579,7 +579,7 @@ machine build(plan: @mutable BuildPlan) {
         positive.path().join("main.omg"),
         r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
 public boundary trait ImagePlacer {
-    machine place() -> i32 reaches |native_exec|::NativeImageLoad crashes none;
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad;
 }
 public CheckedPlacer satisfies ImagePlacer {
     machine place() -> i32 reaches |native_exec|::NativeImageLoad { 0i32 }
@@ -620,7 +620,7 @@ machine build(plan: @mutable BuildPlan) {
         bad_ceiling.path().join("main.omg"),
         r#"use {omega}/language/core/native_execution_authority.omg as native_exec;
 public boundary trait ImagePlacer {
-    machine place() -> i32 reaches |native_exec|::NativeImageLoad crashes none;
+    machine place() -> i32 reaches |native_exec|::NativeImageLoad;
 }
 public CheckedPlacer satisfies ImagePlacer {
     machine place() -> i32 reaches |native_exec|::NativeImageLoad { 0i32 }
@@ -669,7 +669,7 @@ use {omega}/language/core/unsafe.omg as trust;
 public boundary trait DynamicLibrary {
     machine open_with_init() -> i32
         reaches |native_exec|::NativeImageLoad + |trust|::ForeignCodeExecution
-        crashes none;
+;
 }
 public machine main() {
     _ = DynamicLibrary::open_with_init();

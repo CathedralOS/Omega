@@ -154,8 +154,8 @@ fn assert_send_path(report: &str, prefix: &str) {
 fn sender(marker: &str) -> String {
     format!(
         r#"use {{omega}}/build/network.omg as network;
-machine build(builder: @mutable BuildPlan) blocks {{
-    let sent: bool = block send_marker();
+machine build(builder: @mutable BuildPlan) blocks? {{
+    let sent: bool = blocks? send_marker();
     transition sent {{
         true -> success(builder),
         false -> refused(builder)
@@ -163,7 +163,7 @@ machine build(builder: @mutable BuildPlan) blocks {{
     machine success(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "{marker}" }}; }}
     machine refused(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Package {{ name: "send_failed" }}; }}
 }}
-machine send_marker() -> bool blocks {{ block |network|::send("{marker}") }}"#
+machine send_marker() -> bool blocks? {{ blocks? |network|::send("{marker}") }}"#
     )
 }
 
@@ -181,7 +181,7 @@ fn consumer(name: &str, children: &[(&str, bool)]) -> String {
     }
     format!(
         r#"use {{omega}}/build/dependency.omg as dependency;
-machine build(builder: @mutable BuildPlan) suspends {{{body}
+machine build(builder: @mutable BuildPlan) suspends? {{{body}
     builder.product = BuildProduct::Package {{ name: "{name}" }};
 }}"#
     )
@@ -331,11 +331,11 @@ fn an_inheriting_child_can_send_and_its_offline_sibling_cannot() {
 #[test]
 fn reviewed_nested_dependencies_keep_their_own_build_sources() {
     let fixture = Fixture::new();
-    fixture.package("root", r#"machine build(b: @mutable BuildPlan) suspends {
+    fixture.package("root", r#"machine build(b: @mutable BuildPlan) suspends? {
         let board: DependencyRegistration = Build::dependency(b, Source::Path { location: "board" }, Networking::Inherit);
         let assets: DependencyRegistration = Build::dependency(b, Source::Path { location: "assets" });
-        suspend Build::prepare_dependency(b, board);
-        suspend Build::prepare_dependency(b, assets);
+        suspends? Build::prepare_dependency(b, board);
+        suspends? Build::prepare_dependency(b, assets);
         b.product = BuildProduct::Package { name: "release" };
     }"#);
     fixture.package("root/board", &sender("board"));
@@ -412,11 +412,11 @@ fn staged_build_delegates_once_per_registration_without_a_review_or_lock() {
     let profile = target::TargetProfile::host_if_supported().unwrap();
     let build = format!(
         r#"use main.omg as app;
-machine build(builder: @mutable BuildPlan) suspends {{
+machine build(builder: @mutable BuildPlan) suspends? {{
     let left: DependencyRegistration = Build::dependency(builder, Source::Path {{ location: "../left" }}, Networking::Inherit);
-    suspend Build::prepare_dependency(builder, left);
+    suspends? Build::prepare_dependency(builder, left);
     let right: DependencyRegistration = Build::dependency(builder, Source::Path {{ location: "../right" }}, Networking::Inherit);
-    suspend Build::prepare_dependency(builder, right);
+    suspends? Build::prepare_dependency(builder, right);
     builder.product = BuildProduct::Application {{ name: "app" }};
     Build::bind(builder, {}::ProgramEntry, |app|::main);
 }}"#,
@@ -465,10 +465,10 @@ fn reply_consumer() -> &'static str {
     r#"use {omega}/build/network.omg as network;
 use {omega}/language/core/sandbox/datagram.omg as datagram;
 
-machine build(builder: @mutable BuildPlan) blocks {
+machine build(builder: @mutable BuildPlan) blocks? {
     let mutable bytes: [u8; 5] = [10u8, 11u8, 12u8, 13u8, 14u8];
-    let sent: bool = block |network|::send("query");
-    let outcome: |datagram|::ReceiveResult = block |network|::receive_reply(@mutable bytes[1..4]);
+    let sent: bool = blocks? |network|::send("query");
+    let outcome: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable bytes[1..4]);
     transition outcome {
         |datagram|::ReceiveResult::Received { count } -> inspect(builder, sent, count, @bytes),
         _ -> failed(builder)
@@ -530,9 +530,9 @@ fn approving_a_send_alone_cannot_run_a_build_that_also_receives() {
 fn receiver_without_a_send() -> &'static str {
     r#"use {omega}/build/network.omg as network;
 use {omega}/language/core/sandbox/datagram.omg as datagram;
-machine build(b: @mutable BuildPlan) blocks {
+machine build(b: @mutable BuildPlan) blocks? {
     let mutable byte: [u8; 1] = [99u8];
-    let result: |datagram|::ReceiveResult = block |network|::receive_reply(@mutable byte[..]);
+    let result: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable byte[..]);
     transition result {
         |datagram|::ReceiveResult::Unavailable -> done(b, byte[0]),
         _ -> wrong(b)
@@ -675,12 +675,12 @@ public RecordedReply satisfies |datagram|::DatagramReplies {
 use {recordings}/main.omg as recording;
 use {omega}/build/network.omg as network;
 use {omega}/language/core/sandbox/datagram.omg as datagram;
-machine build(builder: @mutable BuildPlan) suspends blocks {
-    suspend Build::await_provider::<|datagram|::Datagram, |recording|::RecordedFailure>(builder);
-    suspend Build::await_provider::<|datagram|::DatagramReplies, |recording|::RecordedReply>(builder);
+machine build(builder: @mutable BuildPlan) suspends? blocks? {
+    suspends? Build::await_provider::<|datagram|::Datagram, |recording|::RecordedFailure>(builder);
+    suspends? Build::await_provider::<|datagram|::DatagramReplies, |recording|::RecordedReply>(builder);
     let mutable payload: [u8; 3] = [88u8, 82u8, 89u8];
-    let sent: bool = block |network|::send(@payload[1..2]);
-    let received: |datagram|::ReceiveResult = block |network|::receive_reply(@mutable payload[1..2]);
+    let sent: bool = blocks? |network|::send(@payload[1..2]);
+    let received: |datagram|::ReceiveResult = blocks? |network|::receive_reply(@mutable payload[1..2]);
     transition received {
         |datagram|::ReceiveResult::Received { count } -> inspect(builder, sent, count, @payload),
         _ -> unexpected(builder)
@@ -738,7 +738,7 @@ fn a_missing_network_grant_names_the_denied_registration_of_the_same_source() {
         let build = format!(
             r#"use {{omega}}/build/dependency.omg as dependency;
 use main.omg as app;
-machine build(b: @mutable BuildPlan) suspends {{
+machine build(b: @mutable BuildPlan) suspends? {{
     let mutable first: DependencyDescription = |dependency|::from_source(Source::Path {{ location: "../shared" }});
     |dependency|::with_alias(@mutable first, "board");
     let board: DependencyRegistration = Build::dependency(b, first, Networking::Inherit);

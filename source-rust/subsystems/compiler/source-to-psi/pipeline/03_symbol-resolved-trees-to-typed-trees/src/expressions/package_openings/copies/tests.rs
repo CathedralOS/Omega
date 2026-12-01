@@ -2,7 +2,7 @@
 #[test]
 fn enclosing_copies_preserve_only_the_same_still_related_members() {
     let source = r#"
-        data Read<S> = machine(input: @S) -> u8 reaches none crashes none;
+        data Read<S> = machine(input: @S) -> u8 reaches none;
         data Pair<some S> [copy] { left: Read<S>; right: Read<S>; }
         data Envelope [copy] { first: Pair; second: Pair; }
         machine repack(p: Envelope, q: Envelope, choose: bool) -> Pair {
@@ -49,7 +49,7 @@ fn enclosing_copies_preserve_only_the_same_still_related_members() {
 #[test]
 fn aggregate_construction_copies_each_input_before_replacing_the_destination() {
     let source = r#"
-        data Read<S> = machine(input: @S) -> u8 reaches none crashes none;
+        data Read<S> = machine(input: @S) -> u8 reaches none;
         data Pair<some S> [copy] { left: Read<S>; right: Read<S>; }
         data Envelope [copy] { values: [Pair; 2]; }
         machine rebuild(p: Pair, q: Pair) -> Pair {

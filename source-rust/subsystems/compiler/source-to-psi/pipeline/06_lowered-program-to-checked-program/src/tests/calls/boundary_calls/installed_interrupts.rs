@@ -196,17 +196,17 @@ use {omega}/language/core/layout.omg;
 data First { lock: AtomicU32; }
 data Second { lock: AtomicU32; }
 
-boundary trait Timer { machine tick() reaches none crashes none; }
+boundary trait Timer { machine tick() reaches none; }
 machine tick_a() satisfies Timer::tick {}
 machine tick_b() satisfies Timer::tick {}
 boundary trait Registrar<Context> {
-    machine register<const Enter: Timer::tick>(table: @mutable InterruptTable) reaches none crashes none;
+    machine register<const Enter: Timer::tick>(table: @mutable InterruptTable) reaches none;
 }
 
 data InterruptTable { value: u64; }
 TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none terminates
+    reaches none
     {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -218,7 +218,7 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
 }
 TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, Timer::tick> {}
 
-machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none terminates { accepted }
+machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none { accepted }
 Validator satisfies |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table> {
     machine validate(table: @InterruptTable) -> bool { valid_table(true, table) }
 }
@@ -234,14 +234,13 @@ boundary trait SinkAck {
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches none
-    crashes none;
+;
 }
 Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {
     machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches none
-    crashes none
     {
         SinkAck::finish(acknowledgement);
     }
@@ -405,7 +404,7 @@ machine enable_via_helper() reaches |assembly|::InterruptControl { asm { sti; } 
 MaskedWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
     machine run(context: @Ctx) -> |never|::Never
     reaches none
-    crashes Trap {
+    crashes? Trap {
         spin()
     }
 }
@@ -413,7 +412,7 @@ MaskedWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
 EnablingWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
     machine run(context: @Ctx) -> |never|::Never
     reaches |assembly|::InterruptControl
-    crashes Trap {
+    crashes? Trap {
         enable_via_helper();
         spin()
     }
@@ -421,7 +420,7 @@ EnablingWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
 
 machine main(ctx: @Ctx) -> |never|::Never
 reaches |assembly|::InterruptControl
-crashes Trap {
+crashes? Trap {
     EnablingWork::run(ctx)
 }
 "#;
@@ -488,19 +487,19 @@ use {omega}/language/core/never.omg;
 data InterruptContext { ticks: AtomicU32; }
 
 boundary trait FatalVector {
-    machine enter() -> |never|::Never reaches none crashes none;
+    machine enter() -> |never|::Never reaches none;
 }
 boundary trait TimerVector {
     machine enter(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches <= |assembly|::MachineControl + |assembly|::PortIo
-    crashes Trap;
+    crashes? Trap;
 }
 
-machine halt_forever() -> |never|::Never reaches none crashes none { halt_forever() }
+machine halt_forever() -> |never|::Never reaches none { halt_forever() }
 FatalHandler satisfies FatalVector {
-    machine enter() -> |never|::Never reaches none crashes none { halt_forever() }
+    machine enter() -> |never|::Never reaches none { halt_forever() }
 }
 
 boundary trait SinkAck {
@@ -508,14 +507,13 @@ boundary trait SinkAck {
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches none
-    crashes none;
+;
 }
 Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {
     machine complete(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches none
-    crashes none
     {
         SinkAck::finish(acknowledgement);
     }
@@ -526,7 +524,7 @@ TimerHandler satisfies TimerVector {
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::MachineControl + |assembly|::PortIo
-    crashes Trap
+    crashes? Trap
     {
         let ctx: @InterruptContext =
             |static_interrupt|::view_static_interrupt_context::<InterruptContext>(@acknowledgement);
@@ -539,7 +537,7 @@ TimerHandler satisfies TimerVector {
 public data InterruptTable { value: u64; }
 TableLayout satisfies |layout|::FixedLayout<InterruptTable> {
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none terminates
+    reaches none
     {
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry { key: schema.fields[0].key, representation: |layout|::FieldPlan::At { offset: 0 } };
@@ -559,14 +557,14 @@ boundary trait Registrar {
         const Timer: TimerVector::enter
     >(table: @mutable InterruptTable)
     reaches none
-    crashes none;
+;
 }
 
-public machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none crashes none terminates {
+public machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none {
     !accepted || table.value == 1u64
 }
 Validator satisfies |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table> {
-    machine validate(table: @InterruptTable) -> bool reaches none crashes none ensures valid_table(result, table) {
+    machine validate(table: @InterruptTable) -> bool reaches none ensures valid_table(result, table) {
         transition table.value == 1u64 {
             true -> true,
             false -> false
@@ -576,7 +574,7 @@ Validator satisfies |static_interrupt|::StaticInterruptTableValidation<Interrupt
 Work satisfies |static_interrupt|::StaticInterruptWork<InterruptContext> {
     machine run(context: @InterruptContext) -> |never|::Never
     reaches |assembly|::MachineControl + |assembly|::PortIo
-    crashes Trap
+    crashes? Trap
     {
         halt_forever()
     }
@@ -591,7 +589,7 @@ machine main(
     context: @InterruptContext
 ) -> bool
 reaches |assembly|::MachineControl + |assembly|::PortIo
-crashes Trap
+crashes? Trap
 {
     |static_interrupt|::X86StaticInterruptScope::run::<
         Registrar::install::<FatalHandler::enter, TimerHandler::enter>,
@@ -755,7 +753,6 @@ public PicTimerAcknowledgement satisfies |interrupt|::InterruptAcknowledgementCo
     )
     reaches |assembly|::PortIo
     ensures |assembly_model|::port_written(0x20, 0x20)
-    crashes none
     {
         asm ensures |assembly_model|::port_written(0x20, 0x20) {
             out 0x20, 0x20
@@ -767,7 +764,7 @@ machine main(
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 )
 reaches |assembly|::MachineControl + |assembly|::PortIo
-crashes Trap
+crashes? Trap
 {
     |static_interrupt|::complete_installed_interrupt::<PicTimerAcknowledgement::complete>(acknowledgement);
 }
@@ -861,7 +858,6 @@ public NopAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
-    crashes none
     {
         asm { nop }
     }
@@ -871,7 +867,7 @@ machine main(
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 )
 reaches |assembly|::MachineControl + |assembly|::PortIo
-crashes Trap
+crashes? Trap
 {
     |static_interrupt|::complete_installed_interrupt::<NopAck::complete>(acknowledgement);
 }
@@ -896,7 +892,6 @@ public BypassAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
-    crashes none
     {
         let flag: bool = true;
         transition flag {
@@ -907,7 +902,6 @@ public BypassAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
             acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
         )
         reaches |assembly|::PortIo
-        crashes none
         {
             asm { out 0x20, 0x20 }
         }
@@ -915,7 +909,6 @@ public BypassAck satisfies |interrupt|::InterruptAcknowledgementCompletion {
             acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
         )
         reaches |assembly|::PortIo
-        crashes none
         {
             asm { nop }
         }
@@ -926,7 +919,7 @@ machine main(
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 )
 reaches |assembly|::MachineControl + |assembly|::PortIo
-crashes Trap
+crashes? Trap
 {
     |static_interrupt|::complete_installed_interrupt::<BypassAck::complete>(acknowledgement);
 }
@@ -950,7 +943,6 @@ machine main(
     acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
 )
 reaches |assembly|::PortIo
-crashes none
 {
     asm { out 0x20, 0x20 }
 }
@@ -1013,10 +1005,10 @@ use {{omega}}/language/core/static_interrupt.omg;
 public data InterruptContext {{ value: u64; }}
 
 public boundary trait FatalVector {{
-    machine enter(context: @InterruptContext) reaches none crashes Abort ensures false;
+    machine enter(context: @InterruptContext) reaches none crashes? Abort ensures false;
 }}
 public boundary trait OtherFatalVector {{
-    machine enter(context: @InterruptContext) reaches none crashes Abort ensures false;
+    machine enter(context: @InterruptContext) reaches none crashes? Abort ensures false;
 }}
 public boundary trait TimerVector {{
     machine enter(
@@ -1024,11 +1016,11 @@ public boundary trait TimerVector {{
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::MachineControl + |assembly|::PortIo
-    crashes Trap;
+    crashes? Trap;
 }}
 
 FatalHandler satisfies FatalVector {{
-    machine enter(context: @InterruptContext) reaches none crashes Abort ensures false {{
+    machine enter(context: @InterruptContext) reaches none crashes? Abort ensures false {{
         crash Abort;
     }}
 }}
@@ -1038,7 +1030,7 @@ TimerHandler satisfies TimerVector {{
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::MachineControl + |assembly|::PortIo
-    crashes Trap
+    crashes? Trap
     {{
         |static_interrupt|::complete_installed_interrupt::<Ack::complete>(acknowledgement);
     }}
@@ -1049,7 +1041,6 @@ Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {{
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches |assembly|::PortIo
-    crashes none
     {{
         asm {{ out 0x20, 0x20 }}
     }}
@@ -1058,7 +1049,7 @@ Ack satisfies |interrupt|::InterruptAcknowledgementCompletion {{
 public data InterruptTable {{ value: u64; }}
 TableLayout satisfies |layout|::FixedLayout<InterruptTable> {{
     machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan
-    reaches none crashes none terminates
+    reaches none
     {{
         let mutable entries: [|layout|::FieldEntry; 64];
         entries[0] = |layout|::FieldEntry {{ key: schema.fields[0].key, representation: |layout|::FieldPlan::At {{ offset: 0 }} }};
@@ -1070,25 +1061,25 @@ TableLayout satisfies |layout|::FixedLayout<InterruptTable> {{
 }}
 TimerSlot satisfies |layout|::PrivateCallbackSlot<InterruptTable, TableLayout, TimerVector::enter> {{}}
 
-public machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none crashes none terminates {{
+public machine valid_table(accepted: bool, table: @InterruptTable) -> bool reaches none {{
     !accepted || table.value == 1u64
 }}
 Validator satisfies |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table> {{
-    machine validate(table: @InterruptTable) -> bool reaches none crashes none ensures valid_table(result, table) {{
+    machine validate(table: @InterruptTable) -> bool reaches none ensures valid_table(result, table) {{
         transition table.value == 1u64 {{
             true -> true,
             false -> false
         }}
     }}
 }}
-machine halt_forever() -> |never|::Never reaches |assembly|::MachineControl crashes Trap {{
+machine halt_forever() -> |never|::Never reaches |assembly|::MachineControl crashes? Trap {{
     asm {{ hlt }}
     halt_forever()
 }}
 Work satisfies |static_interrupt|::StaticInterruptWork<InterruptContext> {{
     machine run(context: @InterruptContext) -> |never|::Never
     reaches |assembly|::MachineControl + |assembly|::PortIo
-    crashes Trap
+    crashes? Trap
     {{
         halt_forever()
     }}
@@ -1109,7 +1100,7 @@ public boundary trait Registrar {{
     reaches |assembly|::MachineControl + |assembly|::PortIo
     invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
     invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
-    crashes Trap
+    crashes? Trap
     ensures result == false;
 }}
 
@@ -1157,7 +1148,7 @@ reaches |assembly|::MachineControl + |assembly|::PortIo + Registrar
 invokes Registrar
 invokes |static_interrupt|::StaticInterruptTableValidation<InterruptTable, valid_table>
 invokes |static_interrupt|::StaticInterruptWork<InterruptContext>
-crashes Trap
+crashes? Trap
 {{
     Registrar::install::<FatalHandler::enter, TimerHandler::enter>(
         table, gdt, task_state, stacks, arrivals, context
@@ -1299,19 +1290,18 @@ public boundary trait TimerRoot: |interrupt|::InterruptEntry {{}}
 public trait OrdinaryTimer {{
     machine enter(
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
-    ) reaches none crashes none;
+    ) reaches none;
 }}
 
 public boundary trait Registrar {{
     machine install<const Timer: TimerRoot::enter>() -> bool
     reaches none
-    crashes none;
+;
 }}
 
 public CheckedRegistrar satisfies Registrar {{
     machine install<const Timer: {impl_timer_trait}::enter>() -> bool
     reaches none
-    crashes none
     {{
         true
     }}
@@ -1322,7 +1312,7 @@ public TimerHandler satisfies TimerRoot {{
         acknowledgement: |interrupt|::InterruptAcknowledgement in |interrupt|::InterruptAcknowledgement::Pending
     )
     reaches none
-    crashes Trap
+    crashes? Trap
     {{
         crash Trap;
     }}
@@ -1331,7 +1321,6 @@ public TimerHandler satisfies TimerRoot {{
 machine main() -> bool
 reaches Registrar
 invokes Registrar
-crashes none
 {{
     Registrar::install::<TimerHandler::enter>()
 }}

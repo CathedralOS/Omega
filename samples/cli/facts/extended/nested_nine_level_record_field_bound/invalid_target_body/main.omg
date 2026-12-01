@@ -39,11 +39,11 @@ data RootRec [copy] {
 }
 
 boundary trait SelectedBodyCheck {
-    machine require_tag(tag: u64) reaches none crashes Trap;
+    machine require_tag(tag: u64) reaches none crashes? Trap;
 }
 
 X86BodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 17u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -51,7 +51,7 @@ X86BodyCheck satisfies SelectedBodyCheck {
 }
 
 ArmBodyCheck satisfies SelectedBodyCheck {
-    machine require_tag(tag: u64) crashes Trap {
+    machine require_tag(tag: u64) crashes? Trap {
         transition tag == 29u64 { true -> done(), false -> wrong() }
         machine done() {}
         machine wrong() { crash Trap; }
@@ -60,12 +60,12 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedCheckTarget {
     machine check_target(root: RootRec) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires root.l1.l2.l3.l4.l5.l6.l7.l8.val >= 40 && root.l1.l2.l3.l4.l5.l6.l7.l8.val <= 81;
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires root.l1.l2.l3.l4.l5.l6.l7.l8.val >= 40 && root.l1.l2.l3.l4.l5.l6.l7.l8.val <= 81;
 }
 
 X86CheckTarget satisfies SelectedCheckTarget {
     machine check_target(root: RootRec) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires root.l1.l2.l3.l4.l5.l6.l7.l8.val >= 40 && root.l1.l2.l3.l4.l5.l6.l7.l8.val <= 81
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires root.l1.l2.l3.l4.l5.l6.l7.l8.val >= 40 && root.l1.l2.l3.l4.l5.l6.l7.l8.val <= 81
     {
         SelectedBodyCheck::require_tag(17u64);
         let res: u64 = root.l1.l2.l3.l4.l5.l6.l7.l8.val;
@@ -77,7 +77,7 @@ X86CheckTarget satisfies SelectedCheckTarget {
 
 ArmCheckTarget satisfies SelectedCheckTarget {
     machine check_target(root: RootRec) -> u64
-        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes Trap requires root.l1.l2.l3.l4.l5.l6.l7.l8.val >= 40 && root.l1.l2.l3.l4.l5.l6.l7.l8.val <= 81
+        reaches SelectedBodyCheck invokes SelectedBodyCheck crashes? Trap requires root.l1.l2.l3.l4.l5.l6.l7.l8.val >= 40 && root.l1.l2.l3.l4.l5.l6.l7.l8.val <= 81
     {
         SelectedBodyCheck::require_tag(29u64);
         let res: u64 = root.l1.l2.l3.l4.l5.l6.l7.l8.val;
@@ -110,7 +110,7 @@ machine probe() -> u64 {
     SelectedCheckTarget::check_target(root)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 40 {
         true -> done(),
         _ -> bad()
@@ -118,11 +118,11 @@ machine main() crashes Trap {
     machine done() {}
     machine bad() { crash Trap; }
 }
-machine x86_entry() crashes Trap {
+machine x86_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(17u64);
     main();
 }
-machine arm_entry() crashes Trap {
+machine arm_entry() crashes? Trap {
     SelectedBodyCheck::require_tag(29u64);
     main();
 }

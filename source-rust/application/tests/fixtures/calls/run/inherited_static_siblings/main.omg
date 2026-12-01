@@ -8,7 +8,7 @@ requires Count > 0u64
     }
     machine second() -> u64 { Count }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let result: u64 = forward::<3u64>(true);
     let fallback: u64 = forward::<3u64>(false);
     transition result == 3u64 && fallback == 0u64 {
@@ -16,5 +16,5 @@ machine main() crashes Trap {
         false -> wrong()
     }
     machine done() {}
-    machine wrong() crashes Trap { crash Trap; }
+    machine wrong() crashes? Trap { crash Trap; }
 }

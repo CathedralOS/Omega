@@ -27,7 +27,7 @@ machine eval(packet: Packet) -> u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: Packet = Packet::Bounded { payload: 24u64 };
     let b: Packet = Packet::Empty {};
     transition eval(a) == 40u64 && eval(b) == 0u64 {

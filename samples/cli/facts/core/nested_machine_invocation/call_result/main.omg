@@ -5,9 +5,9 @@ machine identity<T>(value: T) -> T {
     machine keep(item: T) -> T { item }
 }
 machine produce() -> u64 { 42 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let result: u64 = identity::<u64>(produce());
     transition result == 42 { true -> done(), _ -> failed() }
     machine done() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }

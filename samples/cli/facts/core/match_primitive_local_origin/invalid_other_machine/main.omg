@@ -27,7 +27,7 @@ machine forward(chosen: i64, spare: i64) -> i64 {
     apply(chosen, spare)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: i64 = forward(17, 5);
     transition observed == 17 {
         true -> done(),

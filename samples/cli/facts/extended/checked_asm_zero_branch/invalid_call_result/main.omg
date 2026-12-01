@@ -1,7 +1,7 @@
 // Expected exit: 0.
 // The checked seed-2 mov/sub/jz CFG takes its zero edge with eax == 0 and stores output == 0.
 machine seed() -> u32 ensures result == 2 { 2 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
  let seed: u32 = seed();
  let mutable output: u32 = 99;
  asm {

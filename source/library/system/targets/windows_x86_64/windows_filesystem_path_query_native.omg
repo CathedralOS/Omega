@@ -11,8 +11,8 @@ use {omega}/language/core/filesystem_authority.omg as authority;
 boundary trait WindowsFilesystemPathIo {
     machine final_path(handle: i64, output: @mutable [u16; 32768], capacity: u32, flags: u32) -> u32
     requires handle != 0 && handle != -1 && capacity == 32768 && flags == 0
-    reaches |authority|::FilesystemMetadataQuery blocks
-    crashes none;
+    reaches |authority|::FilesystemMetadataQuery blocks?
+;
 }
 
 // This single generic requirement selects its exact bodyless satisfier through
@@ -24,5 +24,5 @@ boundary trait WindowsFilesystemUtf8Io {
     reaches none
     requires code_page == 65001 && flags == 128 && characters > 0 && characters <= Units
         && capacity > 0 && capacity <= Bytes && default_character == 0 && used_default == 0
-    crashes none;
+;
 }

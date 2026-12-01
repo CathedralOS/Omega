@@ -283,6 +283,7 @@ use super::wire_fields::{
 use crate::semantic_module::wire::decode_counted;
 
 use super::wire_fields::Flag;
+use language_core::OperationalModality;
 use terminal_psi::{CallAcknowledgement, CallFormation, CallOrigin, CallSite};
 wire_enum! {
     CallSiteRow: CallSite, "CallSite" {
@@ -297,12 +298,19 @@ wire_enum! {
         1 => Preserving,
         2 => Strict,
     }
+    OperationalModalityRow: OperationalModality, "OperationalModality" {
+        0 => Never,
+        1 => May,
+        2 => Must,
+    }
 }
 wire_record! {
     CallAcknowledgementRow: CallAcknowledgement {
         origin: CallOriginRow,
         acknowledges_suspend: Flag,
         acknowledges_block: Flag,
+        suspend_modality: OperationalModalityRow,
+        block_modality: OperationalModalityRow,
         suspension_position: Flag,
     }
     CallFormationRow: CallFormation {

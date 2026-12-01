@@ -15,7 +15,7 @@ machine relay<Kind>(value: u64) -> u64 {
     machine wrong() -> u64 { 99u64 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: u64 = apply::<picked>(7u64);
     let different: u64 = apply::<other>(7u64);
     let selected: u64 = relay::<u64>(observed);

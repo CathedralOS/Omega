@@ -5,11 +5,11 @@ machine entry() -> i32 {
     |kit1|::v() + |kit2|::w()
 }
 
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     transition entry() == 3 {
         true -> done(),
         false -> wrong_result()
     }
     machine done() {}
-    machine wrong_result() crashes Trap { crash Trap; }
+    machine wrong_result() crashes? Trap { crash Trap; }
 }

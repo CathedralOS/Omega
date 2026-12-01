@@ -10,7 +10,7 @@ machine consume(held: u64 in Nested::Inherited) -> u64 {
 machine relay(held: u64 in Nested::Inherited) -> u64 {
     consume(held)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let held: u64 in Nested::Inherited = 9u64 as +Nested +Nested::Inherited;
     transition relay(held) == 2 {
         true -> done(),

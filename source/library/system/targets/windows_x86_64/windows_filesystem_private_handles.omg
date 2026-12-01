@@ -17,7 +17,7 @@ requires self != -1
 access WindowsPrivateNonalertFileIssuance;
 
 WindowsPrivateNonalertFileIssuance satisfies |layout|::AccessPolicy {
-    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none crashes none terminates {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [
             |reflect|::callable(|directory|::windows_directory_open),
             |reflect|::callable(|reparse|::windows_open_reparse),

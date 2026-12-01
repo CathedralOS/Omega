@@ -21,7 +21,7 @@ data Value<T>
     case Boolean(value: T);
 }
 
-machine case_where_union() crashes Trap {
+machine case_where_union() crashes? Trap {
     let numeric: Value<i32> = Value::Integer { value: 7 };
     let flag: Value<bool> = Value::Boolean { value: true };
     transition numeric {

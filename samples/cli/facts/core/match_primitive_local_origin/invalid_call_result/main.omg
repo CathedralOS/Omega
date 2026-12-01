@@ -26,7 +26,7 @@ ensures result == 17
     joined
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let joined: i64 = select();
     let observed: i64 = read_origin(joined);
     transition observed == 17 {

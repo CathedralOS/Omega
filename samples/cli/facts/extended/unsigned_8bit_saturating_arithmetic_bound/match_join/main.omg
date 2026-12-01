@@ -22,7 +22,7 @@ machine add_match_join(lhs: u8, rhs: u8, choose: bool) -> i32
     machine fail() -> i32 { 1 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res1: i32 = add_match_join(60u8, 15u8, true);
     let res2: i32 = add_match_join(60u8, 15u8, false);
     transition res1 == 0 && res2 == 0 {

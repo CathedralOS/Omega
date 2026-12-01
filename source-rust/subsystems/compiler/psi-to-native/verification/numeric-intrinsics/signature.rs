@@ -64,7 +64,8 @@ pub fn float_arithmetic_signature(
             return Err("does not match its structural classification result".to_owned());
         };
         let mut declarations = module
-            .types.structural_types
+            .types
+            .structural_types
             .iter()
             .filter(|declaration| declaration.id == result.structural_type);
         if declarations

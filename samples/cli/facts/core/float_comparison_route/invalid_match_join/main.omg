@@ -4,7 +4,7 @@ machine equal_operands(left: f64, right: f64, flag: bool) -> bool {
     let equal: bool = match flag { true -> left == right, false -> left == right };
     equal
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition equal_operands(212.0, 212.0, true) {
         true -> bad(),
         _ -> second()

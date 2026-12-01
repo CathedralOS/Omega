@@ -62,7 +62,7 @@ use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
 machine main() reaches |process_exit|::ProcessExit + |process_authority|::StandardInput {
-    let read: |console|::ByteRead = block |console|::Console::read_byte();
+    let read: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition read { |console|::ByteRead::Eof -> done(), _ -> unexpected() }
     machine done() { |process_exit|::ProcessExit::exit_process(0); }
     machine unexpected() { |process_exit|::ProcessExit::exit_process(1); }
@@ -115,10 +115,10 @@ machine build(builder: @mutable BuildPlan) {{
 use {omega}/language/core/process_exit.omg;
 use {omega}/language/core/process_authority.omg;
 use {system}/console.omg;
-machine main() reaches |process_authority|::StandardInput + |process_exit|::ProcessExit crashes none {
+machine main() reaches |process_authority|::StandardInput + |process_exit|::ProcessExit {
     let mutable bytes: [u8; 3];
     bytes[2] = 99;
-    let result: |console|::LineReadResult = block |console|::Console::read_line(@mutable bytes[..]);
+    let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable bytes[..]);
     transition result {
         |console|::LineReadResult::Error { count } -> inspect(count, bytes[0], bytes[1], bytes[2]),
         _ -> wrong()
@@ -216,7 +216,7 @@ fn psi_runs_a_named_sum_constant_with_its_case_payload() {
     case Write(number: u64);
 }
 const selected: Policy = Policy::Read { number: 7u64 };
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let result: u64 = match selected {
         Policy::Read { number } -> number,
         _ -> 99u64

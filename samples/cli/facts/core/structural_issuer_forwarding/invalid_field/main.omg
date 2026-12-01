@@ -11,7 +11,7 @@ machine issue<I satisfies Issuer>(value: u64) -> Token in Issued { Issuer::issue
 machine forward(token: Token in Issued) -> Token in Issued { token }
 machine consume(token: Token in Issued) -> u64 { token.value }
 data Envelope { token: Token in Issued; }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let packet: Envelope = Envelope { token: issue::<Factory>(17) };
     let value: u64 = consume(forward(packet.token));
     transition value == 17 { true -> done(), _ -> wrong() }

@@ -5,13 +5,13 @@ use super::program;
 fn high_bits_and_negative_counts_change_the_amount_of_a_thirteen_bit_shift() {
     program::assert_silent_return(
         r"
-machine left(value: u13, count: u64) -> u13 crashes none {
+machine left(value: u13, count: u64) -> u13 {
     ((value as +Wrapping) << count) as -Wrapping
 }
-machine right(value: i13, count: u64) -> i13 crashes none {
+machine right(value: i13, count: u64) -> i13 {
     ((value as +Wrapping) >> count) as -Wrapping
 }
-machine signed(value: u13, count: i64) -> u13 crashes none {
+machine signed(value: u13, count: i64) -> u13 {
     ((value as +Wrapping) << count) as -Wrapping
 }
 machine main() crashes Trap {
@@ -31,10 +31,10 @@ machine main() crashes Trap {
 fn unproved_exact_thirteen_bit_runtime_shift_is_refused() {
     let (output, detail) = program::invoke(
         r"
-machine bad_left(value: u13, count: u64) -> u13 crashes none {
+machine bad_left(value: u13, count: u64) -> u13 {
     value << count
 }
-machine main() crashes none {}
+machine main() {}
 ",
         &["--check"],
     );

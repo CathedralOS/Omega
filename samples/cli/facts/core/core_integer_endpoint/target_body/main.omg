@@ -9,7 +9,7 @@ ensures result == 0u32
 { value - 0xFFFF_FFFFu32 }
 
 boundary trait EndpointProbe {
-    machine probe() -> u32 reaches none ensures result == 0u32 crashes none;
+    machine probe() -> u32 reaches none ensures result == 0u32;
 }
 
 WindowsEndpointProbe satisfies EndpointProbe {
@@ -25,7 +25,7 @@ LinuxArmEndpointProbe satisfies EndpointProbe {
     machine probe() -> u32 ensures result == 0u32 { consume(|integer|::max::<u32>()) }
 }
 
-machine main() reaches EndpointProbe crashes Trap {
+machine main() reaches EndpointProbe crashes? Trap {
     transition EndpointProbe::probe() == 0u32 && |integer|::width_bits::<u32>() == 32u64 && !|integer|::is_signed::<u32>() { true -> done(), _ -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }

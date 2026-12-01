@@ -244,7 +244,7 @@ fn authored_policy_observes_only_its_invocations_issued_target() {
         .replace(
             "use {omega}/language/core/layout.omg;",
             r#"use {omega}/language/core/layout.omg;
-machine packet_size<'target>(target: @'target |layout|::LayoutTarget, outer_align: u64, nested_align: u64) -> u64 reaches none terminates {
+machine packet_size<'target>(target: @'target |layout|::LayoutTarget, outer_align: u64, nested_align: u64) -> u64 reaches none {
     let facts: |layout|::LayoutTargetFacts<'target> = |layout|::layout_target_facts(target);
     transition facts.profile.length == 12 && outer_align == 1u64 && nested_align == 1u64 { true -> 16u64, _ -> 24u64 }
 }"#,

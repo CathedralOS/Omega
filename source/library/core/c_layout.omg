@@ -8,7 +8,7 @@ use option.omg;
 public data CLayout<T> = |layout|::LayoutStorage<T, CAbiPolicy<T>>;
 
 public CAbiPolicy<T> satisfies |layout|::FixedLayout<T> {
-    public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none terminates {
+    public machine plan(schema: |layout|::Schema, target: |layout|::LayoutTarget) -> |layout|::LayoutPlan reaches none {
         let mutable entries: [|layout|::FieldEntry; 64];
         let initial: |layout|::LayoutPlan = |layout|::LayoutPlan { entries: entries, entry_count: 0, size_fixed: 0, size_is_dynamic: false, align: 1 };
         match schema.case_count == 0 && schema.field_count > 0 {
@@ -20,13 +20,13 @@ public CAbiPolicy<T> satisfies |layout|::FixedLayout<T> {
 
 // A plan cannot certify unsupported input. The ordinary receiving validator
 // rejects this out-of-capacity count before exposing storage or projections.
-machine c_abi_unsupported(mutable plan: |layout|::LayoutPlan) -> |layout|::LayoutPlan reaches none terminates {
+machine c_abi_unsupported(mutable plan: |layout|::LayoutPlan) -> |layout|::LayoutPlan reaches none {
     plan.entry_count = 65;
     plan
 }
 
 machine c_abi_padding(offset: u64, alignment: u64) -> u64
-reaches none terminates
+reaches none
 requires alignment >= 1 && alignment <= 16
 ensures result < alignment
 {

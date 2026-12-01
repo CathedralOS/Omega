@@ -8,7 +8,7 @@ machine mutate(cell: @Cell, mask: u32) -> u32 requires mask <= 63 {
 machine Observation::read(cell: @Cell) -> u32
 ensures result <= 100
 { cell.value.load(NoOrdering) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     cell.value.store(127, NoOrdering);
     let prior: u32 = mutate(@cell, 63);

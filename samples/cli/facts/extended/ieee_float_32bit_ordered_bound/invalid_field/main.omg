@@ -25,7 +25,7 @@ machine probe(holder: @Holder) -> i32 {
     verify_f32_window(holder.reading.value)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let reading: Reading = Reading { value: 2.0f32 };
     let holder: Holder = Holder { reading: reading };
     transition probe(@holder) == 0 {

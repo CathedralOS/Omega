@@ -10,7 +10,7 @@ machine trial(buffer: @mutable [u8], other: @[u8], count: u64) -> u64 {
     let prefix: @mutable [u8] = @mutable buffer[0..capacity];
     prefix.length
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable bytes: [u8; 8];
     let other: [u8; 16];
     let first: u64 = trial(@mutable bytes[..], @other[..], 13);

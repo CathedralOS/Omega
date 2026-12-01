@@ -9,11 +9,11 @@ use terminal_interpreter::{
 // Both calls park at the single instruction inside visit. Source identity
 // must not distinguish polls of one visit or conflate two actual visits.
 const PRODUCER: &str = r"
-boundary trait Gate { machine park() reaches none crashes none suspends; }
-machine visit() reaches Gate invokes Gate suspends { suspend Gate::park(); }
-machine main() -> u8 reaches Gate invokes Gate suspends {
-    suspend visit();
-    suspend visit();
+boundary trait Gate { machine park() reaches none suspends?; }
+machine visit() reaches Gate invokes Gate suspends? { suspends? Gate::park(); }
+machine main() -> u8 reaches Gate invokes Gate suspends? {
+    suspends? visit();
+    suspends? visit();
     7
 }";
 

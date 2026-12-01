@@ -23,7 +23,7 @@ machine apply(chosen: i64, spare: i64) -> i64 {
     read_origin(joined)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let observed: i64 = apply(17, 5);
     transition observed == 17 {
         true -> done(),

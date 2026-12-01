@@ -17,7 +17,7 @@ machine probe(flag: bool) -> u32 {
     consume(held.value) + held.marker
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe(true) == 1u32 && probe(false) == 2u32 && |integer|::width_bits::<u32>() == 32u64 && !|integer|::is_signed::<u32>() { true -> done(), _ -> wrong() }
     machine done() {}
     machine wrong() { crash Trap; }

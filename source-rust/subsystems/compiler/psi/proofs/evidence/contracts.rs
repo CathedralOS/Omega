@@ -55,9 +55,13 @@ pub struct MachineContract {
     pub declared_service_reach: Option<Vec<semantic_vocabulary::ServiceId>>,
     pub declared_synchronous_entries: Option<Vec<semantic_vocabulary::ServiceId>>,
     pub declared_crash_routes: Option<Vec<CrashRouteBucket>>,
-    /// Private omissions infer; explicit/public false forbids the effect.
+    /// Omission uniformly means Never (`Some(false)`).
     pub declared_suspension: Option<bool>,
     pub declared_blocking: Option<bool>,
+    /// True when the header authored bare `suspends` / `blocks` / `crashes` (guaranteed).
+    pub declared_must_suspend: bool,
+    pub declared_must_block: bool,
+    pub declared_must_crash: bool,
     pub published_may_suspend: bool,
     pub published_may_block: bool,
     pub closed_reach_application: Option<crate::ClosedReachApplication>,
@@ -117,12 +121,12 @@ impl MachineContract {
 
     pub fn runtime_parameter_formals(&self) -> Result<Vec<u32>, &'static str> {
         self.validate_parameter_order()?;
-        let positions =
-            |kind| {
-                self.parameter_order.iter().enumerate().filter_map(
-                    move |(position, candidate)| (*candidate == kind).then_some(position),
-                )
-            };
+        let positions = |kind| {
+            self.parameter_order
+                .iter()
+                .enumerate()
+                .filter_map(move |(position, candidate)| (*candidate == kind).then_some(position))
+        };
         positions(crate::BoundaryParameterKind::Scalar)
             .chain(positions(crate::BoundaryParameterKind::Structural))
             .map(|position| {
@@ -148,6 +152,9 @@ impl MachineContract {
             declared_crash_routes: None,
             declared_suspension: None,
             declared_blocking: None,
+            declared_must_suspend: false,
+            declared_must_block: false,
+            declared_must_crash: false,
             published_may_suspend: false,
             published_may_block: false,
             closed_reach_application: None,

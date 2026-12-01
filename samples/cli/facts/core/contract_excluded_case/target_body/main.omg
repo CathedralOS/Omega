@@ -18,7 +18,7 @@ machine extract_flag<T>(v: Value<T>) -> T requires T == bool {
     }
 }
 boundary trait Consume {
-    machine consume(number: Value<i32>, other_number: Value<i32>, flag: Value<bool>, other_flag: Value<bool>) -> bool reaches none crashes none;
+    machine consume(number: Value<i32>, other_number: Value<i32>, flag: Value<bool>, other_flag: Value<bool>) -> bool reaches none;
 }
 Selected satisfies Consume {
     machine consume(number: Value<i32>, other_number: Value<i32>, flag: Value<bool>, other_flag: Value<bool>) -> bool {
@@ -28,7 +28,7 @@ Selected satisfies Consume {
 machine probe() -> bool {
     Consume::consume(Value::Integer { value: 7 }, Value::Integer { value: 9 }, Value::Boolean { value: true }, Value::Boolean { value: false })
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == true {
         true -> done(),
         _ -> bad()

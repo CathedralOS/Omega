@@ -3,14 +3,13 @@
 public data Token [copy] { identity: u64; }
 public domain Token::Fair satisfies ProgressProfile established by Grants::grant;
 public boundary trait Grants {
-    machine grant(value: u64) -> Token reaches none ensures result in Token::Fair crashes none;
+    machine grant(value: u64) -> Token reaches none ensures result in Token::Fair;
 }
 Provider satisfies Grants {
     machine grant(value: u64) -> Token { Token { identity: value } }
 }
 machine consume(value: @Token, calls: @mutable u64) -> u64
 requires value in Token::Fair
-terminates
 {
     $calls = (($calls as u64 +Wrapping) + 1) as u64;
     value.identity
@@ -18,12 +17,11 @@ terminates
 machine forward_array<'scope>(values: [@'scope Token; 2]) -> [@'scope Token; 2] { values }
 machine select(left: @Token, right: @Token, index: u64, calls: @mutable u64) -> u64
 requires left in Token::Fair, index < 2
-terminates
 {
     let values: [@Token; 2] = forward_array([left, right]);
     consume(values[index], calls)
 }
-machine main() reaches Grants crashes Trap {
+machine main() reaches Grants crashes? Trap {
     let left: Token = Grants::grant(37);
     let right: Token = Grants::grant(43);
     let mutable calls: u64 = 0;

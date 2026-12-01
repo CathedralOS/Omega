@@ -2,7 +2,6 @@
 mod declared_exit;
 mod support;
 
-
 #[test]
 fn a_match_with_a_prebound_reference_preserves_the_callers_record() {
     let project = support::repository_root()

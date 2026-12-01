@@ -13,10 +13,10 @@ public data Request [copy] {
 public machine read_request() -> Request
 reaches |process_authority|::StandardInput
 invokes |console|::Console
-blocks
-crashes Trap
+blocks?
+crashes? Trap
 {
-    let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
     transition observed {
         |console|::ByteRead::Byte { value } -> identifier(value),
         _ -> (Request { valid: false, identifier: 0, horizon: 0 })
@@ -27,15 +27,15 @@ crashes Trap
             false -> invalid()
         }
     }
-    machine separator(identifier: u64 in Saturating) -> Request {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine separator(identifier: u64 in Saturating) -> Request blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Byte { value: 32 } -> first(identifier),
             _ -> invalid()
         }
     }
-    machine first(identifier: u64 in Saturating) -> Request {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine first(identifier: u64 in Saturating) -> Request blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Byte { value } -> digit(identifier, value),
             _ -> invalid()
@@ -47,8 +47,8 @@ crashes Trap
             false -> invalid()
         }
     }
-    machine second(identifier: u64 in Saturating, horizon: u64 in Saturating) -> Request {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine second(identifier: u64 in Saturating, horizon: u64 in Saturating) -> Request blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Byte { value: 10 } -> valid(identifier, horizon),
             |console|::ByteRead::Byte { value } -> second_digit(identifier, horizon, value),
@@ -61,8 +61,8 @@ crashes Trap
             false -> invalid()
         }
     }
-    machine newline(identifier: u64 in Saturating, horizon: u64 in Saturating) -> Request {
-        let observed: |console|::ByteRead = block |console|::Console::read_byte();
+    machine newline(identifier: u64 in Saturating, horizon: u64 in Saturating) -> Request blocks? {
+        let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
         transition observed {
             |console|::ByteRead::Byte { value: 10 } -> valid(identifier, horizon),
             _ -> invalid()

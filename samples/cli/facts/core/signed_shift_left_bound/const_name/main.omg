@@ -11,7 +11,7 @@ machine shift_left(val: i64) -> i64
     val << 2
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let val: i64 = BASE;
     transition val >= BASE && val <= BASE {
         true -> shift_step(val),

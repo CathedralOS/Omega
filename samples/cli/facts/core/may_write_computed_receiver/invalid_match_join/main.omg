@@ -56,7 +56,7 @@ ensures result < 4
     match flag { true -> other, false -> other }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable chosen: Cell = Cell { held: 0 };
     let mutable other: Cell = Cell { held: 1 };
     let flag: bool = true;

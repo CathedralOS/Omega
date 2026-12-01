@@ -29,7 +29,7 @@ machine selected<'input>(strategy: dyn Select<Event>, values: @'input mutable [E
     Select::pick(strategy, values)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable events: [Event; 3] = [
         Event { identifier: 18446744073709551615, score: 0, enabled: false },
         Event { identifier: 31, score: 5, enabled: false },

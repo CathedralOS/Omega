@@ -16,7 +16,7 @@ requires
 public boundary trait Console {
     machine write_line(text: @[u8] in Utf8)
     reaches
-        Console crashes none;
+        Console;
 }
 
 data App {

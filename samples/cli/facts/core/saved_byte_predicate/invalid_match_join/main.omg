@@ -14,7 +14,7 @@ machine probe() -> u8 {
     view[0] = 255u8;
     transition saved { true -> inspect(view), false -> 0u8 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     transition probe() == 65u8 { true -> done(), false -> bad() }
     machine done() {}
     machine bad() { crash Trap; }

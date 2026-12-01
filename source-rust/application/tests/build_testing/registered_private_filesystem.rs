@@ -86,7 +86,7 @@ fn private_backing_does_not_grant_a_sibling_group_the_same_operation() {
         "group.inputs.private_filesystem = true;",
         "group.inputs.private_filesystem = true;\n    _ = builder.tests.group::<|app|::Checks::plain>();",
     );
-    let program = PROGRAM.replace("trait Checks {", "trait Checks {\n    machine plain() reaches FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataMutation + FilesystemNamespaceMutation crashes Trap;") + "\nmachine sibling_file() satisfies Checks::plain { round_trip(67u8); }\n";
+    let program = PROGRAM.replace("trait Checks {", "trait Checks {\n    machine plain() reaches FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataMutation + FilesystemNamespaceMutation crashes? Trap;") + "\nmachine sibling_file() satisfies Checks::plain { round_trip(67u8); }\n";
     let target = if cfg!(target_arch = "x86_64") {
         "linux_arm64"
     } else {
@@ -324,26 +324,26 @@ public boundary trait WinFs {
     machine create_file(path: @[u16; 32], access: u32, share: u32, security: u64, disposition: u32, flags: u32, template: u64) -> i64
     requires security == 0 && template == 0
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes none;
-    machine close_handle(handle: i64) -> i32 reaches none crashes none;
-    machine get_last_error() -> u32 reaches none crashes none;
+;
+    machine close_handle(handle: i64) -> i32 reaches none;
+    machine get_last_error() -> u32 reaches none;
 }
 
 public boundary trait WinTransfer: |abi|::Calling<|transfer_abi|::WindowsFilesystemTransferCalling> {
     machine read_file(handle: i64, bytes: @mutable [u8], transferred: @mutable u32, overlapped: u64) -> i32
     requires bytes.length <= 4294967295 && overlapped == 0
     reaches |authority|::FilesystemContentRead
-    crashes none;
+;
     machine write_file(handle: i64, bytes: @[u8], transferred: @mutable u32, overlapped: u64) -> i32
     requires bytes.length <= 4294967295 && overlapped == 0
     reaches |authority|::FilesystemContentWrite
-    crashes none;
+;
 }
 
 trait Checks {
     machine file()
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    crashes Trap;
+    crashes? Trap;
 }
 
 machine first_file() satisfies Checks::file { copy_seed(); }
@@ -351,7 +351,7 @@ machine second_file() satisfies Checks::file { copy_seed(); }
 
 machine copy_seed()
 reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-crashes Trap
+crashes? Trap
 {
     let mutable seed_path: [u16; 32];
     seed_path[0] = 115u16; // 's'
@@ -404,7 +404,7 @@ crashes Trap
         _ -> failed()
     }
     machine passed() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 
 machine main() {}
@@ -563,14 +563,14 @@ machine build(builder: @mutable BuildPlan) {{
 
 public trait Checks {
     machine file()
-    blocks
+    blocks?
     reaches |authority|::DirectoryEnumeration
         + |authority|::FilesystemContentRead
         + |authority|::FilesystemContentWrite
         + |authority|::FilesystemMetadataMutation
         + |authority|::FilesystemMetadataQuery
         + |authority|::FilesystemNamespaceMutation
-    crashes Trap;
+    crashes? Trap;
 }
 
 machine main() {}
@@ -582,125 +582,125 @@ use {system}/filesystem.omg;
 use {system}/filesystem_host.omg as paths;
 
 machine first_file() satisfies |app|::Checks::file {
-    block exercise(65u8);
+    blocks? exercise(65u8);
 }
 
 machine second_file() satisfies |app|::Checks::file {
-    block exercise(66u8);
+    blocks? exercise(66u8);
 }
 
 machine exercise(value: u8)
-blocks
+blocks?
 reaches |authority|::DirectoryEnumeration
     + |authority|::FilesystemContentRead
     + |authority|::FilesystemContentWrite
     + |authority|::FilesystemMetadataMutation
     + |authority|::FilesystemMetadataQuery
     + |authority|::FilesystemNamespaceMutation
-crashes Trap
+crashes? Trap
 {
-    let made: |filesystem|::UnitResult = block |filesystem|::Filesystem::create_dir("sub" as + |paths|::Path);
+    let made: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::create_dir("sub" as + |paths|::Path);
     transition made {
-        |filesystem|::UnitResult::Ok -> block create_file(value),
+        |filesystem|::UnitResult::Ok -> blocks? create_file(value),
         _ -> failed()
     }
 
     machine create_file(value: u8) {
-        let opened: |filesystem|::OpenResult = block |filesystem|::Filesystem::create_new("sub/note.txt" as + |paths|::Path);
+        let opened: |filesystem|::OpenResult = blocks? |filesystem|::Filesystem::create_new("sub/note.txt" as + |paths|::Path);
         transition opened {
-            |filesystem|::OpenResult::Ok { file } -> block write_file(file, value),
+            |filesystem|::OpenResult::Ok { file } -> blocks? write_file(file, value),
             _ -> failed()
         }
     }
 
     machine write_file(file: |filesystem|::File, value: u8) {
         let payload: [u8; 1] = [value];
-        let written: |filesystem|::IoResult = block |filesystem|::Filesystem::write(file, @payload[..]);
-        let closed: |filesystem|::UnitResult = block |filesystem|::Filesystem::close(file);
+        let written: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::write(file, @payload[..]);
+        let closed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::close(file);
         transition written {
-            |filesystem|::IoResult::Ok { count } -> block check_write(count, closed, value),
+            |filesystem|::IoResult::Ok { count } -> blocks? check_write(count, closed, value),
             _ -> failed()
         }
     }
 
     machine check_write(count: u64, closed: |filesystem|::UnitResult, value: u8) {
         transition closed {
-            |filesystem|::UnitResult::Ok -> block check_count(count, value),
+            |filesystem|::UnitResult::Ok -> blocks? check_count(count, value),
             _ -> failed()
         }
     }
 
     machine check_count(count: u64, value: u8) {
         transition count == 1 {
-            true -> block child_observe(value),
+            true -> blocks? child_observe(value),
             _ -> failed()
         }
     }
 
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 
 // Child helper observes writes, metadata, directories, and canonicalization
 // through the delegated private filesystem view.
 machine child_observe(expected: u8)
-blocks
+blocks?
 reaches |authority|::DirectoryEnumeration
     + |authority|::FilesystemContentRead
     + |authority|::FilesystemContentWrite
     + |authority|::FilesystemMetadataMutation
     + |authority|::FilesystemMetadataQuery
     + |authority|::FilesystemNamespaceMutation
-crashes Trap
+crashes? Trap
 {
     let mutable buf: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
-    let read: |filesystem|::IoResult = block |filesystem|::Filesystem::read_all("sub/note.txt" as + |paths|::Path, @mutable buf[..], 4);
+    let read: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_all("sub/note.txt" as + |paths|::Path, @mutable buf[..], 4);
     transition read {
-        |filesystem|::IoResult::Ok { count } -> block check_bytes(count, buf[0], expected),
+        |filesystem|::IoResult::Ok { count } -> blocks? check_bytes(count, buf[0], expected),
         _ -> failed()
     }
 
     machine check_bytes(count: u64, byte: u8, expected: u8) {
         transition count == 1 && byte == expected {
-            true -> block check_meta(),
+            true -> blocks? check_meta(),
             _ -> failed()
         }
     }
 
     machine check_meta() {
-        let found: |filesystem|::MetadataResult = block |filesystem|::Filesystem::metadata_path("sub/note.txt" as + |paths|::Path);
+        let found: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path("sub/note.txt" as + |paths|::Path);
         transition found {
-            |filesystem|::MetadataResult::Ok { meta } -> block check_meta_len(meta),
+            |filesystem|::MetadataResult::Ok { meta } -> blocks? check_meta_len(meta),
             _ -> failed()
         }
     }
 
     machine check_meta_len(meta: |filesystem|::Metadata) {
         transition meta.length == 1 {
-            true -> block check_dir(),
+            true -> blocks? check_dir(),
             _ -> failed()
         }
     }
 
     machine check_dir() {
-        let entries: |filesystem|::IoResult = block |filesystem|::Filesystem::read_dir_count("sub" as + |paths|::Path);
+        let entries: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read_dir_count("sub" as + |paths|::Path);
         transition entries {
-            |filesystem|::IoResult::Ok { count } -> block check_dir_count(count),
+            |filesystem|::IoResult::Ok { count } -> blocks? check_dir_count(count),
             _ -> failed()
         }
     }
 
     machine check_dir_count(count: u64) {
         transition count == 1 {
-            true -> block check_canonical(),
+            true -> blocks? check_canonical(),
             _ -> failed()
         }
     }
 
     machine check_canonical() {
         let mutable canonical: [u8; 64];
-        let resolved: |filesystem|::UnitResult = block |filesystem|::Filesystem::canonicalize("sub/../sub/./note.txt" as + |paths|::Path, @mutable canonical[..]);
+        let resolved: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("sub/../sub/./note.txt" as + |paths|::Path, @mutable canonical[..]);
         transition resolved {
-            |filesystem|::UnitResult::Ok -> block check_canonical_bytes(canonical),
+            |filesystem|::UnitResult::Ok -> blocks? check_canonical_bytes(canonical),
             _ -> failed()
         }
     }
@@ -722,14 +722,14 @@ crashes Trap
             && canonical[12] == 116u8
             && canonical[13] == 0u8
         {
-            true -> block check_missing_canonical(),
+            true -> blocks? check_missing_canonical(),
             _ -> failed()
         }
     }
 
     machine check_missing_canonical() {
         let mutable canonical: [u8; 64];
-        let missing: |filesystem|::UnitResult = block |filesystem|::Filesystem::canonicalize("missing" as + |paths|::Path, @mutable canonical[..]);
+        let missing: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("missing" as + |paths|::Path, @mutable canonical[..]);
         transition missing {
             |filesystem|::UnitResult::Error { kind } -> check_not_found(kind),
             _ -> failed()
@@ -744,7 +744,7 @@ crashes Trap
     }
 
     machine passed() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 "#;
 
@@ -856,7 +856,7 @@ crashes Trap
         );
         let main_with_ungranted = SYSTEM_PRIVATE_MAIN.replace(
             "public trait Checks {",
-            "public trait Checks {\n    machine ungranted() blocks reaches |authority|::FilesystemMetadataQuery crashes Trap;",
+            "public trait Checks {\n    machine ungranted() blocks? reaches |authority|::FilesystemMetadataQuery crashes? Trap;",
         );
         let tests_with_ungranted = format!(
             "{SYSTEM_PRIVATE_TESTS}\nmachine ungranted_child() satisfies |app|::Checks::ungranted {{\n    let mutable buf: [u8; 64];\n    _ = block |filesystem|::Filesystem::canonicalize(\"seed.txt\" as + |paths|::Path, @mutable buf[..]);\n}}\n"
@@ -898,36 +898,36 @@ machine build(builder: @mutable BuildPlan) {{
 }
 
 public boundary trait DelegatedFs {
-    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none crashes none;
-    machine read_byte(fs: @VirtualFs) -> u8 reaches none crashes none;
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none;
+    machine read_byte(fs: @VirtualFs) -> u8 reaches none;
 }
 
 public DefaultFs satisfies DelegatedFs {
-    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none crashes none {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none {
         let _unused: u8 = byte;
         let _flag: bool = fs.created;
         false
     }
-    machine read_byte(fs: @VirtualFs) -> u8 reaches none crashes none {
+    machine read_byte(fs: @VirtualFs) -> u8 reaches none {
         let _flag: bool = fs.created;
         11u8
     }
 }
 
 public ApplicationFs satisfies DelegatedFs {
-    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none crashes none {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none {
         let _unused: u8 = byte;
         let _flag: bool = fs.created;
         false
     }
-    machine read_byte(fs: @VirtualFs) -> u8 reaches none crashes none {
+    machine read_byte(fs: @VirtualFs) -> u8 reaches none {
         let _flag: bool = fs.created;
         99u8
     }
 }
 
 public TestPrivateFs satisfies DelegatedFs {
-    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none crashes none {
+    machine create_exclusive_and_write(fs: @mutable VirtualFs, byte: u8) -> bool reaches none {
         transition fs.created {
             true -> false,
             false -> create(fs, byte)
@@ -938,7 +938,7 @@ public TestPrivateFs satisfies DelegatedFs {
             true
         }
     }
-    machine read_byte(fs: @VirtualFs) -> u8 reaches none crashes none { fs.stored }
+    machine read_byte(fs: @VirtualFs) -> u8 reaches none { fs.stored }
 }
 "#;
         let app_build = format!(
@@ -960,8 +960,8 @@ machine build(builder: @mutable BuildPlan) {{
         const APP_MAIN: &str = r#"use {delegated_fs_kit}/main.omg as fs_kit;
 
 trait Checks {
-    machine file() reaches none crashes Trap;
-    machine pure() reaches none crashes Trap;
+    machine file() reaches none crashes? Trap;
+    machine pure() reaches none crashes? Trap;
 }
 
 machine first_file() satisfies Checks::file {
@@ -972,7 +972,7 @@ machine second_file() satisfies Checks::file {
     write_and_delegate(66u8);
 }
 
-machine write_and_delegate(value: u8) reaches none crashes Trap {
+machine write_and_delegate(value: u8) reaches none crashes? Trap {
     let mutable fs: |fs_kit|::VirtualFs = |fs_kit|::VirtualFs { created: false, stored: 0u8 };
     let created: bool = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, value);
     let duplicate: bool = |fs_kit|::DelegatedFs::create_exclusive_and_write(@mutable fs, 0u8);
@@ -980,17 +980,17 @@ machine write_and_delegate(value: u8) reaches none crashes Trap {
         true -> child_observe(@fs, value),
         false -> failed()
     }
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 
-machine child_observe(fs: @|fs_kit|::VirtualFs, expected: u8) reaches none crashes Trap {
+machine child_observe(fs: @|fs_kit|::VirtualFs, expected: u8) reaches none crashes? Trap {
     let observed: u8 = |fs_kit|::DelegatedFs::read_byte(fs);
     transition observed == expected {
         true -> passed(),
         false -> failed()
     }
     machine passed() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 
 machine pure_check() satisfies Checks::pure {
@@ -999,11 +999,11 @@ machine pure_check() satisfies Checks::pure {
         false -> failed()
     }
     machine passed() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 
 // Application root must retain ApplicationFs (99u8), not TestPrivateFs.
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let fs: |fs_kit|::VirtualFs = |fs_kit|::VirtualFs { created: false, stored: 0u8 };
     let actual: u8 = |fs_kit|::DelegatedFs::read_byte(@fs);
     transition actual == 99u8 {
@@ -1011,7 +1011,7 @@ machine main() crashes Trap {
         false -> failed()
     }
     machine passed() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 "#;
 

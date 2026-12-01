@@ -22,7 +22,7 @@ machine multiply_match_join(lhs: u64, rhs: u64, choose: bool) -> i32
     machine fail() -> i32 { 1 }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let res1: i32 = multiply_match_join(15u64, 8u64, true);
     let res2: i32 = multiply_match_join(15u64, 8u64, false);
     transition res1 == 0 && res2 == 0 {

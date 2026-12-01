@@ -1,7 +1,7 @@
 // The selected provider makes limit() equal to 7; requires value <= limit() preserves the bound needed to prove 7 - value.
 // Expected exit: 0
 public boundary trait Endpoint {
-    machine upper() -> u64 reaches none terminates crashes none;
+    machine upper() -> u64 reaches none;
 }
 public Actual satisfies Endpoint {
     machine upper() -> u64 { 7 }
@@ -16,7 +16,7 @@ ensures result <= limit()
 machine choose(flag: bool) -> u64
 ensures result <= limit()
 { match flag { true -> bounded(7), false -> bounded(7) } }
-public machine main() crashes Trap {
+public machine main() crashes? Trap {
     let value: u64 = choose(true);
     let difference: u64 = 7u64 - value;
     let other: u64 = choose(false);
@@ -26,5 +26,5 @@ public machine main() crashes Trap {
         false -> bad()
     }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

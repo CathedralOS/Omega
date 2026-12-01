@@ -50,7 +50,7 @@ machine settle_second(builder: @mutable BuildPlan, completion: OutputCompletion)
 }
 
 // Copy the two short handwritten files verbatim, including their line endings.
-machine copy(plan: @mutable BuildPlan, name: @[u8]) crashes Trap {
+machine copy(plan: @mutable BuildPlan, name: @[u8]) crashes? Trap {
     let source: BuildPath = BuildSource::resolve(@plan.source, name);
     let reader: i32 = BuildSource::open(@plan.source, source, 0);
     let destination: BuildPath = BuildOutput::resolve(@plan.output, name);
@@ -60,7 +60,7 @@ machine copy(plan: @mutable BuildPlan, name: @[u8]) crashes Trap {
     _ = BuildOutput::close(@mutable plan.output, writer);
 }
 
-machine transfer(plan: @mutable BuildPlan, reader: i32, writer: i32) crashes Trap {
+machine transfer(plan: @mutable BuildPlan, reader: i32, writer: i32) crashes? Trap {
     let mutable byte: [u8; 1];
     let count: i64 = BuildSource::read(@plan.source, reader, @mutable byte[..], 1u64);
     transition count {

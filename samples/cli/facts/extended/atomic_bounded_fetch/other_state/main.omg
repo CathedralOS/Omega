@@ -11,7 +11,7 @@ ensures result <= 100
     transition { _ -> read(cell) }
     machine read(cell: @Cell) -> u32 { cell.value.load(NoOrdering) }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     cell.value.store(99, NoOrdering);
     let prior: u32 = mutate(@cell, 63);

@@ -1,6 +1,6 @@
 // A saved observation that items[0] is 7 stays provable across a complete, non-writing exclusive call on that element.
 // Expected exit: 0
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable items: [u64; 2] = [7, 1];
     let saved: u64 = items[0];
     let held: u64 = expose(@mutable items[0]);

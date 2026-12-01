@@ -35,7 +35,7 @@ public machine exponential(value: f64) -> f64 {
 // Array windows carry the validated standard prefix. The loops retain signed
 // indexes and exact element extents; no helper receives the unused array tail.
 public machine residual_sum(logarithms: @[f64], cycles: @[f64], residuals: @mutable [f64], slope: f64, intercept: f64) -> f64
-crashes Trap
+crashes? Trap
 {
     transition logarithms.length == cycles.length && cycles.length == residuals.length { true -> scan(logarithms, cycles, residuals, slope, intercept, 0, 0.0), _ -> bad() }
     machine bad() -> f64 { crash Trap; }

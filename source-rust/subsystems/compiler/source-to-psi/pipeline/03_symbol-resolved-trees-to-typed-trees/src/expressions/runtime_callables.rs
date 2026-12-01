@@ -1683,9 +1683,9 @@ mod named_value_tests {
         impl TypedReferences for References {}
 
         let text = r#"
-            data StoreOperation = machine(key: u64, value: u64) -> u64 reaches none crashes none terminates;
+            data StoreOperation = machine(key: u64, value: u64) -> u64 reaches none;
             data Registry { store: StoreOperation; }
-            machine take_value(key: u64, value: u64) -> u64 terminates { value }
+            machine take_value(key: u64, value: u64) -> u64 { value }
             machine main() -> Registry { let registry: Registry = Registry { store: take_value }; registry }
         "#;
         let program =
@@ -1738,7 +1738,7 @@ data Scale { unit: u8; }
 TrimOne satisfies Shrink<Scale> {
     machine shrink(scale: @Scale, value: u64) -> u64 { value }
 }
-data ScaleOperation = machine(scale: @Scale, value: u64) -> u64 reaches none crashes none;
+data ScaleOperation = machine(scale: @Scale, value: u64) -> u64 reaches none;
 machine entry(scale: @Scale) -> u64 {
     let one: ScaleOperation = TrimOne::shrink;
     one(scale, 7)

@@ -29,7 +29,7 @@ machine receive<'owner>(stream: StreamView<'owner> in Borrowed, buffer: @mutable
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let stream: Stream = Stream { identity: 41 };
     let mutable bytes: [u8; 8];
     let short_count: u64 = receive(borrow_stream(@stream), @mutable bytes, 3);

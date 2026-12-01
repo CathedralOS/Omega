@@ -45,7 +45,7 @@ requires Nodes <= 8 && embed(LeftNodes) + embed(RightNodes) + 1 == embed(Nodes)
     };
     bounded::<Nodes, Total>(next)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let left_zero_a [erased]: Tree<0, 0> = Tree::Empty;
     let left_zero_b [erased]: Tree<0, 0> = Tree::Empty;
     let right_zero_a [erased]: Tree<0, 0> = Tree::Empty;

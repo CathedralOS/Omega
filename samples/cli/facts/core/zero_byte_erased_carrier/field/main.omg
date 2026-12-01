@@ -26,7 +26,7 @@ requires carrier.value >= 100u64 && carrier.value <= 100u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let holder: Holder = Holder {
         carrier: Carrier { token: Token { empty: [] }, value: 100u64 }
     };

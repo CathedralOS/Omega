@@ -21,7 +21,7 @@ requires observed == items[0] && observed == 7
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable items: [u64; 2] = [7, 1];
     let saved: u64 = items[0];
     transition hold(@mutable items, saved) == 7 { true -> done(), _ -> bad() }

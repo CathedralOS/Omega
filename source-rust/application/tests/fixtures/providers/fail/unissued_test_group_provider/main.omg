@@ -1,13 +1,13 @@
 boundary trait Reading {
-    machine value() -> u8 reaches none crashes none;
+    machine value() -> u8 reaches none;
 }
 
 FixedReading satisfies Reading {
-    machine value() -> u8 reaches none crashes none { 41u8 }
+    machine value() -> u8 reaches none { 41u8 }
 }
 
 trait Tests {
-    machine reading() reaches none crashes none;
+    machine reading() reaches none;
 }
 
 machine test_reading() satisfies Tests::reading {}

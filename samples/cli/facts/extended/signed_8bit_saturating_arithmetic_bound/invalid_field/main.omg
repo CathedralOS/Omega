@@ -19,7 +19,7 @@ data SumCarrier {
     sum: i8;
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let lhs: i8 in Saturating = 85i8 as +Saturating;
     let rhs: i8 in Saturating = 20i8 as +Saturating;
     let carrier: SumCarrier = SumCarrier { sum: compute_sat(lhs, rhs) as -Saturating };

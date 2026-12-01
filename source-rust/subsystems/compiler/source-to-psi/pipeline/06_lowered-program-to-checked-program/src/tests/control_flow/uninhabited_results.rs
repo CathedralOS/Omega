@@ -130,10 +130,10 @@ fn river(declarations: &str, result: &str) -> String {
 public machine halt() -> {result} crashes Trap {{ crash Trap; }}
 public machine checked_value(value: u32, fatal: bool) -> u32
 ensures result == value
-crashes Trap {{
+crashes? Trap {{
     transition fatal {{ true -> halt(), false -> value }}
 }}
-machine main() crashes Trap {{
+machine main() crashes? Trap {{
     let value: u32 = checked_value(7u32, false);
     transition value == 7u32 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
@@ -153,8 +153,8 @@ fn a_false_default_domain_preserves_the_actual_call_and_sibling_value() {
 fn an_uninhabited_transition_result_can_end_a_unit_machine() {
     let source = r#"
 public data Empty requires false {}
-public machine halt() -> Empty crashes Trap { crash Trap; }
-machine main(fatal: bool) crashes Trap {
+public machine halt() -> Empty crashes? Trap { crash Trap; }
+machine main(fatal: bool) crashes? Trap {
     transition fatal { true -> halt(), false -> done() }
     machine done() {}
 }
@@ -220,10 +220,10 @@ use {omega}/language/core/process_exit.omg;
 \
 \
          public machine finish(status: i32) -> |never|::Never \
-         reaches |process_exit|::ProcessExit crashes none terminates { \
+         reaches |process_exit|::ProcessExit terminates { \
              |process_exit|::ProcessExit::exit_process(status); \
          } \
-         machine main() reaches |process_exit|::ProcessExit crashes none terminates { \
+         machine main() reaches |process_exit|::ProcessExit terminates { \
              let unreachable_value: u32 = finish(0); \
          }",
         "machine build_entry() {}",
@@ -321,8 +321,8 @@ fn an_effect_statement_discards_only_an_actual_normal_result() {
     );
     stopped.publish_invocation().unwrap();
 
-    let normal = "public machine value() -> u32 crashes none { 1u32 } \
-                  machine main() crashes none { value(); }";
+    let normal = "public machine value() -> u32 { 1u32 } \
+                  machine main() { value(); }";
     assert_discard_required(normal);
     accepted(&normal.replace("{ value(); }", "{ _ = value(); }"));
 }
@@ -363,8 +363,8 @@ fn a_required_empty_field_and_every_empty_sum_case_exclude_their_result() {
 fn an_empty_input_can_be_syntactically_returned_without_creating_a_normal_value() {
     let accepted = accepted(
         "public data Empty requires false {} \
-         public machine identity(value: Empty) -> Empty crashes none { value } \
-         machine main(value: Empty) -> u32 crashes none { identity(value) }",
+         public machine identity(value: Empty) -> Empty { value } \
+         machine main(value: Empty) -> u32 { identity(value) }",
     );
     let module = &accepted.elaboration.module;
     assert_eq!(
@@ -582,7 +582,7 @@ fn empty_results_keep_call_requirements_crash_coverage_and_progress() {
     let crashes = program(
         "public data Empty requires false {} \
          public machine halt() -> Empty crashes Trap { crash Trap; } \
-         machine main() crashes none { let value: u32 = halt(); }",
+         machine main() { let value: u32 = halt(); }",
     );
     assert!(
         matches!(&crashes[0], Ok(RouteVerdict::Rejected { unproved, .. })
@@ -629,7 +629,7 @@ public machine take_value(outcome: Outcome<u32, Empty>) -> u32 {
         Outcome::Ok { value } -> value
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let outcome: Outcome<u32, Empty> = Outcome::Ok { value: 42u32 };
     let value: u32 = take_value(outcome);
     transition value == 42u32 {
@@ -972,7 +972,7 @@ fn a_computed_integer_actual_uses_the_public_postcondition_and_receiving_source(
 #[test]
 fn a_no_normal_call_still_checks_its_computed_arguments_arithmetic_safety() {
     let verdicts = program(
-        "public machine stop(fatal: u8) -> u32 ensures false crashes Trap { crash Trap; } machine main() crashes Trap { stop(255u8 + 1); }",
+        "public machine stop(fatal: u8) -> u32 ensures false crashes? Trap { crash Trap; } machine main() crashes? Trap { stop(255u8 + 1); }",
     );
     assert!(verdicts.iter().any(|verdict| matches!(verdict,
         Ok(RouteVerdict::Rejected { unproved, .. }) if unproved.iter().any(|obligation| matches!(obligation.kind, terminal_check_tables::obligations::ObligationKind::OperationSafety { .. }))
@@ -1088,19 +1088,18 @@ public boundary trait Halt {
     machine stop(code: u32) -> Empty
     requires code > 0u32
     reaches Halt
-    crashes none;
+;
 }
 public machine quit(code: u32) -> u32
 requires code > 0u32
 reaches Halt
-crashes none
 {
     let value: u32 = Halt::stop(code);
     let first_dead: u32 = value + 1u32;
     let second_dead: u32 = first_dead + 2u32;
     second_dead
 }
-machine main() reaches Halt crashes none {
+machine main() reaches Halt {
     Halt::stop(1u32);
 }
 "#;
@@ -1165,15 +1164,15 @@ machine main() reaches Halt crashes none {
 fn a_nonreturning_runtime_callable_ends_control_with_empty_elimination() {
     let source = r#"
 public data Empty requires false {}
-data Stop = machine() -> Empty reaches none crashes Trap;
-public machine run(stop: Stop) -> u32 crashes Trap {
+data Stop = machine() -> Empty reaches none crashes? Trap;
+public machine run(stop: Stop) -> u32 crashes? Trap {
     let value: u32 = stop();
     let dead_a: u32 = value + 1u32;
     let dead_b: u32 = dead_a + 1u32;
     dead_b
 }
-machine crash_now() -> Empty reaches none crashes Trap { crash Trap; }
-machine main() -> u32 crashes Trap {
+machine crash_now() -> Empty reaches none crashes? Trap { crash Trap; }
+machine main() -> u32 crashes? Trap {
     run(crash_now)
 }
 "#;
@@ -1453,14 +1452,14 @@ data Ctx { word: u64; }
 MyWork satisfies |static_interrupt|::StaticInterruptWork<Ctx> {
     machine run(context: @Ctx) -> |never|::Never
     reaches |assembly|::MachineControl + |assembly|::PortIo
-    crashes Trap {
+    crashes? Trap {
         crash Trap;
     }
 }
 machine main(ctx: @Ctx) -> u32
 reaches |assembly|::MachineControl + |assembly|::PortIo
 invokes |static_interrupt|::StaticInterruptWork<Ctx>
-crashes Trap {
+crashes? Trap {
     |static_interrupt|::StaticInterruptWork::<Ctx>::run(ctx)
 }
 "#;
@@ -1516,12 +1515,12 @@ fn an_implementation_inherits_its_requirements_no_return_guarantee() {
     // Requirement with `ensures false`: an implementation cannot drop it and return normally.
     let returning_impl = r#"
 trait Halt {
-    machine stop() -> u32 ensures false crashes Trap;
+    machine stop() -> u32 ensures false crashes? Trap;
 }
 Bad satisfies Halt {
-    machine stop() -> u32 crashes Trap { 7u32 }
+    machine stop() -> u32 crashes? Trap { 7u32 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u32 = Bad::stop();
 }
 "#;
@@ -1537,12 +1536,12 @@ machine main() crashes Trap {
     let wrong_result = r#"
 public data Empty requires false {}
 trait Halt {
-    machine stop() -> Empty crashes Trap;
+    machine stop() -> Empty crashes? Trap;
 }
 Bad satisfies Halt {
-    machine stop() -> u32 crashes Trap { 7u32 }
+    machine stop() -> u32 crashes? Trap { 7u32 }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let value: u32 = Bad::stop();
 }
 "#;
@@ -1575,7 +1574,7 @@ public machine take_transition(d: Detailed) -> u32 {
         Detailed::Ok { value } -> value
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let a: u32 = take_match(Detailed::Ok { value: 5u32 });
     let b: u32 = take_transition(Detailed::Ok { value: 6u32 });
     transition a == 5u32 && b == 6u32 {

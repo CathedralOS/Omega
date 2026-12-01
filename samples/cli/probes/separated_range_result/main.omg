@@ -38,7 +38,7 @@ machine accepted(value: RangePair) -> bool {
         Checked::Rejected -> (false)
     }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let revalidated: bool = mutation_cycle(Range { base: 100, length: 20 });
     let ordered: bool = accepted(RangePair { first_base: 4096, first_length: 4096, second_base: 16384, second_length: 8192 });
     let reversed: bool = accepted(RangePair { first_base: 16384, first_length: 8192, second_base: 4096, second_length: 4096 });

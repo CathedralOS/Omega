@@ -8,7 +8,7 @@ use super::project;
 fn check(name: &str, after: &str, dep: &str) -> (bool, String) {
     let build = format!(
         "use main.omg as app;
-machine build(plan: @mutable BuildPlan) suspends {{
+machine build(plan: @mutable BuildPlan) suspends? {{
     let registered: DependencyRegistration = Build::dependency(plan, Source::Path {{ location: \"dep\" }});
 {after}
     plan.product = BuildProduct::Application {{ name: \"prepares\" }};
@@ -45,7 +45,7 @@ fn the_wait_runs_the_build_of_the_dependency_it_names() {
     let (ran, stderr) = check(
         "failing-child",
         WAIT,
-        "machine build(plan: @mutable BuildPlan) crashes Trap { crash Trap; }\n",
+        "machine build(plan: @mutable BuildPlan) crashes? Trap { crash Trap; }\n",
     );
     assert!(!ran);
     assert!(

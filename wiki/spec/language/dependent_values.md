@@ -380,7 +380,7 @@ argument places it is called with. The term is published as a row of
 and each application substitutes the selected callback's published frame:
 
 ```omega
-public data UpdateEntry = machine(entry: @mutable Entry, time: u64) crashes none;
+public data UpdateEntry = machine(entry: @mutable Entry, time: u64);
 
 public machine apply<const F: UpdateEntry>(entry: @mutable Entry, time: u64) {
     F(entry, time);

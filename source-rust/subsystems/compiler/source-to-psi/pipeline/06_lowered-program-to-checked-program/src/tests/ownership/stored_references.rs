@@ -177,7 +177,7 @@ fn a_store_through_a_stored_reference_changes_the_original_cell() {
         format!(
             r#"{CARRIER}
 machine update(carrier: @mutable Carrier, incoming: u64) {{ carrier.cell.value = incoming; }}
-machine entry() crashes Trap {{
+machine entry() crashes? Trap {{
     let mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
     let mutable carrier: Carrier = Carrier {{ cell: @mutable cell }};
     update(@mutable carrier, 41);
@@ -188,7 +188,7 @@ machine entry() crashes Trap {{
         false -> bad()
     }}
     machine done() {{}}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}
 "#
         )
@@ -218,7 +218,7 @@ machine observe(two: @Two) -> bool {{
     view.cell = @two.right;
     first && view.cell.value == 9
 }}
-machine entry() crashes Trap {{
+machine entry() crashes? Trap {{
     let two: Two = Two {{
         left: Cell {{ before: 11, value: 5, after: 17 }},
         right: Cell {{ before: 23, value: 9, after: 29 }}
@@ -230,7 +230,7 @@ machine entry() crashes Trap {{
         false -> bad()
     }}
     machine done() {{}}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}
 "#
     ));
@@ -373,7 +373,7 @@ machine swap<'storage>(left: @'storage mutable Cell, right: @'storage mutable Ce
     carrier.cell = right;
     carrier.cell.value = 9;
 }}
-machine entry() crashes Trap {{
+machine entry() crashes? Trap {{
     let mutable two: Two = Two {{
         left: Cell {{ before: 11, value: 5, after: 17 }},
         right: Cell {{ before: 23, value: 7, after: 29 }}
@@ -386,7 +386,7 @@ machine entry() crashes Trap {{
         false -> bad()
     }}
     machine done() {{}}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}
 "#
     ));
@@ -406,7 +406,7 @@ machine entry() crashes Trap {{
 fn an_exclusive_reference_is_weakened_into_a_shared_field() {
     let status = run(&format!(
         r#"{CARRIER}
-machine entry() crashes Trap {{
+machine entry() crashes? Trap {{
     let mutable cell: Cell = Cell {{ before: 11, value: 5, after: 17 }};
     let exclusive: @mutable Cell = @mutable cell;
     let view: View = View {{ cell: exclusive }};
@@ -415,7 +415,7 @@ machine entry() crashes Trap {{
         false -> bad()
     }}
     machine done() {{}}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}
 "#
     ));
@@ -590,14 +590,14 @@ machine journey(named: @mutable Named) -> bool {{
     named.value = 7;
     observed
 }}
-machine entry() crashes Trap {{
+machine entry() crashes? Trap {{
     let mutable named: Named = Named {{ name: "abc", value: 5 }};
     transition journey(@mutable named) && named.value == {expected} {{
         true -> done(),
         false -> bad()
     }}
     machine done() {{}}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}
 "#
         )
@@ -657,7 +657,7 @@ fn a_record_holding_a_reference_is_passed_on_as_an_owned_argument() {
         format!(
             r#"{NAMED}{HANDED_ON}
 machine journey(named: @mutable Named) {{ consume(wrap(named)); }}
-machine entry() crashes Trap {{
+machine entry() crashes? Trap {{
     let mutable named: Named = Named {{ name: "abc", value: 5 }};
     journey(@mutable named);
     transition named.value == {expected} {{
@@ -665,7 +665,7 @@ machine entry() crashes Trap {{
         false -> bad()
     }}
     machine done() {{}}
-    machine bad() {{ crash Trap; }}
+    machine bad() crashes Trap {{ crash Trap; }}
 }}
 "#
         )
@@ -685,7 +685,7 @@ fn constructing_a_record_transfers_the_copy_of_its_shared_reference_array() {
 data File { byte: u8; }
 data Pair<'a> { slots: [@'a File; 2]; }
 machine observe(file: @File) -> u8 { file.byte }
-machine build_entry() crashes Trap {
+machine build_entry() crashes? Trap {
     let mutable file: File = File { byte: 17u8 };
     let slots: [@File; 2] = [@file, @file];
     let pair: Pair = Pair { slots: slots };

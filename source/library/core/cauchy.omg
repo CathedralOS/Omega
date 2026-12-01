@@ -6,7 +6,7 @@ use rat.omg;
 // A sequence carries its state. Its type selects the total machine that
 // samples that state at a natural-number index.
 public data Sampler<S> = machine(state: S, n: |nat|::Nat) -> |rat|::Rat
-    reaches none crashes none terminates;
+    reaches none;
 
 public data Sequence<S, const At: Sampler<S>> {
     state: S;
@@ -59,7 +59,7 @@ ensures |proof|::Identity::<|nat|::Nat>(
 // In a proof this total unary callable denotes a function from Nat to Rat.
 // Its term is the state of the sequence; the named sampler applies it.
 public data RationalFunction = machine(n: |nat|::Nat) -> |rat|::Rat
-    reaches none crashes none terminates;
+    reaches none;
 
 public machine apply(f: RationalFunction, n: |nat|::Nat) -> |rat|::Rat {
     f(n)
@@ -138,8 +138,8 @@ machine cauchy_at<machine Sequence, machine Modulus>(
     left_index: |nat|::Nat,
     right_index: |nat|::Nat
 ) -> |nat|::Nat
-requires machine Sequence(index: |nat|::Nat) -> |rat|::Rat terminates;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat terminates;
+requires machine Sequence(index: |nat|::Nat) -> |rat|::Rat;
+requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero),
@@ -155,9 +155,9 @@ machine converges_together_at<machine Left, machine Right, machine Modulus>(
     left_index: |nat|::Nat,
     right_index: |nat|::Nat
 ) -> |nat|::Nat
-requires machine Left(index: |nat|::Nat) -> |rat|::Rat terminates;
-requires machine Right(index: |nat|::Nat) -> |rat|::Rat terminates;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat terminates;
+requires machine Left(index: |nat|::Nat) -> |rat|::Rat;
+requires machine Right(index: |nat|::Nat) -> |rat|::Rat;
+requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero),
@@ -172,8 +172,8 @@ machine cauchy_at_reflexive<machine Sequence, machine Modulus>(
     precision: |nat|::Nat,
     index: |nat|::Nat
 )
-requires machine Sequence(index: |nat|::Nat) -> |rat|::Rat terminates;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat terminates;
+requires machine Sequence(index: |nat|::Nat) -> |rat|::Rat;
+requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), index), |nat|::Nat::Zero)
@@ -193,9 +193,9 @@ machine converges_together_at_symmetric<
     left_index: |nat|::Nat,
     right_index: |nat|::Nat
 )
-requires machine Left(index: |nat|::Nat) -> |rat|::Rat terminates;
-requires machine Right(index: |nat|::Nat) -> |rat|::Rat terminates;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat terminates;
+requires machine Left(index: |nat|::Nat) -> |rat|::Rat;
+requires machine Right(index: |nat|::Nat) -> |rat|::Rat;
+requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(Modulus(precision), left_index), |nat|::Nat::Zero),
@@ -239,10 +239,10 @@ machine converges_together_at_triangle_split<
     middle_index: |nat|::Nat,
     right_index: |nat|::Nat
 )
-requires machine Left(index: |nat|::Nat) -> |rat|::Rat terminates;
-requires machine Middle(index: |nat|::Nat) -> |rat|::Rat terminates;
-requires machine Right(index: |nat|::Nat) -> |rat|::Rat terminates;
-requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat terminates;
+requires machine Left(index: |nat|::Nat) -> |rat|::Rat;
+requires machine Middle(index: |nat|::Nat) -> |rat|::Rat;
+requires machine Right(index: |nat|::Nat) -> |rat|::Rat;
+requires machine Modulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(|nat|::saturating_sub(|nat|::Nat::Succ { prev: |nat|::Nat::Zero }, precision), |nat|::Nat::Zero),
     |proof|::Identity::<|nat|::Nat>(
@@ -308,8 +308,8 @@ ensures
 machine doubled_nat_max_modulus<machine FirstModulus, machine SecondModulus>(
     precision: |nat|::Nat
 ) -> |nat|::Nat
-requires machine FirstModulus(precision: |nat|::Nat) -> |nat|::Nat terminates;
-requires machine SecondModulus(precision: |nat|::Nat) -> |nat|::Nat terminates;
+requires machine FirstModulus(precision: |nat|::Nat) -> |nat|::Nat;
+requires machine SecondModulus(precision: |nat|::Nat) -> |nat|::Nat;
 {
     // Each selected invocation consumes its own affine proof-number value.
     let first_threshold: |nat|::Nat = FirstModulus(|nat|::add(precision, precision));
@@ -329,8 +329,8 @@ machine doubled_nat_max_threshold<
     precision: |nat|::Nat,
     index: |nat|::Nat
 )
-requires machine FirstModulus(precision: |nat|::Nat) -> |nat|::Nat terminates;
-requires machine SecondModulus(precision: |nat|::Nat) -> |nat|::Nat terminates;
+requires machine FirstModulus(precision: |nat|::Nat) -> |nat|::Nat;
+requires machine SecondModulus(precision: |nat|::Nat) -> |nat|::Nat;
 requires
     |proof|::Identity::<|nat|::Nat>(
         |nat|::saturating_sub(

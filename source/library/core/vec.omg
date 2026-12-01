@@ -47,14 +47,12 @@ public data GrowOutcome<T> {
 // Use the stride of an array at the vector's selected native placement.
 public machine cell_bytes<T>() -> u64
 reaches none
-crashes none
 { size_of::<[T; 1]>() }
 
 // How many whole cells fit in an allocation of this size. A zero-byte cell is
 // limited by the logical count, independently of the available payload bytes.
 public machine capacity_for<T>(bytes: u64) -> u64
 reaches none
-crashes none
 {
     let stride: u64 = cell_bytes::<T>();
     transition stride == 0 {
@@ -69,20 +67,17 @@ crashes none
 // Capacity includes the occupied cells as well as the vacant suffix.
 public machine capacity<T>(vec: @Vec<T>) -> u64
 reaches none
-crashes none
 {
     capacity_for::<T>(vec.live.storage.length + vec.spare.length)
 }
 
 public machine length<T>(vec: @Vec<T>) -> u64
 reaches none
-crashes none
 ensures result == vec.live.count
 { vec.live.count }
 
 public machine open<T>(storage: Vacant) -> Vec<T>
 reaches none
-crashes none
 ensures
     result.live.count == 0,
     result.live.storage.base == storage.base,
@@ -102,7 +97,6 @@ ensures
 // and return both the unchanged vector and the original input value.
 public machine push<T, Role>(vec: Vec<T>, value: T) -> PushOutcome<T>
 reaches none
-crashes none
 requires vec.live.count < 18446744073709551615
 ensures (match result {
     PushOutcome::Pushed { vec as pushed } ->
@@ -171,7 +165,7 @@ ensures (match result {
 // and merge the vacated cell back onto the front of the spare tail.
 public machine pop<T, Role>(vec: Vec<T>) -> Popped<T>
 reaches none
-crashes Trap
+crashes? Trap
 requires vec.live.count > 0
 ensures
     result.vec.live.count == vec.live.count - 1,
@@ -218,7 +212,6 @@ ensures
 // and return the full untouched replacement backing.
 public machine grow<T, SourceRole, DestinationRole>(vec: Vec<T>, replacement: Vacant) -> GrowOutcome<T>
 reaches none
-crashes none
 ensures (match result {
     GrowOutcome::Grown { vec as grown, retired_storage } ->
         grown.live.count == vec.live.count &&
@@ -282,7 +275,6 @@ ensures (match result {
 // Discharge an empty vector and return its full vacant backing.
 public machine close_empty<T>(vec: Vec<T>) -> Vacant
 reaches none
-crashes none
 requires vec.live.count == 0
 ensures
     vec.spare.length == 0 || result.base == vec.spare.base,

@@ -14,7 +14,7 @@ machine write_read(bytes: @mutable [u8]) -> u8 {
     }
 }
 
-machine exercise(committed: u64) -> u8 crashes Trap {
+machine exercise(committed: u64) -> u8 crashes? Trap {
     transition |activation|::Activation::try_claim::<8>(committed) {
         |activation|::ActivationClaimAttempt::Established { claim } -> established(claim),
         |activation|::ActivationClaimAttempt::Rejected -> (0u8)
@@ -32,7 +32,7 @@ machine exercise(committed: u64) -> u8 crashes Trap {
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let ok: u8 = exercise(3);
     let rej: u8 = exercise(9);
     transition ok == 37u8 && rej == 0u8 {

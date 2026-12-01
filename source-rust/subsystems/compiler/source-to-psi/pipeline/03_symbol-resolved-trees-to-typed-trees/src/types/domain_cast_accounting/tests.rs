@@ -45,7 +45,7 @@ fn a_domain_cast_reads_a_named_requirements_declared_result() {
     let (_, typed) = source(
         r#"
 boundary trait Offset {
-    machine value() -> u64 reaches none crashes none;
+    machine value() -> u64 reaches none;
 }
 machine read() -> u64 in Wrapping {
     Offset::value() as u64 +Wrapping
@@ -74,7 +74,7 @@ fn a_carrier_cast_cannot_drop_a_named_requirements_result_domain() {
         r#"
 domain u64::Tagged;
 boundary trait Offset {
-    machine value() -> u64 in Tagged reaches none crashes none;
+    machine value() -> u64 in Tagged reaches none;
 }
 machine read() -> u64 in Wrapping {
     Offset::value() as u64 +Wrapping
@@ -315,7 +315,7 @@ boundary trait Raw {
     machine relay(value: i64 in Marked) -> i64 in Marked
     requires (value as -Marked) != 0
     ensures (result as -Marked) == (value as -Marked)
-    reaches none crashes none;
+    reaches none;
 }
 "#,
     );

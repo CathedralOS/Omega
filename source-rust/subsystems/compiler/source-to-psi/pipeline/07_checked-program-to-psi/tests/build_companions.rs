@@ -26,11 +26,11 @@ public data BuildDeclarations {}
 public data BuildPlan { marker: u64; }
 public data ProductEntryRef [copy] {}
 public boundary trait BuildProductOperations {
-    machine entry(product: @BuildDeclarations, path: @[u8], slot: @[u8]) -> ProductEntryRef reaches none crashes none;
+    machine entry(product: @BuildDeclarations, path: @[u8], slot: @[u8]) -> ProductEntryRef reaches none;
 }
 public boundary trait BuildBindingOperations {
-    machine prepare(builder: @Build) -> u64 reaches none crashes none;
-    machine bind(activation: u64) reaches none crashes none;
+    machine prepare(builder: @Build) -> u64 reaches none;
+    machine bind(activation: u64) reaches none;
 }
 // Selection first lends the Build to this checked helper, as the
 // prelude's does, so the host only observes the original Build's identity.
@@ -38,10 +38,10 @@ public machine build_selection_receiver<'activation>(builder: @'activation mutab
     builder
 }
 public boundary trait BuildRequestOperations {
-    machine artifact_only(builder: @Build) reaches none crashes none;
+    machine artifact_only(builder: @Build) reaches none;
 }
 public boundary trait Probe {
-    machine poke(value: u64) reaches none crashes none;
+    machine poke(value: u64) reaches none;
 }
 public const LIMIT: u64 = 4;
 "#;
@@ -682,8 +682,8 @@ fn an_accepted_build_states_each_constant_its_declarations_name() {
 
 fn native_binding_prelude() -> String {
     let protocol = PRELUDE.replace(
-        "machine bind(activation: u64) reaches none crashes none;",
-        "machine bind(activation: u64) reaches none crashes none;\n    machine bind_native<Locator>(activation: u64, target: u64, locator: Locator) reaches none crashes none;",
+        "machine bind(activation: u64) reaches none;",
+        "machine bind(activation: u64) reaches none;\n    machine bind_native<Locator>(activation: u64, target: u64, locator: Locator) reaches none;",
     );
     // Use the same target catalog and conversion as the Build prelude.
     let mut targets = String::from("public data BuildTarget [copy] {\n");
@@ -989,7 +989,10 @@ machine build(builder: @mutable Build) {
 
 #[test]
 fn a_closed_generic_boundary_call_keeps_its_type_argument() {
-    let prelude = PRELUDE.replace("machine poke(value: u64) reaches none crashes none;", "machine poke(value: u64) reaches none crashes none;\n    machine send<T>(value: T) reaches none crashes none;");
+    let prelude = PRELUDE.replace(
+        "machine poke(value: u64) reaches none;",
+        "machine poke(value: u64) reaches none;\n    machine send<T>(value: T) reaches none;",
+    );
     let accepted = accepted_frontier(
         typed_with_prelude(
             r#"
@@ -1041,8 +1044,8 @@ machine build(builder: @mutable Build) { Probe::send::<u64>(9u64); Probe::send(1
 #[test]
 fn distinct_closed_boundary_arguments_keep_distinct_source_declarations() {
     let prelude = PRELUDE.replace(
-        "machine poke(value: u64) reaches none crashes none;",
-        "machine poke(value: u64) reaches none crashes none;\n    machine send<T>(value: T) reaches none crashes none;",
+        "machine poke(value: u64) reaches none;",
+        "machine poke(value: u64) reaches none;\n    machine send<T>(value: T) reaches none;",
     );
     let accepted = accepted_frontier(
         typed_with_prelude(
@@ -1128,8 +1131,8 @@ machine build(builder: @mutable Build) {
 #[test]
 fn inferred_const_arguments_still_have_to_fit_their_declared_carriers() {
     let prelude = PRELUDE.replace(
-        "machine poke(value: u64) reaches none crashes none;",
-        "machine poke(value: u64) reaches none crashes none;\n    machine send<T>(value: T) reaches none crashes none;",
+        "machine poke(value: u64) reaches none;",
+        "machine poke(value: u64) reaches none;\n    machine send<T>(value: T) reaches none;",
     );
     let build = |bytes: &str| {
         format!(
@@ -1255,8 +1258,8 @@ machine build(builder: @mutable Build) { Build::bind_native::<Probe::poke>(build
 
 fn provider_selection_prelude() -> String {
     native_binding_prelude().replace(
-        "machine bind(activation: u64) reaches none crashes none;",
-        "machine bind(activation: u64) reaches none crashes none;\n    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none crashes none;\n    machine select_provider_option<Value>(activation: u64, option: Value) reaches none crashes none;",
+        "machine bind(activation: u64) reaches none;",
+        "machine bind(activation: u64) reaches none;\n    machine select_provider<Value>(activation: u64, target: u64, option: Value) reaches none;\n    machine select_provider_option<Value>(activation: u64, option: Value) reaches none;",
     )
 }
 
@@ -1392,7 +1395,7 @@ machine build(builder: @mutable Build, slot: @[u8]) -> ProductEntryRef {
 #[test]
 fn boundary_declaration_facts_do_not_admit_pure_execution() {
     use semantic_vocabulary::{TargetMachineCallable, compiler_evaluation::DeclarationCustody};
-    let external = "use {omega}/language/core/never.omg;\nuse {omega}/language/core/process_exit.omg;\nmachine build() -> |never|::Never reaches |process_exit|::ProcessExit crashes none terminates { |process_exit|::ProcessExit::exit_process(0); }";
+    let external = "use {omega}/language/core/never.omg;\nuse {omega}/language/core/process_exit.omg;\nmachine build() -> |never|::Never reaches |process_exit|::ProcessExit terminates { |process_exit|::ProcessExit::exit_process(0); }";
     let core = [
         (
             "never.omg",
@@ -1525,10 +1528,10 @@ fn a_reached_boundary_member_keeps_its_qualified_formal_for_package_review() {
         r#"
 public domain [u8]::Path;
 public boundary trait Files {
-    machine create(path: @[u8] in Path) -> i32 reaches none crashes none;
-    machine unused(path: @[u8] in Path) -> i32 reaches none crashes none;
+    machine create(path: @[u8] in Path) -> i32 reaches none;
+    machine unused(path: @[u8] in Path) -> i32 reaches none;
 }
-machine build(path: @[u8] in Path) -> i32 reaches Files invokes Files crashes none {
+machine build(path: @[u8] in Path) -> i32 reaches Files invokes Files {
     Files::create(path)
 }
 "#,

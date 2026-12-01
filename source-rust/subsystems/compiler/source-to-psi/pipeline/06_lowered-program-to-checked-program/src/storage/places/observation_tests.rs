@@ -1216,15 +1216,15 @@ plain.x
         r#"
 data Point requires self.x < 100u32 { x: u32; y: u32; }
 machine entry(choose: bool, v: u32) -> u32 requires v < 50u32 {
-transition { _ -> block left(choose, v) }
+transition { _ -> blocks? left(choose, v) }
 machine left(choose: bool, v: u32) -> u32 {
-    transition { _ -> block step(Point { x: v, y: 0u32 }, choose, v) }
+    transition { _ -> blocks? step(Point { x: v, y: 0u32 }, choose, v) }
 }
 machine step(p: Point, choose: bool, v: u32) -> u32 {
     let found: u32 = p.x;
     transition choose {
         true -> found,
-        false -> block left(choose, v)
+        false -> blocks? left(choose, v)
     }
 }
 }

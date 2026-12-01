@@ -20,17 +20,17 @@ machine dispatch<'bytes>(selected: dyn Windowing<Packet<'bytes>, Returned<'bytes
 requires width == 16 || width == 32 {
     Windowing::window::<width>(selected, source)
 }
-machine unwrap<'bytes>(returned: Returned<'bytes>, width: u32) -> Packet<'bytes> crashes Trap {
+machine unwrap<'bytes>(returned: Returned<'bytes>, width: u32) -> Packet<'bytes> crashes? Trap {
     transition returned {
         Returned::Narrow { packet } -> confirm(packet, 16, width),
         Returned::Wide { packet } -> confirm(packet, 32, width)
     }
 }
-machine confirm<'bytes>(packet: Packet<'bytes>, actual: u32, expected: u32) -> Packet<'bytes> crashes Trap {
+machine confirm<'bytes>(packet: Packet<'bytes>, actual: u32, expected: u32) -> Packet<'bytes> crashes? Trap {
     transition actual == expected { true -> (packet), false -> bad(packet) }
     machine bad(packet: Packet<'bytes>) -> Packet<'bytes> { crash Trap; }
 }
-machine check<'bytes>(packet: @Packet<'bytes>, width: u32, last: u8) crashes Trap
+machine check<'bytes>(packet: @Packet<'bytes>, width: u32, last: u8) crashes? Trap
 requires width == 16 || width == 32
 {
     let selected: dyn Windowing<Packet<'bytes>, Returned<'bytes>> = Header as dyn Windowing<Packet<'bytes>, Returned<'bytes>>;
@@ -44,8 +44,8 @@ requires width == 16 || width == 32
     machine bad() { crash Trap; }
 }
 
-machine forward(packet: Packet, last: u8) crashes Trap { check(@packet, 16, last); check(@packet, 32, last); }
-machine main() crashes Trap {
+machine forward(packet: Packet, last: u8) crashes? Trap { check(@packet, 16, last); check(@packet, 32, last); }
+machine main() crashes? Trap {
     let backing: [u8; 3] = [11, 22, 33];
     let alternate: [u8; 3] = [11, 44, 55];
     let packet: Packet = Packet { bytes: @backing[..] };

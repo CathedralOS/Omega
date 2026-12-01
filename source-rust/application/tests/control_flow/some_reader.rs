@@ -51,14 +51,14 @@ fn one_open_reader_cannot_supply_another_readers_state() {
 const LOCAL_ELEMENT_SOURCE: &str = r#"data File { byte: u8; unused: u8; }
 data Socket { unused: u8; byte: u8; }
 
-data Read<S> = machine(state: @mutable S) -> u8 reaches none crashes none;
+data Read<S> = machine(state: @mutable S) -> u8 reaches none;
 data Reader<'a, some S> {
     state: @'a mutable S;
     read: Read<S>;
 }
 
-machine read_file(state: @mutable File) -> u8 reaches none crashes none { state.byte }
-machine read_socket(state: @mutable Socket) -> u8 reaches none crashes none {
+machine read_file(state: @mutable File) -> u8 reaches none { state.byte }
+machine read_socket(state: @mutable Socket) -> u8 reaches none {
     transition state.byte == 41u8 { true -> 42u8, false -> 0u8 }
 }
 
@@ -68,7 +68,7 @@ machine read_first(readers: @mutable [Reader; 2]) -> u8 {
     (read)(reader.state)
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable file: File = File { byte: 17u8, unused: 91u8 };
     let mutable socket: Socket = Socket { unused: 93u8, byte: 41u8 };
     let mutable readers: [Reader; 2] = [
@@ -159,7 +159,7 @@ data Socket { unused: u8; byte: u8; }
 data ReadInto<S> = machine(state: @mutable S, output: @mutable [u8]) -> u64
     ensures result <= output.length
     reaches none
-    crashes none;
+;
 
 data Reader<'a, some S> {
     state: @'a mutable S;
@@ -169,7 +169,6 @@ data Reader<'a, some S> {
 machine read_file(state: @mutable File, output: @mutable [u8]) -> u64
 ensures result <= output.length
 reaches none
-crashes none
 {
     transition output.length > 0u64 {
         true -> write_file(state, output),
@@ -187,7 +186,6 @@ crashes none
 machine read_socket(state: @mutable Socket, output: @mutable [u8]) -> u64
 ensures result <= output.length
 reaches none
-crashes none
 {
     transition output.length > 0u64 {
         true -> check_socket(state, output),
@@ -220,7 +218,7 @@ ensures result <= output.length
     (read)(reader.state, output)
 }
 
-machine check_index(i: u64, expected: u8) crashes Trap
+machine check_index(i: u64, expected: u8) crashes? Trap
 requires i < 2u64
 {
     let mutable file: File = File { byte: 17u8, unused: 91u8 };
@@ -240,7 +238,7 @@ requires i < 2u64
     machine wrong() { crash Trap; }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     check_index(0u64, 17u8);
     check_index(1u64, 42u8);
 }

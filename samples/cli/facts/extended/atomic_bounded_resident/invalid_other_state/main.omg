@@ -10,7 +10,7 @@ ensures result <= 100
     transition { _ -> read(cell) }
     machine read(cell: @Cell) -> u32 { cell.value.load(Receive) }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let cell: Cell;
     publish(@cell, 101);
     |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);

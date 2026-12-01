@@ -27,7 +27,7 @@ machine emit<'storage>(partitions: @mutable [Partition<'storage>], selected: u64
     }
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable first: [Match; 3] = [
         Match { position: 91, value: -1 }, Match { position: 92, value: -2 },
         Match { position: 93, value: -3 }

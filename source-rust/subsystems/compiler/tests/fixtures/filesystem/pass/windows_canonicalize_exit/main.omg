@@ -23,8 +23,8 @@ data FailedOpen {
 }
 
 machine failed_open_result(failed_open: @mutable FailedOpen) -> i32
-reaches |filesystem_authority|::FilesystemMetadataQuery blocks {
-    let outcome: |filesystem|::UnitResult = block |filesystem|::Filesystem::canonicalize("omega_wcanon_missing.txt" as + |filesystem_host|::Path, @mutable failed_open.buffer[..]);
+reaches |filesystem_authority|::FilesystemMetadataQuery blocks? {
+    let outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("omega_wcanon_missing.txt" as + |filesystem_host|::Path, @mutable failed_open.buffer[..]);
     transition outcome {
         |filesystem|::UnitResult::Error { kind } -> failed(kind),
         _ -> unexpected()
@@ -44,43 +44,43 @@ data Main {
 
 machine run(main: @mutable Main)
 reaches |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
-blocks {
-    main.unit_result = block |filesystem|::Filesystem::write_all("omega_wcanon_probe.txt" as + |filesystem_host|::Path, "canon");
-    transition main.unit_result { |filesystem|::UnitResult::Ok -> block resolve(main), _ -> bad(main, 71) }
+blocks? {
+    main.unit_result = blocks? |filesystem|::Filesystem::write_all("omega_wcanon_probe.txt" as + |filesystem_host|::Path, "canon");
+    transition main.unit_result { |filesystem|::UnitResult::Ok -> blocks? resolve(main), _ -> bad(main, 71) }
     machine resolve(main: @mutable Main) {
-        main.unit_result = block |filesystem|::Filesystem::canonicalize("omega_wcanon_probe.txt" as + |filesystem_host|::Path, @mutable main.canon[..]);
-        transition main.unit_result { |filesystem|::UnitResult::Ok -> block spelled(main), _ -> bad(main, 72) }
+        main.unit_result = blocks? |filesystem|::Filesystem::canonicalize("omega_wcanon_probe.txt" as + |filesystem_host|::Path, @mutable main.canon[..]);
+        transition main.unit_result { |filesystem|::UnitResult::Ok -> blocks? spelled(main), _ -> bad(main, 72) }
     }
     machine spelled(main: @mutable Main) {
         // Native: '\\' (92, the \\?\ prefix). Hermetic: 'o' (111, the key
         // verbatim). Anything else = the resolve never wrote the buffer.
-        transition canonical_prefix_is_valid(main.windows, main.canon[0]) { true -> block make_dir(main), _ -> bad(main, 73) }
+        transition canonical_prefix_is_valid(main.windows, main.canon[0]) { true -> blocks? make_dir(main), _ -> bad(main, 73) }
     }
     machine make_dir(main: @mutable Main) {
-        main.unit_result = block |filesystem|::Filesystem::create_dir("omega_wcanon_dir" as + |filesystem_host|::Path);
-        transition main.unit_result { |filesystem|::UnitResult::Ok -> block resolve_dir(main), _ -> bad(main, 76) }
+        main.unit_result = blocks? |filesystem|::Filesystem::create_dir("omega_wcanon_dir" as + |filesystem_host|::Path);
+        transition main.unit_result { |filesystem|::UnitResult::Ok -> blocks? resolve_dir(main), _ -> bad(main, 76) }
     }
     machine resolve_dir(main: @mutable Main) {
-        main.unit_result = block |filesystem|::Filesystem::canonicalize("omega_wcanon_dir" as + |filesystem_host|::Path, @mutable main.canon[..]);
-        transition main.unit_result { |filesystem|::UnitResult::Ok -> block spelled_dir(main), _ -> bad(main, 77) }
+        main.unit_result = blocks? |filesystem|::Filesystem::canonicalize("omega_wcanon_dir" as + |filesystem_host|::Path, @mutable main.canon[..]);
+        transition main.unit_result { |filesystem|::UnitResult::Ok -> blocks? spelled_dir(main), _ -> bad(main, 77) }
     }
     machine spelled_dir(main: @mutable Main) {
-        transition canonical_prefix_is_valid(main.windows, main.canon[0]) { true -> block missing(main), _ -> bad(main, 78) }
+        transition canonical_prefix_is_valid(main.windows, main.canon[0]) { true -> blocks? missing(main), _ -> bad(main, 78) }
     }
     machine missing(main: @mutable Main) {
-        let outcome: |filesystem|::UnitResult = block |filesystem|::Filesystem::canonicalize("omega_wcanon_missing.txt" as + |filesystem_host|::Path, @mutable main.canon[..]);
-        transition outcome { |filesystem|::UnitResult::Error { kind } -> block kindcheck(main, kind), _ -> bad(main, 74) }
+        let outcome: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize("omega_wcanon_missing.txt" as + |filesystem_host|::Path, @mutable main.canon[..]);
+        transition outcome { |filesystem|::UnitResult::Error { kind } -> blocks? kindcheck(main, kind), _ -> bad(main, 74) }
     }
     machine kindcheck(main: @mutable Main, kind: |filesystem|::ErrorKind) {
         // The open leg's captured GetLastError supplies this classification.
-        transition kind { |filesystem|::ErrorKind::NotFound -> block cleanup(main), _ -> bad(main, 75) }
+        transition kind { |filesystem|::ErrorKind::NotFound -> blocks? cleanup(main), _ -> bad(main, 75) }
     }
     machine cleanup(main: @mutable Main) {
-        main.unit_result = block |filesystem|::Filesystem::remove("omega_wcanon_probe.txt" as + |filesystem_host|::Path);
-        transition { _ -> block cleanup_dir(main) }
+        main.unit_result = blocks? |filesystem|::Filesystem::remove("omega_wcanon_probe.txt" as + |filesystem_host|::Path);
+        transition { _ -> blocks? cleanup_dir(main) }
     }
     machine cleanup_dir(main: @mutable Main) {
-        main.unit_result = block |filesystem|::Filesystem::remove_dir("omega_wcanon_dir" as + |filesystem_host|::Path);
+        main.unit_result = blocks? |filesystem|::Filesystem::remove_dir("omega_wcanon_dir" as + |filesystem_host|::Path);
         transition { _ -> good(main) }
     }
     machine good(main: @mutable Main) { |process_exit|::ProcessExit::exit_process(70); }
@@ -95,16 +95,16 @@ machine canonical_prefix_is_valid(windows: bool, byte: u8) -> bool {
 
 machine windows_entry()
 reaches |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
-blocks {
+blocks? {
     let mutable storage: Main;
     storage.windows = true;
-    block run(@mutable storage);
+    blocks? run(@mutable storage);
 }
 
 machine posix_entry()
 reaches |process_exit|::ProcessExit + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation
-blocks {
+blocks? {
     let mutable storage: Main;
     storage.windows = false;
-    block run(@mutable storage);
+    blocks? run(@mutable storage);
 }

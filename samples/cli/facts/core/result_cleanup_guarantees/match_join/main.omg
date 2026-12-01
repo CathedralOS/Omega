@@ -10,7 +10,7 @@ machine read(token: @Token) -> u64 { token.value }
 machine choose(flag: bool) -> Seed ensures result.ready {
     match flag { true -> Seed { ready: true }, false -> Seed { ready: true } }
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let first_seed: Seed = choose(true);
     let first: u64 = read(@make_token(@first_seed));
     let seed: Seed = choose(false);

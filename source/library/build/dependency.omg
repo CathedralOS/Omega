@@ -42,21 +42,22 @@ public machine remap_directory(builder: @BuildPlan, prior: DependencyOptions, fr
 }
 
 machine ceiling(builder: @BuildPlan, services: @[BoundaryServiceReference]) -> DependencyOptions reaches BuildRequestOperations {
-    collect(builder, services, 0u64, DependencyOptions {})
+    collect(builder, services, DependencyOptions {})
 
-    machine collect(builder: @BuildPlan, services: @[BoundaryServiceReference], index: u64, so_far: DependencyOptions) -> DependencyOptions
+    machine collect(builder: @BuildPlan, services: @[BoundaryServiceReference], so_far: DependencyOptions) -> DependencyOptions
+    terminates by services -> Slice::Length
     reaches BuildRequestOperations
     {
-        transition index < services.length {
+        transition services.length > 0 {
             false -> so_far,
-            true -> add_one(builder, services, index, so_far)
+            true -> add_one(builder, services[0], services[1..], so_far)
         }
     }
 
-    machine add_one(builder: @BuildPlan, services: @[BoundaryServiceReference], index: u64, so_far: DependencyOptions) -> DependencyOptions
+    machine add_one(builder: @BuildPlan, next: BoundaryServiceReference, rest: @[BoundaryServiceReference], so_far: DependencyOptions) -> DependencyOptions
+    terminates by rest -> Slice::Length
     reaches BuildRequestOperations
-    requires index < services.length
     {
-        collect(builder, services, index +% 1u64, BuildRequestOperations::extend_reach(builder, so_far, services[index]))
+        collect(builder, rest, BuildRequestOperations::extend_reach(builder, so_far, next))
     }
 }

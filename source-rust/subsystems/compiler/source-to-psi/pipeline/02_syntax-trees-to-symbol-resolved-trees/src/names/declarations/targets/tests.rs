@@ -699,7 +699,7 @@ fn source_is_rejected(text: &str) -> bool {
 #[test]
 fn build_operands_follow_imports_and_refuse_ambiguity() {
     let clock = "public boundary trait Clock { \
-                 machine now() -> u64 reaches none crashes none; }";
+                 machine now() -> u64 reaches none; }";
     let caller = r#"
         data Fixed {}
         machine build(builder: u64) {

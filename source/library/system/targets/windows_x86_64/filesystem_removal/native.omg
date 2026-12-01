@@ -44,14 +44,14 @@ boundary trait WindowsFilesystemRemovalIo {
     machine open<'scope>(output: @mutable i64, access: u32, attributes: @WindowsNativeObjectAttributes<'scope>,
         status: @mutable |win_io|::WindowsFilesystemIoStatus, sharing: u32, options: u32) -> i32
     requires (access == 1114240 || access == 1114241) && sharing == 7 && options == 2113568
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks
-    crashes none;
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration blocks?
+;
     machine dispose(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent, information_class: u32, input: @WindowsNativeFileDisposition, size: u32) -> i32
     requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && information_class == 4 && input.delete == 1 && size == 1
-    reaches |authority|::FilesystemNamespaceMutation blocks
-    crashes none;
+    reaches |authority|::FilesystemNamespaceMutation blocks?
+;
     machine close(handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent) -> i32
     requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-    reaches |authority|::FilesystemNamespaceMutation blocks
-    crashes none;
+    reaches |authority|::FilesystemNamespaceMutation blocks?
+;
 }

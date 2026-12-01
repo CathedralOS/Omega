@@ -44,7 +44,7 @@ machine exercise_pair() -> bool {
     pair.first.value == 11 && pair.second.value == 70
 }
 
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable envelope: Envelope;
     transition exercise(@mutable envelope) && exercise_composed(@mutable envelope) && exercise_pair() {
         true -> done(),

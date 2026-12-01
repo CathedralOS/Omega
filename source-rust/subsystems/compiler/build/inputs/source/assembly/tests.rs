@@ -273,7 +273,7 @@ fn build_imports_are_fixed_before_a_conditional_dependency_wait() {
     let conditional = r#"use {scores}/value.omg as scores;
 use {omega}/build/dependency.omg;
 use main.omg as entry;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "fixed_wait" };
     let path: BuildPath = BuildOutput::resolve(@builder.output, "ran.txt");
     let writer: i32 = BuildOutput::create(@mutable builder.output, path, 0);
@@ -281,12 +281,12 @@ machine build(builder: @mutable BuildPlan) suspends {
     _ = BuildOutput::close(@mutable builder.output, writer);
     builder.tests.disabled = false;
     transition builder.tests.disabled {
-        true -> suspend later(builder),
+        true -> suspends? later(builder),
         _ -> done(builder)
     }
-    machine later(builder: @mutable BuildPlan) suspends {
+    machine later(builder: @mutable BuildPlan) suspends? {
         let request: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "lib" }));
-        suspend Build::prepare_dependency(builder, request);
+        suspends? Build::prepare_dependency(builder, request);
         let value: i32 = |scores|::value();
     }
     machine done(builder: @mutable BuildPlan) {

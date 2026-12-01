@@ -1,6 +1,6 @@
 // An x86 mov through a typed view index copies the indexed element by the place's ordinary assignment.
 // Expected exit: 0.
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable values: [u32; 2] = [7, 9];
     asm {
         mov eax, 37;

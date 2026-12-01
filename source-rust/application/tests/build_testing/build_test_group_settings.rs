@@ -3,13 +3,13 @@ use super::project;
 
 const BUILD: &str = r#"use main.omg as app;
 use {omega}/build/dependency.omg;
-machine build(builder: @mutable BuildPlan) suspends {
+machine build(builder: @mutable BuildPlan) suspends? {
     builder.product = BuildProduct::Application { name: "group_settings" };
     Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);
     let muted: TestGroup = builder.tests.group::<|app|::Checks::muted>();
     muted.disabled = false;
     let dependency: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "kit" }));
-    suspend Build::prepare_dependency(builder, dependency);
+    suspends? Build::prepare_dependency(builder, dependency);
     let live: TestGroup = builder.tests.group::<|app|::Checks::live>();
     live.disabled = true;
     muted.disabled = 2u32 + 3u32 == 5u32;
@@ -17,11 +17,11 @@ machine build(builder: @mutable BuildPlan) suspends {
 }"#;
 
 const PRODUCT: &str = r#"trait Checks {
-    machine muted() crashes Trap;
-    machine live() crashes Trap;
+    machine muted() crashes? Trap;
+    machine live() crashes? Trap;
 }
-machine would_crash() satisfies Checks::muted crashes Trap { crash Trap; }
-machine still_runs() satisfies Checks::live crashes Trap {}
+machine would_crash() satisfies Checks::muted crashes? Trap { crash Trap; }
+machine still_runs() satisfies Checks::live crashes? Trap {}
 machine main() {}
 "#;
 
@@ -87,9 +87,9 @@ fn a_disabled_group_still_checks_its_test_source() {
 fn trait_arguments_select_the_exact_satisfaction_edges() {
     let product = r#"data ScanFixture { value: u8; }
 data WriteFixture { value: u8; }
-trait Checks<T> { machine memory() crashes Trap; }
-machine scan() satisfies Checks<ScanFixture>::memory crashes Trap {}
-machine write() satisfies Checks<WriteFixture>::memory crashes Trap { crash Trap; }
+trait Checks<T> { machine memory() crashes? Trap; }
+machine scan() satisfies Checks<ScanFixture>::memory crashes? Trap {}
+machine write() satisfies Checks<WriteFixture>::memory crashes? Trap { crash Trap; }
 machine main() {}"#;
     let configuration = r#"use main.omg as app;
 machine build(builder: @mutable BuildPlan) {

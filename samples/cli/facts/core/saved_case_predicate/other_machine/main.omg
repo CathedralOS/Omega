@@ -12,7 +12,7 @@ machine quotient(choice: @mutable Choice, other: @mutable Choice) -> u64 {
     transition alias { true -> 490 / choice.amount, false -> 0 }
 }
 machine probe(choice: @mutable Choice, other: @mutable Choice) -> u64 { quotient(choice, other) }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let mutable choice: Choice = Choice::Full { amount: 7 };
     let mutable other: Choice = Choice::Full { amount: 7 };
     let observed: u64 = probe(@mutable choice, @mutable other);
@@ -23,5 +23,5 @@ machine main() crashes Trap {
         && choice in Choice::Full && other in Choice::Empty
         && empty in Choice::Empty && empty_other in Choice::Empty { true -> done(), false -> bad() }
     machine done() {}
-    machine bad() crashes Trap { crash Trap; }
+    machine bad() crashes? Trap { crash Trap; }
 }

@@ -23,7 +23,7 @@ public domain<T> Task<T>::Live<T> access TaskClaimAccess;
 
 public TaskClaimAccess satisfies |layout|::AccessPolicy {
     machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan
-    reaches none crashes none terminates {
+    reaches none {
         |access|::new_plan(@schema, |layout|::Issuance::Only {
             routes: [|reflect|::callable(TaskRuntime::start), |reflect|::callable(TaskRuntime::try_start)]
         })
@@ -62,9 +62,9 @@ public data StartOutcome<T, Arguments> {
 // consumes the claim exactly once. The claim is an ordinary explicit argument
 // of both rows.
 public boundary trait TaskLifecycle {
-    machine request_cancel<T>(task: @Task<T> in Live<T>) reaches none crashes Trap crashes Abort;
+    machine request_cancel<T>(task: @Task<T> in Live<T>) reaches none crashes? Trap crashes? Abort;
 
-    machine finish<T>(task: Task<T> in Live<T>) -> TaskOutcome<T> reaches none suspends blocks crashes Trap crashes Abort;
+    machine finish<T>(task: Task<T> in Live<T>) -> TaskOutcome<T> reaches none suspends? blocks? crashes? Trap crashes? Abort;
 }
 
 // A start chooses the backing contract for this activation at compile time.
@@ -75,7 +75,7 @@ public data ActivationStorage [copy] {
 
 // The selected worker accepts the job and returns its outcome. Its caller
 // acknowledges the suspension and blocking permitted by this contract.
-public data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends blocks;
+public data TaskWorker<Arguments, T> = machine(arguments: Arguments) -> T suspends? blocks?;
 
 // Provider selection chooses the implementation. Activation admission must
 // still establish caller authority, backing and execution custody.
@@ -84,11 +84,11 @@ public boundary trait TaskRuntime {
         arguments: Arguments
     ) -> Task<T> in Live<T>
     ensures true reaches none
-    crashes Trap crashes Abort;
+    crashes? Trap crashes? Abort;
 
     machine try_start<T, Arguments, const Target: TaskWorker<Arguments, T>, const Plan: ActivationStorage>(
         arguments: Arguments
     ) -> StartOutcome<T, Arguments>
     ensures true reaches none
-    crashes Trap crashes Abort;
+    crashes? Trap crashes? Abort;
 }

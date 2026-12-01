@@ -52,14 +52,14 @@ machine build(builder: @mutable BuildPlan) {
 const PROGRAM: &str = r#"use {omega}/language/core/process_authority.omg;
 
 boundary trait Streams {
-    machine read(fd: i32, byte: @mutable u8, count: u32) -> i32 reaches |process_authority|::StandardInput crashes none;
-    machine write(fd: i32, byte: @u8, count: u32) -> i32 reaches |process_authority|::StandardOutput crashes none;
-    machine setmode(fd: i32, mode: i32) -> i32 reaches none crashes none;
+    machine read(fd: i32, byte: @mutable u8, count: u32) -> i32 reaches |process_authority|::StandardInput;
+    machine write(fd: i32, byte: @u8, count: u32) -> i32 reaches |process_authority|::StandardOutput;
+    machine setmode(fd: i32, mode: i32) -> i32 reaches none;
 }
 
 trait Checks {
-    machine empty_input() reaches |process_authority|::StandardInput crashes Trap;
-    machine echo() reaches |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap;
+    machine empty_input() reaches |process_authority|::StandardInput crashes? Trap;
+    machine echo() reaches |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap;
 }
 
 machine default_input_is_empty() satisfies Checks::empty_input {
@@ -71,13 +71,13 @@ machine default_input_is_empty() satisfies Checks::empty_input {
         _ -> failed()
     }
     machine passed() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 
 machine first_echo() satisfies Checks::echo { echo(); }
 machine second_echo() satisfies Checks::echo { echo(); }
 
-machine echo() reaches |process_authority|::StandardInput + |process_authority|::StandardOutput crashes Trap {
+machine echo() reaches |process_authority|::StandardInput + |process_authority|::StandardOutput crashes? Trap {
     _ = Streams::setmode(0, 32768);
     _ = Streams::setmode(1, 32768);
     _ = Streams::setmode(2, 32768);
@@ -94,7 +94,7 @@ machine echo() reaches |process_authority|::StandardInput + |process_authority|:
         _ -> failed()
     }
     machine passed() {}
-    machine failed() crashes Trap { crash Trap; }
+    machine failed() crashes? Trap { crash Trap; }
 }
 
 machine main() {}

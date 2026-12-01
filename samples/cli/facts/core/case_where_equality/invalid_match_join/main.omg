@@ -13,7 +13,7 @@ machine mark_interval(interval: Interval, route: @mutable u64, tag: u64) -> Inte
     interval
 }
 
-machine run_main(main: @mutable Main) crashes Trap {
+machine run_main(main: @mutable Main) crashes? Trap {
     main.width = 99;
     main.flag = true;
     main.interval = Interval::Point { lo: 17, hi: 17 };
@@ -36,7 +36,7 @@ machine run_main(main: @mutable Main) crashes Trap {
     machine route_failed() { crash Trap; }
 }
 
-machine guarded_width(main: @mutable Main) crashes Trap {
+machine guarded_width(main: @mutable Main) crashes? Trap {
 
     let interval: Interval = match main.flag {
         true -> mark_interval(main.interval, @mutable main.route, 17),
@@ -59,7 +59,7 @@ machine guarded_width(main: @mutable Main) crashes Trap {
 
 
 // Observe the caller's original home and adjacent cells after return.
-machine entry_start() crashes Trap {
+machine entry_start() crashes? Trap {
     let mutable entry_storage: Main = Main { interval: Interval::Empty {}, left_guard: 101, width: 99, right_guard: 107, flag: false, other: Interval::Empty {}, route: 0 };
     run_main(@mutable entry_storage);
     transition entry_storage.width == 0 && entry_storage.left_guard == 101 && entry_storage.right_guard == 107 && entry_storage.flag == false && entry_storage.route == 23 {
