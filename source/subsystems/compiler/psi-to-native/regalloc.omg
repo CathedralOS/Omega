@@ -86,14 +86,14 @@ public data RegAllocPlan {
 
 // --- Helper predicates ---
 
-public machine bit_u32(r: u8) -> u32 {
+public machine bit_u32(r: u8) -> u32 terminates? {
     transition r < 32 {
         true -> (1u32 << (r as u32)),
         _ -> 0
     }
 }
 
-public machine is_scalar_gpr_type(ty: u16) -> bool {
+public machine is_scalar_gpr_type(ty: u16) -> bool terminates? {
     transition ty {
         2  -> true, // TY_BOOL
         3  -> true, // TY_U8
@@ -114,11 +114,11 @@ public machine is_scalar_gpr_type(ty: u16) -> bool {
     }
 }
 
-public machine is_scalar_float_type(ty: u16) -> bool {
+public machine is_scalar_float_type(ty: u16) -> bool terminates? {
     ty == |fir|::TY_F32 || ty == |fir|::TY_F64
 }
 
-public machine abi_arg_reg(arch: u8, k: u64) -> u8 {
+public machine abi_arg_reg(arch: u8, k: u64) -> u8 terminates? {
     transition arch {
         1 -> match k { // ARCH_X64_WIN: rcx(1), rdx(2), r8(8), r9(9)
             0 -> 1,
@@ -143,7 +143,7 @@ public machine abi_arg_reg(arch: u8, k: u64) -> u8 {
     }
 }
 
-public machine abi_max_reg_args(arch: u8) -> u64 {
+public machine abi_max_reg_args(arch: u8) -> u64 terminates? {
     transition arch {
         1 -> 4,
         2 -> 6,
@@ -151,7 +151,7 @@ public machine abi_max_reg_args(arch: u8) -> u64 {
     }
 }
 
-public machine is_callee_saved(arch: u8, r: u8) -> bool {
+public machine is_callee_saved(arch: u8, r: u8) -> bool terminates? {
     transition arch {
         1 -> (r == 3 || r == 6 || r == 7 || r == 12 || r == 13 || r == 14 || r == 15), // Win64: rbx, rsi, rdi, r12..r15
         2 -> (r == 3 || r == 12 || r == 13 || r == 14 || r == 15),                      // SysV64: rbx, r12..r15
@@ -159,7 +159,7 @@ public machine is_callee_saved(arch: u8, r: u8) -> bool {
     }
 }
 
-public machine const_signed_bits(ins: |fir|::Inst) -> u64 {
+public machine const_signed_bits(ins: |fir|::Inst) -> u64 terminates? {
     let z: u64 in Wrapping = 0u64 as +Wrapping;
     let m: u64 in Wrapping = ins.imm as +Wrapping;
     match ins.arg0 != 0 {
@@ -168,26 +168,26 @@ public machine const_signed_bits(ins: |fir|::Inst) -> u64 {
     }
 }
 
-public machine fits_simm32(bits: u64) -> bool {
+public machine fits_simm32(bits: u64) -> bool terminates? {
     bits <= 2147483647 || bits >= 18446744071562067968
 }
 
-public machine fits_simm8(bits: u64) -> bool {
+public machine fits_simm8(bits: u64) -> bool terminates? {
     bits <= 127 || bits >= 18446744073709551488
 }
 
-public machine fits_a64_uimm12(bits: u64) -> bool {
+public machine fits_a64_uimm12(bits: u64) -> bool terminates? {
     bits <= 4095
 }
 
 // Check if `val_id` is a folded constant whose immediate fits in `arch`.
-public machine val_const_bits(ir: @|fir|::FlatIR, plan: @RegAllocPlan, vid: u64) -> u64 {
+public machine val_const_bits(ir: @|fir|::FlatIR, plan: @RegAllocPlan, vid: u64) -> u64 terminates? {
     transition vid > 0 && vid < 512 {
         true -> read_cb(ir, plan, vid),
         _ -> 0
     }
     machine read_cb(ir: @|fir|::FlatIR, plan: @RegAllocPlan, vid: u64) -> u64
-    requires vid < 512 {
+    requires vid < 512 terminates? {
         let def_i: u64 = plan.val_def[vid] as u64;
         transition def_i > 0 && def_i < 512 {
             true -> const_signed_bits(ir.insts[def_i]),
@@ -196,35 +196,35 @@ public machine val_const_bits(ir: @|fir|::FlatIR, plan: @RegAllocPlan, vid: u64)
     }
 }
 
-public machine is_const_imm(plan: @RegAllocPlan, vid: u64) -> bool {
+public machine is_const_imm(plan: @RegAllocPlan, vid: u64) -> bool terminates? {
     transition vid > 0 && vid < 512 {
         true -> ((plan.val_flags[vid] & VF_CONST_IMM) != 0),
         _ -> false
     }
 }
 
-public machine is_fused_cmp(plan: @RegAllocPlan, vid: u64) -> bool {
+public machine is_fused_cmp(plan: @RegAllocPlan, vid: u64) -> bool terminates? {
     transition vid > 0 && vid < 512 {
         true -> ((plan.val_flags[vid] & VF_FUSED_CMP) != 0),
         _ -> false
     }
 }
 
-public machine is_folded_all(plan: @RegAllocPlan, vid: u64) -> bool {
+public machine is_folded_all(plan: @RegAllocPlan, vid: u64) -> bool terminates? {
     transition vid > 0 && vid < 512 {
         true -> ((plan.val_flags[vid] & VF_FOLDED_ALL) != 0),
         _ -> false
     }
 }
 
-public machine get_val_reg(plan: @RegAllocPlan, vid: u64) -> u8 {
+public machine get_val_reg(plan: @RegAllocPlan, vid: u64) -> u8 terminates? {
     transition vid > 0 && vid < 512 {
         true -> plan.val_reg[vid],
         _ -> REG_NONE
     }
 }
 
-public machine get_place_reg(plan: @RegAllocPlan, pid: u64) -> u8 {
+public machine get_place_reg(plan: @RegAllocPlan, pid: u64) -> u8 terminates? {
     transition pid > 0 && pid < 128 {
         true -> plan.place_reg[pid],
         _ -> REG_NONE
@@ -239,7 +239,7 @@ public machine get_place_reg(plan: @RegAllocPlan, pid: u64) -> u8 {
 // AArch64 caller-saved (7): [x9..x15] (x16, x17 scratch; x18 FORBIDDEN!)
 // AArch64 callee-saved (10): [x19..x28]
 
-machine caller_pool_len(arch: u8) -> u64 {
+machine caller_pool_len(arch: u8) -> u64 terminates? {
     transition arch {
         1 -> 6,
         2 -> 8,
@@ -247,7 +247,7 @@ machine caller_pool_len(arch: u8) -> u64 {
     }
 }
 
-machine caller_pool_reg(arch: u8, idx: u64) -> u8 {
+machine caller_pool_reg(arch: u8, idx: u64) -> u8 terminates? {
     transition arch {
         1 -> match idx {
             0 -> 10, 1 -> 11, 2 -> 8, 3 -> 9, 4 -> 1, 5 -> 2, _ -> REG_NONE
@@ -262,7 +262,7 @@ machine caller_pool_reg(arch: u8, idx: u64) -> u8 {
     }
 }
 
-machine callee_pool_len(arch: u8) -> u64 {
+machine callee_pool_len(arch: u8) -> u64 terminates? {
     transition arch {
         1 -> 7,
         2 -> 5,
@@ -270,7 +270,7 @@ machine callee_pool_len(arch: u8) -> u64 {
     }
 }
 
-public machine callee_pool_reg(arch: u8, idx: u64) -> u8 {
+public machine callee_pool_reg(arch: u8, idx: u64) -> u8 terminates? {
     transition arch {
         1 -> match idx {
             0 -> 3, 1 -> 12, 2 -> 13, 3 -> 14, 4 -> 15, 5 -> 6, 6 -> 7, _ -> REG_NONE
@@ -287,7 +287,7 @@ public machine callee_pool_reg(arch: u8, idx: u64) -> u8 {
 
 // FP pool: Win64 xmm0..xmm4 (5, xmm5 scratch, xmm6..xmm15 untouched);
 // SysV64 xmm0..xmm6 (7, xmm7 scratch); AArch64 v0..v6 (7, v7 scratch, v8..v15 untouched).
-machine fp_pool_len(arch: u8) -> u64 {
+machine fp_pool_len(arch: u8) -> u64 terminates? {
     transition arch {
         1 -> 5,
         2 -> 7,
@@ -296,7 +296,7 @@ machine fp_pool_len(arch: u8) -> u64 {
 }
 
 // Check if an opcode defines a Val in `ins.dst`.
-machine op_defines_val(op: u8) -> bool {
+machine op_defines_val(op: u8) -> bool terminates? {
     transition op {
         1  -> true,  // OP_CONST_INT
         2  -> true,  // OP_READ
@@ -386,7 +386,7 @@ machine op_defines_val(op: u8) -> bool {
 // Check if an opcode is fully register-aware in the emitter for `arch`.
 // Values used or defined by legacy-only ops stay on stack (REG_NONE) so every
 // legacy opcode continues to work identically with zero regressions!
-machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool {
+machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool terminates? {
     let op: u8 = ins.op;
     transition arch == ARCH_A64 {
         true -> match op {
@@ -474,26 +474,26 @@ machine op_is_reg_aware(arch: u8, ins: |fir|::Inst) -> bool {
 }
 
 // Record a Val use at `idx`.
-machine touch_val(plan: @mutable RegAllocPlan, vid: u64, idx: u64) {
+machine touch_val(plan: @mutable RegAllocPlan, vid: u64, idx: u64) terminates? {
     transition vid > 0 && vid < 512 && idx < 65535 {
         true -> do_tv(plan, vid, idx as u16),
         _ -> {}
     }
     machine do_tv(plan: @mutable RegAllocPlan, vid: u64, idx: u16)
-    requires vid < 512 {
+    requires vid < 512 terminates? {
         plan.val_last_use[vid] = match idx > plan.val_last_use[vid] { true -> idx, _ -> plan.val_last_use[vid] };
         let c: u16 = plan.val_use_count[vid];
         plan.val_use_count[vid] = match c < 65000 { true -> (c + 1), _ -> c };
     }
 }
 
-machine touch_place(plan: @mutable RegAllocPlan, pid: u64, idx: u64) {
+machine touch_place(plan: @mutable RegAllocPlan, pid: u64, idx: u64) terminates? {
     transition pid > 0 && pid < 128 && idx < 65535 {
         true -> do_tp(plan, pid, idx as u16),
         _ -> {}
     }
     machine do_tp(plan: @mutable RegAllocPlan, pid: u64, idx: u16)
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         plan.place_first_use[pid] = match plan.place_first_use[pid] == 0 || idx < plan.place_first_use[pid] {
             true -> idx,
             _ -> plan.place_first_use[pid]
@@ -505,24 +505,24 @@ machine touch_place(plan: @mutable RegAllocPlan, pid: u64, idx: u64) {
     }
 }
 
-machine mark_place_addr(plan: @mutable RegAllocPlan, pid: u64) {
+machine mark_place_addr(plan: @mutable RegAllocPlan, pid: u64) terminates? {
     transition pid > 0 && pid < 128 {
         true -> do_ma(plan, pid),
         _ -> {}
     }
     machine do_ma(plan: @mutable RegAllocPlan, pid: u64)
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         plan.place_flags[pid] = plan.place_flags[pid] | PF_ADDR_TAKEN;
     }
 }
 
-machine mark_place_written(plan: @mutable RegAllocPlan, pid: u64) {
+machine mark_place_written(plan: @mutable RegAllocPlan, pid: u64) terminates? {
     transition pid > 0 && pid < 128 {
         true -> do_mw(plan, pid),
         _ -> {}
     }
     machine do_mw(plan: @mutable RegAllocPlan, pid: u64)
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         plan.place_flags[pid] = plan.place_flags[pid] | PF_WRITTEN;
     }
 }
@@ -531,20 +531,20 @@ machine mark_place_written(plan: @mutable RegAllocPlan, pid: u64) {
 // We reuse `val_def[v] = 65535`? No, keep `val_def[v]` intact and use bit 16 in `val_flags` (`VF_PIN_STACK = 16`).
 const VF_PIN_STACK: u8 = 16;
 
-machine pin_val_stack(plan: @mutable RegAllocPlan, vid: u64) {
+machine pin_val_stack(plan: @mutable RegAllocPlan, vid: u64) terminates? {
     transition vid > 0 && vid < 512 {
         true -> do_ps(plan, vid),
         _ -> {}
     }
     machine do_ps(plan: @mutable RegAllocPlan, vid: u64)
-    requires vid < 512 {
+    requires vid < 512 terminates? {
         plan.val_flags[vid] = plan.val_flags[vid] | VF_PIN_STACK;
     }
 }
 
 // Check if `v` is a scalar non-erased Val eligible for register allocation.
 machine is_reg_eligible_val(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, plan: @RegAllocPlan, vid: u64) -> bool
-requires vid < 512 {
+requires vid < 512 terminates? {
     let f: u8 = plan.val_flags[vid];
     let bty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
     plan.val_def[vid] > 0
@@ -553,20 +553,20 @@ requires vid < 512 {
 }
 
 // Check if `[s, e]` crosses any recorded real call.
-machine crosses_call(plan: @RegAllocPlan, s: u16, e: u16) -> bool {
+machine crosses_call(plan: @RegAllocPlan, s: u16, e: u16) -> bool terminates? {
     transition {
         plan.has_call == 0 -> false,
         plan.call_count >= 16 -> true,
         _ -> walk(plan, s, e, 0)
     }
-    machine walk(plan: @RegAllocPlan, s: u16, e: u16, i: u64) -> bool {
+    machine walk(plan: @RegAllocPlan, s: u16, e: u16, i: u64) -> bool terminates? {
         transition i < (plan.call_count as u64) && i < 16 {
             true -> step(plan, s, e, i),
             _ -> false
         }
     }
     machine step(plan: @RegAllocPlan, s: u16, e: u16, i: u64) -> bool
-    requires i < 16 {
+    requires i < 16 terminates? {
         let cp: u16 = plan.call_pos[i];
         transition cp > s && cp < e {
             true -> true,
@@ -583,13 +583,13 @@ public machine is_self_tail_at(
     end_idx: u64,
     arch: u8,
     self_sret: bool
-) -> bool {
+) -> bool terminates? {
     transition idx > 0 && idx < 511 && idx + 1 < end_idx && ir.decl_id > 0 && !self_sret {
         true -> chk(prog, ir, idx, arch),
         _ -> false
     }
     machine chk(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, idx: u64, arch: u8) -> bool
-    requires idx < 511 {
+    requires idx < 511 terminates? {
         let ins: |fir|::Inst = ir.insts[idx];
         let nxt: |fir|::Inst = ir.insts[idx + 1];
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
@@ -611,21 +611,21 @@ public machine is_self_tail_at(
         }
     }
     machine chk_sum(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, argc: u64) -> bool
-    requires first_a <= 128, argc <= 8 {
+    requires first_a <= 128, argc <= 8 terminates? {
         transition first_a + argc <= 128 {
             true -> chk_args(prog, ir, first_a, 0, argc),
             _ -> false
         }
     }
     machine chk_args(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64) -> bool
-    requires first_a <= 128, argc <= 8, first_a + argc <= 128 {
+    requires first_a <= 128, argc <= 8, first_a + argc <= 128 terminates? {
         transition k < argc && first_a + k < 128 {
             true -> step_a(prog, ir, first_a, k, first_a + k, argc),
             _ -> true
         }
     }
     machine step_a(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, k: u64, slot: u64, argc: u64) -> bool
-    requires first_a <= 128, argc <= 8, first_a + argc <= 128, k < argc, slot < 128 {
+    requires first_a <= 128, argc <= 8, first_a + argc <= 128, k < argc, slot < 128 terminates? {
         let vid: u64 = ir.call_args[slot];
         transition vid > 0 && vid < 512 {
             true -> chk_v(prog, ir, first_a, k, argc, vid),
@@ -633,7 +633,7 @@ public machine is_self_tail_at(
         }
     }
     machine chk_v(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, first_a: u64, k: u64, argc: u64, vid: u64) -> bool
-    requires first_a <= 128, argc <= 8, first_a + argc <= 128, k < argc, vid < 512 {
+    requires first_a <= 128, argc <= 8, first_a + argc <= 128, k < argc, vid < 512 terminates? {
         let ty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
         transition is_scalar_gpr_type(ty) || is_scalar_float_type(ty) || |fir|::is_erased_type(prog, ty) {
             true -> chk_args(prog, ir, first_a, k + 1, argc),
@@ -650,7 +650,7 @@ public machine plan_regalloc(
     arch: u8,
     self_sret: bool,
     plan: @mutable RegAllocPlan
-) {
+) terminates? {
     init_plan(ir, arch, plan);
     classify_places(prog, ir, arch, self_sret, plan);
     scan_blocks(prog, ir, arch, self_sret, plan);
@@ -661,7 +661,7 @@ public machine plan_regalloc(
     linear_scan_vals(prog, ir, arch, plan);
     finalize_frameless(ir, self_sret, plan);
 
-    machine init_plan(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) {
+    machine init_plan(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
         plan.callee_saved_mask = 0;
         plan.clobber_mask = 0;
         plan.callee_saved_count = 0;
@@ -681,14 +681,14 @@ public machine plan_regalloc(
         clear_blocks(plan, 0, ir.block_count);
         clear_params(plan, 0);
     }
-    machine clear_vals(plan: @mutable RegAllocPlan, i: u64, lim: u64) {
+    machine clear_vals(plan: @mutable RegAllocPlan, i: u64, lim: u64) terminates? {
         transition i <= lim && i < 512 {
             true -> do_cv(plan, i, lim),
             _ -> {}
         }
     }
     machine do_cv(plan: @mutable RegAllocPlan, i: u64, lim: u64)
-    requires i < 512 {
+    requires i < 512 terminates? {
         plan.val_reg[i] = REG_NONE;
         plan.val_flags[i] = 0;
         plan.val_def[i] = 0;
@@ -696,33 +696,33 @@ public machine plan_regalloc(
         plan.val_use_count[i] = 0;
         transition { _ -> clear_vals(plan, i + 1, lim) }
     }
-    machine clear_places(plan: @mutable RegAllocPlan, i: u64, lim: u64) {
+    machine clear_places(plan: @mutable RegAllocPlan, i: u64, lim: u64) terminates? {
         transition i <= lim && i < 128 {
             true -> do_cp(plan, i, lim),
             _ -> {}
         }
     }
     machine do_cp(plan: @mutable RegAllocPlan, i: u64, lim: u64)
-    requires i < 128 {
+    requires i < 128 terminates? {
         plan.place_reg[i] = REG_NONE;
         plan.place_flags[i] = 0;
         plan.place_first_use[i] = 0;
         plan.place_last_use[i] = 0;
         transition { _ -> clear_places(plan, i + 1, lim) }
     }
-    machine clear_blocks(plan: @mutable RegAllocPlan, i: u64, lim: u64) {
+    machine clear_blocks(plan: @mutable RegAllocPlan, i: u64, lim: u64) terminates? {
         transition i <= lim && i < 32 {
             true -> do_cb(plan, i, lim),
             _ -> {}
         }
     }
     machine do_cb(plan: @mutable RegAllocPlan, i: u64, lim: u64)
-    requires i < 32 {
+    requires i < 32 terminates? {
         plan.block_start[i] = 0;
         plan.block_end[i] = 0;
         transition { _ -> clear_blocks(plan, i + 1, lim) }
     }
-    machine clear_params(plan: @mutable RegAllocPlan, i: u64) {
+    machine clear_params(plan: @mutable RegAllocPlan, i: u64) terminates? {
         let _i: u64 = i;
         plan.param_places[0] = 0; plan.param_places[1] = 0;
         plan.param_places[2] = 0; plan.param_places[3] = 0;
@@ -731,18 +731,18 @@ public machine plan_regalloc(
     }
 
     // --- Pass 1: Classify Places ---
-    machine classify_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) {
+    machine classify_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         let start_k: u64 = match self_sret { true -> 1, _ -> 0 };
         walk_p(prog, ir, arch, 1, start_k, plan);
     }
-    machine walk_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan) {
+    machine walk_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan) terminates? {
         transition pid <= ir.place_count && pid < 128 && reg_k < 256 {
             true -> step_p(prog, ir, arch, pid, reg_k, plan),
             _ -> {}
         }
     }
     machine step_p(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, reg_k: u64, plan: @mutable RegAllocPlan)
-    requires pid < 128, reg_k < 256 {
+    requires pid < 128, reg_k < 256 terminates? {
         let p: |fir|::Place = ir.places[pid];
         let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
         let bty: u16 = |fir|::strip_domains(prog, p.type_id);
@@ -761,14 +761,14 @@ public machine plan_regalloc(
         transition { _ -> walk_p(prog, ir, arch, pid + 1, next_k, plan) }
     }
     machine update_p(pid: u64, erased: bool, is_param: bool, is_flt: bool, is_gpr: bool, reg_k: u64, max_r: u64, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         transition erased {
             true -> true,
             _ -> do_up(pid, is_param, is_flt, is_gpr, reg_k, max_r, plan)
         }
     }
     machine do_up(pid: u64, is_param: bool, is_flt: bool, is_gpr: bool, reg_k: u64, max_r: u64, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         let mut_f: u8 = (match is_param { true -> PF_PARAM, _ -> 0 })
             | (match is_flt { true -> PF_FLOAT, _ -> 0 })
             | (match !is_gpr && !is_flt { true -> PF_ADDR_TAKEN, _ -> 0 });
@@ -782,24 +782,24 @@ public machine plan_regalloc(
         true
     }
     machine rec_param(pid: u8, reg_k: u64, plan: @mutable RegAllocPlan) -> bool
-    requires reg_k < 8 {
+    requires reg_k < 8 terminates? {
         plan.param_places[reg_k] = pid;
         plan.param_count = (reg_k + 1) as u8;
         true
     }
 
     // --- Pass 2: Scan Blocks & Instructions ---
-    machine scan_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) {
+    machine scan_blocks(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         walk_b(prog, ir, arch, self_sret, 1, plan);
     }
-    machine walk_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan) {
+    machine walk_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan) terminates? {
         transition bi <= ir.block_count && bi < 32 {
             true -> step_b(prog, ir, arch, self_sret, bi, plan),
             _ -> {}
         }
     }
     machine step_b(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, plan: @mutable RegAllocPlan)
-    requires bi < 32 {
+    requires bi < 32 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let s: u64 = match b.first_inst < 512 { true -> b.first_inst, _ -> 0 };
         let c: u64 = match b.inst_count <= 512 { true -> b.inst_count, _ -> 0 };
@@ -810,14 +810,14 @@ public machine plan_regalloc(
         scan_insts(prog, ir, arch, self_sret, bi, s, end_i, plan);
         transition { _ -> walk_b(prog, ir, arch, self_sret, bi + 1, plan) }
     }
-    machine scan_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, idx: u64, end_i: u64, plan: @mutable RegAllocPlan) {
+    machine scan_insts(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, idx: u64, end_i: u64, plan: @mutable RegAllocPlan) terminates? {
         transition idx < end_i && idx < 512 {
             true -> step_i(prog, ir, arch, self_sret, bi, idx, end_i, plan),
             _ -> {}
         }
     }
     machine step_i(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, self_sret: bool, bi: u64, idx: u64, end_i: u64, plan: @mutable RegAllocPlan)
-    requires idx < 512 {
+    requires idx < 512 terminates? {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let ins: |fir|::Inst = ir.insts[idx];
         let is_st: bool = !erased && is_self_tail_at(prog, ir, idx, end_i, arch, self_sret);
@@ -829,7 +829,7 @@ public machine plan_regalloc(
         transition { _ -> scan_insts(prog, ir, arch, self_sret, bi, idx + step_n, end_i, plan) }
     }
     machine process_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, bi: u64, idx: u64, ins: |fir|::Inst, is_st: bool, plan: @mutable RegAllocPlan) -> bool
-    requires idx < 512 {
+    requires idx < 512 terminates? {
         let op: u8 = ins.op;
         let reg_ok: bool = op_is_reg_aware(arch, ins);
         // 1. Record Val definition (skip self-tail-call's dead return Val)
@@ -846,7 +846,7 @@ public machine plan_regalloc(
         true
     }
     machine rec_def(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, vid: u64, idx: u16, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool
-    requires vid < 512 {
+    requires vid < 512 terminates? {
         let bty: u16 = |fir|::strip_domains(prog, ir.vals[vid].type_id);
         plan.val_def[vid] = idx;
         plan.val_last_use[vid] = idx;
@@ -855,7 +855,7 @@ public machine plan_regalloc(
         plan.val_flags[vid] = plan.val_flags[vid] | fl;
         true
     }
-    machine rec_frame_and_clobbers(arch: u8, idx: u64, ins: |fir|::Inst, is_st: bool, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool {
+    machine rec_frame_and_clobbers(arch: u8, idx: u64, ins: |fir|::Inst, is_st: bool, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         let op: u8 = ins.op;
         let is_real_call: bool = (op == |fir|::OP_CALL && !is_st)
             || op == |fir|::OP_CALL_INDIRECT
@@ -909,7 +909,7 @@ public machine plan_regalloc(
         plan.clobber_mask = plan.clobber_mask | clob | simd_clob;
         true
     }
-    machine rec_call(idx: u16, plan: @mutable RegAllocPlan) -> bool {
+    machine rec_call(idx: u16, plan: @mutable RegAllocPlan) -> bool terminates? {
         plan.has_call = 1;
         let cc: u64 = plan.call_count as u64;
         transition cc < 16 {
@@ -918,16 +918,16 @@ public machine plan_regalloc(
         }
     }
     machine wr_c(cc: u64, idx: u16, plan: @mutable RegAllocPlan) -> bool
-    requires cc < 16 {
+    requires cc < 16 terminates? {
         plan.call_pos[cc] = idx;
         plan.call_count = (cc + 1) as u8;
         true
     }
-    machine sat_c(plan: @mutable RegAllocPlan) -> bool {
+    machine sat_c(plan: @mutable RegAllocPlan) -> bool terminates? {
         plan.call_count = 16;
         true
     }
-    machine rec_uses(ir: @|fir|::FlatIR, idx: u64, ins: |fir|::Inst, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool {
+    machine rec_uses(ir: @|fir|::FlatIR, idx: u64, ins: |fir|::Inst, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         let op: u8 = ins.op;
         transition op {
             2  -> use_read(ins.arg0, idx, plan),                                          // OP_READ
@@ -981,35 +981,35 @@ public machine plan_regalloc(
             _ -> use_v2_gen(op, ins.arg0, ins.arg1, idx, reg_ok, plan)
         }
     }
-    machine use_read(pid: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_read(pid: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         touch_place(plan, pid, idx);
         true
     }
-    machine use_store(pid: u64, vid: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool {
+    machine use_store(pid: u64, vid: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_written(plan, pid);
         touch_place(plan, pid, idx);
         touch_val(plan, vid, idx);
         let _p: bool = match !reg_ok { true -> do_pin(plan, vid), _ -> true };
         true
     }
-    machine use_move(ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_move(ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_addr(plan, ins.arg0);
         touch_place(plan, ins.arg0, idx);
         true
     }
-    machine use_v1(v0: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool {
+    machine use_v1(v0: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         touch_val(plan, v0, idx);
         let _p: bool = match !reg_ok { true -> do_pin(plan, v0), _ -> true };
         true
     }
-    machine use_v3(v0: u64, v1: u64, v2: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool {
+    machine use_v3(v0: u64, v1: u64, v2: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         touch_val(plan, v0, idx);
         touch_val(plan, v1, idx);
         touch_val(plan, v2, idx);
         let _p: bool = match !reg_ok { true -> (do_pin(plan, v0) && do_pin(plan, v1) && do_pin(plan, v2)), _ -> true };
         true
     }
-    machine use_v2_gen(op: u8, v0: u64, v1: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool {
+    machine use_v2_gen(op: u8, v0: u64, v1: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         // Skip ops whose arg0/arg1 are NOT ValIds (consts, fences, metadata, asm, etc.)
         let has_v0: bool = op == 4 || op == 5 || (op >= 7 && op <= 10) || (op >= 19 && op <= 24)
             || (op >= 26 && op <= 30) || op == 33 || op == 34 || op == 38 || op == 39 || op == 40
@@ -1022,19 +1022,19 @@ public machine plan_regalloc(
         let _u1: bool = match has_v1 { true -> use_v1(v1, idx, reg_ok, plan), _ -> true };
         true
     }
-    machine use_place_addr(pid: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_place_addr(pid: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_addr(plan, pid);
         touch_place(plan, pid, idx);
         true
     }
-    machine use_place_addr_v1(pid: u64, v0: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_place_addr_v1(pid: u64, v0: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_addr(plan, pid);
         touch_place(plan, pid, idx);
         touch_val(plan, v0, idx);
         pin_val_stack(plan, v0);
         true
     }
-    machine use_place_addr_v2(pid: u64, v0: u64, v1: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_place_addr_v2(pid: u64, v0: u64, v1: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_addr(plan, pid);
         touch_place(plan, pid, idx);
         touch_val(plan, v0, idx);
@@ -1043,14 +1043,14 @@ public machine plan_regalloc(
         pin_val_stack(plan, v1);
         true
     }
-    machine use_two_places(p0: u64, p1: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_two_places(p0: u64, p1: u64, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_addr(plan, p0);
         mark_place_addr(plan, p1);
         touch_place(plan, p0, idx);
         touch_place(plan, p1, idx);
         true
     }
-    machine use_subslice(ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_subslice(ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_addr(plan, ins.arg0);
         mark_place_addr(plan, ins.arg1);
         let lo_v: u64 = (ins.imm >> 8) & 255;
@@ -1061,41 +1061,41 @@ public machine plan_regalloc(
         pin_val_stack(plan, hi_v);
         true
     }
-    machine use_make_case(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_make_case(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_addr(plan, ins.dst);
         use_call_args(ir, ins.arg0, ins.arg1, idx, false, plan)
     }
-    machine use_atomic_cas(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_atomic_cas(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         mark_place_addr(plan, ins.arg0);
         use_call_args(ir, ins.arg1, 2, idx, false, plan)
     }
-    machine use_call_ind(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine use_call_ind(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         touch_val(plan, ins.arg0, idx);
         pin_val_stack(plan, ins.arg0);
         use_call_args(ir, ins.arg1, ins.imm & 255, idx, false, plan)
     }
-    machine use_call_args(ir: @|fir|::FlatIR, first_a: u64, argc: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool {
+    machine use_call_args(ir: @|fir|::FlatIR, first_a: u64, argc: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         walk_ca(ir, first_a, argc, 0, idx, reg_ok, plan);
         true
     }
-    machine walk_ca(ir: @|fir|::FlatIR, first_a: u64, argc: u64, k: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) {
+    machine walk_ca(ir: @|fir|::FlatIR, first_a: u64, argc: u64, k: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan) terminates? {
         transition first_a < 128 && k < argc && k < 128 && first_a + k < 128 {
             true -> step_ca(ir, first_a, argc, k, first_a + k, idx, reg_ok, plan),
             _ -> {}
         }
     }
     machine step_ca(ir: @|fir|::FlatIR, first_a: u64, argc: u64, k: u64, slot: u64, idx: u64, reg_ok: bool, plan: @mutable RegAllocPlan)
-    requires first_a < 128, k < 128, slot < 128 {
+    requires first_a < 128, k < 128, slot < 128 terminates? {
         let vid: u64 = ir.call_args[slot];
         touch_val(plan, vid, idx);
         let _p: bool = match !reg_ok { true -> do_pin(plan, vid), _ -> true };
         transition { _ -> walk_ca(ir, first_a, argc, k + 1, idx, reg_ok, plan) }
     }
-    machine do_pin(plan: @mutable RegAllocPlan, vid: u64) -> bool {
+    machine do_pin(plan: @mutable RegAllocPlan, vid: u64) -> bool terminates? {
         pin_val_stack(plan, vid);
         true
     }
-    machine rec_backedge(bi: u64, idx: u64, ins: |fir|::Inst, is_st: bool, plan: @mutable RegAllocPlan) -> bool {
+    machine rec_backedge(bi: u64, idx: u64, ins: |fir|::Inst, is_st: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         transition {
             is_st -> push_be(idx as u16, 1, plan),
             ins.op == |fir|::OP_JUMP && ins.arg0 > 0 && ins.arg0 <= bi && ins.arg0 < 32
@@ -1104,7 +1104,7 @@ public machine plan_regalloc(
             _ -> true
         }
     }
-    machine rec_br_be(bi: u64, idx: u16, t_blk: u64, f_blk: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine rec_br_be(bi: u64, idx: u16, t_blk: u64, f_blk: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         let _b1: bool = match t_blk > 0 && t_blk <= bi && t_blk < 32 {
             true -> push_be_blk(idx, t_blk, plan),
             _ -> true
@@ -1116,11 +1116,11 @@ public machine plan_regalloc(
         true
     }
     machine push_be_blk(src_i: u16, tgt_b: u64, plan: @mutable RegAllocPlan) -> bool
-    requires tgt_b < 32 {
+    requires tgt_b < 32 terminates? {
         let dst_i: u16 = plan.block_start[tgt_b];
         push_be(src_i, dst_i, plan)
     }
-    machine push_be(src_i: u16, dst_i: u16, plan: @mutable RegAllocPlan) -> bool {
+    machine push_be(src_i: u16, dst_i: u16, plan: @mutable RegAllocPlan) -> bool terminates? {
         let cnt: u64 = plan.backedge_count as u64;
         transition cnt < 8 && dst_i > 0 {
             true -> wr_be(cnt, src_i, dst_i, plan),
@@ -1128,7 +1128,7 @@ public machine plan_regalloc(
         }
     }
     machine wr_be(cnt: u64, src_i: u16, dst_i: u16, plan: @mutable RegAllocPlan) -> bool
-    requires cnt < 8 {
+    requires cnt < 8 terminates? {
         plan.backedge_src[cnt] = src_i;
         plan.backedge_dst[cnt] = dst_i;
         plan.backedge_count = (cnt + 1) as u8;
@@ -1136,31 +1136,31 @@ public machine plan_regalloc(
     }
 
     // --- Pass 3: Backedge Live-Interval Extension ---
-    machine extend_backedges(ir: @|fir|::FlatIR, plan: @mutable RegAllocPlan) {
+    machine extend_backedges(ir: @|fir|::FlatIR, plan: @mutable RegAllocPlan) terminates? {
         walk_be(ir, 0, plan);
     }
-    machine walk_be(ir: @|fir|::FlatIR, k: u64, plan: @mutable RegAllocPlan) {
+    machine walk_be(ir: @|fir|::FlatIR, k: u64, plan: @mutable RegAllocPlan) terminates? {
         transition k < (plan.backedge_count as u64) && k < 8 {
             true -> step_be(ir, k, plan),
             _ -> {}
         }
     }
     machine step_be(ir: @|fir|::FlatIR, k: u64, plan: @mutable RegAllocPlan)
-    requires k < 8 {
+    requires k < 8 terminates? {
         let src_i: u16 = plan.backedge_src[k];
         let dst_i: u16 = plan.backedge_dst[k];
         ext_vals(ir, 1, src_i, dst_i, plan);
         ext_places(ir, 1, src_i, dst_i, plan);
         transition { _ -> walk_be(ir, k + 1, plan) }
     }
-    machine ext_vals(ir: @|fir|::FlatIR, v: u64, src_i: u16, dst_i: u16, plan: @mutable RegAllocPlan) {
+    machine ext_vals(ir: @|fir|::FlatIR, v: u64, src_i: u16, dst_i: u16, plan: @mutable RegAllocPlan) terminates? {
         transition v <= ir.val_count && v < 512 {
             true -> do_ev(ir, v, src_i, dst_i, plan),
             _ -> {}
         }
     }
     machine do_ev(ir: @|fir|::FlatIR, v: u64, src_i: u16, dst_i: u16, plan: @mutable RegAllocPlan)
-    requires v < 512 {
+    requires v < 512 terminates? {
         let d: u16 = plan.val_def[v];
         let u: u16 = plan.val_last_use[v];
         plan.val_last_use[v] = match d > 0 && d <= dst_i && u >= dst_i && src_i > u {
@@ -1169,14 +1169,14 @@ public machine plan_regalloc(
         };
         transition { _ -> ext_vals(ir, v + 1, src_i, dst_i, plan) }
     }
-    machine ext_places(ir: @|fir|::FlatIR, p: u64, src_i: u16, dst_i: u16, plan: @mutable RegAllocPlan) {
+    machine ext_places(ir: @|fir|::FlatIR, p: u64, src_i: u16, dst_i: u16, plan: @mutable RegAllocPlan) terminates? {
         transition p <= ir.place_count && p < 128 {
             true -> do_ep(ir, p, src_i, dst_i, plan),
             _ -> {}
         }
     }
     machine do_ep(ir: @|fir|::FlatIR, p: u64, src_i: u16, dst_i: u16, plan: @mutable RegAllocPlan)
-    requires p < 128 {
+    requires p < 128 terminates? {
         let fu: u16 = plan.place_first_use[p];
         let lu: u16 = plan.place_last_use[p];
         plan.place_last_use[p] = match fu > 0 && fu <= src_i && lu >= dst_i && src_i > lu {
@@ -1187,20 +1187,20 @@ public machine plan_regalloc(
     }
 
     // --- Pass 4: Fused `cmp + branch` Detection (`VF_FUSED_CMP`) ---
-    machine detect_fused_cmps(ir: @|fir|::FlatIR, plan: @mutable RegAllocPlan) {
+    machine detect_fused_cmps(ir: @|fir|::FlatIR, plan: @mutable RegAllocPlan) terminates? {
         transition ir.block_count > 1 {
             true -> walk_fc(ir, 1, plan),
             _ -> {}
         }
     }
-    machine walk_fc(ir: @|fir|::FlatIR, bi: u64, plan: @mutable RegAllocPlan) {
+    machine walk_fc(ir: @|fir|::FlatIR, bi: u64, plan: @mutable RegAllocPlan) terminates? {
         transition bi <= ir.block_count && bi < 32 {
             true -> step_fc(ir, bi, plan),
             _ -> {}
         }
     }
     machine step_fc(ir: @|fir|::FlatIR, bi: u64, plan: @mutable RegAllocPlan)
-    requires bi < 32 {
+    requires bi < 32 terminates? {
         let b: |fir|::Block = ir.blocks[bi];
         let fi: u64 = b.first_inst;
         let ic: u64 = b.inst_count;
@@ -1211,21 +1211,21 @@ public machine plan_regalloc(
         transition { _ -> walk_fc(ir, bi + 1, plan) }
     }
     machine chk_fc_end(ir: @|fir|::FlatIR, fi: u64, ic: u64, plan: @mutable RegAllocPlan) -> bool
-    requires fi <= 512, ic >= 2, ic <= 512 {
+    requires fi <= 512, ic >= 2, ic <= 512 terminates? {
         let end_i: u64 = fi + ic;
         transition end_i >= 2 && end_i <= 512 {
             true -> call_tf(ir, end_i - 2, end_i - 1, plan),
             _ -> true
         }
     }
-    machine call_tf(ir: @|fir|::FlatIR, prev: u64, last: u64, plan: @mutable RegAllocPlan) -> bool {
+    machine call_tf(ir: @|fir|::FlatIR, prev: u64, last: u64, plan: @mutable RegAllocPlan) -> bool terminates? {
         transition prev < 512 && last < 512 {
             true -> try_fuse(ir, prev, last, plan),
             _ -> true
         }
     }
     machine try_fuse(ir: @|fir|::FlatIR, prev: u64, last: u64, plan: @mutable RegAllocPlan) -> bool
-    requires prev < 512, last < 512 {
+    requires prev < 512, last < 512 terminates? {
         let ip: |fir|::Inst = ir.insts[prev];
         let il: |fir|::Inst = ir.insts[last];
         let is_cmp: bool = ip.op == |fir|::OP_CMP_LT || ip.op == |fir|::OP_CMP_LE
@@ -1238,38 +1238,38 @@ public machine plan_regalloc(
         }
     }
     machine mark_fused(vid: u64, plan: @mutable RegAllocPlan) -> bool
-    requires vid < 512 {
+    requires vid < 512 terminates? {
         transition plan.val_use_count[vid] == 1 {
             true -> set_fc(vid, plan),
             _ -> true
         }
     }
     machine set_fc(vid: u64, plan: @mutable RegAllocPlan) -> bool
-    requires vid < 512 {
+    requires vid < 512 terminates? {
         plan.val_flags[vid] = plan.val_flags[vid] | VF_FUSED_CMP;
         true
     }
 
     // --- Pass 5: Foldable Immediate Detection (`VF_CONST_IMM` / `VF_FOLDED_ALL`) ---
-    machine detect_foldable_consts(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) {
+    machine detect_foldable_consts(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
         transition ir.val_count > 0 && mark_const_imms(ir, arch, 1, false, plan) {
             true -> do_fold_pass(ir, arch, plan),
             _ -> {}
         }
     }
-    machine do_fold_pass(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) {
+    machine do_fold_pass(ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
         let mutable fold_uses: [u16; 512];
         count_fold_uses(ir, arch, 1, plan, @mutable fold_uses);
         finalize_folded(ir, 1, @fold_uses, plan);
     }
-    machine mark_const_imms(ir: @|fir|::FlatIR, arch: u8, v: u64, any_c: bool, plan: @mutable RegAllocPlan) -> bool {
+    machine mark_const_imms(ir: @|fir|::FlatIR, arch: u8, v: u64, any_c: bool, plan: @mutable RegAllocPlan) -> bool terminates? {
         transition v <= ir.val_count && v < 512 {
             true -> step_mci(ir, arch, v, any_c, plan),
             _ -> any_c
         }
     }
     machine step_mci(ir: @|fir|::FlatIR, arch: u8, v: u64, any_c: bool, plan: @mutable RegAllocPlan) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         let d: u64 = plan.val_def[v] as u64;
         let hit: bool = match d > 0 && d < 512 {
             true -> chk_mci(ir, arch, v, d, plan),
@@ -1278,7 +1278,7 @@ public machine plan_regalloc(
         transition { _ -> mark_const_imms(ir, arch, v + 1, any_c || hit, plan) }
     }
     machine chk_mci(ir: @|fir|::FlatIR, arch: u8, v: u64, d: u64, plan: @mutable RegAllocPlan) -> bool
-    requires v < 512, d < 512 {
+    requires v < 512, d < 512 terminates? {
         let ins: |fir|::Inst = ir.insts[d];
         let bits: u64 = const_signed_bits(ins);
         let fits: bool = ins.op == |fir|::OP_CONST_INT
@@ -1287,14 +1287,14 @@ public machine plan_regalloc(
         plan.val_flags[v] = match fits { true -> (plan.val_flags[v] | VF_CONST_IMM), _ -> plan.val_flags[v] };
         fits
     }
-    machine count_fold_uses(ir: @|fir|::FlatIR, arch: u8, idx: u64, plan: @RegAllocPlan, fu: @mutable [u16; 512]) {
+    machine count_fold_uses(ir: @|fir|::FlatIR, arch: u8, idx: u64, plan: @RegAllocPlan, fu: @mutable [u16; 512]) terminates? {
         transition idx <= ir.inst_count && idx < 512 {
             true -> step_cfu(ir, arch, idx, plan, fu),
             _ -> {}
         }
     }
     machine step_cfu(ir: @|fir|::FlatIR, arch: u8, idx: u64, plan: @RegAllocPlan, fu: @mutable [u16; 512])
-    requires idx < 512 {
+    requires idx < 512 terminates? {
         let erased: bool = (ir.inst_flags[idx] & |fir|::INST_ERASED) != 0;
         let ins: |fir|::Inst = ir.insts[idx];
         let _u: bool = match !erased {
@@ -1303,7 +1303,7 @@ public machine plan_regalloc(
         };
         transition { _ -> count_fold_uses(ir, arch, idx + 1, plan, fu) }
     }
-    machine chk_fold_op(ir: @|fir|::FlatIR, arch: u8, ins: |fir|::Inst, plan: @RegAllocPlan, fu: @mutable [u16; 512]) -> bool {
+    machine chk_fold_op(ir: @|fir|::FlatIR, arch: u8, ins: |fir|::Inst, plan: @RegAllocPlan, fu: @mutable [u16; 512]) -> bool terminates? {
         let op: u8 = ins.op;
         let a1: u64 = ins.arg1;
         let is_rhs_foldable: bool = match arch == ARCH_A64 {
@@ -1321,26 +1321,26 @@ public machine plan_regalloc(
             _ -> true
         }
     }
-    machine inc_fu(vid: u64, fu: @mutable [u16; 512]) -> bool {
+    machine inc_fu(vid: u64, fu: @mutable [u16; 512]) -> bool terminates? {
         transition vid > 0 && vid < 512 {
             true -> do_inc(vid, fu),
             _ -> true
         }
     }
     machine do_inc(vid: u64, fu: @mutable [u16; 512]) -> bool
-    requires vid < 512 {
+    requires vid < 512 terminates? {
         let c: u16 = fu[vid];
         fu[vid] = match c < 65000 { true -> (c + 1), _ -> c };
         true
     }
-    machine finalize_folded(ir: @|fir|::FlatIR, v: u64, fu: @[u16; 512], plan: @mutable RegAllocPlan) {
+    machine finalize_folded(ir: @|fir|::FlatIR, v: u64, fu: @[u16; 512], plan: @mutable RegAllocPlan) terminates? {
         transition v <= ir.val_count && v < 512 {
             true -> step_ff(ir, v, fu, plan),
             _ -> {}
         }
     }
     machine step_ff(ir: @|fir|::FlatIR, v: u64, fu: @[u16; 512], plan: @mutable RegAllocPlan)
-    requires v < 512 {
+    requires v < 512 terminates? {
         let is_ci: bool = (plan.val_flags[v] & VF_CONST_IMM) != 0;
         let uc: u16 = plan.val_use_count[v];
         plan.val_flags[v] = match is_ci && uc > 0 && fu[v] == uc {
@@ -1351,7 +1351,7 @@ public machine plan_regalloc(
     }
 
     // --- Pass 6: Scalar `Place` Promotion ---
-    machine promote_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) {
+    machine promote_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
         let mutable used_gpr: u32 = 0;
         let mutable used_fp: u32 = 0;
         // First pass: coalesce scalar GPR params directly into their incoming ABI arg regs when safe!
@@ -1359,14 +1359,14 @@ public machine plan_regalloc(
         // Second pass: promote remaining scalar GPR and FP Places
         promote_rest(prog, ir, arch, 1, @mutable used_gpr, @mutable used_fp, plan);
     }
-    machine coalesce_params(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, k: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan) {
+    machine coalesce_params(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, k: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan) terminates? {
         transition k < (plan.param_count as u64) && k < 8 && plan.has_call == 0 {
             true -> step_cp(prog, ir, arch, k, used_gpr, plan),
             _ -> {}
         }
     }
     machine step_cp(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, k: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan)
-    requires k < 8 {
+    requires k < 8 terminates? {
         let pid: u64 = plan.param_places[k] as u64;
         let _ok: bool = match pid > 0 && pid < 128 {
             true -> try_coalesce(arch, k, pid, used_gpr, plan),
@@ -1375,7 +1375,7 @@ public machine plan_regalloc(
         transition { _ -> coalesce_params(prog, ir, arch, k + 1, used_gpr, plan) }
     }
     machine try_coalesce(arch: u8, k: u64, pid: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         let pf: u8 = plan.place_flags[pid];
         let r: u8 = abi_arg_reg(arch, k);
         let b: u32 = bit_u32(r);
@@ -1389,19 +1389,19 @@ public machine plan_regalloc(
         }
     }
     machine assign_cp(pid: u64, r: u8, b: u32, used_gpr: @mutable u32, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         plan.place_reg[pid] = r;
         $used_gpr = $used_gpr | b;
         true
     }
-    machine promote_rest(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan) {
+    machine promote_rest(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan) terminates? {
         transition pid <= ir.place_count && pid < 128 {
             true -> step_pr(prog, ir, arch, pid, used_gpr, used_fp, plan),
             _ -> {}
         }
     }
     machine step_pr(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, pid: u64, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan)
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         let p: |fir|::Place = ir.places[pid];
         let erased: bool = (ir.place_flags[pid] & |fir|::PLACE_ERASED) != 0 || |fir|::is_erased_type(prog, p.type_id);
         let pf: u8 = plan.place_flags[pid];
@@ -1412,19 +1412,19 @@ public machine plan_regalloc(
         transition { _ -> promote_rest(prog, ir, arch, pid + 1, used_gpr, used_fp, plan) }
     }
     machine do_pr(arch: u8, pid: u64, pf: u8, used_gpr: @mutable u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         transition {
             (pf & PF_ADDR_TAKEN) != 0 -> mark_stk_p(plan),
             (pf & PF_FLOAT) != 0 -> alloc_fp_place(arch, pid, used_fp, plan),
             _ -> alloc_gpr_place(arch, pid, used_gpr, plan)
         }
     }
-    machine mark_stk_p(plan: @mutable RegAllocPlan) -> bool {
+    machine mark_stk_p(plan: @mutable RegAllocPlan) -> bool terminates? {
         plan.has_stack_place = 1;
         true
     }
     machine alloc_fp_place(arch: u8, pid: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         // Volatile XMM/V regs do not survive calls or SIMD scratch ops
         transition plan.has_call != 0 || (plan.clobber_mask & 2147483648u32) != 0 {
             true -> mark_stk_p(plan),
@@ -1432,14 +1432,14 @@ public machine plan_regalloc(
         }
     }
     machine try_fp_p(arch: u8, pid: u64, idx: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         transition idx < fp_pool_len(arch) && idx < 8 {
             true -> chk_fp_p(arch, pid, idx, used_fp, plan),
             _ -> mark_stk_p(plan)
         }
     }
     machine chk_fp_p(arch: u8, pid: u64, idx: u64, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128, idx < 8 {
+    requires pid < 128, idx < 8 terminates? {
         let b: u32 = bit_u32(idx as u8);
         transition ($used_fp & b) == 0 {
             true -> set_fp_p(pid, idx as u8, b, used_fp, plan),
@@ -1447,13 +1447,13 @@ public machine plan_regalloc(
         }
     }
     machine set_fp_p(pid: u64, r: u8, b: u32, used_fp: @mutable u32, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         plan.place_reg[pid] = r;
         $used_fp = $used_fp | b;
         true
     }
     machine alloc_gpr_place(arch: u8, pid: u64, used_gpr: @mutable u32, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         let r: u8 = pick_free_gpr(arch, plan.has_call != 0, $used_gpr | plan.clobber_mask);
         transition r != REG_NONE {
             true -> set_gpr_p(arch, pid, r, used_gpr, plan),
@@ -1461,7 +1461,7 @@ public machine plan_regalloc(
         }
     }
     machine set_gpr_p(arch: u8, pid: u64, r: u8, used_gpr: @mutable u32, plan: @mutable RegAllocPlan) -> bool
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         let b: u32 = bit_u32(r);
         plan.place_reg[pid] = r;
         $used_gpr = $used_gpr | b;
@@ -1470,48 +1470,48 @@ public machine plan_regalloc(
     }
 
     // --- Helper: Pick free GPR & record callee-saved usage ---
-    machine pick_free_gpr(arch: u8, need_cs: bool, busy_mask: u32) -> u8 {
+    machine pick_free_gpr(arch: u8, need_cs: bool, busy_mask: u32) -> u8 terminates? {
         transition need_cs {
             true -> scan_cs(arch, 0, busy_mask),
             _ -> try_caller_then_cs(arch, busy_mask)
         }
     }
-    machine try_caller_then_cs(arch: u8, busy_mask: u32) -> u8 {
+    machine try_caller_then_cs(arch: u8, busy_mask: u32) -> u8 terminates? {
         let r: u8 = scan_caller(arch, 0, busy_mask);
         transition r != REG_NONE {
             true -> r,
             _ -> scan_cs(arch, 0, busy_mask)
         }
     }
-    machine scan_caller(arch: u8, i: u64, busy_mask: u32) -> u8 {
+    machine scan_caller(arch: u8, i: u64, busy_mask: u32) -> u8 terminates? {
         transition i < 16 && i < caller_pool_len(arch) {
             true -> step_sc(arch, i, busy_mask),
             _ -> REG_NONE
         }
     }
     machine step_sc(arch: u8, i: u64, busy_mask: u32) -> u8
-    requires i < 16 {
+    requires i < 16 terminates? {
         let r: u8 = caller_pool_reg(arch, i);
         transition r != REG_NONE && (busy_mask & bit_u32(r)) == 0 {
             true -> r,
             _ -> scan_caller(arch, i + 1, busy_mask)
         }
     }
-    machine scan_cs(arch: u8, i: u64, busy_mask: u32) -> u8 {
+    machine scan_cs(arch: u8, i: u64, busy_mask: u32) -> u8 terminates? {
         transition i < 16 && i < callee_pool_len(arch) {
             true -> step_scs(arch, i, busy_mask),
             _ -> REG_NONE
         }
     }
     machine step_scs(arch: u8, i: u64, busy_mask: u32) -> u8
-    requires i < 16 {
+    requires i < 16 terminates? {
         let r: u8 = callee_pool_reg(arch, i);
         transition r != REG_NONE && (busy_mask & bit_u32(r)) == 0 {
             true -> r,
             _ -> scan_cs(arch, i + 1, busy_mask)
         }
     }
-    machine record_cs(arch: u8, r: u8, plan: @mutable RegAllocPlan) {
+    machine record_cs(arch: u8, r: u8, plan: @mutable RegAllocPlan) terminates? {
         let b: u32 = bit_u32(r);
         let is_cs: bool = is_callee_saved(arch, r);
         let is_new: bool = is_cs && (plan.callee_saved_mask & b) == 0;
@@ -1520,7 +1520,7 @@ public machine plan_regalloc(
     }
 
     // --- Pass 7: Linear-Scan Register Allocation for `Val`s ---
-    machine linear_scan_vals(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) {
+    machine linear_scan_vals(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, arch: u8, plan: @mutable RegAllocPlan) terminates? {
         let mutable active_gpr: [u16; 24];
         let mutable active_gpr_cnt: u64 = 0;
         let mutable active_fp: [u16; 8];
@@ -1529,14 +1529,14 @@ public machine plan_regalloc(
         let place_fp_mask: u32 = build_place_mask(ir, plan, true, 1, 0);
         walk_v(prog, ir, arch, 1, place_gpr_mask, place_fp_mask, @mutable active_gpr, @mutable active_gpr_cnt, @mutable active_fp, @mutable active_fp_cnt, plan);
     }
-    machine build_place_mask(ir: @|fir|::FlatIR, plan: @RegAllocPlan, want_fp: bool, pid: u64, acc: u32) -> u32 {
+    machine build_place_mask(ir: @|fir|::FlatIR, plan: @RegAllocPlan, want_fp: bool, pid: u64, acc: u32) -> u32 terminates? {
         transition pid <= ir.place_count && pid < 128 {
             true -> step_pm(ir, plan, want_fp, pid, acc),
             _ -> acc
         }
     }
     machine step_pm(ir: @|fir|::FlatIR, plan: @RegAllocPlan, want_fp: bool, pid: u64, acc: u32) -> u32
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         let r: u8 = plan.place_reg[pid];
         let is_fp: bool = (plan.place_flags[pid] & PF_FLOAT) != 0;
         let next: u32 = match r != REG_NONE && is_fp == want_fp { true -> (acc | bit_u32(r)), _ -> acc };
@@ -1554,7 +1554,7 @@ public machine plan_regalloc(
         af: @mutable [u16; 8],
         af_c: @mutable u64,
         plan: @mutable RegAllocPlan
-    ) {
+    ) terminates? {
         transition v <= ir.val_count && v < 512 {
             true -> step_v(prog, ir, arch, v, pg_mask, pf_mask, ag, ag_c, af, af_c, plan),
             _ -> {}
@@ -1573,7 +1573,7 @@ public machine plan_regalloc(
         af_c: @mutable u64,
         plan: @mutable RegAllocPlan
     )
-    requires v < 512 {
+    requires v < 512 terminates? {
         let _ok: bool = match is_reg_eligible_val(prog, ir, plan, v) {
             true -> alloc_one_val(ir, arch, v, pg_mask, pf_mask, ag, ag_c, af, af_c, plan),
             _ -> chk_unalloc_spill(v, plan)
@@ -1581,7 +1581,7 @@ public machine plan_regalloc(
         transition { _ -> walk_v(prog, ir, arch, v + 1, pg_mask, pf_mask, ag, ag_c, af, af_c, plan) }
     }
     machine chk_unalloc_spill(v: u64, plan: @mutable RegAllocPlan) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         let f: u8 = plan.val_flags[v];
         let needs_slot: bool = plan.val_def[v] > 0 && (f & (VF_FUSED_CMP | VF_FOLDED_ALL)) == 0;
         plan.has_spilled_val = match needs_slot { true -> 1, _ -> plan.has_spilled_val };
@@ -1599,7 +1599,7 @@ public machine plan_regalloc(
         af_c: @mutable u64,
         plan: @mutable RegAllocPlan
     ) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         let start: u16 = plan.val_def[v];
         let end_i: u16 = plan.val_last_use[v];
         let is_fp: bool = (plan.val_flags[v] & VF_FLOAT) != 0;
@@ -1612,14 +1612,14 @@ public machine plan_regalloc(
             _ -> alloc_gpr_val(arch, v, start, end_i, xcall, pg_mask, ag, ag_c, plan)
         }
     }
-    machine try_coalesce_read(ir: @|fir|::FlatIR, arch: u8, def_i: u64, is_fp: bool, xcall: bool, plan: @RegAllocPlan) -> u8 {
+    machine try_coalesce_read(ir: @|fir|::FlatIR, arch: u8, def_i: u64, is_fp: bool, xcall: bool, plan: @RegAllocPlan) -> u8 terminates? {
         transition def_i > 0 && def_i < 512 {
             true -> chk_cr(ir, arch, def_i, is_fp, xcall, plan),
             _ -> REG_NONE
         }
     }
     machine chk_cr(ir: @|fir|::FlatIR, arch: u8, def_i: u64, is_fp: bool, xcall: bool, plan: @RegAllocPlan) -> u8
-    requires def_i < 512 {
+    requires def_i < 512 terminates? {
         let ins: |fir|::Inst = ir.insts[def_i];
         transition ins.op == |fir|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
             true -> chk_cr_p(arch, ins.arg0, is_fp, xcall, plan),
@@ -1627,7 +1627,7 @@ public machine plan_regalloc(
         }
     }
     machine chk_cr_p(arch: u8, pid: u64, is_fp: bool, xcall: bool, plan: @RegAllocPlan) -> u8
-    requires pid < 128 {
+    requires pid < 128 terminates? {
         let pr: u8 = plan.place_reg[pid];
         let pf: u8 = plan.place_flags[pid];
         let p_is_fp: bool = (pf & PF_FLOAT) != 0;
@@ -1638,24 +1638,24 @@ public machine plan_regalloc(
         transition ok { true -> pr, _ -> REG_NONE }
     }
     machine assign_coalesced(v: u64, r: u8, plan: @mutable RegAllocPlan) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         plan.val_reg[v] = r;
         true
     }
 
     // Expire active GPRs whose `val_last_use <= start` and return busy mask.
-    machine expire_gpr(start: u16, ag: @mutable [u16; 24], ag_c: @mutable u64, plan: @RegAllocPlan) -> u32 {
+    machine expire_gpr(start: u16, ag: @mutable [u16; 24], ag_c: @mutable u64, plan: @RegAllocPlan) -> u32 terminates? {
         walk_eg(start, 0, 0, 0, ag, ag_c, plan)
     }
     machine walk_eg(start: u16, i: u64, w: u64, mask: u32, ag: @mutable [u16; 24], ag_c: @mutable u64, plan: @RegAllocPlan) -> u32
-    requires w <= 24 {
+    requires w <= 24 terminates? {
         transition i < $ag_c && i < 24 && w < 24 {
             true -> step_eg(start, i, w, mask, ag, ag_c, plan),
             _ -> done_eg(w, mask, ag_c)
         }
     }
     machine step_eg(start: u16, i: u64, w: u64, mask: u32, ag: @mutable [u16; 24], ag_c: @mutable u64, plan: @RegAllocPlan) -> u32
-    requires i < 24, w < 24 {
+    requires i < 24, w < 24 terminates? {
         let av: u64 = ag[i] as u64;
         let live: bool = av > 0 && av < 512 && plan.val_reg[av] != REG_NONE && plan.val_last_use[av] > start;
         transition live {
@@ -1664,12 +1664,12 @@ public machine plan_regalloc(
         }
     }
     machine keep_eg(start: u16, i: u64, w: u64, mask: u32, av: u64, ag: @mutable [u16; 24], ag_c: @mutable u64, plan: @RegAllocPlan) -> u32
-    requires i < 24, w < 24, av < 512 {
+    requires i < 24, w < 24, av < 512 terminates? {
         ag[w] = av as u16;
         let nm: u32 = mask | bit_u32(plan.val_reg[av]);
         transition { _ -> walk_eg(start, i + 1, w + 1, nm, ag, ag_c, plan) }
     }
-    machine done_eg(w: u64, mask: u32, ag_c: @mutable u64) -> u32 {
+    machine done_eg(w: u64, mask: u32, ag_c: @mutable u64) -> u32 terminates? {
         $ag_c = w;
         mask
     }
@@ -1685,7 +1685,7 @@ public machine plan_regalloc(
         ag_c: @mutable u64,
         plan: @mutable RegAllocPlan
     ) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         let active_m: u32 = expire_gpr(start, ag, ag_c, plan);
         let busy: u32 = active_m | pg_mask | plan.clobber_mask;
         let r: u8 = pick_free_gpr(arch, xcall, busy);
@@ -1695,7 +1695,7 @@ public machine plan_regalloc(
         }
     }
     machine assign_gpr_v(arch: u8, v: u64, r: u8, ag: @mutable [u16; 24], ag_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         plan.val_reg[v] = r;
         record_cs(arch, r, plan);
         let c: u64 = $ag_c;
@@ -1705,27 +1705,27 @@ public machine plan_regalloc(
         }
     }
     machine push_ag(c: u64, v: u16, ag: @mutable [u16; 24], ag_c: @mutable u64) -> bool
-    requires c < 24 {
+    requires c < 24 terminates? {
         ag[c] = v;
         $ag_c = c + 1;
         true
     }
     machine spill_furthest_gpr(arch: u8, v: u64, end_i: u16, xcall: bool, ag: @mutable [u16; 24], ag_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         let best_i: u64 = find_furthest_gpr(arch, xcall, 0, 24, end_i, ag, $ag_c, plan);
         transition best_i < 24 {
             true -> steal_gpr(v, best_i, ag, plan),
             _ -> mark_val_spill(plan)
         }
     }
-    machine find_furthest_gpr(arch: u8, xcall: bool, i: u64, best_i: u64, best_end: u16, ag: @[u16; 24], cnt: u64, plan: @RegAllocPlan) -> u64 {
+    machine find_furthest_gpr(arch: u8, xcall: bool, i: u64, best_i: u64, best_end: u16, ag: @[u16; 24], cnt: u64, plan: @RegAllocPlan) -> u64 terminates? {
         transition i < cnt && i < 24 {
             true -> step_fg(arch, xcall, i, best_i, best_end, ag, cnt, plan),
             _ -> best_i
         }
     }
     machine step_fg(arch: u8, xcall: bool, i: u64, best_i: u64, best_end: u16, ag: @[u16; 24], cnt: u64, plan: @RegAllocPlan) -> u64
-    requires i < 24 {
+    requires i < 24 terminates? {
         let av: u64 = ag[i] as u64;
         let ok: bool = av > 0 && av < 512 && plan.val_reg[av] != REG_NONE
             && (!xcall || is_callee_saved(arch, plan.val_reg[av]))
@@ -1735,7 +1735,7 @@ public machine plan_regalloc(
         transition { _ -> find_furthest_gpr(arch, xcall, i + 1, nb, ne, ag, cnt, plan) }
     }
     machine steal_gpr(v: u64, best_i: u64, ag: @mutable [u16; 24], plan: @mutable RegAllocPlan) -> bool
-    requires v < 512, best_i < 24 {
+    requires v < 512, best_i < 24 terminates? {
         let victim: u64 = ag[best_i] as u64;
         transition victim > 0 && victim < 512 {
             true -> do_steal(v, victim, best_i, ag, plan),
@@ -1743,7 +1743,7 @@ public machine plan_regalloc(
         }
     }
     machine do_steal(v: u64, victim: u64, best_i: u64, ag: @mutable [u16; 24], plan: @mutable RegAllocPlan) -> bool
-    requires v < 512, victim < 512, best_i < 24 {
+    requires v < 512, victim < 512, best_i < 24 terminates? {
         let r: u8 = plan.val_reg[victim];
         plan.val_reg[victim] = REG_NONE;
         plan.val_reg[v] = r;
@@ -1751,24 +1751,24 @@ public machine plan_regalloc(
         plan.has_spilled_val = 1;
         true
     }
-    machine mark_val_spill(plan: @mutable RegAllocPlan) -> bool {
+    machine mark_val_spill(plan: @mutable RegAllocPlan) -> bool terminates? {
         plan.has_spilled_val = 1;
         true
     }
 
     // Expire active FP regs and allocate one FP Val
-    machine expire_fp(start: u16, af: @mutable [u16; 8], af_c: @mutable u64, plan: @RegAllocPlan) -> u32 {
+    machine expire_fp(start: u16, af: @mutable [u16; 8], af_c: @mutable u64, plan: @RegAllocPlan) -> u32 terminates? {
         walk_ef(start, 0, 0, 0, af, af_c, plan)
     }
     machine walk_ef(start: u16, i: u64, w: u64, mask: u32, af: @mutable [u16; 8], af_c: @mutable u64, plan: @RegAllocPlan) -> u32
-    requires w <= 8 {
+    requires w <= 8 terminates? {
         transition i < $af_c && i < 8 && w < 8 {
             true -> step_ef(start, i, w, mask, af, af_c, plan),
             _ -> done_ef(w, mask, af_c)
         }
     }
     machine step_ef(start: u16, i: u64, w: u64, mask: u32, af: @mutable [u16; 8], af_c: @mutable u64, plan: @RegAllocPlan) -> u32
-    requires i < 8, w < 8 {
+    requires i < 8, w < 8 terminates? {
         let av: u64 = af[i] as u64;
         let live: bool = av > 0 && av < 512 && plan.val_reg[av] != REG_NONE && plan.val_last_use[av] > start;
         transition live {
@@ -1777,12 +1777,12 @@ public machine plan_regalloc(
         }
     }
     machine keep_ef(start: u16, i: u64, w: u64, mask: u32, av: u64, af: @mutable [u16; 8], af_c: @mutable u64, plan: @RegAllocPlan) -> u32
-    requires i < 8, w < 8, av < 512 {
+    requires i < 8, w < 8, av < 512 terminates? {
         af[w] = av as u16;
         let nm: u32 = mask | bit_u32(plan.val_reg[av]);
         transition { _ -> walk_ef(start, i + 1, w + 1, nm, af, af_c, plan) }
     }
-    machine done_ef(w: u64, mask: u32, af_c: @mutable u64) -> u32 {
+    machine done_ef(w: u64, mask: u32, af_c: @mutable u64) -> u32 terminates? {
         $af_c = w;
         mask
     }
@@ -1797,7 +1797,7 @@ public machine plan_regalloc(
         af_c: @mutable u64,
         plan: @mutable RegAllocPlan
     ) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         let _e: u16 = end_i;
         transition xcall || (plan.clobber_mask & 2147483648u32) != 0 {
             true -> mark_val_spill(plan),
@@ -1805,7 +1805,7 @@ public machine plan_regalloc(
         }
     }
     machine try_alloc_fp(arch: u8, v: u64, start: u16, pf_mask: u32, af: @mutable [u16; 8], af_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         let busy: u32 = expire_fp(start, af, af_c, plan) | pf_mask;
         let r: u8 = scan_fp(arch, 0, busy);
         transition r != REG_NONE {
@@ -1813,21 +1813,21 @@ public machine plan_regalloc(
             _ -> mark_val_spill(plan)
         }
     }
-    machine scan_fp(arch: u8, i: u64, busy: u32) -> u8 {
+    machine scan_fp(arch: u8, i: u64, busy: u32) -> u8 terminates? {
         transition i < fp_pool_len(arch) && i < 8 {
             true -> chk_sf(arch, i, busy),
             _ -> REG_NONE
         }
     }
     machine chk_sf(arch: u8, i: u64, busy: u32) -> u8
-    requires i < 8 {
+    requires i < 8 terminates? {
         transition (busy & bit_u32(i as u8)) == 0 {
             true -> (i as u8),
             _ -> scan_fp(arch, i + 1, busy)
         }
     }
     machine assign_fp_v(v: u64, r: u8, af: @mutable [u16; 8], af_c: @mutable u64, plan: @mutable RegAllocPlan) -> bool
-    requires v < 512 {
+    requires v < 512 terminates? {
         plan.val_reg[v] = r;
         let c: u64 = $af_c;
         transition c < 8 {
@@ -1836,14 +1836,14 @@ public machine plan_regalloc(
         }
     }
     machine push_af(c: u64, v: u16, af: @mutable [u16; 8], af_c: @mutable u64) -> bool
-    requires c < 8 {
+    requires c < 8 terminates? {
         af[c] = v;
         $af_c = c + 1;
         true
     }
 
     // --- Pass 8: Frameless Leaf Decision ---
-    machine finalize_frameless(ir: @|fir|::FlatIR, self_sret: bool, plan: @mutable RegAllocPlan) {
+    machine finalize_frameless(ir: @|fir|::FlatIR, self_sret: bool, plan: @mutable RegAllocPlan) terminates? {
         let _bc: u64 = ir.block_count;
         let ok: bool = plan.has_call == 0
             && plan.has_stack_place == 0

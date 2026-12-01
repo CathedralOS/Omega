@@ -82,7 +82,7 @@ public data LineCursor [copy] {
 
 // --- Table Reset & Recording ---
 
-public machine reset_unwind_table(ut: @mutable UnwindTable) {
+public machine reset_unwind_table(ut: @mutable UnwindTable) terminates? {
     let n: u64 = ut.count;
     let was_dirty: bool = ut.dirty != 0;
     ut.dirty = 0;
@@ -93,14 +93,14 @@ public machine reset_unwind_table(ut: @mutable UnwindTable) {
         _ -> {}
     };
 
-    machine zero_rows(ut: @mutable UnwindTable, i: u64, lim: u64) {
+    machine zero_rows(ut: @mutable UnwindTable, i: u64, lim: u64) terminates? {
         transition i < lim && i < 512 {
             true -> step_z(ut, i, lim),
             _ -> {}
         }
     }
     machine step_z(ut: @mutable UnwindTable, i: u64, lim: u64)
-    requires i < 512 {
+    requires i < 512 terminates? {
         ut.decl_id[i] = 0;
         ut.code_start[i] = 0;
         ut.code_len[i] = 0;
@@ -113,7 +113,7 @@ public machine reset_unwind_table(ut: @mutable UnwindTable) {
     }
 }
 
-public machine reset_line_map(lm: @mutable LineMapTable) {
+public machine reset_line_map(lm: @mutable LineMapTable) terminates? {
     let n: u64 = lm.count;
     let was_dirty: bool = lm.dirty != 0;
     lm.dirty = 0;
@@ -124,14 +124,14 @@ public machine reset_line_map(lm: @mutable LineMapTable) {
         _ -> {}
     };
 
-    machine zero_rows(lm: @mutable LineMapTable, i: u64, lim: u64) {
+    machine zero_rows(lm: @mutable LineMapTable, i: u64, lim: u64) terminates? {
         transition i < lim && i < 2048 {
             true -> step_z(lm, i, lim),
             _ -> {}
         }
     }
     machine step_z(lm: @mutable LineMapTable, i: u64, lim: u64)
-    requires i < 2048 {
+    requires i < 2048 terminates? {
         lm.code_offset[i] = 0;
         lm.line[i] = 0;
         lm.col[i] = 0;
@@ -150,7 +150,7 @@ public machine record_unwind_fn(
     saved_gpr_mask: u32,
     frame_reg: u8,
     is_leaf: u8
-) -> bool {
+) -> bool terminates? {
     let idx: u64 = ut.count;
     transition idx < 512 && code_len > 0 {
         true -> write_u(ut, idx, decl_id, code_start, code_len, prologue_size, stack_alloc_bytes, saved_gpr_mask, frame_reg, is_leaf),
@@ -168,7 +168,7 @@ public machine record_unwind_fn(
         frame_reg: u8,
         is_leaf: u8
     ) -> bool
-    requires idx < 512 {
+    requires idx < 512 terminates? {
         ut.dirty = 1;
         ut.decl_id[idx] = decl_id;
         ut.code_start[idx] = code_start;
@@ -182,18 +182,18 @@ public machine record_unwind_fn(
         ut.ok = true;
         true
     }
-    machine fail_u(ut: @mutable UnwindTable) -> bool {
+    machine fail_u(ut: @mutable UnwindTable) -> bool terminates? {
         ut.ok = false;
         false
     }
 }
 
-public machine line_cursor_init() -> LineCursor {
+public machine line_cursor_init() -> LineCursor terminates? {
     LineCursor { pos: 0, line: 1, col: 1 }
 }
 
 // Advance `cur` incrementally to `target_pos` (clamped to `src.length`). Handles LF and CRLF.
-public machine line_cursor_advance(src: @[u8], cur: LineCursor, target_pos: u64) -> LineCursor {
+public machine line_cursor_advance(src: @[u8], cur: LineCursor, target_pos: u64) -> LineCursor terminates? {
     let tgt: u64 = match target_pos <= src.length { true -> target_pos, _ -> src.length };
     let start: LineCursor = match tgt < cur.pos {
         true -> LineCursor { pos: 0, line: 1, col: 1 },
@@ -202,14 +202,14 @@ public machine line_cursor_advance(src: @[u8], cur: LineCursor, target_pos: u64)
     walk(src, start.pos, start.line, start.col, tgt)
 
     machine walk(src: @[u8], p: u64, ln: u32, cl: u16, tgt: u64) -> LineCursor
-    requires tgt <= src.length {
+    requires tgt <= src.length terminates? {
         transition p < tgt {
             true -> step(src, p, ln, cl, tgt),
             _ -> LineCursor { pos: p, line: ln, col: cl }
         }
     }
     machine step(src: @[u8], p: u64, ln: u32, cl: u16, tgt: u64) -> LineCursor
-    requires tgt <= src.length, p < tgt {
+    requires tgt <= src.length, p < tgt terminates? {
         let b: u8 = src[p];
         let next_ln: u32 = match ln < 4294967295 { true -> ln + 1, _ -> ln };
         let next_cl: u16 = match cl < 65535 { true -> cl + 1, _ -> cl };
@@ -230,7 +230,7 @@ public machine record_line_entry(
     line: u32,
     col: u16,
     file_id: u16
-) -> bool {
+) -> bool terminates? {
     let n: u64 = lm.count;
     transition {
         line == 0 -> fail_l(lm),
@@ -239,7 +239,7 @@ public machine record_line_entry(
         _ -> fail_l(lm)
     }
     machine check_prev(lm: @mutable LineMapTable, prev: u64, code_offset: u32, line: u32, col: u16, file_id: u16) -> bool
-    requires prev < 2048 {
+    requires prev < 2048 terminates? {
         let po: u32 = lm.code_offset[prev];
         let same_loc: bool = lm.line[prev] == line && lm.col[prev] == col && lm.file_id[prev] == file_id;
         transition {
@@ -251,14 +251,14 @@ public machine record_line_entry(
         }
     }
     machine update_same(lm: @mutable LineMapTable, idx: u64, line: u32, col: u16, file_id: u16) -> bool
-    requires idx < 2048 {
+    requires idx < 2048 terminates? {
         lm.line[idx] = line;
         lm.col[idx] = col;
         lm.file_id[idx] = file_id;
         true
     }
     machine write_l(lm: @mutable LineMapTable, idx: u64, code_offset: u32, line: u32, col: u16, file_id: u16) -> bool
-    requires idx < 2048 {
+    requires idx < 2048 terminates? {
         lm.dirty = 1;
         lm.code_offset[idx] = code_offset;
         lm.line[idx] = line;
@@ -268,7 +268,7 @@ public machine record_line_entry(
         lm.ok = true;
         true
     }
-    machine fail_l(lm: @mutable LineMapTable) -> bool {
+    machine fail_l(lm: @mutable LineMapTable) -> bool terminates? {
         lm.ok = false;
         false
     }
@@ -276,38 +276,38 @@ public machine record_line_entry(
 
 // --- Slice Writers (Bounds-Checked Little-Endian & LEB128) ---
 
-machine s_put_u8(buf: @mutable [u8], pos: u64, cap: u64, v: u8) -> u64 {
+machine s_put_u8(buf: @mutable [u8], pos: u64, cap: u64, v: u8) -> u64 terminates? {
     transition pos < 1000000 && pos < cap && pos < buf.length {
         true -> wr(buf, pos, v),
         _ -> 0
     }
     machine wr(buf: @mutable [u8], pos: u64, v: u8) -> u64
-    requires pos < 1000000, pos < buf.length {
+    requires pos < 1000000, pos < buf.length terminates? {
         buf[pos] = v;
         pos + 1
     }
 }
 
-machine s_put_u16(buf: @mutable [u8], pos: u64, cap: u64, v: u16) -> u64 {
+machine s_put_u16(buf: @mutable [u8], pos: u64, cap: u64, v: u16) -> u64 terminates? {
     transition pos < 1000000 && pos + 2 <= cap && pos + 2 <= buf.length {
         true -> wr(buf, pos, v),
         _ -> 0
     }
     machine wr(buf: @mutable [u8], pos: u64, v: u16) -> u64
-    requires pos < 1000000, pos + 2 <= buf.length {
+    requires pos < 1000000, pos + 2 <= buf.length terminates? {
         buf[pos]     = (v & 255) as u8;
         buf[pos + 1] = ((v >> 8) & 255) as u8;
         pos + 2
     }
 }
 
-machine s_put_u32(buf: @mutable [u8], pos: u64, cap: u64, v: u32) -> u64 {
+machine s_put_u32(buf: @mutable [u8], pos: u64, cap: u64, v: u32) -> u64 terminates? {
     transition pos < 1000000 && pos + 4 <= cap && pos + 4 <= buf.length {
         true -> wr(buf, pos, v),
         _ -> 0
     }
     machine wr(buf: @mutable [u8], pos: u64, v: u32) -> u64
-    requires pos < 1000000, pos + 4 <= buf.length {
+    requires pos < 1000000, pos + 4 <= buf.length terminates? {
         buf[pos]     = (v & 255) as u8;
         buf[pos + 1] = ((v >> 8) & 255) as u8;
         buf[pos + 2] = ((v >> 16) & 255) as u8;
@@ -316,7 +316,7 @@ machine s_put_u32(buf: @mutable [u8], pos: u64, cap: u64, v: u32) -> u64 {
     }
 }
 
-machine s_put_u64(buf: @mutable [u8], pos: u64, cap: u64, v: u64) -> u64 {
+machine s_put_u64(buf: @mutable [u8], pos: u64, cap: u64, v: u64) -> u64 terminates? {
     let p1: u64 = s_put_u32(buf, pos, cap, (v & 4294967295) as u32);
     transition p1 > 0 {
         true -> s_put_u32(buf, p1, cap, ((v >> 32) & 4294967295) as u32),
@@ -324,16 +324,16 @@ machine s_put_u64(buf: @mutable [u8], pos: u64, cap: u64, v: u64) -> u64 {
     }
 }
 
-machine s_put_uleb128(buf: @mutable [u8], pos: u64, cap: u64, val: u64) -> u64 {
+machine s_put_uleb128(buf: @mutable [u8], pos: u64, cap: u64, val: u64) -> u64 terminates? {
     walk(buf, pos, cap, val, 0)
-    machine walk(buf: @mutable [u8], pos: u64, cap: u64, v: u64, iters: u64) -> u64 {
+    machine walk(buf: @mutable [u8], pos: u64, cap: u64, v: u64, iters: u64) -> u64 terminates? {
         transition iters < 10 && pos < 1000000 && pos < cap && pos < buf.length {
             true -> step(buf, pos, cap, v, iters),
             _ -> 0
         }
     }
     machine step(buf: @mutable [u8], pos: u64, cap: u64, v: u64, iters: u64) -> u64
-    requires iters < 10, pos < 1000000, pos < buf.length {
+    requires iters < 10, pos < 1000000, pos < buf.length terminates? {
         let low: u8 = (v & 127) as u8;
         let rem: u64 = v >> 7;
         buf[pos] = match rem != 0 { true -> (low | 128), _ -> low };
@@ -344,25 +344,25 @@ machine s_put_uleb128(buf: @mutable [u8], pos: u64, cap: u64, val: u64) -> u64 {
     }
 }
 
-machine sleb_done(neg: bool, rem: u64, sign_bit: bool) -> bool {
+machine sleb_done(neg: bool, rem: u64, sign_bit: bool) -> bool terminates? {
     (!neg && rem == 0 && !sign_bit) || (neg && rem == 18446744073709551615u64 && sign_bit)
 }
 
 // Signed LEB128 for signed delta represented as (neg: bool, mag: u64).
-machine s_put_sleb128(buf: @mutable [u8], pos: u64, cap: u64, neg: bool, mag: u64) -> u64 {
+machine s_put_sleb128(buf: @mutable [u8], pos: u64, cap: u64, neg: bool, mag: u64) -> u64 terminates? {
     let raw: u64 = match neg {
         true -> ((0u64 as +Wrapping) - (mag as +Wrapping)) as u64,
         _ -> mag
     };
     walk(buf, pos, cap, raw, neg, 0)
-    machine walk(buf: @mutable [u8], pos: u64, cap: u64, v: u64, neg: bool, iters: u64) -> u64 {
+    machine walk(buf: @mutable [u8], pos: u64, cap: u64, v: u64, neg: bool, iters: u64) -> u64 terminates? {
         transition iters < 10 && pos < 1000000 && pos < cap && pos < buf.length {
             true -> step(buf, pos, cap, v, neg, iters),
             _ -> 0
         }
     }
     machine step(buf: @mutable [u8], pos: u64, cap: u64, v: u64, neg: bool, iters: u64) -> u64
-    requires iters < 10, pos < 1000000, pos < buf.length {
+    requires iters < 10, pos < 1000000, pos < buf.length terminates? {
         let low: u8 = (v & 127) as u8;
         let sign_bit: bool = (low & 64) != 0;
         let rem: u64 = match neg {
@@ -378,16 +378,16 @@ machine s_put_sleb128(buf: @mutable [u8], pos: u64, cap: u64, neg: bool, mag: u6
     }
 }
 
-machine s_copy_bytes(buf: @mutable [u8], pos: u64, cap: u64, src: @[u8]) -> u64 {
+machine s_copy_bytes(buf: @mutable [u8], pos: u64, cap: u64, src: @[u8]) -> u64 terminates? {
     walk(buf, pos, cap, src, 0)
-    machine walk(buf: @mutable [u8], pos: u64, cap: u64, src: @[u8], i: u64) -> u64 {
+    machine walk(buf: @mutable [u8], pos: u64, cap: u64, src: @[u8], i: u64) -> u64 terminates? {
         transition i < src.length {
             true -> step(buf, pos, cap, src, i),
             _ -> pos
         }
     }
     machine step(buf: @mutable [u8], pos: u64, cap: u64, src: @[u8], i: u64) -> u64
-    requires i < src.length {
+    requires i < src.length terminates? {
         let p1: u64 = s_put_u8(buf, pos, cap, src[i]);
         transition p1 > 0 {
             true -> walk(buf, p1, cap, src, i + 1),
@@ -397,18 +397,18 @@ machine s_copy_bytes(buf: @mutable [u8], pos: u64, cap: u64, src: @[u8]) -> u64 
 }
 
 machine s_pad_align(buf: @mutable [u8], pos: u64, cap: u64, align: u64) -> u64
-requires align == 4 || align == 8 {
+requires align == 4 || align == 8 terminates? {
     let rem: u64 = pos & (align - 1);
     let pad: u64 = match rem == 0 { true -> 0, _ -> (align - rem) };
     walk(buf, pos, cap, pad)
-    machine walk(buf: @mutable [u8], pos: u64, cap: u64, left: u64) -> u64 {
+    machine walk(buf: @mutable [u8], pos: u64, cap: u64, left: u64) -> u64 terminates? {
         transition left > 0 {
             true -> step(buf, pos, cap, left),
             _ -> pos
         }
     }
     machine step(buf: @mutable [u8], pos: u64, cap: u64, left: u64) -> u64
-    requires left > 0 {
+    requires left > 0 terminates? {
         let p1: u64 = s_put_u8(buf, pos, cap, 0);
         transition p1 > 0 {
             true -> walk(buf, p1, cap, left - 1),
@@ -428,12 +428,12 @@ public machine write_dwarf_eh_frame(
     dst: @mutable [u8],
     dst_off: u64,
     dst_cap: u64
-) -> u64 {
+) -> u64 terminates? {
     transition (arch == ARCH_DWARF_X64 || arch == ARCH_DWARF_A64) && dst_off <= dst_cap && dst_cap <= dst.length {
         true -> emit_cie(ut, arch, code_base_vaddr, eh_base_vaddr, dst, dst_off, dst_cap),
         _ -> 0
     }
-    machine emit_cie(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, cap: u64) -> u64 {
+    machine emit_cie(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, cap: u64) -> u64 terminates? {
         let code_align: u8 = match arch == ARCH_DWARF_X64 { true -> 1, _ -> 4 };
         let ret_reg: u8    = match arch == ARCH_DWARF_X64 { true -> 16, _ -> 30 };
         let sp_reg: u8     = match arch == ARCH_DWARF_X64 { true -> 7, _ -> 31 };
@@ -465,24 +465,24 @@ public machine write_dwarf_eh_frame(
             _ -> 0
         }
     }
-    machine write_rip_cfa(dst: @mutable [u8], pos: u64, cap: u64) -> u64 {
+    machine write_rip_cfa(dst: @mutable [u8], pos: u64, cap: u64) -> u64 terminates? {
         let p1: u64 = s_put_u8(dst, pos, cap, 144); // 0x80 | 16
         match p1 > 0 { true -> s_put_u8(dst, p1, cap, 1), _ -> 0 }
     }
     machine finish_cie(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, after_cie: u64, cap: u64) -> u64
-    requires after_cie >= base, after_cie - base > 4 {
+    requires after_cie >= base, after_cie - base > 4 terminates? {
         let cie_len: u32 = (((after_cie - base) - 4) & 4294967295) as u32;
         let _w: u64 = s_put_u32(dst, base, cap, cie_len);
         emit_fdes(ut, arch, code_v, eh_v, dst, base, after_cie, cap, 0)
     }
-    machine emit_fdes(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, pos: u64, cap: u64, i: u64) -> u64 {
+    machine emit_fdes(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, pos: u64, cap: u64, i: u64) -> u64 terminates? {
         transition i < ut.count && i < 512 {
             true -> step_fde(ut, arch, code_v, eh_v, dst, base, pos, cap, i),
             _ -> finish_term(dst, base, pos, cap)
         }
     }
     machine step_fde(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, fde_start: u64, cap: u64, i: u64) -> u64
-    requires i < 512 {
+    requires i < 512 terminates? {
         let fn_vaddr: u64 = ((code_v as +Wrapping) + ((ut.code_start[i] as u64) as +Wrapping)) as u64;
         let fn_len: u32 = ut.code_len[i];
         let prol: u16 = ut.prologue_size[i];
@@ -511,7 +511,7 @@ public machine write_dwarf_eh_frame(
             _ -> 0
         }
     }
-    machine write_frame_cfa(dst: @mutable [u8], pos: u64, cap: u64, arch: u8, prol: u16, alloc: u32) -> u64 {
+    machine write_frame_cfa(dst: @mutable [u8], pos: u64, cap: u64, arch: u8, prol: u16, alloc: u32) -> u64 terminates? {
         // DW_CFA_advance_loc1 (0x02) + delta + DW_CFA_def_cfa_offset (0x0E) + uleb(cfa_off)
         let step_adv: u8 = match arch == ARCH_DWARF_X64 {
             true -> match prol <= 255 { true -> prol as u8, _ -> 255 },
@@ -528,12 +528,12 @@ public machine write_dwarf_eh_frame(
         match p5 > 0 { true -> s_put_u8(dst, p5, cap, fp_dwarf), _ -> 0 }
     }
     machine patch_fde(ut: @UnwindTable, arch: u8, code_v: u64, eh_v: u64, dst: @mutable [u8], base: u64, fde_start: u64, fde_end: u64, cap: u64, i: u64) -> u64
-    requires fde_end >= fde_start, fde_end - fde_start > 4, i < 512 {
+    requires fde_end >= fde_start, fde_end - fde_start > 4, i < 512 terminates? {
         let fde_len: u32 = (((fde_end - fde_start) - 4) & 4294967295) as u32;
         let _w: u64 = s_put_u32(dst, fde_start, cap, fde_len);
         emit_fdes(ut, arch, code_v, eh_v, dst, base, fde_end, cap, i + 1)
     }
-    machine finish_term(dst: @mutable [u8], base: u64, pos: u64, cap: u64) -> u64 {
+    machine finish_term(dst: @mutable [u8], base: u64, pos: u64, cap: u64) -> u64 terminates? {
         let p1: u64 = s_put_u32(dst, pos, cap, 0); // Zero terminator FDE
         transition p1 > base {
             true -> (p1 - base),
@@ -551,12 +551,12 @@ public machine write_dwarf_debug_line(
     dst: @mutable [u8],
     dst_off: u64,
     dst_cap: u64
-) -> u64 {
+) -> u64 terminates? {
     transition dst_off <= dst_cap && dst_cap <= dst.length {
         true -> emit_hdr(lm, code_base_vaddr, src_name, dst, dst_off, dst_cap),
         _ -> 0
     }
-    machine emit_hdr(lm: @LineMapTable, code_v: u64, src_name: @[u8], dst: @mutable [u8], base: u64, cap: u64) -> u64 {
+    machine emit_hdr(lm: @LineMapTable, code_v: u64, src_name: @[u8], dst: @mutable [u8], base: u64, cap: u64) -> u64 terminates? {
         let p0: u64 = s_put_u32(dst, base, cap, 0);                                   // unit_length placeholder
         let p1: u64 = match p0 > 0 { true -> s_put_u16(dst, p0, cap, 4), _ -> 0 };    // version = 4
         let hdr_len_pos: u64 = p1;
@@ -583,7 +583,7 @@ public machine write_dwarf_debug_line(
         }
     }
     machine patch_hdr_and_prog(lm: @LineMapTable, code_v: u64, dst: @mutable [u8], base: u64, hdr_len_pos: u64, hdr_body_start: u64, pos: u64, cap: u64) -> u64
-    requires pos > hdr_body_start {
+    requires pos > hdr_body_start terminates? {
         let _wh: u64 = s_put_u32(dst, hdr_len_pos, cap, ((pos - hdr_body_start) & 4294967295) as u32);
         // Extended opcode DW_LNE_set_address (0x00, 0x09, 0x02, u64(code_v)):
         let p0: u64 = s_put_u8(dst, pos, cap, 0);
@@ -595,14 +595,14 @@ public machine write_dwarf_debug_line(
             _ -> 0
         }
     }
-    machine walk_rows(lm: @LineMapTable, dst: @mutable [u8], base: u64, pos: u64, cap: u64, i: u64, cur_pc: u32, cur_line: u32) -> u64 {
+    machine walk_rows(lm: @LineMapTable, dst: @mutable [u8], base: u64, pos: u64, cap: u64, i: u64, cur_pc: u32, cur_line: u32) -> u64 terminates? {
         transition i < lm.count && i < 2048 {
             true -> step_row(lm, dst, base, pos, cap, i, cur_pc, cur_line),
             _ -> finish_prog(dst, base, pos, cap)
         }
     }
     machine step_row(lm: @LineMapTable, dst: @mutable [u8], base: u64, pos: u64, cap: u64, i: u64, cur_pc: u32, cur_line: u32) -> u64
-    requires i < 2048 {
+    requires i < 2048 terminates? {
         let row_pc: u32 = lm.code_offset[i];
         let row_ln: u32 = lm.line[i];
         let row_cl: u16 = lm.col[i];
@@ -624,22 +624,22 @@ public machine write_dwarf_debug_line(
             _ -> 0
         }
     }
-    machine emit_adv_pc(dst: @mutable [u8], pos: u64, cap: u64, d_pc: u64) -> u64 {
+    machine emit_adv_pc(dst: @mutable [u8], pos: u64, cap: u64, d_pc: u64) -> u64 terminates? {
         let p0: u64 = s_put_u8(dst, pos, cap, 2); // DW_LNS_advance_pc
         match p0 > 0 { true -> s_put_uleb128(dst, p0, cap, d_pc), _ -> 0 }
     }
-    machine emit_adv_line(dst: @mutable [u8], pos: u64, cap: u64, row_ln: u32, cur_line: u32) -> u64 {
+    machine emit_adv_line(dst: @mutable [u8], pos: u64, cap: u64, row_ln: u32, cur_line: u32) -> u64 terminates? {
         let p0: u64 = s_put_u8(dst, pos, cap, 3); // DW_LNS_advance_line
         let neg: bool = row_ln < cur_line;
         let mag: u64 = match neg { true -> (cur_line - row_ln) as u64, _ -> (row_ln - cur_line) as u64 };
         match p0 > 0 { true -> s_put_sleb128(dst, p0, cap, neg, mag), _ -> 0 }
     }
-    machine emit_set_col_copy(dst: @mutable [u8], pos: u64, cap: u64, col: u64) -> u64 {
+    machine emit_set_col_copy(dst: @mutable [u8], pos: u64, cap: u64, col: u64) -> u64 terminates? {
         let p0: u64 = s_put_u8(dst, pos, cap, 5); // DW_LNS_set_column
         let p1: u64 = match p0 > 0 { true -> s_put_uleb128(dst, p0, cap, col), _ -> 0 };
         match p1 > 0 { true -> s_put_u8(dst, p1, cap, 1), _ -> 0 } // DW_LNS_copy
     }
-    machine finish_prog(dst: @mutable [u8], base: u64, pos: u64, cap: u64) -> u64 {
+    machine finish_prog(dst: @mutable [u8], base: u64, pos: u64, cap: u64) -> u64 terminates? {
         // Extended opcode DW_LNE_end_sequence (0x00, 0x01, 0x01):
         let p0: u64 = s_put_u8(dst, pos, cap, 0);
         let p1: u64 = match p0 > 0 { true -> s_put_u8(dst, p0, cap, 1), _ -> 0 };
@@ -650,7 +650,7 @@ public machine write_dwarf_debug_line(
         }
     }
     machine patch_len(dst: @mutable [u8], base: u64, end_p: u64, cap: u64) -> u64
-    requires end_p >= base, end_p - base > 4 {
+    requires end_p >= base, end_p - base > 4 terminates? {
         let _w: u64 = s_put_u32(dst, base, cap, (((end_p - base) - 4) & 4294967295) as u32);
         end_p - base
     }
@@ -669,20 +669,20 @@ public machine write_pe64_x64_pdata_xdata(
     pdata_cap: u64,
     xdata_off: u64,
     xdata_cap: u64
-) -> u64 {
+) -> u64 terminates? {
     transition ut.count <= 512 && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length {
         true -> walk(ut, code_rva_base, xdata_rva_base, dst, pdata_off, pdata_cap, xdata_off, xdata_off, xdata_cap, 0),
         _ -> 0
     }
     machine walk(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
-    requires ut.count <= 512 {
+    requires ut.count <= 512 terminates? {
         transition i < ut.count && i < 512 {
             true -> step(ut, crva, xrva, dst, p_pos, p_cap, x_base, x_pos, x_cap, i),
             _ -> (ut.count * 12)
         }
     }
     machine step(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
-    requires ut.count <= 512, i < 512 {
+    requires ut.count <= 512, i < 512 terminates? {
         let begin_rva: u32 = ((crva as +Wrapping) + (ut.code_start[i] as +Wrapping)) as u32;
         let end_rva: u32   = ((begin_rva as +Wrapping) + (ut.code_len[i] as +Wrapping)) as u32;
         let x_delta: u32   = match x_pos >= x_base { true -> ((x_pos - x_base) & 4294967295) as u32, _ -> 0 };
@@ -701,21 +701,21 @@ public machine write_pe64_x64_pdata_xdata(
         }
     }
     // Emit UNWIND_INFO v1 with descending CodeOffset opcodes, padded to 4-byte alignment.
-    machine emit_unwind_info(dst: @mutable [u8], pos: u64, cap: u64, prol: u16, alloc: u32, freg: u8, leaf: u8) -> u64 {
+    machine emit_unwind_info(dst: @mutable [u8], pos: u64, cap: u64, prol: u16, alloc: u32, freg: u8, leaf: u8) -> u64 terminates? {
         let prol_u8: u8 = match prol <= 255 { true -> prol as u8, _ -> 255 };
         transition leaf != 0 || prol == 0 {
             true -> emit_leaf_ui(dst, pos, cap),
             _ -> emit_framed_ui(dst, pos, cap, prol_u8, alloc, freg)
         }
     }
-    machine emit_leaf_ui(dst: @mutable [u8], pos: u64, cap: u64) -> u64 {
+    machine emit_leaf_ui(dst: @mutable [u8], pos: u64, cap: u64) -> u64 terminates? {
         // Version=1 (Flags=0), SizeOfProlog=0, CountOfCodes=0, FrameRegister=0
         let p1: u64 = s_put_u8(dst, pos, cap, 1);
         let p2: u64 = match p1 > 0 { true -> s_put_u8(dst, p1, cap, 0), _ -> 0 };
         let p3: u64 = match p2 > 0 { true -> s_put_u8(dst, p2, cap, 0), _ -> 0 };
         match p3 > 0 { true -> s_put_u8(dst, p3, cap, 0), _ -> 0 }
     }
-    machine emit_framed_ui(dst: @mutable [u8], pos: u64, cap: u64, prol: u8, alloc: u32, freg: u8) -> u64 {
+    machine emit_framed_ui(dst: @mutable [u8], pos: u64, cap: u64, prol: u8, alloc: u32, freg: u8) -> u64 terminates? {
         // Opcodes in descending CodeOffset order:
         //   1. UWOP_ALLOC_SMALL (op=2) if 8 <= alloc <= 128, or UWOP_ALLOC_LARGE (op=1, 2 slots) if alloc > 128
         //   2. UWOP_SET_FPREG (op=3, code_off = 4)
@@ -748,12 +748,12 @@ public machine write_pe64_x64_pdata_xdata(
         let p9: u64 = match p8 > 0 { true -> s_put_u8(dst, p8, cap, 80), _ -> 0 }; // (5 << 4) | 0 = 0x50
         match p9 > 0 { true -> s_pad_align(dst, p9, cap, 4), _ -> 0 }
     }
-    machine emit_alloc_small(dst: @mutable [u8], pos: u64, cap: u64, prol: u8, alloc: u32) -> u64 {
+    machine emit_alloc_small(dst: @mutable [u8], pos: u64, cap: u64, prol: u8, alloc: u32) -> u64 terminates? {
         let info: u8 = (((alloc - 8) >> 3) & 15) as u8;
         let p1: u64 = s_put_u8(dst, pos, cap, prol);
         match p1 > 0 { true -> s_put_u8(dst, p1, cap, (info << 4) | 2), _ -> 0 }
     }
-    machine emit_alloc_large(dst: @mutable [u8], pos: u64, cap: u64, prol: u8, alloc: u32) -> u64 {
+    machine emit_alloc_large(dst: @mutable [u8], pos: u64, cap: u64, prol: u8, alloc: u32) -> u64 terminates? {
         let scaled: u16 = ((alloc >> 3) & 65535) as u16;
         let p1: u64 = s_put_u8(dst, pos, cap, prol);
         let p2: u64 = match p1 > 0 { true -> s_put_u8(dst, p1, cap, 1), _ -> 0 }; // op=1, info=0 (scaled by 8)
@@ -774,20 +774,20 @@ public machine write_pe64_arm64_pdata_xdata(
     pdata_cap: u64,
     xdata_off: u64,
     xdata_cap: u64
-) -> u64 {
+) -> u64 terminates? {
     transition ut.count <= 512 && pdata_off <= pdata_cap && pdata_cap <= dst.length && xdata_off <= xdata_cap && xdata_cap <= dst.length {
         true -> walk(ut, code_rva_base, xdata_rva_base, dst, pdata_off, pdata_cap, xdata_off, xdata_off, xdata_cap, 0),
         _ -> 0
     }
     machine walk(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
-    requires ut.count <= 512 {
+    requires ut.count <= 512 terminates? {
         transition i < ut.count && i < 512 {
             true -> step(ut, crva, xrva, dst, p_pos, p_cap, x_base, x_pos, x_cap, i),
             _ -> (ut.count * 8)
         }
     }
     machine step(ut: @UnwindTable, crva: u32, xrva: u32, dst: @mutable [u8], p_pos: u64, p_cap: u64, x_base: u64, x_pos: u64, x_cap: u64, i: u64) -> u64
-    requires ut.count <= 512, i < 512 {
+    requires ut.count <= 512, i < 512 terminates? {
         let begin_rva: u32 = ((crva as +Wrapping) + (ut.code_start[i] as +Wrapping)) as u32;
         let x_delta: u32   = match x_pos >= x_base { true -> ((x_pos - x_base) & 4294967295) as u32, _ -> 0 };
         let ui_rva: u32    = ((xrva as +Wrapping) + (x_delta as +Wrapping)) as u32;
@@ -803,7 +803,7 @@ public machine write_pe64_arm64_pdata_xdata(
             _ -> 0
         }
     }
-    machine emit_a64_xdata(dst: @mutable [u8], pos: u64, cap: u64, code_len: u32, alloc: u32, leaf: u8) -> u64 {
+    machine emit_a64_xdata(dst: @mutable [u8], pos: u64, cap: u64, code_len: u32, alloc: u32, leaf: u8) -> u64 terminates? {
         // ARM64 .xdata header (32-bit LE):
         //   bits 0..17:  FunctionLength / 4
         //   bits 18..19: Vers = 0
@@ -819,20 +819,20 @@ public machine write_pe64_arm64_pdata_xdata(
             _ -> 0
         }
     }
-    machine emit_a64_codes(dst: @mutable [u8], pos: u64, cap: u64, alloc: u32, leaf: u8) -> u64 {
+    machine emit_a64_codes(dst: @mutable [u8], pos: u64, cap: u64, alloc: u32, leaf: u8) -> u64 terminates? {
         transition leaf != 0 {
             true -> emit_leaf_codes(dst, pos, cap),
             _ -> emit_frame_codes(dst, pos, cap, alloc)
         }
     }
-    machine emit_leaf_codes(dst: @mutable [u8], pos: u64, cap: u64) -> u64 {
+    machine emit_leaf_codes(dst: @mutable [u8], pos: u64, cap: u64) -> u64 terminates? {
         // end (0xE4), nop/end padding to 4 bytes
         let p1: u64 = s_put_u8(dst, pos, cap, 228);
         let p2: u64 = match p1 > 0 { true -> s_put_u8(dst, p1, cap, 228), _ -> 0 };
         let p3: u64 = match p2 > 0 { true -> s_put_u8(dst, p2, cap, 228), _ -> 0 };
         match p3 > 0 { true -> s_put_u8(dst, p3, cap, 228), _ -> 0 }
     }
-    machine emit_frame_codes(dst: @mutable [u8], pos: u64, cap: u64, alloc: u32) -> u64 {
+    machine emit_frame_codes(dst: @mutable [u8], pos: u64, cap: u64, alloc: u32) -> u64 terminates? {
         // Reverse order of prologue (`stp fp, lr, [sp, #-16]!`; `mov fp, sp`; `sub sp, sp, #alloc`):
         //   1. alloc_s (0x00..0x1F = alloc/16 when <= 496) or alloc_m (0xC0..0xC7 + u8 when > 496)
         //   2. set_fp (0xE1)
@@ -849,7 +849,7 @@ public machine write_pe64_arm64_pdata_xdata(
         let p4: u64 = match p3 > 0 { true -> s_put_u8(dst, p3, cap, 228), _ -> 0 }; // end (0xE4)
         match p4 > 0 { true -> s_pad_align(dst, p4, cap, 4), _ -> 0 }
     }
-    machine emit_alloc_m(dst: @mutable [u8], pos: u64, cap: u64, units16: u32) -> u64 {
+    machine emit_alloc_m(dst: @mutable [u8], pos: u64, cap: u64, units16: u32) -> u64 terminates? {
         let hi: u8 = (192 | (((units16 >> 8) & 7) as u8)); // 0xC0 | high3
         let lo: u8 = (units16 & 255) as u8;
         let p1: u64 = s_put_u8(dst, pos, cap, hi);
@@ -868,13 +868,13 @@ public machine write_pe_codeview_debug(
     dst: @mutable [u8],
     dir_off: u64,
     dir_cap: u64
-) -> u64 {
+) -> u64 terminates? {
     transition dir_off <= 1000000 && dir_off + 28 <= dir_cap && dir_cap <= dst.length {
         true -> emit_cv(lm, debug_rva, debug_file_off, pdb_name, dst, dir_off, dir_cap),
         _ -> 0
     }
     machine emit_cv(lm: @LineMapTable, drva: u32, dfoff: u32, pdb_name: @[u8], dst: @mutable [u8], base: u64, cap: u64) -> u64
-    requires base <= 1000000 {
+    requires base <= 1000000 terminates? {
         let payload_off: u64 = base + 28;
         // "RSDS" (0x53445352) + 16B deterministic GUID + Age=1 + pdb_name + NUL:
         let p0: u64 = s_put_u32(dst, payload_off, cap, 1396986706u32); // "RSDS"
@@ -902,14 +902,14 @@ public machine write_pe_codeview_debug(
             _ -> 0
         }
     }
-    machine write_cv_lines(lm: @LineMapTable, dst: @mutable [u8], pos: u64, cap: u64, i: u64, n: u64) -> u64 {
+    machine write_cv_lines(lm: @LineMapTable, dst: @mutable [u8], pos: u64, cap: u64, i: u64, n: u64) -> u64 terminates? {
         transition i < n && i < 2048 {
             true -> step_cl(lm, dst, pos, cap, i, n),
             _ -> pos
         }
     }
     machine step_cl(lm: @LineMapTable, dst: @mutable [u8], pos: u64, cap: u64, i: u64, n: u64) -> u64
-    requires i < 2048 {
+    requires i < 2048 terminates? {
         let p1: u64 = s_put_u32(dst, pos, cap, lm.code_offset[i]);
         let ln_flags: u32 = (lm.line[i] & 16777215) | 2147483648u32; // fStatement=1
         let p2: u64 = match p1 > 0 { true -> s_put_u32(dst, p1, cap, ln_flags), _ -> 0 };
@@ -918,7 +918,7 @@ public machine write_pe_codeview_debug(
             _ -> 0
         }
     }
-    machine write_dir(dst: @mutable [u8], base: u64, cap: u64, drva: u32, dfoff: u32, sz_data: u32, total_len: u64) -> u64 {
+    machine write_dir(dst: @mutable [u8], base: u64, cap: u64, drva: u32, dfoff: u32, sz_data: u32, total_len: u64) -> u64 terminates? {
         // 28-byte IMAGE_DEBUG_DIRECTORY:
         let _d0: u64 = s_put_u32(dst, base,      cap, 0);          // Characteristics
         let _d1: u64 = s_put_u32(dst, base + 4,  cap, 0);          // TimeDateStamp (deterministic 0)

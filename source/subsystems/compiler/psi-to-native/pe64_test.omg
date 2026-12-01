@@ -5,20 +5,25 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_source_to_psi}/index.omg as index;
 use {compiler_source_to_psi}/mono.omg as mono;
+use {compiler_source_to_psi}/lower.omg as lower;
 use {compiler_source_to_psi}/check.omg as chk;
 use emit.omg as emit;
+use emit_arm64.omg as a64;
 use pe64.omg as pe64;
 use elf64.omg as elf64;
+use macho64_arm64.omg as macho64;
+use elf64_arm64.omg as elf64_a64;
+use pe64_arm64.omg as pe64_a64;
 
-machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool {
+machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool terminates? {
     transition a.ok && b.ok && a.len == 66560 && b.len == 66560 && a.dirty_code_end == b.dirty_code_end && a.dirty_code_end <= 66048 {
         true -> cmp_both(a, b, a.dirty_code_end),
         _ -> false
     }
-    machine cmp_both(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, end_c: u64) -> bool {
+    machine cmp_both(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, end_c: u64) -> bool terminates? {
         walk(a, b, 0, end_c) && walk(a, b, 66048, 66560)
     }
-    machine walk(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64, end_i: u64) -> bool {
+    machine walk(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64, end_i: u64) -> bool terminates? {
         transition {
             i <= 66552 && i + 8 <= end_i -> step8(a, b, i, end_i),
             i < end_i && i < 66560 -> step(a, b, i, end_i),
@@ -26,7 +31,7 @@ machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool {
         }
     }
     machine step8(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64, end_i: u64) -> bool
-    requires i <= 66552 {
+    requires i <= 66552 terminates? {
         let eq: bool = a.bytes[i] == b.bytes[i] && a.bytes[i + 1] == b.bytes[i + 1]
             && a.bytes[i + 2] == b.bytes[i + 2] && a.bytes[i + 3] == b.bytes[i + 3]
             && a.bytes[i + 4] == b.bytes[i + 4] && a.bytes[i + 5] == b.bytes[i + 5]
@@ -37,7 +42,7 @@ machine images_equal(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image) -> bool {
         }
     }
     machine step(a: @|pe64|::Pe64Image, b: @|pe64|::Pe64Image, i: u64, end_i: u64) -> bool
-    requires i < 66560 {
+    requires i < 66560 terminates? {
         transition a.bytes[i] == b.bytes[i] {
             true -> walk(a, b, i + 1, end_i),
             _ -> false
@@ -53,7 +58,7 @@ machine test_pe64_multi_machine_and_determinism(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img1: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let mutable img2: |pe64|::Pe64Image;
     let src: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
     let ok1: bool = |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img1);
@@ -75,7 +80,7 @@ machine test_pe64_neg_rejects_bad_program(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Precondition violation (150 > 100) -> MUST refuse and emit 0 bytes!
     let bad: [u8; 94] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(150) }";
     !|pe64|::compile_program_to_pe64_mono(@bad[..], ts, prog, mono, ir, cs, out, img) && !img.ok && img.len == 0
@@ -89,7 +94,7 @@ machine test_pe64_multi_file_modules(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive twin: 2 files (`math.omg` + `main.omg`), `use math.omg as m; |m|::add_k(42)` -> 1,536-byte PE32+!
     let pos: [u8; 161] = "math.omgmain.omgpublic const K: u8 = 100; public machine add_k(a: u8) -> u8 requires a <= 100 { a + K }use math.omg as m; machine main() -> u8 { |m|::add_k(42) }";
     |arena|::reset_program(prog);
@@ -119,7 +124,7 @@ machine test_pe64_nested_tail_loop_and_match(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Nested `machine walk` + value `match` (cmovne) + O(1)-stack tail-call `transition` loop!
     let src: [u8; 217] = "machine main() -> u8 { let base: u8 = match 3 < 5 { true -> 10, _ -> 20 }; walk(0, base) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 100 { transition i < 5 { true -> walk(i + 1, acc), _ -> acc + i } } }";
     |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img)
@@ -136,7 +141,7 @@ machine test_elf64_same_output_buffer(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let mutable elf: |elf64|::Elf64Image;
     let src: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
     let ok: bool = |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img)
@@ -156,7 +161,7 @@ machine test_pe64_mutable_borrow_param(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive twin: mutating caller's Point.x through `@mutable Point` across a call + releasing the call loan!
     let pos: [u8; 183] = "data Point { x: u8; y: u8; } machine set_x(p: @mutable Point, v: u8) { p.x = v; } machine main() -> u8 { let mutable pt: Point = Point { x: 10, y: 20 }; set_x(@mutable pt, 77); pt.x }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -177,7 +182,7 @@ machine test_pe64_strings_and_wrapping(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive 1: string-literal byte array initialization and constant-index read.
     let pos1: [u8; 55] = "machine main() -> u8 { let s: [u8; 5] = \"hello\"; s[1] }";
     let ok1: bool = |pe64|::compile_program_to_pe64_mono(@pos1[..], ts, prog, mono, ir, cs, out, img)
@@ -203,7 +208,7 @@ machine test_pe64_multi_arm_transition(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive twin: 3-arm subjectless `transition` where the default arm relies on `!g1 && !g2` (`x >= 20`) for `x - 20`!
     let pos: [u8; 129] = "machine classify(x: u8) -> u8 { transition { x < 10 -> 1, x < 20 -> x - 10, _ -> x - 20 } } machine main() -> u8 { classify(35) }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -224,7 +229,7 @@ machine test_pe64_win32_io_intrinsics(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive twin: read in.omg -> copy to out.exe -> write out.exe -> return nwritten & 255.
     let pos: [u8; 413] = "machine finish(n: u64) -> u8 requires n <= 32768 { let w: u64 = __io_write_out(n); (w & 255) as u8 } machine step(i: u64, n: u64) -> u8 requires i < 32768, n <= 32768 { let b: u8 = __io_in_get(i); __io_out_set(i, b); copy(i + 1, n) } machine copy(i: u64, n: u64) -> u8 requires n <= 32768 { transition i < n { true -> step(i, n), _ -> finish(n) } } machine main() -> u8 { let n: u64 = __io_read_in(); copy(0, n) }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -245,7 +250,7 @@ machine test_pe64_slices_and_relational_bounds(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive twin: borrowed @[u8] slice passed via @msg[..] with dynamic relational guard `i < s.length` -> `s[i]`.
     let pos: [u8; 168] = "machine get_byte(s: @[u8], i: u64) -> u8 { transition i < s.length { true -> s[i], _ -> 0 } } machine main() -> u8 { let msg: [u8; 5] = \"hello\"; get_byte(@msg[..], 1) }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -266,7 +271,7 @@ machine test_pe64_radix_escapes_and_slice_lit(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: hex/bin/oct/underscore/suffixed ints (u8/u16/u32/u64 + const + requires) + escaped `[u8; 4]` + direct `"hi\n"` -> `@[u8]`.
     let pos: [u8; 504] = "const MASK: u8 = 0x0Fu8; machine first(s: @[u8]) -> u8 { transition 0 < s.length { true -> s[0], _ -> 0 } } machine f(a: u8) -> u8 requires a <= 0xF0 { let b: u16 = 0b1010_0101u16; let c: u32 = 0o7_7u32; let d: u64 = 1_000u64; let x: u8 = (b & 15u16) as u8; let y: u8 = (c & 15u32) as u8; let z: u8 = (d & 15u64) as u8; let m: u8 = a & MASK; m + x + y + z } machine main() -> u8 { let a: [u8; 4] = \"a\\nb\\x41\"; let p: u8 = a[3] & 15; let q: u8 = first(\"hi\\n\") & 15; let r: u8 = f(0x20u8) & 15; p + q + r }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -303,7 +308,7 @@ machine test_pe64_pratt_precedence(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive twin: `*` binds tighter than `+`, `+` tighter than `==`.
     let pos: [u8; 86] = "machine main() -> u8 { let ok: bool = 1 + 2 * 3 == 7; match ok { true -> 1, _ -> 0 } }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -324,7 +329,7 @@ machine test_pe64_short_circuit_and_or(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive 1: short-circuit `&&` proves `s[i]` in-bounds from LHS `i < s.length`!
     let pos1: [u8; 167] = "machine check(s: @[u8], i: u64) -> bool { i < s.length && s[i] == 101 } machine main() -> u8 { let m: [u8; 5] = \"hello\"; match check(@m[..], 1) { true -> 1, _ -> 0 } }";
     let ok_p1: bool = |pe64|::compile_program_to_pe64_mono(@pos1[..], ts, prog, mono, ir, cs, out, img)
@@ -350,7 +355,7 @@ machine test_pe64_lazy_match(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive twin: lazy `match d == 0` proves `d != 0` (`d >= 1`) in `_` arm so `100 / d` does NOT trap!
     let pos: [u8; 127] = "machine safe_div(d: u64) -> u64 { match d == 0 { true -> 0, _ -> 100 / d } } machine main() -> u8 { (safe_div(5) & 255) as u8 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -371,7 +376,7 @@ machine test_pe64_signed_ints_and_negation(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: signed i8/i64 arithmetic, unary `-`, signed division, signed compare.
     let pos: [u8; 149] = "machine main() -> u8 { let x: i8 = -10i8; let y: i8 = -x; let a: i64 = -100i64; let q: i64 = a / -5i64; let ok: bool = x < y; (q as u8) + (y as u8) }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -396,7 +401,7 @@ machine test_pe64_bitwise_layout_and_nested_data(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: `Mixed` packed layout (size_of == 12, align_of == 4) + `~` & `^` + nested `data` read/write.
     let pos: [u8; 325] = "data Mixed { a: u8; b: u32; c: u8; } data Inner { x: u8; y: u16; } data Outer { tag: u8; inner: Inner; } machine main() -> u8 { let mutable o: Outer = Outer { tag: 10, inner: Inner { x: 20, y: 30 } }; o.inner.x = 40; let sz: u64 = size_of::<Mixed>() + align_of::<Mixed>(); (((~0u8 ^ 255u8) & 15u8) + o.inner.x + (sz as u8)) }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -418,7 +423,7 @@ machine test_pe64_mut_slices_and_subslices(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: `@mutable [u8]` slice write guarded by `i < s.length` + `@a[1..4]` subslice.
     let pos: [u8; 207] = "machine set_at(s: @mutable [u8], i: u64, v: u8) { transition i < s.length { true -> { s[i] = v; }, _ -> {} } } machine main() -> u8 { let mutable a: [u8; 5] = \"hello\"; set_at(@mutable a[1..4], 0, 90); a[1] }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -443,7 +448,7 @@ machine test_pe64_sums_and_exhaustiveness(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: sum `Opt`, layout 16B/align 8, `size_of`/`align_of`, exhaustive `match` + payload binding -> PE32+.
     let pos: [u8; 214] = "data Opt [copy] { case None; case Some(v: u64); } machine main() -> u64 { let o: Opt = Opt::Some(42); let sz: u64 = size_of::<Opt>(); let al: u64 = align_of::<Opt>(); match o { Opt::None -> 0, Opt::Some(x) -> x } }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -465,7 +470,7 @@ machine test_pe64_range_and_record_patterns(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive 1: integer range patterns (`0..10`, `10..=20`, `_` and contiguous `0..128`, `128..=255`).
     let pos1: [u8; 138] = "machine main() -> u8 { let x: u8 = 15; let c: u8 = match x { 0..10 -> 1, 10..=20 -> 2, _ -> 3 }; match x { 0..128 -> c, 128..=255 -> 0 } }";
     let ok_p1: bool = |pe64|::compile_program_to_pe64_mono(@pos1[..], ts, prog, mono, ir, cs, out, img)
@@ -491,7 +496,7 @@ machine test_pe64_never_type(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: `Never` arm unification + dead continuation -> PE32+.
     let pos: [u8; 115] = "machine diverge() -> Never { diverge() } machine main() -> u8 { let x: u8 = 7; match x { 0 -> diverge(), _ -> x } }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -512,7 +517,7 @@ machine test_pe64_general_contracts(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: `requires a + b <= 100 ensures result >= a` verified end-to-end with 0 bytes emitted for erased ops -> PE32+.
     let pos: [u8; 144] = "machine add_b(a: u8, b: u8) -> u8 requires a + b <= 100 ensures result >= a { a + b } machine main() -> u8 { let r: u8 = add_b(30, 40); r - 30 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -533,7 +538,7 @@ machine test_pe64_loop_invariants(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: nested 2-state `walk -> step -> walk` loop invariants preserved across tail-call back-edge -> PE32+.
     let pos: [u8; 287] = "machine main() -> u8 { walk(0, 0) machine walk(i: u8, acc: u8) -> u8 requires i <= 5, acc <= 50 { transition i < 5 { true -> step(i, acc), _ -> acc + i } } machine step(i: u8, acc: u8) -> u8 requires i < 5, acc <= 50 { transition acc <= 40 { true -> walk(i + 1, acc + 10), _ -> acc } } }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -555,7 +560,7 @@ machine test_pe64_win64_6arg_and_sysv64_8arg(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image,
     elf: @mutable |elf64|::Elf64Image
-) -> bool {
+) -> bool terminates? {
     // Positive 1: Win64 6-arg call (>4 stack args: rcx, rdx, r8, r9 + [rbp+48], [rbp+56]) + unhoisted sum payload + nested call args -> PE32+.
     let w6: [u8; 493] = "data Opt [copy] { case None; case Some(v: u64); } machine sum6(a: u64, b: u64, c: u64, d: u64, e: u64, f: u64) -> u64 requires a <= 20, b <= 20, c <= 20, d <= 20, e <= 20, f <= 20 { a + b + c + d + e + f } machine add2(x: u64, y: u64) -> u64 { (x & 63) + (y & 63) } machine main() -> u8 { let o: Opt = Opt::Some(sum6(1, 2, 3, 4, 5, 6)); let m: u64 = match o { Opt::None -> 0, Opt::Some(v) -> v }; let n: u64 = add2(sum6(1, 2, 3, 4, 5, 6), sum6(1, 1, 1, 1, 1, 1)); ((m & 63) + (n & 63)) as u8 }";
     let ok_w6: bool = |pe64|::compile_program_to_pe64_mono(@w6[..], ts, prog, mono, ir, cs, out, img)
@@ -583,7 +588,7 @@ machine test_pe64_byval_record_slice_and_sret(
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image,
     elf: @mutable |elf64|::Elf64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: 24B record returned via hidden sret + passed by value + 16B @[u8] slice param on Win64 PE64 & SysV64 ELF64!
     let pos: [u8; 366] = "data Vec3 { a: u64; b: u64; c: u64; } machine make_vec(x: u64, y: u64, z: u64) -> Vec3 { let v: Vec3 = Vec3 { a: x, b: y, c: z }; v } machine sum_vec(v: Vec3) -> u64 { v.a ^ v.b ^ v.c } machine slice_len(s: @[u8]) -> u64 { s.length } machine main() -> u64 { let r: Vec3 = make_vec(10, 20, 12); let a: [u8; 3] = \"abc\"; let n: u64 = slice_len(@a[..]); sum_vec(r) ^ n }";
     let ok_pe: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -606,7 +611,7 @@ machine test_pe64_scaled_arena_and_fnv1a_lookup(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     // Positive: 65 declarations (>64 decls, >400 tokens) exercising scaled ProgramArena[512] + FNV-1a decl_buckets[1024].
     let pos: [u8; 1246] = "const C1: u8 = 1; const C2: u8 = 1; const C3: u8 = 1; const C4: u8 = 1; const C5: u8 = 1; const C6: u8 = 1; const C7: u8 = 1; const C8: u8 = 1; const C9: u8 = 1; const C10: u8 = 1; const C11: u8 = 1; const C12: u8 = 1; const C13: u8 = 1; const C14: u8 = 1; const C15: u8 = 1; const C16: u8 = 1; const C17: u8 = 1; const C18: u8 = 1; const C19: u8 = 1; const C20: u8 = 1; const C21: u8 = 1; const C22: u8 = 1; const C23: u8 = 1; const C24: u8 = 1; const C25: u8 = 1; const C26: u8 = 1; const C27: u8 = 1; const C28: u8 = 1; const C29: u8 = 1; const C30: u8 = 1; const C31: u8 = 1; const C32: u8 = 1; const C33: u8 = 1; const C34: u8 = 1; const C35: u8 = 1; const C36: u8 = 1; const C37: u8 = 1; const C38: u8 = 1; const C39: u8 = 1; const C40: u8 = 1; const C41: u8 = 1; const C42: u8 = 1; const C43: u8 = 1; const C44: u8 = 1; const C45: u8 = 1; const C46: u8 = 1; const C47: u8 = 1; const C48: u8 = 1; const C49: u8 = 1; const C50: u8 = 1; const C51: u8 = 1; const C52: u8 = 1; const C53: u8 = 1; const C54: u8 = 1; const C55: u8 = 1; const C56: u8 = 1; const C57: u8 = 1; const C58: u8 = 1; const C59: u8 = 1; const C60: u8 = 1; const C61: u8 = 1; const C62: u8 = 1; const C63: u8 = 1; const C64: u8 = 1; machine main() -> u8 { C1 + C32 + C64 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
@@ -631,7 +636,7 @@ public machine run_all(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     |pe64|::lifecycle_example()
         && |elf64|::lifecycle_example()
         && test_pe64_multi_machine_and_determinism(ts, prog, mono, ir, cs, out, img)
@@ -666,6 +671,7 @@ public machine run_all(
         && run_m11_proof_kernel(ts, prog, mono, ir, cs, out, img)
         && run_m12_resources_and_authority(ts, prog, mono, ir, cs, out, img)
         && run_m13_layouts_codecs_recasts(ts, prog, mono, ir, cs, out, img)
+        && run_multi_target_repeat_determinism(ts, prog, mono, ir, cs, out)
 }
 
 machine test_pe64_m5_affine_copy_linear(
@@ -676,7 +682,7 @@ machine test_pe64_m5_affine_copy_linear(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 282] = "data Box { x: u64; } data Tok [linear] { id: u64; } machine take(b: Box) -> u64 { b.x } machine close(t: Tok) -> u64 { move t.id } machine main() -> u8 { let b: Box = Box { x: 20 }; let t: Tok = Tok { id: 22 }; let a: u64 = take(move b); let c: u64 = close(move t); (a & 63) as u8 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
@@ -695,7 +701,7 @@ machine test_pe64_m5_nll_reborrow_and_write(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 340] = "data Pt [copy] { x: u64; y: u64; } machine init_w(w: @write u64) { let w2: @write u64 = @write $w; $w2 = 30; } machine main() -> u8 { let mutable p: Pt = Pt { x: 1, y: 2 }; let rx: @mutable u64 = @mutable p.x; let ry: @mutable u64 = @mutable p.y; $rx = 12; $ry = 20; let mutable z: u64 = 0; init_w(@write z); ((p.x & 63) + (z & 63)) as u8 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
@@ -714,7 +720,7 @@ machine test_pe64_m5_lifetimes_and_restoration(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 397] = "data Box { x: u64; } data Wrap { b: Box; } machine take(b: Box) -> u64 { b.x } machine make_b() -> Box { let b: Box = Box { x: 9 }; b } machine swap_w(r: @mutable Wrap) -> u64 { let old: u64 = take(move r.b); r.b = make_b(); old } machine id<'a>(x: @'a u64) -> @'a u64 { x } machine main() -> u8 { let mutable w: Wrap = Wrap { b: Box { x: 42 } }; let r: u64 = swap_w(@mutable w); (r & 255) as u8 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
@@ -733,7 +739,7 @@ machine run_m5_ownership_and_lifetimes(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     test_pe64_m5_affine_copy_linear(ts, prog, mono, ir, cs, out, img)
         && test_pe64_m5_nll_reborrow_and_write(ts, prog, mono, ir, cs, out, img)
         && test_pe64_m5_lifetimes_and_restoration(ts, prog, mono, ir, cs, out, img)
@@ -747,7 +753,7 @@ machine test_pe64_m6_generics_const_width_and_aliases(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 606] = "data Pair<A, B> [copy] { a: A; b: B; } data Buf<T, const N: u64> { items: [T; N]; } data ByteBuf<const N: u64> = Buf<u8, N>; data Small = ByteBuf<4>; machine id<T>(x: T) -> T { x } machine first<A, B>(p: Pair<A, B>) -> A { p.a } machine len_of<const N: u64>() -> u64 { N } machine main() -> u8 { let a: u64 = id::<u64>(10); let b: u64 = id::<u64>(20); let c: u64 = id(12u64); let d: u64 = first(Pair::<u64, u8> { a: 5, b: 1 }); let w1: u<13> = 100; let w2: u13 = ~w1; let s1: i<5> = -16; let u: u<32> = 1u32; let v: u32 = u; ((a ^ b ^ c ^ d ^ size_of::<Small>() ^ len_of::<4>() ^ (v as u64)) & 255) as u8 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
@@ -766,7 +772,7 @@ machine test_pe64_m6_bounds_type_eq_and_nested(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 388] = "data Pair<A, B> [copy] { a: A; b: B; } data Box<T [copy]> [copy] { v: T; } machine dbl<T>(x: T) -> T requires T == u32 || T == u64 { x ^ x } machine fold<T>(x: T) -> T { step(x) machine step(y: T) -> T { y } } machine main() -> u8 { let b: Box<Pair<u64, u8>> = Box::<Pair<u64, u8>> { v: Pair::<u64, u8> { a: 42, b: 1 } }; let r: u64 = fold::<u64>(b.v.a) ^ dbl::<u64>(7); (r & 255) as u8 }";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
@@ -785,7 +791,7 @@ machine run_m6_generics_and_mono(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     test_pe64_m6_generics_const_width_and_aliases(ts, prog, mono, ir, cs, out, img)
         && test_pe64_m6_bounds_type_eq_and_nested(ts, prog, mono, ir, cs, out, img)
 }
@@ -798,7 +804,7 @@ machine test_pe64_m7_traits_satisfies_and_boundaries(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 299] = "data C [copy]{p:u64;} trait R<T>{machine f(a:@T)->u64;} P satisfies R<C>{machine f(a:@C)->u64{a.p}} machine pick<T,const O:R<T>>(a:@T)->u64{O::f(a)} boundary trait WC:R<C>{} HC satisfies WC{machine f(a:@C)->u64{a.p}} machine main()->u8{let c:C=C{p:20};((pick::<C,P>(@c)^pick::<C,WC>(@c))&255) as u8}";
     let sc: bool = |index|::scan_file(@pos[..], ts, prog);
     let mutable prov: |arena|::ProviderTable;
@@ -821,7 +827,7 @@ machine run_m7_traits_and_boundaries(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     test_pe64_m7_traits_satisfies_and_boundaries(ts, prog, mono, ir, cs, out, img)
 }
 
@@ -833,7 +839,7 @@ machine test_pe64_m8_effects_crash_and_process_exit(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 398] = "data Tok [linear]{id:u64;} machine wait_op()->u64 suspends blocks{1} public machine may_trap()->Never crashes Trap{crash(Trap);} machine helper(t:Tok,bail:bool)->u64 reaches ProcessExit crashes none{transition bail{true->ProcessExit::exit_process(7),_->move t.id}} machine main()->u8 reaches ProcessExit suspends blocks{suspend block wait_op();let t:Tok=Tok{id:42};(helper(move t,false)&255) as u8}";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
@@ -852,7 +858,7 @@ machine run_m8_effects_and_process_exit(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     test_pe64_m8_effects_crash_and_process_exit(ts, prog, mono, ir, cs, out, img)
 }
 
@@ -864,7 +870,7 @@ machine test_pe64_m9_domains_policies_and_cleanup(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 433] = "domain i32::P requires self>0; domain i32::P::S requires self<100; data G [linear] dropped by rel{id:u64;} machine rel(g:G){let G{id}=g;} public machine f(a:u8 in Trapping,b:u8)->u8 in Trapping crashes Trap{a+b} machine main()->u8 crashes Trap{let g:G=G{id:7};let s:i32 in P::S=7 as +P::S;let p:i32 in P=s as =P -P::S;let w:u8=250u8 +% 10;let sat:u8=250u8 +| 10;let t:u8 in Trapping=f(10u8 as +Trapping,5u8);(w^sat^(t as -Trapping))}";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
@@ -883,7 +889,7 @@ machine run_m9_domains_and_cleanup(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     test_pe64_m9_domains_policies_and_cleanup(ts, prog, mono, ir, cs, out, img)
 }
 
@@ -895,7 +901,7 @@ machine test_pe64_m10_termination_and_zero_overhead(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 113] = "machine cd(n:u64)->u64 terminates by n{transition n==0{true->0,_->cd(n-1)}} machine main()->u64 terminates{cd(4)}";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
@@ -922,7 +928,7 @@ machine test_pe64_m11_proof_kernel_and_zero_bytes(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 274] = "data Cert{val:u32;tag [erased]:Int;} machine mono(x:u64) requires x<10 ensures x+1<=10{} machine add_ok(x:u64,w [erased]:u64)->u64 requires x==w && x<=100 ensures result<=101{x+1} machine main()->u64{let c:Cert=Cert{val:4,tag:embed(4u32)};mono(5);add_ok(5,5)+(c.val as u64)}";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560;
@@ -941,16 +947,16 @@ machine test_pe64_m11_proof_kernel_and_zero_bytes(
     ok_p && ok_zero_bytes && ok_n
 }
 
-machine out_has_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool {
+machine out_has_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, 0, b0, b1, b2)
-    machine walk(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8) -> bool terminates? {
         transition i < 65533 && i + 3 <= out.len {
             true -> step(out, i, b0, b1, b2),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8) -> bool
-    requires i < 65533 {
+    requires i < 65533 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
             _ -> walk(out, i + 1, b0, b1, b2)
@@ -958,16 +964,16 @@ machine out_has_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine out_has_seq5(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool {
+machine out_has_seq5(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool terminates? {
     walk(out, 0, b0, b1, b2, b3, b4)
-    machine walk(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool terminates? {
         transition i < 65531 && i + 5 <= out.len {
             true -> step(out, i, b0, b1, b2, b3, b4),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, i: u64, b0: u8, b1: u8, b2: u8, b3: u8, b4: u8) -> bool
-    requires i < 65531 {
+    requires i < 65531 terminates? {
         let hit: bool = out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2
             && out.bytes[i + 3] == b3 && out.bytes[i + 4] == b4;
         transition hit {
@@ -985,7 +991,7 @@ machine test_pe64_m12_atomics_tso_and_zero_work_bytes(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let pos: [u8; 295] = "machine atm_run(p:@u64)->u64{AtomicStore::store(p,5,GlobalOrder);let c:u8=AtomicCompareExchange::compare_exchange(p,5,6,ReceivePublish,Receive);let old:u64=AtomicFetchAdd::fetch_add(p,1,GlobalOrder);Atomic::fence(ReceivePublish);(old&255)+(c as u64)} machine main()->u64{let x:u64=5;atm_run(@x)}";
     let ok_p: bool = |pe64|::compile_program_to_pe64_mono(@pos[..], ts, prog, mono, ir, cs, out, img)
         && img.ok && img.len == 66560
@@ -1006,16 +1012,16 @@ machine test_pe64_m12_atomics_tso_and_zero_work_bytes(
     ok_p && ok_nf && ok_n
 }
 
-machine buf_has_seq4(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8) -> bool {
+machine buf_has_seq4(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8) -> bool terminates? {
     walk(out, b0, b1, b2, b3, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool terminates? {
         transition out.len >= 4 && i <= out.len - 4 && i <= 65532 {
             true -> step(out, b0, b1, b2, b3, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8, i: u64) -> bool
-    requires i <= 65532 {
+    requires i <= 65532 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 && out.bytes[i + 3] == b3 {
             true -> true,
             _ -> walk(out, b0, b1, b2, b3, i + 1)
@@ -1023,16 +1029,16 @@ machine buf_has_seq4(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, b3: u8)
     }
 }
 
-machine buf_has_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool {
+machine buf_has_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool terminates? {
     walk(out, b0, b1, b2, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool terminates? {
         transition out.len >= 3 && i <= out.len - 3 && i <= 65533 {
             true -> step(out, b0, b1, b2, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8, i: u64) -> bool
-    requires i <= 65533 {
+    requires i <= 65533 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 && out.bytes[i + 2] == b2 {
             true -> true,
             _ -> walk(out, b0, b1, b2, i + 1)
@@ -1040,16 +1046,16 @@ machine buf_has_seq3(out: @|emit|::OutputBuffer, b0: u8, b1: u8, b2: u8) -> bool
     }
 }
 
-machine buf_has_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool {
+machine buf_has_seq2(out: @|emit|::OutputBuffer, b0: u8, b1: u8) -> bool terminates? {
     walk(out, b0, b1, 0)
-    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool {
+    machine walk(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool terminates? {
         transition out.len >= 2 && i <= out.len - 2 && i <= 65534 {
             true -> step(out, b0, b1, i),
             _ -> false
         }
     }
     machine step(out: @|emit|::OutputBuffer, b0: u8, b1: u8, i: u64) -> bool
-    requires i <= 65534 {
+    requires i <= 65534 terminates? {
         transition out.bytes[i] == b0 && out.bytes[i + 1] == b1 {
             true -> true,
             _ -> walk(out, b0, b1, i + 1)
@@ -1066,7 +1072,7 @@ machine test_pe64_m13_layouts_recasts_and_wire_be(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let src: [u8; 362] = "data Pair{a:u8;b:u32;}machine main()->u64{let mutable buf:[u8;16];let s:@mutable [u8]=@mutable buf as @mutable [u8];let n:u64=s.length;write_u16_be(s,0,4660);write_u32_be(s,2,305419896);write_u64_be(s,6,72623859790382856);let a:u16=read_u16_be(s,0);let b:u32=read_u32_be(s,2);let c:u64=read_u64_be(s,6);size_of::<CLayout<Pair>>()+size_of::<PackedLayout<Pair>>()}";
     let ok_pe: bool = |pe64|::compile_program_to_pe64_mono(@src[..], ts, prog, mono, ir, cs, out, img) && img.ok;
     let has_rol_ax_8: bool = ok_pe && buf_has_seq4(out, 102, 193, 192, 8);   // 66 C1 C0 08: rol ax, 8
@@ -1083,7 +1089,7 @@ machine run_m13_layouts_codecs_recasts(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     test_pe64_m13_layouts_recasts_and_wire_be(ts, prog, mono, ir, cs, out, img)
 }
 
@@ -1095,7 +1101,7 @@ machine run_m12_resources_and_authority(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     test_pe64_m12_atomics_tso_and_zero_work_bytes(ts, prog, mono, ir, cs, out, img)
 }
 
@@ -1107,7 +1113,7 @@ machine run_m11_proof_kernel(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     test_pe64_m11_proof_kernel_and_zero_bytes(ts, prog, mono, ir, cs, out, img)
 }
 
@@ -1119,17 +1125,17 @@ machine run_m10_termination(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     test_pe64_m10_termination_and_zero_overhead(ts, prog, mono, ir, cs, out, img)
 }
 
-machine is_call_arg_op_result(ir: @|fir|::FlatIR, ca_slot: u64) -> bool {
+machine is_call_arg_op_result(ir: @|fir|::FlatIR, ca_slot: u64) -> bool terminates? {
     transition ca_slot > 0 && ca_slot < 128 {
         true -> read_slot(ir, ca_slot),
         _ -> false
     }
     machine read_slot(ir: @|fir|::FlatIR, ca_slot: u64) -> bool
-    requires ca_slot < 128 {
+    requires ca_slot < 128 terminates? {
         let vid: u64 = ir.call_args[ca_slot];
         transition vid > 0 && vid < 512 {
             true -> check_v(ir, vid),
@@ -1137,21 +1143,21 @@ machine is_call_arg_op_result(ir: @|fir|::FlatIR, ca_slot: u64) -> bool {
         }
     }
     machine check_v(ir: @|fir|::FlatIR, vid: u64) -> bool
-    requires vid < 512 {
+    requires vid < 512 terminates? {
         ir.vals[vid].kind == |fir|::VAL_OP_RESULT
     }
 }
 
-machine verify_nested_call_args_ir(ir: @|fir|::FlatIR) -> bool {
+machine verify_nested_call_args_ir(ir: @|fir|::FlatIR) -> bool terminates? {
     walk(ir, 1, false, false)
-    machine walk(ir: @|fir|::FlatIR, i: u64, mc_ok: bool, add2_ok: bool) -> bool {
+    machine walk(ir: @|fir|::FlatIR, i: u64, mc_ok: bool, add2_ok: bool) -> bool terminates? {
         transition i <= ir.inst_count && i < 512 {
             true -> step(ir, i, mc_ok, add2_ok),
             _ -> (mc_ok && add2_ok)
         }
     }
     machine step(ir: @|fir|::FlatIR, i: u64, mc_ok: bool, add2_ok: bool) -> bool
-    requires i < 512 {
+    requires i < 512 terminates? {
         let inst: |fir|::Inst = ir.insts[i];
         let next_mc: bool = match inst.op == |fir|::OP_MAKE_CASE {
             true -> inst.arg1 == 1 && is_call_arg_op_result(ir, inst.arg0),
@@ -1173,9 +1179,204 @@ machine run_m4_abi_and_scaling(
     cs: @mutable |chk|::CheckState,
     out: @mutable |emit|::OutputBuffer,
     img: @mutable |pe64|::Pe64Image
-) -> bool {
+) -> bool terminates? {
     let mutable elf: |elf64|::Elf64Image;
     test_pe64_win64_6arg_and_sysv64_8arg(ts, prog, mono, ir, cs, out, img, @mutable elf)
         && test_pe64_byval_record_slice_and_sret(ts, prog, mono, ir, cs, out, img, @mutable elf)
         && test_pe64_scaled_arena_and_fnv1a_lookup(ts, prog, mono, ir, cs, out, img)
+}
+
+machine slice_bytes_eq(a: @[u8], b: @[u8], len: u64) -> bool terminates? {
+    transition len <= 100000 && len <= a.length && len <= b.length {
+        true -> walk(a, b, 0, len),
+        _ -> false
+    }
+    machine walk(a: @[u8], b: @[u8], i: u64, len: u64) -> bool
+    requires len <= 100000, len <= a.length, len <= b.length terminates? {
+        transition {
+            i <= 99992 && i + 8 <= len -> step8(a, b, i, len),
+            i < len -> step1(a, b, i, len),
+            _ -> true
+        }
+    }
+    machine step8(a: @[u8], b: @[u8], i: u64, len: u64) -> bool
+    requires i <= 99992, i + 8 <= len, len <= 100000, len <= a.length, len <= b.length terminates? {
+        let eq: bool = a[i] == b[i] && a[i + 1] == b[i + 1]
+            && a[i + 2] == b[i + 2] && a[i + 3] == b[i + 3]
+            && a[i + 4] == b[i + 4] && a[i + 5] == b[i + 5]
+            && a[i + 6] == b[i + 6] && a[i + 7] == b[i + 7];
+        transition eq {
+            true -> walk(a, b, i + 8, len),
+            _ -> false
+        }
+    }
+    machine step1(a: @[u8], b: @[u8], i: u64, len: u64) -> bool
+    requires i < len, len <= 100000, len <= a.length, len <= b.length terminates? {
+        transition a[i] == b[i] {
+            true -> walk(a, b, i + 1, len),
+            _ -> false
+        }
+    }
+}
+
+machine compile_two_decl_arm64(
+    src: @[u8],
+    abi: u8,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
+    |emit|::reset_output(out);
+    |mono|::reset_mono(mono);
+    let es: |mono|::TypeSubst = |mono|::empty_subst();
+    let ok0: bool = |index|::scan_file(src, ts, prog);
+    let ok1: bool = ok0
+        && |lower|::lower_machine_mono(src, prog, mono, 1, @es, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |a64|::emit_arm64_append(prog, ir, cs, abi, out);
+    let ok2: bool = ok1
+        && |lower|::lower_machine_mono(src, prog, mono, 2, @es, 0, ts, ir)
+        && |chk|::check_machine(prog, ir, cs)
+        && |a64|::emit_arm64_append(prog, ir, cs, abi, out);
+    ok2 && |a64|::patch_arm64_fixups(out) && out.ok
+}
+
+machine test_macho64_arm64_repeat_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
+    let mutable img1: |macho64|::MachO64Arm64Image;
+    let mutable img2: |macho64|::MachO64Arm64Image;
+    let src_a: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
+    let src_b: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(43) }";
+    let ok1: bool = compile_two_decl_arm64(@src_a[..], |a64|::ABI_AAPCS64, ts, prog, mono, ir, cs, out)
+        && |macho64|::emit_macho64_arm64(out, 2, @mutable img1);
+    let ok2: bool = ok1
+        && compile_two_decl_arm64(@src_a[..], |a64|::ABI_AAPCS64, ts, prog, mono, ir, cs, out)
+        && |macho64|::emit_macho64_arm64(out, 2, @mutable img2);
+    let same: bool = ok2
+        && img1.ok && img2.ok
+        && img1.len == 66168 && img2.len == 66168
+        && img1.bytes[0] == 207 && img1.bytes[1] == 250 && img1.bytes[2] == 237 && img1.bytes[3] == 254
+        && img1.bytes[4] == 12 && img1.bytes[5] == 0 && img1.bytes[6] == 0 && img1.bytes[7] == 1
+        && |macho64|::verify_macho64_page_sig(@img1, 0)
+        && |macho64|::verify_macho64_page_sig(@img1, 4)
+        && slice_bytes_eq(@img1.bytes[..], @img2.bytes[..], img1.len);
+    let ok_diff: bool = same
+        && compile_two_decl_arm64(@src_b[..], |a64|::ABI_AAPCS64, ts, prog, mono, ir, cs, out)
+        && |macho64|::emit_macho64_arm64(out, 2, @mutable img2)
+        && img2.ok && img2.len == 66168
+        && |macho64|::verify_macho64_page_sig(@img2, 4)
+        && !slice_bytes_eq(@img1.bytes[..], @img2.bytes[..], img1.len);
+    ok_diff
+}
+
+machine test_elf64_arm64_repeat_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
+    let mutable img1: |elf64_a64|::Elf64Arm64Image;
+    let mutable img2: |elf64_a64|::Elf64Arm64Image;
+    let src_a: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
+    let src_b: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(43) }";
+    let ok1: bool = compile_two_decl_arm64(@src_a[..], |a64|::ABI_AAPCS64, ts, prog, mono, ir, cs, out)
+        && |elf64_a64|::emit_elf64_arm64(out, 2, @mutable img1);
+    let ok2: bool = ok1
+        && compile_two_decl_arm64(@src_a[..], |a64|::ABI_AAPCS64, ts, prog, mono, ir, cs, out)
+        && |elf64_a64|::emit_elf64_arm64(out, 2, @mutable img2);
+    let same: bool = ok2
+        && img1.ok && img2.ok
+        && img1.len > 136 && img1.len == img2.len
+        && img1.bytes[0] == 127 && img1.bytes[1] == 69 && img1.bytes[2] == 76 && img1.bytes[3] == 70
+        && img1.bytes[18] == 183 && img1.bytes[19] == 0
+        && slice_bytes_eq(@img1.bytes[..], @img2.bytes[..], img1.len);
+    let ok_diff: bool = same
+        && compile_two_decl_arm64(@src_b[..], |a64|::ABI_AAPCS64, ts, prog, mono, ir, cs, out)
+        && |elf64_a64|::emit_elf64_arm64(out, 2, @mutable img2)
+        && img2.ok && img2.len == img1.len
+        && !slice_bytes_eq(@img1.bytes[..], @img2.bytes[..], img1.len);
+    ok_diff
+}
+
+machine test_pe64_arm64_repeat_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
+    let mutable img1: |pe64_a64|::Pe64Arm64Image;
+    let mutable img2: |pe64_a64|::Pe64Arm64Image;
+    let src_a: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
+    let src_b: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(43) }";
+    let ok1: bool = compile_two_decl_arm64(@src_a[..], |a64|::ABI_WIN_ARM64, ts, prog, mono, ir, cs, out)
+        && |pe64_a64|::emit_pe64_arm64(out, 2, @mutable img1);
+    let ok2: bool = ok1
+        && compile_two_decl_arm64(@src_a[..], |a64|::ABI_WIN_ARM64, ts, prog, mono, ir, cs, out)
+        && |pe64_a64|::emit_pe64_arm64(out, 2, @mutable img2);
+    let same: bool = ok2
+        && img1.ok && img2.ok
+        && img1.len == 66560 && img2.len == 66560
+        && img1.bytes[0] == 77 && img1.bytes[1] == 90
+        && img1.bytes[128] == 80 && img1.bytes[129] == 69
+        && img1.bytes[132] == 100 && img1.bytes[133] == 170
+        && slice_bytes_eq(@img1.bytes[..], @img2.bytes[..], img1.len);
+    let ok_diff: bool = same
+        && compile_two_decl_arm64(@src_b[..], |a64|::ABI_WIN_ARM64, ts, prog, mono, ir, cs, out)
+        && |pe64_a64|::emit_pe64_arm64(out, 2, @mutable img2)
+        && img2.ok && img2.len == 66560
+        && !slice_bytes_eq(@img1.bytes[..], @img2.bytes[..], img1.len);
+    ok_diff
+}
+
+machine test_elf64_x64_repeat_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
+    let mutable img1: |elf64|::Elf64Image;
+    let mutable img2: |elf64|::Elf64Image;
+    let src_a: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(42) }";
+    let src_b: [u8; 93] = "machine add100(a: u8) -> u8 requires a <= 100 { a + 100 } machine main() -> u8 { add100(43) }";
+    let ok1: bool = |elf64|::compile_program_to_elf64(@src_a[..], ts, prog, ir, cs, out, @mutable img1);
+    let ok2: bool = ok1 && |elf64|::compile_program_to_elf64(@src_a[..], ts, prog, ir, cs, out, @mutable img2);
+    let same: bool = ok2
+        && img1.ok && img2.ok
+        && img1.len > 120 && img1.len == img2.len
+        && img1.bytes[0] == 127 && img1.bytes[1] == 69 && img1.bytes[2] == 76 && img1.bytes[3] == 70
+        && img1.bytes[18] == 62 && img1.bytes[19] == 0
+        && slice_bytes_eq(@img1.bytes[..], @img2.bytes[..], img1.len);
+    let ok_diff: bool = same
+        && |elf64|::compile_program_to_elf64(@src_b[..], ts, prog, ir, cs, out, @mutable img2)
+        && img2.ok && img2.len == img1.len
+        && !slice_bytes_eq(@img1.bytes[..], @img2.bytes[..], img1.len);
+    ok_diff
+}
+
+public machine run_multi_target_repeat_determinism(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena,
+    mono: @mutable |mono|::MonoTable,
+    ir: @mutable |fir|::FlatIR,
+    cs: @mutable |chk|::CheckState,
+    out: @mutable |emit|::OutputBuffer
+) -> bool terminates? {
+    test_macho64_arm64_repeat_determinism(ts, prog, mono, ir, cs, out)
+        && test_elf64_arm64_repeat_determinism(ts, prog, mono, ir, cs, out)
+        && test_pe64_arm64_repeat_determinism(ts, prog, mono, ir, cs, out)
+        && test_elf64_x64_repeat_determinism(ts, prog, ir, cs, out)
 }

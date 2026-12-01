@@ -50,15 +50,15 @@ public data CorrespVerifyResult [copy] {
     failing_index: u8;
 }
 
-machine corr_ok() -> CorrespVerifyResult {
+machine corr_ok() -> CorrespVerifyResult terminates? {
     CorrespVerifyResult { ok: true, err_code: |chk|::CHK_OK, reason: CORR_REASON_OK, failing_index: 0 }
 }
 
-machine corr_fail(reason: u8, idx: u8) -> CorrespVerifyResult {
+machine corr_fail(reason: u8, idx: u8) -> CorrespVerifyResult terminates? {
     CorrespVerifyResult { ok: false, err_code: |chk|::CHK_PROVIDER_CORRESP, reason: reason, failing_index: idx }
 }
 
-public machine verify_provider_correspondence(tbl: @CorrespTable) -> CorrespVerifyResult {
+public machine verify_provider_correspondence(tbl: @CorrespTable) -> CorrespVerifyResult terminates? {
     let dc: u64 = tbl.demand_count as u64;
     let bc: u64 = tbl.binding_count as u64;
     let cc: u64 = tbl.cb_count as u64;
@@ -67,42 +67,42 @@ public machine verify_provider_correspondence(tbl: @CorrespTable) -> CorrespVeri
         _ -> check_dups(tbl, 0, dc, cc)
     }
     machine check_dups(tbl: @CorrespTable, i: u64, n: u64, cc: u64) -> CorrespVerifyResult
-    requires n <= 16, cc <= 16, i <= n {
+    requires n <= 16, cc <= 16, i <= n terminates? {
         transition i < n {
             true -> dup_inner(tbl, i, i + 1, n, cc),
             _ -> match_demands(tbl, 0, n, cc, 0)
         }
     }
     machine dup_inner(tbl: @CorrespTable, i: u64, j: u64, n: u64, cc: u64) -> CorrespVerifyResult
-    requires n <= 16, cc <= 16, i < n, j <= n {
+    requires n <= 16, cc <= 16, i < n, j <= n terminates? {
         transition j < n {
             true -> dup_cmp(tbl, i, j, n, cc),
             _ -> check_dups(tbl, i + 1, n, cc)
         }
     }
     machine dup_cmp(tbl: @CorrespTable, i: u64, j: u64, n: u64, cc: u64) -> CorrespVerifyResult
-    requires n <= 16, cc <= 16, i < n, j < n {
+    requires n <= 16, cc <= 16, i < n, j < n terminates? {
         transition tbl.demand_schema_hash[i] == tbl.demand_schema_hash[j] {
             true -> corr_fail(CORR_REASON_DUP_DEMAND, j as u8),
             _ -> dup_inner(tbl, i, j + 1, n, cc)
         }
     }
     machine match_demands(tbl: @CorrespTable, i: u64, n: u64, cc: u64, used_mask: u16) -> CorrespVerifyResult
-    requires n <= 16, cc <= 16, i <= n {
+    requires n <= 16, cc <= 16, i <= n terminates? {
         transition i < n {
             true -> find_binding(tbl, i, 0, n, cc, used_mask),
             _ -> check_callbacks(tbl, 0, cc)
         }
     }
     machine find_binding(tbl: @CorrespTable, i: u64, j: u64, n: u64, cc: u64, used_mask: u16) -> CorrespVerifyResult
-    requires n <= 16, cc <= 16, i < n, j <= n {
+    requires n <= 16, cc <= 16, i < n, j <= n terminates? {
         transition j < n {
             true -> test_binding(tbl, i, j, n, cc, used_mask),
             _ -> corr_fail(CORR_REASON_UNMATCHED_DEM, i as u8)
         }
     }
     machine test_binding(tbl: @CorrespTable, i: u64, j: u64, n: u64, cc: u64, used_mask: u16) -> CorrespVerifyResult
-    requires n <= 16, cc <= 16, i < n, j < n {
+    requires n <= 16, cc <= 16, i < n, j < n terminates? {
         let jbit: u16 = 1u16 << (j as u8);
         let unused: bool = (used_mask & jbit) == 0;
         let same_hash: bool = tbl.demand_schema_hash[i] == tbl.binding_schema_hash[j];
@@ -117,14 +117,14 @@ public machine verify_provider_correspondence(tbl: @CorrespTable) -> CorrespVeri
         }
     }
     machine check_callbacks(tbl: @CorrespTable, i: u64, cc: u64) -> CorrespVerifyResult
-    requires cc <= 16, i <= cc {
+    requires cc <= 16, i <= cc terminates? {
         transition i < cc {
             true -> check_cb_one(tbl, i, cc),
             _ -> corr_ok()
         }
     }
     machine check_cb_one(tbl: @CorrespTable, i: u64, cc: u64) -> CorrespVerifyResult
-    requires cc <= 16, i < cc {
+    requires cc <= 16, i < cc terminates? {
         let pm: u32 = tbl.cb_psi_machine_id[i];
         let nm: u32 = tbl.cb_nat_machine_id[i];
         transition pm == 0 || pm != nm {
@@ -133,7 +133,7 @@ public machine verify_provider_correspondence(tbl: @CorrespTable) -> CorrespVeri
         }
     }
     machine check_cb_sig(tbl: @CorrespTable, i: u64, cc: u64) -> CorrespVerifyResult
-    requires cc <= 16, i < cc {
+    requires cc <= 16, i < cc terminates? {
         let abi_ok: bool = tbl.cb_psi_abi[i] == tbl.cb_nat_abi[i];
         let ar_ok: bool  = tbl.cb_psi_arity[i] == tbl.cb_nat_arity[i];
         let rt_ok: bool  = tbl.cb_psi_ret_ty[i] == tbl.cb_nat_ret_ty[i];
