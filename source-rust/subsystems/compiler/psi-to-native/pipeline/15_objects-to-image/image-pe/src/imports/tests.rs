@@ -77,7 +77,7 @@ fn image_writer_cannot_generate_or_substitute_an_import_body() {
     assert_eq!(
         error.refusal_kind,
         Some(diagnostics::RefusalKind::Native(
-            diagnostics::NativeRefusalKind::PeImageEmissionFailed
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
         ))
     );
     assert!(missing.memory.text.is_empty());
@@ -89,7 +89,7 @@ fn image_writer_cannot_generate_or_substitute_an_import_body() {
             .unwrap_err()
             .refusal_kind,
         Some(diagnostics::RefusalKind::Native(
-            diagnostics::NativeRefusalKind::PeImageEmissionFailed
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
         ))
     );
 
@@ -104,7 +104,7 @@ fn image_writer_cannot_generate_or_substitute_an_import_body() {
             .unwrap_err()
             .refusal_kind,
         Some(diagnostics::RefusalKind::Native(
-            diagnostics::NativeRefusalKind::PeImageEmissionFailed
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
         ))
     );
 }
@@ -120,7 +120,7 @@ fn mutated_import_thunk_opcode_rejects_final_validation() {
     assert_eq!(
         diagnostic.refusal_kind,
         Some(diagnostics::RefusalKind::Native(
-            diagnostics::NativeRefusalKind::PeImageEmissionFailed
+            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed
         ))
     );
 }
