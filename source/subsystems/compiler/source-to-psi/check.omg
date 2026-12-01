@@ -1046,9 +1046,9 @@ requires base < 128 terminates? {
     requires base < 128, k < 128, s < 128 terminates? {
         cs.place_live[s] = 1;
         cs.place_val[s] = 0;
-        cs.place_lo[s] = 0;
+        cs.place_lo[s] = 9223372036854775808;
         cs.place_hi[s] = U64_MAX;
-        cs.place_lo_neg[s] = 0;
+        cs.place_lo_neg[s] = 1;
         cs.place_hi_neg[s] = 0;
         transition { _ -> walk_af(base, fc, k + 1, cs) }
     }
@@ -1492,8 +1492,8 @@ machine seed_places(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, cs: @mutab
         let ety: u16 = ir.places[pid].elem_type;
         let is_br_p: bool = |fir|::is_borrow_type(bty);
         let eff_ty: u16 = match is_br_p && ety != |fir|::TY_NONE { true -> |fir|::strip_domains(prog, ety), _ -> bty };
-        let br_lo: SmInt = match is_br_p && |fir|::is_data_type(eff_ty) { true -> SmInt { neg: 1, mag: 9223372036854775808 }, _ -> carrier_min(eff_ty) };
-        let br_hi: SmInt = match is_br_p && |fir|::is_data_type(eff_ty) { true -> SmInt { neg: 0, mag: U64_MAX }, _ -> carrier_max_sm(eff_ty) };
+        let br_lo: SmInt = match |fir|::is_data_type(eff_ty) { true -> SmInt { neg: 1, mag: 9223372036854775808 }, _ -> carrier_min(eff_ty) };
+        let br_hi: SmInt = match |fir|::is_data_type(eff_ty) { true -> SmInt { neg: 0, mag: U64_MAX }, _ -> carrier_max_sm(eff_ty) };
         set_place_bounds(slot, br_lo, br_hi, cs);
         match !is_br_p && ir.decl_id > 0 && ir.decl_id < 512 && prog.decls[ir.decl_id].parent_decl != 0 && pid >= 1 && pid <= 4 {
             true -> apply_nested_param_bounds(prog, ir.decl_id, pid - 1, slot, cs),
@@ -1810,7 +1810,7 @@ machine check_move_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
     machine set_move_val(dst: u64, slot: u64, ty: u16, cs: @mutable CheckState) -> bool
     requires dst < 512 terminates? {
         transition {
-            slot > 0 && slot < 128 && !|fir|::is_data_type(ty) -> copy_slot(dst, slot, cs),
+            slot > 0 && slot < 128 && !|fir|::is_data_type(ty) -> copy_slot(dst, slot, ty, cs),
             slot > 0 && slot < 127 && |fir|::is_data_type(ty) -> carry_pair(dst, slot, ty, cs),
             _ -> set_val_bounds(dst, carrier_min(ty), carrier_max_sm(ty), cs)
         }
@@ -1827,14 +1827,15 @@ machine check_move_inst(prog: @|arena|::ProgramArena, ir: @|fir|::FlatIR, ins: |
         };
         set_val_bounds(dst, carrier_min(ty), carrier_max_sm(ty), cs)
     }
-    machine copy_slot(dst: u64, slot: u64, cs: @mutable CheckState) -> bool
+    machine copy_slot(dst: u64, slot: u64, ty: u16, cs: @mutable CheckState) -> bool
     requires dst < 512, slot < 128 terminates? {
-        cs.val_lo[dst] = cs.place_lo[slot];
-        cs.val_hi[dst] = cs.place_hi[slot];
-        cs.val_lo_neg[dst] = cs.place_lo_neg[slot];
-        cs.val_hi_neg[dst] = cs.place_hi_neg[slot];
-        cs.val_known[dst] = 1;
-        true
+        let cmin: SmInt = carrier_min(ty);
+        let cmax: SmInt = carrier_max_sm(ty);
+        let plo: SmInt = SmInt { neg: cs.place_lo_neg[slot], mag: cs.place_lo[slot] };
+        let phi: SmInt = SmInt { neg: cs.place_hi_neg[slot], mag: cs.place_hi[slot] };
+        let rlo: SmInt = match sm_le(cmin, plo) && sm_le(plo, cmax) { true -> plo, _ -> cmin };
+        let rhi: SmInt = match sm_le(cmin, phi) && sm_le(phi, cmax) { true -> phi, _ -> cmax };
+        set_val_bounds(dst, rlo, rhi, cs)
     }
 }
 
@@ -2481,9 +2482,10 @@ machine check_cmp_inst(ir: @|fir|::FlatIR, ins: |fir|::Inst, idx: u64, cs: @muta
         let lo1: SmInt = SmInt { neg: cs.val_lo_neg[a1], mag: cs.val_lo[a1] };
         let hi1: SmInt = SmInt { neg: cs.val_hi_neg[a1], mag: cs.val_hi[a1] };
         let is_sl: bool = ir.vals[a0].type_id == |fir|::TY_SLICE || ir.vals[a1].type_id == |fir|::TY_SLICE;
-        let same: bool = !is_sl && same_val_source(ir, a0, a1);
+        let is_flt: bool = |fir|::is_float_type(ir.vals[a0].type_id) || |fir|::is_float_type(ir.vals[a1].type_id);
+        let same: bool = !is_sl && !is_flt && same_val_source(ir, a0, a1);
         let op: u8 = ins.op;
-        let always_t: bool = match is_sl {
+        let always_t: bool = match is_sl || is_flt {
             true -> false,
             _ -> match op {
                 8  -> (sm_le(hi0, lo1) || same || (cs.rel_le_count > 0 && has_rel_le(ir, cs, a0, a1)) || (cs.rel_count > 0 && has_rel_lt(ir, cs, a0, a1))), // OP_CMP_LE
@@ -2755,7 +2757,7 @@ machine same_val_source(ir: @|fir|::FlatIR, v1: u64, v2: u64) -> bool terminates
         transition {
             i1.op == |fir|::OP_READ && i2.op == |fir|::OP_READ -> (i1.arg0 == i2.arg0),
             i1.op == |fir|::OP_SLICE_LEN && i2.op == |fir|::OP_SLICE_LEN -> (i1.arg0 == i2.arg0),
-            i1.op == |fir|::OP_CONST_INT && i2.op == |fir|::OP_CONST_INT -> (i1.imm == i2.imm),
+            i1.op == |fir|::OP_CONST_INT && i2.op == |fir|::OP_CONST_INT -> (i1.imm == i2.imm && i1.arg0 == i2.arg0),
             _ -> false
         }
     }

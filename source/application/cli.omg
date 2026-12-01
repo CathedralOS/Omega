@@ -541,12 +541,31 @@ machine decl_is_user_pkg(prog: @|arena|::ProgramArena, d: |arena|::Decl) -> bool
     }
 }
 
+machine decl_has_mono_gparam(prog: @|arena|::ProgramArena, did: u64) -> bool
+requires did < 512 terminates? {
+    let d: |arena|::Decl = prog.decls[did];
+    walk(prog, d.first_gparam, d.gparam_count, 0)
+    machine walk(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool terminates? {
+        transition k < gc && fg > 0 && fg < 256 && k < 32 && fg + k < 256 {
+            true -> step(prog, fg, gc, k),
+            _ -> false
+        }
+    }
+    machine step(prog: @|arena|::ProgramArena, fg: u64, gc: u64, k: u64) -> bool
+    requires fg < 256, k < 32, fg + k < 256 terminates? {
+        transition prog.gparams[fg + k].kind != |arena|::GPARAM_LIFETIME {
+            true -> true,
+            _ -> walk(prog, fg, gc, k + 1)
+        }
+    }
+}
+
 machine decl_is_generic_tpl(prog: @|arena|::ProgramArena, did: u64) -> bool
 requires did < 512 terminates? {
     let d: |arena|::Decl = prog.decls[did];
-    let self_gen: bool = d.gparam_count > 0 && d.mono_origin_decl == 0;
+    let self_gen: bool = d.gparam_count > 0 && d.mono_origin_decl == 0 && decl_has_mono_gparam(prog, did);
     let par: u64 = d.parent_decl;
-    let par_gen: bool = par > 0 && par < 512 && prog.decls[par].gparam_count > 0 && prog.decls[par].mono_origin_decl == 0;
+    let par_gen: bool = par > 0 && par < 512 && prog.decls[par].gparam_count > 0 && prog.decls[par].mono_origin_decl == 0 && decl_has_mono_gparam(prog, par);
     self_gen || par_gen
 }
 
@@ -941,11 +960,7 @@ public machine cli_check_source(
     }
     machine is_generic_template(prog: @|arena|::ProgramArena, did: u64) -> bool
     requires did < 512 terminates? {
-        let d: |arena|::Decl = prog.decls[did];
-        let self_gen: bool = d.gparam_count > 0 && d.mono_origin_decl == 0;
-        let par: u64 = d.parent_decl;
-        let par_gen: bool = par > 0 && par < 512 && prog.decls[par].gparam_count > 0 && prog.decls[par].mono_origin_decl == 0;
-        self_gen || par_gen
+        decl_is_generic_tpl(prog, did)
     }
     machine step(src: @[u8], ts: @mutable |lex|::TokenStream, prog: @mutable |arena|::ProgramArena, mt: @mutable |mono|::MonoTable, did: u64, ir: @mutable |fir|::FlatIR, cs: @mutable |chk|::CheckState) -> bool
     requires did < 512 terminates? {

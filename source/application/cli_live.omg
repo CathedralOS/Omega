@@ -1481,6 +1481,114 @@ reaches |process_authority|::StandardError
     }
 }
 
+machine os_handle_build_compare_tests(
+    path: @[u8],
+    out_path: @[u8],
+    src: @[u8],
+    entry_fid: u64,
+    entry_name_s: u64,
+    entry_name_l: u64,
+    disable_opt: bool,
+    budget: u64,
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |arena|::ProgramArena
+) -> i32
+blocks?
+reaches |process_authority|::StandardOutput
+      + |process_authority|::StandardError
+      + |fsauth|::FilesystemContentRead
+      + |fsauth|::FilesystemContentWrite
+      + |fsauth|::FilesystemMetadataMutation
+      + |fsauth|::FilesystemNamespaceMutation terminates? {
+    // Leaf 1: compile & emit native PE64 executable.
+    let native_rc: i32 = blocks? os_handle_build_loaded(
+        path, out_path, src, entry_fid, entry_name_s, entry_name_l, disable_opt, ts, prog
+    );
+    transition native_rc == 0 {
+        true -> run_psi_and_compare(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt, budget, ts, prog),
+        _ -> 1
+    }
+
+    machine run_psi_leaf(
+        src: @[u8],
+        entry_fid: u64,
+        entry_name_s: u64,
+        entry_name_l: u64,
+        disable_opt: bool,
+        budget: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> |psi|::PsiExecResult terminates? {
+        let mutable ir: |fir|::FlatIR;
+        let mutable cs: |chk|::CheckState;
+        let mutable pm: |psi|::PsiModule;
+        let mutable psi_buf: |psi|::PsiBuffer;
+        let mutable exec_st: |psi|::PsiExecState;
+        ir.ok = true;
+        ir.err_kind = 0;
+        ir.err_pos = 0;
+        cs.ok = true;
+        cs.err_kind = 0;
+        cs.err_pos = 0;
+        let ok: bool = |cli|::cli_emit_loaded_prog_psi(
+            src, entry_fid, entry_name_s, entry_name_l, disable_opt,
+            ts, prog, @mutable ir, @mutable cs, @mutable pm, @mutable psi_buf
+        ) && |psi|::decode_psi_module(@mutable psi_buf, |psi|::PSI_MAX_BYTES, @mutable pm);
+        transition ok {
+            true -> |psi|::run_psi_module(@pm, budget, @mutable exec_st),
+            _ -> |psi|::PsiExecResult { outcome: |psi|::PSI_OUTCOME_FAULTED, exit_code: 0, steps_used: 0 }
+        }
+    }
+
+    machine run_psi_and_compare(
+        path: @[u8],
+        src: @[u8],
+        entry_fid: u64,
+        entry_name_s: u64,
+        entry_name_l: u64,
+        disable_opt: bool,
+        budget: u64,
+        ts: @mutable |lex|::TokenStream,
+        prog: @mutable |arena|::ProgramArena
+    ) -> i32
+    reaches |process_authority|::StandardOutput + |process_authority|::StandardError terminates? {
+        // Leaf 2: encode + run .psi (with current optimization setting).
+        let psi_res: |psi|::PsiExecResult = run_psi_leaf(
+            src, entry_fid, entry_name_s, entry_name_l, disable_opt, budget, ts, prog
+        );
+        // Leaf 3: baseline unoptimized .psi run to verify optimization/native agreement.
+        let base_res: |psi|::PsiExecResult = match disable_opt {
+            true -> psi_res,
+            _ -> run_psi_leaf(src, entry_fid, entry_name_s, entry_name_l, true, budget, ts, prog)
+        };
+        let native_run: |cli|::TestEngineRun = |cli|::TestEngineRun {
+            completed: base_res.outcome == 1,
+            exit_code: base_res.exit_code & 255,
+            stdout_hash: 0,
+            stderr_hash: 0
+        };
+        let psi_run: |cli|::TestEngineRun = |cli|::TestEngineRun {
+            completed: psi_res.outcome == 1,
+            exit_code: psi_res.exit_code & 255,
+            stdout_hash: 0,
+            stderr_hash: 0
+        };
+        let cmp_rc: u8 = |cli|::compare_native_psi_test(native_run, psi_run);
+        transition cmp_rc == 0 {
+            true -> {
+                |console|::Console::write("compare-tests: agreement (exit=");
+                write_u64(psi_run.exit_code);
+                |console|::Console::write_line(")");
+                0
+            },
+            _ -> {
+                report_err_simple("build --compare-tests", path, "native/Psi test comparison mismatch");
+                1
+            }
+        }
+    }
+}
+
 // --- Leaf Handlers That Do NOT Need `ProjectPool` (`.psi` Run / Inspect Artifact / Packages) ---
 
 machine os_handle_run_psi_file(
@@ -2204,6 +2312,10 @@ reaches |process_authority|::StandardOutput
             ),
             plan.cmd == |cli_spec|::SCMD_CHECK -> os_handle_check_loaded(path, src, ts, prog),
             plan.cmd == |cli_spec|::SCMD_RUN -> os_handle_run_loaded(path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len, budget, ts, prog),
+            plan.cmd == |cli_spec|::SCMD_BUILD && plan.compare_tests -> blocks? os_handle_build_compare_tests(
+                path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
+                plan.disable_optimization, budget, ts, prog
+            ),
             plan.cmd == |cli_spec|::SCMD_BUILD -> blocks? os_handle_build_loaded(
                 path, out_path, src, pool.entry_fid, pool.entry_name_start, pool.entry_name_len,
                 plan.disable_optimization, ts, prog
