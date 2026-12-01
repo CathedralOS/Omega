@@ -1,8 +1,9 @@
 # Application
 
-This directory (`application/`) is the Cargo package and binary `omega`, a
-router. It parses a command, hands it to that command's one owner, and turns
-the result into output and an exit status:
+This directory (`application/`) is the Cargo package `omega`, providing both
+the `omega` CLI binary and the `omega::build` library entry for ordinary
+project builds. The CLI parses a command, hands it to that command's one owner,
+and turns the result into output and an exit status:
 
 | Command | Owner |
 | --- | --- |
@@ -17,7 +18,8 @@ For source inputs, the CLI asks the package manager to prepare the project and r
 
 | Operation | Request and result |
 | --- | --- |
-| [Compile](src/commands/compile.rs) | Product and targets to diagnostics, ordered reports and published files |
+| [Project build library](src/build/mod.rs) | `omega::build::build_project` and `execute_project_build`: shared project preparation, admission, checking, and staged publication for the CLI and Rust release callers |
+| [Compile](src/commands/compile.rs) | CLI adapter over `omega::build` for ordered reports, timings, and saved-Psi publication |
 | [Run](src/execution/mod.rs) | Run options to interpreted Psi termination and output |
 | [Inspect](src/inspection/mod.rs) | Source and machine, or a saved artifact, to a Psi inspection report |
 | [Package operations](src/commands/packages.rs) | Package selection and policy decisions to package-manager operations |

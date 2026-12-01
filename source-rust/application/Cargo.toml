@@ -5,6 +5,10 @@ license.workspace = true
 version.workspace = true
 default-run = "omega"
 
+[lib]
+name = "omega"
+path = "src/lib.rs"
+
 [[bin]]
 name = "omega"
 path = "src/main.rs"

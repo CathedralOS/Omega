@@ -1,9 +1,8 @@
 //! Prepare each distinct opened Product once, then plan its exact requested outputs.
 use super::{
-    CompilationTargets, OpenedProduct, Timeline, attribute_error, output_error, print_advisories,
-    print_phases,
+    BuildObserver, CompilationTargets, OpenedProduct, ProjectBuildMode, ProjectBuildRequest,
+    attribute_error, output_error,
 };
-use crate::arguments::CompileArguments;
 use artifacts::compile_timings::CompileTimings;
 use compiler::stage_validators::NativeValidationError;
 use diagnostics::Diagnostic;
@@ -65,11 +64,11 @@ impl<'a> SharedNativePublication<'a> {
 
     pub(super) fn take_deployment(
         &self,
-        arguments: &CompileArguments,
+        timings_enabled: bool,
         planned: &'a PlannedProduct,
         profile: TargetProfile,
         usage: &mut project_build::DeclarationUsageAdvisories,
-        timeline: &std::cell::RefCell<Timeline>,
+        observer: &mut impl BuildObserver,
     ) -> Result<PublishedDeployment<'a>, Vec<Diagnostic>> {
         let mut state = self.state.borrow_mut();
         if let NativePublicationState::Pending { stage, deployments } = &mut *state {
@@ -77,26 +76,26 @@ impl<'a> SharedNativePublication<'a> {
                 .take()
                 .expect("pending native publication retains its ProductStage");
             let mut advisories = Vec::new();
-            let mut timings = if arguments.timings {
+            let mut timings = if timings_enabled {
                 CompileTimings::enabled()
             } else {
                 CompileTimings::default()
             };
             let publication = stage.publish(&mut advisories, usage, &mut timings);
-            if arguments.timings {
-                print_phases("Product (source)", &timings);
+            if timings_enabled {
+                observer.on_phase_timings("Product (source)", &timings);
             }
             match publication {
                 Ok(publication) => {
-                    print_advisories(planned, &mut advisories);
-                    let deployments =
-                        timeline.borrow_mut().record("prepare_native_program", || {
-                            let profiles = deployments.clone();
-                            profiles
-                                .into_iter()
-                                .zip(publication.into_deployments(deployments))
-                                .collect::<Vec<_>>()
-                        });
+                    planned.attribute_diagnostics(&mut advisories);
+                    observer.on_target_advisories(&advisories);
+                    let deployments = observer.record_timeline("prepare_native_program", || {
+                        let profiles = deployments.clone();
+                        profiles
+                            .into_iter()
+                            .zip(publication.into_deployments(deployments))
+                            .collect::<Vec<_>>()
+                    });
                     *state = NativePublicationState::Published(deployments);
                 }
                 Err(errors) => {
@@ -127,28 +126,28 @@ pub(super) enum PreparedProduct<'a> {
 
 impl<'a> PreparedProduct<'a> {
     fn new(
-        arguments: &CompileArguments,
+        request: &ProjectBuildRequest,
         planned: &'a PlannedProduct,
         deployments: &[TargetProfile],
     ) -> Result<(Vec<Self>, Option<OptimizationRollbackReceipt>), Vec<Diagnostic>> {
         let mut stage = planned.product_stage(deployments)?;
-        if arguments.floor_only {
+        if matches!(request.mode, ProjectBuildMode::Check { floor_only: true }) {
             stage.set_automatic_discharge(project_build::AutomaticDischargeMode::FloorOnly);
         }
-        let rollback = stage.apply_rollback(&arguments.optimization_rollback);
+        let rollback = stage.apply_rollback(&request.optimization_rollback);
         let products = if stage.artifact_only() {
             let stage = Rc::new(stage);
             deployments
                 .iter()
                 .map(|_| Self::BuildOutputs(Rc::clone(&stage)))
                 .collect()
-        } else if arguments.emit_psi.is_some() {
+        } else if matches!(request.mode, ProjectBuildMode::EmitPsi { .. }) {
             let stage = Rc::new(stage);
             deployments
                 .iter()
                 .map(|_| Self::Psi(Rc::clone(&stage)))
                 .collect()
-        } else if arguments.check_only
+        } else if matches!(request.mode, ProjectBuildMode::Check { .. })
             || matches!(
                 planned.evaluated().configuration.project_declaration,
                 Some(build_declarations::BuildDeclaration::Package(_))
@@ -214,7 +213,7 @@ struct ProductOutputs<'a> {
 }
 
 pub(super) fn prepare_targets<'a>(
-    arguments: &CompileArguments,
+    request: &ProjectBuildRequest,
     plans: Option<&'a OpenedProduct>,
     targets: &CompilationTargets<'a>,
 ) -> Vec<TargetResult<'a>> {
@@ -254,14 +253,14 @@ pub(super) fn prepare_targets<'a>(
     } in products
     {
         let deployments: Vec<_> = outputs.iter().map(|&(_, profile, _)| profile).collect();
-        let deployments = if arguments.emit_psi.is_some() {
+        let deployments = if matches!(request.mode, ProjectBuildMode::EmitPsi { .. }) {
             // Each independently opened plan must agree on the complete portable artifact.
             outputs.truncate(1);
             targets.profiles
         } else {
             &deployments
         };
-        let (products, rollback) = match PreparedProduct::new(arguments, planned, deployments) {
+        let (products, rollback) = match PreparedProduct::new(request, planned, deployments) {
             Ok(prepared) => prepared,
             Err(errors) => {
                 for (index, profile, _) in outputs {
@@ -275,17 +274,17 @@ pub(super) fn prepare_targets<'a>(
         };
         for ((index, profile, directory), product) in outputs.into_iter().zip(products) {
             let target = (|| {
-                let tests = if arguments.check_only || arguments.emit_psi.is_some() {
+                let tests = if !matches!(request.mode, ProjectBuildMode::Build) {
                     RegisteredTestPlan::default()
                 } else {
-                    let execution = if arguments.compare_tests {
+                    let execution = if request.compare_tests {
                         TestExecution::Compare
                     } else {
                         TestExecution::Available
                     };
                     product.plan_registered_tests(
                         profile,
-                        &arguments.installation_assumptions,
+                        &request.installation_assumptions,
                         execution,
                     )?
                 };

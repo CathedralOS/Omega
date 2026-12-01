@@ -427,13 +427,7 @@ pub(crate) fn build_snapshot(
     capture: Option<package_compilation::BuildSourceCaptureRequest>,
     directories: platform_custody::directory_mappings::DirectoryMappings,
 ) -> Option<package_compilation::BuildSnapshotRequest> {
-    use package_compilation::BuildSnapshotRequest;
-    let snapshot = match capture {
-        Some(selection) => BuildSnapshotRequest::scoped(Vec::new(), selection),
-        None if directories.is_empty() => return None,
-        None => BuildSnapshotRequest::for_activation(false),
-    };
-    Some(snapshot.with_directories(directories))
+    omega::build::build_snapshot(capture, directories)
 }
 
 fn parse_build_input(
