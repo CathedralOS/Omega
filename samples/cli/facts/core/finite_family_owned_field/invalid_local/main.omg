@@ -44,7 +44,7 @@ requires width == 16 || width == 32
 {
     let packet: Packet = Packet {
         before: 17,
-        owned: Token { value: value },
+        owned: Token { value: value } as +Token::Owned,
         after: 23,
     };
     let result: u64 = dispatch(ReadField::read, 29, packet, width);
@@ -54,8 +54,8 @@ requires width == 16 || width == 32
     machine bad() crashes? Trap { crash Trap; }
 }
 machine main() crashes? Trap {
-    exercise(103, 16, 3);
-    exercise(107, 16, 7);
-    exercise(103, 32, 3);
-    exercise(107, 32, 7);
+    exercise(103 as +StoredValue, 16, 3);
+    exercise(107 as +StoredValue, 16, 7);
+    exercise(103 as +StoredValue, 32, 3);
+    exercise(107 as +StoredValue, 32, 7);
 }

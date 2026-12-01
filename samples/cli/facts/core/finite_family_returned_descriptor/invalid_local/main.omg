@@ -37,7 +37,7 @@ machine confirm<'bytes>(packet: Packet<'bytes>, actual: u32, expected: u32) -> P
 machine check<'bytes>(packet: @Packet<'bytes>, width: u32, last: u8) crashes? Trap
 requires width == 16 || width == 32
 {
-    let selected: WindowingRow<'bytes> = Header::window;
+    let selected: WindowingRow<'bytes> = Header::<'bytes>::window;
     let returned: Returned = dispatch(selected, packet, width);
     let result: Packet = unwrap(returned, width);
     transition result.bytes.length == 3 { true -> read(result, last), false -> bad() }
