@@ -253,16 +253,24 @@ impl<'t> Program<'t> {
                         )
                     })?
                     .signature();
-                let has_own_type_parameters = self
-                    .typed
-                    .state_signature_type_parameters(signature)
-                    .iter()
-                    .any(|inner| {
-                        inner.kind == crate::source_state::data::TypeParameterKind::Type
-                            && !self.scope.iter().any(|(binder, _)| *binder == inner.symbol)
-                    });
+                let inner_parameters = self.typed.state_signature_type_parameters(signature);
+                let has_own_type_parameters = inner_parameters.iter().any(|inner| {
+                    inner.kind == crate::source_state::data::TypeParameterKind::Type
+                        && !self.scope.iter().any(|(binder, _)| *binder == inner.symbol)
+                });
+                let has_value_parameters = inner_parameters.iter().any(|inner| {
+                    matches!(
+                        inner.kind,
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                            | crate::source_state::data::TypeParameterKind::Value { .. }
+                    )
+                });
                 if !has_own_type_parameters {
-                    self.binder_requirement(parameter.symbol, signature, &[])?;
+                    if has_value_parameters {
+                        self.rigid_binder_requirement(parameter.symbol, signature)?;
+                    } else {
+                        self.binder_requirement(parameter.symbol, signature, &[])?;
+                    }
                 }
             }
         }
@@ -393,6 +401,22 @@ impl<'t> Program<'t> {
             RequirementHeaderOrigin::CallableParameter(parameter),
             declared,
             RequirementValues::Bound(arguments),
+        );
+        self.signature_view_owner = previous;
+        applied
+    }
+
+    pub(in crate::read) fn rigid_binder_requirement(
+        &mut self,
+        parameter: SymbolHandle,
+        declared: &StateSignature,
+    ) -> Checked<MachineId> {
+        let owner = self.typed.symbols.get(parameter).parent;
+        let previous = self.signature_view_owner.replace(owner);
+        let applied = self.requirement_form(
+            RequirementHeaderOrigin::CallableParameter(parameter),
+            declared,
+            RequirementValues::Rigid,
         );
         self.signature_view_owner = previous;
         applied

@@ -32,7 +32,6 @@ Find Rust owners in the [compiler map](source-rust/README.md#where-code-belongs)
   - Move Build facets to `Build::*` and retire `machine Data::operation` and attached helpers.
   - Keep live loans and their backing valid across suspension.
   - Migrate remaining attached machines in samples, targets and system fixtures with their original execution oracles.
-  - Recover the authored `Count` and nominal callback contract in [package review](source-rust/subsystems/compiler/tests/fixtures/facts/pass/static_callback_reach_boundary_schema/main.omg). Preserve `Step<2>` and `Step<3>`, the unused effectful selection and the recovered schema. Migrate the free boundary machine under the [supply rules](wiki/spec/language/machines.md#supply).
 
 - **RESTORE-DYNAMIC-DESCRIPTOR-AND-TABLE-CUSTODY.** (covers **DYNAMIC-IMPLEMENTATION-SELECTION-MIGRATION**) Carry dynamic implementations through [machine values and `some` packages](wiki/drafts/designs/machine_values_some.md).
   - Complete callable contracts, package openings, loans, envelopes, indirect lowering and codec migration on all hosts.

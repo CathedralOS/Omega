@@ -367,23 +367,26 @@ impl Program<'_> {
             .static_callback_requirements(application)
             .map_err(unavailable)?;
         for contract in contracts {
-            let has_own_type_parameters = self
+            let has_own_static_parameters = self
                 .typed
                 .state_signature_type_parameters(contract.required)
                 .iter()
-                .any(|parameter| {
-                    parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                        && !self
-                            .scope
-                            .iter()
-                            .any(|(binder, _)| *binder == parameter.symbol)
+                .any(|parameter| match parameter.kind {
+                    crate::source_state::data::TypeParameterKind::Type => !self
+                        .scope
+                        .iter()
+                        .any(|(binder, _)| *binder == parameter.symbol),
+                    crate::source_state::data::TypeParameterKind::Const { .. }
+                    | crate::source_state::data::TypeParameterKind::Value { .. } => true,
+                    _ => false,
                 });
-            if has_own_type_parameters {
+            if has_own_static_parameters {
                 self.static_argument_selection(caller, contract.argument)?;
                 let witness = crate::CallbackWitness {
                     parameter: contract.parameter,
                     application,
                     lexical_owner,
+                    requirement_target: None,
                 };
                 if !self.callback_witnesses.contains(&witness) {
                     self.callback_witnesses.push(witness);
@@ -417,33 +420,76 @@ impl Program<'_> {
         use crate::source_state::data::TypeParameterKind;
         let caller = MachineId::new(1).expect("1 is nonzero");
         let unavailable = |what| refuse_at(caller, Unserved::Call(what));
-        let contracts = self
-            .typed
-            .static_callback_requirements(witness.application)
-            .map_err(unavailable)?;
-        let contract = contracts
-            .into_iter()
-            .find(|contract| contract.parameter == witness.parameter)
-            .ok_or_else(|| unavailable("polymorphic callback witness lost its contract"))?;
+        let (required_signature, argument) = if let Some(target) = witness.requirement_target {
+            let closed = self
+                .typed
+                .closed_requirement_application(target)
+                .ok_or_else(|| unavailable("polymorphic callback witness lost its requirement"))?;
+            let actuals = self
+                .typed
+                .expression_table
+                .static_machine_application_bindings(witness.application);
+            let (formal, actual) = closed
+                .invocation_contract_parameters
+                .iter()
+                .zip(actuals)
+                .find(|(_, actual)| actual.parameter == witness.parameter)
+                .ok_or_else(|| unavailable("polymorphic callback witness lost its binding"))?;
+            let TypeParameterKind::Machine { contract } = &formal.kind else {
+                return Err(unavailable(
+                    "polymorphic callback witness parameter is not a machine",
+                ));
+            };
+            let crate::source_state::static_applications::StaticMachineBindingValue::Machine(
+                selected,
+            ) = &actual.value
+            else {
+                return Err(unavailable(
+                    "polymorphic callback witness has no selected machine",
+                ));
+            };
+            let required = self
+                .typed
+                .machine_parameter_contract_view(contract)
+                .ok_or_else(|| unavailable("polymorphic callback witness lost its contract"))?
+                .signature();
+            (required, selected)
+        } else {
+            let contracts = self
+                .typed
+                .static_callback_requirements(witness.application)
+                .map_err(unavailable)?;
+            let contract = contracts
+                .into_iter()
+                .find(|contract| contract.parameter == witness.parameter)
+                .ok_or_else(|| unavailable("polymorphic callback witness lost its contract"))?;
+            (contract.required, contract.argument)
+        };
         let required_parameters = self
             .typed
-            .state_signature_type_parameters(contract.required);
+            .state_signature_type_parameters(required_signature);
         let required_type_positions: Vec<(u32, SymbolHandle)> = required_parameters
             .iter()
             .enumerate()
             .filter(|(_, parameter)| parameter.kind == TypeParameterKind::Type)
             .map(|(position, parameter)| (position as u32, parameter.symbol))
             .collect();
-        if required_type_positions.is_empty() {
-            let signature = self.callback_requirement_signature(caller, contract.required)?;
+        let has_value_parameters = required_parameters.iter().any(|parameter| {
+            matches!(
+                parameter.kind,
+                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
+            )
+        });
+        if required_type_positions.is_empty() && !has_value_parameters {
+            let signature = self.callback_requirement_signature(caller, required_signature)?;
             self.callback_conformance(
                 caller,
                 RequiredCallback {
-                    parameter: contract.parameter,
-                    source: contract.required,
+                    parameter: witness.parameter,
+                    source: required_signature,
                     signature,
                 },
-                contract.argument,
+                argument,
                 witness.lexical_owner,
             )?;
             return Ok(());
@@ -454,15 +500,19 @@ impl Program<'_> {
         std::sync::Arc::make_mut(&mut self.source_scope)
             .rigid_parameters
             .extend(required_parameters.iter().map(|parameter| parameter.symbol));
-        let signature = self.callback_requirement_signature(caller, contract.required)?;
+        let (signature, _) = self.applied_requirement_signature(
+            caller,
+            required_signature,
+            crate::read::machine::RequirementValues::Rigid,
+        )?;
         self.polymorphic_callback_conformance(
             caller,
             RequiredCallback {
-                parameter: contract.parameter,
-                source: contract.required,
+                parameter: witness.parameter,
+                source: required_signature,
                 signature,
             },
-            contract.argument,
+            argument,
             witness.lexical_owner,
             &required_type_positions,
         )?;
@@ -643,6 +693,31 @@ impl Program<'_> {
                 .machine_parameter_contract_view(contract)
                 .ok_or_else(|| unavailable("requirement callback lost its applied contract"))?
                 .signature();
+            let has_own_static_parameters = self
+                .typed
+                .state_signature_type_parameters(required)
+                .iter()
+                .any(|parameter| match parameter.kind {
+                    TypeParameterKind::Type => !self
+                        .scope
+                        .iter()
+                        .any(|(binder, _)| *binder == parameter.symbol),
+                    TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. } => true,
+                    _ => false,
+                });
+            if has_own_static_parameters {
+                self.static_argument_selection(caller, selected)?;
+                let witness = crate::CallbackWitness {
+                    parameter: argument.parameter,
+                    application,
+                    lexical_owner,
+                    requirement_target: Some(target),
+                };
+                if !self.callback_witnesses.contains(&witness) {
+                    self.callback_witnesses.push(witness);
+                }
+                continue;
+            }
             let signature = self.callback_requirement_signature(caller, required)?;
             self.callback_conformance(
                 caller,

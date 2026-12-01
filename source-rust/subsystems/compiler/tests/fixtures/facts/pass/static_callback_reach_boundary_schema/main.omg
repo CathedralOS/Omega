@@ -19,7 +19,7 @@ reaches Console terminates
 requires value <= 37 && Count <= 37
 ensures result <= 37
 { value }
-boundary machine boundary_step<const Count: u64>(value: u64) -> u64
+machine boundary_step<const Count: u64>(value: u64) -> u64
 satisfies StepContract::step
 reaches Console terminates
 requires value <= 37 && Count <= 37

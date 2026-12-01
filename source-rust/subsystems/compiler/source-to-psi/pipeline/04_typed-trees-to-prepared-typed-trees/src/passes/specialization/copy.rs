@@ -128,11 +128,20 @@ fn copied_parts(
         || machine.attached_data_application.is_valid()
         || machine.generic_data_template.is_valid())
         && (sealed_header || machine.spelling.is_none());
+    let plain_satisfies = program
+        .machine_trait_conformances(machine)
+        .iter()
+        .all(|edge| {
+            edge.external_binding.is_none()
+                && edge.external_binding_source_span.is_none()
+                && !edge.via_expression.is_valid()
+                && edge.alias.is_none()
+        });
     let plain = ((machine.body_is_present
         && machine.supply_mode == source_declarations::MachineSupplyMode::CheckedBody)
         || sealed_header)
         && machine.owned_data.is_empty()
-        && machine.satisfies.is_empty()
+        && plain_satisfies
         && program.signature_invokes.span(machine.invokes).is_some()
         && (!machine.attached_data_symbol.is_valid() || attached_namespace_only)
         && (!machine.attached_data_application.is_valid() || attached_namespace_only)
@@ -244,6 +253,13 @@ fn copied_parts(
         .map(|parameter| parameter.type_reference)
         .chain([state.return_type])
         .collect::<Vec<_>>();
+    for edge in program.machine_trait_conformances(machine) {
+        types.extend_from_slice(
+            program
+                .type_reference_table
+                .type_reference_handles(edge.arguments),
+        );
+    }
     types.extend(fact_types);
     for root in roots.into_iter().filter(|root| root.is_valid()) {
         types.extend(

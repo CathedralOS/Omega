@@ -25,9 +25,23 @@ pub(crate) fn machine_contract(
             trait_arguments,
             instantiated,
         } => {
-            let signature = instantiated
-                .as_deref()
-                .ok_or(RuntimeCallableIdentityError::UnresolvedStaticContract)?;
+            let signature = match instantiated.as_deref() {
+                Some(signature) => signature,
+                None => {
+                    let definition = program
+                        .trait_definition_by_symbol(*trait_definition)
+                        .ok_or(RuntimeCallableIdentityError::UnresolvedStaticContract)?;
+                    if !definition.type_parameters.is_empty()
+                        || !definition.lifetime_parameters.is_empty()
+                        || !trait_arguments.is_empty()
+                    {
+                        return Err(RuntimeCallableIdentityError::UnresolvedStaticContract);
+                    }
+                    program
+                        .trait_machine_signature_by_symbol(definition, *requirement)
+                        .ok_or(RuntimeCallableIdentityError::UnresolvedStaticContract)?
+                }
+            };
             if context.callable_operand_shape {
                 return Ok(record(
                     "machine-binder",
