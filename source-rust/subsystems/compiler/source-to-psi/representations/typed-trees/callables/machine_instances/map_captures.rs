@@ -243,7 +243,7 @@ impl NamedConformanceCaptureIndex {
                 })),
                 ..Default::default()
             };
-            crate::source_state::type_identity::applied_index_identity(
+            crate::source_state::type_identity::portable_applied_index_identity(
                 program,
                 crate::source_state::type_identity::IndexIdentityArgument::StaticArgument(
                     &selected,

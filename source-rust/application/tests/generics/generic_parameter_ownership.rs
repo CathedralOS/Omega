@@ -40,7 +40,9 @@ fn an_unused_observe_declaration_refuses_mutation_through_a_shared_formal() {
     let (output, report) = program::check_fixture(&project);
     assert!(!output.status.success(), "{report}");
     assert!(
-        report.contains("grants no mutation (conflicting loans)"),
+        report.contains(
+            "the caller lends only immutable access to this argument and its parameter writes through it"
+        ),
         "{report}"
     );
 }

@@ -11,5 +11,5 @@ machine main() crashes? Trap {
     let body: Envelope<u32>::Body = Envelope::<u32>::Body::Value { value: 7u32 };
     transition get(@body) == 7u32 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

@@ -12,5 +12,5 @@ machine main() crashes? Trap {
     let item: Item = Item { flag: true };
     transition exercise(@item) { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

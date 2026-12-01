@@ -28,5 +28,5 @@ machine main() crashes? Trap {
     };
     transition read == chunk.bytes[1u64] && chunk.flag.active { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }

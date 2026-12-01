@@ -336,9 +336,9 @@ impl<'program> Program<'program> {
         } else {
             crate::read::machine::RequirementValues::Bound(&[])
         };
-        let public_signature =
+        let (public_signature, _) =
             self.applied_requirement_signature(context, required, public_values)?;
-        let private_signature =
+        let (private_signature, _) =
             self.applied_requirement_signature(context, implementation, private_values)?;
         let required_is_boundary = self
             .typed

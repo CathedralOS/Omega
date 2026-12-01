@@ -91,11 +91,11 @@ machine exercise<'a>(item: @'a Item) -> bool {
         Packet::<'a, u32>::Payload::<Item> { head: 5u32, value: item };
     outer.inner.value.flag && check(@p)
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let item: Item = Item { flag: true };
     transition exercise(@item) { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(source);
@@ -157,11 +157,11 @@ machine exercise<'a>(item: @'a Item) -> bool {
     let r: Frame<'a, Item>::Alias = Frame::<'a, Item>::Alias { value: item };
     r.value.flag
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let item: Item = Item { flag: true };
     transition exercise(@item) { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(source);
@@ -187,12 +187,12 @@ public data Envelope<T> {
 "#;
     let main = r#"
 use env.omg;
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let m: |env|::Envelope<u32>::Marker = |env|::Envelope::<u32>::Marker { flag: true };
     let |env|::Envelope<u32>::Marker { flag } = m;
     transition flag { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     program::assert_files_silent_return(&[("env.omg", env), ("main.omg", main)]);
@@ -222,11 +222,11 @@ data Frame<T, Limit: u32> {
     }
 }
 machine read(h: Frame<u32>::Holder<10u32>) -> u32 { h.item }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let h: Frame<u32>::Holder<10u32> = Frame::<u32>::Holder::<10u32> { item: 5u32 };
     transition read(h) == 5u32 { true -> done(), false -> wrong() }
     machine done() {}
-    machine wrong() { crash Trap; }
+    machine wrong() crashes Trap { crash Trap; }
 }
 "#;
     program::assert_silent_return(source);

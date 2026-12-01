@@ -28,10 +28,10 @@ suspends? blocks? {
         true -> suspends? blocks? run_left(value),
         false -> suspends? blocks? run_right(value)
     }
-    machine run_left(v: u32) -> u32 {
+    machine run_left(v: u32) -> u32 suspends? blocks? {
         suspends? blocks? Left(v)
     }
-    machine run_right(v: u32) -> u32 {
+    machine run_right(v: u32) -> u32 suspends? blocks? {
         suspends? blocks? Right(v)
     }
 }
@@ -175,7 +175,10 @@ machine main() suspends? reaches none {{
     );
     let (output, report) = program::invoke(&suspend_missing, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("suspend acknowledgement"), "{report}");
+    assert!(
+        report.contains("requires a `suspends?` or `suspends` acknowledgement"),
+        "{report}"
+    );
 
     // Blocking selection requires `block` at caller; omitting it is refused.
     let block_ok = format!(
@@ -197,7 +200,10 @@ machine main() blocks? reaches none {{
     );
     let (output, report) = program::invoke(&block_missing, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("block acknowledgement"), "{report}");
+    assert!(
+        report.contains("requires a `blocks?` or `blocks` acknowledgement"),
+        "{report}"
+    );
 
     // Service-reaching selection propagates `Clock`; `reaches none` caller is refused.
     let reach_ok = format!(
@@ -250,8 +256,14 @@ machine main() suspends? blocks? reaches none {{
     assert!(output.status.success(), "{report}");
 
     for (marker, missing) in [
-        ("suspend", "block acknowledgement"),
-        ("block", "suspend acknowledgement"),
+        (
+            "suspends?",
+            "requires a `blocks?` or `blocks` acknowledgement",
+        ),
+        (
+            "blocks?",
+            "requires a `suspends?` or `suspends` acknowledgement",
+        ),
     ] {
         let missing_marker = format!(
             r#"{COMBINATOR_PRELUDE}
@@ -275,7 +287,10 @@ machine main() suspends? reaches none {{
     );
     let (output, report) = program::invoke(&choose_suspends_missing, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("suspend acknowledgement"), "{report}");
+    assert!(
+        report.contains("requires a `suspends?` or `suspends` acknowledgement"),
+        "{report}"
+    );
 
     // `choose::<emitter, quiet>` reaches `Clock`; `reaches none` caller is refused.
     let choose_reach_exceeded = format!(
@@ -296,14 +311,14 @@ fn recursive_wrapper_converges_on_binder_reach_and_blocking() {
         r#"{COMBINATOR_PRELUDE}
 data SyncStep = machine(value: u32) -> u32 blocks? reaches Clock;
 machine repeat<const Action: SyncStep>(remaining: u32, value: u32) -> u32
-blocks? {{
+blocks? terminates? {{
     transition remaining == 0u32 {{
         true -> value,
         false -> blocks? step(remaining, value)
     }}
     machine step(r: u32, v: u32) -> u32
     requires r > 0u32
-     {{
+    blocks? terminates? {{
         let next: u32 = blocks? Action(v);
         transition {{ _ -> blocks? repeat::<Action>(r - 1u32, next) }}
     }}
@@ -313,7 +328,7 @@ blocks? {{
 
     let quiet_run = format!(
         r#"{prelude}
-machine main() reaches none crashes? Trap {{
+machine main() reaches none crashes? Trap terminates? {{
     let out: u32 = repeat::<quiet>(3u32, 9u32);
     transition out == 9u32 {{ true -> done(), false -> wrong() }}
     machine done() {{}}
@@ -325,7 +340,7 @@ machine main() reaches none crashes? Trap {{
 
     let block_ok = format!(
         r#"{prelude}
-machine main() blocks? reaches none {{
+machine main() blocks? reaches none terminates? {{
     let out: u32 = blocks? repeat::<waiter>(2u32, 1u32);
 }}
 "#
@@ -335,18 +350,21 @@ machine main() blocks? reaches none {{
 
     let block_missing = format!(
         r#"{prelude}
-machine main() blocks? reaches none {{
+machine main() blocks? reaches none terminates? {{
     let out: u32 = repeat::<waiter>(2u32, 1u32);
 }}
 "#
     );
     let (output, report) = program::invoke(&block_missing, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("block acknowledgement"), "{report}");
+    assert!(
+        report.contains("requires a `blocks?` or `blocks` acknowledgement"),
+        "{report}"
+    );
 
     let reach_exceeded = format!(
         r#"{prelude}
-machine main() reaches none {{
+machine main() reaches none terminates? {{
     let out: u32 = repeat::<emitter>(2u32, 1u32);
 }}
 "#
@@ -384,7 +402,10 @@ machine main() suspends? reaches none {{
     );
     let (output, report) = program::invoke(&missing_suspend, &["--check"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("suspend acknowledgement"), "{report}");
+    assert!(
+        report.contains("requires a `suspends?` or `suspends` acknowledgement"),
+        "{report}"
+    );
 }
 
 #[test]
@@ -440,11 +461,14 @@ machine main() suspends? reaches none {
     );
     let (output, report) = program::observations::run(&scratch_fail, &["--check"], &["main.omg"]);
     assert!(!output.status.success(), "{report}");
-    assert!(report.contains("suspend acknowledgement"), "{report}");
+    assert!(
+        report.contains("requires a `suspends?` or `suspends` acknowledgement"),
+        "{report}"
+    );
 }
 
 const CRASH_PRELUDE: &str = r#"
-data OpenStep = machine(value: u32) -> u32 reaches none;
+data OpenStep = machine(value: u32) -> u32 reaches none crashes? Trap crashes? Abort;
 data TrapStep = machine(value: u32) -> u32 reaches none crashes? Trap;
 data SafeStep = machine(value: u32) -> u32 reaches none;
 
@@ -473,11 +497,12 @@ reaches none crashes? Trap crashes? Abort {
         true -> run_left(value),
         false -> run_right(value)
     }
-    machine run_left(v: u32) -> u32 { Left(v) }
-    machine run_right(v: u32) -> u32 { Right(v) }
+    machine run_left(v: u32) -> u32 crashes? Trap crashes? Abort { Left(v) }
+    machine run_right(v: u32) -> u32 crashes? Trap crashes? Abort { Right(v) }
 }
 
-machine open_private<const Action: OpenStep>(value: u32) -> u32 {
+machine open_private<const Action: OpenStep>(value: u32) -> u32
+crashes? Trap crashes? Abort {
     Action(value)
 }
 
@@ -740,7 +765,7 @@ machine main() reaches none crashes? Trap {
 }
 
 const TERMINATION_PRELUDE: &str = r#"
-data SilentStep = machine(value: u32) -> u32 reaches none;
+data SilentStep = machine(value: u32) -> u32 reaches none terminates?;
 data TermStep = machine(value: u32) -> u32 reaches none;
 
 public machine term_apply<const Action: SilentStep>(value: u32) -> u32
@@ -772,13 +797,13 @@ reaches none {
     machine run_right(v: u32) -> u32 { Right(v) }
 }
 
-machine omits_term<const Action: SilentStep>(value: u32) -> u32 reaches none {
-    Action(value)
+machine omits_term<const Unused: SilentStep>(value: u32) -> u32 reaches none terminates? {
+    value
 }
 
 machine promising(value: u32) -> u32 reaches none { value }
-machine silent_acyclic(value: u32) -> u32 reaches none { value }
-machine divergent(value: u32) -> u32 reaches none {
+machine silent_acyclic(value: u32) -> u32 reaches none terminates? { value }
+machine divergent(value: u32) -> u32 reaches none terminates? {
     transition { _ -> divergent(value) }
 }
 "#;
@@ -914,7 +939,7 @@ machine main() reaches none crashes? Trap {{
     // admissible when the caller does not require `terminates`.
     let silent_admissible = format!(
         r#"{TERMINATION_PRELUDE}
-machine main() reaches none {{
+machine main() reaches none terminates? {{
     let a: u32 = term_forward::<silent_acyclic>(1u32);
     let b: u32 = term_compose::<promising, silent_acyclic>(a);
     let c: u32 = term_choose::<promising, silent_acyclic>(true, b);
@@ -1341,14 +1366,18 @@ machine main() reaches none {
     let crashing_and_silent = r#"
 public data MaybeCrashStep = machine(value: u64) -> u64
     requires value < 100u64
-    reaches none;
+    reaches none
+    crashes? Trap
+    crashes? Abort
+    terminates?;
 
 public machine forward_open<const F: MaybeCrashStep>(x: u64) -> u64
 requires x < 100u64
 ensures F::ensures(x, result)
 reaches none
 crashes? Trap
-crashes? Abort {
+crashes? Abort
+terminates? {
     F(x)
 }
 
@@ -1356,7 +1385,8 @@ machine trap_or_inc(value: u64) -> u64
 requires value < 100u64
 ensures result == value + 1u64
 reaches none
-crashes? Trap {
+crashes? Trap
+terminates? {
     transition value == 0u64 { true -> bad(), false -> ok(value) }
     machine bad() -> u64 crashes? Trap { crash Trap; }
     machine ok(v: u64) -> u64 requires v < 100u64 ensures result == v + 1u64 { v + 1u64 }
@@ -1364,7 +1394,7 @@ crashes? Trap {
 
 machine require_five(v: u64) requires v == 5u64 reaches none {}
 
-machine main() reaches none crashes? Trap {
+machine main() reaches none crashes? Trap terminates? {
     let out: u64 = forward_open::<trap_or_inc>(4u64);
     require_five(out);
 }
@@ -1373,8 +1403,8 @@ machine main() reaches none crashes? Trap {
 
     // Negative twin: `F::ensures` implies no termination guarantee.
     let implies_no_progress = crashing_and_silent.replace(
-        "machine main() reaches none crashes Trap {",
-        "machine main() reaches none crashes Trap terminates {",
+        "machine main() reaches none crashes? Trap terminates? {",
+        "machine main() reaches none crashes? Trap {",
     );
     let (output, report) = program::invoke(&implies_no_progress, &["--check"]);
     assert!(!output.status.success(), "{report}");

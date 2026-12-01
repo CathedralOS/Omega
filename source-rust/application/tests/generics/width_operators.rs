@@ -5,7 +5,7 @@ use super::program;
 const SUCCESSOR: &str = r"
 machine advance<const N: u64>(value: u<N>, limit: u<N>) -> u<N>
 requires N > 0u64 && value < limit { value + 1 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     match advance::<8u64>(254u8, 255u8) == 255u8 && advance::<32u64>(7u32, 9u32) == 8u32 {
         true -> {}, false -> { crash Trap; },
     }
@@ -38,7 +38,7 @@ requires A > 0u64 && B > 1u64 {
     let y: i<B> = 0;
     x + 1 == 1 && y < 1
 }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     match local::<8u64, 32u64>() && local::<32u64, 8u64>() {
         true -> {}, false -> { crash Trap; },
     }

@@ -19,7 +19,7 @@ fn a_case_payload_retains_its_borrowed_utf8_literal() {
     let source = r#"use {omega}/language/core/byte_observation/byte_observation.omg as bytes;
 domain [u8]::Text requires |bytes|::valid_utf8(@self[..]);
 data Message<'text> { case Text(value: @'text [u8] in Text); }
-machine main() crashes Trap {
+machine main() crashes? Trap {
     let message: Message = Message::Text { value: "réponse" as +Text };
     transition { message in Message::Text -> done(), _ -> wrong() }
     machine done() {}
