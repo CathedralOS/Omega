@@ -50,7 +50,7 @@ HostedFamily satisfies FamilyForward {
     machine forward(selected: FamilyRow, width: u32) -> u32
 requires width == 16 || width == 32 { selected_width(selected, width) }
 }
-machine main() crashes? Trap invokes FamilyForward {
+machine main() crashes? Trap invokes FamilyForward invokes WideRowTarget {
     let first: u32 = FamilyForward::forward(Selected::row, 16);
     let first_wide: u32 = FamilyForward::forward(Selected::row, 32);
     let second: u32 = FamilyForward::forward(Other::row, 16);
