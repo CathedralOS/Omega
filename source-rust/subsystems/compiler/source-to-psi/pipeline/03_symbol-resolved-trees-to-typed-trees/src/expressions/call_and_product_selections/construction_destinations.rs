@@ -84,6 +84,16 @@ fn prepare_inner(
     {
         match expression {
             ExpressionNode::StructLiteral(_) => constructors.push(handle),
+            ExpressionNode::Cast(cast)
+                if cast.form == language_core::cast_form::CastForm::Value
+                    && cast.target_type.is_valid()
+                    && program
+                        .expression_table
+                        .cast_node(cast.value)
+                        .is_some_and(|inner| inner.form.entry().is_some()) =>
+            {
+                destinations.push((cast.value, cast.target_type, SymbolHandle::default()));
+            }
             ExpressionNode::Call(call) => {
                 result_calls.push(handle);
                 let arguments = program.expression_table.expression_handles(call.arguments);
