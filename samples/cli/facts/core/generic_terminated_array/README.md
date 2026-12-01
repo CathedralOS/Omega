@@ -1,6 +1,6 @@
 # Generic terminated array
 
-Parent: `CANONICALIZE-SCALAR-RANGE-CONTRACTS`; necessary native-binding repair:
+Parent: `scalar range contracts`; necessary native-binding repair:
 Build-owned native bindings in [TASKS.md](../../../../../TASKS.md).
 
 A nonempty fixed array retains its last-byte terminator through transport and a generic native string read.

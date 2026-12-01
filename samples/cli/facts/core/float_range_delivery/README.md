@@ -72,7 +72,7 @@ asymmetric joins, an unknown arm, write-only storage, and gated native entry.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`).
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and IEEE `f64` range delivery. The narrower inclusive IEEE `f64` interval premise (`value >= 0.0 && value <= 0.25`) satisfies the wider `requires` interval (`value >= 0.0 && value <= 0.5`) at `admit(value)` across all nine program places (`local`, `field`, `parameter`, `call_result`, `match_join`, `const_name`, `other_state`, `other_machine`, `target_body`), with exact agreement between Terminal Psi and native execution across hosted targets.
 - **Authority:** `wiki/spec/language/numeric_values.md` (bounds as propositions, same-format delivery, IEEE comparison), `dependent_values.md` (construction and exact contract substitution), `evaluation.md` (canonical atom eligibility), `expressions.md` (once-only evaluation and mutation), and `state_contracts.md` (all-predecessor joins and fact lifetime).
 
@@ -89,7 +89,7 @@ Full 8-layer specification and lowering evidence:
 
 ## What remains open
 
-Mixed-format float delivery (e.g. `f32` to `f64` widening without explicit conversion), non-orderable float NaN handling across arithmetic domains, and broader interval arithmetic chains beyond direct subset entailment remain governed under the wider `CANONICALIZE-SCALAR-RANGE-CONTRACTS` and `wiki/spec/language/numeric_values.md` roadmap.
+Mixed-format float delivery (e.g. `f32` to `f64` widening without explicit conversion), non-orderable float NaN handling across arithmetic domains, and broader interval arithmetic chains beyond direct subset entailment remain governed under the wider `scalar range contracts` and `wiki/spec/language/numeric_values.md` roadmap.
 
 ## Build-owned target-body migration
 

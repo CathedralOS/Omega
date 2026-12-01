@@ -2,7 +2,7 @@
 
 Fact: Multiplying two bounded unsigned u64 values (factor >= 10u64 && factor <= 20u64 and scale >= 3u64 && scale <= 4u64) establishes the exact post-multiplication interval (product >= 30u64 && product <= 80u64), discharging exact subtraction 80u64 - product and product - 30u64 across all nine places.
 
-Owning Task: `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`): "machine/state parameters
+Owning Task: `scalar range contracts` (`TASKS.md`): "machine/state parameters
 `requires`, results `ensures`, locals the facts from initializers, guards and calls" — this row
 is one customer group's nine-place transport and execution of that settled proposition-based
 scalar range contract for unsigned `u64` exact multiplication; `ARITHMETIC-POLICY-REALIZATION`
@@ -86,7 +86,7 @@ unchanged and only the provenance stamp moved to the landing base:
 
 ## Requirements and Evidence (AGENTS.md)
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`).
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`).
 - **Requirement established:** Exact unsigned `u64` multiplication of two bounded values
   (`factor >= 10u64 && factor <= 20u64`, `scale >= 3u64 && scale <= 4u64`) statically establishes
   the post-multiplication interval `[30, 80]`, discharging both exact subtractions

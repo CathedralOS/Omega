@@ -2,7 +2,7 @@
 
 // Fact: adding two bounded unsigned u64 values (lhs >= 15u64 && lhs <= 40u64 and rhs >= 25u64 && rhs <= 50u64) establishes sum >= 40u64 && sum <= 90u64, discharging both 90u64 - sum and sum - 40u64 across all nine places.
 
-Owning Task: `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`): "machine/state parameters
+Owning Task: `scalar range contracts` (`TASKS.md`): "machine/state parameters
 `requires`, results `ensures`, locals the facts from initializers, guards and calls" — this row
 is one customer group's nine-place transport and execution of that settled proposition-based
 scalar range contract for unsigned `u64` exact addition; `ARITHMETIC-POLICY-REALIZATION` owns the
@@ -41,7 +41,7 @@ unchanged and only the provenance stamp moved to the landing base:
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`).
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`).
 - **Requirement established:** Exact unsigned `u64` addition of two bounded values
   (`lhs >= 15u64 && lhs <= 40u64`, `rhs >= 25u64 && rhs <= 50u64`) statically establishes the
   post-addition interval `[40, 90]`, discharging both exact subtractions `90u64 - sum` and

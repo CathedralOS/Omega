@@ -2,7 +2,7 @@
 
 Case membership and the complete predicate recover the payload type and ordered bounds through the transported value.
 
-Owner: **CANONICALIZE-SCALAR-RANGE-CONTRACTS** in [TASKS.md](../../../../../TASKS.md).
+Owner: **scalar range contracts** in [TASKS.md](../../../../../TASKS.md).
 The requirement is to retain an applied data value's complete predicate across
 transport, saved scalar observations and restoration of current storage.
 

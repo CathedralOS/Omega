@@ -225,12 +225,49 @@ impl Held<'_, '_> {
                         "the last overlapping store supplies no scalar operand",
                     ));
                 };
-                let written = row.backing.single_place().ok_or(crate::Unbound::Unproved(
-                    "an indexed store has more than one possible cell",
-                ))?;
                 let selected = backed.single_place().ok_or(crate::Unbound::Unproved(
                     "an indexed observation has more than one possible cell",
                 ))?;
+                let Some(written) = row.backing.single_place() else {
+                    if row.backing.address_count() == 0
+                        || !(0..row.backing.address_count()).all(|index| {
+                            let address = row.backing.address(index);
+                            address == selected || !overlap(address, selected)
+                        })
+                    {
+                        return Err(crate::Unbound::Unproved(
+                            "an indexed store has more than one possible cell",
+                        ));
+                    }
+                    let supplied = self
+                        .tables
+                        .values
+                        .checked(value, storage.machine, self.concerns)
+                        .map_err(crate::Unbound::Refused)?
+                        .scalar_type;
+                    if supplied != scalar_type {
+                        return Err(crate::Unbound::Unsupported(
+                            "an indexed store operand has another scalar carrier",
+                        ));
+                    }
+                    let position =
+                        row.position
+                            .checked_sub(1)
+                            .ok_or(crate::Unbound::Unsupported(
+                                "an indexed store has no prestate",
+                            ))?;
+                    let block = storage.block(self.block).map_err(crate::Unbound::Refused)?;
+                    let before = position
+                        .checked_sub(1)
+                        .map_or(ProgramPoint::BlockEntry(self.block), |previous| {
+                            ProgramPoint::AfterOperation(block.operations[previous].id)
+                        });
+                    alternatives.push(ScalarTerm::value(value, scalar_type));
+                    self.up_to = position;
+                    self.point = Some(before);
+                    observed = backed.place;
+                    continue;
+                };
                 if written.root != selected.root
                     || written.segments.len() != selected.segments.len()
                 {

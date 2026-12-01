@@ -39,7 +39,7 @@ diagnostic.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`): the settled
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`): the settled
   [proposition-based scalar range contract](wiki/spec/language/domains.md#declaration-and-membership),
   requires machine/state parameters carry `requires`, results carry `ensures`, and locals take their facts
   from initializers, guards and calls. This row is one customer group's nine-place transport and

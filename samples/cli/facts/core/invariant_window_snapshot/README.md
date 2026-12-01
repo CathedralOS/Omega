@@ -3,7 +3,7 @@
 A scalar read as -1 while a mixed predicate is open remains -1 after its parent
 is restored, so `consume` accepts that snapshot. Every place copies this fact.
 
-Owner: **CANONICALIZE-SCALAR-RANGE-CONTRACTS** in [TASKS.md](../../../../../TASKS.md),
+Owner: **scalar range contracts** in [TASKS.md](../../../../../TASKS.md),
 the remaining ordinary arithmetic read-query obligation identified by
 [captured storage bounds](../../captured_storage_bounds/README.md).
 [Invariant windows](../../../../../wiki/spec/language/dependent_values.md#invariant-windows)

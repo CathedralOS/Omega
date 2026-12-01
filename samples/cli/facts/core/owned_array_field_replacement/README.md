@@ -2,7 +2,7 @@
 
 Replacing the owned array field with [7, 4] establishes its current [7, 4] contents while the earlier owned copy remains [3, 1].
 
-Parent: **CANONICALIZE-SCALAR-RANGE-CONTRACTS**, whole-value record-field and
+Parent: **scalar range contracts**, whole-value record-field and
 owned-array predicate handback with current storage versions. The earlier
 saved-observation row preserves an unwritten 7; this row replaces both owned
 array cells and establishes new current [7,4] contents while the earlier

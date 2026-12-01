@@ -68,7 +68,7 @@ Measured on macOS arm64 with the factsr1 shared producer built from base `9d9ba4
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`): "machine/state
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`): "machine/state
   parameters `requires`, results `ensures`, locals the facts from initializers, guards and
   calls". This row is one customer group's nine-place transport and execution of that settled
   proposition-based scalar range contract; `ARITHMETIC-POLICY-REALIZATION` owns the underlying

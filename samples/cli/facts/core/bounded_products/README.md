@@ -59,7 +59,7 @@ native exit 0.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`).
+- **Parent outcome:** `scalar range contracts` (`TASKS.md`).
 - **Requirement established:** End-to-end nine-place fact preservation and native realization for bounded scalar products. Specifically, declared operand bounds (`a <= 50`, `b <= 50`) make the exact integer product `a * b` provably representable under `result <= 2500` across all nine language transport places without domain annotation, integer widening, or post-hoc caller equality guards, with exact agreement between Terminal Psi and native execution across all four hosted targets.
 
 - **Obligations accounted for across the 8 specification and lowering layers:**

@@ -241,14 +241,21 @@ impl Backing {
         else {
             return false;
         };
+        let parent_rest = parent
+            .segments
+            .strip_prefix(&[Segment::Referent])
+            .unwrap_or(&parent.segments);
+        let child_rest = child
+            .segments
+            .strip_prefix(&[Segment::Referent])
+            .unwrap_or(&child.segments);
         owner == other_owner
             && crossed_entries.get(index(owner.get())) == Some(&false)
             && parent.root == child.root
             && child.segments.starts_with(&parent.segments)
-            && parent
-                .segments
+            && parent_rest
                 .iter()
-                .chain(&child.segments)
+                .chain(child_rest)
                 .all(|segment| !matches!(segment, Segment::RuntimeIndex { .. } | Segment::Referent))
     }
 
@@ -1353,11 +1360,21 @@ impl<'a> Storage<'a> {
                 }
             }
         };
+        let leading_referent_only = matches!(place.segments.first(), Some(Segment::Referent))
+            && !place.segments[1..].contains(&Segment::Referent);
         let owner = if borrowed_arrival && !place.segments.contains(&Segment::Referent) {
             match self.root_kind(place.root, concerns)? {
                 StructuralPlaceKind::BlockParameter { block, .. } => Some(block),
                 _ => None,
             }
+        } else if leading_referent_only
+            && !self.log.iter().any(|row| {
+                row.block == at.0
+                    && row.destination.root == place.root
+                    && row.destination.segments.is_empty()
+            })
+        {
+            Some(at.0)
         } else {
             None
         };

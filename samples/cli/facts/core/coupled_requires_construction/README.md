@@ -2,7 +2,7 @@
 
 Entry facts left > 0 and value + left == 60 establish Counter value <= 60 for the constructed value + 1, making value + 195 exact in u8.
 
-Parent: **CANONICALIZE-SCALAR-RANGE-CONTRACTS**, carrying propositions through
+Parent: **scalar range contracts**, carrying propositions through
 construction. Range suffixes moved bounds into `requires`; a coupled clause
 such as `value + left == 60` is the canonical way to state a relation that no
 per-parameter interval expresses, so construction must read it.

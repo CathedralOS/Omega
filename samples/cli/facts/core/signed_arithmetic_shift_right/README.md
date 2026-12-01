@@ -50,7 +50,7 @@ The sample and the fixtures cannot drift apart.
 
 ## Requirements and Evidence
 
-- **Parent outcome:** `conservation contract` / `CANONICALIZE-SCALAR-RANGE-CONTRACTS` (`TASKS.md`)
+- **Parent outcome:** `conservation contract` / `scalar range contracts` (`TASKS.md`)
 - **Owning requirement:** `wiki/spec/language/numeric_values.md#shift-counts`
 - **Requirement established:** Arithmetic right shift (`>>`) on a bounded signed integer preserves sign extension and establishes exact post-shift interval bounds across source checking, Terminal Psi representation, backend code generation, and native execution across all nine places.
 

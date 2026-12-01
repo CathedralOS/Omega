@@ -4,7 +4,7 @@ The selected provider makes `limit()` equal to 7. The input contract
 `requires value <= limit()` preserves the bound needed to prove `7u64 - value`.
 
 This row tests bounds computed by a selected provider and written in an ordinary
-`requires` clause. It belongs to **CANONICALIZE-SCALAR-RANGE-CONTRACTS**. No named
+`requires` clause. It belongs to **scalar range contracts**. No named
 domain is needed solely to express that bound.
 
 The [generic-function production](closed_owner/README.md) carries the same fact
